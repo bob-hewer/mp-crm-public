@@ -365,16 +365,17 @@ export function titleName(title: NewTitle, locale: string) {
 
 // Keep localized labels in the editor. Only the publication document needs
 // the English base label and the matching installation overrides.
-export function applyFieldCaptions(doc: ReturnType<typeof compileFields>, added: DraftField[], locale: string, title?: DraftField) {
+export function applyFieldCaptions(doc: ReturnType<typeof compileFields>, added: DraftField[], locale: string, title?: DraftField, localize = true) {
   if (title) {
     const key = title.key
     doc.settings.titleField = key
     if (key !== 'name') doc.settings.implicitName = false
-    if (locale === 'ru') {
+    if (localize && locale === 'ru') {
       doc.settings = withFieldTranslation(doc.settings, locale, key, title.label.trim())
       doc.fields[key].settings = { ...doc.fields[key].settings, label: englishOptionName(key) }
     }
   }
+  if (!localize) return
   for (const { key, automaticName, label } of added) {
     const settings = doc.fields[key]?.settings
     if (!automaticName || !settings) continue
@@ -562,11 +563,3 @@ export const policy = z.looseObject({
 })
 export type Policy = z.infer<typeof policy>
 export type Grant = Policy['grants'][number]
-
-// Never replace scoped field-level exceptions with a broad role grant.
-export function roleScope(base: Pick<Policy, 'grants'>, action: string, roleId: string) {
-  const grants = base.grants.filter(g => g.action === action && g.roleId === roleId)
-  if (grants.length === 0) return 'none'
-  if (grants.length > 1 || Object.keys(grants[0]).length !== 3) return 'custom'
-  return grants[0].scope
-}

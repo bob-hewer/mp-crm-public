@@ -105,7 +105,7 @@ func checkRoleCopy(t *testing.T, admin, member browserIAMClient, csrf, memberCSR
 		t.Fatal("missing direct assignment on source")
 	}
 	copied.Definition.Admin["crm"]["read"] = false
-	copied.Definition.Admin["metadata"]["read"] = true
+	copied.Definition.Settings["schema"] = metadata.SectionAccess{Read: true, DenyRead: []string{"catalogs", "localization"}}
 	copied.Definition.Files["files"]["create"] = false
 	copied.Definition.DeniedBookingResources = []string{resource.ID}
 	admin.call("PUT", roles+"managers", csrf, body(doc{"revision": copied.Revision, "definition": copied.Definition,
@@ -155,6 +155,7 @@ func checkCopiedPermissions(t *testing.T, source, target metadata.RoleInspection
 	t.Helper()
 	// The legacy defaults in objects are never a grant on future objects.
 	if !reflect.DeepEqual(source.Definition.Admin, target.Definition.Admin) ||
+		!reflect.DeepEqual(source.Definition.Settings, target.Definition.Settings) ||
 		!reflect.DeepEqual(source.Definition.Files, target.Definition.Files) ||
 		!reflect.DeepEqual(source.Definition.DeniedBookingResources, target.Definition.DeniedBookingResources) ||
 		len(source.Policies) != len(target.Policies) {

@@ -29,7 +29,7 @@ test('module permissions select the landing page and independent action settings
   let modules = ['tasks']
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { actions: ['read'], apiKeys: ['create'],
+    canManage: false, adminActions: { actions: ['read'], apiKeys: ['read', 'create', 'update'],
       ...Object.fromEntries(modules.map(key => [key, ['read']])) },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
@@ -90,11 +90,11 @@ test('module permissions select the landing page and independent action settings
   await expect(crm).toHaveCount(0)
 })
 
-test('an action creator can save from the creation link without reading any workflows', async ({ page, iam }) => {
+test('an action editor can save from the creation link without reading automation graphs', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { crm: ['read'], actions: ['create'] },
+    canManage: false, adminActions: { crm: ['read'], actions: ['read', 'create', 'update'] },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision: 'r', items: [{ object, navigation: true, actions: ['read'] }],
@@ -106,6 +106,7 @@ test('an action creator can save from the creation link without reading any work
     writes.push(body)
     return route.fulfill({ json: { revision: 1, published: 0, definition: body.definition } })
   })
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/workflow-actions?new=1')
   const dialog = page.getByRole('dialog', { name: 'Add action' })
   await expect(dialog).toBeVisible()
@@ -1611,14 +1612,15 @@ test('workflow bindings browse previous step results in submenus and save their 
   })))
 })
 
-test('a create-only delegate can return to automation history without reading drafts', async ({ page, iam }) => {
+test('an action editor can return to automation history without reading automation drafts', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { actions: ['create'] },
+    canManage: false, adminActions: { actions: ['read', 'create', 'update'] },
   } }))
   await page.route('**/api/web/workflow-runs', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/trash', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/profile')
   const menu = page.locator('[data-shell=menu]')
   const rail = page.locator('[data-shell=rail]')

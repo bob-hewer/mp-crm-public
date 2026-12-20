@@ -170,7 +170,15 @@ func TestWebContract(t *testing.T) {
 			t.Fatal("missing or misplaced delegation hints")
 		}
 		admin := schemas["WorkspaceState"]["properties"].(obj)["adminActions"].(obj)["properties"].(obj)
-		for resource, action := range map[string]string{"users": "read", "roles": "read", "sharedFilters": "update"} {
+		for _, resource := range []string{"catalogs", "localization", "outgoing"} {
+			if admin[resource] == nil || dump(admin[resource].(obj)["items"].(obj)["enum"]) != dump([]string{"read", "update"}) {
+				t.Fatal("missing delegated section", resource)
+			}
+		}
+		if !strings.Contains(dump(schemas["RoleDefinition"]), "settings") || !strings.Contains(dump(schemas["RoleSection"]), "denyUpdate") {
+			t.Fatal("role settings must describe inheritance and explicit restrictions")
+		}
+		for resource, action := range map[string]string{"users": "read", "groups": "read", "roles": "read", "sharedFilters": "update"} {
 			allowed := admin[resource].(obj)["items"].(obj)["enum"]
 			if dump(allowed) != dump([]string{action}) {
 				t.Fatal(resource, allowed)
@@ -709,6 +717,11 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 	}
 	if got := dump(schemas["Draft"]); strings.Contains(got, "DraftVersionConflict") || !strings.Contains(got, "NewRelatedRecord") {
 		t.Fatalf("draft must allow only new nodes: %s", got)
+	}
+	for path, change := range map[string]string{"/admin/metadata/catalogs": "CatalogChange", "/admin/metadata/localization": "TranslationChange"} {
+		if !strings.Contains(dump(op(path, "get")["responses"]), "MetadataManager") || !strings.Contains(dump(op(path, "put")["requestBody"]), change) {
+			t.Fatal("missing delegated projection", path)
+		}
 	}
 	if !strings.Contains(dump(op("/admin/metadata", "get")["responses"]), "MetadataManager") ||
 		!strings.Contains(dump(schemas["MetadataManager"]), "ManagerObject") ||

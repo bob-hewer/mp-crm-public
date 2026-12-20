@@ -182,9 +182,9 @@ func (r *AccountRepository) workspaceActions(digest string, roles []string) map[
 	}
 	actor := access.Membership{Roles: assignedRoles(roles)}
 	result := map[string][]string{}
-	for _, resource := range []string{"jobs", "storage", "metadata", "apiKeys", "actions", "crm", "tasks", "audit", "automations", "triggers", "webhooks", "users", "roles", "sharedFilters"} {
+	for _, resource := range []string{"jobs", "storage", "metadata", "apiKeys", "actions", "crm", "tasks", "audit", "automations", "triggers", "webhooks", "users", "groups", "roles", "sharedFilters", "outgoing", "catalogs", "localization"} {
 		for _, action := range []string{"read", "create", "update"} {
-			if catalog.AllowsResource("admin", resource, action, actor) {
+			if catalog.AllowsSetting(resource, action, actor) {
 				result[resource] = append(result[resource], action)
 			}
 		}

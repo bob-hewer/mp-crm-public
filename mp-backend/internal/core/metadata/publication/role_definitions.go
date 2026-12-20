@@ -123,14 +123,15 @@ func upgradeWorkspaceRole(old metadata.RoleTemplate, keyManager bool) (template,
 	return withKeys(old.Admin["apiKeys"]["update"]), withKeys(keyManager)
 }
 
-// A new delegated operation starts disabled. The exception is scheduling
-// a record edit, which any record editor could do before jobs.create.
+// A new delegated operation starts disabled. Never turn the absence of
+// a historical jobs.create flag into permission to administer all queues.
 func upgradeDelegatedRole(c *metadata.Catalog, old, role metadata.RoleTemplate) metadata.RoleTemplate {
 	role.Admin = maps.Clone(role.Admin)
 	for resource, actions := range map[string][]string{
 		"audit": {"read"}, "automations": {"read", "create", "update"},
 		"triggers": {"update"}, "webhooks": {"update"},
-		"users": {"read"}, "roles": {"read"}, "sharedFilters": {"update"},
+		"users": {"read"}, "roles": {"read"}, "sharedFilters": {"update"}, "groups": {"read"},
+		"catalogs": {"read", "update"}, "localization": {"read", "update"}, "outgoing": {"read", "update"},
 	} {
 		if old.Admin[resource] != nil || role.Admin[resource] != nil {
 			continue
@@ -142,14 +143,14 @@ func upgradeDelegatedRole(c *metadata.Catalog, old, role metadata.RoleTemplate) 
 			}
 		}
 		if len(defaults) != 0 {
-			role.Admin[resource] = defaults
+			role.InheritSetting(resource, defaults)
 		}
 	}
 	if _, hadCreate := old.Admin["jobs"]["create"]; !hadCreate && c.ValidResourceAction("admin", "jobs", "create") {
 		jobs := role.Admin["jobs"]
 		if _, decided := jobs["create"]; !decided && jobs != nil {
 			role.Admin["jobs"] = maps.Clone(jobs)
-			role.Admin["jobs"]["create"] = true
+			role.Admin["jobs"]["create"] = false
 		}
 	}
 	return role
@@ -366,8 +367,12 @@ func (s *Service) SubmitRoleDefinition(ctx context.Context, p access.Principal, 
 	}
 	// Object defaults exist for compatibility with materialized sources.
 	// Editing a row must never propagate grants to every other object.
-	if !reflect.DeepEqual(definition.Objects, view.Definition.Objects) {
+	if !reflect.DeepEqual(definition.Objects, view.Definition.Objects) || !definition.ApplySettings(view.Definition) {
 		return records.ErrInvalid
+	}
+	raw, err = roleDocument(definition, nil)
+	if err != nil {
+		return err
 	}
 	src, err := s.sources(ctx)
 	if err != nil {

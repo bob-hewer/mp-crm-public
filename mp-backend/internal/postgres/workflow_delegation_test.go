@@ -44,6 +44,10 @@ func TestWorkflowGraphDelegation(t *testing.T) {
 		t.Fatal("graph update created a button", err)
 	}
 	r.publishAdminPolicy(t, "actions", `{"designer":{"create":{}}}`)
+	if _, err := r.SaveWorkflow(ctx, editor, "review", saved); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("created a button without view", err)
+	}
+	r.publishAdminPolicy(t, "actions", `{"designer":{"read":{},"create":{}}}`)
 	saved, err = r.SaveWorkflow(ctx, editor, "review", saved)
 	if err != nil {
 		t.Fatal(err)

@@ -150,8 +150,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "GET", rt.sessionAction(rt.transferHistory)
 	case "/admin/configuration/export", "/admin/configuration/preview", "/admin/configuration/apply":
 		method, action = "POST", rt.sessionAction(rt.nativeTransfer)
-	case "/admin/metadata/catalogs":
-		method, action = "PUT", rt.adminMetadata
+	case "/admin/metadata/catalogs", "/admin/metadata/localization":
+		method, action = "GET, PUT", rt.adminMetadata
 	case "/admin/metadata/preview":
 		method, action = "POST", rt.adminMetadata
 	case "/admin/metadata":

@@ -714,7 +714,7 @@ function RecordViews(props: Props & {
       <Calendar key={active} calendarKey={'view.' + schema.object + '.' + active} {...input} {...settings} resources={personal.resources?.[active]}
         pickResources={ids => personal.pickResources(active, ids)} />
     </Suspense> :
-    presentation === 'board' ? <Board {...input} {...settings} editCatalog={editModel} fixedPipeline={!!pipeline} order={order}
+    presentation === 'board' ? <Board {...input} {...settings} editCatalog={props.admin || canEditMetadata(workspace, 'catalogs')} fixedPipeline={!!pipeline} order={order}
       openLimit={openLimit} decoration={decoration} updateSettings={patch => updateSettings(
         active === 'board' && patch.groupBy && patch.groupBy !== group ? { ...patch, standaloneBoard: true } : patch
       )} /> :

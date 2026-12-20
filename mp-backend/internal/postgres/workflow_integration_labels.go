@@ -46,7 +46,7 @@ func (t *recordTx) workflowIntegrationLabels(d *workflows.Draft) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	if err := t.workflowGrant("apiKeys", "update"); errors.Is(err, records.ErrForbidden) {
+	if err := t.workflowGrant("outgoing", "read"); errors.Is(err, records.ErrForbidden) {
 		return nil
 	} else if err != nil {
 		return err

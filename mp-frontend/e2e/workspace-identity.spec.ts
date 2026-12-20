@@ -11,6 +11,11 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   const studio = '39b872e7-9ef8-4a8f-a6cc-1bf43b3db027'
   const actions = ['read', 'update']
   const definition = {
+    settings: {
+      schema: { read: true, update: false }, automation: { read: false, update: false },
+      access: { read: false, update: false }, integrations: { read: true, update: true },
+      system: { read: false, update: false },
+    },
     objects: { ownerField: 'createdBy', actions: {
       create: 'none', read: 'all', update: 'own', delete: 'none', assign: 'all', relate: 'all',
       read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
@@ -102,6 +107,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     expect(req.postDataJSON()).toEqual({ revision, definition: { ...definition,
       admin: { ...definition.admin, crm: { read: false }, tasks: { read: false } },
+      settings: { ...definition.settings, integrations: { read: true, update: true, denyUpdate: ['apiKeys'] } },
       files: { logs: { read: true, delete: false } }, deniedBookingResources: [studio] },
       policies: {
         Task: [{ roleId: id, action: 'read', scope: 'all', fieldAccess: { deadline: 'none' } }],
@@ -128,12 +134,30 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   await expect(page).toHaveURL('/crm/Role/record/' + id)
   await card.getByRole('button', { name: 'Role permissions' }).click()
   await page.setViewportSize({ width: 390, height: 420 })
-  await dialog.getByRole('checkbox', { name: 'Read · Logs' }).click()
+  const matrix = dialog.getByRole('table', { name: 'Settings' })
+  await expect(matrix.getByRole('columnheader')).toHaveText(['Section', 'View', 'Edit'])
+  await matrix.getByRole('button', { name: 'Integrations' }).click()
+  const api = matrix.getByRole('combobox', { name: 'Edit · API' })
+  await api.click()
+  await expect(page.getByRole('option')).toHaveText(['Same as section', 'No'])
+  await page.getByRole('option', { name: 'No' }).click()
+  await expect(api).toHaveText('No')
+  const parent = matrix.getByRole('combobox', { name: 'Edit · Integrations' })
+  await parent.click()
+  await page.getByRole('option', { name: 'No' }).click()
+  await expect(api).toHaveCount(0)
+  await parent.click()
+  await page.getByRole('option', { name: 'Yes' }).click()
+  await expect(api).toHaveText('No')
+  await expect(matrix.getByRole('combobox', { name: 'Edit · Outgoing webhooks' })).toHaveText('Same as section')
+  const transfers = dialog.getByRole('table', { name: 'File transfers via API' })
+  await transfers.getByRole('combobox', { name: 'Download · Logs' }).click()
+  await page.getByRole('option', { name: 'Yes' }).click()
   const save = dialog.getByRole('button', { name: 'Save', exact: true })
   await expect(save).toBeInViewport({ ratio: 1 })
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(dialog.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
+  await expect(transfers.getByRole('combobox', { name: 'Download · Logs' })).toHaveText('Yes')
   for (const tab of ['CRM', 'Tasks']) {
     await dialog.getByRole('tab', { name: tab }).click()
     if (tab === 'CRM') {
@@ -260,18 +284,21 @@ test('directory and settings grants open only the permitted tabs without adminis
       type: 'ready', cursor: 1, selection: 1, page: { items, order: items.map(item => item.id), total: items.length, nextCursor: '' },
     })))
   })
-  for (const [resource, visible] of Object.entries({ users: ['Users and access'], roles: ['Users and access'], metadata: ['Objects', 'Catalogs', 'Translations'] })) {
+  for (const [resource, visible] of Object.entries({
+    users: ['Users and access'], roles: ['Users and access'], groups: ['Users and access'],
+    metadata: ['Objects'], catalogs: ['Catalogs'], localization: ['Translations'],
+  })) {
     grant = resource
     await page.goto('/crm/profile')
     for (const name of visible) await expect(entry(name)).toBeVisible()
     for (const name of ['Users and access', 'Objects', 'Catalogs', 'Translations', 'Metadata', 'System', 'Data transfer']) {
       if (!visible.includes(name)) await expect(entry(name)).toHaveCount(0)
     }
-    if (resource !== 'metadata') {
+    if (visible.includes('Users and access')) {
       await entry('Users and access').click()
-      await expect(page).toHaveURL(resource === 'users' ? '/crm/User' : '/crm/Group')
+      await expect(page).toHaveURL(resource === 'users' ? '/crm/User' : resource === 'groups' ? '/crm/Group' : '/crm/Role')
       const tabs = page.getByRole('tablist', { name: 'Users and access' })
-      await expect(tabs.getByRole('tab')).toHaveText(resource === 'users' ? ['Users'] : ['Groups', 'Roles'])
+      await expect(tabs.getByRole('tab')).toHaveText(resource === 'users' ? ['Users'] : resource === 'groups' ? ['Groups'] : ['Roles'])
       await expect(page.getByRole('button', { name: /Accounts|Invitation/ })).toHaveCount(0)
       if (resource === 'users') {
         await page.getByRole('button', { name: 'Record actions · Jordan Riley' }).click()
@@ -437,6 +464,11 @@ test('an administrator copies a role from its row and edits the copy after a key
   const revision = '5'.repeat(64)
   const id = '04bf837b-a616-4f7f-a002-6cdbde835dea'
   const definition = {
+    settings: {
+      schema: { read: true, update: false }, automation: { read: false, update: false },
+      access: { read: false, update: false }, integrations: { read: true, update: true },
+      system: { read: false, update: false },
+    },
     objects: { ownerField: 'createdBy', actions: Object.fromEntries(['create', 'read', 'update', 'delete',
       'assign', 'relate', 'read_feed', 'comment', 'attach', 'protected_fields'].map(action => [action, 'none'])) },
     admin: { crm: { read: true }, tasks: { read: false } }, files: {},

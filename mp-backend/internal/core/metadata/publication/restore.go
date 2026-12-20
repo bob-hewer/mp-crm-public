@@ -68,7 +68,7 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 			return "", transfer.SectionError("legacy_permission")
 		}
 		next, _ := current.RoleDefinition(metadata.GeneralRoleKey)
-		if err := restoreAdminGrants(current, next, grants); err != nil {
+		if err := restoreAdminGrants(current, &next, grants); err != nil {
 			return "", err
 		}
 		base, err := previousRecipe(src.prior[metadata.GeneralRoleTemplatePath])
@@ -92,7 +92,7 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 		// A migrated role starts with no future grants. Per-object rights below
 		// are complete snapshots, independent from the destination's defaults.
 		t := current.EmptyRoleDefinition()
-		if err := restoreAdminGrants(current, t, plan.Admin[id]); err != nil {
+		if err := restoreAdminGrants(current, &t, plan.Admin[id]); err != nil {
 			return "", err
 		}
 		admin, files, err := current.MaterializeRoleResources(src.roles, key, t, source)
@@ -156,7 +156,7 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	return revision, err
 }
 
-func restoreAdminGrants(c *metadata.Catalog, t metadata.RoleTemplate, grants map[string]map[string]bool) error {
+func restoreAdminGrants(c *metadata.Catalog, t *metadata.RoleTemplate, grants map[string]map[string]bool) error {
 	for res, actions := range grants {
 		for op, allow := range actions {
 			if t.Admin[res] == nil || !c.ValidResourceAction("admin", res, op) {
@@ -165,5 +165,6 @@ func restoreAdminGrants(c *metadata.Catalog, t metadata.RoleTemplate, grants map
 			t.Admin[res][op] = allow
 		}
 	}
+	t.UpgradeSettings(true)
 	return nil
 }
