@@ -56,6 +56,7 @@ type Providers struct {
 	ClientIP          *clientip.Resolver
 	LoginRestrictions LoginRestrictions
 	Attachments       httpapi.Public
+	StorageProbe      func(context.Context, string) (bool, error)
 	StorageStatus     func(context.Context, string) ([]storage.PurposeStatus, error)
 	StorageFolders    storage.FolderBrowser
 	Storage           httpapi.AdminProvider
@@ -108,7 +109,7 @@ func NewRouter(trustedOrigin string, p Providers) *Router {
 		environment: p.Environment,
 		attachments: p.Attachments,
 		storage: httpapi.Admin{
-			Provider: p.Storage, Status: p.StorageStatus, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
+			Provider: p.Storage, Status: p.StorageStatus, Probe: p.StorageProbe, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
 			Decode: decodeLimitedBody, JSON: reply, Error: reject,
 		},
 		records: p.RecordAPI,

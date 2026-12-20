@@ -84,6 +84,7 @@ func jobAndStorageSchemas() map[string]obj {
 		return object(props, "id", "group", "kind", "state", "attempts", "processed", "createdAt")
 	}
 	return map[string]obj{
+		"StorageProbe":      object(obj{"id": stringType, "reachable": boolean}, "id", "reachable"),
 		"StorageHealth":     object(obj{"id": stringType, "type": adapter, "health": obj{"enum": []string{"healthy", "degraded", "unavailable"}}, "reachable": boolean, "pendingCopies": count}, "id", "type", "health", "reachable", "pendingCopies"),
 		"StorageStatus":     object(obj{"purpose": purpose, "primary": ref("StorageHealth"), "replica": obj{"oneOf": []obj{ref("StorageHealth"), {"type": "null"}}}}, "purpose", "primary", "replica"),
 		"StorageFolderList": folderInput(false), "StorageFolderCreate": folderInput(true),
@@ -118,6 +119,8 @@ func addJobOrStorageSuccess(r endpoint, success obj) {
 		schema = "StorageFolderPage"
 	case "/admin/storage/folders/create":
 		schema = "StorageFolder"
+	case "/admin/storage/connections/{id}/status":
+		schema = "StorageProbe"
 	case "/admin/storage/status":
 		schema = "StorageStatus"
 		list = true

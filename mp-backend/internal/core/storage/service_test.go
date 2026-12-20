@@ -152,6 +152,7 @@ func (r *memoryStore) RepairStatus(_ context.Context, p, id string) (int64, bool
 type diskDriver struct {
 	mu      sync.Mutex
 	down    map[string]bool
+	probes  []string
 	entered chan string
 	release chan struct{}
 }
@@ -159,6 +160,7 @@ type diskDriver struct {
 func (d *diskDriver) Probe(_ context.Context, c Config) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.probes = append(d.probes, c.Root)
 	if d.down[c.Root] {
 		return errors.New("secret adapter error")
 	}
@@ -214,6 +216,29 @@ func fixture(t *testing.T) (*Service, *memoryStore, *diskDriver, *bytes.Buffer) 
 	s := NewService(r, d, log.New(buf, "", 0))
 	s.now = func() time.Time { return r.now }
 	return s, r, d, buf
+}
+
+func TestProbeConnectionTargetsUnusedDestinationAndReportsRecovery(t *testing.T) {
+	s, store, driver, logs := fixture(t)
+	root := t.TempDir()
+	store.dirs["unused"] = root
+	driver.down[root] = true
+	if up, err := s.ProbeConnection(t.Context(), "unused"); err != nil || up {
+		t.Fatal("provider failure", up, err)
+	}
+	delete(driver.down, root)
+	if up, err := s.ProbeConnection(t.Context(), "unused"); err != nil || !up {
+		t.Fatal("recovered connection", up, err)
+	}
+	if _, err := s.ProbeConnection(t.Context(), "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("missing connection", err)
+	}
+	if len(driver.probes) != 2 || driver.probes[0] != root || driver.probes[1] != root {
+		t.Fatal("unexpected probes", driver.probes)
+	}
+	if strings.Contains(logs.String(), "secret") {
+		t.Fatal("provider error leaked")
+	}
 }
 
 func TestUploadLimitAppliesToNewFilesOnly(t *testing.T) {

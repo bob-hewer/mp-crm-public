@@ -43,6 +43,7 @@ var browserOperations = []endpoint{
 	{"POST", "/admin/storage/connections", "Create a storage connection", "201", "StorageConnectionInput"},
 	{"DELETE", "/admin/storage/connections/{id}", "Remove an unused storage connection", "204", ""},
 	{"PUT", "/admin/storage/connections/{id}/credentials", "Replace storage credentials", "204", "StorageCredentials"},
+	{"GET", "/admin/storage/connections/{id}/status", "Check read access to one connection without testing writes or capacity", "200", ""},
 	{"GET", "/admin/storage/status", "Check assigned primary and replica connections", "200", ""},
 	{"GET", "/admin/storage/assignments", "List storage assignments", "200", ""},
 	{"PUT", "/admin/storage/assignments/{purpose}", "Assign storage for a purpose", "204", "StorageSelection"},

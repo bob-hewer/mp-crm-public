@@ -513,6 +513,11 @@ func browserOperation(r endpoint) obj {
 			responses[code] = webError(code)
 		}
 	}
+	if r.path == "/admin/storage/connections/{id}/status" {
+		for _, code := range []string{"400", "401", "403", "404", "503"} {
+			responses[code] = webError(code)
+		}
+	}
 	if r.path == "/admin/storage/folders/list" || r.path == "/admin/storage/folders/create" {
 		for _, code := range []string{"400", "401", "403", "404", "413", "415", "503"} {
 			responses[code] = webError(code)

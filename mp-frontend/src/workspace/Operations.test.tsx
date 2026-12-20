@@ -7,6 +7,7 @@ import { createI18n } from '../i18n'
 import { Audit } from './Audit'
 import { Environment } from './Environment'
 import { Jobs } from './Jobs'
+import { Storage } from './Storage'
 
 const id = '97ea885b-49f0-49d5-87be-7e4584dfed8a'
 const record = '3b4dafc3-e753-4841-9c64-2656fa0ca895'
@@ -397,4 +398,25 @@ it.each([false, true])('queues a versioned patch and retries it unchanged after 
   await dialog.findByText('Job queued')
   expect(keys).toEqual([keys[0], keys[0]])
   expect(screen.getByRole('dialog')).toHaveTextContent(id)
+})
+
+it('explains a changed storage destination and keeps replacement credentials private for correction', async () => {
+  const path = 'admin/storage/connections'
+  const fetch = mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET ' + path) return Response.json([{ id, name: 'Accounting', type: 's3' }])
+    if (target === 'GET admin/storage/assignments') return Response.json([])
+    expect(target).toBe('PUT ' + path + '/' + id + '/credentials')
+    return Response.json({ error: 'storage_conflict' }, { status: 409 })
+  })
+  await click('Replace credentials')
+  for (const [field, value] of [['Bucket', 'other'], ['Access key ID', 'replacement'], ['Secret access key', 'new-secret']]) {
+    fireEvent.change(screen.getByLabelText(field), { target: { value } })
+  }
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The destination must stay the same')
+  expect(screen.getByLabelText('Bucket')).toHaveValue('other')
+  expect(screen.getByLabelText('Secret access key')).toHaveAttribute('type', 'password')
+  expect(screen.getByLabelText('Secret access key')).toHaveValue('new-secret')
+  expect(screen.getByRole('alert')).not.toHaveTextContent('new-secret')
+  expect(fetch).toHaveBeenCalledTimes(3)
 })
