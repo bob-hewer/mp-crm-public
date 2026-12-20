@@ -105,7 +105,7 @@ test('CRM stays accessible alongside Tasks before import and with all objects hi
   const home = page.getByRole('tab', { name: 'Overview' })
   await expect(home).toBeVisible()
   await expect(page).toHaveURL('/crm/dashboard?view=mine#today')
-  const archive = page.getByRole('button', { name: 'Archive import', exact: true })
+  const archive = page.getByRole('button', { name: 'Data transfer', exact: true })
   await expect(archive).toBeVisible()
   await rail.getByRole('button', { name: 'Tasks', exact: true }).click()
   await expect(page).toHaveURL('/crm/tasks')
@@ -113,7 +113,7 @@ test('CRM stays accessible alongside Tasks before import and with all objects hi
   await expect(home).toBeVisible()
   await expect(archive).toBeVisible()
   await archive.click()
-  await expect(page).toHaveURL('/crm/backup')
+  await expect(page).toHaveURL('/crm/settings/transfer')
   clean = false
   await page.goto('/crm/tasks')
   await crm.click()

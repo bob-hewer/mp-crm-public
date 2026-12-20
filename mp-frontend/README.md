@@ -37,7 +37,7 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 | `/crm/general`, `/crm/settings/catalogs`, `/crm/settings/localization` | Set instance defaults, open catalogs or manage translations. A non-administrator using the older General link can still change their time zone in Interface and region. |
 | `/crm/User`, `/crm/Group`, `/crm/Role` | Switch permitted directories in Users and access. |
 | `/crm/integrations`, `/crm/storage` | Open Integrations or the Storage tab of System. |
-| `/crm/settings/transfer`, `/crm/backup` | Access configuration transfer and archive import under Data transfer. |
+| `/crm/settings/transfer`, `/crm/settings/export` | Under [Data transfer](../docs/architecture/RECORD_EXCHANGE.md#portable-configuration), import JSON or ZIP and export a JSON selection. The older `/crm/backup` route opens Import. |
 | `/crm/workflows` | Launch an available [automation](../docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser), answer an assignment or inspect [run history](../docs/architecture/GO_WORKFLOWS.md#execution-and-recovery). Administrators can inspect runs across accounts, including automated starts, and delegate draft management. |
 | `/crm/workflows/:key`, `/crm/workflow-actions` | Edit a process graph or configure its manual actions with the corresponding [grants](../docs/architecture/ACL.md#file-and-administration-permissions). |
 | `/crm/jobs` | Open [background jobs](../docs/architecture/GO_JOBS_API.md#operating-the-queues) with administrator or delegated permissions. |

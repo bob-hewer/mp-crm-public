@@ -67,7 +67,6 @@ const Builder = lazy(async () => ({ default: (await import('./Builder')).Builder
 const adminScreens = {
   storage: lazy(async () => ({ default: (await import('./Storage')).Storage })),
   integrations: lazy(async () => ({ default: (await import('./Integrations')).Integrations })),
-  backup: lazy(async () => ({ default: (await import('./Backup')).Backup })),
   jobs: lazy(async () => ({ default: (await import('./Jobs')).Jobs })),
   audit: lazy(async () => ({ default: (await import('./Audit')).Audit })),
 }
@@ -488,7 +487,8 @@ function WorkspaceContent({ session, appearance }: Props) {
               <Dashboard {...screen} preferences={preferences} items={standalone} open={open}
                 emptyActions={!first && canVisit('settings') && <div className="flex flex-wrap justify-center gap-2">
                   <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />
-                  {admin && <ButtonControl label={i18n._('backup.title')} appearance={action} onClick={() => go('/backup')} />}
+                  {canVisit('transfer') && <ButtonControl label={i18n._('settings.dataTransfer')} appearance={action}
+                    onClick={() => go('/settings/transfer')} />}
                 </div>} /> :
             object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
             object === 'workflows' && !section && new URLSearchParams(search).get('tab') === 'inbox' ?
@@ -500,8 +500,9 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canWebhook={allowed('webhooks', 'update')} canAddAction={allowed('actions', 'create')}
                 canEditAction={allowed('actions', 'update')} /> :
             object === 'navigation' ? <Navigate replace to="/crm" /> :
+            object === 'backup' && canVisit('transfer') ? <Navigate replace to={'/crm/settings/transfer' + search + hash} /> :
             AdminScreen && object && canVisit(object) ?
-              <AdminScreen {...screen} onRestored={onRestored} admin={admin}
+              <AdminScreen {...screen} admin={admin}
                 canCreate={allowed(object === 'jobs' ? 'jobs' : 'apiKeys', 'create')}
                 canRead={object === 'storage' || object === 'jobs' ? allowed(object, 'read') :
                   object === 'integrations' ? allowed('apiKeys', 'read') : admin}

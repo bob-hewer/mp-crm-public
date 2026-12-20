@@ -1,5 +1,5 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { IconArrowLeft, IconCheck, IconPlus, IconTrash } from '@tabler/icons-react'
+import { IconArrowLeft, IconArrowsExchange, IconCheck, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
@@ -30,14 +30,14 @@ import { PublishedFields } from './BuilderPublished'
 import { BuilderRelationDialog } from './BuilderRelationDialog'
 import { peerChanged, relationDocuments, updateSide, type RelationEdit, type RelationEdits } from './builder-relations'
 import { TableReview, useTablePublication, type TableChanges } from './BuilderRelationTables'
-import { BuilderTransfer, TransferDialog } from './BuilderTransfer'
+import { BuilderTransfer } from './BuilderTransfer'
 import { PipelineSettings } from './PipelineSettings'
 import { defaultPipelineLabel } from './pipeline'
 import { defaultAssignee } from './pipeline-editor'
 import { FieldEditor, Toggle, useBuilderLabels } from './BuilderFields'
 import {
   caption, compileFields, conditionChoices, creationTypes, existingFieldKeys, fieldProblem, normalizeViewBindings, objectValue, withSetting,
-  applyFieldCaptions, manager, managerCaptions, multipleRelation, newField, policy, relationType, setting,
+  applyFieldCaptions, multipleRelation, newField, policy, relationType, setting,
   captionTarget, primaryCardFields, titleName, withTranslation, type NewTitle,
   ImpreciseSource, retype, type Definition, type DraftField, type Manager, type ObjectSummary,
   type CatalogEdits, type Publication,
@@ -48,7 +48,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { objectKey } from './schema'
 import { useTagCatalog } from './tag-catalog'
 import { useAutosave } from './useAutosave'
-import { useObjectSource, usePublication } from './builder-publication'
+import { useBuilderCatalog, useObjectSource, usePublication } from './builder-publication'
 
 type Props = {
   dark: boolean
@@ -62,7 +62,6 @@ type Props = {
   onRestored?: () => void
 }
 
-const path = 'admin/metadata'
 const editing = { ...quiet, staleTime: Infinity }
 
 function Failure({ dark, error, reload, deleting, autosave, retry }: {
@@ -91,19 +90,25 @@ function Failure({ dark, error, reload, deleting, autosave, retry }: {
 export function Builder(props: Props) {
   const { t } = useBuilderLabels(props.dark)
   return <NotificationProvider label={t('builder')} closeLabel={t('close')} dark={props.dark}>
-    <ObjectManager key={props.object} {...props} />
+    <BuilderPage key={props.object} {...props} />
   </NotificationProvider>
 }
 
-function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
-  const props = { ...rest, admin, canManage }
-  const subject = useSubject()
+function BuilderPage({ admin = true, canManage = true, ...props }: Props) {
+  const { t } = useBuilderLabels(props.dark)
+  const [selected, setSelected] = useState(props.object)
+  if (selected === 'transfer' || selected === 'export') {
+    if (!admin || !canManage) return <Alert dark={props.dark} tone="error" title={t('denied')} />
+    return <BuilderTransfer {...props} admin={admin} canManage={canManage} importing={selected === 'transfer'} />
+  }
+  return <ObjectManager {...props} admin={admin} canManage={canManage} object={selected} onSelect={props.onSelect ?? setSelected} />
+}
+
+function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage' | 'onSelect'>>) {
+  const { admin, canManage, dark, object: selected, onSelect: select } = props
   const canTransfer = admin && canManage
-  const { dark, object } = props
   const { t, i18n, b, action } = useBuilderLabels(dark)
-  const [selected, setSelected] = useState(object)
   const [operation, setOperation] = useState<{ key: string; deleting: boolean }>()
-  const select = props.onSelect ?? setSelected
   const [translated, translate] = useWorkspaceState('settings.localization', z.string().optional(), undefined)
   const [picked, pick] = useWorkspaceState('settings.catalog', z.union([z.literal('tags'), z.guid()]).optional(), undefined)
   const [addingCatalog, setAddingCatalog] = useState(false)
@@ -123,11 +128,8 @@ function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
   }
   useDraftGuard(dirty)
   const reload = () => leave(() => reset(value => value + 1))
-  const result = useQuery({
-    ...editing, queryKey: ['crm', 'builder', subject, admin, canManage, generation],
-    enabled: !dirty || !!selected && selected !== 'new',
-    queryFn: async ({ signal }) => manager.parse(await request(path, { method: 'GET' }, signal)),
-    select: (data: Manager) => managerCaptions(data, i18n.locale),
+  const result = useBuilderCatalog({
+    locale: i18n.locale, admin, canManage, generation, enabled: !dirty || !!selected && selected !== 'new',
   })
   const data = result.data
   const directory = selected === 'catalogs'
@@ -145,7 +147,7 @@ function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
     pick(undefined)
   }
   const creating = canManage && (selected === 'new' || !selected && !data?.objects.length)
-  const denied = selected === 'new' && !canManage || selected === 'transfer' && !canTransfer
+  const denied = selected === 'new' && !canManage
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className="min-h-0 flex-1 overflow-auto p-3 sm:p-5">
       <div className="mx-auto grid max-w-[960px] gap-4">
@@ -154,10 +156,10 @@ function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
             onClick={() => leave(() => languageObject ? translate(undefined) : select(undefined))} />}
           <h1 className="text-xl font-semibold">{selected === 'catalogs' ? b('optionCatalogs') : current ? caption(current) :
             selected === 'metadata' ? b('metadata') : selected === 'localization' ? b('translations') :
-            selected === 'transfer' ? b('transfer') : data && creating ? b('newObject') : t('builder')}</h1>
+            data && creating ? b('newObject') : t('builder')}</h1>
           {data && !selected && canTransfer && <div className="ms-auto">
-            <BuilderTransfer data={data} dark={dark} csrfToken={props.csrfToken} onPublished={props.onPublished}
-              onRestored={props.onRestored} />
+            <ButtonControl label={b('transfer')} appearance={action} leading={<IconArrowsExchange />}
+              onClick={() => leave(() => select('transfer'))} />
           </div>}
         </header>
         {result.isError && !data ? <Failure error={result.error} dark={dark} reload={reload} /> :
@@ -169,7 +171,6 @@ function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
             remove={canTransfer ? key => setOperation({ key, deleting: true }) : undefined} /> :
           selected === 'metadata' ? <BuilderMetadata dark={dark} data={data} open={select} reload={reload} /> :
           selected === 'localization' && !languageObject ? <TranslationDirectory readOnly={!canTransfer} dark={dark} objects={data.objects} open={translate} /> :
-          selected === 'transfer' ? <TransferDialog {...props} data={data} standalone close={() => select(undefined)} /> :
           directory ? <>
             <CatalogDirectory dark={dark} data={data} tags={tags.data}
               open={id => id === 'new' ? setAddingCatalog(true) : pick(id)} canManage={canManage} />

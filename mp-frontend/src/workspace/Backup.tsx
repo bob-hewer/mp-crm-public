@@ -1,21 +1,18 @@
 import { IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import { AttachmentControl } from '../ui/AttachmentControl'
+import { useDraftGuard } from '../unsaved'
+import { ButtonControl } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
-import { CrmField } from '../ui/CrmField'
 import { CheckboxControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
-import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
 import { textClasses } from '../ui/typography'
-import { SettingsDialogActions } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { BackupWarnings, mergeWarnings, warningReport } from './BackupWarnings'
 import { TextEntry } from './BuilderFields'
@@ -48,13 +45,9 @@ function matchesReview(result: z.infer<typeof review>, selected: string[], compl
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   onRestored?: () => void
-  embedded?: {
-    dialog: boolean
-    file: File
-    mutationKey: readonly string[]
-    onReset: () => void
-    onBack: () => void
-  }
+  file: File
+  picker: (disabled: boolean) => ReactNode
+  onReset: () => void
 }
 
 function importProblem(error: unknown, applying: boolean, complete: boolean) {
@@ -81,24 +74,21 @@ function importProblem(error: unknown, applying: boolean, complete: boolean) {
   if (applying) return 'uncertain'
 }
 
-export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
+export function Backup({ dark, csrfToken, file, picker, onReset, onRestored }: Props) {
   const { i18n, t, action, primary, problem } = useLabels(dark)
   const b = (key: string) => i18n._('backup.' + key)
-  const secondary = embedded?.dialog ? dialogSecondary(dark) : { ...action, size: 'md' } as const
+  const secondary = { ...action, size: 'md' } as const
   const submit = { ...primary, size: 'md' } as const
   const messages = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const client = useQueryClient()
-  const [localFiles, choose] = useState<File[]>([])
-  const files = embedded ? [embedded.file] : localFiles
-  const operation = { ...quiet, mutationKey: embedded?.mutationKey }
   const [selection, select] = useState<string[]>([])
   const [restore, setRestore] = useState(false)
   const [search, setSearch] = useState('')
   const [mappings, replace] = useState<Replacement[]>([])
-  const invalidFile = files.length > 1 || files.length === 1 && (!files[0].size || files[0].size > maxBytes)
-  const send = { method: 'POST', contentType: 'application/zip', csrfToken, body: files[0] } as const
+  const invalidFile = !file.size || file.size > maxBytes
+  const send = { method: 'POST', contentType: 'application/zip', csrfToken, body: file } as const
   const inspect = useMutation({
-    ...operation,
+    ...quiet,
     mutationFn: async () => {
       const info = inventory.parse(await request(endpoint + 'sections', send))
       const keys = [...info.selected, ...info.unsupported]
@@ -138,7 +128,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
     mappings.findIndex(pair => pair.source === source) !== index ? 'duplicate' : undefined
   const invalidMapping = mappings.some(({ source, target }, index) => invalidSource(source, index) || !uuid.safeParse(target).success)
   const preview = useMutation({
-    ...operation,
+    ...quiet,
     mutationFn: async () => {
       // An omitted selection means all sections on the server. Never send an empty selection.
       if (!selected.length || !complete && invalidMapping) throw new RecordRequestError(400, 'invalid_import')
@@ -157,14 +147,14 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
     },
   })
   const verify = useMutation({
-    ...operation,
+    ...quiet,
     mutationFn: async () => catalog.parse(await request('admin/metadata', { method: 'GET' })),
-    // Refetching the parent builder during an outage would replace the receipt
-    // and its retry action with the builder's loading error.
+    // Keep the receipt available for retry if the catalog cannot be read.
+    // Refetching the workspace during an outage could replace it with an error.
     onSettled: (_, error) => client.invalidateQueries({ queryKey: ['crm'], refetchType: error ? 'none' : 'active' }),
   })
   const apply = useMutation({
-    ...operation,
+    ...quiet,
     mutationFn: async () => {
       const confirmed = preview.data
       if (!confirmed) throw new RecordRequestError(400, 'invalid_import')
@@ -201,6 +191,7 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
   const diagnostic = issues.some(issue => issue.code.startsWith('legacy_') || complete && issue.code.startsWith('task_'))
     ? complete ? 'restoreIssues' : 'invalidDefinitions' : importProblem(error, apply.isError, complete)
   const receipt = apply.data
+  useDraftGuard(busy || !receipt)
   const result = receipt ?? preview.data?.result
   const summary = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -219,15 +210,6 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
     apply.reset()
     verify.reset()
   }
-  function changeFiles(next: File[]) {
-    reset()
-    inspect.reset()
-    choose(next)
-    select([])
-    replace([])
-    setRestore(false)
-    setSearch('')
-  }
   function editMapping(index: number, patch: Partial<Replacement>) {
     reset()
     replace(mappings.map((row, i) => i === index ? { ...row, ...patch } : row))
@@ -236,135 +218,124 @@ export function Backup({ dark, csrfToken, embedded, onRestored }: Props) {
     {busy && !receipt && (apply.isPending || preview.isPending
       ? <span role="status">{b(apply.isPending ? 'applying' : 'previewing')}</span>
       : <ShellLoading>{t('loading')}</ShellLoading>)}
-    {embedded && !embedded.dialog && <ButtonControl label={t('back')} appearance={secondary} disabled={busy} onClick={embedded.onBack} />}
     {receipt ? !complete && <ButtonControl label={b('next')} appearance={secondary} disabled={busy}
-      onClick={embedded?.onReset ?? (() => changeFiles([]))} />
-      : !inspect.data ? <ButtonControl label={b('inspect')} appearance={submit} disabled={busy || !files.length || invalidFile}
+      onClick={onReset} />
+      : !inspect.data ? <ButtonControl label={b('inspect')} appearance={submit} disabled={busy || invalidFile}
       onClick={() => inspect.mutate()} /> :
       preview.data ? <ButtonControl label={b(incomplete ? 'applyIncomplete' : complete ? 'applyRestore' : 'apply')}
         appearance={submit} disabled={busy} onClick={() => apply.mutate()} /> :
         (complete || !!available.length) && <ButtonControl label={b('preview')} appearance={submit}
           disabled={busy || !selected.length || !complete && invalidMapping} onClick={() => { apply.reset(); preview.mutate() }} />}
   </>
-  return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className={embedded ? 'min-w-0' : 'min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)'} aria-label={b('title')}>
-      <div className="mx-auto grid max-w-3xl min-w-0 grid-cols-1 gap-4">
-        {!embedded && <h1 className="text-xl font-semibold">{b('title')}</h1>}
-        {!receipt && <header className="grid gap-2">
-          <p>{b('scope')}</p>
-          {!embedded && <Link className={textClasses('link')} to="/crm/settings/transfer">{b('transfer')}</Link>}
-        </header>}
-        {embedded && invalidFile && <Alert dark={dark} tone="error" title={b('invalidFile')} />}
-        {!embedded && !receipt && <CrmField fieldType="files" standalone dark={dark} widthUnits="full" disabled={busy}
-          label={b('file')} issue={invalidFile ? b('invalidFile') : undefined}>
-          {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeFiles} removeLabel={t('remove')} />}
-        </CrmField>}
-        {!receipt && inspect.data?.restoreAvailable && <CheckboxControl appearance={secondary} label={b('restore')}
-          checked={complete} disabled={busy} onCheckedChange={checked => {
-            reset()
-            setSearch('')
-            setRestore(checked)
-          }} />}
-        {inspect.data && <>
-          {!receipt && <p className="text-sm text-muted">{b(complete ? 'restoreHint' : 'exclusions')}</p>}
-          {!receipt && inspect.data.restoreAvailable === false && !!unsupported.length &&
-            <Alert tone="info" dark={dark} title={b('partialOnly')} />}
-          {!!sectionKeys.length && <CardSection dark={dark} key={receipt ? 'receipt' : complete ? 'all' : 'excluded'}
-            expanded={!receipt && (complete || sectionKeys.length <= 3)} title={sectionTitle + ' · ' + sectionKeys.length}>
-            {sectionKeys.length > 10 && <TextEntry label={b('findSection')} dark={dark} required={false} value={search} change={setSearch} />}
-            <RecordTable data={sectionRows} rowId={row => row.key} label={sectionTitle} emptyLabel={b('noMatches')}
-              virtual={sectionRows.length > 10 ? { height: 320, criteria: search } : undefined}
-              columns={[
-                { id: 'name', header: b('section'), cell: ({ row }) => <span className="whitespace-normal wrap-anywhere">{row.original.name}</span> },
-                { id: 'key', header: b('sectionKey'), cell: ({ row }) => <span className="whitespace-normal wrap-anywhere">{row.original.key}</span> },
-              ]} />
-          </CardSection>}
-        </>}
-        {!receipt && inspect.data && !complete && <>
-          {!available.length ? <Alert dark={dark} tone="info" title={b('none')} /> : <>
-            <section className="grid gap-2">
-              <header className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-semibold">{b('selection')}</h2>
-                <ButtonControl label={selection.length === available.length ? t('clear') : t('selectAll')}
-                  disabled={busy} appearance={secondary}
-                  onClick={() => { reset(); select(selection.length === available.length ? [] : available) }} />
-              </header>
-              <div className="max-h-80 overflow-auto">
-                <RecordList readOnly label={b('selection')} emptyLabel={b('none')} data={Array.from(byObject)}
-                  rowId={([object]) => object}>
-                  {([, keys]) => <div className="grid min-w-0 flex-1 gap-x-3 whitespace-normal sm:grid-cols-2">
-                    {keys.map(key => <CheckboxControl key={key} appearance={secondary} label={sectionName(key)} disabled={busy}
-                      checked={selection.includes(key)} onCheckedChange={checked => {
-                        reset()
-                        select(checked ? [...selection, key] : selection.filter(item => item !== key))
-                      }} />)}
-                  </div>}
-                </RecordList>
-              </div>
-            </section>
-            <section className="grid gap-2">
-              <h2 className="font-semibold">{b('mapping')}</h2>
-              <p className="text-sm text-muted">{b('mappingHint')}</p>
-              {!!mappings.length && <RecordList readOnly label={b('mapping')} emptyLabel={t('empty')}
-                data={mappings.map((pair, index) => ({ ...pair, index }))} rowId={row => String(row.index)}>
-                {({ source, target, index }) => {
-                  const issue = invalidSource(source, index)
-                  return <div className="grid min-w-0 flex-1 items-start gap-2 whitespace-normal sm:grid-cols-[1fr_1fr_auto]">
-                    <TextEntry dark={dark} label={b('source')} disabled={busy} value={source}
-                      issue={source && issue ? b(issue) : undefined} change={value => editMapping(index, { source: value.trim().toLowerCase() })} />
-                    <TextEntry dark={dark} label={b('target')} disabled={busy} value={target}
-                      issue={target && !uuid.safeParse(target).success ? b('invalidId') : undefined}
-                      change={value => editMapping(index, { target: value.trim().toLowerCase() })} />
-                    <ButtonControl label={t('remove')} appearance={secondary} iconOnly leading={<IconTrash />} disabled={busy}
-                      onClick={() => { reset(); replace(mappings.filter((_, i) => i !== index)) }} />
-                  </div>
-                }}
-              </RecordList>}
-              <div><ButtonControl label={b('map')} appearance={secondary} leading={<IconPlus />} disabled={busy}
-                onClick={() => { reset(); replace([...mappings, { source: '', target: '' }]) }} /></div>
-            </section>
-          </>}
-        </>}
-        {result && <div ref={summary}>
-          <Alert inline dark={dark} tone={incomplete ? 'warning' : receipt ? 'success' : 'info'} title={b(summaryTitle)}
-            description={<span className="grid gap-1">
-              {!receipt && <span>{b('previewHint')}</span>}
-              {!complete && <span>{result.selected.map(sectionName).join(', ')}</span>}
-              <span>{b('changedObjects')} · {result.objects.length}</span>
-              <span>{b(receipt ? 'imported' : 'records')} · {result.records}</span>
-              <span>{b('revision')} · {result.revision}</span>
-            </span>} />
-        </div>}
-        {receipt && <div className="grid gap-2">
-          {verify.isError ? <Alert tone="error" dark={dark} title={b('verifyFailed')} /> :
-            verify.isSuccess && verify.data.revision !== receipt.revision ?
-              <Alert tone="error" dark={dark} title={b('verifyMismatch')} /> :
-              <p role="status">{b(verify.isSuccess ? 'revisionVerified' : 'checkingRevision')}</p>}
-          <p className="text-sm text-muted">{b('revisionScope')}</p>
-          <ButtonControl label={b('retry')} appearance={secondary} disabled={busy} className="justify-self-start"
-            onClick={() => verify.mutate()} />
-        </div>}
-        {incomplete && <BackupWarnings dark={dark} warnings={warnings} />}
-        {!!automatic.length && <BackupWarnings automatic dark={dark} warnings={automatic} />}
-        {result && !!result.objects.length && <CardSection dark={dark} key={receipt ? 'imported' : 'preview'}
-          title={b('objectList')} expanded={!receipt}>
-          <p className="text-sm wrap-anywhere">{result.objects.join(', ')}</p>
-        </CardSection>}
-        {error && <Alert tone="error" dark={dark} title={diagnostic ? b(diagnostic) : problem(error)} />}
-        {diagnostic === 'restoreTaskTrash' && <Link className={textClasses('link')} to="/crm/trash/Task"
-          target="_blank" rel="noopener noreferrer">{b('openTaskTrash')}</Link>}
-        {!!issues.length && <RecordTable data={issues} rowId={row => String(row.index)}
-          label={b('issues')} emptyLabel={t('empty')} virtual={issues.length > 10 ? { height: 320 } : undefined}
+  return <section className="grid min-w-0 grid-cols-1 gap-4" aria-label={b('title')}>
+    {!receipt && <>
+      <p>{b('scope')}</p>
+      {picker(busy)}
+      {invalidFile && <Alert dark={dark} tone="error" title={b('invalidFile')} />}
+    </>}
+    {!receipt && inspect.data?.restoreAvailable && <CheckboxControl appearance={secondary} label={b('restore')}
+      checked={complete} disabled={busy} onCheckedChange={checked => {
+        reset()
+        setSearch('')
+        setRestore(checked)
+      }} />}
+    {inspect.data && <>
+      {!receipt && <p className="text-sm text-muted">{b(complete ? 'restoreHint' : 'exclusions')}</p>}
+      {!receipt && inspect.data.restoreAvailable === false && !!unsupported.length &&
+        <Alert tone="info" dark={dark} title={b('partialOnly')} />}
+      {!!sectionKeys.length && <CardSection dark={dark} key={receipt ? 'receipt' : complete ? 'all' : 'excluded'}
+        expanded={!receipt && (complete || sectionKeys.length <= 3)} title={sectionTitle + ' · ' + sectionKeys.length}>
+        {sectionKeys.length > 10 && <TextEntry label={b('findSection')} dark={dark} required={false} value={search} change={setSearch} />}
+        <RecordTable data={sectionRows} rowId={row => row.key} label={sectionTitle} emptyLabel={b('noMatches')}
+          virtual={sectionRows.length > 10 ? { height: 320, criteria: search } : undefined}
           columns={[
-            { id: 'target', header: b('item'), cell: ({ row }) =>
-              <span className="block min-w-28 whitespace-normal wrap-anywhere">{row.original.target || '—'}</span> },
-            { id: 'reason', header: b('reason'), cell: ({ row }) =>
-              <span className="block min-w-36 whitespace-normal wrap-anywhere">{row.original.reason}</span> },
-            { id: 'code', header: b('code'), cell: ({ row }) => row.original.code },
-          ]} />}
-        {embedded?.dialog ? <SettingsDialogActions>{actions}</SettingsDialogActions> :
-          <footer className="flex flex-wrap items-center justify-end gap-2 empty:hidden">{actions}</footer>}
-      </div>
-    </section>
-  </FieldSet>
+            { id: 'name', header: b('section'), cell: ({ row }) => <span className="whitespace-normal wrap-anywhere">{row.original.name}</span> },
+            { id: 'key', header: b('sectionKey'), cell: ({ row }) => <span className="whitespace-normal wrap-anywhere">{row.original.key}</span> },
+          ]} />
+      </CardSection>}
+    </>}
+    {!receipt && inspect.data && !complete && <>
+      {!available.length ? <Alert dark={dark} tone="info" title={b('none')} /> : <>
+        <section className="grid gap-2">
+          <header className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">{b('selection')}</h2>
+            <ButtonControl label={selection.length === available.length ? t('clear') : t('selectAll')}
+              disabled={busy} appearance={secondary}
+              onClick={() => { reset(); select(selection.length === available.length ? [] : available) }} />
+          </header>
+          <div className="max-h-80 overflow-auto">
+            <RecordList readOnly label={b('selection')} emptyLabel={b('none')} data={Array.from(byObject)}
+              rowId={([object]) => object}>
+              {([, keys]) => <div className="grid min-w-0 flex-1 gap-x-3 whitespace-normal sm:grid-cols-2">
+                {keys.map(key => <CheckboxControl key={key} appearance={secondary} label={sectionName(key)} disabled={busy}
+                  checked={selection.includes(key)} onCheckedChange={checked => {
+                    reset()
+                    select(checked ? [...selection, key] : selection.filter(item => item !== key))
+                  }} />)}
+              </div>}
+            </RecordList>
+          </div>
+        </section>
+        <section className="grid gap-2">
+          <h2 className="font-semibold">{b('mapping')}</h2>
+          <p className="text-sm text-muted">{b('mappingHint')}</p>
+          {!!mappings.length && <RecordList readOnly label={b('mapping')} emptyLabel={t('empty')}
+            data={mappings.map((pair, index) => ({ ...pair, index }))} rowId={row => String(row.index)}>
+            {({ source, target, index }) => {
+              const issue = invalidSource(source, index)
+              return <div className="grid min-w-0 flex-1 items-start gap-2 whitespace-normal sm:grid-cols-[1fr_1fr_auto]">
+                <TextEntry dark={dark} label={b('source')} disabled={busy} value={source}
+                  issue={source && issue ? b(issue) : undefined} change={value => editMapping(index, { source: value.trim().toLowerCase() })} />
+                <TextEntry dark={dark} label={b('target')} disabled={busy} value={target}
+                  issue={target && !uuid.safeParse(target).success ? b('invalidId') : undefined}
+                  change={value => editMapping(index, { target: value.trim().toLowerCase() })} />
+                <ButtonControl label={t('remove')} appearance={secondary} iconOnly leading={<IconTrash />} disabled={busy}
+                  onClick={() => { reset(); replace(mappings.filter((_, i) => i !== index)) }} />
+              </div>
+            }}
+          </RecordList>}
+          <div><ButtonControl label={b('map')} appearance={secondary} leading={<IconPlus />} disabled={busy}
+            onClick={() => { reset(); replace([...mappings, { source: '', target: '' }]) }} /></div>
+        </section>
+      </>}
+    </>}
+    {result && <div ref={summary}>
+      <Alert inline dark={dark} tone={incomplete ? 'warning' : receipt ? 'success' : 'info'} title={b(summaryTitle)}
+        description={<span className="grid gap-1">
+          {!receipt && <span>{b('previewHint')}</span>}
+          {!complete && <span>{result.selected.map(sectionName).join(', ')}</span>}
+          <span>{b('changedObjects')} · {result.objects.length}</span>
+          <span>{b(receipt ? 'imported' : 'records')} · {result.records}</span>
+          <span>{b('revision')} · {result.revision}</span>
+        </span>} />
+    </div>}
+    {receipt && <div className="grid gap-2">
+      {verify.isError ? <Alert tone="error" dark={dark} title={b('verifyFailed')} /> :
+        verify.isSuccess && verify.data.revision !== receipt.revision ?
+          <Alert tone="error" dark={dark} title={b('verifyMismatch')} /> :
+          <p role="status">{b(verify.isSuccess ? 'revisionVerified' : 'checkingRevision')}</p>}
+      <p className="text-sm text-muted">{b('revisionScope')}</p>
+      <ButtonControl label={b('retry')} appearance={secondary} disabled={busy} className="justify-self-start"
+        onClick={() => verify.mutate()} />
+    </div>}
+    {incomplete && <BackupWarnings dark={dark} warnings={warnings} />}
+    {!!automatic.length && <BackupWarnings automatic dark={dark} warnings={automatic} />}
+    {result && !!result.objects.length && <CardSection dark={dark} key={receipt ? 'imported' : 'preview'}
+      title={b('objectList')} expanded={!receipt}>
+      <p className="text-sm wrap-anywhere">{result.objects.join(', ')}</p>
+    </CardSection>}
+    {error && <Alert tone="error" dark={dark} title={diagnostic ? b(diagnostic) : problem(error)} />}
+    {diagnostic === 'restoreTaskTrash' && <Link className={textClasses('link')} to="/crm/trash/Task"
+      target="_blank" rel="noopener noreferrer">{b('openTaskTrash')}</Link>}
+    {!!issues.length && <RecordTable data={issues} rowId={row => String(row.index)}
+      label={b('issues')} emptyLabel={t('empty')} virtual={issues.length > 10 ? { height: 320 } : undefined}
+      columns={[
+        { id: 'target', header: b('item'), cell: ({ row }) =>
+          <span className="block min-w-28 whitespace-normal wrap-anywhere">{row.original.target || '—'}</span> },
+        { id: 'reason', header: b('reason'), cell: ({ row }) =>
+          <span className="block min-w-36 whitespace-normal wrap-anywhere">{row.original.reason}</span> },
+        { id: 'code', header: b('code'), cell: ({ row }) => row.original.code },
+      ]} />}
+    <footer className="flex flex-wrap items-center justify-end gap-2 empty:hidden">{actions}</footer>
+  </section>
 }
