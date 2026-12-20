@@ -11,7 +11,7 @@ type Access = { admin: boolean; allowed: Grant; items: CatalogItem[] }
 export type SettingsTab = { id: string; label: string; path: string }
 export type SettingsItem = { id: string; label: string; icon: Icon; tabs: SettingsTab[] }
 
-export const workflowTab = z.enum(['actions', 'history'])
+export const workflowTab = z.enum(['history'])
 export const identityObjects = new Set(['User', 'Group', 'Role'])
 
 export const nestedSettings = ['catalogs', 'transfer', 'export', 'transfer-history', 'localization']
@@ -29,7 +29,7 @@ export function automationNavigation(design: boolean, configureActions: boolean,
   const tabs: SettingsTab[] = []
   if (design) tabs.push(tab('workflows', text('workflows.title')))
   if (configureActions) tabs.push(tab('workflow-actions', text('settings.actions')))
-  // Manual launches remain available independently of design rights.
+  // Every browser account can inspect its own runs. The server scopes history independently of editing grants.
   for (const id of workflowTab.options) {
     tabs.push(tab(id, text('workflows.' + id), '/workflows?tab=' + id))
   }
@@ -39,12 +39,15 @@ export function automationNavigation(design: boolean, configureActions: boolean,
 export function settingsNavigation({ admin, allowed, items }: Access, text: (key: string) => string) {
   const label = (key: string) => text('settings.' + key)
   const directory = (name: string) => items.some(item => item.object === name && !item.serviceOnly)
+  const design = allowed('automations', 'read') || allowed('automations', 'create')
+  const configureActions = allowed('actions', 'read') || allowed('actions', 'create')
   const grants: Record<string, boolean> = {
     profile: true, preferences: true, notifications: true,
     general: admin, settings: allowed('metadata', 'read'), catalogs: allowed('metadata', 'read'),
     localization: allowed('metadata', 'read'),
-    workflows: true,
-    'workflow-actions': allowed('actions', 'read') || allowed('actions', 'create'),
+    // A personal run requires a readable source object, including task objects.
+    workflows: design || configureActions || items.some(item => item.actions.includes('read')),
+    'workflow-actions': configureActions,
     User: directory('User') && allowed('users', 'read'),
     Group: directory('Group') && allowed('roles', 'read'),
     Role: directory('Role') && allowed('roles', 'read'),
@@ -55,8 +58,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
     jobs: allowed('jobs', 'read') || allowed('jobs', 'create') || allowed('jobs', 'update'),
   }
   const canVisit = (id: string) => grants[id] === true
-  const automation = automationNavigation(allowed('automations', 'read') || allowed('automations', 'create'),
-    grants['workflow-actions'], text)
+  const automation = automationNavigation(design, configureActions, text)
   function entry(id: string, icon: Icon, title = label(id), tabs = [tab(id, title)]): SettingsItem {
     return { id, label: title, icon, tabs: tabs.filter(item => canVisit(item.id)) }
   }
@@ -74,7 +76,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
       entry('general', IconSettings),
       entry('settings', IconAdjustments, text('crm.objects')),
       entry('catalogs', IconBook2, label('catalogs'), [tab('catalogs', label('catalogs'), '/settings/catalogs')]),
-      automation,
+      ...(grants.workflows ? [automation] : []),
       entry('localization', IconLanguage, label('localization'), [tab('localization', label('localization'), '/settings/localization')]),
     ]),
     group('administration', [

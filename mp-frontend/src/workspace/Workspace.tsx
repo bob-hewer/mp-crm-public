@@ -495,7 +495,9 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
             object === 'workflows' && !section && new URLSearchParams(search).get('tab') === 'inbox' ?
               <Navigate replace to="/crm/tasks/inbox" /> :
-            object === 'workflows' && (!section || allowed('automations', 'read')) ?
+            (object === 'workflows' || object === 'workflow-actions') && preferences.read.isPending ?
+              <ShellLoading>{t('loading')}</ShellLoading> :
+            object === 'workflows' && canVisit(object) && (!section || allowed('automations', 'read')) ?
               <Workflows {...screen} navigation={automation} admin={admin} items={standalone} workflowKey={section}
                 canRead={allowed('automations', 'read')} canCreate={allowed('automations', 'create')}
                 canUpdate={allowed('automations', 'update')} canPublish={allowed('triggers', 'update')}
