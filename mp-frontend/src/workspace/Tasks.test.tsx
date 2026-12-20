@@ -1108,3 +1108,34 @@ it('does not silently replace a preselected destination that was removed or conf
   expect(screen.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
   expect(fetch.mock.calls.some(([url]) => url.includes('/tasks/'))).toBe(false)
 })
+
+it('previews the same plan with only the conflicting task left in the booking backlog', async () => {
+  const { wrapper, fetch, calls } = setup()
+  const schema = { ...descriptor, fields: { ...descriptor.fields, start: field('start', 'datetime'), end: field('end', 'datetime') } }
+  const values = { start: '2026-03-02T10:00:00Z', end: '2026-03-02T11:00:00Z' }
+  const changes = [first, second].map(id => ({ id, version: task.version, values }))
+  const rows = changes.map(change => ({ ...task, id: change.id, values: { ...task.values, ...change.values } }))
+  const success = () => Response.json({ items: rows })
+  fetch.mockResolvedValueOnce(Response.json({ error: 'INVALID_RECORD',
+    issues: [{ object: 'Task', id: second, code: 'task_booking_busy' }] }, { status: 400 }))
+    .mockResolvedValueOnce(success()).mockResolvedValueOnce(success())
+  function Review() {
+    const plan = useTaskPlan({ ...props, schema, loading: false, reload: vi.fn(),
+      records: new Map(rows.map(row => [row.id, row])),
+      grants: new Map(rows.map(row => [row.id, { version: task.version, actions: ['update', 'relate'] }])),
+    })
+    return <><button onClick={() => plan.propose(changes)}>Start</button>{plan.feedback}</>
+  }
+  render(<Review />, { wrapper })
+  await click('Start')
+  await click('Save in backlog')
+  await screen.findByText('Requested dates only. No resources will be booked.')
+  await click('Apply changes')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const body = { changes: [changes[0], { ...changes[1], bookingBacklog: true }] }
+  expect(calls()).toEqual([
+    { url: '/api/web/tasks/preview', body: { changes } },
+    { url: '/api/web/tasks/preview', body },
+    { url: '/api/web/tasks/apply', body },
+  ])
+})

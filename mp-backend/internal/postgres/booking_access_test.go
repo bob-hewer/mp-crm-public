@@ -165,7 +165,15 @@ func TestBookingAccess(t *testing.T) {
 	deniedBoard := fCreate(t, repo, admin, "TaskBoard", values{"name": "Restricted", "resources": []any{values{"id": studio.ID}}})
 	fCreate(t, repo, admin, "Task", values{"name": "Ineligible", "boardId": deniedBoard.ID})
 	automatic := fCreate(t, repo, admin, "TaskBoard", values{"name": "All required", "autoBooking": true, "resources": []any{values{"id": studio.ID}, values{"id": room.ID}}})
-	fCreate(t, repo, admin, "Task", values{"name": "Incomplete set", "boardId": automatic.ID})
+	incomplete := fCreate(t, repo, admin, "Task", values{"name": "Incomplete set", "boardId": automatic.ID})
+	for _, deferBooking := range []bool{false, true} {
+		change := records.Change{Version: incomplete.Version, BookingBacklog: deferBooking, Values: values{
+			"start": "2026-03-02T10:00:00Z", "end": "2026-03-02T11:00:00Z",
+		}}
+		if _, err := repo.Update(ctx, employee, "Task", incomplete.ID, change); !errors.Is(err, records.ErrNotFound) && !errors.Is(err, records.ErrForbidden) {
+			t.Fatal("scheduled an inaccessible board resource", deferBooking, err)
+		}
+	}
 	eligible := fCreate(t, repo, admin, "Task", values{"name": "Eligible", "boardId": board.ID})
 	if pending, err := repo.ResourceBacklog(ctx, employee, planning.Backlog{}); err != nil || len(pending.Items) != 1 || pending.Items[0].ID != eligible.ID {
 		t.Fatal("ineligible boards in picker", len(pending.Items), err)

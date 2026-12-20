@@ -1622,7 +1622,10 @@ test('object and field access publish role rows together and keep a failed draft
   const item = savedDealEntry(definition)
   const objects = [{ ...item, fields: item.fields.map(field => ({ ...field, grantActions: ['read', 'create', 'update'] })) }]
   const grant = (roleId: string, scope: string) => ({ roleId, scope, action: 'read' })
-  const initial = [grant(general, 'all'), grant(editors, 'all'), grant(sales, 'own')]
+  const defaults = ['assign', 'attach', 'comment', 'create', 'delete', 'read', 'read_feed', 'relate', 'update']
+    .map(action => ({ roleId: general, action, scope: action === 'delete' ? 'own' : 'all' }))
+  const editorRead = grant(editors, 'all')
+  const initial = [...defaults, editorRead, grant(sales, 'own')]
   let acl: Policy = { revision, availableScopes: ['all', 'own'], defaultRoleId: general, grants: initial }
   const writes: Policy[] = []
   await page.route('**/admin/metadata', route => {
@@ -1659,7 +1662,9 @@ test('object and field access publish role rows together and keep a failed draft
   const read = (name: string) => table.getByRole('combobox', { name: 'Read · ' + name, exact: true })
   const choose = (name: string) => page.getByRole('option', { name, exact: true }).click()
   await expect(table.getByRole('rowheader')).toHaveText(['Editors', 'General', 'Sales'])
-  await expect(table.getByRole('row', { name: /General/ }).getByRole('combobox')).toHaveCount(0)
+  const fixed = table.getByRole('row', { name: /General/ })
+  await expect(fixed.getByRole('combobox')).toHaveCount(0)
+  await expect(fixed.getByRole('cell')).toHaveText(['All', 'Yes', 'All', 'Own', 'All', '—', 'All', 'All', 'All', 'No'])
   await read('Sales').click()
   await choose('All')
   await table.getByRole('button', { name: 'Editors' }).click()
@@ -1678,7 +1683,7 @@ test('object and field access publish role rows together and keep a failed draft
   await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
   expect(writes).toHaveLength(2)
   expect(writes[1]).toEqual(writes[0])
-  expect(acl.grants).toEqual([initial[0], { ...initial[1], fieldAccess: { cost: 'own' } }, grant(sales, 'all')])
+  expect(acl.grants).toEqual([...defaults, { ...editorRead, fieldAccess: { cost: 'own' } }, grant(sales, 'all')])
 
   await fields.click()
   await page.getByRole('row', { name: /Cost/ }).click()
@@ -1689,6 +1694,8 @@ test('object and field access publish role rows together and keep a failed draft
   await dialog.getByRole('tab', { name: 'Access' }).click()
   await expect(save).toBeInViewport({ ratio: 1 })
   await expect(table.getByRole('rowheader')).toHaveText(['Editors', 'General', 'Sales'])
+  await expect(fixed.getByRole('combobox')).toHaveCount(0)
+  await expect(fixed.getByRole('cell')).toHaveText(['All', 'Yes', 'All', '—', '—', '—', '—', '—', '—', '—'])
   await expect(read('Editors · Cost')).toHaveText('Own')
   await read('Editors · Cost').click()
   await choose('Same as object')
@@ -1701,7 +1708,7 @@ test('object and field access publish role rows together and keep a failed draft
   await save.click()
   await expect.poll(() => writes.length).toBe(3)
   await expect(save).toBeDisabled()
-  expect(acl.grants).toEqual([initial[0], initial[1], { ...grant(sales, 'all'), fieldAccess: { cost: 'none' } }])
+  expect(acl.grants).toEqual([...defaults, editorRead, { ...grant(sales, 'all'), fieldAccess: { cost: 'none' } }])
   await dialog.getByRole('tab', { name: 'Settings' }).click()
   await expect(name).toHaveValue('Amount')
   await dialog.getByRole('button', { name: 'Cancel' }).click()

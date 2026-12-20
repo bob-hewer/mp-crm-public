@@ -182,20 +182,41 @@ func (c *Catalog) definitionPolicy(key string, def RoleTemplate) (ObjectACL, err
 	return decodeACL(doc)
 }
 
-// A new object's owner binding belongs to the object. General supplies that
-// initial binding from the active factory recipe. Other roles use their
-// own materialized definitions and contribute permissions under that binding.
+// WithFactoryGeneral replaces only General's grants, including legacy field
+// exceptions. Ownership bindings and all custom roles belong to the object.
+// The raw loader keeps historic policies intact for migration and verification.
+func (c *Catalog) WithFactoryGeneral(p ObjectACL) ObjectACL {
+	p.Grants = slices.DeleteFunc(slices.Clone(p.Grants), func(g RoleGrant) bool { return g.RoleID == GeneralRoleID })
+	for _, g := range c.factoryACLDefaults.Grants {
+		if g.RoleID == GeneralRoleID {
+			p.Grants = append(p.Grants, g)
+		}
+	}
+	return CanonicalACL(p)
+}
+
+// HasFactoryGeneral detects stale accepted policies even if the installation
+// already records the latest factory baseline in the role definition.
+func (c *Catalog) HasFactoryGeneral() bool {
+	want := c.WithFactoryGeneral(ObjectACL{}).Grants
+	roles := map[string]bool{GeneralRoleID: true}
+	for object := range c.definitions.Objects {
+		p, _ := c.RecordACL(object, roles)
+		if !c.customObjectRoles[object][GeneralRoleID] || !reflect.DeepEqual(CanonicalACL(p).Grants, want) {
+			return false
+		}
+	}
+	return true
+}
+
+// Factory objects can supply their own ownership bindings. Other roles
+// contribute permissions without changing those bindings.
 func (c *Catalog) newObjectPolicy(object string, defs map[string]RoleTemplate) (ObjectACL, error) {
 	if _, exists := c.definitions.Objects[object]; !exists || len(defs) != len(c.roleKeys.byKey) {
 		return ObjectACL{}, ErrInvalidChange
 	}
-	factory := c.inheritedPolicy(object, c.factoryACLDefaults)
-	result := ObjectACL{OwnerField: factory.OwnerField, Grants: []RoleGrant{}}
-	for _, g := range factory.Grants {
-		if g.RoleID == GeneralRoleID {
-			result.Grants = append(result.Grants, g)
-		}
-	}
+	factory := c.factoryPolicies[object]
+	result := ObjectACL{OwnerField: factory.OwnerField, GroupField: factory.GroupField}
 	for key := range c.roleKeys.byKey {
 		def, ok := defs[key]
 		if !ok {
@@ -210,7 +231,7 @@ func (c *Catalog) newObjectPolicy(object string, defs map[string]RoleTemplate) (
 		}
 		result.Grants = append(result.Grants, p.Grants...)
 	}
-	return CanonicalACL(result), nil
+	return c.WithFactoryGeneral(result), nil
 }
 
 func (c *Catalog) NewObjectPolicy(object string, defs map[string]RoleTemplate) (json.RawMessage, error) {
@@ -222,9 +243,9 @@ func (c *Catalog) NewObjectPolicy(object string, defs map[string]RoleTemplate) (
 	return c.aclOverride(object, p, c.roleKeys, ids...)
 }
 
-// ObjectPolicyWithNewRoles seeds only the supplied roles that have never had
-// an entry on this object. Replaying a role creation cannot restore a revoked
-// grant or import edits to this object's own General role.
+// ObjectPolicyWithNewRoles materializes General and adds only custom roles
+// which have never had an entry on this object. Retrying cannot restore a
+// revoked custom grant.
 func (c *Catalog) ObjectPolicyWithNewRoles(object string, defs map[string]RoleTemplate) (json.RawMessage, error) {
 	p, ok := c.ObjectACL(object)
 	if !ok {
@@ -232,7 +253,7 @@ func (c *Catalog) ObjectPolicyWithNewRoles(object string, defs map[string]RoleTe
 	}
 	present := maps.Clone(c.factoryObjectRoles[object])
 	maps.Copy(present, c.customObjectRoles[object])
-	var added []string
+	added := []string{GeneralRoleID}
 	for key, def := range defs {
 		id := c.roleKeys.byKey[key]
 		if id == "" {
@@ -248,7 +269,7 @@ func (c *Catalog) ObjectPolicyWithNewRoles(object string, defs map[string]RoleTe
 		p.Grants = append(p.Grants, initial.Grants...)
 		added = append(added, id)
 	}
-	return c.aclOverride(object, p, c.roleKeys, added...)
+	return c.aclOverride(object, c.WithFactoryGeneral(p), c.roleKeys, added...)
 }
 
 // MigrateObjectRole updates inherited operations of one role. Each operation's
@@ -257,7 +278,7 @@ func (c *Catalog) ObjectPolicyWithNewRoles(object string, defs map[string]RoleTe
 func (c *Catalog) MigrateObjectRole(object, key string, old, next RoleTemplate) (json.RawMessage, error) {
 	current, ok := c.ObjectACL(object)
 	id := c.roleKeys.byKey[key]
-	if !ok || id == "" {
+	if !ok || id == "" || id == GeneralRoleID {
 		return nil, ErrInvalidChange
 	}
 	before, err := c.definitionPolicy(key, old)
@@ -267,13 +288,6 @@ func (c *Catalog) MigrateObjectRole(object, key string, old, next RoleTemplate) 
 	after, err := c.definitionPolicy(key, next)
 	if err != nil {
 		return nil, err
-	}
-	if id == GeneralRoleID {
-		before = c.inheritedPolicy(object, before)
-		after = c.inheritedPolicy(object, after)
-		if current.OwnerField == before.OwnerField {
-			current.OwnerField = after.OwnerField
-		}
 	}
 	// Preserve the distinction between absent field exceptions and an explicitly
 	// empty permitted field list through CanonicalACL, as in the authorization receipt.
@@ -295,22 +309,4 @@ func (c *Catalog) MigrateObjectRole(object, key string, old, next RoleTemplate) 
 		current.Grants = append(current.Grants, desired[action]...)
 	}
 	return c.aclOverride(object, current, c.roleKeys, id)
-}
-
-// InitialFactoryGeneral projects the installation's chosen recipe onto a
-// shipped object before it has any installation-specific ACL or saved state.
-func (c *Catalog) InitialFactoryGeneral(object string, t RoleTemplate) (json.RawMessage, error) {
-	p, ok := c.ObjectACL(object)
-	if !ok {
-		return nil, ErrInvalidChange
-	}
-	seed, err := c.definitionPolicy(GeneralRoleKey, t)
-	if err != nil {
-		return nil, err
-	}
-	seed = c.inheritedPolicy(object, seed)
-	p.OwnerField = seed.OwnerField
-	p.Grants = slices.DeleteFunc(p.Grants, func(g RoleGrant) bool { return g.RoleID == GeneralRoleID })
-	p.Grants = append(p.Grants, seed.Grants...)
-	return c.aclOverride(object, p, c.roleKeys, GeneralRoleID)
 }

@@ -143,7 +143,13 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 		}
 		plan.mayLeaveList = root.Object == "TaskList" && change.Version > 0 && len(change.Related) == 0 &&
 			len(change.Values) == 1 && change.Values["members"] != nil
+		if cmd.BookingBacklog && root.Object != "Task" {
+			return records.ErrInvalid
+		}
 		result, err = plan.saveChange(change)
+		if err == nil && cmd.BookingBacklog {
+			t.trackChange(root).bookingBacklog = true
+		}
 		return err
 	})
 	if err != nil {

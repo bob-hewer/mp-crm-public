@@ -77,6 +77,19 @@ func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 	return q, nil
 }
 
+func takeBookingBacklog(m map[string]any) (bool, error) {
+	raw, exists := m["bookingBacklog"]
+	if !exists {
+		return false, nil
+	}
+	value, ok := raw.(bool)
+	if !ok {
+		return false, records.ErrInvalid
+	}
+	delete(m, "bookingBacklog")
+	return value, nil
+}
+
 func decodeTaskChanges(body map[string]any) ([]tasks.Edit, error) {
 	raw, _ := body["changes"].([]any)
 	if len(body) != 1 || len(raw) > records.MaxRequestRecords {
@@ -88,11 +101,15 @@ func decodeTaskChanges(body map[string]any) ([]tasks.Edit, error) {
 		pair := m["values"]
 		delete(m, "values")
 		values, _ := pair.(map[string]any)
+		backlog, err := takeBookingBacklog(m)
+		if err != nil {
+			return nil, err
+		}
 		who, ok := decodeVersionedID(m)
 		if !ok {
 			return nil, records.ErrInvalid
 		}
-		edits = append(edits, tasks.Edit{ID: who.ID, Version: who.Version, Values: values})
+		edits = append(edits, tasks.Edit{ID: who.ID, Version: who.Version, Values: values, BookingBacklog: backlog})
 	}
 	if !tasks.ValidEdits(edits) {
 		return nil, records.ErrInvalid

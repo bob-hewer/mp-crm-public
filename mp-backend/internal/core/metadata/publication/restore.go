@@ -136,7 +136,9 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 		changes.ACL = map[string]json.RawMessage{}
 	}
 	for name, policy := range plan.Policies {
-		raw, err := candidate.ACLOverrideWithRoleKeys(name, policy, src.roles)
+		// Import custom roles and ownership, never a previous release's
+		// General grants. Apply the same policy in preview and at commit.
+		raw, err := candidate.ACLOverrideWithRoleKeys(name, candidate.WithFactoryGeneral(policy), src.roles)
 		if err != nil {
 			return "", transfer.SectionError("legacy_permission")
 		}

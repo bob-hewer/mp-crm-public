@@ -34,7 +34,18 @@ export type TaskDraft = z.infer<typeof taskDraft>
 export type TaskEdit = {
   object: TaskObject; mode: TaskMode; initial?: RecordValues
 } & ({ draft: TaskDraft; row?: never } | { row: RecordRow; draft?: never })
-export type TaskChange = { id: string; version: number; values: RecordValues }
+export type TaskChange = { id: string; version: number; values: RecordValues; bookingBacklog?: boolean }
+
+export function busyBookingTask(error: unknown) {
+  if (error instanceof RecordRequestError) {
+    return error.issues.find(issue => issue.object === 'Task' && issue.code === 'task_booking_busy')?.id
+  }
+}
+
+export function keepTaskInBacklog(changes: TaskChange[], id: string): TaskChange[] {
+  return changes.map(change => change.id === id ? { ...change, bookingBacklog: true } : change)
+}
+
 export type TaskGrant = { version: number; actions: readonly string[] }
 export type TaskRights = ReadonlyMap<string, TaskGrant>
 

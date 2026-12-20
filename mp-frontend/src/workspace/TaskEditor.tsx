@@ -12,15 +12,16 @@ import { CrmField } from '../ui/CrmField'
 import { SelectControl } from '../ui/ChoiceControls'
 import { proposedTaskPlacement } from './task-fields'
 import { useTaskStages } from './task-stages'
-import { TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
+import { TaskBookingConflict, TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import type { RelationRecord } from '../ui/RelationControl'
 import { TaskContextField } from './TaskContextField'
 import { QuickTaskForm } from './TaskQuickForm'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
 import type { FieldInfo, Schema } from './schema'
 import {
-  canPlanTaskField, compatibleStage, editableTaskField, listAssignees, planTaskChange, taskBranch, TaskBranchLimit, taskDraft, taskName,
-  taskPlan, taskSections, type TaskDraft, type TaskEdit, type TaskObject,
+  busyBookingTask, canPlanTaskField, compatibleStage, editableTaskField, keepTaskInBacklog, listAssignees,
+  planTaskChange, taskBranch, TaskBranchLimit, taskDraft, taskName, taskPlan, taskSections,
+  type TaskChange, type TaskDraft, type TaskEdit, type TaskObject,
 } from './task-model'
 
 type Base = Pick<Screen, 'dark' | 'csrfToken'>
@@ -289,9 +290,10 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
       opening.current.catch(() => { opening.current = undefined })
     }
   }
+  const attempted = useRef<TaskChange[]>([])
   const save = useMutation({
     ...quiet,
-    mutationFn: async (operation: 'discard' | 'submit' | 'apply') => {
+    mutationFn: async (operation: 'discard' | 'submit' | 'apply' | { backlog: string }) => {
       if (operation === 'discard') {
         const current = draft ?? await opening.current?.catch(() => undefined)
         if (current) await request(root + '/drafts/' + current.id + '?revision=' + current.revision, { method: 'DELETE', csrfToken })
@@ -310,7 +312,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
         }
         try {
           return recordRow.parse(await request(draftPath + '/save', {
-            method: 'POST', csrfToken, body: { revision: accepted.revision, taskContext },
+            method: 'POST', csrfToken, body: { revision: accepted.revision, taskContext, bookingBacklog: typeof operation === 'object' || undefined },
           }))
         } catch (reason) {
           // Retain the accepted revision for repair or retry. A successful
@@ -325,7 +327,9 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           await taskPlan(preview.changes, csrfToken, preview.key)
         } else {
           if (!plan || transfer && !branch.data) throw new RecordRequestError(409)
-          const { changes } = plan
+          const changes = typeof operation === 'object' ? keepTaskInBacklog(attempted.current, operation.backlog)
+            : plan.changes
+          attempted.current = changes
           const rows = await taskPlan(changes, csrfToken)
           review({ changes, rows, key: crypto.randomUUID() })
           return
@@ -373,6 +377,9 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     !!transfer && (!branch.isSuccess || branch.isFetching || plan?.choices.some(child =>
       !columns.some(column => column.id === childStages[child.id]))) ||
     (!draft && !Object.keys(commands).length) || ((!!draft || inline) && !String(values.name ?? '').trim())
+  const occupied = busyBookingTask(save.error)
+  const bookingConflict = occupied && <TaskBookingConflict inline dark={dark} disabled={disabled}
+    keep={() => save.mutate({ backlog: occupied })} />
   function localize(name: string, field: FieldInfo): FieldInfo {
     if (name === schema.tagField) return { ...field, update: draft ? field.create : field.update }
     const link = !field.relation || !!draft || !!grants?.includes('relate') || name === 'assignee' && !!grants?.includes('assign')
@@ -438,7 +445,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           field={localize(name, schema.fields[name])} row={visible} revision={draft.revision} taskPlacement={taskPlacement}
           candidateIds={name === 'assignee' ? eligible : undefined}
           onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))} onChange={change} />}>
-        {!!error && <Alert dark={dark} tone="error" title={problem(error)} description={issueText} />}
+        {bookingConflict || !!error && <Alert dark={dark} tone="error" title={problem(error)} description={issueText} />}
       </QuickTaskForm>
     </FieldSet>
   }
@@ -466,7 +473,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
             {plan?.choices.map(child => <div key={child.id}>{columnPicker(child)}</div>)}
           </div>}
         {invalidDestination && <Alert dark={dark} tone="error" title={text(invalidDestination)} />}
-        {!!error && <Alert dark={dark} tone="error"
+        {bookingConflict || !!error && <Alert dark={dark} tone="error"
           title={error instanceof TaskBranchLimit ? text('tooMany') : problem(error)} description={issueText} />}
         <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
           <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={busy} onClick={cancel} />
