@@ -2008,15 +2008,25 @@ test('a published CRM context can move from the main block to a tile without cha
 test('Inbox opens the assigned workflow task after reload and preserves a deferred answer', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
     { object: 'Order', navigation: true, actions: ['read'] },
   ] } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
-  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [
-    { id: task, version: 1, values: { name: 'Call client', status: 'open' } },
-  ] } }))
+  let ordinary = { id: task, version: 1, values: { name: 'Call client', status: 'open' } }
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [ordinary] } }))
+  await page.route('**/api/web/records/Task/capabilities', route => {
+    expect(route.request().postDataJSON().ids).toEqual([task])
+    return route.fulfill({ json: { revision: 'r', items: [{ id: task, version: ordinary.version, actions }] } })
+  })
+  await page.route('**/api/web/tasks/{preview,apply}', route => {
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: 1, values: { status: 'completed' } }] })
+    const next = { ...ordinary, version: 2, values: { ...ordinary.values, status: 'completed' } }
+    if (route.request().url().endsWith('/apply')) ordinary = next
+    return route.fulfill({ json: { items: [next] } })
+  })
   const review = {
     id: previous, object: 'Order', process: 'sales', processLabel: 'Sales review', status: 'waiting',
+    recordId: list, recordLabel: 'Spring order',
     node: 'review', nodeLabel: 'Verify price', nodeKind: 'approval', waitRevision: 3,
     approval: true, form: { approved: { kind: 'boolean', required: true } },
     task: { title: 'Sign the offer', approve: 'Accept', reject: 'Return' },
@@ -2039,11 +2049,18 @@ test('Inbox opens the assigned workflow task after reload and preserves a deferr
   const assigned = page.getByRole('listitem').filter({ hasText: 'Sign the offer' })
   await expect(assigned).toContainText('Sales review')
   await expect(assigned).toContainText('Approval')
+  await expect(assigned.getByRole('checkbox')).toHaveCount(0)
+  await page.getByRole('checkbox', { name: 'Complete task · Call client' }).click()
+  await expect.poll(() => ordinary.values.status).toBe('completed')
+  expect(answers).toBe(0)
   await assigned.click()
   await expect(page).toHaveURL('/crm/tasks/inbox/' + previous)
   const card = page.getByRole('region', { name: 'Sign the offer' })
   await expect(card.getByRole('heading', { name: 'Sign the offer' })).toBeVisible()
-  await card.getByRole('button', { name: 'Review decision' }).click()
+  const block = card.getByRole('group', { name: 'Approval required' })
+  await expect(block).toContainText('Verify price')
+  await expect(block.getByRole('link', { name: 'Spring order' })).toHaveAttribute('href', '/crm/Order/record/' + list)
+  await block.getByRole('button', { name: 'Review decision' }).click()
   const form = page.getByRole('dialog', { name: 'Sign the offer' })
   await expect(form.getByRole('button', { name: 'Return' })).toBeVisible()
   await form.getByRole('button', { name: 'Close' }).click()
@@ -2090,10 +2107,104 @@ test('An assignee without Task access reaches a form beyond an empty inbox page 
   await page.getByRole('button', { name: 'Fill in form' }).click()
   const form = page.getByRole('dialog', { name: 'Provide delivery details' })
   await expect(form.getByRole('textbox', { name: /Door/ })).toBeVisible()
-  await form.getByRole('button', { name: 'Close' }).click()
   cancelled = true
+  await expect(form.getByText('This task no longer needs your answer.')).toBeVisible({ timeout: 10000 })
+  await expect(form.getByRole('button', { name: 'Send answer' })).toHaveCount(0)
+  await form.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('button', { name: 'Fill in form' })).toHaveCount(0)
+  await expect(page.getByText('No assigned tasks.')).toBeVisible()
   await page.reload()
   await expect(page.getByText('This task no longer needs your answer.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Fill in form' })).toHaveCount(0)
   expect(iam.requests.some(req => /\/(tasks\/query|records\/Task|admin\/)/.test(req.url()))).toBe(false)
+})
+
+test('Two tabs reject a stale decision, show the follow-up form and keep the parallel assignment', async ({ page, context, iam }) => {
+  iam.state = 'authenticated'
+  const second = await context.newPage()
+  await iam.attach(second)
+  const review = {
+    id: previous, object: 'Order', process: 'sales', status: 'waiting', node: 'review', waitRevision: 3,
+    approval: true, form: { approved: { kind: 'boolean', required: true } },
+    task: { title: 'Check price', decision: 'reject', approve: 'Accept', reject: 'Return for edits' },
+  }
+  const correction = {
+    id: previous, object: 'Order', process: 'sales', status: 'waiting', node: 'edit', waitRevision: 5,
+    task: { title: 'Correct price' }, form: { reason: { kind: 'text', label: 'Reason', required: true } },
+  }
+  const other = { ...correction, id: task, task: { title: 'Verify delivery' } }
+  let accepted = 0
+  let attempts = 0
+  for (const tab of [page, second]) {
+    // The second tab keeps its older projection until the first attempt to answer.
+    let stale = tab === second
+    await tab.route('**/api/web/workflow-inbox?*', route => {
+      const id = new URL(route.request().url()).searchParams.get('id')
+      const current = stale || !accepted ? [review] : accepted === 1 ? [correction] : []
+      return route.fulfill({ json: { items: [...current, other].filter(item => !id || item.id === id) } })
+    })
+    await tab.route('**/api/web/workflow-runs/' + previous + '/answer', route => {
+      attempts++
+      const body = route.request().postDataJSON()
+      if (stale || !accepted) expect(body).toEqual({ node: 'review', waitRevision: 3, values: { approved: false } })
+      else expect(body).toEqual({ node: 'edit', waitRevision: 5, values: { reason: 'New price' } })
+      if (stale) {
+        stale = false
+        return route.fulfill({ status: 409, json: { error: 'conflict' } })
+      }
+      accepted++
+      return route.fulfill({ status: 204 })
+    })
+    await tab.goto('/crm/tasks/inbox/' + previous)
+    await tab.getByRole('button', { name: 'Review decision' }).click()
+    await expect(tab.getByRole('button', { name: 'Accept' })).toHaveCount(0)
+  }
+  await page.getByRole('button', { name: 'Return for edits' }).click()
+  await expect(page.getByRole('heading', { name: 'Correct price' })).toBeVisible()
+  const dialog = second.getByRole('dialog', { name: 'Check price' })
+  await dialog.getByRole('button', { name: 'Return for edits' }).click()
+  await expect(dialog.getByRole('button', { name: 'Return for edits' })).toHaveCount(0, { timeout: 3000 })
+  await expect(dialog.getByText('This task no longer needs your answer.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(second.getByRole('heading', { name: 'Correct price' })).toBeVisible()
+  expect(accepted).toBe(1)
+  await page.getByRole('group', { name: 'Form required' }).getByRole('button', { name: 'Fill in form' }).click()
+  await page.getByRole('textbox', { name: /Reason/ }).fill('New price')
+  await page.getByRole('button', { name: 'Send answer' }).click()
+  await expect(page.getByText('Answer sent')).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Correct price' })).toHaveCount(0)
+  await expect(page.getByRole('listitem').filter({ hasText: 'Verify delivery' })).toBeVisible()
+  expect([attempts, accepted]).toEqual([3, 2])
+})
+
+test('A form keeps its draft on failure and stops accepting answers when access changes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  let allowed = true
+  const form = {
+    id: previous, object: 'Order', process: 'delivery', status: 'waiting', node: 'ask', waitRevision: 2,
+    task: { title: 'Delivery instructions' }, form: { place: { kind: 'text', required: true, label: 'Location' } },
+  }
+  await page.route('**/api/web/workflow-inbox?*', route => route.fulfill({ json: { items: allowed ? [form] : [] } }))
+  let attempts = 0
+  await page.route('**/api/web/workflow-runs/' + previous + '/answer', route => {
+    attempts++
+    expect(route.request().postDataJSON()).toEqual({ node: 'ask', waitRevision: 2, values: { place: 'Entrance 4' } })
+    if (attempts === 1) return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+    allowed = false
+    return route.fulfill({ status: 403, json: { error: 'forbidden' } })
+  })
+  await page.goto('/crm/tasks/inbox/' + previous)
+  await page.getByRole('button', { name: 'Fill in form' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Delivery instructions' })
+  const field = dialog.getByRole('textbox', { name: /Location/ })
+  const send = dialog.getByRole('button', { name: 'Send answer' })
+  await field.fill('Entrance 4')
+  await send.click()
+  await expect(dialog.getByText('Could not complete the request')).toBeVisible()
+  await expect(field).toHaveValue('Entrance 4')
+  await send.click()
+  await expect(dialog.getByText('This task no longer needs your answer.')).toBeVisible()
+  await expect(send).toHaveCount(0)
+  await expect(page.getByText('Answer sent')).toHaveCount(0)
+  expect(attempts).toBe(2)
 })

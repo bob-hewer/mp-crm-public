@@ -260,8 +260,6 @@
   "workflows.confirmCancel": "Cancel this run and its unfinished subprocesses? Completed actions may remain in effect.",
   "workflows.drafts": "Drafts",
   "workflows.actions": "Actions",
-  "workflows.inbox": "Inbox",
-  "workflows.openTask": "Open task",
   "workflows.noTasks": "No assigned tasks.",
   "workflows.noActions": "No available actions.",
   "workflows.caption": "Field label",

@@ -491,6 +491,8 @@ function WorkspaceContent({ session, appearance }: Props) {
                     onClick={() => go('/settings/transfer')} />}
                 </div>} /> :
             object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
+            object === 'workflows' && !section && new URLSearchParams(search).get('tab') === 'inbox' ?
+              <Navigate replace to="/crm/tasks/inbox" /> :
             object === 'workflows' && (!section || allowed('automations', 'read')) ?
               <Workflows {...screen} navigation={automation} admin={admin} items={standalone} workflowKey={section}
                 canRead={allowed('automations', 'read')} canCreate={allowed('automations', 'create')}

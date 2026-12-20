@@ -260,8 +260,6 @@
   "workflows.confirmCancel": "Отменить запуск и незавершённые подпроцессы? Уже выполненные действия могут сохраниться.",
   "workflows.drafts": "Черновики",
   "workflows.actions": "Действия",
-  "workflows.inbox": "Входящие",
-  "workflows.openTask": "Открыть задание",
   "workflows.noTasks": "Нет назначенных заданий.",
   "workflows.noActions": "Нет доступных действий.",
   "workflows.caption": "Подпись поля",
