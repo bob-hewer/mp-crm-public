@@ -6,8 +6,8 @@ import {
 import { lazy, Suspense, useState } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
-import { Modal } from '../ui/Modal'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
+import { ButtonControl } from '../ui/ActionControls'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { optionKey, optionLabel } from '../ui/catalog-model'
@@ -106,38 +106,33 @@ function PipelineForm({ dark, object, definition, catalogs, onChange, close, cho
     }
     close()
   }
-  return <Modal title={title} open onClose={close}>
-    <div className="grid max-h-[92dvh] w-[min(32rem,94vw)] max-w-full gap-3 overflow-auto p-3">
-      <h2 className="font-semibold">{title}</h2>
-      {!item && unused.length > 0 && <Choice dark={dark} label={t('title')} value={selected}
-        items={canAppend ? ['$new', ...unused] : unused}
-        display={key => key === '$new' ? t('newOption') : names.get(key) + ' · ' + key} change={select} />}
-      {(item || adding) && <>
-        <TextEntry dark={dark} label={t('pipelineName')} value={name} change={rename}
-          issue={name && !validName ? t('invalidPipelineName') : undefined} />
-        <TextEntry dark={dark} label={t('pipelineKey')} value={key} change={setKey} disabled={!!item}
-          issue={adding && key && !validKey ? t('invalidPipelineKey') : undefined} />
-      </>}
-      {!root && <>
-        <Choice label={t('field')} items={allowNewField ? ['$new', ...choices] : choices}
-          dark={dark} value={field} change={setField} display={key =>
-            key === '$new' ? t('newField') : definitionFieldCaption(object, definition, key, locale)} />
-        <p className="text-sm text-muted">{t('intro')}</p>
-        <p className="text-sm text-muted">{t('existing')}</p>
-        {allowNewField && field === '$new' && <div>
-          <ButtonControl label={t('fieldOnly')} appearance={input} onClick={() => {
-            onChange(activatePipeline(definition, undefined, labels, true))
-            close()
-          }} />
-        </div>}
-      </>}
-      {root && !item && <p className="text-sm text-muted">{t('selectorHint')}</p>}
-      <footer className="flex flex-wrap justify-end gap-2">
-        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
-        <ButtonControl label={t('apply')} appearance={primary} disabled={!valid} onClick={apply} />
-      </footer>
-    </div>
-  </Modal>
+  const dirty = useDialogChanges(field, name, key, selected)
+  return <SettingsDialog dark={dark} title={title} onClose={close} dirty={dirty} cancelLabel={t('cancel')}
+    actions={<ButtonControl label={t('apply')} appearance={primary} disabled={!valid} onClick={apply} />}>
+    {!item && unused.length > 0 && <Choice dark={dark} label={t('title')} value={selected}
+      items={canAppend ? ['$new', ...unused] : unused}
+      display={key => key === '$new' ? t('newOption') : names.get(key) + ' · ' + key} change={select} />}
+    {(item || adding) && <>
+      <TextEntry dark={dark} label={t('pipelineName')} value={name} change={rename}
+        issue={name && !validName ? t('invalidPipelineName') : undefined} />
+      <TextEntry dark={dark} label={t('pipelineKey')} value={key} change={setKey} disabled={!!item}
+        issue={adding && key && !validKey ? t('invalidPipelineKey') : undefined} />
+    </>}
+    {!root && <>
+      <Choice label={t('field')} items={allowNewField ? ['$new', ...choices] : choices}
+        dark={dark} value={field} change={setField} display={key =>
+          key === '$new' ? t('newField') : definitionFieldCaption(object, definition, key, locale)} />
+      <p className="text-sm text-muted">{t('intro')}</p>
+      <p className="text-sm text-muted">{t('existing')}</p>
+      {allowNewField && field === '$new' && <div>
+        <ButtonControl label={t('fieldOnly')} appearance={input} onClick={() => {
+          onChange(activatePipeline(definition, undefined, labels, true))
+          close()
+        }} />
+      </div>}
+    </>}
+    {root && !item && <p className="text-sm text-muted">{t('selectorHint')}</p>}
+  </SettingsDialog>
 }
 
 function Editor({ graph, ...props }: PipelineProps & { graph: Graph }) {

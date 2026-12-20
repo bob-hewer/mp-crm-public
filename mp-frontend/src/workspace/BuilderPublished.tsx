@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { IconArchive, IconArchiveOff, IconTrash } from '@tabler/icons-react'
+import { useDialogChanges } from '../ui/SettingsDialog'
 import { Hint } from '../ui/Hint'
 import { MessageDialog } from '../ui/feedback/Feedback'
 import { optionLabel, type CatalogOption } from '../ui/catalog-model'
@@ -193,7 +194,8 @@ function FieldDialog({ dark, csrfToken, item, objects, backgroundControl, catalo
     update({ ...draft, fields, ...(objectSettings && { settings: objectSettings }) })
     close()
   }
-  return <FieldDialogFrame dark={dark} title={caption(field)} close={close} save={editable ? save : undefined}
+  const dirty = useDialogChanges(settings, label, limits, scope, edits) || blocked
+  return <FieldDialogFrame dirty={dirty} dark={dark} title={caption(field)} close={close} save={editable ? save : undefined}
     blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings) || !!scopeIssue}>
       <FieldBasics {...parameters} readOnly={!editable}>
         <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed />

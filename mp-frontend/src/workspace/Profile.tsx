@@ -161,25 +161,28 @@ export function Profile({ dark, account, session }: Props) {
             disabled={conflict || !edit || !!problem || edit.name === data.name || update.isPending} />
         </div>
       </form>
-      {change ? <form className="grid gap-2"
-        onInput={event => markPassword([...event.currentTarget.querySelectorAll('input')].some(item => !!item.value))}
-        onSubmit={event => { event.preventDefault(); void endSessions(event.currentTarget) }}>
-        <PasswordEntry dark={dark} current />
-        <PasswordEntry dark={dark} issue={issue} />
-        <p className="text-sm text-muted">{label('passwordNotice')}</p>
-        <div className="flex flex-wrap justify-end gap-2">
-          <ButtonControl label={t('cancel')} appearance={button} disabled={busy}
-            onClick={() => { setChange(false); markPassword(false); check(undefined); setFailure(undefined) }} />
-          <ButtonControl label={i18n._('auth.savePassword')} type="submit" appearance={save} disabled={busy} />
-        </div>
-      </form> : <div className="flex flex-wrap gap-2">
-        <ButtonControl label={label('change')} appearance={button} disabled={busy} onClick={() => setChange(true)} />
-        <ButtonControl label={label('revoke')} appearance={button} disabled={busy} onClick={() => setConfirm(true)} />
-      </div>}
-      {failure && <Alert dark={dark} tone="error" title={failure} />}
-      <MessageDialog open={confirm} dark={dark} size="md" tone="warning" title={label('revokeCheck')}
-        onClose={() => setConfirm(false)} cancelLabel={t('cancel')}
-        confirm={{ label: label('revoke'), onClick: () => { setConfirm(false); void endSessions() } }} />
+      <section className="grid gap-2" aria-labelledby="profile-security">
+        <h2 id="profile-security" className="font-semibold">{label('security')}</h2>
+        {change ? <form className="grid gap-2"
+          onInput={event => markPassword([...event.currentTarget.querySelectorAll('input')].some(item => !!item.value))}
+          onSubmit={event => { event.preventDefault(); void endSessions(event.currentTarget) }}>
+          <PasswordEntry dark={dark} current />
+          <PasswordEntry dark={dark} issue={issue} />
+          <p className="text-sm text-muted">{label('passwordNotice')}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <ButtonControl label={t('cancel')} appearance={button} disabled={busy}
+              onClick={() => { setChange(false); markPassword(false); check(undefined); setFailure(undefined) }} />
+            <ButtonControl label={i18n._('auth.savePassword')} type="submit" appearance={save} disabled={busy} />
+          </div>
+        </form> : <div className="flex flex-wrap gap-2">
+          <ButtonControl label={label('change')} appearance={button} disabled={busy} onClick={() => setChange(true)} />
+          <ButtonControl label={label('revoke')} appearance={button} disabled={busy} onClick={() => setConfirm(true)} />
+        </div>}
+        {failure && <Alert dark={dark} tone="error" title={failure} />}
+        <MessageDialog open={confirm} dark={dark} size="md" tone="warning" title={label('revokeCheck')}
+          onClose={() => setConfirm(false)} cancelLabel={t('cancel')}
+          confirm={{ label: label('revoke'), onClick: () => { setConfirm(false); void endSessions() } }} />
+      </section>
     </div>
   </div>
 }

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useDialogChanges } from '../ui/SettingsDialog'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
@@ -186,7 +187,8 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
     published.properties?.some(prop => prop.path === '/relation' && prop.editable)
   const lockedTargets = published ? related(published)?.targets ?? [] : []
   const targetItems = [...new Set([...targets, ...lockedTargets])]
-  return <FieldDialogFrame wide dark={dark} title={title} close={close}
+  const dirty = useDialogChanges(leftPatch, rightPatches, target, allowed, kind, mode)
+  return <FieldDialogFrame dirty={dirty} wide dark={dark} title={title} close={close}
     save={apply && (editable || rightEditable || changedTable) ? save : undefined} blocked={blocked}>
     <div className="grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[52rem]:grid-cols-3">
       <section className={panel} aria-label={b('sourceSide')}>

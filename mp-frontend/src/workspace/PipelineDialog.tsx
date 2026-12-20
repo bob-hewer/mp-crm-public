@@ -4,11 +4,11 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
-import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
+import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { optionKey } from '../ui/catalog-model'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { useRoleOptions } from './builder-access'
 import { Choice, TextEntry } from './BuilderFields'
@@ -45,26 +45,21 @@ export function PipelineDialog({ editing, ...props }: Props & { editing: Selecti
   return <TransitionDialog {...props} editing={editing} schema={schema} error={error} />
 }
 
-function Editor({ dark, title, apply, close, remove, detail, children }: {
+function Editor({ dark, title, apply, close, remove, detail, dirty, children }: {
   dark: boolean; title: string; apply?: () => void; close: () => void; children: ReactNode
-  remove?: () => void; detail?: string
+  remove?: () => void; detail?: string; dirty: boolean
 }) {
   const { t, action, primary } = usePipelineLabels(dark)
   const [confirm, ask] = useState(false)
-  return <Modal title={title} open onClose={close}>
-    <div className="flex max-h-[92dvh] w-[min(42rem,94vw)] max-w-full flex-col gap-3 p-3">
-      <h2 className="text-lg font-semibold">{title}</h2>
-      <div className="grid min-h-0 gap-3 overflow-auto p-1">{children}</div>
-      <footer className="flex flex-wrap justify-end gap-2">
-        {remove && <ButtonControl className="me-auto" label={t('remove')} appearance={action} leading={<IconTrash />}
-          onClick={() => ask(true)} />}
-        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
-        <ButtonControl label={t('apply')} appearance={primary} disabled={!apply} onClick={apply} />
-      </footer>
-    </div>
+  return <SettingsDialog dark={dark} title={title} dirty={dirty} onClose={close} cancelLabel={t('cancel')} actions={<>
+    {remove && <ButtonControl className="order-first me-auto" label={t('remove')} appearance={action} leading={<IconTrash />}
+      onClick={() => ask(true)} />}
+    <ButtonControl label={t('apply')} appearance={primary} disabled={!apply} onClick={apply} />
+  </>}>
+    {children}
     {confirm && remove && <MessageDialog open dark={dark} tone="warning" size="md" title={t(detail ? 'deleteStage' : 'deleteEdge')}
       description={detail} cancelLabel={t('cancel')} confirm={{ label: t('remove'), onClick: remove }} onClose={() => ask(false)} />}
-  </Modal>
+  </SettingsDialog>
 }
 
 export function useLimits(dark: boolean, source: { wip?: number; perAssignee?: number }, assignee?: string) {
@@ -74,6 +69,7 @@ export function useLimits(dark: boolean, source: { wip?: number; perAssignee?: n
   const valid = (value: string) => !value || /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 1000000000
   const individualIssue = perAssignee && !assignee ? t('missingAssignee') : undefined
   return {
+    dirty: useDialogChanges(wip, perAssignee),
     valid: valid(wip) && valid(perAssignee) && !individualIssue,
     values: { wip: Number(wip) || undefined, perAssignee: Number(perAssignee) || undefined },
     controls: <div className="grid gap-3 sm:grid-cols-2">
@@ -101,7 +97,7 @@ function Settings(props: Props) {
   const [complete, setComplete] = useState(graph.completeLabel ?? '')
   const [cancel, setCancel] = useState(graph.cancelLabel ?? '')
   const [assignee, select] = useState(graph.assignee ?? defaultAssignee(definition))
-  const { valid, values, controls } = useLimits(dark, graph, assignee)
+  const { valid, values, controls, dirty } = useLimits(dark, graph, assignee)
   const issue = !assignee && graph.stages.some(item => item.perAssignee)
   const names = fieldNames(props, locale)
   const apply = () => {
@@ -110,7 +106,8 @@ function Settings(props: Props) {
     close()
   }
   const tooLong = (label: string) => [...label.trim()].length > 120 ? t('invalidPipelineName') : undefined
-  return <Editor {...props} title={t('settings')} apply={valid && !issue && !tooLong(complete) && !tooLong(cancel) ? apply : undefined}>
+  return <Editor {...props} title={t('settings')} dirty={useDialogChanges(complete, cancel, assignee) || dirty}
+    apply={valid && !issue && !tooLong(complete) && !tooLong(cancel) ? apply : undefined}>
     <div className="grid gap-3 sm:grid-cols-2">
       <TextEntry dark={dark} label={t('completeLabel')} required={false} value={complete} change={setComplete} issue={tooLong(complete)} />
       <TextEntry dark={dark} label={t('cancelLabel')} required={false} value={cancel} change={setCancel} issue={tooLong(cancel)} />
@@ -153,7 +150,7 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
   const [position, move] = useState(existing ? graph.stages.indexOf(existing) : Math.max(0, graph.stages.length - 2))
   const fixed = !existing && chosen === '$new' ? !canAppend : locked(existing?.key ?? chosen)
   const assignee = graph.assignee ?? defaultAssignee(definition)
-  const { controls, values, valid } = useLimits(dark, stage, assignee)
+  const { controls, values, valid, dirty } = useLimits(dark, stage, assignee)
   const key = stage.key.trim()
   const unique = !!existing || !graph.stages.some(item => item.key === key) &&
     (chosen !== '$new' || !choices.some(option => option.key === key))
@@ -169,6 +166,7 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
     close()
   }
   return <Editor {...props} title={t(existing ? 'editStage' : 'addStage')} apply={ok ? apply : undefined}
+    dirty={useDialogChanges(stage, chosen, name, color, position) || dirty}
     remove={existing?.kind === 'normal' ? remove : undefined} detail={t('keepOption')}>
     {!existing && !!available.length && <Choice dark={dark} label={t('option')} value={!canAppend && chosen === '$new' ? '' : chosen}
       items={[...(canAppend ? ['$new'] : []), ...available.map(option => option.key)]}
@@ -277,7 +275,8 @@ function TransitionDialog({ editing, ...props }: FormProps & { editing: Extract<
     onChange(writeGraph(definition, { ...graph, transitions }))
     close()
   }
-  return <Editor {...props} title={t(existing ? 'editEdge' : 'addEdge')} remove={existing ? () => save(true) : undefined}
+  return <Editor {...props} title={t(existing ? 'editEdge' : 'addEdge')} dirty={useDialogChanges(item, effects)}
+    remove={existing ? () => save(true) : undefined}
     apply={validEdge && validEffects ? () => save(false) : undefined}>
     <div className="grid gap-3 sm:grid-cols-2">
       {(['from', 'to'] as const).map(key =>

@@ -2,9 +2,9 @@ import { Dialog } from '@base-ui/react/dialog'
 import { Popover } from '@base-ui/react/popover'
 import { Toast } from '@base-ui/react/toast'
 import { IconAlertCircle, IconAlertTriangle, IconCircleCheck, IconInfoCircle, IconX } from '@tabler/icons-react'
-import { useContext, useState, type ReactElement, type ReactNode } from 'react'
+import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { FeedbackContext } from './FeedbackLayer'
+import { FeedbackContext, SaveFeedbackContext } from './FeedbackLayer'
 import { ButtonControl, dialogSecondary } from '../ActionControls'
 import { Modal } from '../Modal'
 import { buttonTone } from '../button-preview'
@@ -56,6 +56,33 @@ export function Alert({ tone, dark, title, description, dismiss, onClick, inline
   )
   return layer?.host ? createPortal(<div className="w-fit max-w-2xl shrink-0 rounded-lg bg-surface text-content shadow-md"
     onClick={event => event.stopPropagation()}>{content}</div>, layer.host) : content
+}
+
+export function SaveFeedback({ tone, dark, title, description, children }: Message<ReactNode> & {
+  tone: 'success' | 'error'; dark: boolean; children?: ReactNode
+}) {
+  const host = useContext(SaveFeedbackContext)
+  const [expired, setExpired] = useState(false)
+  useEffect(() => {
+    if (tone === 'error') return
+    setExpired(false)
+    const timer = setTimeout(() => setExpired(true), 4000)
+    return () => clearTimeout(timer)
+  }, [tone, title])
+  if (host === null || tone === 'success' && expired) return null
+  const color = tone === 'success'
+    ? dark ? 'bg-emerald-950 text-emerald-100' : 'bg-emerald-100 text-emerald-950'
+    : dark ? 'bg-red-950 text-red-100' : 'bg-red-100 text-red-950'
+  const content = <div role={tone === 'error' ? 'alert' : 'status'}
+    className={`flex max-w-2xl items-start gap-2 rounded-lg p-3 shadow-md ${color}`}>
+    <MessageIcon tone={tone} dark={dark} />
+    <div className="min-w-0 wrap-anywhere">
+      <p className={textClasses('h6')}>{title}</p>
+      {description && <div className="mt-1 text-sm">{description}</div>}
+      {children && <div className="mt-2 flex flex-wrap gap-2">{children}</div>}
+    </div>
+  </div>
+  return host ? createPortal(content, host) : content
 }
 
 type Notification = Message & { tone: MessageTone; persistent?: boolean }
@@ -115,31 +142,34 @@ export function NotificationProvider({ children, ...props }: Notifications & { c
   )
 }
 
-export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel }: ToneProps & Message & {
+export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel, busy, error }: ToneProps & Message & {
   open: boolean
   size?: TextSize
   onClose: () => void
   confirm: { label: string; onClick: () => void }
   discard?: { label: string; onClick: () => void }
   cancelLabel?: string
+  busy?: boolean
+  error?: string
 }) {
-  const cancel = cancelLabel && <Dialog.Close render={<ButtonControl label={cancelLabel}
+  const cancel = cancelLabel && <Dialog.Close render={<ButtonControl label={cancelLabel} disabled={busy}
     appearance={dialogSecondary(dark, size)} />} />
   return (
-    <Modal open={open} title={title} onClose={onClose}>
-      <div className="grid w-96 max-w-full gap-3 p-3">
-        <div className="flex min-w-0 items-start gap-2">
+    <Modal open={open} title={null} onClose={onClose} initialFocus="dialog" dismissal={busy ? 'explicit' : 'escape'}>
+      <div className="flex min-h-0 w-96 max-w-full flex-col gap-3 p-3">
+        <div className="flex min-h-0 min-w-0 items-start gap-2 overflow-auto overscroll-contain">
           <MessageIcon tone={tone} dark={dark} />
           <div className="min-w-0 wrap-anywhere">
-            <p className={textClasses('h6')}>{title}</p>
+            <Dialog.Title className={textClasses('h6')}>{title}</Dialog.Title>
             {description && <Dialog.Description className="mt-1 text-sm text-muted">{description}</Dialog.Description>}
           </div>
         </div>
-        <div className="flex flex-wrap justify-end gap-2">
+        {error && <Alert inline dark={dark} tone="error" title={error} />}
+        <div className="flex shrink-0 flex-wrap justify-end gap-2">
           {!discard && cancel}
-          <ButtonControl {...confirm}
+          <ButtonControl {...confirm} loading={busy ? 'left' : undefined}
             appearance={{ dark, size, border, radius, variant: 'solid', tone: tone === 'error' ? buttonTone(dark, 'red') : 'accent' }} />
-          {discard && <ButtonControl {...discard} appearance={dialogSecondary(dark, size)} />}
+          {discard && <ButtonControl {...discard} disabled={busy} appearance={dialogSecondary(dark, size)} />}
           {discard && cancel}
         </div>
       </div>

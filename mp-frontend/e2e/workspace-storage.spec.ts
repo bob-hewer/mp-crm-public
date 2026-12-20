@@ -68,6 +68,94 @@ test('storage assignment changes only the chosen purpose and probes on request',
   expect(probes).toBe(1)
 })
 
+test('removing a connection requires one explicit confirmation and allows retry after an error', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  let release!: () => void
+  const response = new Promise<void>(resolve => { release = resolve })
+  let requests = 0
+  await page.route('**/api/web/admin/storage/connections', route => route.fulfill({ json:
+    requests < 2 ? [{ id, name: 'Reserve', type: 's3' }] : [],
+  }))
+  await page.route('**/api/web/admin/storage/assignments', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/storage/connections/' + id, async route => {
+    expect(route.request().method()).toBe('DELETE')
+    requests++
+    await response
+    await route.fulfill({ status: requests === 1 ? 503 : 204 })
+  })
+  await page.goto('/crm/storage')
+  const trigger = page.getByRole('button', { name: 'Remove', exact: true })
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: /Remove connection/ })
+  const remove = dialog.getByRole('button', { name: 'Remove' })
+  await expect(dialog).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.mouse.click(12, 12)
+  await expect(dialog).toBeVisible()
+  expect(requests).toBe(0)
+  await remove.click()
+  await expect.poll(() => requests).toBe(1)
+  await expect(remove).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await page.mouse.click(12, 12)
+  await expect(dialog).toBeVisible()
+  release()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await remove.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toHaveCount(0)
+  expect(requests).toBe(2)
+})
+
+test('connection editor keeps actions on screen and preserves the draft for a corrected submission', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const names: string[] = []
+  let release!: () => void
+  const response = new Promise<void>(resolve => { release = resolve })
+  const saved = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', name: 'Corrected', type: 'local' }
+  await page.route('**/api/web/admin/storage/assignments', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/storage/connections', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: names.length === 2 ? [saved] : [] })
+    names.push(route.request().postDataJSON().name)
+    await response
+    if (names.length === 1) return route.fulfill({ status: 400 })
+    await route.fulfill({ status: 201, json: saved })
+  })
+  await page.goto('/crm/storage')
+  const trigger = page.getByRole('button', { name: 'New connection' })
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: 'New connection' })
+  const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
+  const save = dialog.getByRole('button', { name: 'Save' })
+  await expect(dialog).toHaveCSS('width', '640px')
+  await page.setViewportSize({ width: 390, height: 270 })
+  await name.fill('Draft')
+  await expect(save).toBeInViewport({ ratio: 1 })
+  await dialog.getByRole('textbox', { name: 'Folder path' }).fill('backups')
+  await expect(dialog.getByRole('heading', { name: 'New connection', level: 2 })).toBeInViewport({ ratio: 1 })
+  await expect(save).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Escape')
+  await expect(name).toHaveValue('Draft')
+  expect(names).toEqual([])
+  await save.click()
+  await expect(save).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  release()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(name).toHaveValue('Draft')
+  await name.fill('Corrected')
+  await expect(dialog.getByRole('textbox', { name: 'Folder path' })).toHaveValue('backups')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  expect(names).toEqual(['Draft', 'Corrected'])
+})
+
 test('system keeps the authorized tab on direct links, Back, Forward and reload', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true

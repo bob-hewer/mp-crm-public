@@ -8,7 +8,7 @@ import { CrmField, CrmValue } from '../ui/CrmField'
 import { buttonTone } from '../ui/button-preview'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { RecordList } from '../ui/records/RecordList'
 import { CheckboxControl, TextareaControl } from '../ui/ValueControls'
 import { ShellLoading } from '../ui/shell/ShellLoading'
@@ -107,9 +107,8 @@ function Choices({ dark, title, labels, items, values, change, disabled }: {
   </fieldset>
 }
 
-function OneTimeValue({ dark, data, close }: { dark: boolean; data: Reveal; close: () => void }) {
-  const { text, t, primary } = useIntegrationLabels(dark)
-  const [copied, update] = useState<boolean>()
+function OneTimeValue({ dark, data }: { dark: boolean; data: Reveal }) {
+  const { text } = useIntegrationLabels(dark)
   return <>
     <Alert tone="warning" dark={dark} title={text('oneTime')} />
     <CrmValue widthUnits="full" fieldType="text" label={text('keyId')} value={data.keyId} />
@@ -117,14 +116,18 @@ function OneTimeValue({ dark, data, close }: { dark: boolean; data: Reveal; clos
     <CrmField standalone widthUnits="full" fieldType="long_text" label={text(data.kind)} dark={dark}>
       {control => <TextareaControl {...control} readOnly value={data.value} autoRows={3} />}
     </CrmField>
+  </>
+}
+
+function CopyValue({ dark, data }: { dark: boolean; data: Reveal }) {
+  const { text, primary } = useIntegrationLabels(dark)
+  const [copied, update] = useState<boolean>()
+  return <>
     {copied !== undefined && <Alert tone={copied ? 'success' : 'error'} dark={dark} title={text(copied ? 'copied' : 'copyFailed')} />}
-    <footer className="flex flex-wrap justify-end gap-2">
-      <ButtonControl appearance={dialogSecondary(dark)} label={t('close')} onClick={close} />
-      <ButtonControl appearance={primary} leading={<IconCopy />} label={text('copy')} onClick={async () => {
-        try { await navigator.clipboard.writeText(data.value); update(true) }
-        catch { update(false) }
-      }} />
-    </footer>
+    <ButtonControl appearance={primary} leading={<IconCopy />} label={text('copy')} onClick={async () => {
+      try { await navigator.clipboard.writeText(data.value); update(true) }
+      catch { update(false) }
+    }} />
   </>
 }
 
@@ -151,38 +154,34 @@ function KeyDialog({ dialog, dark, csrfToken, close, reload }: Props & { dialog:
     },
     onSettled: reload,
   })
-  const dismiss = () => { if (!save.isPending) close() }
-  const title = text(dialog.kind)
-  return <Modal open onClose={dismiss} title={title}>
-    <form className="grid w-[34rem] max-w-full grid-cols-1 gap-3 p-3" onSubmit={event => {
-      event.preventDefault()
-      if (valid && !reveal && !save.isPending) save.mutate()
-    }}>
-      <h2 className="font-semibold">{title}</h2>
-      {reveal ? <OneTimeValue dark={dark} data={reveal} close={dismiss} /> : <>
-        {dialog.kind === 'create' ? <>
-          <TextEntry dark={dark} label={text('name')} value={name} change={type} disabled={save.isPending}
-            issue={invalidName(name.trim()) ? text('invalidName') : undefined} />
-          <Choices dark={dark} labels={text} items={scopes} values={permissions} title={text('scopes')} disabled={save.isPending}
-            change={next => {
-              if (next.includes('records:write') && !next.includes('records:read')) {
-                next = permissions.includes('records:read') ? next.filter(key => key !== 'records:write') : ['records:read', ...next]
-              }
-              change(next)
-            }} />
-          {!permissions.length && <p className="text-sm text-muted">{text('emptyScopes')}</p>}
-          <p className="text-sm text-muted">{text('scopesHint')}</p>
-        </> : <Alert tone="warning" dark={dark} title={dialog.item.name} description={text(dialog.kind + 'Hint')} />}
-        {save.isError && <Alert tone="error" dark={dark} title={save.error instanceof RecordRequestError && save.error.status === 400
-          ? text('invalid') : problem(save.error)} />}
-        <footer className="flex flex-wrap justify-end gap-2">
-          <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={save.isPending} onClick={dismiss} />
-          <ButtonControl type="submit" appearance={dialog.kind === 'revoke' ? { ...primary, tone: buttonTone(dark, 'red') } : primary}
-            disabled={!valid || save.isPending} label={text(dialog.kind === 'create' ? 'issue' : dialog.kind)} />
-        </footer>
-      </>}
-    </form>
-  </Modal>
+  function submit() {
+    if (valid && !reveal && !save.isPending) save.mutate()
+  }
+  return <SettingsDialog dark={dark} title={text(dialog.kind)} busy={save.isPending} onClose={close}
+    dirty={!reveal && (!!name || !!permissions.length)} explicit={!!reveal || dialog.kind !== 'create'}
+    onSubmit={dialog.kind === 'create' ? submit : undefined} footerClose={!!reveal}
+    cancelLabel={reveal ? undefined : t('cancel')} actions={reveal ? <CopyValue dark={dark} data={reveal} /> :
+      <ButtonControl type={dialog.kind === 'create' ? 'submit' : 'button'} onClick={dialog.kind === 'create' ? undefined : submit}
+        appearance={dialog.kind === 'revoke' ? { ...primary, tone: buttonTone(dark, 'red') } : primary}
+        disabled={!valid} label={text(dialog.kind === 'create' ? 'issue' : dialog.kind)} />}>
+    {reveal ? <OneTimeValue dark={dark} data={reveal} /> : <>
+      {dialog.kind === 'create' ? <>
+        <TextEntry dark={dark} label={text('name')} value={name} change={type} disabled={save.isPending}
+          issue={invalidName(name.trim()) ? text('invalidName') : undefined} />
+        <Choices dark={dark} labels={text} items={scopes} values={permissions} title={text('scopes')} disabled={save.isPending}
+          change={next => {
+            if (next.includes('records:write') && !next.includes('records:read')) {
+              next = permissions.includes('records:read') ? next.filter(key => key !== 'records:write') : ['records:read', ...next]
+            }
+            change(next)
+          }} />
+        {!permissions.length && <p className="text-sm text-muted">{text('emptyScopes')}</p>}
+        <p className="text-sm text-muted">{text('scopesHint')}</p>
+      </> : <Alert tone="warning" dark={dark} title={dialog.item.name} description={text(dialog.kind + 'Hint')} />}
+      {save.isError && <Alert tone="error" dark={dark} title={save.error instanceof RecordRequestError && save.error.status === 400
+        ? text('invalid') : problem(save.error)} />}
+    </>}
+  </SettingsDialog>
 }
 
 function Webhooks({ dark, csrfToken, item, close }: Props & { item: Key; close: () => void }) {
@@ -211,49 +210,43 @@ function Webhooks({ dark, csrfToken, item, close }: Props & { item: Key; close: 
       }
     },
   })
-  const dismiss = () => { if (!save.isPending) close() }
   const valid = choices.some(entry => entry.object === object) && events.length > 0 &&
     endpoint.trim().length <= 2048 && /^https:\/\/[a-z\d.-]+\.[a-z]+(?:\/[^\s?#]*)?$/.test(endpoint.trim())
   const actionName = (key: string) => text(key + 'Record')
   const error = result.error ?? save.error ?? catalog.error
-  return <Modal open title={text('webhooks')} onClose={dismiss}>
-    <div className="grid w-[34rem] max-w-full grid-cols-1 gap-3 p-3">
-      <h2 className="font-semibold">{text('webhooks')} · {item.name}</h2>
-      {reveal ? <OneTimeValue dark={dark} data={reveal} close={dismiss} /> : <>
-        {error && <Alert dark={dark} tone="error" title={error instanceof RecordRequestError && [400, 409].includes(error.status)
-          ? text(error.status === 409 ? 'duplicate' : 'invalid') : problem(error)} />}
-        {remove ? <Alert tone="warning" dark={dark} title={remove.object + ' · ' + remove.origin} description={text('unsubscribeHint')} /> :
-          adding ? <>
-            <Choice dark={dark} label={text('object')} value={object} change={choose} disabled={save.isPending}
-              items={choices.map(entry => entry.object)} display={key => choices.find(entry => entry.object === key)?.label || key} />
-            <TextEntry dark={dark} label={text('endpoint')} description={text('urlHint')} value={endpoint}
-              change={setAddress} disabled={save.isPending} />
-            <Choices dark={dark} title={text('actions')} items={actions} labels={actionName}
-              values={events} change={change} disabled={save.isPending} />
-            <p className="text-sm text-muted">{text('webhookHint')}</p>
-          </> : <>
-            {result.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
-            {result.data && <RecordList readOnly label={text('webhooks')} emptyLabel={text('emptyWebhooks')}
-              data={result.data.items} rowId={entry => entry.id}>
-              {entry => <div className="grid min-w-0 flex-1 gap-2 whitespace-normal wrap-anywhere">
-                <p>{entry.origin}</p>
-                <p>{entry.object} · {entry.actions.map(actionName).join(', ')}</p>
-                <p className="text-sm text-muted">{entry.id}</p>
-                <ButtonControl label={text('unsubscribe')} appearance={action} onClick={() => confirm(entry)} />
-              </div>}
-            </RecordList>}
-          </>}
-        <footer className="flex flex-wrap justify-end gap-2">
-          <ButtonControl appearance={dialogSecondary(dark)} onClick={dismiss} label={t('close')} disabled={save.isPending} />
-          {adding || remove ? <>
-            <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={save.isPending}
-              onClick={() => { add(false); confirm(undefined); save.reset() }} />
-            <ButtonControl appearance={primary} label={text(remove ? 'unsubscribe' : 'newWebhook')}
-              disabled={save.isPending || !remove && !valid} onClick={() => save.mutate()} />
-          </> : <ButtonControl appearance={primary} label={text('newWebhook')}
-            disabled={!choices.length || !result.isSuccess || result.data.items.length >= 64} onClick={() => add(true)} />}
-        </footer>
-      </>}
-    </div>
-  </Modal>
+  return <SettingsDialog dark={dark} title={text('webhooks') + ' · ' + item.name} busy={save.isPending} onClose={close}
+    dirty={!reveal && (!!endpoint || !!object || !!events.length)} explicit={!!reveal || !!remove} footerClose
+    actions={reveal ? <CopyValue dark={dark} data={reveal} /> : adding || remove ? <>
+      <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')}
+        onClick={() => { add(false); confirm(undefined); save.reset() }} />
+      <ButtonControl appearance={primary} label={text(remove ? 'unsubscribe' : 'newWebhook')}
+        disabled={!remove && !valid} onClick={() => save.mutate()} />
+    </> : <ButtonControl appearance={primary} label={text('newWebhook')}
+      disabled={!choices.length || !result.isSuccess || result.data.items.length >= 64} onClick={() => add(true)} />}>
+    {reveal ? <OneTimeValue dark={dark} data={reveal} /> : <>
+      {error && <Alert dark={dark} tone="error" title={error instanceof RecordRequestError && [400, 409].includes(error.status)
+        ? text(error.status === 409 ? 'duplicate' : 'invalid') : problem(error)} />}
+      {remove ? <Alert tone="warning" dark={dark} title={remove.object + ' · ' + remove.origin} description={text('unsubscribeHint')} /> :
+        adding ? <>
+          <Choice dark={dark} label={text('object')} value={object} change={choose} disabled={save.isPending}
+            items={choices.map(entry => entry.object)} display={key => choices.find(entry => entry.object === key)?.label || key} />
+          <TextEntry dark={dark} label={text('endpoint')} description={text('urlHint')} value={endpoint}
+            change={setAddress} disabled={save.isPending} />
+          <Choices dark={dark} title={text('actions')} items={actions} labels={actionName}
+            values={events} change={change} disabled={save.isPending} />
+          <p className="text-sm text-muted">{text('webhookHint')}</p>
+        </> : <>
+          {result.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
+          {result.data && <RecordList readOnly label={text('webhooks')} emptyLabel={text('emptyWebhooks')}
+            data={result.data.items} rowId={entry => entry.id}>
+            {entry => <div className="grid min-w-0 flex-1 gap-2 whitespace-normal wrap-anywhere">
+              <p>{entry.origin}</p>
+              <p>{entry.object} · {entry.actions.map(actionName).join(', ')}</p>
+              <p className="text-sm text-muted">{entry.id}</p>
+              <ButtonControl label={text('unsubscribe')} appearance={action} onClick={() => confirm(entry)} />
+            </div>}
+          </RecordList>}
+        </>}
+    </>}
+  </SettingsDialog>
 }

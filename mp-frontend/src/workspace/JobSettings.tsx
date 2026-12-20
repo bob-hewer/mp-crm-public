@@ -2,6 +2,7 @@ import { IconPlus, IconRefresh } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { request } from '../records'
+import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
@@ -13,7 +14,7 @@ import {
   groups, handler, queues, run, schedules, states, statistics, useJobData, useJobObjects, useRefreshJobs,
   type Group, type Schedule, type Timing,
 } from './jobs-model'
-import { OperationDialog, useOperations, type OperationsProps } from './Operations'
+import { useOperations, type OperationsProps } from './Operations'
 import { zones } from './preferences'
 import { quiet, useSubject } from './runtime'
 import { WorkflowTargets } from './WorkflowTargets'
@@ -116,8 +117,10 @@ export function Queues({ dark, csrfToken, canManage }: OperationsProps & { canMa
       ]} />}
     {busy && <ShellLoading>{t('loading')}</ShellLoading>}
     {canManage && edit && <TimingEditor dark={dark} csrfToken={csrfToken} target={edit} close={() => select(undefined)} />}
-    {canManage && selected && <OperationDialog dark={dark} title={op('newQueue')} pending={create.isPending}
-      close={() => chooseGroup(undefined)}>
+    {canManage && selected && <SettingsDialog dark={dark} title={op('newQueue')} busy={create.isPending}
+      explicit onClose={() => chooseGroup(undefined)} footerClose actions={
+        <ButtonControl label={t('confirm')} appearance={primary} disabled={blocked} onClick={() => create.mutate(selected.id)} />
+      }>
       <p className="text-sm text-muted">{op('addQueue')}</p>
       <Choice dark={dark} label={op('group')} items={choices.map(item => item.id)} display={key => groupLabel(key, op)}
         value={selected.id} change={id => { create.reset(); chooseGroup(id) }} disabled={create.isPending} />
@@ -127,8 +130,7 @@ export function Queues({ dark, csrfToken, canManage }: OperationsProps & { canMa
       </div>
       {!selected.enabled && <Alert dark={dark} tone="warning" title={op('queueDisabled')} />}
       {create.isError && <Alert dark={dark} tone="error" title={problem(create.error)} description={op('queueCheck')} />}
-      <ButtonControl label={t('confirm')} appearance={primary} disabled={blocked} onClick={() => create.mutate(selected.id)} />
-    </OperationDialog>}
+    </SettingsDialog>}
   </div>
 }
 
@@ -144,13 +146,14 @@ function TimingEditor({ dark, csrfToken, target, close }: Dialog & { target: Gro
     onSuccess: () => { close(); void refresh() },
   })
   const title = group ? op('editGroup') + ' · ' + groupLabel(target.id, op) : op('editTiming') + ' · ' + target.id
-  return <OperationDialog dark={dark} title={title} close={close} pending={save.isPending}>
+  return <SettingsDialog dark={dark} title={title} onClose={close} busy={save.isPending} dirty={useDialogChanges(value)}
+    footerClose actions={
+      <ButtonControl label={op('save')} appearance={primary} disabled={!group && !value.cron.trim()} onClick={() => save.mutate()} />
+    }>
     <p className="text-sm text-muted">{op(group ? 'groupTimingHelp' : 'timingHelp')}</p>
     <div className="grid gap-3" inert={save.isPending}><TimingFields dark={dark} group={group} value={value} change={set} /></div>
     {save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
-    <ButtonControl label={op('save')} appearance={primary} disabled={save.isPending || (!group && !value.cron.trim())}
-      onClick={() => save.mutate()} />
-  </OperationDialog>
+  </SettingsDialog>
 }
 
 export function Schedules({ dark, csrfToken, canManage, canRead }: OperationsProps & { canRead: boolean; canManage: boolean }) {
@@ -230,7 +233,10 @@ export function ExportEditor({ dark, csrfToken, existing, manual, close }: Dialo
   const blocked = save.isPending || !object || !batchSize || !Number.isInteger(batchSize) || batchSize < 1 || batchSize > 200 ||
     (selected && (!ids.length || ids.length > 200)) || (!manual && !settings.cron.trim())
   const title = op(manual ? 'exportNow' : existing ? 'editSchedule' : 'newSchedule')
-  return <OperationDialog dark={dark} title={title} close={close} pending={save.isPending}>
+  const dirty = useDialogChanges(settings, current, batchSize, selected, ids)
+  return <SettingsDialog dark={dark} title={title} onClose={close} busy={save.isPending} dirty={!save.data && dirty}
+    footerClose actions={!save.data && !!objects.data?.length &&
+      <ButtonControl label={op(manual ? 'export' : 'save')} appearance={primary} disabled={blocked} onClick={() => save.mutate()} />}>
     {save.data ? <Alert dark={dark} tone="success" title={op('scheduled')} description={save.data} /> :
       objects.isError ? <Alert dark={dark} tone="error" title={problem(objects.error)} /> :
       objects.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !objects.data.length ? <p>{t('denied')}</p> :
@@ -248,7 +254,6 @@ export function ExportEditor({ dark, csrfToken, existing, manual, close }: Dialo
         {selected && <WorkflowTargets key={object} dark={dark} csrfToken={csrfToken} object={object} multiple
           disabled={save.isPending} change={pick} />}
         {save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
-        <ButtonControl label={op(manual ? 'export' : 'save')} appearance={primary} disabled={blocked} onClick={() => save.mutate()} />
       </div>}
-  </OperationDialog>
+  </SettingsDialog>
 }

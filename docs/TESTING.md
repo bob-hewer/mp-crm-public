@@ -47,6 +47,8 @@ For Go collaboration, use the disposable PostgreSQL and Redis fixtures in the [b
 
 For CLI changes, run the [Go module checks](../mp-backend/README.md#verification) from `mp-backend/`. Run `bash scripts/ci/test-go.sh application` from the repository root for the process and service tests. Include the [production image check](#installation-upgrades-and-recovery) for changes to startup, migration, maintenance or storage.
 
+For [object autosave](architecture/GO_METADATA.md#object-autosave), run `Builder.test.tsx`, `BuilderSettings.test.tsx` and the [browser scenarios](../mp-frontend/README.md#checks) in `builder-fields.spec.ts` and `workspace-builder-board.spec.ts`. Delay publication and source reads independently. P0 browser scenarios cover lost changes during refresh and concurrent edits in two tabs. P1 component and browser checks cover repeated edits, focus and scroll, status messages and retry after a failed write. The P0 application integration test `TestBrowserAdministratorPublishesDurableMetadata` verifies stale revision rejection and reads all four switches again after restarting the HTTP service with a disposable PostgreSQL database.
+
 For login behavior, include `TestBrowserAdministratorPublishesDurableMetadata` in `./internal/app`. Its HTTP scenarios exercise account and IP restrictions, retry details and recovery. Use the application group for this test with real services and `go test -race -count=1 ./internal/api/web ./internal/iam` from `mp-backend/` for focused handler and IAM checks.
 
 Exercise the [root record limit](architecture/RECORDS.md#root-record-limit) with `go test -race -count=1 -run 'RootRecord|BatchPermissionsAndJob|BatchPageConflict|RecordGraphThroughBrowserAndPublicAPI|BrowserRunsPagedImportAndExport|WebContract' ./internal/api/... ./internal/postgres ./internal/app ./internal/core/jobs/bulk ./tools/webopenapi`. Check the first 200 roots with their links, the continuation and full total, rejection of 201 explicit items, and background processing beyond that boundary.
@@ -62,6 +64,8 @@ go test -race -count=1 -run 'Presentation|Calendar|Pipeline|Workflow|Publication
 For [workflow assignments](architecture/GO_WORKFLOWS.md#workflow-assignments), the PostgreSQL `TestWorkflowInbox` and `TestWorkflowTaskMoveAsksForTypeThenOutcome` cases cover P0 access boundaries and stale answers, plus P1 delivery after restart and parallel pagination. The P1 [task browser tests](../mp-frontend/e2e/workspace-tasks.spec.ts) check direct card links, deferred answers and the restricted inbox. The [action tests](../mp-frontend/src/workspace/Actions.test.tsx) check inline prompts across inbox pages.
 
 Check restricted totals and drilldowns, date boundaries, concurrent admission to the last stage slot, transactional rollback, worker recovery, approval after permission changes and replay of a lost response. The outbound adapter uses a local TLS receiver. Run `go test -race -count=1 ./internal/adapters/outbound ./internal/core/integrations` for the complete delivery and signing checks.
+
+The P0 [workspace session scenarios](../mp-frontend/e2e/workspace-session.spec.ts) cover both profile entry points, account changes and re-entry, administrator-only defaults, regional dates and the isolation of interface resets from notification choices. Run `Appearance.test.tsx` and `NotificationSettings.test.tsx` for theme preview, conflicts and device subscriptions.
 
 For [browser settings](architecture/PREFERENCES.md#browser-theme-in-go), use disposable PostgreSQL and Redis with `go test -race -count=1 ./internal/api/web ./internal/app ./internal/postgres ./internal/redis ./tools/webopenapi` from `mp-backend`. Cover the two-account browser workflow, lost-update protection, format changes, cache separation, corruption and revocation of the live administrator grant.
 
@@ -522,6 +526,8 @@ User interface changes must be verified in the running application, either direc
 Successful builds, static analysis, and isolated component tests are not sufficient evidence of correct user interaction.
 
 When modifying shared components, verify their affected consumers and the different applicable usage contexts.
+
+The P0 browser fixtures for [settings dialogs](architecture/UI_COMPONENTS.md#settings-dialogs) cover [view dismissal, focus and edited relations](../mp-frontend/e2e/builder-fields.spec.ts), [role permissions on a narrow screen](../mp-frontend/e2e/workspace-identity.spec.ts), [one-time values](../mp-frontend/e2e/workspace-integrations.spec.ts) and [confirmation, delayed writes and retry](../mp-frontend/e2e/workspace-storage.spec.ts). P0 client tests in `Builder.test.tsx`, `PipelineSettings.test.tsx` and `Operations.test.tsx` check incomplete catalog entries, import previews, pipeline drafts and schedule edits.
 
 Checks must account for actual interface behavior, handling of user actions, data state, errors, and access restrictions.
 

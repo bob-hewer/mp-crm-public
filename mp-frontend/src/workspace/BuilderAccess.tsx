@@ -2,9 +2,9 @@ import { IconSettings } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { request } from '../records'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog, SettingsDialogActions } from '../ui/SettingsDialog'
 import { Alert } from '../ui/feedback/Feedback'
 import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import { useRoleOptions } from './builder-access'
@@ -100,8 +100,10 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
       <Alert dark={dark} tone="error" title={problem(save.error)} />
       <div><ButtonControl appearance={action} label={t('reload')} onClick={reload} /></div>
     </div>}
-    <div><ButtonControl appearance={primary} label={b('savePermissions')} onClick={() => save.mutate()}
-      disabled={!dirty || needsGroup || save.isPending} /></div>
+    <SettingsDialogActions>
+      <ButtonControl appearance={primary} label={b('savePermissions')} onClick={() => save.mutate()}
+        disabled={!dirty || needsGroup || save.isPending} />
+    </SettingsDialogActions>
     {editing && <GrantRules dark={dark} item={item} role={role} name={editing} policy={draft} close={() => edit(undefined)}
       save={grants => { change({ ...draft, grants }); edit(undefined) }} />}
   </section>
@@ -131,36 +133,31 @@ function GrantRules({ dark, item, role, name, policy, close, save }: {
     else delete next[group]
     update(next)
   }
-  return <Modal title={b('rules') + ' · ' + b(name)} open onClose={close}>
-    <section className="grid max-h-[85dvh] w-xl max-w-full gap-3 overflow-auto p-4">
-      <h2 className="font-semibold">{b('rules')} · {b(name)}</h2>
-      <p className="text-sm text-muted">{b('scopeHint')}</p>
-      <Choice label={b('scope')} dark={dark} items={policy.availableScopes} value={scope} display={b} change={choose} />
-      <Toggle dark={dark} label={b('grantEnabled')} checked={!!grant} change={enabled => {
-        if (enabled) set([...grants, { roleId: role, action: name, scope }])
-        else set(grants.filter(g => g !== grant))
+  return <SettingsDialog dark={dark} title={b('rules') + ' · ' + b(name)} onClose={close}
+    dirty={grants !== policy.grants} cancelLabel={t('cancel')}
+    actions={<ButtonControl appearance={primary} label={b('applyField')} onClick={() => save(grants)} />}>
+    <p className="text-sm text-muted">{b('scopeHint')}</p>
+    <Choice label={b('scope')} dark={dark} items={policy.availableScopes} value={scope} display={b} change={choose} />
+    <Toggle dark={dark} label={b('grantEnabled')} checked={!!grant} change={enabled => {
+      if (enabled) set([...grants, { roleId: role, action: name, scope }])
+      else set(grants.filter(g => g !== grant))
+    }} />
+    {grant && field && name !== 'delete' && <>
+      <Toggle dark={dark} label={b('allFields')} checked={!grant.fields} change={all => {
+        const next = { ...grant }
+        if (all) delete next.fields
+        else next.fields = fields.map(f => f.key)
+        update(next)
       }} />
-      {grant && field && name !== 'delete' && <>
-        <Toggle dark={dark} label={b('allFields')} checked={!grant.fields} change={all => {
-          const next = { ...grant }
-          if (all) delete next.fields
-          else next.fields = fields.map(f => f.key)
-          update(next)
-        }} />
-        <Choice dark={dark} label={b('fieldName')} items={fields.map(f => f.key)} value={key} change={select}
-          display={id => { const entry = fields.find(f => f.key === id); return entry ? caption(entry) + ' · ' + id : id }} />
-        {grant.fields && <Toggle dark={dark} label={b('includeField')} checked={grant.fields.includes(key)}
-          change={include => update({ ...grant, fields: include ? [...grant.fields!, key] : grant.fields!.filter(f => f !== key) })} />}
-        <Choice dark={dark} label={b('fieldAccess')} items={levels} display={b} value={grant.fieldAccess?.[key] ?? 'inherit'}
-          change={next => changeLevel('fieldAccess', key, next)} />
-        {field.attributes?.filter(attr => attr.open).map(attr =>
-          <Choice key={attr.key} dark={dark} label={b('attributeAccess') + ' · ' + attr.key} items={levels} display={b}
-            value={grant.attributeAccess?.[attr.key] ?? 'inherit'} change={next => changeLevel('attributeAccess', attr.key, next)} />)}
-      </>}
-      <footer className="flex justify-end gap-2">
-        <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} onClick={close} />
-        <ButtonControl appearance={primary} label={b('applyField')} onClick={() => save(grants)} />
-      </footer>
-    </section>
-  </Modal>
+      <Choice dark={dark} label={b('fieldName')} items={fields.map(f => f.key)} value={key} change={select}
+        display={id => { const entry = fields.find(f => f.key === id); return entry ? caption(entry) + ' · ' + id : id }} />
+      {grant.fields && <Toggle dark={dark} label={b('includeField')} checked={grant.fields.includes(key)}
+        change={include => update({ ...grant, fields: include ? [...grant.fields!, key] : grant.fields!.filter(f => f !== key) })} />}
+      <Choice dark={dark} label={b('fieldAccess')} items={levels} display={b} value={grant.fieldAccess?.[key] ?? 'inherit'}
+        change={next => changeLevel('fieldAccess', key, next)} />
+      {field.attributes?.filter(attr => attr.open).map(attr =>
+        <Choice key={attr.key} dark={dark} label={b('attributeAccess') + ' · ' + attr.key} items={levels} display={b}
+          value={grant.attributeAccess?.[attr.key] ?? 'inherit'} change={next => changeLevel('attributeAccess', attr.key, next)} />)}
+    </>}
+  </SettingsDialog>
 }

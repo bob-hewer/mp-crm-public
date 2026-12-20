@@ -3,7 +3,7 @@ import { createContext, useContext, useState, type ReactNode } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { TextEntry } from './BuilderFields'
 import { keyPageSize, useIntegrationDirectory, useSubscriptions } from './integration-directory'
@@ -24,7 +24,7 @@ export function WorkflowIntegrations({ items, labels, children }: {
 type Props = { dark: boolean; outgoing?: boolean; value?: string; change: (id?: string) => void }
 
 export function WorkflowIntegration({ dark, outgoing, value, change }: Props) {
-  const { action, i18n } = useIntegrationLabels(dark)
+  const { action, i18n, t } = useIntegrationLabels(dark)
   const { labels } = useContext(IntegrationNames)
   const [open, show] = useState(false)
   const title = i18n._(outgoing ? 'workflows.pickDestination' : 'workflows.pickKey')
@@ -36,14 +36,13 @@ export function WorkflowIntegration({ dark, outgoing, value, change }: Props) {
       <ButtonControl label={title} appearance={action} onClick={() => show(true)} />
       {value && <ButtonControl label={i18n._('workflows.remove')} appearance={action} onClick={() => change()} />}
     </div>
-    {open && <Modal open onClose={() => show(false)} title={title}>
-      <Directory dark={dark} outgoing={outgoing} title={title} close={() => show(false)}
-        change={id => { change(id); show(false) }} />
-    </Modal>}
+    {open && <SettingsDialog dark={dark} onClose={() => show(false)} title={title} cancelLabel={t('cancel')}>
+      <Directory dark={dark} outgoing={outgoing} change={id => { change(id); show(false) }} />
+    </SettingsDialog>}
   </div>
 }
 
-function Directory({ dark, outgoing, title, change, close }: Props & { title: string; close: () => void }) {
+function Directory({ dark, outgoing, change }: Props) {
   const { action, text, t, i18n, problem } = useIntegrationLabels(dark)
   const { items, remember } = useContext(IntegrationNames)
   const [key, choose] = useState<string>()
@@ -56,8 +55,7 @@ function Directory({ dark, outgoing, title, change, close }: Props & { title: st
     .map(item => ({ id: item.id, label: [item.origin, items.find(row => row.object === item.object)?.label].filter(Boolean).join(' · ') })) ?? [] :
     keys.map(item => ({ id: item.id, label: item.name }))
   const waiting = current.isPending || term.trim() !== search
-  return <div className="grid w-[min(32rem,92vw)] grid-cols-1 gap-3 p-3">
-    <h3 className="font-semibold">{title}</h3>
+  return <>
     <p className="text-sm text-muted">{i18n._(outgoing ? 'workflows.destinationHelp' : 'workflows.webhookHelp')}</p>
     {key ? <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} onClick={() => choose(undefined)} /> :
       <TextEntry dark={dark} required={false} label={text('search')} value={term} change={type}
@@ -81,6 +79,5 @@ function Directory({ dark, outgoing, title, change, close }: Props & { title: st
           onClick={() => select({ search, offset: offset + keyPageSize })} />
       </div>}
     </>}
-    <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
-  </div>
+  </>
 }

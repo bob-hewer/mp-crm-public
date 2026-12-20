@@ -12,10 +12,12 @@ export const ModalActivity = createContext<(() => () => void) | null>(null)
 type ModalProps = {
   open: boolean
   onClose: () => void
-  title: string
+  // Pass null when the content renders its own visible Dialog.Title.
+  title: string | null
   anchor?: RefObject<HTMLElement | null>
   variant?: 'default' | 'card'
   initialFocus?: 'dialog' | 'first'
+  dismissal?: 'outside' | 'escape' | 'explicit'
   children: ReactNode
 }
 
@@ -62,7 +64,7 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
         style={variant === 'card' ? { paddingInline: workspaceSideInset } : undefined}
         className={`absolute top-(--modal-top) left-(--modal-left) flex max-h-full w-max max-w-full flex-col
           overflow-auto rounded-lg p-1.25 text-content shadow-lg ring ring-popup-border outline-none ${variant === 'card' ? 'bg-page' : 'bg-surface'}`}>
-        <Dialog.Title className="sr-only">{title}</Dialog.Title>
+        {title !== null && <Dialog.Title className="sr-only">{title}</Dialog.Title>}
         <ControlPortalContext.Provider value={viewport}>
           <GroupSegment.Provider value={null}>
             <ControlDisabledContext.Provider value={false}><FeedbackLayer>{children}</FeedbackLayer></ControlDisabledContext.Provider>
@@ -73,14 +75,14 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
   )
 }
 
-export function Modal({ open, onClose, title, anchor, initialFocus, variant, children }: ModalProps) {
+export function Modal({ open, onClose, title, anchor, initialFocus, variant, dismissal = 'escape', children }: ModalProps) {
   const portal = useContext(ControlPortalContext)
   const register = useContext(ModalActivity)
   useLayoutEffect(() => open ? register?.() : undefined, [open, register])
   return (
-    <Dialog.Root open={open} disablePointerDismissal onOpenChange={(next, details) => {
+    <Dialog.Root open={open} disablePointerDismissal={dismissal !== 'outside'} onOpenChange={(next, details) => {
       // A child editor or keyboard drag can consume Escape before the dialog handles it.
-      if (details.reason === 'escape-key' && details.event.defaultPrevented) return details.cancel()
+      if (details.reason === 'escape-key' && (details.event.defaultPrevented || dismissal === 'explicit')) return details.cancel()
       if (!next) onClose()
     }}>
       <Dialog.Portal container={portal}>

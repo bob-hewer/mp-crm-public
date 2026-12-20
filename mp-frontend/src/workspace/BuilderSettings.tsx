@@ -89,8 +89,7 @@ export function BuilderSettings({ dark, item, draft, fields, submittedFields, ca
     const available = canCreate && allowed.has(type)
     if (!active && !fixed && !available) return null
     const canAdd = available && !published && !field && (!!item || firstTitle.key !== key)
-    const canChange = active && (pending ? !submittedFields?.some(field => field.key === key) :
-      published?.open && setting(published, 'presentation')?.editable)
+    const canChange = active && (pending || published?.open && setting(published, 'presentation')?.editable)
     function toggle(enabled: boolean) {
       if (canAdd && enabled) {
         return addFields([...fields, { ...newField(), type, key, label: b(key), automaticName: key,
@@ -99,7 +98,9 @@ export function BuilderSettings({ dark, item, draft, fields, submittedFields, ca
       if (!field || !canChange) return
       // Only a switch-created addition can be cancelled before publication.
       // Preserve manually configured fields, stored values, rules and grants.
-      if (pending?.automaticName === key) return addFields(fields.filter(field => field !== pending))
+      if (pending?.automaticName === key && !submittedFields?.some(field => field.key === key)) {
+        return addFields(fields.filter(field => field !== pending))
+      }
       const settings = { ...options, presentation: { ...presentation, create: enabled, compact: enabled, detail: enabled } }
       if (pending) return addFields(fields.map(field => field === pending ? { ...field, settings } : field))
       update({ ...draft, fields: { ...draft.fields, [key]: { ...field, settings } } })
