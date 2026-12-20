@@ -567,6 +567,8 @@ P0 coverage for the [role matrix](architecture/ACL.md#role-templates-creation-an
 
 P0 task permissions checks cover [role draft changes](../mp-frontend/src/workspace/Identity.test.tsx), [task fields and management selectors](../mp-frontend/e2e/workspace-identity.spec.ts), [personal list creation in the menu](../mp-frontend/e2e/workspace-tasks.spec.ts), [personal and shared operations on PostgreSQL](../mp-backend/internal/postgres/task_management_test.go) and [explicit board and column permissions](../mp-backend/internal/postgres/task_boards_test.go).
 
+P0 coverage for [CRM task access](architecture/GO_TASKS.md#visibility-and-assignments) includes [employee and API access, candidate counts and atomic branch moves](../mp-backend/internal/postgres/task_crm_access_test.go), [placement validation](../mp-backend/internal/api/recordhttp/query_test.go) and [choosing an assignee for a CRM record or private list in Chromium](../mp-frontend/e2e/workspace-tasks.spec.ts).
+
 The P0 browser fixtures for [settings dialogs](architecture/UI_COMPONENTS.md#settings-dialogs) cover [view dismissal, focus and edited relations](../mp-frontend/e2e/builder-fields.spec.ts), [role permissions on a narrow screen](../mp-frontend/e2e/workspace-identity.spec.ts), [one-time values](../mp-frontend/e2e/workspace-integrations.spec.ts) and [confirmation, delayed writes and retry](../mp-frontend/e2e/workspace-storage.spec.ts). P0 client tests in `Builder.test.tsx`, `PipelineSettings.test.tsx` and `Operations.test.tsx` check incomplete catalog entries, import previews, pipeline drafts and schedule edits.
 
 Checks must account for actual interface behavior, handling of user actions, data state, errors, and access restrictions.

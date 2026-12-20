@@ -334,12 +334,14 @@ func (t *recordTx) scopeCRMTasks(plan *selection, object string) error {
 	// Older imports can place a task directly in a workspace, with no
 	// record link. An explicitly linked, trashed owner is not a placement.
 	permitted := t.scopeFilter(object, t.decisions[object], "read", &plan.args)
-	placement := "o." + attr("importedLocationObject") + "=" + addArg(&plan.args, object)
-	links := "SELECT tc.task_id FROM " + taskContexts + " tc JOIN " + objectTable(object) + " o ON o.id=tc.context_id"
-	active := links + " JOIN " + lifecycle + " l ON l.id=o.id WHERE l.deleted_at IS NULL AND " + permitted
-	tree := t.inTaskTree(plan, active+" AND tc.crm_root")
-	plan.from += " AND ((" + placement + " AND (o.id NOT IN (" + links + ") OR o.id IN (" + active + ")))" +
-		" OR ((" + placement + " OR o." + attr("importedLocation") + " IS NULL) AND " + tree + "))"
+	source := addArg(&plan.args, object)
+	roots := "SELECT p.task_id FROM (" + t.taskCRMPlacements() + ") p WHERE p.object_key=" + source +
+		" AND (p.context_id IS NULL OR EXISTS (SELECT FROM " + objectTable(object) + " o JOIN " + lifecycle +
+		" l ON l.id=o.id WHERE o.id=p.context_id AND l.deleted_at IS NULL AND " + permitted + "))"
+	plan.from += " AND " + t.inTaskTree(plan, roots)
+	if _, _, exists := t.cat.RecordField("Task", "importedLocationObject"); exists {
+		plan.from += " AND (o." + attr("importedLocation") + " IS NULL OR o." + attr("importedLocationObject") + "=" + source + ")"
+	}
 	return nil
 }
 
@@ -398,7 +400,12 @@ func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, 
 		if remove {
 			stmt = "DELETE FROM " + taskContexts + " WHERE task_id=$1 AND context_id=$2 AND NOT crm_root"
 		}
-		_, err = t.Exec(ctx, stmt, id, target.ID)
-		return err
+		if _, err = t.Exec(ctx, stmt, id, target.ID); err != nil || link.imported == "" {
+			return err
+		}
+		if err = t.checkTaskAssignments(nil, []string{id}); err != nil {
+			return err
+		}
+		return bumpRecordACLRevision(ctx, t.Tx)
 	})
 }

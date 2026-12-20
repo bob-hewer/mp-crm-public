@@ -237,6 +237,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const taskNavigation = useTaskMenu({ dark, csrfToken, preferences, catalog: items, go })
   const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken,
     items.some(item => item.object === 'TaskList'), items, taskNavigation.crm, inTasks)
+  const taskScopeAllowed = !taskScope.startsWith('crm-') || lists.lists.some(list => list.id === taskScope)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
   const categoryItem = items.find(item => item.object === 'ResourceSection' && (item.navigation || item.serviceOnly))
@@ -553,7 +554,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                   onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
                   onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} />
               </div> :
-            object === 'tasks' && tasks ? <>
+            object === 'tasks' && tasks && taskScopeAllowed ? <>
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={id => open('Task', id)}
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}

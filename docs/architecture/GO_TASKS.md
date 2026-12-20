@@ -60,7 +60,11 @@ A personal invitation is read-only on the list. The record projection and query 
 
 The [row filter](../../mp-backend/internal/postgres/records_permissions.go) applies before pagination and counting, including in Trash. A hidden record supplies neither an identifier nor a label through another record. Removing a member revokes access on the next request, including requests for an open draft or discussion. Before upgrading, ask list owners to invite any administrators who need continued access. The upgrade preserves existing membership and ownership.
 
-The factory ownership setting includes the task's `assignee` alongside the creator. Assignments must respect the same list restrictions as reads. An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
+[CRM task visibility](../../mp-backend/internal/postgres/task_crm_access.go) follows stored ownership links and imported CRM placements through every descendant, even if the reader cannot see the parent field. A reader needs access to Tasks and the task row, CRM and the source object, and the owning record when present. Direct and group roles combine under the [ordinary permission rules](ACL.md). The server excludes inaccessible branches before reading rows, hydrating links or counting results, including search, notifications, the calendar and the record API. Ordinary [CRM references](#crm-links-and-task-templates) grant no ownership and are filtered separately.
+
+The factory ownership setting includes the task's `assignee` alongside the creator. The [picker](../../mp-backend/internal/postgres/task_assignee_candidates.go) checks the proposed list and CRM placement before paging. Invitees to a personal list can choose themselves or the owner without revealing other invitees. For quick entry in a CRM workspace, choose a record before selecting an assignee. The [write check](../../mp-backend/internal/postgres/task_assignment.go) uses each assignee's own permissions on the final graph. A parent change checks all descendants, including unchanged assignments outside the caller's selection. An ineligible assignment rejects the entire command with `task_assignment` and identifies no hidden task. Historical imports validate the stored graph before account grants are restored.
+
+An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
 
 ## Task relationships
 
