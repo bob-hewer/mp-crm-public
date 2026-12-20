@@ -3,7 +3,7 @@ import { expectBoardFit } from './board-layout'
 import { openUserMenu } from './user-menu'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import {
-  actions, columnWorkspace, expectColumns, fields, id, schema, scrollAndPaint, steps, setupWorkspace, workspaceRoutes,
+  actions, columnWorkspace, expectColumns, fields, id, orderCardModes, schema, scrollAndPaint, steps, setupWorkspace, workspaceRoutes,
 } from './workspace-fixture'
 
 setupWorkspace()
@@ -201,8 +201,8 @@ for (const reduced of [false, true]) {
 test('card header opens and closes an initially expanded panel without motion', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': { table: { view: 'expanded' } } } },
-    personal: { revision: 0, values: {} }, canManage: true,
+    workspace: { formatVersion: 1, revision: 1, values: {} },
+    personal: { revision: 1, values: { cardExpanded: true } }, canManage: true,
   } }))
   await page.goto('/crm/Order')
   const motion = await observeCardMotion(page)
@@ -534,6 +534,7 @@ test('the card field picker publishes a related placement and reads its live val
 })
 
 test('card header keeps the open panel in place when a draft becomes a record', async ({ page }) => {
+  await orderCardModes(page, { createCard: 'panel' })
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
   const panel = page.locator('[data-record-panel]')
@@ -989,7 +990,7 @@ test('imported table defaults and creation form use the current schema', async (
   await expect(headers.first()).toHaveCSS('width', width + 'px')
   await expect(headers.last()).toHaveAttribute('aria-sort', 'descending')
   await page.getByRole('button', { name: 'New record' }).click()
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole('dialog', { name: 'Record' })
   await expect(card.locator('[data-card-canvas]')).toHaveCSS('width', '720px')
   await expect(card.getByText('Record information', { exact: true })).toBeVisible()
   await expect(card.getByText('Stage', { exact: true })).toBeVisible()
@@ -999,8 +1000,9 @@ test('imported table defaults and creation form use the current schema', async (
   await expect(card.getByText('Legacy caption')).toHaveCount(0)
 })
 
-test('imported opening settings distinguish table rows, new records, search and direct URLs', async ({ page }) => {
+test('one direct opening policy covers table rows, new records, search and direct URLs', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
+  await orderCardModes(page, { openCard: 'dialog', createCard: 'panel' })
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': {
       table: { view: 'expanded', create: 'dialog' }, search: { view: 'panel' }, direct: { view: 'dialog' },
@@ -1014,23 +1016,19 @@ test('imported opening settings distinguish table rows, new records, search and 
   await page.getByRole('table').getByRole('link', { name: 'First', exact: true }).click()
   const panel = page.getByRole('region', { name: 'Record' })
   const dialog = page.getByRole('dialog', { name: 'Record' })
-  await expect(panel.getByRole('button', { name: 'Collapse' })).toBeVisible()
-  await expectColumns(panel, 2)
-  await panel.getByRole('button', { name: 'Close', exact: true }).click()
-  // The narrow toolbar uses a different creation button until the list regains its width.
-  await expect(panel).toHaveCount(0)
-  await page.getByRole('button', { name: 'New record' }).click()
-  await dialog.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' }).fill('Second')
-  await dialog.getByRole('button', { name: 'Create record' }).click()
+  await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('First')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await expect(panel.getByRole('button', { name: 'Collapse' })).toBeVisible()
-  await expect(panel.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
-  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: 'New record' }).click()
+  await panel.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' }).fill('Second')
+  await panel.getByRole('button', { name: 'Create record' }).click()
+  await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await page.locator('[data-shell=menu]').getByRole('button', { name: 'Global search' }).click()
   await page.getByRole('dialog', { name: 'Global search' }).getByRole('combobox', { name: 'Search' }).fill('Second')
   await page.getByRole('option', { name: /All results/ }).click()
   await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'Second', exact: true }).click()
-  await expect(panel.getByRole('separator', { name: 'Side panel width' })).toBeVisible()
+  await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
   await page.goto('about:blank')
   await page.goto('/crm/Order/record/' + id)
   await dialog.getByRole('button', { name: 'User menu' }).click()
@@ -1088,7 +1086,7 @@ test('imported placements keep read-only and hidden fields across card sizes', a
 test('creation uses one draft across reload and switches to the saved card', async ({ page }) => {
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole('dialog', { name: 'Record' })
   const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   await expect(card.locator('[data-card-canvas]')).toHaveCSS('width', '640px')
   await expect(title).toHaveAttribute('placeholder', 'Subject')
@@ -1110,11 +1108,13 @@ test('creation uses one draft across reload and switches to the saved card', asy
   await expect(title).toHaveValue('Second')
   await card.getByRole('button', { name: 'Create record' }).click()
   await expect(page).toHaveURL('/crm/Order/record/' + id)
-  await expect(title).toHaveValue('Second')
+  await expect(card).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Record' }).locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
 })
 
 test('closing a new record in layout mode still asks before discarding unsaved data', async ({ page }) => {
   await columnWorkspace(page)
+  await orderCardModes(page, { createCard: 'panel' })
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
   const card = page.getByRole('region', { name: 'Record' })
@@ -4691,9 +4691,72 @@ async function memberCardRoutes(page: Page, defaults = {}, object = 'Person') {
   return () => values
 }
 
+for (const [view, source, target] of [
+  ['tags', 'panel', 'panel'], ['one', 'dialog', 'panel'], ['table', 'dialog', 'dialog'], ['table', 'panel', 'dialog'],
+] as const) {
+  test('opens the target from ' + view + ' in a ' + source + ' as a ' + target, async ({ page }) => {
+    const person = { id: '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a', version: 1, values: { name: 'Anna' } }
+    const single = view === 'one'
+    const other = target === 'dialog' ? 'panel' : 'dialog'
+    const people = { ...peopleField, settings: { label: 'People', allowCreate: true }, ...single && {
+      type: 'relation', relation: 'one', multiple: false, attributes: [
+        { key: 'personId', role: 'id', kind: 'uuid', sortable: false },
+        { key: 'personName', role: 'name', kind: 'text', sortable: false },
+      ],
+    } }
+    const owner = { ...schema, fields: { ...fields, people } }
+    const values = { name: 'Source', ...single ? { personId: person.id, personName: 'Anna' } : {
+      people: [{ id: person.id, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }],
+    } }
+    const order = { id, version: 1, values, relationAccess: { people: { canOpen: true } } }
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+      { object: 'Order', navigation: true, actions, openCard: source, openRelatedCard: other },
+      { object: 'Person', navigation: false, actions: ['read'], openCard: other, openRelatedCard: target },
+    ] } }))
+    await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+    await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+      schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
+        title: 'Details', groups: [{ title: '', style: 'linear', labelWidth: 160, width: 'full',
+          widget: view === 'table' ? 'relations' : 'fields', rows: [['people']],
+          settings: single ? {} : { people: { relationView: view, tables: { Person: { columns: ['name'] } } } } }],
+      }] },
+    } }))
+    await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+      ...schema, object: 'Person', fields: { name: fields.name },
+    } }))
+    await page.route('**/api/web/records/Person/layouts/compact', route => route.fulfill({ status: 404 }))
+    await page.route('**/api/web/records/Person/' + person.id + '*', route => route.fulfill({ json: person }))
+    await page.route('**/api/web/records/Person/' + person.id + '/pipeline', route => route.fulfill({ status: 404 }))
+    await page.route('**/api/web/records/Person/capabilities', route => route.fulfill({ json: {
+      revision: 'r', items: [{ id: person.id, version: 1, actions: ['read'] }],
+    } }))
+    await page.routeWebSocket('**/api/web/live', ws => {
+      let selection = 0
+      ws.onMessage(message => {
+        const request = JSON.parse(String(message))
+        if (!request.query) return
+        const row = request.object === 'Person' ? person : order
+        ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+          page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
+      })
+    })
+    await page.goto('/crm/Order/record/' + id)
+    const card = (mode: string) => page.getByRole(mode === 'dialog' ? 'dialog' : 'region', { name: 'Record', exact: true })
+    const parent = card(source)
+    const link = parent.getByRole('link', { name: 'Anna' })
+    await expect(link).toBeVisible()
+    await expect(parent.getByRole('link', { name: 'Restricted' })).toHaveCount(0)
+    await expect(parent.getByRole('button', { name: 'Create record' })).toHaveCount(0)
+    await link.click()
+    await expect(page).toHaveURL('/crm/Person/record/' + person.id)
+    await expect(card(target).locator('[data-card-title]')).toContainText('Anna')
+  })
+}
+
 for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as const) {
   test('opens the configured related create card from ' + view, async ({ page }) => {
     const preview = await memberCardRoutes(page, { note: 'Default note', stage: 'new' })
+    const docked = view === 'draft' || view === 'rows'
     const single = view === 'one'
     const draft = view === 'draft'
     const submit = draft ? 'Add to draft' : 'Create record'
@@ -4722,7 +4785,8 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
       other: { ...orders, settings: { label: 'Other orders' }, inverseField: undefined },
     }, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new', success: 'won', failure: 'lost' }] }
     await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-      { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
+      { object: 'Order', navigation: true, label: 'Orders', actions, createRelatedCard: docked ? 'dialog' : 'panel' },
+      { object: 'Person', navigation: false, actions, createRelatedCard: docked ? 'panel' : 'dialog' },
     ] } }))
     const base = { title: '', style: 'tile', labelWidth: 160, width: 'full', widget: 'fields' }
     await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
@@ -4774,23 +4838,30 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
       await field.getByRole('combobox').fill('New person')
       await page.getByRole('option', { name: 'Create', exact: true }).click()
     }
-    const modal = page.getByRole('dialog', { name: submit })
-    await expect(modal.locator('[data-card-columns]')).toHaveCSS('width', '640px')
-    await expect(modal).toHaveCSS('width', '660px')
-    await expect(modal.locator('[aria-current=step]')).toHaveText('new')
-    await expect(modal.getByRole('textbox', { name: 'Note' })).toHaveValue('Default note')
-    await expect(modal.locator('[data-placement=other]')).toHaveCount(0)
-    await expect(modal.locator('[data-placement=orders]')).toContainText('Source order')
+    const child = page.getByRole(docked ? 'region' : 'dialog', { name: submit })
+    await expect(child).toBeVisible()
+    if (docked) {
+      await expect(page.getByRole('dialog', { name: 'Record', exact: true })).toHaveCount(0)
+      await expect(page.getByRole('region', { name: 'Record', exact: true })).toHaveCount(0)
+      await expectColumns(child, 1)
+    } else {
+      await expect(child.locator('[data-card-columns]')).toHaveCSS('width', '640px')
+      await expect(child).toHaveCSS('width', '660px')
+    }
+    await expect(child.locator('[aria-current=step]')).toHaveText('new')
+    await expect(child.getByRole('textbox', { name: 'Note' })).toHaveValue('Default note')
+    await expect(child.locator('[data-placement=other]')).toHaveCount(0)
+    await expect(child.locator('[data-placement=orders]')).toContainText('Source order')
     if (draft) expect(preview()).toEqual({ name: 'New person' })
     else if (view === 'parent') expect(preview()).toMatchObject({ orderId: id, orderParentType: 'Order' })
     else if (view === 'parents') expect(preview()).toMatchObject({ orders: [{ id, parentType: 'Order' }] })
     else expect(preview()).toMatchObject(view === 'rows' ? { orderId: id } : { orders: [{ id }] })
-    const title = modal.getByRole('textbox', { name: 'Subject' })
+    const title = child.getByRole('textbox', { name: 'Subject' })
     if (view === 'rows') await title.fill('New person')
     else await expect(title).toHaveValue('New person')
-    await modal.getByRole('button', { name: submit }).click()
+    await child.getByRole('button', { name: submit }).click()
     await expect.poll(() => committed).toBe(true)
-    await expect(modal).toHaveCount(0)
+    await expect(child).toHaveCount(0)
     await expect(field).toContainText('New person')
     if (draft) {
       await expect(field.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false')
@@ -4817,7 +4888,7 @@ async function memberForm(page: Page, draft: boolean) {
       }],
     }] },
   } }))
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole(draft ? 'dialog' : 'region', { name: 'Record', exact: true })
   return { card, table: card.getByRole('table', { name: 'People' }),
     create: card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }) }
 }
@@ -4897,7 +4968,7 @@ test('a related draft node can be edited after reload and unlinked before commit
   })
   await page.goto('/crm/Order/draft/' + id)
   await create.click()
-  const modal = page.getByRole('dialog')
+  const modal = page.getByRole('dialog', { name: /^(Add to draft|Edit)$/ })
   await expect(modal.locator('[data-card-schedule]')).toBeVisible()
   await expect(modal.getByText('Raw due')).toHaveCount(0)
   await modal.getByRole('textbox', { name: 'Subject' }).fill('New member')
@@ -5165,7 +5236,7 @@ test('chooses a pipeline on creation and keeps the selected graph across draft r
   } }))
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole('dialog', { name: 'Record' })
   const choose = card.getByRole('combobox', { name: 'Pipeline', exact: true })
   await expect(choose).toContainText('Sales')
   const strip = card.getByRole('region', { name: 'Stages' })

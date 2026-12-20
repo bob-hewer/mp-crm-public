@@ -53,24 +53,48 @@ func reconcilePreferences(ctx context.Context, tx pgx.Tx) error {
 	}
 	// Existing installations may predate the workspace section. Record the
 	// migration once so that losing its defaults later fails publication.
-	var workspaceInstalled bool
+	var workspaceInstalled, openingMigrated bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_attribute
- WHERE attrelid=$1::regclass AND attname='workspace_preferences_installed' AND NOT attisdropped)`, accountRegistration).Scan(&workspaceInstalled); err != nil {
+ WHERE attrelid=$1::regclass AND attname='workspace_preferences_installed' AND NOT attisdropped),
+ EXISTS (SELECT FROM pg_catalog.pg_attribute
+ WHERE attrelid=$1::regclass AND attname='card_opening_migrated' AND NOT attisdropped)`, accountRegistration).Scan(&workspaceInstalled, &openingMigrated); err != nil {
 		return err
 	}
 	if !workspaceInstalled {
 		if _, err := tx.Exec(ctx, `INSERT INTO `+preferenceStore+`(section,format_version,revision,settings,digest) VALUES($1,1,0,'{}',sha256('{}'::bytea))`, preferences.Workspace); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `ALTER TABLE `+accountRegistration+`
- ADD COLUMN workspace_preferences_installed boolean NOT NULL DEFAULT true CHECK (workspace_preferences_installed)`)
-		return err
+		if _, err := tx.Exec(ctx, `ALTER TABLE `+accountRegistration+`
+ ADD COLUMN workspace_preferences_installed boolean NOT NULL DEFAULT true CHECK (workspace_preferences_installed)`); err != nil {
+			return err
+		}
 	}
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+preferenceStore+` WHERE section=$1 AND user_id IS NULL)`, preferences.Workspace).Scan(&valid); err != nil {
 		return err
 	}
 	if !valid {
 		return errors.New("missing workspace defaults")
+	}
+	if !openingMigrated {
+		// The catalog supplies all four defaults, even for objects with no
+		// stored preference. Retire the old shared source rules atomically
+		// with the marker, preserving other JSON values and personal widths.
+		if _, err := tx.Exec(ctx, `WITH workspace AS (
+ SELECT settings FROM `+preferenceStore+` WHERE section=$1 AND user_id IS NULL FOR UPDATE
+), entries AS (
+ SELECT key, value, key ~ '^recordOpening[.][A-Z][A-Za-z0-9]{0,127}$' AS obsolete
+ FROM workspace, json_each(settings)
+), cleaned AS (
+ SELECT COALESCE(json_object_agg(key, value) FILTER (WHERE NOT obsolete), '{}'::json)::text AS payload
+ FROM entries HAVING bool_or(obsolete)
+)
+UPDATE `+preferenceStore+` SET settings=payload::json, digest=sha256(convert_to(payload,'UTF8')), revision=revision+1
+ FROM cleaned WHERE section=$1 AND user_id IS NULL`, preferences.Workspace); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `ALTER TABLE `+accountRegistration+`
+ ADD COLUMN card_opening_migrated boolean NOT NULL DEFAULT true CHECK (card_opening_migrated)`)
+		return err
 	}
 	return nil
 }

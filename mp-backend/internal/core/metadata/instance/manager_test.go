@@ -126,7 +126,7 @@ func TestTaskFieldScopeManager(t *testing.T) {
 			t.Fatal("accepted invalid task scope", invalid)
 		}
 	}
-	doc := json.RawMessage(`{"fields":{"name":{"type":"integer"},"note":{"type":"short_text"}},"settings":{"taskFieldScopes":{"note":"inbox"}}}`)
+	doc := json.RawMessage(`{"fields":{"name":{"type":"integer"},"note":{"type":"short_text"}},"settings":{"taskFieldScopes":{"note":"inbox"},"openCard":"dialog"}}`)
 	revision, err := f.service.SubmitAs(ctx, actor, f.base, map[string]json.RawMessage{"Task": doc})
 	if err != nil {
 		t.Fatal(err)
@@ -136,9 +136,20 @@ func TestTaskFieldScopeManager(t *testing.T) {
 		t.Fatal(view.Revision, err)
 	}
 	item := task(view)
-	if len(item.Properties) != 1 || item.Properties[0].Path != "/settings/taskFieldScopes" ||
-		!item.Properties[0].Editable || string(item.Properties[0].Value) != `{"note":"inbox"}` {
-		t.Fatal("unexpected object settings", item.Properties)
+	want := map[string]string{
+		"/settings/openCard": `"dialog"`, "/settings/createCard": "",
+		"/settings/openRelatedCard": "", "/settings/createRelatedCard": "",
+		"/settings/taskFieldScopes": `{"note":"inbox"}`,
+	}
+	for _, prop := range item.Properties {
+		value, found := want[prop.Path]
+		if !found || !prop.Editable || string(prop.Value) != value {
+			t.Fatalf("unexpected task setting %s = %s", prop.Path, prop.Value)
+		}
+		delete(want, prop.Path)
+	}
+	if len(want) != 0 {
+		t.Fatal("missing task settings", want)
 	}
 	if !bytes.Contains(item.OverrideSource, []byte(`"note"`)) || bytes.Contains(item.OverrideSource, []byte(`"name"`)) {
 		t.Fatal("expected only local source", string(item.OverrideSource))
@@ -154,8 +165,14 @@ func TestTaskFieldScopeManager(t *testing.T) {
 		t.Fatal("replacement lost a custom field or bypassed scope protection", err)
 	}
 	view.RestrictAdminSettings()
-	if restricted := task(view); restricted.OverrideSource != nil || restricted.Properties[0].Editable || restricted.Properties[0].Value != nil {
-		t.Fatal("private task scope leaked to delegated manager")
+	restricted := task(view)
+	if restricted.OverrideSource != nil {
+		t.Fatal("override leaked to delegated manager")
+	}
+	for _, prop := range restricted.Properties {
+		if prop.Path == "/settings/taskFieldScopes" && (prop.Editable || prop.Value != nil) {
+			t.Fatal("private task scope leaked to delegated manager")
+		}
 	}
 }
 

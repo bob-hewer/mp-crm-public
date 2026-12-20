@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
 import { ColorIconField } from '../ui/ColorIconField'
+import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import {
@@ -8,6 +9,12 @@ import {
   priorityCatalog, scheduleFieldMatches, setting, titleName, translation, withSetting, withTranslation,
   type Definition, type DraftField, type Manager, type NewTitle, type ObjectSummary, type Settings,
 } from './builder-model'
+import { cardDefaults, cardMode } from './schema'
+
+const cardRows = [
+  ['openRecord', 'openCard', 'openRelatedCard'],
+  ['createRecordCard', 'createCard', 'createRelatedCard'],
+] as const
 
 const schedule = [
   ['scheduleStartField', 'scheduleStart', 'datetime'],
@@ -43,7 +50,7 @@ type Props = {
 
 export function BuilderSettings({ dark, admin, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
   firstTitle, titleIssue, setTitle, setKey, setName, update, addFields }: Props) {
-  const { action, b, i18n: { locale } } = useBuilderLabels(dark)
+  const { action, input, b, i18n: { locale } } = useBuilderLabels(dark)
   const settings = draft.settings ?? {}
   const can = (key: string) => !item || setting(item, key)?.editable === true
   const text = (key: string) => typeof settings[key] === 'string' ? settings[key] : ''
@@ -207,6 +214,28 @@ export function BuilderSettings({ dark, admin, item, draft, fields, submittedFie
       {tasks && can('bookingEnabled') && <Toggle dark={dark} label={b('bookingEnabled')}
         checked={settings.bookingEnabled === true} change={bookingEnabled => set({ bookingEnabled })} />}
     </div>
+    {Object.keys(cardDefaults).some(can) && <div className="max-w-2xl overflow-x-auto">
+      <table className="w-full min-w-[36rem] table-fixed text-start text-sm">
+        <caption className="pb-2 text-start font-bold text-base">{b('cardOpening')}</caption>
+        <thead><tr className="text-muted">
+          <td className="w-1/4" />
+          <th scope="col" className="px-1 pb-1 text-start font-medium">{b('direct')}</th>
+          <th scope="col" className="px-1 pb-1 text-start font-medium">{b('relationSource')}</th>
+        </tr></thead>
+        <tbody>{cardRows.map(([operation, direct, related]) => <tr key={operation}>
+          <th scope="row" className="pe-2 text-start font-medium">{b(operation)}</th>
+          {[direct, related].map(key => {
+            const label = b(operation) + ' · ' + b(key === direct ? 'direct' : 'relationSource')
+            return <td key={key} className="p-1">
+              <SelectControl label={label} emptyLabel={label} appearance={input} width="full" disabled={!can(key)}
+                items={cardMode.options} itemLabels={{ panel: b('sideCard'), dialog: b('modalCard') }}
+                value={cardMode.safeParse(settings[key] ?? setting(item, key)?.value).data ?? cardDefaults[key]}
+                onValueChange={value => { if (value) set({ [key]: value }) }} />
+            </td>
+          })}
+        </tr>)}</tbody>
+      </table>
+    </div>}
     {calendar && <div className={columns}>
       {schedule.map(([binding]) => {
         if (!can(binding)) return null

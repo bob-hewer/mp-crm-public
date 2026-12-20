@@ -28,8 +28,8 @@ import { projectionKeys } from './display-path'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { initialCardLayout } from '../ui/card/card-layout'
 import { IdentityActions } from './Identity'
-import { PreferencesContext, type recordOpening } from './preferences'
-import { useLinkedCard } from './card-navigation'
+import { PreferencesContext } from './preferences'
+import { useLinkedCard, type recordOpening } from './card-navigation'
 import { Favorite } from './Personal'
 import { Presence } from './Presence'
 import { Lifecycle } from './Trash'
@@ -59,11 +59,11 @@ type Props = Screen & {
 
 export function Card(props: Props) {
   // Paging and converting a draft into a saved record replace content inside
-  // the existing panel. The latter also reapplies the source's viewing policy.
-  const [slideIn, setSlideIn] = useState(props.opening.mode !== 'dialog' && !(props.defaultSize?.expanded ?? props.opening.mode === 'expanded'))
+  // the existing panel. The latter also reapplies the target’s viewing policy.
+  const [slideIn, setSlideIn] = useState(props.opening.mode !== 'dialog' && !props.defaultSize?.expanded)
   // Opening a bookmarked record and then clicking a row can change the
   // navigation source without changing the panel. Keep that panel intact.
-  // A background preference refresh for the same source must not remount it.
+  // A background catalog refresh for the same source must not remount it.
   const [policy, setPolicy] = useState({ draft: props.draft, opening: props.opening })
   if (policy.draft !== props.draft || policy.opening.origin !== props.opening.origin) {
     setPolicy({ draft: props.draft, opening: props.opening })
@@ -78,7 +78,7 @@ function OpenedCard(props: Props & { onEnter?: () => void }) {
   const labels = frameLabels[i18n.locale === 'ru' ? 'ru' : 'en']
   const { opening } = props
   const storage = useWorkspaceStorage()
-  const size = useCardSize(props.defaultSize?.expanded ?? opening.mode === 'expanded',
+  const size = useCardSize(props.defaultSize?.expanded,
     () => storage.read('cardColumns', z.literal([2, 3])),
     columns => storage.write('cardColumns', columns))
   const present = useIsPresent()

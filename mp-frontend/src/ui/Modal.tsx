@@ -11,6 +11,7 @@ export const ModalActivity = createContext<(() => () => void) | null>(null)
 
 type ModalProps = {
   open: boolean
+  keepMounted?: boolean
   onClose: () => void
   // Pass null when the content renders its own visible Dialog.Title.
   title: string | null
@@ -76,7 +77,7 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
   )
 }
 
-export function Modal({ open, onClose, title, anchor, initialFocus, variant, dismissal = 'escape', children }: ModalProps) {
+export function Modal({ open, keepMounted, onClose, title, anchor, initialFocus, variant, dismissal = 'escape', children }: ModalProps) {
   const portal = useContext(ControlPortalContext)
   const register = useContext(ModalActivity)
   useLayoutEffect(() => open ? register?.() : undefined, [open, register])
@@ -86,7 +87,7 @@ export function Modal({ open, onClose, title, anchor, initialFocus, variant, dis
       if (details.reason === 'escape-key' && (details.event.defaultPrevented || dismissal === 'explicit')) return details.cancel()
       if (!next) onClose()
     }}>
-      <Dialog.Portal container={portal}>
+      <Dialog.Portal container={portal} keepMounted={keepMounted}>
         <Dialog.Backdrop className="fixed inset-0 z-30 bg-elevation/(--opacity-elevation)" />
         <ModalViewport variant={variant} title={title} anchor={anchor} initialFocus={initialFocus}>{children}</ModalViewport>
       </Dialog.Portal>
