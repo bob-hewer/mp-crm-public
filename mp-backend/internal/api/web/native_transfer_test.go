@@ -31,6 +31,16 @@ type configurationFixture struct {
 	number                       any
 }
 
+func (f *configurationFixture) BeginTransfer(ctx context.Context, _ iam.Principal, _ string) (context.Context, error) {
+	return ctx, nil
+}
+func (f *configurationFixture) FinishTransfer(context.Context, iam.Principal, transfer.Totals, string) error {
+	return nil
+}
+func (f *configurationFixture) TransferHistory(context.Context, iam.Principal, int, int) ([]transfer.Operation, error) {
+	return []transfer.Operation{}, nil
+}
+
 func (f *configurationFixture) Snapshot() *metadata.Catalog { return f.catalog }
 
 func (f *configurationFixture) ImportPeers(context.Context, iam.Principal, string, *metadata.Catalog, []records.Node) (map[string][]records.DuplicateMatch, error) {

@@ -54,7 +54,7 @@ import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
 import { SettingsTabs } from './SettingsTabs'
 import { identityObjects, settingId, settingsNavigation } from './settings-navigation'
-import { LocalSearchProvider } from './local-search'
+import { LocalSearchProvider, SettingsSearch } from './local-search'
 import { TagSearchContext, useWorkspaceSearch } from './WorkspaceSearch'
 import { useCatalogUpdates } from './catalog-updates'
 import { TagCatalogAdmin } from './tag-catalog'
@@ -475,7 +475,9 @@ function WorkspaceContent({ session, appearance }: Props) {
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <SettingsTabs section={sectionTabs} current={currentPage} go={go} dark={dark}
-          endActions={sectionTabs?.id === 'access' && admin && <Accounts {...screen} />}>
+          endActions={currentPage === 'transfer-history' && sectionTabs
+            ? <SettingsSearch scope={currentPage} dark={dark} locale={locale} />
+            : sectionTabs?.id === 'access' && admin && <Accounts {...screen} />}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
             <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :

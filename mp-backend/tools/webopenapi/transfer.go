@@ -11,6 +11,7 @@ const configurationPath = "/admin/configuration/"
 
 func transferEndpoints() []endpoint {
 	return []endpoint{
+		{"GET", configurationPath + "history", "List this administrator's configuration transfers, newest first", "200", ""},
 		{"POST", configurationPath + "export", "Export selected definitions and records as a portable configuration", "200", "ConfigurationExport"},
 		{"POST", configurationPath + "preview", "Inspect dependencies, duplicates and conflicts without applying changes", "200", "ConfigurationPreview"},
 		{"POST", configurationPath + "apply", "Apply the confirmed configuration and record selection atomically", "200", "ConfigurationApply"},
@@ -86,7 +87,18 @@ func configurationSchemas(s map[string]obj) {
 	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	ids := selection(id)
 	ids["minItems"] = 1
-	s["ConfigurationExport"] = object(obj{"objects": selection(key), "records": dictionary(key, ids)})
+	count := obj{"type": "integer", "minimum": 0}
+	timestamp := obj{"type": "string", "format": "date-time"}
+	s["TransferOperation"] = object(obj{
+		"id": id, "kind": obj{"type": "string", "enum": []string{"import", "export", "legacy", "restore"}},
+		"state":     obj{"type": "string", "enum": []string{"running", "succeeded", "failed", "unknown"}},
+		"startedAt": timestamp, "finishedAt": timestamp, "objects": count, "catalogs": count, "records": count,
+		"warnings": count, "error": obj{"type": "string", "description": "Public failure code, without record or validation details."},
+	}, "id", "kind", "state", "startedAt", "objects", "catalogs", "records", "warnings")
+	s["ConfigurationExport"] = object(obj{"objects": selection(key), "records": dictionary(key, ids),
+		"sourceOnly": obj{"const": true, "description": "Read one complete definition in the object editor without recording an export."}})
+	s["ConfigurationExport"]["if"] = obj{"required": []string{"sourceOnly"}}
+	s["ConfigurationExport"]["then"] = obj{"required": []string{"objects"}, "properties": obj{"objects": obj{"minItems": 1, "maxItems": 1}, "records": false}}
 	s["ConfigurationExport"]["description"] = "Select at least one definition or record. Up to 200 record UUIDs in total. The request is limited to 1 MiB."
 	s["ConfigurationExport"]["minProperties"] = 1
 	s["ConfigurationRow"] = object(obj{"object": key, "id": id, "values": obj{"type": "object"}}, "object", "id", "values")
@@ -125,6 +137,14 @@ func configurationSchemas(s map[string]obj) {
 }
 
 func transferParameters(r endpoint, params []any, success, responses obj) []any {
+	if r.path == configurationPath+"history" {
+		success["content"] = jsonContent(obj{"type": "array", "items": ref("TransferOperation")})
+		for _, code := range []string{"400", "401", "403", "503"} {
+			responses[code] = webError(code)
+		}
+		return append(params, obj{"name": "limit", "in": "query", "schema": obj{"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+			obj{"name": "offset", "in": "query", "schema": obj{"type": "integer", "minimum": 0, "maximum": 1000000, "default": 0}})
+	}
 	switch r.body {
 	case "ConfigurationExport":
 		success["content"] = jsonContent(ref("ConfigurationPackage"))

@@ -14,7 +14,7 @@ export type SettingsItem = { id: string; label: string; icon: Icon; tabs: Settin
 export const workflowTab = z.enum(['actions', 'history'])
 export const identityObjects = new Set(['User', 'Group', 'Role'])
 
-export const nestedSettings = ['catalogs', 'transfer', 'export', 'localization']
+export const nestedSettings = ['catalogs', 'transfer', 'export', 'transfer-history', 'localization']
 
 export function settingId(object: string, section?: string) {
   if (object === 'settings' && section && nestedSettings.includes(section)) return section
@@ -49,7 +49,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
     Group: directory('Group') && allowed('roles', 'read'),
     Role: directory('Role') && allowed('roles', 'read'),
     integrations: allowed('apiKeys', 'read') || allowed('apiKeys', 'create'),
-    backup: admin, transfer: admin, export: admin,
+    backup: admin, transfer: admin, export: admin, 'transfer-history': admin,
     storage: allowed('storage', 'read') || allowed('storage', 'update'),
     audit: allowed('audit', 'read'),
     jobs: allowed('jobs', 'read') || allowed('jobs', 'create') || allowed('jobs', 'update'),
@@ -84,6 +84,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
       entry('integrations', IconKey, text('integrations.title')),
       entry('dataTransfer', IconDatabaseExport, label('dataTransfer'), [
         tab('transfer', label('import'), '/settings/transfer'), tab('export', label('export'), '/settings/export'),
+        tab('transfer-history', label('transferHistory'), '/settings/transfer-history'),
       ]),
       entry('system', IconServer, label('systemSection'), [
         tab('storage', label('storage')), tab('audit', label('audit')), tab('jobs', label('jobs')),

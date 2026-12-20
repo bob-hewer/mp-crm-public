@@ -50,18 +50,22 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   onReset: () => void
 }
 
+export function restoreConflict(code?: string) {
+  switch (code) {
+    case 'restore_task_trash': return 'restoreTaskTrash'
+    case 'restore_not_empty': return 'restoreNotEmpty'
+    case 'restore_already_applied': return 'restoreAlreadyApplied'
+    case 'restore_preview_stale': return 'restorePreviewStale'
+    default: return 'restoreConflict'
+  }
+}
+
 function importProblem(error: unknown, applying: boolean, complete: boolean) {
   if (error instanceof RecordRequestError) {
     if (error.status === 403) return 'denied'
     if (error.status === 409) {
       if (!complete) return 'conflict'
-      switch (error.code) {
-        case 'restore_task_trash': return 'restoreTaskTrash'
-        case 'restore_not_empty': return 'restoreNotEmpty'
-        case 'restore_already_applied': return 'restoreAlreadyApplied'
-        case 'restore_preview_stale': return 'restorePreviewStale'
-        default: return 'restoreConflict'
-      }
+      return restoreConflict(error.code)
     }
     if (error.status === 413) return 'invalidFile'
     if (error.status === 415 || error.code === 'invalid_archive') return 'invalidArchive'

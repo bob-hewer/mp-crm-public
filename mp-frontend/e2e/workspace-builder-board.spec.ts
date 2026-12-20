@@ -238,6 +238,15 @@ test('transfer package keeps exact values, matches existing records and maps ext
     reviewed = body
     return route.fulfill({ json: { ...result, digest: candidate } })
   })
+  await page.route('**/api/web/admin/configuration/history*', route => {
+    expect(route.request().method()).toBe('GET')
+    expect(applied).toBe(1)
+    const totals = { state: 'succeeded', objects: 0, catalogs: 0, warnings: 0 }
+    return route.fulfill({ json: [
+      { ...totals, id, kind: 'import', records: 1, startedAt: '2026-01-06T13:17:15Z', finishedAt: '2026-01-06T13:17:17Z' },
+      { ...totals, id: second, kind: 'export', records: 2, startedAt: '2026-01-06T13:15:12Z', finishedAt: '2026-01-06T13:15:12Z' },
+    ] })
+  })
   await page.goto('/crm/settings/transfer')
   const tabs = page.getByRole('tablist', { name: 'Data transfer' })
   await expect(tabs.getByRole('tab', { name: 'Import', exact: true })).toHaveAttribute('aria-selected', 'true')
@@ -278,6 +287,20 @@ test('transfer package keeps exact values, matches existing records and maps ext
   await button('Confirm import').click()
   await expect(page.getByText('Import completed', { exact: true })).toBeVisible()
   await expect(page).toHaveURL('/crm/settings/transfer')
+  await tabs.getByRole('tab', { name: 'Operation history' }).click()
+  await expect(page).toHaveURL('/crm/settings/transfer-history')
+  const history = page.getByRole('table', { name: 'Operation history' })
+  await expect(history.getByRole('row', { name: /JSON import.*Succeeded.*Records · 1/ })).toBeVisible()
+  await expect(history.getByRole('row', { name: /JSON export.*Succeeded.*Records · 2/ })).toBeVisible()
+  await expect(history).not.toContainText('Invoice')
+  await page.reload()
+  await expect(history.getByRole('row', { name: /JSON import.*2026.*Succeeded.*Records · 1/ })).toBeVisible()
+  const search = page.getByRole('button', { name: 'Search', exact: true })
+  await expect(search).toBeVisible()
+  await search.click()
+  await page.getByRole('textbox', { name: 'Search', exact: true }).fill('export')
+  await expect(history.getByRole('row', { name: /JSON import/ })).toHaveCount(0)
+  await expect(history.getByRole('row', { name: /JSON export/ })).toHaveCount(1)
   expect(applied).toBe(1)
 })
 

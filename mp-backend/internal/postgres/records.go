@@ -79,6 +79,9 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileRecordMerges(ctx, tx); err != nil {
 		return err
 	}
+	if err := reconcileTransferHistory(ctx, tx); err != nil {
+		return err
+	}
 	if err := reconcileUpsertConflicts(ctx, tx); err != nil {
 		return err
 	}

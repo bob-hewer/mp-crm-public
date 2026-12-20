@@ -230,6 +230,21 @@ func TestVerifyCatalogDetectsMissingAndDamagedStorage(t *testing.T) {
 	exec("UPDATE mpcrm_data.obj_user SET a_name='Renamed' WHERE a_user_type='system'")
 	damaged()
 	exec("UPDATE mpcrm_data.obj_user SET a_name='System' WHERE a_user_type='system'")
+	// A missing marker denotes a pre-history installation. Once installed,
+	// even an identically named replacement must block startup.
+	exec("ALTER TABLE " + accountRegistration + " DROP COLUMN transfer_history_store; DROP TABLE " + transferHistory)
+	if err = db.VerifyCatalog(ctx, catalog); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("transfer history upgrade", err)
+	}
+	if err = db.PublishCatalog(ctx, catalog, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.VerifyCatalog(ctx, catalog); err != nil {
+		t.Fatal(err)
+	}
+	exec("ALTER TABLE " + transferHistory + " RENAME TO original_history; CREATE TABLE " + transferHistory + "(LIKE mpcrm_records.original_history INCLUDING ALL)")
+	damaged()
+	exec("DROP TABLE " + transferHistory + "; ALTER TABLE mpcrm_records.original_history RENAME TO transfer_history")
 	exec("ALTER TABLE mpcrm_records.record_changes RENAME TO lost_history")
 	damaged()
 	exec("ALTER TABLE mpcrm_records.lost_history RENAME TO record_changes")
