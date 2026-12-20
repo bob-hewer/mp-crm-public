@@ -41,6 +41,7 @@ var browserOperations = []endpoint{
 	{"GET", "/admin/storage/oauth", "List configured storage sign-in providers", "200", ""},
 	{"POST", "/admin/storage/oauth/start", "Start a storage provider sign-in", "200", "StorageOAuthStart"},
 	{"GET", "/admin/storage/oauth/google_drive/callback", "Return to the catalog after Google sign-in", "303", ""},
+	{"GET", "/admin/storage/oauth/yandex_disk/callback", "Return to the catalog after Yandex sign-in", "303", ""},
 	{"POST", "/admin/storage/oauth/resume", "Resume the current browser session's storage setup", "200", "StorageOAuthResume"},
 	{"POST", "/admin/storage/oauth/save", "Create or reconnect a storage destination", "204", "StorageOAuthSave"},
 	{"POST", "/admin/storage/oauth/cancel", "Discard a storage setup draft", "204", "StorageOAuthCancel"},

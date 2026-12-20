@@ -33,6 +33,37 @@ async function checkWithCleanup(page: Page, name: string, check: () => Promise<v
   await cleanup()
 }
 
+// Only the consent screen is synthetic. The installed CRM owns the
+// callback, the session, the unchanged catalog and the live client settings.
+async function checkYandexSignIn(page: Page, configured: boolean) {
+  const providers = page.waitForResponse('**/api/web/admin/storage/oauth')
+  await page.goto('/crm/storage-connections')
+  const available: string[] = await (await providers).json()
+  expect(available.includes('yandex_disk')).toBe(configured)
+  const connect = page.getByRole('button', { name: /^(Connect Yandex Disk|Подключить Яндекс Диск)$/ })
+  if (!configured) {
+    await expect(connect).toHaveCount(0)
+    return
+  }
+  await connect.click()
+  const dialog = page.getByRole('dialog', { name: /Yandex Disk|Яндекс Диск/ })
+  await expect(dialog.getByLabel(/^(Access token|Токен доступа)$/)).toHaveCount(0)
+  await page.route('https://oauth.yandex.ru/**', route => {
+    if (!route.request().isNavigationRequest()) return route.abort()
+    const target = new URL(route.request().url())
+    const callback = new URL('/api/web/admin/storage/oauth/yandex_disk/callback', baseURL)
+    expect(target.searchParams.get('redirect_uri')).toBe(callback.href)
+    callback.searchParams.set('state', target.searchParams.get('state') ?? '')
+    callback.searchParams.set('error', 'access_denied')
+    return route.fulfill({ contentType: 'text/html', body: '<a href="' + callback.href + '">Decline</a>' })
+  })
+  await dialog.getByRole('button', { name: /^(Sign in with Yandex|Войти через Яндекс)$/ }).click()
+  await page.getByRole('link', { name: 'Decline' }).click()
+  await expect(dialog).toContainText(/Sign-in canceled|Вход отменён/)
+  await expect(page).toHaveURL('/crm/storage-connections')
+  await page.keyboard.press('Escape')
+}
+
 async function checkOutgoingEditor(page: Page) {
   await page.goto('/crm/webhooks')
   const title = /^(New webhook|Создать вебхук)$/
@@ -286,6 +317,8 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
 
         const client = 'GOOGLE_OAUTH_CLIENT_ID'
         const secret = 'GOOGLE_OAUTH_CLIENT_SECRET'
+        const yandexClient = 'YANDEX_OAUTH_CLIENT_ID'
+        const yandexSecret = 'YANDEX_OAUTH_CLIENT_SECRET'
         const sample = crypto.randomUUID()
         const saveSettings = async (status = 200) => {
           const response = page.waitForResponse(r => r.url().endsWith('/api/web/admin/environment') && r.request().method() === 'PUT')
@@ -297,17 +330,23 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         const ready = variables.getByText(/^(OAuth configured|OAuth настроен)$/)
         await variables.getByLabel(client, { exact: true }).fill('sample-' + marker)
         await enterCredential(variables.getByLabel(secret, { exact: true }), sample)
+        await variables.getByLabel(yandexClient, { exact: true }).fill('sample-' + marker)
+        await enterCredential(variables.getByLabel(yandexSecret, { exact: true }), sample)
         await saveSettings()
-        await expect(ready).toHaveCount(1)
+        await expect(ready).toHaveCount(2)
         expect(await hasCell(secret, /^(Configured|Задан)$/)).toBe(true)
         expect((await variables.getByLabel(secret, { exact: true }).inputValue()).length).toBe(0)
-        for (const name of [client, secret]) {
+        await checkYandexSignIn(page, true)
+        await page.goto('/crm/environment')
+        for (const name of [client, secret, yandexClient, yandexSecret]) {
           const row = variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
           await row.getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
         }
         await saveSettings()
         await expect(ready).toHaveCount(0)
         expect(await hasCell(secret, /^(Not configured|Не задан)$/)).toBe(true)
+        await checkYandexSignIn(page, false)
+        await page.goto('/crm/environment')
 
         // A service restart must preserve this session and change the real
         // workflow destination list. Never send an HTTP request to the origin.

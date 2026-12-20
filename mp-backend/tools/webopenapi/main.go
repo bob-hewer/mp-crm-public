@@ -584,7 +584,7 @@ func browserOperation(r endpoint) obj {
 		return obj{"name": name, "in": location, "description": desc, "schema": obj{"type": kind}}
 	}
 	switch r.path {
-	case "/admin/storage/oauth/google_drive/callback":
+	case "/admin/storage/oauth/google_drive/callback", "/admin/storage/oauth/yandex_disk/callback":
 		success["headers"] = obj{"Location": obj{"required": true, "schema": obj{"type": "string", "format": "uri-reference"}}}
 		params = append(params, obj{"name": "state", "in": "query", "required": true, "schema": obj{"type": "string"}},
 			parameter("code", "query", "string", "Single-use authorization code."), parameter("error", "query", "string", "Sign-in declined or interrupted."))

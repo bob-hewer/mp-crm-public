@@ -17,6 +17,9 @@ const yandexRoot = "https://cloud-api.yandex.net/v1/disk"
 // requires one authenticated identity lookup, so rotating a token can preserve
 // the account independently of credentials and administrator-supplied labels.
 func (YandexDisk) Prepare(ctx context.Context, c storage.Config) (storage.Config, error) {
+	if c.OAuth {
+		return storage.Config{}, errConfig
+	}
 	return prepare(ctx, c, nil)
 }
 

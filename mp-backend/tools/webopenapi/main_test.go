@@ -760,6 +760,7 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		{"/admin/storage/oauth", "get", "responses", "StorageOAuthProvider"},
 		{"/admin/storage/oauth/start", "post", "requestBody", "StorageOAuthStart"},
 		{"/admin/storage/oauth/google_drive/callback", "get", "responses", "Location"},
+		{"/admin/storage/oauth/yandex_disk/callback", "get", "responses", "Location"},
 		{"/admin/storage/oauth/resume", "post", "responses", "StorageOAuthReturn"},
 		{"/admin/storage/oauth/save", "post", "requestBody", "StorageOAuthSave"},
 		{"/admin/storage/oauth/cancel", "post", "requestBody", "StorageOAuthCancel"},
@@ -772,6 +773,14 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	if !strings.Contains(dump(schemas["StorageOAuthProvider"]), "yandex_disk") {
+		t.Fatal("missing Yandex sign-in")
+	}
+	for _, name := range []string{"StorageFolderList", "StorageFolderCreate"} {
+		if !strings.Contains(dump(schemas[name]), "draftId") {
+			t.Fatal("missing OAuth folder request", name)
+		}
+	}
 	if got := dump(schemas["OwnedJobRun"]); !strings.Contains(got, "ImportRowFailure") || strings.Contains(dump(schemas["JobRun"]), "rowFailure") {
 		t.Fatalf("wrong owner-only diagnostic schema: %s", got)
 	}

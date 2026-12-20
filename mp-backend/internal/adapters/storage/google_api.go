@@ -88,7 +88,7 @@ func (p *GoogleDrive) newGoogleClient(ctx context.Context, c storage.Config, sco
 	auth := jwt.Config{Email: account.Email, PrivateKey: []byte(account.PrivateKey), PrivateKeyID: account.PrivateKeyID, TokenURL: googleTokenEndpoint, Scopes: []string{"https://www.googleapis.com/auth/" + scope}}
 	token, err := auth.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, g.client)).Token()
 	if err != nil {
-		return googleClient{}, googleOAuthError(err)
+		return googleClient{}, providerOAuthError(err)
 	}
 	if !token.Valid() {
 		return googleClient{}, storage.ErrUnavailable
