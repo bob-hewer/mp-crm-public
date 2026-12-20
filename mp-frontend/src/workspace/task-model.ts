@@ -18,6 +18,8 @@ export const taskSections = {
   reopen: [],
   organize: ['name', 'description', 'status', 'priority', 'taskType', 'board', 'stage', 'assignee', 'tags', 'position'],
   schedule,
+  changeAssignee: ['assignee'],
+  changeDeadline: ['deadline'],
   move: ['list', 'board', 'stage', 'parentTask', 'position'],
   dependencies: ['predecessors'],
   TaskList: ['name', 'folder', 'position', 'private', 'members'],

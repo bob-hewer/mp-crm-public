@@ -30,8 +30,9 @@ import type { WeekStart } from './task-lists'
 import { boardFields, boardPreset, lanes, type Lane } from './board-model'
 import { maxBoardLanes, type ViewSettings } from './record-view-settings'
 import { laneAppearance } from './RecordColors'
-import { busyBookingTask, canPlanTaskField, editableTaskField, keepTaskInBacklog, taskPlan, taskScopes, taskSections, type TaskChange } from './task-model'
-import { deadlineForDay, taskAssignee, taskGroupingProjection, taskGroupings, taskSummaryLanes } from './task-summary'
+import { busyBookingTask, canPlanTaskField, editableTaskField, keepTaskInBacklog, taskPlan, taskScopes, taskSections, type TaskChange, type TaskGrant } from './task-model'
+import { canReassignTask, deadlineForDay, taskGroupingProjection, taskGroupings, taskSummaryLanes } from './task-summary'
+import { TaskDragContext } from './task-drag'
 import { taskOrder } from './task-order'
 import { TaskBookingConflict, taskIssueText } from './TaskPlanReview'
 import { useTaskRights } from './task-rights'
@@ -84,6 +85,7 @@ function TaskOverview(props: Props) {
 }
 
 function ListBoards(props: Props) {
+  const drag = useContext(TaskDragContext)
   const { scope, dark, csrfToken, catalog } = props
   const { t, b, i18n, action, primary, problem } = useBoardLabels(dark)
   const subject = useSubject()
@@ -214,6 +216,7 @@ function ListBoards(props: Props) {
           const name = row ? String(row.values.name ?? t('record')) : b('allBoards')
           return <div key={row?.id ?? 'all'} className="flex min-w-0 items-center">
             <ButtonControl label={name} appearance={{ ...action, variant: selected ? 'subtle' : 'ghost', tone: 'content' }}
+              ref={row && drag?.placement({ listId: byList ? scope : undefined, boardId: row.id }, selected ? undefined : () => select(row.id))}
               aria-pressed={selected} onClick={() => select(row?.id ?? 'all')} />
             {selected && row && boardActions.length > 0 && <ActionMenu appearance={action}
               label={b('boardSettings') + ' · ' + name} items={boardActions}
@@ -279,6 +282,7 @@ function useBoardTasks({ scope, weekStart, csrfToken, fixedGroup }: Props, board
 }
 
 function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof useBoardColumns>; grouping?: string }) {
+  const drag = useContext(TaskDragContext)
   const { dark, csrfToken, catalog, schema, id, scope, initial, open, options, updateSettings } = props
   const { t, b, i18n, action, problem } = useBoardLabels(dark)
   const display = useFieldDisplay()
@@ -320,23 +324,24 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   const { rights, grants } = useTaskRights(!readOnly && item?.actions.includes('update') ? schema : undefined, pages, csrfToken)
   const unassignedIDs = new Set(unassigned.flatMap(page => page.items.map(row => row.id)))
   for (const page of assigned) for (const row of page.items) unassignedIDs.delete(row.id)
-  function canWrite(row: RecordRow, field: string) {
-    const grant = grants.get(row.id)
-    if (field === 'assigneeId') return taskAssignee(row) !== undefined && !!grant?.actions.includes('assign') &&
-      canPlanTaskField(schema, row, grant, field)
+  function canWrite(row: RecordRow, field: string, sourceGrant?: TaskGrant) {
+    const grant = records.has(row.id) ? grants.get(row.id) : sourceGrant
+    if (field === 'assigneeId') return canReassignTask(schema, row, grant)
     if (field === 'boardId') return !!grant?.actions.includes('relate') && canPlanTaskField(schema, row, grant, 'board')
     return canPlanTaskField(schema, row, grant, field)
   }
-  function dropChanges(row: RecordRow, lane: BoardColumn<RecordRow>, index: number) {
+  function dropChanges(row: RecordRow, lane: BoardColumn<RecordRow>, index: number, sourceGrant?: TaskGrant) {
+    const current = records.get(row.id)
+    if (current && current.version !== row.version) throw new RecordRequestError(409)
     if (byDeadline) {
-      if (!canWrite(row, 'deadline')) throw new RecordRequestError(403)
+      if (!canWrite(current ?? row, 'deadline', sourceGrant)) throw new RecordRequestError(403)
       const deadline = deadlineForDay(lane.id, timeZone, row.values.deadline)
       return [{ id: row.id, version: row.version, values: { deadline } }]
     }
     if (byAssignee) {
       // These are projections of the list. Reassignment must never rank a
       // card, change its stage or transfer it to a different board.
-      if (!canWrite(row, 'assigneeId')) throw new RecordRequestError(403)
+      if (!canWrite(current ?? row, 'assigneeId', sourceGrant)) throw new RecordRequestError(403)
       return [{ id: row.id, version: row.version, values: { assigneeId: lane.id === 'unassigned' ? null : lane.id } }]
     }
     const unassign = lane.id === 'none'
@@ -359,10 +364,10 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   const attempted = useRef<TaskChange[]>([])
   const transfer = useMutation({
     ...quiet,
-    mutationFn: async ({ row, lane, index, retry }: {
-      row: RecordRow; lane: BoardColumn<RecordRow>; index: number; retry?: TaskChange[]
+    mutationFn: async ({ row, lane, index, retry, sourceGrant }: {
+      row: RecordRow; lane: BoardColumn<RecordRow>; index: number; retry?: TaskChange[]; sourceGrant?: TaskGrant
     }) => {
-      const changes = retry ?? dropChanges(row, lane, index)
+      const changes = retry ?? dropChanges(row, lane, index, sourceGrant)
       attempted.current = changes
       if (!changes.length) return
       if (changes.length > 200) throw new RecordRequestError(400, 'planLimit')
@@ -454,6 +459,20 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
         index={index} length={stages.length} move={busy ? undefined : move} />,
     })
   })
+  if (drag && !busy) for (const lane of columns) {
+    if (id && lane.id !== 'unplaced') {
+      lane.dropRef = drag.placement({
+        listId: taskFieldContext(scope).listId, boardId: lane.id === 'none' ? null : id,
+        stageId: setup?.custom && !lane.fixed ? lane.id : undefined,
+      })
+    } else if ((byAssignee || byDeadline) && lane.id !== 'unavailable') {
+      lane.dropRef = drag.grouping(byDeadline ? 'week' : 'assignee', undefined, ({ row, grant }) => {
+        if (!lane.records.some(item => item.id === row.id && item.version === row.version)) {
+          transfer.mutate({ row, lane, index: 0, sourceGrant: grant })
+        }
+      })
+    }
+  }
   function field(row: RecordRow, key: string) {
     const model = unassignedIDs.has(row.id) ? freeSchema : related.schema
     return model.fields[key] && row.ruleStates?.[key]?.visible !== false

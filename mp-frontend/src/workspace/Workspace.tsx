@@ -49,6 +49,7 @@ import { bookingAccess } from './useBookingAccess'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
 import { Tasks } from './Tasks'
+import { TaskDragContext, useTaskDrag } from './task-drag'
 import { useAssignmentList, WorkflowAssignmentCard, WorkflowAssignments } from './WorkflowAssignments'
 import { useTaskLists } from './task-lists'
 import { useTaskMenu } from './TaskListMenu'
@@ -236,6 +237,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const settings = isSetting(object ?? '')
   const inTasks = object === 'tasks' || !!object && taskMenu(object)
   const selected: Section = calendar ? 'calendar' : inTasks ? 'tasks' : 'crm'
+  const taskDrag = useTaskDrag(object === 'tasks' && tasks ? taskScope : undefined, dark, csrfToken)
   const taskNavigation = useTaskMenu({ dark, csrfToken, preferences, catalog: items, go })
   const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken,
     items.some(item => item.object === 'TaskList'), items, taskNavigation.crm, inTasks)
@@ -354,7 +356,7 @@ function WorkspaceContent({ session, appearance }: Props) {
       })
     }
   } else {
-    if (inTasks && tasks) groups.push(...taskNavigation.groups(lists))
+    if (inTasks && tasks) groups.push(...taskNavigation.groups(lists, taskDrag.list))
     else if (tasksEnabled && (inInbox || inTasks && hasAssignments)) groups.push({
       id: 'task-filters', label: i18n._('tasks.Task'),
       items: [{ id: 'inbox', label: i18n._('tasks.inbox'), icon: IconInbox, select: () => go('/tasks/inbox') }],
@@ -559,13 +561,14 @@ function WorkspaceContent({ session, appearance }: Props) {
                   onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
                   onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} />
               </div> :
-            object === 'tasks' && tasks && taskScopeAllowed ? <>
+            object === 'tasks' && tasks && taskScopeAllowed ? <TaskDragContext value={taskDrag}>
+              {taskDrag.content}
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={id => open('Task', id)}
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
                 boardRequested={taskNavigation.boardTarget === taskScope}
                 onBoardOpened={taskNavigation.clearTarget} catalog={items} preferences={preferences} />
-            </> : inInbox ? <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
+            </TaskDragContext> : inInbox ? <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
               {assigned ?? (assignments.query.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
                 <p role="status" className="py-6 text-center text-muted">{i18n._('workflows.noTasks')}</p>)}
             </div> : calendar ? <>

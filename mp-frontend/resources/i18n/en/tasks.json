@@ -46,6 +46,8 @@
   "tasks.addPredecessor": "Add blocking task",
   "tasks.addSuccessor": "Add waiting task",
   "tasks.addRelated": "Add related task",
+  "tasks.changeAssignee": "Change assignee",
+  "tasks.changeDeadline": "Change deadline",
   "tasks.move": "Move branch",
   "tasks.root": "Move to the top level",
   "tasks.orderMore": "Load more tasks to see where to place this task.",
