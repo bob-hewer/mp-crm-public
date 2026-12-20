@@ -37,7 +37,7 @@ export type TaskGrant = { version: number; actions: readonly string[] }
 export type TaskRights = ReadonlyMap<string, TaskGrant>
 
 export function taskName(row: RecordRow) {
-  return typeof row.values.name === 'string' && row.values.name || row.id
+  return row.ruleStates?.name?.visible !== false && typeof row.values.name === 'string' && row.values.name || row.id
 }
 
 export function subtaskInitial(parent: Omit<RecordRow, 'version'>, listId?: string): RecordValues {

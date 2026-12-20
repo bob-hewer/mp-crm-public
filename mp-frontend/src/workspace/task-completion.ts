@@ -116,9 +116,8 @@ export function taskLineCompletion(schema: Schema | undefined, row: RecordRow, g
   const state = taskCompletion(schema, row)
   if (!state || !fieldVisible(schema.fields.status, 'list')) return
   const disabled = busy || !state.available || !canPlanTaskField(schema, row, grant, 'status')
-  const name = row.ruleStates?.name?.visible === false ? row.id : taskName(row)
   return {
-    dark, label: text(state.mode) + ' · ' + name, checked: state.checked, cancelled: state.cancelled, disabled,
+    dark, label: text(state.mode) + ' · ' + taskName(row), checked: state.checked, cancelled: state.cancelled, disabled,
     onChange(checked: boolean) {
       if (!disabled && checked !== state.checked) toggle({ id: row.id, version: row.version, status: state.target })
     },

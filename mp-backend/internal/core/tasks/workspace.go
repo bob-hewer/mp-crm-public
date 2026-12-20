@@ -13,6 +13,8 @@ import (
 type Query struct {
 	Fields        []string `json:"fields,omitempty"`
 	RelatedFields []string `json:"relatedFields,omitempty"`
+	IncludeAvatar *bool    `json:"includeAvatar,omitempty"`
+	IncludeCover  bool     `json:"includeCover,omitempty"`
 	Scope         string   `json:"scope"`
 	Object        string   `json:"object,omitempty"`
 	ID            string   `json:"id,omitempty"`

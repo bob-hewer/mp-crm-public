@@ -5,13 +5,24 @@ import { displayKeys, listFields, options, priorityKey, scheduleKey, type Schema
 
 export type ListFields = NonNullable<ViewSettings['listFields']>
 
+export function listSlots(fields?: ListFields) {
+  if (!fields) return []
+  return [...fields.top, ...fields.bottom, ...fields.detail ? [fields.detail] : []]
+}
+
+export function listBadgeFields(schema: Schema, fields = listFields(schema)) {
+  return fields.filter(key => {
+    const field = schema.fields[key]
+    return !key.includes('.') && field.type === 'enum' && !field.multiple
+  })
+}
+
 // Lists group only the projected page. They don't need the server filter
 // operators that a board needs to request each column separately.
 export function listGroupFields(schema: Schema) {
-  return listFields(schema).filter(key => {
+  return listBadgeFields(schema).filter(key => {
     const field = schema.fields[key]
-    return !key.includes('.') && field.type === 'enum' && !field.multiple &&
-      field.attributes.length === 1 && field.attributes[0].key === key && options(field).length > 0
+    return field.attributes.length === 1 && field.attributes[0].key === key && options(field).length > 0
   })
 }
 
@@ -42,8 +53,14 @@ export function listModel(schema: Schema, settings?: ListFields) {
   // but the table column selection does not control this presentation.
   const tags = schema.tagField && schema.fields[schema.tagField]?.type === 'multi_enum' ? schema.tagField : undefined
   const stage = schema.object === 'Task' ? 'status' : schema.pipelines?.[0]?.field
-  const status = stage && available.includes(stage) ? stage : undefined
-  const choices = available.filter(key => key !== title && key !== tags && key !== status)
+  // Before badges and detail were configurable the stage and tags were
+  // implicit. Only an explicit null turns either of those defaults off.
+  const badges = listBadgeFields(schema, available)
+  const badge = (key?: string | null) => key && badges.includes(key) ? key : undefined
+  const status = badge(settings?.badge === undefined ? stage : settings.badge)
+  const endBadge = badge(settings?.endBadge)
+  const choices = available.filter(key => key !== title && key !== tags &&
+    (settings?.badge !== undefined || key !== status) && schema.fields[key].type !== 'image')
   const priority = priorityKey(schema)
   const leading = priority ? [priority] : []
   const defaults = schema.object === 'Task'
@@ -53,14 +70,16 @@ export function listModel(schema: Schema, settings?: ListFields) {
   const remaining = new Set(choices)
   const top = displayKeys(schema, selected.top).filter(key => remaining.delete(key)).slice(0, 2)
   const bottom = displayKeys(schema, selected.bottom).filter(key => remaining.delete(key)).slice(0, 2)
-  return { title, tags, status, priority, choices, top, bottom }
+  const detailKey = settings?.detail === undefined ? tags : settings.detail
+  const detail = detailKey && (detailKey === tags ? tags : displayKeys(schema, [detailKey]).find(key => remaining.has(key)))
+  return { title, tags, status, endBadge, badges, priority, choices, top, bottom, detail }
 }
 
 export function listProjection(schema: Schema, settings: ViewSettings) {
-  const { title, tags, status, top, bottom } = listModel(schema, settings.listFields)
-  const second = settings.layout === 'singleLine' ? [] : [tags, ...bottom]
+  const { title, status, endBadge, detail, top, bottom } = listModel(schema, settings.listFields)
+  const second = settings.layout === 'singleLine' ? [] : [detail, ...bottom]
   const group = settings.listGroupBy && listGroupFields(schema).includes(settings.listGroupBy) ? settings.listGroupBy : undefined
-  const fields = [title, status, ...top, ...second, group].filter((key): key is string => !!key)
+  const fields = [title, status, endBadge, ...top, ...second, group].filter((key): key is string => !!key)
   // A list can still open records by ID when the title field is unavailable.
   return fields.length ? [...new Set(fields)] : listFields(schema).slice(0, 1)
 }

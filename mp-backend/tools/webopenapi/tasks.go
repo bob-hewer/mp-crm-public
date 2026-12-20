@@ -49,6 +49,8 @@ func taskSchemas() map[string]obj {
 		"TaskQuery": object(obj{
 			"fields":        obj{"type": "array", "items": text, "uniqueItems": true, "maxItems": 1000, "description": "Logical Task fields. Omit for all readable values, use [] for no direct values."},
 			"relatedFields": ref("RelatedFields"),
+			"includeAvatar": obj{"type": "boolean", "default": true, "description": "Include authorized avatar thumbnails."},
+			"includeCover":  obj{"type": "boolean", "default": false, "description": "Include authorized cover previews."},
 			"scope":         obj{"type": "string", "enum": []string{"all", "inbox", "mine", "today", "week", "overdue", "list", "board", "children", "subtree", "crm", "context", "card", "root", "digest"}},
 			"id":            id,
 			"object":        text,

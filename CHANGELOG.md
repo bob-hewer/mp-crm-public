@@ -15,6 +15,7 @@ Published sections describe their respective releases. For current installation 
 - Use **Create from template** in an [automation’s row menu](docs/architecture/GO_WORKFLOWS.md#creating-an-automation-from-a-template) to start a separate, inactive draft. The editor points out which integrations need configuring before publication.
 - Administrators can see which workflow steps [await a response](docs/architecture/GO_WORKFLOWS.md#monitoring-assignments) and who should answer. Only the assignee can respond.
 - Administrators can revisit their own imports, exports and errors in [Operation history](docs/architecture/RECORD_EXCHANGE.md#operation-history). The Compose installer applies the [required database migration](docs/OPERATIONS.md#installation-diagnostics) on upgrade. History excludes earlier transfers.
+- Customize [CRM and task list rows](docs/architecture/RECORD_VIEWS.md#connected-workspace) with a field below the title, two pairs of labeled fields, two independent badges and an optional avatar or cover. Earlier saved lists keep their field arrangement.
 
 ### Changed
 

@@ -39,12 +39,19 @@ func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 			}
 			continue
 		}
-		if key == "includeTotal" {
+		if key == "includeTotal" || key == "includeAvatar" || key == "includeCover" {
 			include, ok := v.(bool)
 			if !ok {
 				return q, records.ErrInvalid
 			}
-			q.IncludeTotal = include
+			switch key {
+			case "includeAvatar":
+				q.IncludeAvatar = &include
+			case "includeCover":
+				q.IncludeCover = include
+			default:
+				q.IncludeTotal = include
+			}
 			continue
 		}
 		n, ok := v.(json.Number)
