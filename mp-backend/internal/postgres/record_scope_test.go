@@ -450,6 +450,81 @@ func TestRelationDisplayAndNavigation(t *testing.T) {
 	}
 }
 
+func relationGrants(t *testing.T, r *aclFixture, admin iam.Principal, roleID string) func(string, ...string) {
+	ctx := t.Context()
+	return func(object string, actions ...string) {
+		t.Helper()
+		var acl records.ObjectACL
+		for _, action := range actions {
+			acl.Grants = append(acl.Grants, records.RoleGrant{RoleID: roleID, Action: action, Scope: "all"})
+		}
+		if err := r.publishACL(ctx, admin, object, acl); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPolymorphicCreationRechecksAccessBeforeSave(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Order.json":   {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
+		"definition/objects/Project.json": {Data: []byte(`{"fields":{"lines":{"type":"relation_many"}},"relations":{"lines":{"targets":["Item"],"inverseOf":"owner"}}}`)},
+		"definition/objects/Item.json":    {Data: []byte(`{"fields":{"owner":{"type":"parent"}},"relations":{"owner":{"targets":["Order","Project"]}}}`)},
+	})
+	type values = map[string]any
+	actor := discussionMember(t, r, admin, "itemeditor")
+	role := fCreate(t, r, admin, "Role", values{"name": "Item editor", "key": "item_editor", "users": []any{values{"id": actor.SubjectID}}})
+	grant := relationGrants(t, r, admin, role.ID)
+	grant("Order", "read", "create")
+	grant("Project", "read", "create")
+	grant("Item", "read", "update", "relate")
+	source := fCreate(t, r, admin, "Item", values{"name": "Line"})
+	id := records.NewID()
+	change := records.Change{Version: source.Version, Values: values{"ownerId": id, "ownerParentType": "Project"},
+		Related: []records.Node{{Object: "Project", ID: id, Values: values{"name": "Design"}}}}
+	check := func(read, create []string) {
+		t.Helper()
+		view, err := r.RecordSchema(ctx, actor, "Item")
+		field := view.Fields["owner"]
+		if err != nil || !reflect.DeepEqual(field.Targets, read) || !reflect.DeepEqual(field.CreateTargets, create) {
+			t.Fatalf("expected readable %v and creatable %v, got %+v: %v", read, create, field, err)
+		}
+	}
+	reject := func() {
+		t.Helper()
+		if _, err := r.Update(ctx, actor, "Item", source.ID, change); !errors.Is(err, records.ErrForbidden) {
+			t.Fatalf("expected denied linked create: %v", err)
+		}
+		if _, err := r.Get(ctx, admin, "Project", id); !errors.Is(err, records.ErrNotFound) {
+			t.Fatal("committed unauthorized parent", err)
+		}
+		if row, err := r.Get(ctx, admin, "Item", source.ID); err != nil || row.Version != source.Version || row.Values["ownerId"] != nil {
+			t.Fatal("changed the source after denied creation", row, err)
+		}
+	}
+	both := []string{"Order", "Project"}
+	check(both, both)
+	grant("Project", "read")
+	check(both, []string{"Order"})
+	reject()
+	grant("Project", "create")
+	check([]string{"Order"}, []string{"Order"})
+	reject()
+	grant("Project", "read", "create")
+	grant("Item", "read", "update")
+	check(both, []string{})
+	reject()
+	grant("Item", "read", "update", "relate")
+	row, err := r.Update(ctx, actor, "Item", source.ID, change)
+	if err != nil || row.Values["ownerParentType"] != "Project" || row.Values["ownerId"] != id {
+		t.Fatal(row, err)
+	}
+	project, err := r.Get(ctx, actor, "Project", id)
+	if err != nil || !reflect.DeepEqual(project.Values["lines"], []any{values{"id": source.ID, "name": "Line", "canOpen": true}}) {
+		t.Fatal("missing reverse membership", project, err)
+	}
+}
+
 func TestInverseCreationChecksBothFields(t *testing.T) {
 	for _, kind := range []string{"relation", "parent", "parent_many"} {
 		t.Run(kind, func(t *testing.T) { checkInverseCreation(t, kind) })
@@ -465,16 +540,7 @@ func checkInverseCreation(t *testing.T, kind string) {
 	type values = map[string]any
 	actor := discussionMember(t, r, admin, "boxeditor")
 	role := fCreate(t, r, admin, "Role", values{"name": "Box editor", "key": "box_editor", "users": []any{values{"id": actor.SubjectID}}})
-	grant := func(object string, actions ...string) {
-		t.Helper()
-		var acl records.ObjectACL
-		for _, action := range actions {
-			acl.Grants = append(acl.Grants, records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
-		}
-		if err := r.publishACL(ctx, admin, object, acl); err != nil {
-			t.Fatal(err)
-		}
-	}
+	grant := relationGrants(t, r, admin, role.ID)
 	box := fCreate(t, r, admin, "Box", values{"name": "Box"})
 	id := records.NewID()
 	change := records.Change{Version: box.Version, Values: values{"items": []any{values{"id": id}}},

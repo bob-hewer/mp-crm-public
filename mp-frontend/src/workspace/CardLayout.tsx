@@ -490,8 +490,8 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
                 })
                 apply(next, index)
               } : undefined}
-              createMember={field.relation && options?.allowAdd !== false ? target => creation.command(name, target) : undefined}
-              onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.open() : undefined}
+              createMember={field.relation && options?.allowAdd !== false ? (target, choices) => creation.command(name, target, choices) : undefined}
+              onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, [target], id)?.open() : undefined}
               relationView={asLine && (field.relation === 'many' || field.relation === 'parents') ? 'tags' :
                 options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}
               field={!version || writable ? field : { ...field, update: false }} {...feedback} />

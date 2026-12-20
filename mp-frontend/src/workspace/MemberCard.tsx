@@ -12,20 +12,24 @@ import { useCardSize } from '../ui/card/card-columns'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
+import { RelationObjectSelect } from '../ui/RelationObjects'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { CardLayoutContent, useCardLayoutSource } from './CardLayout'
 import { PreferencesContext } from './preferences'
 import type { RecordInputProps } from './RecordInput'
+import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import { LayoutCommandHost } from './layout-commands'
 import { LayoutDraftsContext } from './layout-session'
 import { type Screen, useLabels } from './runtime'
 import { fieldVisible, type Schema } from './schema'
-import { draftBranch, mergeNodes, type MemberPatch } from './useMemberCreation'
+import { draftBranch, mergeNodes, type MemberEdits, type MemberPatch } from './useMemberCreation'
 import { useTaskHeader } from './useTaskHeader'
 
-type Edits = Omit<MemberPatch, 'revision'>
 type Props = Screen & {
+  choices: { key: string; label: string }[]
+  select: (key: string, edits: MemberEdits) => void
+  initialEdits?: MemberEdits
   child: RecordProjection
   modal: boolean
   owner: RecordProjection
@@ -42,7 +46,7 @@ type Props = Screen & {
   error: Error | null
   issues: RecordRequestError['issues']
   close: () => void
-  submit: (edits: Edits) => void
+  submit: (edits: MemberEdits) => void
   onOpen?: RecordInputProps['onOpen']
 }
 
@@ -130,6 +134,7 @@ export default function MemberCard(props: Props) {
   const { t, i18n, primary, action, problem } = useLabels(dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const labels = frameLabels[locale]
+  const input = useInputLabels(locale)
   const size = useCardSize()
   const { cardWidth } = useContext(PreferencesContext)
   const width = props.modal ? initialCardLayout.width : cardWidth ?? initialCardLayout.width
@@ -140,12 +145,12 @@ export default function MemberCard(props: Props) {
   const ownerName = title && ownerSchema.fields[title] && owner.ruleStates?.[title]?.visible !== false &&
     display(ownerSchema.fields[title], owner.values, title)
   const link = sourceLink(props, ownerName || t('new'))
-  const [edits, setEdits] = useState<Edits>(() => ({ values: initialValues(props), related: [] }))
+  const [edits, setEdits] = useState<MemberEdits>(() => props.initialEdits ?? { values: initialValues(props), related: [] })
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   const [publishing, setPublishing] = useState(false)
   const [fields, setFields] = useState('')
   const [preview] = useState(() => previewDraft(schema.object, csrfToken))
-  const [accepted, accept] = useState<{ draft: Draft; edits?: Edits }>()
+  const [accepted, accept] = useState<{ draft: Draft; edits?: MemberEdits }>()
   const [failure, fail] = useState<unknown>()
   const [attempt, retry] = useState(0)
   const [initial] = useState(() => props.inputs?.find(node => node.id === child.id)?.values)
@@ -218,13 +223,17 @@ export default function MemberCard(props: Props) {
         close={busy ? undefined : close} closeLabel={t('close')} disableZoom={busy}
         zoomLabels={{ expand: t('expand'), collapse: t('collapse') }}
         actions={<>
+          {props.choices.length > 1 && <RelationObjectSelect concrete value={schema.object} appearance={action}
+            config={{ locale, objectLabel: input.t('objectType'), allLabel: input.t('allObjects'),
+              objects: props.choices.map(choice => ({ ...choice, palette: 'sky' })) }}
+            {...busy || stale ? { locked: true } : { onChange: key => props.select(key, edits) }} />}
           <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={busy} onClick={close} />
           <ButtonControl appearance={primary} label={props.submitLabel} onClick={() => props.submit(edits)}
             disabled={!ready || stale || busy || Object.values(invalid).some(Boolean)} />
         </>} />
       {props.ownerDraft && <p className="px-3 text-sm text-muted">{t('memberDraftHint')}</p>}
       {timing.feedback}
-      {(stale || !!error) && <Alert tone="error" dark={dark} title={stale ? t('conflict') : problem(error)}
+      {(stale || !!error) && <Alert tone="error" dark={dark} title={error ? problem(error) : t('conflict')}
         description={issues.map(issue => describeIssue(issue, feedbackLabels(locale))).join(' ')} />}
       {!!failure && <ButtonControl appearance={action} label={t('retry')} onClick={() => retry(previous => previous + 1)} />}
       {!server && !failure && <ShellLoading>{t('loading')}</ShellLoading>}
