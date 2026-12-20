@@ -167,22 +167,20 @@ func (src sources) seedRoles(c *metadata.Catalog, ch *Changes, pending metadata.
 	}
 	mergeResources(ch.Admin, ch.Files)
 	for _, e := range edits {
-		for obj := range c.Definitions().Objects {
-			if newObjects[obj] {
-				continue
-			}
-			var raw json.RawMessage
-			var err error
-			if e.key == metadata.GeneralRoleKey && e.pin && src.freshInstall && src.observed[metadata.ObjectACLPath(obj)] == nil {
-				raw, err = c.InitialFactoryGeneral(obj, e.next)
-			} else {
-				raw, err = c.MigrateObjectRole(obj, e.key, e.old, e.next)
-			}
-			if err != nil {
-				return err
-			}
-			if raw != nil {
-				ch.ACL[obj] = raw
+		// General is refreshed for every object below, independently of
+		// role document changes and the prior factory baseline.
+		if e.key != metadata.GeneralRoleKey {
+			for obj := range c.Definitions().Objects {
+				if newObjects[obj] {
+					continue
+				}
+				raw, err := c.MigrateObjectRole(obj, e.key, e.old, e.next)
+				if err != nil {
+					return err
+				}
+				if raw != nil {
+					ch.ACL[obj] = raw
+				}
 			}
 		}
 		var admin, files map[string]json.RawMessage
@@ -210,7 +208,7 @@ func (src sources) seedRoles(c *metadata.Catalog, ch *Changes, pending metadata.
 			raw, err = c.ObjectPolicyWithNewRoles(obj, defs)
 		} else if newObjects[obj] {
 			raw, err = c.NewObjectPolicy(obj, defs)
-		} else if len(pending) > 0 {
+		} else if operator || len(pending) > 0 {
 			raw, err = c.ObjectPolicyWithNewRoles(obj, newDefs)
 		} else {
 			continue

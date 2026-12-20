@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,10 +148,10 @@ func TestPublishMigratesFlatObjectACLFiles(t *testing.T) {
 				if !ok {
 					t.Fatal("missing carried over policy")
 				}
-				for _, g := range policy.Grants {
-					if g.RoleID == core.GeneralRoleID && g.Action == "read" {
-						t.Fatal("lost override during migration")
-					}
+				if !slices.ContainsFunc(policy.Grants, func(g core.RoleGrant) bool {
+					return g.RoleID == core.GeneralRoleID && g.Action == "read" && g.Scope == "all"
+				}) {
+					t.Fatal("missing factory read grant after migration")
 				}
 				return nil
 			}, func(context.Context) (string, error) { return accepted, nil })
@@ -178,7 +179,7 @@ func TestPublishMigratesFlatObjectACLFiles(t *testing.T) {
 			if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("retained duplicate source", err)
 			}
-			assertPublishedReadDenied(t, next)
+			assertPublishedGeneral(t, next)
 			if err := s.Publish(t.Context()); err != nil {
 				t.Fatal("repeat publication:", err)
 			}
@@ -218,7 +219,7 @@ func TestPublishRecoversV2ACLJournalBeforeMovingFiles(t *testing.T) {
 	if err := s.Publish(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	assertPublishedReadDenied(t, next)
+	assertPublishedGeneral(t, next)
 	for _, file := range []string{old, filepath.Join(filepath.Dir(old), j.Temporary), filepath.Join(state, pendingObjectSave)} {
 		if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("left %s: %v", file, err)
@@ -226,20 +227,17 @@ func TestPublishRecoversV2ACLJournalBeforeMovingFiles(t *testing.T) {
 	}
 }
 
-// The recovered legacy UUID revocation must still suppress the factory grant
-// after its file is normalized to the role key.
-func assertPublishedReadDenied(t *testing.T, path string) {
+// A recovered revocation on General is superseded by the current template.
+func assertPublishedGeneral(t *testing.T, path string) {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	general := testmetadata.InitialGeneralGrants()
-	delete(general, "read")
-	testmetadata.AssertObjectACL(t, raw, 1, general, nil)
+	testmetadata.AssertObjectACL(t, raw, 1, testmetadata.InitialGeneralGrants(), nil)
 }
 
-func TestAcceptedSparseACLUpgradesOnceWithoutRestoringRevokedGrants(t *testing.T) {
+func TestAcceptedSparseACLRestoresGeneralOnce(t *testing.T) {
 	dir, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
 	const rel = "acl/objects/User.json"
 	old := []byte(`{"FormatVersion":1,"RevisionVersion":7,"general":{"read":{"all":null}}}`)
@@ -264,8 +262,8 @@ func TestAcceptedSparseACLUpgradesOnceWithoutRestoringRevokedGrants(t *testing.T
 				return accepted.Digest(), accepted.SourceFiles(), nil
 			},
 			Apply: func(_ context.Context, c *core.Catalog, _ bool, expected string) error {
-				if expected != accepted.Digest() || c.Definitions().ACLDigest != compiled.Definitions().ACLDigest || c.Definitions().RoleDefinitionsDigest == "" || migratedDigest != "" && c.Digest() != migratedDigest {
-					t.Fatalf("file migration changed authorization or lost its precondition: %s %s", c.Digest(), expected)
+				if expected != accepted.Digest() || c.Definitions().ACLDigest == compiled.Definitions().ACLDigest || c.Definitions().RoleDefinitionsDigest == "" || migratedDigest != "" && c.Digest() != migratedDigest {
+					t.Fatalf("file migration did not refresh General once under its precondition: %s %s", c.Digest(), expected)
 				}
 				if migratedDigest == "" {
 					migratedDigest = c.Digest()
@@ -286,11 +284,59 @@ func TestAcceptedSparseACLUpgradesOnceWithoutRestoringRevokedGrants(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		grants := testmetadata.InitialGeneralGrants()
-		delete(grants, "read")
-		testmetadata.AssertObjectACL(t, migrated, 8, grants, nil)
+		testmetadata.AssertObjectACL(t, migrated, 8, testmetadata.InitialGeneralGrants(), nil)
 		if string(accepted.SourceFiles()[rel]) != string(migrated) {
 			t.Fatal("recovery snapshot does not match migrated source")
 		}
+	}
+}
+
+// P0: an accepted installation can already have the latest factory baseline
+// and still carry a complete denial for General in a single object file.
+func TestLoadAcceptedRequiresGeneralRepairWithUnchangedTemplate(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	ctx := t.Context()
+	files := f.service.Snapshot().SourceFiles()
+	path := core.ObjectACLPath("Lead")
+	denied := []byte(`{"FormatVersion":2,"RevisionVersion":4,"general":{}}`)
+	files[path] = denied
+	dst := filepath.Join(f.files.directory, path)
+	if err := os.WriteFile(dst, denied, 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := core.Load(resources.Factory(), os.DirFS(f.files.directory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := legacy.WithSourceFiles(files)
+	start := func() *publication.Service {
+		return publication.New(resources.Factory(), f.files, publication.Acceptance{
+			Current: func(context.Context) (string, error) { return accepted.Digest(), nil },
+			SourceFiles: func(context.Context) (string, map[string][]byte, error) {
+				return accepted.Digest(), accepted.SourceFiles(), nil
+			},
+			Verify: func(context.Context, *core.Catalog) error { return nil },
+			Apply: func(_ context.Context, c *core.Catalog, _ bool, expected string) error {
+				if expected != accepted.Digest() {
+					t.Fatal("lost publication precondition")
+				}
+				accepted = c
+				return nil
+			},
+		}, nil)
+	}
+	s := start()
+	if err := s.LoadAccepted(ctx); !errors.Is(err, publication.ErrMigrationRequired) || s.Snapshot() != nil {
+		t.Fatal("activated stale General policy", err)
+	}
+	if raw, err := os.ReadFile(dst); err != nil || string(raw) != string(denied) {
+		t.Fatal("startup mutated accepted policy", err)
+	}
+	if err := s.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	testmetadata.AssertObjectACL(t, accepted.SourceFiles()[path], 5, testmetadata.InitialGeneralGrants(), nil)
+	if err := start().LoadAccepted(ctx); err != nil {
+		t.Fatal("repaired installation still requires migration", err)
 	}
 }

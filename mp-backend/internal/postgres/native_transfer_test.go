@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"mpcrm/internal/core/metadata"
@@ -95,6 +96,12 @@ func TestNativeTransferReusesDuplicateAndRewritesLinks(t *testing.T) {
 	result := preview()
 	if result.Records != 1 {
 		t.Fatal(result)
+	}
+	roles := map[string]bool{metadata.GeneralRoleID: true}
+	created, _ := dst.catalog.Snapshot().RecordACL("Client", roles)
+	imported, _ := dst.catalog.Snapshot().RecordACL("Purchase", roles)
+	if len(created.Grants) != 9 || !reflect.DeepEqual(imported.Grants, created.Grants) {
+		t.Fatal("imported object lacks the destination's factory permissions", imported)
 	}
 	row, err := dst.repo.Get(ctx, dst.actor, "Purchase", booking.ID)
 	if err != nil || row.Values["buyerId"] != existing.ID {
