@@ -81,5 +81,14 @@
   "integrations.additional": "Additional address",
   "integrations.addAddress": "Add address",
   "integrations.removeAddress": "Remove address",
+  "integrations.testRule": "Test webhook",
+  "integrations.sampleRecord": "Sample record",
+  "integrations.sampleChange": "The example uses the latest visible change to this record.",
+  "integrations.previewRequest": "Preview request",
+  "integrations.sendTest": "Send test request",
+  "integrations.testHint": "Preview sends nothing. The test sends data to every configured address, including disabled ones. Recipients may perform real actions.",
+  "integrations.testFailed": "No valid response",
+  "integrations.quotaResponse": "Too many requests. Tests do not retry automatically.",
+  "integrations.hiddenResponse": "The response body is hidden because it may contain saved values.",
   "integrations.pauseAddress": "Disabling an address cancels its pending deliveries. When enabled again it receives only new events."
 }

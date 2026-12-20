@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { OutgoingExample } from './OutgoingExample'
 import { Integrations } from './Integrations'
 import { Memberships } from './Memberships'
 
@@ -183,4 +184,27 @@ it('allows an outgoing reader to check delivery results without reading keys or 
   expect(additional.getByText(/Delivery failed.*503/)).toBeVisible()
   expect(primary.queryByText(/503/)).toBeNull()
   expect(calls.mock.calls.every(([path]) => path.startsWith('/api/web/admin/outgoing'))).toBe(true)
+})
+
+it('tests a schedule without a record and reports a quota response without retrying', async () => {
+  const origin = 'https://receiver.example.test'
+  const url = origin + '/test'
+  const preparedAt = '2026-03-20T08:30:00Z'
+  const rule = { label: 'Schedule', active: false, object: 'Album', scope: 'object' as const,
+    trigger: { startAt: '2030-01-01T10:00:00Z' }, http: { method: 'POST' as const, origin, url: { literal: '/test' } } }
+  const calls = vi.fn(async (path: string, init: RequestInit) => {
+    const send = path.endsWith('/test')
+    expect(JSON.parse(String(init.body))).toEqual({ ...rule, ...send && { preparedAt } })
+    return Response.json({ method: 'POST', preparedAt, items: [{ destination: 'primary', url, status: send ? 429 : undefined }] })
+  })
+  vi.stubGlobal('fetch', calls)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <OutgoingExample {...props} path="admin/outgoing" rule={rule} checking={vi.fn()} valid />
+  </QueryClientProvider></I18nProvider>)
+  expect(screen.queryByRole('combobox')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Preview request' }))
+  expect(await screen.findByText('POST ' + url)).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Send test request' }))
+  expect(await screen.findByText(/HTTP 429.*Too many requests/)).toBeVisible()
+  expect(calls.mock.calls.map(([path]) => path)).toEqual(['/api/web/admin/outgoing/preview', '/api/web/admin/outgoing/test'])
 })

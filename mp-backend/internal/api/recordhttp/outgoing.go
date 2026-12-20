@@ -17,6 +17,12 @@ func matchOutgoing(path string) (Route, bool) {
 	if path == "/admin/outgoing" {
 		return Route{operation: "outgoing_rules", Methods: "GET, POST"}, true
 	}
+	if path == "/admin/outgoing/test" {
+		return Route{operation: "outgoing_test", Methods: "POST"}, true
+	}
+	if path == "/admin/outgoing/preview" {
+		return Route{operation: "outgoing_preview", Methods: "POST"}, true
+	}
 	tail, ok := strings.CutPrefix(path, "/admin/outgoing/")
 	id, extra, suffix := strings.Cut(tail, "/")
 	if !ok || !records.ValidID(id) || suffix && extra != "history" {
@@ -122,8 +128,16 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 			return Result{}, records.ErrInvalid
 		}
 	}
-	var input integrations.RuleSettings
 	raw, err := json.Marshal(body)
+	if path.operation == "outgoing_preview" || path.operation == "outgoing_test" {
+		var input integrations.ExampleInput
+		if err != nil || jsonv2.Unmarshal(raw, &input, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
+			return Result{}, records.ErrInvalid
+		}
+		example, err := repo.OutgoingExample(ctx, p, input, path.operation == "outgoing_test")
+		return Result{http.StatusOK, example}, err
+	}
+	var input integrations.RuleSettings
 	if err != nil || jsonv2.Unmarshal(raw, &input, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
 		return Result{}, records.ErrInvalid
 	}

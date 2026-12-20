@@ -264,6 +264,7 @@ func TestOutgoingRechecksPublisher(t *testing.T) {
 	}
 	for _, req := range []struct{ method, path, body string }{
 		{"POST", outgoingPath, outgoingInput}, {"GET", path, ""}, {"PATCH", path, `{"revision":1,"active":false}`}, {"DELETE", path, `{"revision":1}`},
+		{"POST", outgoingPath + "/preview", outgoingInput}, {"POST", outgoingPath + "/test", outgoingInput},
 	} {
 		if _, _, err := h.execute(t, req.method, req.path, req.body, ""); !errors.Is(err, records.ErrForbidden) {
 			t.Fatal("reader changed a rule", req.method, err)
