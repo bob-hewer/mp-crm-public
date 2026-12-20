@@ -38,9 +38,11 @@ func grantKey(g RoleGrant) string { return g.RoleID + "/" + g.Action + "/" + g.S
 // access to a row or replaces the ordinary action and field checks.
 const ProtectedFieldsAction = "protected_fields"
 
-var objectActions = [...]string{"create", "read", "update", "delete", "archive", "restore", "relate", "assign", "read_feed", "comment", "attach", ProtectedFieldsAction}
+var objectActions = [...]string{"create", "read", "update", "delete", "relate", "assign", "read_feed", "comment", "attach", ProtectedFieldsAction}
 
-func validGrantAction(action string) bool { return slices.Contains(objectActions[:], action) }
+func validGrantAction(action string) bool {
+	return slices.Contains(objectActions[:], grantAction(action))
+}
 
 func validGrantScope(action, scope string) bool {
 	if action == ProtectedFieldsAction {
@@ -233,6 +235,7 @@ func (c *Catalog) installObjectACL(object string, policy ObjectACL) error {
 	if err := c.validateObjectACL(object, p); err != nil {
 		return fmt.Errorf("%s: %w", ObjectACLPath(object), err)
 	}
+	p = mergeDeletionGrants(p)
 	if p.OwnerField != "" || p.GroupField != "" || len(p.Grants) > 0 {
 		c.policies[object] = p
 	} else {
@@ -535,7 +538,7 @@ func (c *Catalog) aclOverride(object string, p ObjectACL, roles roleKeyIndex, re
 	if err != nil {
 		return nil, err
 	}
-	n, err := encodeACL(p)
+	n, err := encodeACL(mergeDeletionGrants(p))
 	if err != nil {
 		return nil, err
 	}

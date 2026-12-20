@@ -156,7 +156,17 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 			t.Fatalf("%s copy differs: %v", dir, err)
 		}
 	}
-	checkBoundUploads(t, web, receipt.ID, transfer, forms != nil, pool)
+	// Image access needs a mutable role. Keep the standard membership for
+	// the remaining storage policy checks.
+	web.call("DELETE", fmt.Sprintf("%s?version=%d", link, assigned.Version), nil, 204, nil)
+	var images records.Row
+	web.call("POST", web.recordsPath("Role"), map[string]any{"values": map[string]any{
+		"key": "imageReader", "name": "Image reader", "users": []map[string]string{{"id": key.UserID}},
+	}}, 201, &images)
+	checkBoundUploads(t, web, receipt.ID, images.ID, transfer, forms != nil, pool)
+	web.call("DELETE", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), images.ID, key.UserID, images.Version), nil, 204, nil)
+	general = web.get("Role", core.GeneralRoleID)
+	web.call("PUT", fmt.Sprintf("%s?version=%d", link, general.Version), nil, 200, &assigned)
 	// Reading rows alone does not grant their file previews.
 	var reader iam.RecordKeyGrant
 	web.call("POST", keys, map[string]any{"name": "Records only", "scopes": []string{"records:read"}}, 201, &reader)

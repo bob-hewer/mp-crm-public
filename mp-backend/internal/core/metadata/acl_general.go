@@ -51,7 +51,7 @@ func NormalizeLegacyACL(previous, current ObjectACL) ObjectACL {
 			previous.Grants = append(previous.Grants, grant)
 		}
 	}
-	return CanonicalACL(previous)
+	return mergeDeletionGrants(CanonicalACL(previous))
 }
 
 // Adapt a startup or migration recipe to the scope bindings available on an object.

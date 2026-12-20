@@ -124,3 +124,27 @@ func TestProtectedGrantTemplateUpgrade(t *testing.T) {
 		t.Fatal("missing pre-existing action accepted")
 	}
 }
+
+// P0: a pre-upgrade role and General's previous factory baseline can both
+// carry the old independent deletion grants.
+func TestLegacyRoleDefinitionMergesDeletionGrants(t *testing.T) {
+	recipe, err := ReadGeneralRoleTemplate(resources.Factory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe.Objects.Actions["delete"] = "own"
+	recipe.Objects.Actions["archive"] = "none"
+	recipe.Objects.Actions["restore"] = "all"
+	raw, err := json.Marshal(recipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := DecodeRoleDefinition("sales", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := loaded.Objects.Actions
+	if actions["delete"] != "all" || actions["archive"] != "" || actions["restore"] != "" {
+		t.Fatal("unexpected actions after upgrade", actions)
+	}
+}

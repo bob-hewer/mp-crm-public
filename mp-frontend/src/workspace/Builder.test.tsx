@@ -652,10 +652,10 @@ it('allows a new required field to depend on a published checkbox', async () => 
   })
 })
 
-it('changes only the selected basic General grant and preserves restricted scopes and other roles', async () => {
+it('shows General read-only and edits only the selected custom role, preserving exceptions', async () => {
   const roleId = 'c52340d6-9558-457b-bd10-3a4abd2ee00a'
   const original = {
-    revision, defaultRoleId: roleId, availableScopes: ['all', 'own'], ownerField: 'assignee',
+    revision, defaultRoleId: 'aa5372ce-facc-4257-a5c2-4702b0ad002e', availableScopes: ['all', 'own'], ownerField: 'assignee',
     grants: [
       { roleId, action: 'read', scope: 'all', fields: ['name'] },
       { roleId: 'aa5372ce-facc-4257-a5c2-4702b0ad002e', action: 'delete', scope: 'all' },
@@ -665,10 +665,16 @@ it('changes only the selected basic General grant and preserves restricted scope
   const { calls, published } = mount((url, init) => {
     if (url === path) return Response.json({ ...metadata, objects: [entry] })
     if (url.endsWith('/configuration/export')) return Response.json({ error: 'forbidden' }, { status: 403 })
+    if (url.endsWith('/Role/query')) return Response.json({ items: [{ id: roleId, version: 1, values: { name: 'Editors' } }] })
     if (init.method === 'GET') return Response.json(original)
     return new Response(null, { status: 204 })
   }, 'Order')
   fireEvent.click(await screen.findByRole('tab', { name: 'Permissions' }))
+  await screen.findByRole('combobox', { name: 'Role' })
+  expect(screen.queryByRole('combobox', { name: 'Delete' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Rules · Read' })).toBeNull()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Role' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Editors' }))
   const field = await screen.findByRole('combobox', { name: 'Delete' })
   expect(screen.queryByRole('combobox', { name: 'Read' })).toBeNull()
   const user = userEvent.setup()
@@ -1629,9 +1635,10 @@ it('edits permissions without changing ownership, General or unlisted fields', a
   const roleId = 'c52340d6-9558-457b-bd10-3a4abd2ee00a'
   const other = 'aa5372ce-facc-4257-a5c2-4702b0ad002e'
   const general = { roleId, action: 'read', scope: 'all' }
+  const read = { roleId: other, action: 'read', scope: 'all' }
   const grant = { roleId: other, action: 'update', scope: 'group', fields: ['name', 'code'],
     fieldAccess: { name: 'own' }, attributeAccess: { name: 'all' } }
-  const original = { revision, defaultRoleId: roleId, availableScopes: ['all', 'own'], groupField: 'team', grants: [general, grant] }
+  const original = { revision, defaultRoleId: roleId, availableScopes: ['all', 'own'], groupField: 'team', grants: [general, read, grant] }
   const item = { ...custom, fields: [
     { key: 'name', open: true, attributes: [{ key: 'name', role: 'value', open: true }] },
     { key: 'team', open: true, scopeTarget: 'Group' },
@@ -1660,7 +1667,7 @@ it('edits permissions without changing ownership, General or unlisted fields', a
   await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
   const written = calls.mock.calls.find(([, init]) => init.method === 'PUT')
   expect(JSON.parse(String(written?.[1].body))).toEqual({
-    ...original, groupField: 'team', grants: [general, { ...grant, fieldAccess: { name: 'none' } },
+    ...original, groupField: 'team', grants: [general, read, { ...grant, fieldAccess: { name: 'none' } },
       { roleId: other, action: 'comment', scope: 'own' }],
   })
 })

@@ -8,26 +8,14 @@ import { SettingsDialog, SettingsDialogActions } from '../ui/SettingsDialog'
 import { Alert } from '../ui/feedback/Feedback'
 import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import { useRoleOptions } from './builder-access'
-import { caption, roleScope, setting, type Grant, type ObjectSummary, type Policy } from './builder-model'
+import { caption, roleScope, type Grant, type ObjectSummary, type Policy } from './builder-model'
+import { canAssign, effectiveScope, operation, roleActions, type GrantPolicy } from './access-levels'
 import { quiet } from './runtime'
 
 type Props = {
   dark: boolean; csrfToken: string; item: ObjectSummary; base: Policy
   reload: () => void; onPublished: (key: string) => void; onDirty?: (dirty: boolean) => void
   onSaving?: (pending: boolean) => void
-}
-
-export const roleActions = ['create', 'read', 'update', 'delete', 'archive', 'restore', 'relate', 'assign',
-  'read_feed', 'comment', 'attach', 'protected_fields']
-type GrantPolicy = Pick<Policy, 'grants' | 'availableScopes' | 'ownerField'>
-
-export function effectiveScope(policy: GrantPolicy, key: string) {
-  return key === 'group' && !policy.availableScopes.includes('group') ? 'own' : key
-}
-
-export function canAssign(policy: GrantPolicy, item?: ObjectSummary) {
-  return policy.availableScopes.includes('group') ||
-    !!policy.ownerField && policy.ownerField !== 'createdBy' && setting(item, 'assigneeEnabled')?.value !== false
 }
 
 export function Permissions({ dark, csrfToken, item, onPublished, base, reload, onDirty, onSaving }: Props) {
@@ -64,7 +52,7 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
         <Alert dark={dark} tone="warning" title={b('roleLoadFailed')} />
         <ButtonControl appearance={action} label={t('retry')} onClick={() => void roles.refetch()} />
       </div>}
-      <RoleGrantFields dark={dark} item={item} role={role} draft={draft} change={grants => change({ ...draft, grants })} />
+      <RoleGrantFields dark={dark} item={item} role={role} draft={draft} change={role === base.defaultRoleId ? undefined : grants => change({ ...draft, grants })} />
     </fieldset>
     {save.isError && <div className="grid gap-2">
       <Alert dark={dark} tone="error" title={problem(save.error)} />
@@ -78,16 +66,20 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
 }
 
 export function RoleGrantFields({ dark, item, role, draft, change }: {
-  dark: boolean; item: ObjectSummary; role: string; draft: GrantPolicy; change: (grants: Grant[]) => void
+  dark: boolean; item: ObjectSummary; role: string; draft: GrantPolicy; change?: (grants: Grant[]) => void
 }) {
   const { b, action } = useBuilderLabels(dark)
   const [editing, edit] = useState<string>()
   return <>
-    <p className="text-sm text-muted">{b('roleHint')}</p>
+    {change && <p className="text-sm text-muted">{b('roleHint')}</p>}
     <div className="grid gap-3 sm:grid-cols-2">
       {roleActions.map(name => {
         if (name === 'assign' && !canAssign(draft, item)) {
           return <CrmValue key={name} fieldType="enum" widthUnits="full" label={b(name)} value="—" framed />
+        }
+        const { enabled, value } = operation(draft, role, name)
+        if (!enabled || !change) {
+          return <CrmValue key={name} fieldType="enum" widthUnits="full" label={b(name)} value={b(value)} framed />
         }
         const scope = roleScope(draft, name, role)
         const scopes = name === 'protected_fields' ? ['all'] : draft.availableScopes
@@ -106,7 +98,7 @@ export function RoleGrantFields({ dark, item, role, draft, change }: {
         </div>
       })}
     </div>
-    {editing && <GrantRules dark={dark} item={item} role={role} name={editing} policy={draft} close={() => edit(undefined)}
+    {editing && change && <GrantRules dark={dark} item={item} role={role} name={editing} policy={draft} close={() => edit(undefined)}
       save={grants => { change(grants); edit(undefined) }} />}
   </>
 }

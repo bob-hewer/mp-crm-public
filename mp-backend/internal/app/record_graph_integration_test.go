@@ -1081,18 +1081,18 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
 	t.Run("native transfer", func(t *testing.T) { testNativeTransfer(t, web, credentials) })
 	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })
-	t.Run("explicitly disabled General survives a missing policy source", func(t *testing.T) {
+	t.Run("read-only General survives a missing policy source", func(t *testing.T) {
 		const route = "/api/web/admin/acl/Team"
 		var team core.ACLView
 		web.call("GET", route, nil, 200, &team)
 		team.Grants = grantsForRole(team.ObjectACL, role.ID)
-		web.call("PUT", route, team, 204, nil)
+		web.call("PUT", route, team, 403, nil)
 		path := filepath.Join(directory, "acl", "objects", "Team.json")
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		testmetadata.AssertObjectACL(t, raw, 4, map[string]any{}, map[string]any{"graphOperator": graphPolicy})
+		testmetadata.AssertObjectACL(t, raw, 3, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": graphPolicy})
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
@@ -1105,7 +1105,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			t.Fatalf("missing accepted ACL was not restored verbatim: %s (%v)", after, err)
 		}
 		effective, ok := recovered.Snapshot().ObjectACL("Team")
-		if !ok || len(grantsForRole(effective, core.GeneralRoleID)) != 0 || len(grantsForRole(effective, role.ID)) != 6 {
+		if !ok || len(grantsForRole(effective, core.GeneralRoleID)) != len(testmetadata.InitialGeneralGrants()) || len(grantsForRole(effective, role.ID)) != 6 {
 			t.Fatalf("recovery changed permissions: %#v", effective)
 		}
 	})
@@ -1146,7 +1146,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		testmetadata.AssertObjectACL(t, raw, 2, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants(), "nestedRole": testmetadata.InitialGeneralGrants()})
 	})
 
-	t.Run("human administrator edits materialized role", func(t *testing.T) {
+	t.Run("human administrator can inspect but cannot edit General", func(t *testing.T) {
 		web := web
 		web.T = t
 		const route = "/api/web/admin/acl/roles/general"
@@ -1166,11 +1166,11 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		withoutCSRF.csrf = ""
 		withoutCSRF.call("PUT", route, view, 403, nil)
 		web.call("PUT", route, objectMap{"revision": view.Revision, "definition": view.Definition, core.RoleFactoryBaseKey: view.Definition}, 400, nil)
-		view.Definition.Objects.Actions["archive"] = "own"
-		web.call("PUT", route, view, 204, nil)
-		web.call("PUT", route, view, 409, nil)
+		view.Definition.Admin["crm"]["read"] = false
+		web.call("PUT", route, view, 403, nil)
+		view.Definition.Admin["crm"]["read"] = true
 		var child records.Row
-		command := objectMap{"values": objectMap{"name": "From edited General", "key": "fromEditedGeneral"}}
+		command := objectMap{"values": objectMap{"name": "Pending sales role", "key": "pendingSalesRole"}}
 		web.idempotencyKey = "role-created-before-restart"
 		current, err := os.ReadFile(edited)
 		if err != nil {
@@ -1181,7 +1181,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		}
 		web.call("POST", web.recordsPath("Role"), command, 503, nil)
 		pending, err := db.PendingRoleKeys(ctx)
-		if err != nil || len(pending) != 1 || pending["fromEditedGeneral"] == "" {
+		if err != nil || len(pending) != 1 || pending["pendingSalesRole"] == "" {
 			t.Fatalf("missing role before restart: %v %v", pending, err)
 		}
 		if err = os.WriteFile(edited, current, 0600); err != nil {
@@ -1194,19 +1194,19 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		}
 		web.addr = serve(t, cold)
 		web.call("POST", web.recordsPath("Role"), command, 201, &child)
-		if child.ID != pending["fromEditedGeneral"] {
+		if child.ID != pending["pendingSalesRole"] {
 			t.Fatalf("restarted server returned a different role: %s", child.ID)
 		}
 		web.idempotencyKey = ""
 		var copy struct{ Definition core.RoleTemplate }
-		web.call("GET", "/api/web/admin/acl/roles/fromEditedGeneral", nil, 200, &copy)
+		web.call("GET", "/api/web/admin/acl/roles/pendingSalesRole", nil, 200, &copy)
 		if !reflect.DeepEqual(view.Definition, copy.Definition) {
 			t.Fatalf("new role did not copy accepted definition: %#v", copy.Definition)
 		}
 		var old struct{ Definition core.RoleTemplate }
 		web.call("GET", "/api/web/admin/acl/roles/graphOperator", nil, 200, &old)
-		if old.Definition.Objects.Actions["archive"] != "none" {
-			t.Fatalf("editing General rewrote an existing materialized role: %#v", old.Definition)
+		if !old.Definition.Admin["crm"]["read"] {
+			t.Fatalf("rejected edit rewrote an existing materialized role: %#v", old.Definition)
 		}
 	})
 

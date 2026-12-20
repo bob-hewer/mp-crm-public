@@ -212,20 +212,26 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		}
 	}
 	policy.Grants = append(policy.Grants, metadata.RoleGrant{RoleID: sales.ID, Action: metadata.ProtectedFieldsAction, Scope: "all"})
-	if err := s.SubmitACL(ctx, actor, "Invoice", policy.Revision, policy.ObjectACL); err != nil {
-		t.Fatal(err)
-	}
-	role, err := s.RoleDefinition(ctx, metadata.GeneralRoleKey)
+	// Simulate legacy local edits through the operator's files. The current
+	// browser publisher rejects changes to General, even for administrators.
+	raw, err := s.Snapshot().ACLOverride("Invoice", policy.ObjectACL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	role.Definition.Objects.Actions["attach"] = "none"
-	role.Definition.Admin["jobs"]["create"] = false
-	edited, err := json.Marshal(role.Definition)
+	if err := os.WriteFile(filepath.Join(root, metadata.ObjectACLPath("Invoice")), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacyRole := saved.Baseline
+	legacyRole.Objects.Actions["attach"] = "none"
+	legacyRole.Admin["jobs"]["create"] = false
+	edited, err := json.Marshal(legacyRole)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SubmitRoleDefinition(ctx, actor, metadata.GeneralRoleKey, role.Revision, edited, nil); err != nil {
+	if err = os.WriteFile(generalPath, edited, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Publish(ctx); err != nil {
 		t.Fatal(err)
 	}
 	recipe, err := metadata.ReadGeneralRoleTemplate(original)
@@ -236,7 +242,7 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		t.Fatal("local role edit changed factory")
 	}
 	recipe.Objects.Actions["read"] = "own"
-	recipe.Objects.Actions["archive"] = "all"
+	recipe.Objects.Actions["delete"] = "all"
 	next := releaseWithDelivery(t, original, recipe)
 	s = launch(next)
 	if s.Snapshot().AllowsResource("admin", "jobs", "create", general) {
@@ -270,8 +276,8 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		} else if read != "own" || fields != nil {
 			t.Fatalf("expected updated read on %s: %s %v", object, read, fields)
 		}
-		if got, _ := action(metadata.GeneralRoleID, "archive"); got != "all" {
-			t.Fatalf("factory archive missing on %s", object)
+		if got, _ := action(metadata.GeneralRoleID, "delete"); got != "all" {
+			t.Fatalf("factory deletion missing on %s", object)
 		}
 		attach, _ := action(metadata.GeneralRoleID, "attach")
 		if fresh && attach != "all" || !fresh && attach != "" {
@@ -287,8 +293,8 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		if got, _ := action(sales.ID, "read"); got != "all" {
 			t.Fatalf("sales read changed to %s on %s", got, object)
 		}
-		if got, _ := action(sales.ID, "archive"); got != "" {
-			t.Fatalf("sales gained archive on %s", object)
+		if got, _ := action(sales.ID, "delete"); got != "own" {
+			t.Fatalf("sales deletion scope changed on %s", object)
 		}
 		if got, _ := action(sales.ID, "attach"); got != "all" {
 			t.Fatalf("sales lost attach on %s", object)

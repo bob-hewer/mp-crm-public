@@ -13,7 +13,7 @@ const revision = '4'.repeat(64)
 const definition = {
   objects: { ownerField: 'createdBy', actions: {
     create: 'none', read: 'all', update: 'own', delete: 'none', assign: 'all', relate: 'all',
-    archive: 'none', restore: 'none', read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
+    read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
   } },
   admin: {
     users: { read: false }, roles: { read: true }, sharedFilters: { update: false },
@@ -34,7 +34,7 @@ const group = { id, version: 9, values: { name: 'Team' } }
 afterEach(() => vi.unstubAllGlobals())
 
 function mount(object: 'Role' | 'Group' | 'User', respond: (url: string, init: RequestInit) => Response,
-  subject = 'admin', rights = { admin: true, canReadRoles: false }) {
+  subject = 'admin', rights = { admin: true, canReadRoles: false }, selectedRole = role) {
   const calls = vi.fn(async (url: string, init: RequestInit) => {
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
     if (url === '/api/web/records') return Response.json(catalog)
@@ -48,7 +48,7 @@ function mount(object: 'Role' | 'Group' | 'User', respond: (url: string, init: R
   client.setQueryData(['web', 'iam', 'auth'], { subjectId: subject })
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
     <IdentityActions dark={false} csrfToken="csrf" disabled={false} {...rights}
-      schema={{ object, revision, fields: {}, maxHops: 1 }} row={object === 'Role' ? role : object === 'Group' ? group : user} />
+      schema={{ object, revision, fields: {}, maxHops: 1 }} row={object === 'Role' ? selectedRole : object === 'Group' ? group : user} />
   </QueryClientProvider></I18nProvider>)
   return calls
 }
@@ -109,13 +109,32 @@ it('reads the selected role only without requesting the metadata manager or edit
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
   expect(screen.getByRole('switch')).toBeChecked()
-  expect(screen.getByText('No group assignment')).toBeVisible()
+  expect(screen.getByRole('rowheader', { name: /Invoice/ })).toBeVisible()
+  expect(screen.queryByRole('combobox')).toBeNull()
   expect(screen.getByText(/Field access · name.*cost · Own records.*costCurrency · No access/)).toHaveTextContent(
     /Own records.*Field access · No access/)
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   await userEvent.click(screen.getByRole('tab', { name: 'Tasks' }))
   expect(screen.queryByText(/costCurrency/)).toBeNull()
   expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([['/api/web/admin/acl/roles/report_editor', 'GET']])
+})
+
+it('keeps General read-only for administrators in the role editor', async () => {
+  const general = { ...role, values: { key: 'general', name: 'General' } }
+  mount('Role', url => url.endsWith('/metadata') ? Response.json({
+    revision, relationTargets: [], fieldTypes: [], objects: [{
+      key: 'Invoice', open: true, addFields: true, addRelations: true,
+      properties: [{ path: '/settings/label', editable: true, value: 'Sales invoice' }],
+    }],
+  }) : Response.json({ revision, definition, roleId: id, policies: {
+    Invoice: { availableScopes: ['all', 'own'], grants: [{ roleId: id, action: 'read', scope: 'all' }] },
+  } }), 'admin', { admin: true, canReadRoles: true }, general)
+  await click('Role permissions')
+  expect(await screen.findByRole('checkbox', { name: 'Read · Logs' })).toBeDisabled()
+  await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
+  expect(await screen.findByRole('row', { name: /Sales invoice/ })).toHaveTextContent('All')
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
 })
 
 it('rejects delegated policies containing another role', async () => {
@@ -161,7 +180,7 @@ it.each([409, 503])('keeps permission edits on HTTP %s and asks before leaving',
 })
 
 it('saves only edited objects for the selected role, keeping field exceptions and module edits across tabs', async () => {
-  const other = { roleId: id, action: 'update', scope: 'all', fieldAccess: { cost: 'own' } }
+  const other = { roleId: id, action: 'update', scope: 'all', fieldAccess: { cost: 'own' }, attributeAccess: { costCurrency: 'none' } }
   const dormant = { roleId: id, action: 'comment', scope: 'group' }
   const access = { availableScopes: ['all', 'own'], grants: [] }
   const calls = mount('Role', (url, init) => {
@@ -173,22 +192,30 @@ it('saves only edited objects for the selected role, keeping field exceptions an
     } }) : new Response(null, { status: 204 })
   })
   await click('Role permissions')
-  for (const tab of ['CRM', 'Tasks']) {
-    await userEvent.click(await screen.findByRole('tab', { name: tab }))
-    if (tab === 'CRM') {
-      await userEvent.click(screen.getByRole('switch'))
-      await userEvent.click(await screen.findByRole('combobox', { name: 'Object' }))
-      await userEvent.click(await screen.findByRole('option', { name: 'Invoice' }))
-      expect(screen.getByRole('combobox', { name: 'Comment' })).toHaveTextContent('Own records')
-      expect(screen.queryByRole('combobox', { name: 'Assign' })).toBeNull()
-    }
-    await userEvent.click(await screen.findByRole('combobox', { name: 'Read' }))
-    expect(screen.queryByRole('option', { name: 'Own and group records' })).toBeNull()
-    await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
-  }
+  await userEvent.click(await screen.findByRole('tab', { name: 'CRM' }))
+  await userEvent.click(screen.getByRole('switch'))
+  const table = await screen.findByRole('table')
+  expect(within(table).getAllByRole('columnheader').map(header => header.textContent)).toEqual([
+    'Object', 'Read', 'Create', 'Edit', 'Delete', 'Link', 'Assign', 'Feed', 'Comments', 'Attachments', 'Private fields',
+  ])
+  expect(within(table).getAllByRole('rowheader').map(header => header.textContent)).toEqual(['Delivery', 'Invoice'])
+  const invoice = within(screen.getByRole('row', { name: /Invoice/ }))
+  expect(invoice.queryByRole('combobox', { name: /Assign/ })).toBeNull()
+  expect(invoice.getAllByRole('combobox')).toHaveLength(1)
+  await userEvent.click(invoice.getByRole('combobox', { name: /Read/ }))
+  expect(screen.queryByRole('option', { name: 'Group' })).toBeNull()
+  await userEvent.click(await screen.findByRole('option', { name: 'Own' }))
+  expect(invoice.getByRole('combobox', { name: /Comments/ })).toHaveTextContent('Own')
+  expect(invoice.getByRole('combobox', { name: /Edit/ })).toHaveTextContent('Own')
+  await userEvent.click(invoice.getByRole('combobox', { name: /Create/ }))
+  expect((await screen.findAllByRole('option')).map(item => item.textContent)).toEqual(['No', 'Yes'])
+  await userEvent.click(screen.getByRole('option', { name: 'Yes' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Tasks' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Read' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
   await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
-  expect(await screen.findByRole('combobox', { name: 'Object' })).toHaveTextContent('Invoice')
-  expect(screen.getByRole('combobox', { name: 'Read' })).toHaveTextContent('Own records')
+  expect(await screen.findByRole('combobox', { name: 'Read · Invoice' })).toHaveTextContent('Own')
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0)
   await click('Save')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   const writes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
@@ -196,9 +223,36 @@ it('saves only edited objects for the selected role, keeping field exceptions an
   const [url, init] = writes[0]
   expect(url).toBe('/api/web/admin/acl/roles/report_editor')
   const own = { roleId: id, action: 'read', scope: 'own' }
-  expect(JSON.parse(String(init.body))).toEqual({ revision, policies: { Invoice: [other, dormant, own], Task: [own] },
+  expect(JSON.parse(String(init.body))).toEqual({ revision, policies: { Invoice: [other, dormant, own, { roleId: id, action: 'create', scope: 'all' }], Task: [own] },
     definition: { ...definition, admin: { ...definition.admin, crm: { read: false } } } })
   expect(calls.mock.calls.some(([url]) => url.endsWith('/Role/query'))).toBe(false)
+})
+
+it('keeps both field sets and attribute denials when two read scopes become one', async () => {
+  const read = { roleId: id, action: 'read' }
+  const grants = [{ ...read, scope: 'all', fields: ['name'] },
+    { ...read, scope: 'own', fields: ['cost'], attributeAccess: { costCurrency: 'none' } }]
+  const calls = mount('Role', (url, init) => {
+    if (url.endsWith('/metadata')) return Response.json({
+      revision, relationTargets: [], fieldTypes: [], objects: [{
+        key: 'Invoice', open: true, addFields: true, addRelations: true,
+        fields: [{ key: 'cost', open: true, attributes: [{ key: 'costCurrency', role: 'currency', open: true }] }],
+      }],
+    })
+    return init.method === 'GET' ? Response.json({ revision, definition, roleId: id,
+      policies: { Invoice: { availableScopes: ['all', 'own'], grants } },
+    }) : new Response(null, { status: 204 })
+  })
+  await click('Role permissions')
+  await userEvent.click(await screen.findByRole('tab', { name: 'CRM' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Read · Invoice' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Own' }))
+  await click('Save')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const saved = calls.mock.calls.find(([, init]) => init.method === 'PUT')!
+  expect(JSON.parse(String(saved[1].body)).policies.Invoice).toEqual([{
+    ...read, scope: 'own', fields: ['name', 'cost'], attributeAccess: { costCurrency: 'none' },
+  }])
 })
 
 it('searches group candidates in relation context and writes one member at the reviewed source version', async () => {
