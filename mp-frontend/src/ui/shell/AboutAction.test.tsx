@@ -28,5 +28,6 @@ it.each([
   await user.click(screen.getByRole('button', { name: 'About' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'About' }))
   expect(dialog.getByRole('heading', { name: 'MP CRM' })).toBeVisible()
+  expect(dialog.getByText('A customizable open-source CRM system', { exact: true })).toBeVisible()
   expect(dialog.getByText('Application version').textContent).toBe(expected)
 })

@@ -282,7 +282,7 @@ test('About keeps the project links on one desktop row and reachable on narrow s
   await page.goto('/crm')
   await page.getByRole('button', { name: 'О программе' }).click()
   const dialog = page.getByRole('dialog', { name: 'О программе' })
-  await expect(dialog.getByText('Система учёта клиентов и проектов с открытым исходным кодом.')).toBeVisible()
+  await expect(dialog.getByText('Кастомизируемая CRM система с открытым исходным кодом', { exact: true })).toBeVisible()
   const links = dialog.getByRole('link')
   const repository = 'https://github.com/bob-hewer/mp-crm-public'
   await expect(links).toHaveText(['GitHub', 'История изменений', 'Лицензия AGPLv3'])
