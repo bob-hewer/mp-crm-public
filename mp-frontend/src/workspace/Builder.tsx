@@ -9,7 +9,8 @@ import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { buttonTone } from '../ui/button-preview'
 import { CrmValue } from '../ui/CrmField'
-import { Modal, ModalActivity } from '../ui/Modal'
+import { ModalActivity } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { Alert, MessageDialog, NotificationProvider, useNotification } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
@@ -170,10 +171,10 @@ function ObjectManager({ admin = true, canManage = true, ...rest }: Props) {
             {tags.isError && <Failure error={tags.error} dark={dark} reload={() => void tags.refetch()} />}
             {tags.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
             {tagList && tags.data && <TagOptions dark={dark} csrfToken={props.csrfToken} data={tags.data} editable={canTransfer}
-              onDirty={() => setDirty(true)} cancel={() => leave(closeCatalog)} saved={closeCatalog}
+              onDirty={() => setDirty(true)} cancel={closeCatalog} saved={closeCatalog}
               reload={() => leave(() => { closeCatalog(); void tags.refetch() })} />}
             {catalog && !tagList && <SharedOptions key={catalog} dark={dark} csrfToken={props.csrfToken} data={data} editable={canManage}
-              selected={catalog} onDirty={() => setDirty(true)} cancel={() => leave(closeCatalog)} saved={closeCatalog}
+              selected={catalog} onDirty={() => setDirty(true)} cancel={closeCatalog} saved={closeCatalog}
               reload={() => leave(() => { closeCatalog(); void result.refetch() })} />}
           </> :
           !current ? <Alert dark={dark} tone="error" title={t('denied')} /> :
@@ -197,7 +198,7 @@ type EditorProps = Props & { paused?: boolean; admin: boolean; canManage: boolea
 function ObjectActionDialog({ item, revision, dark, csrfToken, close, reload, onPublished, deleting }: Props & {
   item: ObjectSummary; revision: string; close: () => void; reload: () => void; deleting: boolean
 }) {
-  const { action, primary, t, b } = useBuilderLabels(dark)
+  const { primary, t, b } = useBuilderLabels(dark)
   const source = useObjectSource(item.key, revision, csrfToken, true)
   const publish = usePublication(item.key, csrfToken, key => { close(); return onPublished(key) })
   const archived = setting(item, 'archived')?.value === true
@@ -215,19 +216,13 @@ function ObjectActionDialog({ item, revision, dark, csrfToken, close, reload, on
     } else settings.archived = !archived
     publish.mutate({ revision, objects: { [item.key]: { ...source.data, settings } } })
   }
-  return <Modal open title={title} onClose={() => { if (!busy) close() }}>
-    <section className="grid w-96 max-w-full gap-3 p-3">
-      <h2 className="font-semibold">{title}</h2>
-      <CrmValue fieldType="text" label={b('key')} value={item.key} />
-      {(deleting || !archived) && <Alert dark={dark} tone="warning" title={b(deleting ? 'deleteObjectHint' : 'archiveHint')} />}
-      {error && <Failure dark={dark} error={error} deleting={deleting} reload={() => { close(); reload() }} />}
-      <div className="flex justify-end gap-2">
-        <ButtonControl label={t('cancel')} appearance={action} disabled={busy} onClick={close} />
-        {!error && <ButtonControl label={command} appearance={deleting ? { ...primary, tone: buttonTone(dark, 'red') } : primary}
-          disabled={busy || !source.data} onClick={submit} />}
-      </div>
-    </section>
-  </Modal>
+  return <SettingsDialog dark={dark} title={title} busy={busy} explicit onClose={close} cancelLabel={t('cancel')}
+    actions={!error && <ButtonControl label={command} appearance={deleting ? { ...primary, tone: buttonTone(dark, 'red') } : primary}
+      disabled={!source.data} onClick={submit} />}>
+    <CrmValue fieldType="text" label={b('key')} value={item.key} />
+    {(deleting || !archived) && <Alert dark={dark} tone="warning" title={b(deleting ? 'deleteObjectHint' : 'archiveHint')} />}
+    {error && <Failure dark={dark} error={error} deleting={deleting} reload={() => { close(); reload() }} />}
+  </SettingsDialog>
 }
 
 function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () => void) => void }) {

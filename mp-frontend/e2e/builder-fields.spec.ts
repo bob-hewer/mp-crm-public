@@ -14,6 +14,24 @@ test.beforeEach(async ({ iam, page }) => {
   } }))
 })
 
+test('viewing a protected field returns focus to the row after a click outside', async ({ page }) => {
+  const item = { key: 'Task', instance: false, open: true, addFields: true, addRelations: true, overrideSource: {},
+    fields: [{ key: 'id', open: false, properties: [{ path: '/type', editable: false, value: 'short_text' }] }] }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], objects: [item], fieldTypes: [],
+  } }))
+  await page.goto('/crm/settings/Task')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  const row = page.getByRole('row', { name: /id.*id/i })
+  await row.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeFocused()
+  await expect(dialog.getByRole('button', { name: 'Apply changes' })).toHaveCount(0)
+  await page.mouse.click(12, 12)
+  await expect(dialog).toHaveCount(0)
+  await expect(row).toBeFocused()
+})
+
 test('Task fields use admin overrides and attach custom fields to one list or board', async ({ page }) => {
   const list = '95e91ce9-57c4-4858-8ff6-a30d92759293'
   const board = '7edf48d1-ec71-4383-8120-c0a2004ead72'
@@ -711,7 +729,12 @@ test('configures a relation from both objects, retaining manual captions and end
   await page.getByRole('cell', { name: 'Контакты', exact: true }).click()
   await expect(right.getByRole('textbox', { name })).toHaveValue('Документы')
   await right.getByRole('textbox', { name }).fill('Отмена')
+  await page.mouse.click(12, 12)
+  await expect(right.getByRole('textbox', { name })).toHaveValue('Отмена')
   await page.keyboard.press('Escape')
+  await expect(right.getByRole('textbox', { name })).toHaveValue('Отмена')
+  await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
+  await page.getByRole('button', { name: 'Отменить изменения' }).click()
   await expect(dialog).toHaveCount(0)
   expect(saves).toBe(1)
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: true } })

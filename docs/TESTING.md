@@ -521,6 +521,8 @@ Successful builds, static analysis, and isolated component tests are not suffici
 
 When modifying shared components, verify their affected consumers and the different applicable usage contexts.
 
+The P0 browser fixtures for [settings dialogs](architecture/UI_COMPONENTS.md#settings-dialogs) cover [view dismissal, focus and edited relations](../mp-frontend/e2e/builder-fields.spec.ts), [role permissions on a narrow screen](../mp-frontend/e2e/workspace-identity.spec.ts), [one-time values](../mp-frontend/e2e/workspace-integrations.spec.ts) and [confirmation, delayed writes and retry](../mp-frontend/e2e/workspace-storage.spec.ts). P0 client tests in `Builder.test.tsx`, `PipelineSettings.test.tsx` and `Operations.test.tsx` check incomplete catalog entries, import previews, pipeline drafts and schedule edits.
+
 Checks must account for actual interface behavior, handling of user actions, data state, errors, and access restrictions.
 
 Changes affecting responsive behavior must be verified across the relevant supported screen sizes and interaction methods.
