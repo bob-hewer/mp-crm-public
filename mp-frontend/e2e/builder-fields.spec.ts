@@ -1396,6 +1396,40 @@ test('a failed departure keeps both object edits for retry without replaying the
   }
 })
 
+test('discarding a failed permissions write clears the guard for tabs and the object directory', async ({ page }) => {
+  const saves = [gate(), gate()]
+  let count = 0
+  await page.route('**/admin/acl/Deal', async route => {
+    if (route.request().method() === 'PUT') {
+      await saves[count++].promise
+      return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+    }
+    return route.fulfill({ json: {
+      revision, grants: [], availableScopes: ['all'], defaultRoleId: '439d64f1-2432-4453-a3ba-911d5c9ca0cc',
+    } })
+  })
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [] } }))
+  await editDeal(page)
+  for (const [index, save] of saves.entries()) {
+    await page.getByRole('tab', { name: 'Permissions' }).click()
+    await page.getByRole('combobox', { name: 'Read', exact: true }).click()
+    await page.getByRole('option', { name: 'All records' }).click()
+    await page.getByRole('button', { name: 'Save permissions' }).click()
+    await expect.poll(() => count).toBe(index + 1)
+    if (index) await page.getByRole('button', { name: 'Object manager' }).click()
+    else await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+    save.resolve()
+    await page.getByRole('button', { name: 'Leave without saving' }).click()
+    if (index) await expect(page).toHaveURL('/crm/settings')
+    else {
+      await expect(page.getByRole('tab', { name: 'Fields', exact: true, selected: true })).toBeVisible()
+      await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
+      await expect(page).toHaveURL('/crm/profile')
+      await page.goBack()
+    }
+  }
+})
+
 test('object permissions survive a cancelled search and release navigation once saved', async ({ page }) => {
   const roleId = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
   const grant = { action: 'read', scope: 'all', roleId }

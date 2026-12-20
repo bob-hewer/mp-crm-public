@@ -175,7 +175,12 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
       <div className={listing ? 'contents' : 'mx-auto grid max-w-[960px] grid-cols-1 gap-4'}>
         {!listing && <header className="flex flex-wrap items-center gap-3">
           {selected && <ButtonControl label={languageObject ? i18n._('settings.localization') : b('catalog')} appearance={action} leading={<IconArrowLeft />}
-            onClick={() => leaveEditor(() => languageObject ? translate(undefined) : select(undefined))} />}
+            onClick={() => {
+              // The router waits for this write and already owns the discard
+              // decision. A deferred local action would ask a second time.
+              if (permissionsSaving) select(undefined)
+              else leaveEditor(() => languageObject ? translate(undefined) : select(undefined))
+            }} />}
           <h1 className="text-xl font-semibold">{current ? caption(current) : data && creating ? b('newObject') : t('builder')}</h1>
           {transfer}
         </header>}
@@ -303,7 +308,10 @@ function Existing(props: EditorProps & {
   return <Tabs.Root value={tab} onValueChange={next => {
     // Permissions publish independently. Switching between object tabs
     // keeps the shared draft alive, crossing the boundary needs consent.
-    if (access !== (next === 'permissions')) props.leave(() => select(next))
+    if (access !== (next === 'permissions')) props.leave(() => {
+      if (access) props.onPermissionsDirty(false)
+      select(next)
+    })
     else select(next)
   }} className="@container grid min-w-0 grid-cols-1 gap-4">
     <ViewTabList label={props.localization ? i18n._('settings.localization') : t('builder')} dark={dark} variant="subtle-pill" reveal={tab}

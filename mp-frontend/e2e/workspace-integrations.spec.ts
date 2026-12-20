@@ -61,6 +61,35 @@ test('an administrator issues an integration and can return to it without redisp
   await expect(entry.getByRole('button', { name: 'Rotate key' })).toHaveCount(0)
 })
 
+test('opening a protected dialog cancels Back while a menu resize is still saving', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { apiKeys: ['create'] })
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/web/theme/preferences', async route => {
+    await hold
+    await route.fallback()
+  })
+  await page.goto('/crm/profile')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Integrations' }).click()
+  const writing = page.waitForRequest('**/api/web/theme/preferences')
+  await page.getByRole('separator', { name: 'Menu width' }).press('ArrowRight')
+  await writing
+  await page.goBack()
+  await page.getByRole('button', { name: 'New integration' }).click()
+  const name = page.getByRole('textbox', { name: /Integration name/ })
+  await name.fill(item.name)
+  release()
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  await expect(name).toHaveValue(item.name)
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(name).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/integrations')
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/profile')
+})
+
 test('browser history cannot dismiss integration input, an in-flight request or its one-time result', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await delegate(page, { apiKeys: ['create'] })

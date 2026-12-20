@@ -62,10 +62,10 @@ export function AutosaveNavigation({ theme, dark = false, children }: {
   const [forms, update] = useReducer((current: Forms, change: Forms) => ({
     dirty: current.dirty + change.dirty, saving: current.saving + change.saving,
   }), { dirty: 0, saving: 0 })
-  const dialogs = useRef(0)
+  const [dialogs, countDialogs] = useReducer((count: number, change: number) => count + change, 0)
   const registerDialog = useCallback(() => {
-    dialogs.current++
-    return () => { dialogs.current-- }
+    countDialogs(1)
+    return () => countDialogs(-1)
   }, [])
   const [page, report] = useState<Status>('idle')
   // Some actions (the Permissions tab, sign-out) replace the editor
@@ -73,8 +73,11 @@ export function AutosaveNavigation({ theme, dark = false, children }: {
   const [action, setAction] = useState<Destination>()
   // Confirming an object discard never waives a pending account write.
   const discarded = action?.discardPage && page === 'failed'
-  const failed = !!theme.draft?.failure || page === 'failed' && !discarded
-  const waiting = theme.pending || page !== 'idle' && !discarded || forms.saving > 0
+  // A protected dialog can open while Back or sign-out is waiting for
+  // another write. Cancel that destination even if the write succeeds.
+  const protectedDialog = dialogs > 0 && !discarded
+  const failed = protectedDialog || !!theme.draft?.failure || page === 'failed' && !discarded
+  const waiting = protectedDialog || theme.pending || page !== 'idle' && !discarded || forms.saving > 0
   const pending = waiting || forms.dirty > 0
   // The router changes state synchronously, but React can still render an
   // older blocker. Match the latest request and consume it before reset or
@@ -82,12 +85,9 @@ export function AutosaveNavigation({ theme, dark = false, children }: {
   const route = useRef<{ key: string; cancelled: boolean }>(undefined)
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     // A setting anchor on this same form does not unmount its inputs.
-    // An explicit action editor can close its own URL only after the
-    // server acknowledged it or the user confirmed the discard.
-    const protectedDialog = dialogs.current > 0 && !discarded
-    const blocked = protectedDialog || waiting || forms.dirty > 0 &&
+    const blocked = waiting || forms.dirty > 0 &&
       (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search)
-    route.current = blocked ? { key: nextLocation.key, cancelled: failed || protectedDialog } : undefined
+    route.current = blocked ? { key: nextLocation.key, cancelled: failed } : undefined
     setAction(undefined)
     return blocked
   })
