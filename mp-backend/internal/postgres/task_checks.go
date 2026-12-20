@@ -26,9 +26,9 @@ func (t *recordTx) taskListOwner(alias string) string {
 }
 
 // A list can narrow the ordinary row mask but never expand it. Apply this
-// before pagination, aggregates and link hydration, including API users.
+// before pagination, aggregates and link hydration, including administrators and API users.
 func (t *recordTx) taskVisibility(object string, d metadata.RecordAccess, args *[]any) string {
-	if !taskPrivateObject(object) || d.Admin {
+	if !taskPrivateObject(object) {
 		return "TRUE"
 	}
 	board := object == "TaskBoard" || object == "TaskStage"
@@ -48,12 +48,14 @@ func (t *recordTx) taskVisibility(object string, d metadata.RecordAccess, args *
 	}
 	list := alias + "." + attr("listId")
 	visible := "(" + list + " IS NULL OR EXISTS (SELECT FROM " + objectTable("TaskList") + " tl WHERE tl.id=" + list + " AND " + allowed("tl") + "))"
-	if board {
+	// The administrator exemption covers CRM object grants only. List
+	// privacy also applies through the parent board of a column.
+	if board && !d.Admin {
 		crm := alias + "." + attr("crmObject")
 		visible += " AND (" + crm + " IS NULL OR " + crm + "=ANY(" + addArg(args, t.readableBoardObjects()) + "::text[]))"
-		if object == "TaskStage" {
-			visible = "EXISTS (SELECT FROM " + objectTable("TaskBoard") + " owner_board WHERE owner_board.id=o." + attr("boardId") + " AND " + visible + ")"
-		}
+	}
+	if object == "TaskStage" {
+		visible = "EXISTS (SELECT FROM " + objectTable("TaskBoard") + " owner_board WHERE owner_board.id=o." + attr("boardId") + " AND " + visible + ")"
 	}
 	return visible
 }

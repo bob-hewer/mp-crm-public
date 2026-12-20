@@ -474,6 +474,34 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	checkWorkflowTransports(t, web, public, key.ID)
 	checkQuoteExample(t, web, public)
+	t.Run("integration owned private list", func(t *testing.T) {
+		web, public := web, public
+		web.T, public.T = t, t
+		var admin struct{ SubjectID string }
+		web.call("GET", "/api/web/iam/session", nil, 200, &admin)
+		var list, task records.Row
+		public.call("POST", public.recordsPath("TaskList"), objectMap{"values": objectMap{"name": "Private", "private": true}}, 201, &list)
+		public.call("POST", public.recordsPath("Task"), objectMap{"values": objectMap{"name": "Review", "listId": list.ID}}, 201, &task)
+		membership := func(client recordHTTPFixture) string {
+			return fmt.Sprintf("%s/%s/relations/members/User/%s?version=%d", client.recordsPath("TaskList"), list.ID, admin.SubjectID, list.Version)
+		}
+		check := func(status int) {
+			t.Helper()
+			web.call("GET", web.recordsPath("TaskList")+"/"+list.ID, nil, status, nil)
+			web.call("GET", web.recordsPath("Task")+"/"+task.ID, nil, status, nil)
+			web.call("GET", web.recordsPath("Task")+"/"+task.ID+"/comments", nil, status, nil)
+			web.call("POST", "/api/web/tasks/query", objectMap{"scope": "list", "id": list.ID}, status, nil)
+		}
+		check(404)
+		web.call("PUT", membership(web), nil, 404, nil)
+		public.call("PUT", membership(public), nil, 200, &list)
+		check(200)
+		public.call("DELETE", membership(public), nil, 204, nil)
+		check(404)
+		list = public.get("TaskList", list.ID)
+		public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Task"), task.ID, task.Version), nil, 204, nil)
+		public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("TaskList"), list.ID, list.Version), nil, 204, nil)
+	})
 	t.Run("private task comments", func(t *testing.T) {
 		web, public := web, public
 		web.T, public.T = t, t
