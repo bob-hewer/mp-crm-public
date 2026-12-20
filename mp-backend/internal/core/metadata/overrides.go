@@ -375,7 +375,7 @@ func NormalizeOverridesWithRoleKeys(factory, custom fs.FS, roles RoleKeys) (obje
 			return nil, nil, err
 		}
 		effective, _ := catalog.ObjectACL(key)
-		next, err := catalog.ACLOverride(key, effective)
+		next, err := catalog.ACLOverride(key, catalog.WithFactoryGeneral(effective))
 		if err != nil {
 			return nil, nil, err
 		}
