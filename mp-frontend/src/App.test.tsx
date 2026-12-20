@@ -102,7 +102,7 @@ it('recovers the initial target after an outage without showing either auth form
   await screen.findByTestId('work-area', {}, { timeout: 5000 })
   expect(screen.getByLabelText('Location')).toHaveTextContent('/crm?tab=one#two')
   await waitFor(() => expect(fetcher.mock.calls.map(([url]) => url).sort())
-    .toEqual([base + 'auth', base + 'auth', notificationsUrl, profileUrl, profileUrl + '/avatar', recordsUrl, themeUrl, '/api/web/workspace']))
+    .toEqual([base + 'auth', base + 'auth', notificationsUrl, profileUrl, profileUrl + '/avatar', recordsUrl, themeUrl, assignmentPreviewUrl, '/api/web/workspace']))
 })
 
 it('creates the challenge only on submit, sends CSRF, then returns to the complete internal URL', async () => {
