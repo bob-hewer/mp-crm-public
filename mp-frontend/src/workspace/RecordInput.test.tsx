@@ -165,6 +165,36 @@ it('preserves readable formatting without exposing edits when description is loc
   expect(screen.queryByRole('textbox')).toBeNull()
 })
 
+it('uses the field phone region only while it is available and keeps other numbers editable', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  const phone = { ...office, type: 'phone', attributes: [office.attributes[1]], settings: { label: 'Office', defaultCountry: 'KZ' } }
+  const view = (availableCountries: string[]) => <PreferencesContext value={resolvePreferences({
+    canManage: false, workspace: { revision: 1, formatVersion: 1, values: { availableCountries, defaultCountry: 'RU' } },
+    personal: { revision: 0, values: {} },
+  })}>
+    <FieldSet locale="en" copy={copy}>
+      <RecordInput {...props} name="office" field={phone} row={{ ...row, values: {} }} mode="create" onChange={change} />
+    </FieldSet>
+  </PreferencesContext>
+  const { rerender } = render(view([]))
+  const input = screen.getByRole('textbox', { name: 'Office' })
+  await user.click(input)
+  const country = screen.getByRole('combobox', { name: 'Country' })
+  expect(country).toHaveAttribute('aria-description', 'Kazakhstan +7')
+  rerender(view(['RU', 'DE']))
+  expect(country).toHaveAttribute('aria-description', 'Russia +7')
+  expect(change).not.toHaveBeenCalled()
+  await user.type(input, '+77771234567')
+  expect(country).toHaveAttribute('aria-description', 'Kazakhstan +7')
+  expect(change).toHaveBeenLastCalledWith({ officeValue: '+77771234567' })
+  await user.click(country)
+  expect(screen.getAllByRole('option')).toHaveLength(2)
+  expect(screen.queryByRole('option', { name: 'Kazakhstan +7' })).toBeNull()
+  await user.click(screen.getByRole('option', { name: 'Germany +49' }))
+  expect(country).toHaveTextContent('+49')
+})
+
 it('keeps phone display blank until there are subscriber digits and restores the default country on focus', async () => {
   const user = userEvent.setup()
   const change = vi.fn()
@@ -241,6 +271,25 @@ it('keeps URL display links and editing separate, including after Escape', async
     rerender(renderUrl(raw, false))
     expect(screen.queryByRole('link')).toBeNull()
   }
+})
+
+it.each(['contact', 'multi_contact', 'multi_phone'])('limits the %s phone picker without hiding saved digits', async type => {
+  const user = userEvent.setup()
+  const phone = '+33123456789'
+  const values: RecordValues = type === 'contact' ? { officeKind: 'phone', officeValue: phone, officeLabel: '' } :
+    { office: type === 'multi_phone' ? [phone] : [{ kind: 'phone', value: phone, label: '' }] }
+  const field = { ...office, type, multiple: type !== 'contact', attributes: type === 'multi_phone' ? [office.attributes[1]] : office.attributes }
+  render(<PreferencesContext value={{ ...resolvePreferences(), availableCountries: ['DE'], displayFormat: 'compact' }}>
+    <FieldSet locale="en" copy={copy}>
+      <RecordInput {...props} name="office" field={field} row={{ ...row, values }} mode="create" />
+    </FieldSet>
+  </PreferencesContext>)
+  await user.click(screen.getByDisplayValue(phone))
+  const country = screen.getAllByRole('combobox', { name: 'Country' })[0]
+  expect(country).toHaveAttribute('aria-description', 'France +33')
+  await user.click(country)
+  expect(screen.getAllByRole('option')).toHaveLength(1)
+  expect(screen.getByRole('option', { name: 'Germany +49' })).toBeVisible()
 })
 
 it('shows contact labels and applies the field or account phone format without exposing kind codes', () => {

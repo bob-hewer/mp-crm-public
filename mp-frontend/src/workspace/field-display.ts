@@ -1,10 +1,11 @@
 import { useInputLabels } from './input-labels'
 import { format } from 'date-fns'
 import { enUS, ru } from 'date-fns/locale'
-import { parsePhoneNumberFromString, isSupportedCountry } from 'libphonenumber-js'
+import { parsePhoneNumberFromString } from 'libphonenumber-js'
 import { useContext } from 'react'
 import { Temporal } from 'temporal-polyfill'
 import type { RecordValues } from '../records'
+import { availableCountry } from '../ui/phone-regions'
 import { calendarFormats } from '../ui/calendar-values'
 import { contact, contactList, displayContact, displayUrl, emptyPhone } from '../ui/contact-value'
 import { PreferencesContext, phoneFormats, type PhoneDefaults } from './preferences'
@@ -102,8 +103,7 @@ export function useFieldDisplay(): typeof display {
   }
 }
 
-export function usePhoneCountry(field?: FieldInfo) {
-  const { defaultCountry } = useContext(PreferencesContext)
-  const code = field?.settings?.defaultCountry
-  return typeof code === 'string' && isSupportedCountry(code) ? code : defaultCountry
+export function usePhoneRegions(field?: FieldInfo) {
+  const { defaultCountry, availableCountries } = useContext(PreferencesContext)
+  return { availableCountries, defaultCountry: availableCountry(availableCountries, field?.settings?.defaultCountry) ?? defaultCountry }
 }

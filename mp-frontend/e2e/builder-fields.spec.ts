@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 import { saveDeal, savedDealEntry } from './object-save'
 import type { Layout } from '../src/workspace/schema'
-import type { Definition } from '../src/workspace/builder-model'
+import type { Definition, Manager } from '../src/workspace/builder-model'
 
 const revision = 'a'.repeat(64)
 
@@ -950,23 +950,16 @@ test('configures a relation from both objects, retaining manual captions and end
   expect(objects.Invoice.settings?.translations).toMatchObject({ ru: { fields: { contacts: 'Получатели' } } })
 })
 
-for (const limited of [false, true]) test('currency fields save defaults with ' + (limited ? 'selected currencies' : 'the full catalog'), async ({ page }) => {
+async function newLocaleField(page: Page, fieldType: Manager['fieldTypes'][number], values: Record<string, unknown>) {
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 1, values: limited ? { availableCurrencies: ['EUR', 'KZT'], defaultCurrency: 'EUR' } : {} },
+    workspace: { formatVersion: 1, revision: 1, values },
     personal: { revision: 0, values: {} }, canManage: true,
   } }))
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
   } }))
-  const currency = { key: 'currency', instanceOpen: true,
-    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/currency', editable: true },
-      { path: '/settings/defaultCurrency', editable: true }],
-    composition: { component: 'currency', attributes: [
-      { suffix: 'Value', storage: 'column', role: 'value', kind: 'decimal' },
-      { suffix: 'Currency', storage: 'column', role: 'currency', kind: 'text' },
-    ] } }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
-    revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }, currency],
+    revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }, fieldType],
     objects: [{ key: 'Deal', instance: true, open: true, addFields: true, addRelations: true, fields: [] }],
   } }))
   await page.route('**/configuration/export', route => route.fulfill({ json: {
@@ -977,6 +970,43 @@ for (const limited of [false, true]) test('currency fields save defaults with ' 
   await page.getByRole('button', { name: 'Добавить поле' }).click()
   const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
   await dialog.getByRole('combobox', { name: 'Тип поля' }).click()
+  return dialog
+}
+
+for (const limited of [false, true]) test('phone fields save a region with ' + (limited ? 'selected regions' : 'the full catalog'), async ({ page }) => {
+  const phone = { key: 'phone', instanceOpen: true,
+    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/defaultCountry', editable: true }],
+    composition: { component: 'phone', attributes: [{ suffix: '', storage: 'column', role: 'value', kind: 'text' }] } }
+  const dialog = await newLocaleField(page, phone, { availableCountries: limited ? ['RU', 'KZ'] : [], defaultCountry: 'RU' })
+  await page.getByRole('option', { name: /^Телефон/ }).click()
+  const country = dialog.getByRole('combobox', { name: 'Страна', exact: true })
+  await expect(country).toHaveAccessibleDescription('Россия +7')
+  const region = dialog.getByRole('combobox', { name: 'Регион по умолчанию' })
+  await region.click()
+  await expect(page.getByRole('option', { name: 'Германия +49' })).toHaveCount(limited ? 0 : 1)
+  await page.getByRole('option', { name: 'Казахстан +7' }).click()
+  await expect(country).toHaveAccessibleDescription('Казахстан +7')
+  await country.click()
+  await expect(page.getByRole('option', { name: 'Россия +7' })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Германия +49' })).toHaveCount(limited ? 0 : 1)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await dialog.getByRole('textbox', { name: 'Название поля' }).fill('Мобильный')
+  await dialog.getByRole('textbox', { name: 'Ключ поля' }).fill('mobile')
+  const saved = await saveDeal(page, { ru: true, tab: 'Поля', fieldTypes: [phone],
+    change: () => dialog.getByRole('button', { name: 'Применить изменения' }).click() })
+  expect(saved.fields.mobile).toEqual({ type: 'phone', settings: { label: 'Мобильный', defaultCountry: 'KZ' } })
+})
+
+for (const limited of [false, true]) test('currency fields save defaults with ' + (limited ? 'selected currencies' : 'the full catalog'), async ({ page }) => {
+  const currency = { key: 'currency', instanceOpen: true,
+    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/currency', editable: true },
+      { path: '/settings/defaultCurrency', editable: true }],
+    composition: { component: 'currency', attributes: [
+      { suffix: 'Value', storage: 'column', role: 'value', kind: 'decimal' },
+      { suffix: 'Currency', storage: 'column', role: 'currency', kind: 'text' },
+    ] } }
+  const dialog = await newLocaleField(page, currency, limited ? { availableCurrencies: ['EUR', 'KZT'], defaultCurrency: 'EUR' } : {})
   await page.getByRole('option', { name: /^Валюта/ }).click()
   const unit = dialog.getByRole('combobox', { name: 'Валюта', exact: true })
   await expect(unit).toHaveText(limited ? '€' : '')
