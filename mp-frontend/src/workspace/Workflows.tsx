@@ -2,7 +2,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { DragDropProvider, PointerSensor, useDraggable } from '@dnd-kit/react'
 import { IconArrowLeft, IconCopy, IconHistory, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type UseInfiniteQueryResult } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { z } from 'zod'
 import { SettingsTabs } from './SettingsTabs'
@@ -30,12 +30,13 @@ import { WorkflowHistory } from './WorkflowHistory'
 import { WorkflowBlockIcon } from './WorkflowBlock'
 import { WorkflowNode } from './WorkflowNode'
 import { spliceStep } from './workflow-splice'
+import { workflowIssueLabel } from './workflow-labels'
 import { draftFromTemplate, missingIntegrations } from './workflow-template'
 import { serviceFieldsQuery, stepSchema } from './WorkflowServiceFields'
 import { quiet, schemaQuery, type Screen, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 import {
-  addNode, branching, branchPort, innerGraph, isInner, stepTitle, canConnect, catalog, changeGraph, draftSchema, graphProblem, moveSteps, newDraft, newProcessKey, nextStepKey,
+  addNode, branching, branchPort, innerGraph, isInner, canConnect, catalog, changeGraph, draftSchema, graphProblem, moveSteps, newDraft, newProcessKey, nextStepKey,
   removeNode, saveDefinition, stepGroups, stepLocations, targets, triggerId, triggerKind, workflowKey,
   type Block, type Branch, type Definition, type Draft, type Point,
 } from './workflow-model'
@@ -239,6 +240,9 @@ function PendingSteps({ dark, navigation }: Pick<Props, 'dark' | 'navigation'>) 
 
 type Activity = 'publish' | 'resume' | 'deactivate'
 type Publication = Pick<Draft, 'revision' | 'published' | 'previousVersion'>
+const publicationColors = {
+  validationFailed: 'bg-red-500', publicationCurrent: 'bg-green-500', publicationPending: 'bg-yellow-400',
+}
 
 function activity(row: Publication): Activity {
   return row.published ? 'deactivate' : row.previousVersion ? 'resume' : 'publish'
@@ -467,9 +471,17 @@ function Editor(props: Props & { source: Draft; template: string | null; closeAc
         remember(revision, false)
         set(revision.definition)
       }
+      // Even a broken graph must be recoverable when the author returns.
+      const issue = !actionsOnly && graphProblem(revision.definition)
+      if (issue) {
+        report(issue)
+        focusStep(issue.node, issue.branch)
+        return
+      }
       return publishRevision(revision, 'publish')
     },
     onSuccess: (next, operation) => {
+      if (!next) return
       withdraw.reset()
       remember(next, operation !== 'save')
       if (actionsOnly && (operation === 'save' || operation === 'publish')) return props.closeAction(operation)
@@ -483,8 +495,10 @@ function Editor(props: Props & { source: Draft; template: string | null; closeAc
       if (!atTrigger && !stepLocations(next.definition).has(selected)) focusStep(next.definition.start)
     },
     onError: error => {
-      const name = error instanceof RecordRequestError && error.workflowIssue?.node
-      if (name && locations.has(name)) focusStep(name)
+      if (error instanceof RecordRequestError && error.workflowIssue) {
+        const name = error.workflowIssue.node
+        focusStep(name && locations.has(name) ? name : triggerId)
+      }
     },
   })
   const published = usePublishedActions(admin && !!base.published)
@@ -512,16 +526,6 @@ function Editor(props: Props & { source: Draft; template: string | null; closeAc
     select(name || triggerId)
     choose(branch)
   }, [])
-  function publish() {
-    const issue = !actionsOnly && graphProblem(definition)
-    if (issue) {
-      execute.reset()
-      report(issue)
-      focusStep(issue.node, issue.branch)
-      return
-    }
-    execute.mutate('publish')
-  }
   function connect(source: string, branch: Branch, target?: string) {
     if (target && !canConnect(definition, locations, source, branch, target)) return
     const location = locations.get(source)
@@ -569,7 +573,7 @@ function Editor(props: Props & { source: Draft; template: string | null; closeAc
     focusStep(id, kind === 'parallel' ? branchPort(0) : 'next')
     return id
   }
-  const busy = execute.isPending || launch.isPending || !initial && execute.isSuccess
+  const busy = execute.isPending || launch.isPending || !initial && !!execute.data
   // Back/Forward also change the dialog URL. An explicit form needs user
   // input before leaving, even when no request is currently in flight.
   useSettingsDraft(!actionsOnly && changed, !actionsOnly && (execute.isPending || withdraw.isPending))
@@ -589,16 +593,23 @@ function Editor(props: Props & { source: Draft; template: string | null; closeAc
   useDraggable({ id: 'workflow-step', sensors, disabled: !canInsert || busy || actionsOnly })
   const error = execute.error ?? withdraw.error ?? launch.error
   const issue = error instanceof RecordRequestError && error.workflowIssue
+  const steps = { ...definition, nodes: Object.fromEntries([...locations].map(([id, entry]) => [id, entry.step])) }
+  const stepLabel = (key: string) => describeStep(steps, key, w)
   const message = error instanceof z.ZodError ? w('invalidSetting') :
     issue ? [
-      issue.node && locations.has(issue.node) && stepTitle(locations.get(issue.node)!.step, w),
-      issue.input === 'process' ? w('publishChildFirst') : issue.input && ['seconds', 'next', 'items', 'assignee', 'object', 'limit'].includes(issue.input)
-        ? w(issue.input) : issue.input && w('invalidSetting'),
+      issue.node && locations.has(issue.node) && stepLabel(issue.node), workflowIssueLabel(issue.input, w),
     ].filter(Boolean).join(' · ') : undefined
   const close = () => show(undefined)
   const leave = () => actionsOnly ? props.closeAction() : void navigate(workflows)
-  const steps = { ...definition, nodes: Object.fromEntries([...locations].map(([id, entry]) => [id, entry.step])) }
-  const stepLabel = (key: string) => describeStep(steps, key, w)
+  const publicationId = useId()
+  const validationId = useId()
+  const invalidPublication = !!invalid || execute.variables === 'publish' &&
+    (error instanceof z.ZodError || error instanceof RecordRequestError && error.status === 400)
+  // Resuming a previous version can leave an active workflow with a newer draft.
+  const currentPublication = active && base.published === base.revision && !changed
+  const publicationState = invalidPublication ? 'validationFailed' : currentPublication ? 'publicationCurrent' : 'publicationPending'
+  const mayPublish = !props.template && (!actionsOnly || !active) &&
+    canPublishWorkflow(props, !!definition.trigger?.webhookKey || base.publishedWebhook)
   const feedback = <>
     {missing.size > 0 && <Alert inline tone="warning" dark={dark} title={w('missingIntegrations')}
       description={<span className="grid max-h-32 gap-1 overflow-auto">
@@ -609,11 +620,13 @@ function Editor(props: Props & { source: Draft; template: string | null; closeAc
             label={label} onClick={() => focusStep(id)} />
         })}
       </span>} />}
-    {error && <Alert inline={!actionsOnly} tone="error" dark={dark} title={message ? w('invalid') : problem(error)} description={message} />}
-    {invalid && <Alert inline tone="error" dark={dark} title={[
-      locations.has(invalid.node) && stepTitle(locations.get(invalid.node)!.step, w), w(invalid.kind),
-    ].filter(Boolean).join(' · ')} />}
-    {execute.isSuccess && <p className="text-sm text-muted" role="status">{w(execute.variables + 'Done')}</p>}
+    {(error || invalid) && <div id={validationId}>
+      {error && <Alert inline={!actionsOnly} tone="error" dark={dark} title={message ? w('invalid') : problem(error)} description={message} />}
+      {invalid && <Alert inline tone="error" dark={dark} title={[
+        locations.has(invalid.node) && stepLabel(invalid.node), w(invalid.kind),
+      ].filter(Boolean).join(' · ')} />}
+    </div>}
+    {execute.data && <p className="text-sm text-muted" role="status">{w(execute.variables + 'Done')}</p>}
   </>
   const processKey = <details className="p-[5px]">
     <summary className="cursor-pointer text-sm text-muted">{w('technical')}</summary>
@@ -636,9 +649,14 @@ function Editor(props: Props & { source: Draft; template: string | null; closeAc
       appearance={action} onClick={() => execute.mutate('save')} />}
     {active && mayUnpublish && <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || withdraw.isPending}
       onClick={() => dirty ? withdraw.mutate() : show('stop')} />}
-    {!active && !props.template && canPublishWorkflow(props, !!definition.trigger?.webhookKey) &&
-      <ButtonControl label={w('publish')} disabled={busy || !ready || !!incompleteTrigger || missing.size > 0 || dirty && !writable}
-        appearance={primary} onClick={publish} />}
+    {mayPublish && <>
+      {!actionsOnly && <span id={publicationId} role="status" className="text-sm text-muted">{w(publicationState)}</span>}
+      <ButtonControl label={w('publish')} appearance={primary} onClick={() => execute.mutate('publish')}
+        aria-describedby={actionsOnly ? undefined : invalidPublication ? publicationId + ' ' + validationId : publicationId}
+        leading={!actionsOnly && <span className={'size-2.5 rounded-full ring ring-current ' + publicationColors[publicationState]} />}
+        disabled={busy || currentPublication || withdraw.isPending || withdraw.isError || !ready ||
+          !!incompleteTrigger || missing.size > 0 || dirty && !writable} />
+    </>}
   </>
   const dialogs = <>
     {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} processLabel={definition.label} close={close} />}
