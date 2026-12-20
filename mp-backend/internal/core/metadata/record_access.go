@@ -79,7 +79,7 @@ func (d RecordAccess) personalScope(action string) RowScopes {
 func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attribute string) bool {
 	if matched&ScopeListGuest != 0 {
 		// An invitation covers tasks, not the owner's list settings.
-		if action != "read" && action != "read_feed" || field == "members" || field == "sharingEnabled" || field == "folder" {
+		if action != "read" && action != "read_feed" || field == "members" || field == "sharingEnabled" || field == "folder" || field == "position" {
 			return false
 		}
 	}

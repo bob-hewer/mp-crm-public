@@ -1,9 +1,9 @@
-import { IconCalendarDue, IconCalendarWeek, IconClockExclamation, IconCheck, IconInbox, IconList, IconListCheck, IconUserCheck, IconUserMinus } from '@tabler/icons-react'
+import { IconCalendarDue, IconCalendarWeek, IconClockExclamation, IconCheck, IconFolderOpen, IconFolderPlus, IconInbox, IconList, IconPlus, IconListCheck, IconUserCheck, IconUserMinus } from '@tabler/icons-react'
 import { hashKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { getRecordFields, RecordRequestError, recordRow, request, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
-import { ActionMenu, commandGroups, type Command } from '../ui/ActionMenu'
+import { ActionMenu, ActionSubmenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { catalogGlyph } from '../ui/CatalogIcon'
 import { ColorIconField, colorAccent } from '../ui/ColorIconField'
 import { CrmField } from '../ui/CrmField'
@@ -13,8 +13,11 @@ import { MoreButton } from '../ui/MoreButton'
 import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels } from '../ui/shell/shell-labels'
-import type { ShellMenuGroup } from '../ui/shell/ShellSidebar'
+import type { ShellMenuGroup, ShellMenuItem } from '../ui/shell/ShellSidebar'
 import type { RelationRecord } from '../ui/RelationControl'
+import { moveSibling, removeSidebarEntry } from './navigation-model'
+import { NavigationEditor } from './Navigation'
+import { taskMenuLayout, type Folder, type TaskMenuRow } from './task-folders'
 import { RecordInput } from './RecordInput'
 import { RecordPicker } from './RecordPicker'
 import { Lifecycle } from './Trash'
@@ -38,6 +41,15 @@ type ListCommand = 'listAppearance' | 'listDelete' | keyof typeof sections
 type Edit = { command: ListCommand; entry: ListEntry } | { command: 'createPersonal' | 'createShared'; entry?: never }
 type Screen = { dark: boolean; csrfToken: string }
 
+function FolderChoices({ dark, label, folders, row, place }: {
+  dark: boolean; label: string; folders: Folder[]; row: TaskMenuRow; place: (id: string, parentId: string) => void
+}) {
+  return <ActionSubmenu dark={dark} label={label} items={folders.map(folder => ({
+    id: folder.id, label: folder.label, disabled: row.parentId === folder.id,
+    onClick: () => place(row.id, folder.id),
+  }))} />
+}
+
 export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Screen & {
   preferences: WorkspacePreferences; catalog: CatalogItem[]; go: (path: string) => void
 }) {
@@ -48,6 +60,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
   const period = navigation.current?.weekStart ?? 'calendar'
   const weekStart = period === 'today' ? period : preferences.values.firstDayOfWeek
   const setWeekPeriod = (value: WeekPeriod) => navigation.setDraft({ ...navigation.current, weekStart: value })
+  const [editing, editFolder] = useState<Folder>()
   const [dialog, show] = useState<Edit>()
   const lists = catalog.find(item => item.object === 'TaskList')
   const board = catalog.find(item => item.object === 'TaskBoard')
@@ -64,18 +77,19 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
       await Promise.all(queries.map(queryKey => client.invalidateQueries({ queryKey })))
     },
   })
-  function menu(label: string, items: Command[]) {
+  function menu(label: string, items: ActionMenuEntry[]) {
     return <ActionMenu appearance={action} label={label} items={items}
       trigger={<MoreButton aria-label={label} className="h-control-sm w-5" />} />
   }
-  function options(entry: ListEntry) {
+  function options(entry: ListEntry, placement: ActionMenuEntry[] = []) {
     const crm = entry.group === 'crm'
     const update = entry.actions?.includes('update')
     const edit = (command: ListCommand, label = text(command)): Command =>
       ({ id: command, label, onClick: () => show({ command, entry }) })
-    const actions = commandGroups(
+    const actions = commandGroups<ActionMenuEntry>(
       crm || update ? [edit('listAppearance', t('renameView') + ' · ' + text('iconColor'))] : [],
-      crm || !update ? [] : [edit('listAccess'), edit('listFolder'), edit('listResources')],
+      crm || !update ? [] : [edit('listAccess'), ...entry.group === 'shared' ? [edit('listFolder')] : [], edit('listResources')],
+      placement,
       board ? [{ id: 'boards', label: text('boards'), onClick: () => {
         setTarget(entry.id)
         go('/tasks/' + entry.id)
@@ -95,29 +109,117 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
         }))),
       })),
     }]
-    for (const group of ['personal', 'shared', 'crm'] as const) {
-      const command = group === 'personal' ? 'createPersonal' : 'createShared'
-      const ranking = order(group)
-      result.push({
-        id: 'tasks-' + group, label: group === 'crm' ? labels('crm') : text(group + 'Lists'),
-        add: group !== 'crm' && lists?.actions.includes('create') && (group === 'personal' || !lists.personalListsOnly) ?
-          { label: text(command), onClick: () => show({ command }) } : undefined,
-        move: ranking && ((id, index) => {
-          if (move.isPending || !ranking.canMove(id)) return
-          const changes = ranking.change(id, index)
-          setUnavailable(typeof changes === 'string')
-          if (typeof changes !== 'string' && changes.length) move.mutate(changes)
-        }),
-        items: entries.filter(item => item.group === group).map(entry => {
-          const select = () => go('/tasks/' + entry.id)
-          return {
-            id: entry.id, label: entry.label, icon: catalogGlyph(entry.icon) ?? IconList, color: colorAccent(entry.color),
-            ref: group === 'crm' ? undefined : target(entry.id, select),
-            draggable: !move.isPending && ranking?.canMove(entry.id), select, actions: options(entry),
-          }
-        }),
+    function item(entry: ListEntry, parentId: string | null, placement?: ActionMenuEntry[]): ShellMenuItem {
+      const select = () => go('/tasks/' + entry.id)
+      return {
+        id: entry.id, label: entry.label, icon: catalogGlyph(entry.icon) ?? IconList, color: colorAccent(entry.color),
+        layoutId: entry.group === 'personal' ? entry.id : undefined, parentId, nested: !!parentId,
+        ref: entry.group === 'crm' ? undefined : target(entry.id, select), select, actions: options(entry, placement),
+      }
+    }
+    const current = navigation.current
+    const personal = taskMenuLayout(entries.filter(item => item.group === 'personal'), current?.personal)
+    const { rows, roots } = personal
+    const folders = roots.filter(row => row.kind === 'folder')
+    const editable = preferences.read.isSuccess && !!current && !navigation.failure
+    const create = editing && !folders.some(folder => folder.id === editing.id)
+    function save(personal: TaskMenuRow[], expand?: string) {
+      navigation.setDraft({ ...current, personal,
+        ...expand && { collapsed: { ...current?.collapsed, ['personal-' + expand]: false } },
       })
     }
+    function place(id: string, parentId: string | null, before?: string) {
+      const row = rows.find(row => row.id === id)
+      if (!row || parentId && (row.kind === 'folder' || !folders.some(folder => folder.id === parentId))) return
+      save(moveSibling(rows, row, parentId, before), parentId ?? undefined)
+    }
+    function leaf(row: TaskMenuRow) {
+      const entry = personal.byId.get(row.id)
+      if (!entry) return []
+      const placement: ActionMenuEntry[] = []
+      if (editable && folders.length) {
+        placement.push({ id: 'folder', content: <FolderChoices dark={dark} label={text('moveToFolder')}
+          folders={folders} row={row} place={place} /> })
+        if (row.parentId) placement.push({ id: 'root', label: text('leaveFolder'), onClick: () => place(entry.id, null) })
+      }
+      return [item(entry, row.parentId, placement)]
+    }
+    function folderRow(folder: Folder, group: 'personal' | 'shared'): ShellMenuItem {
+      const id = group + '-' + folder.id
+      const expanded = !current?.collapsed?.[id]
+      return { id, label: folder.label, layoutId: folder.id, icon: IconFolderOpen, expanded,
+        select: () => navigation.setDraft({ ...current, collapsed: { ...current?.collapsed, [id]: expanded } }),
+      }
+    }
+    const items: ShellMenuItem[] = []
+    for (const row of create ? [...roots, editing] : roots) {
+      if (row.kind === 'list') {
+        items.push(...leaf(row))
+        continue
+      }
+      const folder = folderRow(row, 'personal')
+      if (editing?.id === row.id) {
+        folder.editor = <NavigationEditor key={row.id} items={catalog}
+          row={{ ...row, icon: 'folder-open', color: 'neutral' }} finish={next => {
+            editFolder(undefined)
+            if (!next?.label || !create && next.label === row.label) return
+            const renamed = { ...row, label: next.label }
+            save(create ? [...rows, renamed] : rows.map(entry => entry === row ? renamed : entry))
+          }} />
+      } else if (editable) {
+        folder.actions = menu(t('more') + ' · ' + row.label, [
+          { id: 'rename', label: t('renameView'), onClick: () => editFolder(row) },
+          { id: 'delete', label: i18n._('navigation.delete'), tone: 'danger', onClick: () => save(removeSidebarEntry(rows, row)) },
+        ])
+      }
+      items.push(folder)
+      if (folder.expanded) items.push(...personal.children(row.id).flatMap(leaf))
+    }
+    result.push({
+      id: 'tasks-personal', label: text('personalLists'), fixed: true, items,
+      place: editable && !editing ? place : undefined,
+      actions: <>
+        {editable && <ButtonControl label={text('createPersonalFolder')} iconOnly leading={<IconFolderPlus />}
+          appearance={{ ...action, size: 'xs' }} onClick={() => editFolder({
+            id: crypto.randomUUID(), kind: 'folder', label: i18n._('navigation.folder'), parentId: null,
+          })} />}
+        {lists?.actions.includes('create') && <ButtonControl label={text('createPersonal')} iconOnly leading={<IconPlus />}
+          appearance={{ ...action, size: 'xs' }} onClick={() => show({ command: 'createPersonal' })} />}
+      </>,
+    })
+    const shared = taskMenuLayout(entries.filter(entry => entry.group === 'shared'))
+    const sharedItems: ShellMenuItem[] = []
+    const rankings = new Map<string | null, ReturnType<typeof order>>()
+    function addList(row: TaskMenuRow) {
+      if (!rankings.has(row.parentId)) rankings.set(row.parentId, order('shared', row.parentId))
+      sharedItems.push({ ...item(shared.byId.get(row.id)!, row.parentId),
+        draggable: !move.isPending && rankings.get(row.parentId)?.canMove(row.id) })
+    }
+    for (const row of shared.roots) {
+      if (row.kind === 'list') addList(row)
+      else {
+        const folder = folderRow(row, 'shared')
+        sharedItems.push(folder)
+        if (folder.expanded) shared.children(row.id).forEach(addList)
+      }
+    }
+    result.push({
+      id: 'tasks-shared', label: text('sharedLists'), items: sharedItems,
+      add: lists?.actions.includes('create') && !lists.personalListsOnly ?
+        { label: text('createShared'), onClick: () => show({ command: 'createShared' }) } : undefined,
+      move: (id, index) => {
+        const target = sharedItems[index]
+        if (move.isPending || target?.parentId === undefined) return
+        const ranking = rankings.get(target.parentId)
+        if (!ranking?.canMove(id)) return
+        const changes = ranking.change(id, sharedItems.filter(item => item.parentId === target.parentId).indexOf(target))
+        setUnavailable(typeof changes === 'string')
+        if (typeof changes !== 'string' && changes.length) move.mutate(changes)
+      },
+    })
+    result.push({ id: 'tasks-crm', label: labels('crm'),
+      items: entries.filter(entry => entry.group === 'crm').map(entry => item(entry, null)),
+    })
     return result
   }
   function done(id?: string) {
@@ -168,9 +270,9 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
     ...quiet, queryKey: ['crm', 'task-list', subject, entry?.id, projection], enabled: !!entry && !crm && !!projection.length,
     queryFn: ({ signal }) => getRecordFields('TaskList', entry!.id, projection, csrfToken, signal, { includeAvatar: access }),
   })
-  const row = record.data
+  const row = record.isSuccess ? record.data : undefined
   const rights = useCapabilities(schema.data && { schema: schema.data, dark, csrfToken }, row ? [row.id] : [], false, row?.version)
-  const grants = rights.data?.find(item => item.id === row?.id && item.version === row?.version)?.actions
+  const grants = rights.isSuccess ? rights.data.find(item => item.id === row?.id && item.version === row?.version)?.actions : undefined
   const can = (name: string) => crm || (create ? fields?.[name]?.create : !!grants?.includes('update') && fields?.[name]?.update &&
     (!fields[name].relation || grants.includes('relate')) &&
     row?.ruleStates?.[name]?.editable !== false && row?.ruleStates?.[name]?.visible !== false)

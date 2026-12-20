@@ -255,3 +255,87 @@ func TestSharedTaskListSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskFoldersFollowListAccess(t *testing.T) {
+	ctx := t.Context()
+	r, _, anna := aclRecordFixture(t, nil)
+	boris := discussionMember(t, r, anna, "boris@example.com")
+	type values = map[string]any
+	role := fCreate(t, r, anna, "Role", values{"key": "planner", "name": "Planner", "users": []any{values{"id": boris.SubjectID}}})
+	for _, object := range []string{"TaskFolder", "TaskList", "Task"} {
+		if err := r.publishACL(ctx, anna, object, records.ObjectACL{Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: "all"}, {RoleID: role.ID, Action: "read_feed", Scope: "all"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	folder := fCreate(t, r, anna, "TaskFolder", values{"name": "Studio", "position": 7})
+	invited := fCreate(t, r, anna, "TaskList", values{"name": "Personal", "private": true,
+		"folderId": folder.ID, "position": 42, "members": []any{values{"id": boris.SubjectID}}})
+	task := fCreate(t, r, anna, "Task", values{"name": "Recording", "listId": invited.ID})
+	owned, err := r.Get(ctx, anna, "TaskList", invited.ID)
+	if err != nil || owned.Values["folderId"] != folder.ID || owned.Values["position"] == nil {
+		t.Fatal("owner's original placement", owned, err)
+	}
+	if _, err := r.Get(ctx, boris, "Task", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	guest, err := r.Get(ctx, boris, "TaskList", invited.ID)
+	if err != nil || guest.Values["folderId"] != nil || guest.Values["folderName"] != nil || guest.Values["position"] != nil {
+		t.Fatal("invitation included the owner's placement", guest, err)
+	}
+	hidden := func() {
+		t.Helper()
+		if _, err := r.Get(ctx, boris, "TaskFolder", folder.ID); !errors.Is(err, records.ErrNotFound) {
+			t.Fatal("closed folder", err)
+		}
+		page, err := r.Query(ctx, boris, "TaskFolder", records.Query{Limit: 10, IncludeTotal: true})
+		if err != nil || len(page.Items) != 0 || page.Total == nil || *page.Total != 0 {
+			t.Fatal("folder catalog", page, err)
+		}
+	}
+	hidden()
+	closed := fCreate(t, r, anna, "TaskList", values{"name": "Closed", "folderId": folder.ID, "members": []any{values{"id": anna.SubjectID}}})
+	hidden()
+	shared := fCreate(t, r, anna, "TaskList", values{"name": "Shared", "folderId": folder.ID})
+	menu, err := r.Query(ctx, boris, "TaskList", records.Query{Limit: 10, Fields: []string{"name", "folder", "position", "private", "icon", "color"}, RelatedFields: []string{"folder.position"}})
+	if err != nil || len(menu.Items) != 2 {
+		t.Fatal("authorized task menu", menu, err)
+	}
+	for _, entry := range menu.Items {
+		if entry.ID == shared.ID {
+			if entry.Values["folderId"] != folder.ID || entry.Values["folderName"] != "Studio" || entry.RelatedValues["folder.position"] == nil {
+				t.Fatal("missing shared placement", entry)
+			}
+		} else if entry.ID != invited.ID || entry.Values["folderId"] != nil || entry.RelatedValues["folder.position"] != nil {
+			t.Fatal("personal placement leaked through related fields", entry)
+		}
+	}
+	row, err := r.Get(ctx, boris, "TaskFolder", folder.ID)
+	lists, ok := row.Values["lists"].([]any)
+	if err != nil || !ok || len(lists) != 1 || lists[0].(values)["id"] != shared.ID {
+		t.Fatal("shared folder contents", row, err)
+	}
+	history, err := r.History(ctx, boris, records.Ref{Object: "TaskFolder", ID: folder.ID}, records.HistoryQuery{Field: "lists"})
+	if err != nil || len(history.Items) != 1 {
+		t.Fatal("hidden placements in folder history", history, err)
+	}
+	after, ok := history.Items[0].After["lists"].([]any)
+	if !ok || len(after) != 1 || after[0].(values)["id"] != shared.ID {
+		t.Fatal("shared list history", history.Items[0])
+	}
+	for _, id := range []string{closed.ID, invited.ID} {
+		page, err := r.Query(ctx, boris, "TaskFolder", records.Query{Limit: 10, FilterText: `lists has "` + id + `"`})
+		if err != nil || len(page.Items) != 0 {
+			t.Fatal("hidden placement matched a folder query", page, err)
+		}
+	}
+	if _, err := r.Get(ctx, boris, "TaskList", closed.ID); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("folder granted access", err)
+	}
+	_, err = r.Update(ctx, anna, "TaskList", shared.ID, records.Change{Version: shared.Version, Values: values{"members": []any{values{"id": anna.SubjectID}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden()
+}
