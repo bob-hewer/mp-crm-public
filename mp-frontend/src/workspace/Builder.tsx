@@ -21,7 +21,7 @@ import { BuilderCatalog, canArchive, canDelete, useBuilderSearch } from './Build
 import { BuilderLocalization, TranslationDirectory } from './BuilderLocalization'
 import { BuilderConflict, BuilderReview } from './BuilderConflict'
 import { mergeSettings, type SettingConflict } from './merge-settings'
-import { BuilderSettings, scheduleFields } from './BuilderSettings'
+import { BuilderSettings } from './BuilderSettings'
 import { BuilderOverview } from './BuilderOverview'
 import { BuilderIndexes } from './BuilderIndexes'
 import { BuilderPlan, preparationAvailable, useBuilderPlan } from './BuilderPlan'
@@ -600,7 +600,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     }
     if (!prior || prior.key === field?.key) return
     const bindings = { ...updated.settings }
-    for (const binding of [...scheduleFields, 'priorityField', 'kanbanField', 'kanbanTotalField', 'titleField']) {
+    for (const binding of ['priorityField', 'kanbanField', 'kanbanTotalField', 'titleField']) {
       if (bindings[binding] !== prior.key) continue
       if (field) bindings[binding] = field.key
       else {
@@ -608,11 +608,6 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
         if (binding === 'priorityField') bindings.priorityEnabled = false
         if (binding === 'kanbanField') delete bindings.kanbanCreateInOptions
         if (binding === 'kanbanTotalField') delete bindings.kanbanTotalOperation
-        if (binding === 'scheduleStartField') {
-          delete bindings.scheduleEndField
-          delete bindings.scheduleAllDayField
-          delete bindings.scheduleDurationField
-        }
       }
     }
     setDraft({ ...updated, settings: bindings })

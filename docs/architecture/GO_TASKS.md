@@ -90,7 +90,7 @@ The [task card layout](LAYOUTS.md) places the three collections in a tiled secti
 
 ## Synchronizing a CRM record and its root task
 
-The [object settings](../../mp-backend/internal/core/metadata/schedule.go) map dates on any ordinary record independently of its calendar view. Use `scheduleStartField` and an optional `scheduleEndField` of the same type. A datetime schedule can bind `scheduleDurationField` in seconds and a boolean `scheduleAllDayField`. The separate `taskDeadlineField` accepts a date or datetime. Each role requires a distinct active field. The [booking backlog](GO_RESOURCES.md#browser-operations) uses `bookingEnabled` for explicit source filters.
+The [Calendar switch](GO_METADATA.md#calendar-switch) supplies schedule components on ordinary records. The [binding validator](../../mp-backend/internal/core/metadata/schedule.go) also accepts older partial schedules. Start and end share a type. A datetime interval can have an integer or duration in seconds and a boolean all-day flag. The independent deadline accepts a date or datetime. Each active role requires a distinct field. The [booking backlog](GO_RESOURCES.md#browser-operations) uses `bookingEnabled` for explicit source filters.
 
 The [schedule projection](GO_METADATA.md#components-of-a-displayed-field) drives both the [card header](RECORD_CARDS.md) and [display selections](RECORD_VIEWS.md#displaying-schedules). A task gets the group from factory metadata. Ordinary records get it from their own bindings, even with task synchronization disabled.
 

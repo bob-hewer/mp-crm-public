@@ -30,22 +30,25 @@ var scheduleTypes = map[string][]string{
 }
 
 type scheduleBinding struct {
-	setting, role string
-	field         *string
+	setting, role, key, typ, label, russian string
+	field                                   *string
 }
 
 func (s *RecordSchedule) bindings() []scheduleBinding {
 	return []scheduleBinding{
-		{"scheduleStartField", "start", &s.Start},
-		{"scheduleEndField", "end", &s.End},
-		{"scheduleDurationField", "duration", &s.Duration},
-		{"scheduleAllDayField", "allDay", &s.AllDay},
-		{"taskDeadlineField", "deadline", &s.Deadline},
+		{"scheduleStartField", "start", "scheduleStart", "datetime", "Start", "Начало", &s.Start},
+		{"scheduleEndField", "end", "scheduleEnd", "datetime", "End", "Окончание", &s.End},
+		{"scheduleDurationField", "duration", "scheduleDuration", "duration", "Duration", "Длительность", &s.Duration},
+		{"scheduleAllDayField", "allDay", "scheduleAllDay", "boolean", "All day", "Весь день", &s.AllDay},
+		{"taskDeadlineField", "deadline", "scheduleDeadline", "datetime", "Deadline", "Срок", &s.Deadline},
 	}
 }
 
 func (c *Catalog) TaskSchedule(object string) RecordSchedule {
-	o := c.definitions.Objects[object]
+	return c.recordFields[object].schedule
+}
+
+func (o Object) schedule() RecordSchedule {
 	var s RecordSchedule
 	for _, binding := range s.bindings() {
 		if raw := o.Settings[binding.setting]; raw != nil {
@@ -58,8 +61,10 @@ func (c *Catalog) TaskSchedule(object string) RecordSchedule {
 
 // Index the public bindings once. Internal synchronization also uses bindings
 // whose setting is hidden, but a client must not discover those associations.
-func (c *Catalog) scheduleRoles(object string) map[string]string {
-	s := c.TaskSchedule(object)
+func (c *Catalog) scheduleRoles(object string, s RecordSchedule) map[string]string {
+	if c.definitions.Objects[object].calendarDisabled() {
+		return nil
+	}
 	var roles map[string]string
 	for _, binding := range s.bindings() {
 		field := *binding.field
@@ -85,8 +90,13 @@ func (c *Catalog) ScheduleRole(object, field string) string {
 // ScheduleFieldType checks the scalar role before publishing an object.
 func ScheduleFieldType(setting, typ string) bool { return slices.Contains(scheduleTypes[setting], typ) }
 
-func scheduleCandidate(setting string, f Field) bool {
-	return ScheduleFieldType(setting, f.Type) && string(f.Settings["archived"]) != "true" && string(f.Settings["deleted"]) != "true" && !f.IsCredential()
+func scheduleCandidate(setting string, f Field, disabled bool) bool {
+	return ScheduleFieldType(setting, f.Type) && !f.IsCredential() && string(f.Settings["deleted"]) != "true" &&
+		(disabled || string(f.Settings["archived"]) != "true")
+}
+
+func (o Object) calendarDisabled() bool {
+	return string(o.Settings["calendarEnabled"]) == "false" && string(o.Settings["tasksEnabled"]) != "true"
 }
 
 func validateSchedule(o Object) error {
@@ -100,10 +110,10 @@ func validateSchedule(o Object) error {
 			continue
 		}
 		var field string
-		if json.Unmarshal(raw, &field) != nil || used[field] || !scheduleCandidate(key, o.Fields[field]) ||
+		if json.Unmarshal(raw, &field) != nil || used[field] || !scheduleCandidate(key, o.Fields[field], o.calendarDisabled()) ||
 			key == "scheduleEndField" && o.Fields[field].Type != start ||
 			(key == "scheduleDurationField" || key == "scheduleAllDayField") && start != "datetime" {
-			return AtSourcePath("/settings/"+key, InvalidSetting("invalid_schedule_field", nil, fmt.Errorf("%s must name a distinct, compatible active schedule field", key)))
+			return AtSourcePath("/settings/"+key, InvalidSetting("invalid_schedule_field", nil, fmt.Errorf("%s must name a distinct, compatible schedule field", key)))
 		}
 		used[field] = true
 		if key == "scheduleStartField" {

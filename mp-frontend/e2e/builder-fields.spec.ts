@@ -687,7 +687,7 @@ test('card opening matrix publishes independent settings and restores them on re
   await expect(modes).toHaveText([dialog, panel, panel, dialog])
 })
 
-test('ownership switches are independent and reserve their field keys', async ({ page }) => {
+test('ownership and calendar switches are independent and reserve their field keys', async ({ page }) => {
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
   } }))
@@ -699,6 +699,9 @@ test('ownership switches are independent and reserve their field keys', async ({
   const input = (name: string) => page.getByRole('textbox', { name, exact: true })
   await input('Ключ объекта').fill('Deal')
   await input('Название в единственном числе').fill('Сделка')
+  const calendar = page.getByRole('switch', { name: 'Календарь', exact: true })
+  await calendar.click()
+  await expect(calendar).toBeChecked()
   const owner = page.getByRole('switch', { name: 'Ответственный', exact: true })
   const group = page.getByRole('switch', { name: 'Группа', exact: true })
   await owner.click()
@@ -710,7 +713,8 @@ test('ownership switches are independent and reserve their field keys', async ({
   const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
   await input('Название поля').fill('Ссылка')
   const apply = dialog.getByRole('button', { name: 'Применить изменения' })
-  for (const key of ['assignee', 'assigneeId', 'assigneeName', 'group', 'groupIds', 'groupNames']) {
+  for (const key of ['assignee', 'assigneeId', 'assigneeName', 'group', 'groupIds', 'groupNames',
+    'scheduleStart', 'scheduleEnd', 'scheduleAllDay', 'scheduleDuration', 'scheduleDeadline']) {
     await input('Ключ поля').fill(key)
     await apply.click()
     await expect(dialog.getByText('Недопустимый ключ поля')).toBeVisible()
@@ -719,7 +723,9 @@ test('ownership switches are independent and reserve their field keys', async ({
   await apply.click()
   await page.getByRole('tab', { name: 'Настройки', exact: true }).click()
   const { settings } = await saveDeal(page, { ru: true, fieldTypes })
-  expect(settings).toMatchObject({ assigneeEnabled: true, groupEnabled: true })
+  expect(settings).toMatchObject({ assigneeEnabled: true, groupEnabled: true, calendarEnabled: true })
+  expect(settings).not.toHaveProperty('scheduleStartField')
+  await expect(calendar).toBeChecked()
   await expect(owner).toBeChecked()
   await expect(group).toBeChecked()
   await page.setViewportSize({ width: 390, height: 670 })

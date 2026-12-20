@@ -2047,8 +2047,8 @@ test('keeps board order, lane totals and a multi-measure summary across reloads'
   expect(state.personal.revision).toBe(4)
 })
 
-test('object settings expose schedule roles and tie booking sources to enabled tasks', async ({ page }) => {
-  const settings = { label: 'Deals', tasksEnabled: true, bookingEnabled: true, scheduleStartField: 'from', taskDeadlineField: 'due' }
+test('object settings preserve calendar bindings and tie booking sources to enabled tasks', async ({ page }) => {
+  const settings = { label: 'Deals', tasksEnabled: true, bookingEnabled: true, calendarEnabled: true, scheduleStartField: 'from', taskDeadlineField: 'due' }
   const properties = Object.entries(settings).map(([key, value]) => ({
     path: '/settings/' + key, value, editable: true,
     ...(key.endsWith('Field') && { declaration: { kind: 'text', choices: ['from', 'due'] } }),
@@ -2064,20 +2064,28 @@ test('object settings expose schedule roles and tie booking sources to enabled t
   } }))
   await page.goto('/crm/settings/Deal')
   const section = page.getByRole('tabpanel', { name: 'Settings' })
-  await expect(section.getByRole('combobox', { name: 'Start', exact: true })).toContainText('from')
-  await expect(section.getByRole('combobox', { name: 'Deadline', exact: true })).toContainText('due')
+  const calendar = section.getByRole('switch', { name: 'Calendar', exact: true })
+  await expect(calendar).toBeChecked()
+  await expect(calendar).toBeDisabled()
+  for (const name of ['Start', 'End', 'Duration', 'All day', 'Deadline']) {
+    await expect(section.getByRole('combobox', { name, exact: true })).toHaveCount(0)
+  }
   const booking = section.getByRole('switch', { name: 'Use as a booking source' })
   const tasks = section.getByRole('switch', { name: 'Tasks', exact: true })
   await expect(booking).toBeChecked()
   const { settings: saved } = await saveDeal(page, { tab: 'Settings', change: async () => {
     await tasks.click()
     await expect(booking).toHaveCount(0)
+    await expect(calendar).toBeEnabled()
+    await calendar.click()
+    await expect(calendar).not.toBeChecked()
     await tasks.click()
+    await expect(calendar).toBeChecked()
     await expect(booking).toBeChecked()
     await tasks.click()
   } })
   expect(saved).toMatchObject({
-    tasksEnabled: false, bookingEnabled: false, scheduleStartField: 'from', taskDeadlineField: 'due',
+    tasksEnabled: false, bookingEnabled: false, calendarEnabled: true, scheduleStartField: 'from', taskDeadlineField: 'due',
   })
 })
 

@@ -30,7 +30,7 @@ func (c *Catalog) NewWorkflowField(input WorkflowFieldRequest) (Field, error) {
 	if !c.CanAddWorkflowField(input.Object) {
 		return Field{}, ErrChangeForbidden
 	}
-	if !validIdentifier(input.Key, fieldName) || len(input.Key) > 63 || input.Key == "description" || reservedOwnershipKey(input.Key) || !slices.Contains(workflowTypes, input.Type) {
+	if !validIdentifier(input.Key, fieldName) || len(input.Key) > 63 || input.Key == "description" || c.reservedFieldKey(input.Key) || !slices.Contains(workflowTypes, input.Type) {
 		return Field{}, ErrInvalidChange
 	}
 	if _, exists := c.definitions.Objects[input.Object].Fields[input.Key]; exists {
