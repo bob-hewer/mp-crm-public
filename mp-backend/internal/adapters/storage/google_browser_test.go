@@ -142,6 +142,11 @@ func TestGoogleBrowserChecksBoundaryBeforeMutating(t *testing.T) {
 			t.Fatal(p, err)
 		}
 	}
+	for _, collection := range []string{"@shared-with-me", "@shared-drives"} {
+		if _, err := d.ListFolders(t.Context(), c, collection, ""); !errors.Is(err, storage.ErrInvalid) {
+			t.Fatal("service account accepted an OAuth-only selector", err)
+		}
+	}
 	if _, err := d.CreateFolder(t.Context(), c, "p", "a/b"); !errors.Is(err, storage.ErrInvalid) {
 		t.Fatal(err)
 	}

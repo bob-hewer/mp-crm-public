@@ -10,6 +10,8 @@ A human session with [`admin/outgoing`](ACL.md#file-and-administration-permissio
 | --- | --- |
 | `GET` | Filter labels with `search`, `limit` and `offset` as in the [key directory](INTEGRATIONS.md#api-key-lifecycle). Returns summaries in `items`, a `more` flag and approved `origins` for editors when configured. |
 | `POST` | Create from the settings below. Returns 201 with the rule ID, revision and safe settings. |
+| `POST /preview` | Render a [sample request](#preview-and-test) from the editor without saving or contacting the recipient. |
+| `POST /test` | Send the example once per configured recipient and return individual results. |
 | `GET /{id}` | Load the safe settings for editing. |
 | `PUT /{id}` | Send the revision and replacement settings. The editor becomes the publisher. |
 | `PATCH /{id}` | Send `revision` and `active`. The publisher stays the same. |
@@ -40,7 +42,17 @@ A human session with [`admin/outgoing`](ACL.md#file-and-administration-permissio
 
 The primary address uses `http.origin` and `http.url`. Set `primaryDisabled` to true to pause just that recipient. The optional `additional` address has its own approved origin, URL and explicit `active` switch. Omit it on replacement to remove the address. Both recipients use the same method, timeout, headers, body and [rate setting](#address-rate-limits). The rule's `active` switch governs automatic delivery to both. Directory rows include `primaryDisabled` when set and `additionalActive` when a second address exists.
 
-Use a literal path or a full URL at the chosen origin. The [rule service](../../mp-backend/internal/core/integrations/outgoing.go) encrypts the whole HTTP configuration with the [installation key](#recovery). It binds the ciphertext to the rule ID, revision, publisher and object. Responses omit the path, all header entries and custom bodies. On edit, keep the indicated `keepURL`, `keepHeaders` or `keepBody` flags to reuse the corresponding stored values. Omit a flag when supplying a replacement. An additional address has its own `keepURL` flag. Each saved URL stays bound to its slot and origin. Adding or replacing either URL requires supplying any private headers or custom body again, even when the new recipient starts disabled. Stale revisions return 409.
+Use a literal path or a full URL at the chosen origin. The [rule service](../../mp-backend/internal/core/integrations/outgoing.go) encrypts the whole HTTP configuration with the [installation key](#recovery). It binds the ciphertext to the rule ID, revision, publisher and object. Saved settings omit the path, all header entries and custom bodies. On edit, keep the indicated `keepURL`, `keepHeaders` or `keepBody` flags to reuse the corresponding stored values. Omit a flag when supplying a replacement. An additional address has its own `keepURL` flag. Each saved URL stays bound to its slot and origin. Adding or replacing either URL requires supplying any private headers or custom body again, even when the new recipient starts disabled. Stale revisions return 409.
+
+## Preview and test
+
+In the [editor](../../mp-frontend/src/workspace/OutgoingExample.tsx), choose a sample record and select **Preview request**. A schedule has no record. Preview uses unsaved edits. Changing the settings or record clears the example. **Send test request** makes real requests, even when the rule or either address is disabled. Choose recipients that can safely process the example.
+
+Both browser commands use the same fields as creation. Include `id` and `revision` together when editing a saved rule, using the same flags for private values as on save. Add `recordId` for record scope. Preview returns `preparedAt`, the selected record’s `version` when applicable, the method, headers, content type, rendered body and `items` with one entry per recipient. The server omits retained paths, headers and custom bodies. It supplies transport headers including a separate `Idempotency-Key` per recipient only when sending.
+
+For a test, repeat the preview input with the returned `preparedAt` and `version`. The [server](../../mp-backend/internal/postgres/outgoing_example.go) checks editing rights, the rule revision, allowed origins and the editor’s current record and field grants on both commands. A changed record version returns 409. The example bypasses trigger matching and uses the editor as `context.actor`. Automatic record bodies use `event: "test"` and the preparation time. **Changes only** uses the latest visible journal event. A pipeline trigger uses the latest visible stage change when available. Neither command saves the rule, updates the record or signals a card view.
+
+After releasing the database transaction, a test sends both requests concurrently through the direct HTTPS adapter. Each item reports its `destination` and HTTP `status` or `failed: true` for a transport or invalid response error. The optional `response` contains text or JSON as a string. A recipient could echo private values, so a request using a retained path, body or headers returns only its outcome. Tests create no jobs or history. They leave activation, quotas and retry schedules unchanged, including on HTTP 429.
 
 ## Automatic triggers
 

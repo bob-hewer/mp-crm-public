@@ -8,6 +8,7 @@ import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice } from './BuilderFields'
 import { useIntegrationCatalog, useIntegrationLabels } from './Memberships'
+import { OutgoingExample } from './OutgoingExample'
 import { BindingSources, Entry, inspectorGrid, Toggle, useWorkflowLabels } from './WorkflowFields'
 import { DirectRequestFields } from './WorkflowRequest'
 import { WorkflowTriggerSettings } from './WorkflowTriggerSettings'
@@ -50,6 +51,7 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
 }) {
   const { text, action, primary, t, problem } = useIntegrationLabels(dark)
   const { w } = useWorkflowLabels(dark)
+  const [checking, setChecking] = useState(false)
   const [revision] = useState(savedRule?.revision)
   const [rule, set] = useState<Settings>(() => {
     if (savedRule) {
@@ -129,7 +131,7 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
     <p className="text-sm text-muted">{text('pauseAddress')}</p>
   </div>
   const issue = save.error instanceof RecordRequestError ? save.error.workflowIssue : undefined
-  return <SettingsDialog title={title} dark={dark} wide busy={save.isPending} dirty={dirty} onClose={close}
+  return <SettingsDialog title={title} dark={dark} wide busy={save.isPending || checking} dirty={dirty} onClose={close}
     cancelLabel={t('cancel')} onSubmit={() => { if (valid) save.mutate() }}
     actions={<ButtonControl type="submit" label={w('save')} disabled={!valid} appearance={primary} />}>
     <div className="@container/inspector grid gap-2">
@@ -150,6 +152,8 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
             }} />
         </div>
       </BindingSources>
+      <OutgoingExample key={rule.object + ':' + rule.scope} path={outgoingPath} rule={rule} id={id} revision={revision}
+        dark={dark} csrfToken={csrfToken} valid={!!valid} checking={setChecking} />
     </div>
     {save.isError && <Alert tone="error" dark={dark} title={issue?.input ? workflowIssueLabel(issue.input, w)
       : save.error instanceof RecordRequestError && save.error.status === 400 ? text('invalid') : problem(save.error)} />}

@@ -83,7 +83,20 @@ async function checkOutgoingEditor(page: Page) {
   await expect(dialog).toHaveCount(0)
 }
 
-async function checkDisabledOutgoingRule(page: Page, origin: string) {
+async function previewDisabledWebhook(page: Page, marker: string) {
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('combobox', { name: /^(Sample record|Запись для примера)$/ }).click()
+  await page.getByRole('option', { name: marker, exact: true }).click()
+  const response = page.waitForResponse('**/api/web/admin/outgoing/preview')
+  await dialog.getByRole('button', { name: /^(Preview request|Предпросмотр запроса)$/ }).click()
+  const preview = await response
+  expect(preview.status()).toBe(200)
+  expect((await preview.json()).items).toEqual([{ destination: 'primary' }, { destination: 'additional' }])
+  await expect(dialog.getByRole('button', { name: /^(Send test request|Отправить тестовый запрос)$/ })).toBeEnabled()
+  await expect(dialog).not.toContainText('/disabled')
+}
+
+async function checkDisabledOutgoingRule(page: Page, origin: string, marker: string) {
   await page.goto('/crm/webhooks')
   const label = 'Disabled order rule ' + crypto.randomUUID()
   await page.getByRole('button', { name: /^(New webhook|Создать вебхук)$/ }).click()
@@ -130,6 +143,9 @@ async function checkDisabledOutgoingRule(page: Page, origin: string) {
   await expect(additional.getByRole('button', { name: /^(Replace URL|Заменить URL)$/ })).toBeVisible()
   await expect(active).not.toBeChecked()
   await expect(dialog.getByRole('combobox', { name: /^(Tracked fields|Отслеживаемые поля)$/ })).toBeVisible()
+  await previewDisabledWebhook(page, marker)
+  await expect(rate).toBeChecked()
+  await expect(requests).toHaveValue('7')
   const history = await page.request.get('/api/web/admin/outgoing/' + rule.id + '/history')
   expect(history.status()).toBe(200)
   expect((await history.json()).items).toEqual([])
@@ -486,7 +502,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
             expect(active.status()).toBe(200)
             expect((await active.json()).origins).toEqual(reset ? [] : [approved])
             if (!reset) {
-              await test.step('Save and reopen a disabled outgoing webhook', () => checkDisabledOutgoingRule(page, approved))
+              await test.step('Save and reopen a disabled outgoing webhook', () => checkDisabledOutgoingRule(page, approved, marker))
               await page.goto('/crm/environment')
               await expect(variables).toBeVisible()
             }

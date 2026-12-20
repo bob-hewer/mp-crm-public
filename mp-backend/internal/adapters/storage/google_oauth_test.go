@@ -35,7 +35,7 @@ func TestGoogleDriveOfflineConsentAndRestart(t *testing.T) {
 						if r.FormValue("code_verifier") != "verifier" || r.FormValue("redirect_uri") != callback || r.FormValue("code") != "code" {
 							t.Fatal("wrong code exchange")
 						}
-						body = `{"access_token":"initial","refresh_token":"offline","token_type":"Bearer","expires_in":3600}`
+						body = `{"access_token":"initial","refresh_token":"offline","token_type":"Bearer","expires_in":3600,"scope":"https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive"}`
 					case "refresh_token":
 						if r.FormValue("refresh_token") != "offline" {
 							t.Fatal("wrong refresh")
@@ -69,7 +69,7 @@ func TestGoogleDriveOfflineConsentAndRestart(t *testing.T) {
 		t.Fatal("unsafe consent redirect")
 	}
 	q := u.Query()
-	if q.Get("response_type") != "code" || q.Get("state") != "nonce" || q.Get("redirect_uri") != callback || q.Get("access_type") != "offline" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("scope") != "https://www.googleapis.com/auth/drive.file" || !strings.Contains(q.Get("prompt"), "consent") {
+	if q.Get("response_type") != "code" || q.Get("state") != "nonce" || q.Get("redirect_uri") != callback || q.Get("access_type") != "offline" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("scope") != "https://www.googleapis.com/auth/drive" || !strings.Contains(q.Get("prompt"), "consent") {
 		t.Fatal("incomplete offline authorization")
 	}
 	draft, err := p.ExchangeOAuth(t.Context(), callback, "code", "verifier")
@@ -104,6 +104,7 @@ func TestGoogleDriveOfflineConsentAndRestart(t *testing.T) {
 func TestGoogleOAuthFoldersUseMyDriveAndKeepAccountAndFolder(t *testing.T) {
 	ctx := t.Context()
 	c := storage.Config{Type: "google_drive", OAuth: true, Options: map[string]string{"user_id": "user1", "refresh_token": "offline"}}
+	rootWritable := true
 	entry := func(id, parent string, write bool) string {
 		return strings.Replace(browserFolder(id, "Reports", parent, "", write), `,"driveId":""`, "", 1)
 	}
@@ -112,13 +113,15 @@ func TestGoogleOAuthFoldersUseMyDriveAndKeepAccountAndFolder(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "POST /token":
 			body = `{"access_token":"active","token_type":"Bearer","expires_in":3600}`
+		case "GET /drive/v3/files/root":
+			body = entry("my-drive", "", rootWritable)
 		case "GET /drive/v3/files":
 			q := r.URL.Query()
 			if q.Get("driveId") != "" || q.Get("corpora") != "user" {
 				t.Fatal("broad shared Drive query")
 			}
-			if strings.Contains(q.Get("q"), "'root' in parents") {
-				body = `{"files":[` + entry("first", "my-drive", true) + "," + entry("second", "my-drive", true) + "]}"
+			if strings.Contains(q.Get("q"), "'my-drive' in parents") {
+				body = `{"files":[` + entry("first", "my-drive", true) + "," + entry("second", "my-drive", true) + "," + entry("unrelated", "elsewhere", true) + "]}"
 			} else if strings.Contains(q.Get("q"), "'second' in parents") || strings.Contains(q.Get("q"), "'readonly' in parents") {
 				body = `{"files":[]}`
 			} else {
@@ -133,9 +136,7 @@ func TestGoogleOAuthFoldersUseMyDriveAndKeepAccountAndFolder(t *testing.T) {
 				t.Fatal("bad create request")
 			}
 			parent := folder.Parents[0]
-			if parent == "root" {
-				parent = "my-drive"
-			} else if parent != "second" {
+			if parent != "my-drive" && parent != "second" {
 				t.Fatal("wrong create parent")
 			}
 			body = entry("created", parent, true)
@@ -158,6 +159,13 @@ func TestGoogleOAuthFoldersUseMyDriveAndKeepAccountAndFolder(t *testing.T) {
 			t.Fatal("create in My Drive", err)
 		}
 	}
+	rootWritable = false
+	if page, err := p.ListFolders(ctx, c, "", ""); err != nil || !page.ReadOnly {
+		t.Fatal("read-only My Drive offered for writing", err)
+	}
+	if _, err := p.CreateFolder(ctx, c, "", "Reports"); err != storage.ErrProviderDenied {
+		t.Fatal("created in read-only My Drive", err)
+	}
 	if _, err := p.ListFolders(ctx, c, "second", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -178,5 +186,99 @@ func TestGoogleOAuthFoldersUseMyDriveAndKeepAccountAndFolder(t *testing.T) {
 	c.Options["user_id"] = "user2"
 	if _, err := p.PrepareOAuth(ctx, c, "", &saved); err != storage.ErrConflict {
 		t.Fatal("authorized a different account")
+	}
+}
+
+func TestGoogleDriveSignInRequiresFullDriveGrant(t *testing.T) {
+	for _, scope := range []string{"", "https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"} {
+		t.Run(scope, func(t *testing.T) {
+			p := &GoogleDrive{OAuth: func(string) (string, string, bool) { return "client", "secret", true }, transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.String() != googleTokenEndpoint {
+					t.Fatal("looked up account with an unconfirmed Drive grant")
+				}
+				body := `{"access_token":"initial","refresh_token":"offline","token_type":"Bearer","expires_in":3600,"scope":"` + scope + `"}`
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Content-Type": {"application/json"}}, Request: r}, nil
+			})}
+			if _, err := p.ExchangeOAuth(t.Context(), "https://crm.example/callback", "code", "verifier"); err != storage.ErrProviderDenied {
+				t.Fatal("insufficient access accepted", err)
+			}
+		})
+	}
+}
+
+func TestGoogleOAuthBrowsesSharedFoldersAndDrives(t *testing.T) {
+	ctx := t.Context()
+	c := storage.Config{Type: "google_drive", OAuth: true, Options: map[string]string{"user_id": "user", "refresh_token": "offline"}}
+	p := &GoogleDrive{OAuth: func(string) (string, string, bool) { return "client", "secret", true }, transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		var body string
+		switch r.Method + " " + r.URL.Path {
+		case "POST /token":
+			body = `{"access_token":"active","token_type":"Bearer","expires_in":3600,"scope":"https://www.googleapis.com/auth/drive"}`
+		case "GET /drive/v3/drives":
+			if q.Get("pageToken") != "next-drive" || q.Has("useDomainAdminAccess") {
+				t.Fatal(q)
+			}
+			body = `{"drives":[{"id":"team","name":"Studio"}]}`
+		case "GET /drive/v3/files":
+			if q.Get("supportsAllDrives") != "true" || q.Get("includeItemsFromAllDrives") != "true" || !strings.Contains(q.Get("q"), driveFolderMIME) || !strings.Contains(q.Get("q"), "trashed = false") {
+				t.Fatal(q)
+			}
+			switch {
+			case q.Get("corpora") == "user" && !q.Has("driveId") && strings.Contains(q.Get("q"), "sharedWithMe = true"):
+				if q.Get("pageToken") != "next-folder" {
+					t.Fatal(q)
+				}
+				// A directly shared folder need not expose its parent to this account.
+				personal := strings.Replace(browserFolder("invited", "Reports", "hidden", "", true), `"parents":["hidden"],`, "", 1)
+				shared := browserFolder("nested", "Reports", "team", "team", true)
+				body = `{"files":[` + personal + "," + shared + "," + strings.Replace(shared, driveFolderMIME, "application/vnd.google-apps.shortcut", 1) + `],"nextPageToken":"more"}`
+			case q.Get("corpora") == "drive" && q.Get("driveId") == "team" && strings.Contains(q.Get("q"), "'team' in parents"):
+				body = `{"files":[` + browserFolder("nested", "Reports", "team", "team", true) + `]}`
+			case q.Get("corpora") == "user" && strings.Contains(q.Get("q"), "'invited' in parents"):
+				body = `{"files":[]}`
+			default:
+				t.Fatal(q)
+			}
+		case "GET /drive/v3/files/invited":
+			body = browserFolder("invited", "Reports", "hidden", "", true)
+		case "GET /drive/v3/files/team":
+			body = browserFolder("team", "Studio", "", "team", false)
+		case "GET /drive/v3/files/nested":
+			body = browserFolder("nested", "Reports", "team", "team", true)
+		default:
+			t.Fatal("unexpected Drive request", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Content-Type": {"application/json"}}, Request: r}, nil
+	})}
+	shared, err := p.ListFolders(ctx, c, "@shared-with-me", "next-folder")
+	if err != nil || !shared.ReadOnly || len(shared.Folders) != 2 || shared.Folders[0].ID != "invited" || shared.Folders[1].ID != "nested" || shared.NextCursor != "more" {
+		t.Fatal(shared, err)
+	}
+	if page, err := p.ListFolders(ctx, c, shared.Folders[0].ID, ""); err != nil || page.ReadOnly {
+		t.Fatal(page, err)
+	}
+	drives, err := p.ListFolders(ctx, c, "@shared-drives", "next-drive")
+	if err != nil || !drives.ReadOnly || len(drives.Folders) != 1 || drives.Folders[0].ID != "team" {
+		t.Fatal(drives, err)
+	}
+	page, err := p.ListFolders(ctx, c, drives.Folders[0].ID, "")
+	if err != nil || !page.ReadOnly || len(page.Folders) != 1 || page.Folders[0].ID != "nested" {
+		t.Fatal(page, err)
+	}
+	saved, err := p.PrepareOAuth(ctx, c, page.Folders[0].ID, nil)
+	if err != nil || saved.Options["root_folder_id"] != "nested" {
+		t.Fatal("wrong shared destination", err)
+	}
+	if _, err := p.PrepareOAuth(ctx, c, "team", nil); err != storage.ErrProviderDenied {
+		t.Fatal("saved a read-only drive", err)
+	}
+	for _, collection := range []string{"@shared-with-me", "@shared-drives"} {
+		if _, err := p.CreateFolder(ctx, c, collection, "New"); err != storage.ErrInvalid {
+			t.Fatal("created in a virtual collection", err)
+		}
+		if _, err := p.PrepareOAuth(ctx, c, collection, nil); err != storage.ErrInvalid {
+			t.Fatal("saved a virtual collection", err)
+		}
 	}
 }

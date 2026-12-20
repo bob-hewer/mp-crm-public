@@ -444,6 +444,23 @@ it('keeps checking a saved Yandex Disk when new sign-in is unavailable', async (
   expect(screen.getByText(/configure Yandex OAuth/)).toBeVisible()
 })
 
+it('lets the user cancel full Drive access before reauthorizing an existing account', async () => {
+  const fetch = mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/oauth') return Response.json(['google_drive'])
+    if (target === 'GET admin/storage/assignments') return Response.json([])
+    expect(target).toBe('GET admin/storage/connections')
+    return Response.json([{ id, name: 'Drive archive', type: 'google_drive', oauth: true }])
+  })
+  await click('Replace credentials')
+  await click('Sign in with Google')
+  const warning = await screen.findByRole('dialog', { name: 'Full access to Google Drive' })
+  expect(warning).toHaveTextContent('view, create, edit and delete')
+  expect(warning).toHaveTextContent('outside the selected folder')
+  await userEvent.click(within(warning).getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Drive archive')
+  expect(fetch.mock.calls.some(([, request]) => request.method === 'POST')).toBe(false)
+})
+
 it('keeps Google Drive and the existing connection visible when the installation client is removed', async () => {
   mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
     if (target === 'GET admin/storage/oauth' || target === 'GET admin/storage/assignments') return Response.json([])

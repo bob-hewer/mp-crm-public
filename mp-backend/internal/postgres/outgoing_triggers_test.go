@@ -209,6 +209,12 @@ func TestOutgoingPipelineTransitionOnce(t *testing.T) {
 	if string(s.got[0].Body) != "new to work" {
 		t.Fatal("wrong transition context")
 	}
+	example := strings.Replace(input, "{", `{"recordId":"`+row.ID+`",`, 1)
+	code, raw, err := s.server.execute(t, "POST", outgoingPath+"/preview", example, "")
+	var preview integrations.OutgoingExample
+	if err != nil || code != 200 || json.Unmarshal([]byte(raw), &preview) != nil || preview.Body != "new to work" || len(s.got) != 1 {
+		t.Fatal("preview lost the transition context or sent a request", err)
+	}
 }
 
 func TestOutgoingSchedule(t *testing.T) {
