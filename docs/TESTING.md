@@ -687,6 +687,11 @@ From the repository root, use a Linux or WSL host with the [development prerequi
 
 A successful pause check proves that the tested application stopped serving traffic. Verify data restoration separately using an isolated copy of the complete [backup set](OPERATIONS.md#backup-and-recovery).
 
+For the production archive, run `node --test scripts/ci/upgrade-drill.test.mjs scripts/ci/upgrade-compose.test.mjs` to check the P0 release matrix, image selection, recovery sequence and failure cases with controlled inputs. Release validation runs the [Compose transition tests](../scripts/ci/upgrade-compose.mjs) against the candidate image. Each scenario retains its project, mounts, credentials and installation identity. It checks the images and installer log, reopens the original session and Redis draft, reads earlier records and attachments and writes new ones.
+
+- Alpha.3 to alpha.4 and back must preserve schema and metadata through writes in both directions and a retry after server replacement.
+- Alpha.3 and alpha.4 each upgrade directly to alpha.5. Copy local storage, rehearse recovery of the original backup and interrupt the new server while migration is pending. Retry in the same project, check the migrated schema and recreate the application containers. The second start must retain the updated metadata and data without repeating the migration.
+
 Operational checks are performed in environments that reproduce supported installation and operating configurations.
 
 For a public release, verify all applicable scenarios below.

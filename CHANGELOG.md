@@ -2,7 +2,15 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
-## Unreleased
+## 0.1.0-alpha.5
+
+### Breaking changes and upgrade requirements
+
+- **Back up before upgrading.** [Update directly from alpha.3 or alpha.4](deploy/INSTALL.md#update-to-alpha5) using the existing Compose project and mounts. The installer migrates the database and publishes new metadata. Returning to an earlier version requires restoring the pre-upgrade backup and matching file stores. Changing the image tag cannot undo the migration.
+- Check [task list membership](docs/architecture/GO_TASKS.md#visibility-and-assignments) before updating. Personal lists admit the owner and invited users when sharing is on. A shared list with selected members admits only those users. These rules also apply to administrators and API Users.
+- CRM tasks and their descendants require access to the owning CRM records. When a task becomes inaccessible to its assignee, the system clears the assignment and [releases the synchronized performer](docs/architecture/GO_RESOURCES.md#synchronizing-the-task-assignee). Check **Unassigned** after upgrading.
+- Applying metadata restores [General’s standard record permissions](docs/architecture/ACL.md#role-templates-creation-and-migration) on every object, including archived objects. This replaces earlier exceptions for General. The widest previous delete, archive or restore grant now governs moving records to the trash and restoring them. Role memberships are preserved.
+- Review [delegated settings](docs/architecture/ACL.md#file-and-administration-permissions). Roles with `jobs.create` gain queue and schedule management. API key issuers can list, rotate and revoke keys. Issuance alone grants no outgoing webhook management.
 
 ### Added
 
@@ -12,18 +20,18 @@ Published sections describe their respective releases. For current installation 
 - Choose [available currencies and phone regions](docs/architecture/PREFERENCES.md#currency-choices) and their defaults for the CRM. Set the first day of the week for the workspace or your account.
 - Invite colleagues to a [personal task list](docs/architecture/GO_TASKS.md#visibility-and-assignments) or pause sharing without clearing invitations. Removing a member lets you reassign or clear affected tasks and confirm changes to their bookings together.
 - Set [booking permissions per resource](docs/architecture/GO_RESOURCES.md#per-resource-booking-permissions) independently of resource administration. Boards can reserve all selected resources automatically. When a slot is busy, keep the desired dates in the backlog without a partial reservation.
-- Integrations can [read and post record comments](docs/architecture/GO_COLLABORATION.md#integration-comments) through API v1, including replies and mentions. Retrying with the same comment ID and content avoids duplicate messages and notifications.
+- Integrations can [read and post record comments](docs/architecture/GO_COLLABORATION.md#integration-comments) through API v1, including replies and mentions. API Users can edit and delete their own comments. Retrying a post with the same comment ID and content avoids duplicate messages and notifications.
 - Find [settings by name](docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) in the sidebar search. Results show the path to each setting and take you straight to its control. Going back restores the table filters and scroll position.
 - Approve or decline [workflow requests](docs/architecture/GO_WORKFLOWS.md#workflow-assignments) and fill out forms from cards in the task inbox. Requests pending before the upgrade appear there too.
 - Administrators can see which workflow steps [await a response](docs/architecture/GO_WORKFLOWS.md#monitoring-assignments) and who should answer. Only the assignee can respond.
-- Administrators can revisit their own imports, exports and errors in [Operation history](docs/architecture/RECORD_EXCHANGE.md#operation-history). The Compose installer applies the [required database migration](docs/OPERATIONS.md#installation-diagnostics) on upgrade. History excludes earlier transfers.
+- Administrators can revisit their own imports, exports and errors in [Operation history](docs/architecture/RECORD_EXCHANGE.md#operation-history). History starts with transfers made after the upgrade.
 
 ### Changed
 
-- **Upgrade notice.** Applying metadata restores [General’s standard record permissions](docs/architecture/ACL.md#role-templates-creation-and-migration) on every object, including archived objects. This replaces earlier object exceptions for General. Custom roles and memberships stay intact.
 - Configure ownership, group and calendar fields from object settings. [Relations](docs/architecture/GO_METADATA.md#relation-authoring-in-react) support creation rules for each direction and target. Upgrades add missing reverse fields while preserving existing links and restrictions.
 - A one-time upgrade resets [card opening defaults](docs/architecture/RECORD_CARDS.md#panel-and-navigation). Direct links open a side panel. Creation and related records open in dialogs. Administrators can change each choice per object.
 - Switch between the task list, assignees, deadline week and boards. [Drag a task](docs/architecture/RECORD_VIEWS.md#dragging-a-task-across-views) to another list or change just its assignee or deadline.
+- New boards use manual booking by default. Boards with previously required resources switch to [automatic booking](docs/architecture/GO_RESOURCES.md#task-consistency) on upgrade. A booking can synchronize the task assignee with the person booked.
 - Open sessions refresh permissions, settings and records after changes and reconnection. [Live highlights](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) point to changed fields, cells and related sections.
 - New production installations keep PostgreSQL, Redis, private state and local files in `data/` beside `compose.yaml`. Existing deployments can [move their Docker volumes](deploy/INSTALL.md#move-existing-docker-volumes-into-data) without changing the application version.
 - The [settings menu](docs/architecture/NAVIGATION.md#settings-menu) groups personal preferences, CRM settings and administration. Each section opens its first permitted tab. **Profile**, **Interface and region** and **Notifications** each have their own page.
@@ -40,6 +48,10 @@ Published sections describe their respective releases. For current installation 
 - Settings dialogs preserve edited forms on Escape or an outside click and prevent duplicate submissions.
 - Administrators can change the CRM time zone independently of their own. Reset your personal time zone to follow the CRM default again.
 - [Kanban columns](docs/architecture/RECORD_VIEWS.md#kanban) fill the available height on CRM, pipeline, task and related record boards. Long columns scroll independently.
+
+### Removed
+
+- Removed the retired Python and Vue application from `app/`. The Go server still supports [migration from a ZIP v1 archive](docs/architecture/GO_LEGACY_IMPORT.md#whole-system-migration).
 
 ## 0.1.0-alpha.4
 
