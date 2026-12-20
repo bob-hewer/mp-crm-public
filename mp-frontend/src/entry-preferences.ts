@@ -2,6 +2,7 @@ import { useLingui } from '@lingui/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { editThemeValues, readTheme, saveTheme, themeFormat, ThemeRequestError, type ThemeEdit, type ThemePatch, type ThemeSnapshot, type ThemeValues } from './theme'
 import { useDraftGuard } from './unsaved'
+import { mergeSettings, type SettingConflict } from './workspace/merge-settings'
 import { usePreferenceAutosave } from './workspace/usePreferenceAutosave'
 import type { InterfaceLocale, InterfaceMode } from './ui/InterfaceSettings'
 import type { ShellSettingsValue } from './ui/shell/shell-theme'
@@ -41,15 +42,26 @@ function store(key: string, value: Choice) {
 
 type Preview = { shell: ShellSettingsValue; dark: boolean; setWidth: (width: number) => void }
 
+export class ThemeReview extends ThemeRequestError {
+  constructor(readonly current: ThemeSnapshot, readonly conflicts: SettingConflict[]) { super(409) }
+}
+
 async function accountChoices(csrfToken: string, edit: ThemeEdit, cancelled: () => boolean) {
-  const current = edit.base ?? await readTheme()
+  const current = !edit.base || edit.refresh ? await readTheme() : edit.base
   if (cancelled()) return
   if (current.theme.formatVersion !== themeFormat) throw new Error('Unsupported theme format')
   if (edit.layer === 'shared' && !current.canManage) throw new ThemeRequestError(403)
   const { values } = edit.layer === 'shared' ? current.theme : current.personal
-  const changed = Object.entries(edit.patch).some(([key, value]) => values[key] !== value)
+  let next = editThemeValues(values, edit.patch)
+  if (edit.refresh && edit.base) {
+    const original = (edit.layer === 'shared' ? edit.base.theme : edit.base.personal).values
+    const { value, conflicts } = mergeSettings(original, editThemeValues(original, edit.patch), values)
+    if (conflicts.length) throw new ThemeReview(current, conflicts)
+    next = value
+  }
+  const changed = Object.keys(edit.patch).some(key => values[key] !== next[key])
   const snapshot = changed
-    ? await saveTheme(current, edit.layer, editThemeValues(values, edit.patch), csrfToken)
+    ? await saveTheme(current, edit.layer, next, csrfToken)
     : current
   if (snapshot.theme.formatVersion !== themeFormat) throw new Error('Unsupported theme format')
   return snapshot
@@ -156,10 +168,20 @@ export function useEntryPreferences(session?: Session, preview = false) {
     }
   }
 
+  // Menu edits are possible before the first theme revision is available.
+  // Surface a failed initial read through the same feedback and navigation
+  // guard as a failed write. A retry must read before publishing the draft.
+  const unavailable = !confirmed && issue && autosave.draft
+  const status = unavailable && !saving ? {
+    ...autosave,
+    draft: { ...unavailable, failure: { reason: issue.error } },
+    retry: () => { void updateAccount.current?.(issue.edit) },
+  } : autosave
+
   return {
     admin: snapshot?.canManage ?? false, locale, mode, failed: Boolean(issue),
     dark: shellPreview?.dark ?? (mode === 'system' ? systemDark : mode === 'dark'),
-    overrides, snapshot, issue, autosave, saving, preview: shellPreview, setPreview,
+    overrides, snapshot, issue: unavailable ? undefined : issue, autosave: status, saving, preview: shellPreview, setPreview,
     refresh: () => updateAccount.current?.({ layer: 'personal', patch: {} }),
     apply: async (edit: ThemeEdit) => !!await updateAccount.current?.(edit),
     reset: (name?: keyof Choice) => change(name ? { [name]: undefined } : { mode: undefined, locale: undefined }),

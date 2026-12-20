@@ -153,7 +153,12 @@ function WorkspaceContent({ session, appearance }: Props) {
   const admin = preferences.read.data?.canManage === true || appearance.admin
   const { interfaceMode, accentColor, kanbanColumnWidth } = preferences.values
   const menu = useShellMenu(interfaceMode, preferences.values.sidebarCollapsed)
-  const shell = useMemo(() => resolveShell(appearance.snapshot, accentColor), [appearance.snapshot, accentColor])
+  const pendingWidth = !appearance.snapshot && appearance.autosave.draft?.patch['sizes.menu']
+  const shell = useMemo(() => {
+    const value = resolveShell(appearance.snapshot, accentColor)
+    if (typeof pendingWidth === 'number') value.sizes = changeSize(value.sizes, 'menu', pendingWidth)
+    return value
+  }, [appearance.snapshot, accentColor, pendingWidth])
   const calendarPreferences = useCalendarFilters(preferences)
   // Keep the write queue alive across row, layout and object changes.
   const hidden = calendarPreferences.current?.hidden ?? []

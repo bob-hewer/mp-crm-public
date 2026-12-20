@@ -5,14 +5,15 @@ import { z } from 'zod'
 import { useAppearanceLabels } from './appearance-labels'
 import { useSettingRequest, useSettingTarget } from './setting-target'
 import { useWorkspaceState } from './workspace-state'
-import type { useEntryPreferences } from '../entry-preferences'
+import { ThemeReview, type useEntryPreferences } from '../entry-preferences'
 import { editThemeValues, ThemeRequestError, type ThemePatch } from '../theme'
+import { PreferenceComparison } from './PreferenceFeedback'
 import { useSettingsDraft } from './AutosaveNavigation'
 import { ButtonControl } from '../ui/ActionControls'
 import { PreviewSizeRow } from '../ui/FloatingPreviewPanel'
 import { calendarFormats } from '../ui/calendar-values'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { Alert } from '../ui/feedback/Feedback'
+import { SaveFeedback } from '../ui/feedback/Feedback'
 import type { Tone } from '../ui/order-theme'
 import { ShellColorRow, ShellPalettes } from '../ui/shell/ShellPalettes'
 import { colorRoles, groupsByTab, initialShell, shellColors, shellVariables, sizeBounds } from '../ui/shell/shell-theme'
@@ -59,7 +60,9 @@ export function Appearance({ general, appearance, accent }: Props) {
     if (sections.some(section => section === request?.[0])) {
       changeMode(dark ? 'dark' : 'light')
       edit(previous => previous ?? {})
-    } else if (!dirty) {
+    } else {
+      // A same-page search may target an input hidden by the preview.
+      // Suspend the preview without dropping the explicit patch.
       changeMode(undefined)
     }
   }, [request])
@@ -88,18 +91,21 @@ export function Appearance({ general, appearance, accent }: Props) {
     edit(undefined)
     changeMode(undefined)
   }
+  const review = issue?.error instanceof ThemeReview ? issue.error : undefined
   async function recover(reapply: boolean) {
     if (!issue) return
-    const saved = await apply(reapply ? { ...issue.edit, base: undefined } : { layer: 'personal', patch: {} })
+    // A second conflict must compare with the version the user reviewed.
+    const saved = await apply(!reapply ? { layer: 'personal', patch: {} } : review ?
+      { ...issue.edit, base: review.current, refresh: false } : { ...issue.edit, refresh: true })
     if (saved && issue.edit.patch === patch) close()
   }
   const conflict = issue?.error instanceof ThemeRequestError && issue.error.status === 409
-  const error = issue && <div className="flex flex-wrap gap-2">
-    <div className="w-full"><Alert dark={dark} tone="error" title={label(conflict ? 'themeConflict' : 'themeFailed')} /></div>
+  const error = issue && <SaveFeedback dark={dark} tone="error" title={label(conflict ? 'themeConflict' : 'themeFailed')}
+    description={review && <PreferenceComparison dark={dark} locale={locale} conflicts={review.conflicts} patch={issue.edit.patch} />}>
     <ButtonControl label={label('discard')} appearance={action} disabled={saving} onClick={() => void recover(false)} />
     {!!Object.keys(issue.edit.patch).length && <ButtonControl label={label('retry')} appearance={action}
       disabled={saving} onClick={() => void recover(true)} />}
-  </div>
+  </SaveFeedback>
   if (!snapshot || general && !snapshot.canManage) return error ?? null
   const base = general ? snapshot.theme.values : snapshot.personal.values
   const values = draft?.values ?? base
@@ -117,8 +123,10 @@ export function Appearance({ general, appearance, accent }: Props) {
   </>
   if (!draft || !mode) {
     const customize = <div ref={target('customize')}><ButtonControl label={label('customize')} appearance={action} className="justify-self-start"
-      disabled={saving || !!issue || dirty} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit({}) }} /></div>
-    if (!general) return <>{error}{customize}</>
+      disabled={saving || !!issue} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit(patch ?? {}) }} /></div>
+    if (!general) return <>{error}{customize}
+      {dirty && <div className="flex flex-wrap justify-end gap-2" inert={saving || !!issue}>{actions}</div>}
+    </>
     const browser = label('browserDefault')
     return <>
       {error}

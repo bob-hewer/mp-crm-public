@@ -18,7 +18,7 @@ const snapshot = z.object({
 export type ThemeSnapshot = z.infer<typeof snapshot>
 export type ThemeValues = z.infer<typeof values>
 export type ThemePatch = Record<string, ThemeValues[string] | undefined>
-export type ThemeEdit = { layer: 'shared' | 'personal'; patch: ThemePatch; base?: ThemeSnapshot }
+export type ThemeEdit = { layer: 'shared' | 'personal'; patch: ThemePatch; base?: ThemeSnapshot; refresh?: boolean }
 
 export class ThemeRequestError extends Error {
   constructor(readonly status: number) { super('Theme request failed') }

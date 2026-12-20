@@ -642,6 +642,32 @@ test('leaving a profile form from search requires a decision and cancelling keep
   await expect(name).toHaveValue(iam.profile.name)
 })
 
+test('a search within General reveals language and retains unsaved preview sizes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/general')
+  const customize = page.getByRole('button', { name: 'Customize appearance' })
+  await customize.click()
+  await page.getByRole('tab', { name: 'Menu', exact: true }).click()
+  const width = page.getByRole('slider', { name: 'Sidebar width' })
+  await width.press('ArrowRight')
+  const size = await width.inputValue()
+  await expect(page.getByRole('button', { name: 'Save appearance' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox').fill('language')
+  await dialog.getByRole('option', { name: /Interface language.*CRM settings.*General/ }).click()
+  const language = page.getByRole('combobox', { name: 'Interface language' })
+  await expect(language).toBeInViewport()
+  await language.click()
+  await page.getByRole('option', { name: /English/ }).click()
+  await customize.click()
+  await expect(width).toHaveValue(size)
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(language).not.toContainText('English')
+})
+
 test('search opens nested appearance tabs and scrolls to the chosen size without changing it', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))

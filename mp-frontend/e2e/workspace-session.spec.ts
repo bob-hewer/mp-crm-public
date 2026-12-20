@@ -328,6 +328,42 @@ test('personal language controls regional dates and keeps work settings separate
   await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', 'dark')
 })
 
+test('shared appearance compares a conflicting choice and retries only the reviewed theme revision', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const personal = { revision: 1, values: { locale: 'en' } }
+  let theme = { formatVersion: 1, revision: 7, values: { mode: 'system', 'other.key': 1 } }
+  const writes: number[] = []
+  await page.route('**/api/web/{admin/,}theme', route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON()
+      writes.push(body.revision)
+      if (theme.revision !== body.revision) return route.fulfill({ status: 409, json: { error: 'theme_conflict' } })
+      theme = { ...body, revision: theme.revision + 1 }
+    }
+    return route.fulfill({ json: { theme, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  await page.getByRole('combobox', { name: 'Theme', exact: true }).click()
+  await page.getByRole('option', { name: 'Light' }).click()
+  theme = { ...theme, revision: 8, values: { mode: 'dark', 'other.key': 2 } }
+  await page.getByRole('button', { name: 'Save appearance' }).click()
+  const alert = page.getByRole('alert')
+  const retry = page.getByRole('button', { name: 'Apply to latest version' })
+  await retry.click()
+  await expect(alert).toContainText('Dark')
+  await expect(alert).toContainText('Light')
+  expect(writes).toEqual([7])
+  theme = { ...theme, revision: 9, values: { mode: 'dark', 'other.key': 3 } }
+  await retry.click()
+  await expect.poll(() => writes).toEqual([7, 8])
+  await expect(alert).toContainText('changed on the server')
+  await retry.click()
+  await expect(alert).toHaveCount(0)
+  expect(writes).toEqual([7, 8, 9])
+  expect(theme.values).toEqual({ mode: 'light', 'other.key': 3 })
+})
+
 test('general theme and language defaults never adopt the administrator’s personal settings', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const personal = { revision: 3, values: { mode: 'dark', locale: 'ru' } }
@@ -945,6 +981,40 @@ test('retry preserves a newer toggle when the server accepted the write but its 
   await page.reload()
   await expect(popup).toBeChecked()
   await expect(push).not.toBeChecked()
+})
+
+test('a failed initial theme read offers retry or discard for account menu edits on an ordinary page', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { locale: 'ru', mode: 'light', 'other.theme': true }
+  let failures = 2
+  await page.route('**/api/web/theme', route => failures-- > 0 ?
+    route.fulfill({ status: 503, json: { error: 'unavailable' } }) : route.fallback())
+  await page.goto('/crm/profile')
+  const choose = async () => {
+    const menu = await openUserMenu(page)
+    await menu.getByRole('radio', { name: 'English' }).click()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  }
+  const error = page.getByRole('alert').filter({ hasText: 'Could not load or save the theme' })
+  await choose()
+  await expect(error).toBeVisible()
+  await error.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Интерфейс и регион' }).click()
+  await expect(page).toHaveURL('/crm/preferences')
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/profile')
+  await choose()
+  const retry = error.getByRole('button', { name: 'Retry' })
+  await retry.click()
+  await expect.poll(() => failures).toBe(0)
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await retry.click()
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  expect(iam.preferences).toEqual({ locale: 'en', mode: 'light', 'other.theme': true })
+  await (await openUserMenu(page)).getByRole('button', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL('/login')
 })
 
 test('a late initial theme read keeps choices made while it was loading', async ({ page, iam }) => {
