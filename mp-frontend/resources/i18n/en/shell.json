@@ -33,7 +33,7 @@
   "emptyTrash": "Trash is empty",
   "customize": "Drag the right edge of the menu to resize it. Double-click to collapse or expand it.",
   "newSearch": "Search across all objects",
-  "newSearchDetail": "Matches in the current object appear first.",
+  "newSearchDetail": "Open global search in the sidebar. Search beside the tabs filters the current view.",
   "name": "Name",
   "person": "Name",
   "company": "Company",
