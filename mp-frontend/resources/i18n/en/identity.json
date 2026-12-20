@@ -47,6 +47,8 @@
   "identity.invalid": "Check the selected permissions.",
   "identity.empty": "No eligible objects.",
   "identity.matrix.manage": "Management",
+  "identity.matrix.Booking": "Booking",
+  "identity.matrix.inheritSection": "Same as section",
   "identity.matrix.TaskList": "Shared lists",
   "identity.matrix.TaskFolder": "Shared folders",
   "identity.matrix.read": "Read",

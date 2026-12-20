@@ -271,3 +271,38 @@ func (c *Catalog) RecordPermissions(object string, actor access.Membership) (Rec
 	}
 	return d, true
 }
+
+// BookingExclusions intersects the exceptions of roles contributing this
+// action. A legacy read-only grant cannot cancel a booking write restriction.
+func (c *Catalog) BookingExclusions(actor access.Membership, action string) []string {
+	if actor.Administrator {
+		return nil
+	}
+	counts := map[string]int{}
+	roles := 0
+	var last string
+	// Canonical ACL groups scopes for the same role together.
+	policy, _ := c.RecordACL("Booking", actor.Roles)
+	for _, grant := range policy.Grants {
+		if grant.Action != action || grant.RoleID == last {
+			continue
+		}
+		last = grant.RoleID
+		ids := c.roleDefinitions[c.roleKeys.byID[last]].DeniedBookingResources
+		if len(ids) == 0 {
+			return nil
+		}
+		roles++
+		for _, id := range ids {
+			counts[id]++
+		}
+	}
+	var denied []string
+	for id, count := range counts {
+		if count == roles {
+			denied = append(denied, id)
+		}
+	}
+	slices.Sort(denied)
+	return denied
+}

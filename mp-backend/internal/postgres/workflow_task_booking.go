@@ -137,7 +137,7 @@ func (t *recordTx) workflowBoardPerson(board, person string) (bool, error) {
 		return false, err
 	}
 	args := []any{board, person}
-	read := t.scopeFilter("PlanningResource", t.decisions["PlanningResource"], "read", &args)
+	read := "o.id IN (" + t.bookableResources(&args, "create") + ")"
 	var allowed bool
 	err := t.QueryRow(t.ctx, `SELECT EXISTS(SELECT FROM `+edgeTable("TaskBoard", "resources")+` req
  JOIN `+objectTable("PlanningResource")+` o ON o.id=req.target_id

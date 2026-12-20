@@ -3885,6 +3885,10 @@
             },
             "description": "Visible nonblocking field problems. Refresh these on detail reads and successful saves. Absence of warnings clears earlier warnings."
           },
+          "bookingRestricted": {
+            "type": "boolean",
+            "description": "This planning resource is unavailable for booking by the current user. It can still be readable for configuration."
+          },
           "ruleStates": {
             "type": "object",
             "additionalProperties": {

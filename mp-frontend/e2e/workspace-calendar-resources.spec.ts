@@ -226,6 +226,7 @@ test('booking choices distinguish roles by folder and omit ongoing work', async 
     category(project, 'Arranging', false), category(mix, 'Mixing', true), category(studio, 'Recording', true),
   ] } }))
   await page.route('**/api/web/records/PlanningResource/query', route => route.fulfill({ json: { items: [
+    { ...row, id: task, bookingRestricted: true, values: { ...row.values, name: 'Forbidden role' } },
     profession(projectRole, project), profession(mixRole, mix, false), profession(resource, studio),
   ] } }))
   await page.route('**/api/web/planning/calendar', route => {
@@ -245,6 +246,7 @@ test('booking choices distinguish roles by folder and omit ongoing work', async 
   const manual = page.getByRole('option', { name: 'Mixing · Alex' })
   await expect(manual).toBeVisible()
   await expect(page.getByRole('option', { name: /Arranging/ })).toHaveCount(0)
+  await expect(page.getByRole('option', { name: /Forbidden role/ })).toHaveCount(0)
   await manual.click()
   if (await manual.isVisible()) await page.keyboard.press('Escape')
   await form.getByRole('combobox', { name: 'Unscheduled task' }).click()

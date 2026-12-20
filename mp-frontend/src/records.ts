@@ -23,6 +23,7 @@ export const recordRow = recordImages.extend({
   version,
   values: attributes,
   relatedValues: attributes.optional(),
+  bookingRestricted: z.boolean().optional(),
   warnings: z.array(issue).optional(),
   ruleStates: z.record(z.string(), z.object({
     visible: z.boolean().optional(), required: z.boolean().optional(), editable: z.boolean().optional(),

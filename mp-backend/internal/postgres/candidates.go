@@ -88,6 +88,9 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	}
 	required := t.relationFilter(owner, key, target)
 	inverse := t.relationFilter(target, b.InverseFor(target), owner)
+	if owner == "Task" && (key == "requestedPerformers" || key == "requestedResources") {
+		plan.from += " AND o.id IN (" + t.bookableResources(&plan.args, "create") + ")"
+	}
 	if owner == "Task" && (key == "relatedTasks" || key == "predecessors" || key == "successors") {
 		plan.from += " AND o.id<>" + addArg(&plan.args, ref.ID) + "::uuid"
 	}

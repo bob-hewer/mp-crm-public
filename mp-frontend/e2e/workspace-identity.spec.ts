@@ -8,6 +8,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
   const userId = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
   const revision = '4'.repeat(64)
+  const studio = '39b872e7-9ef8-4a8f-a6cc-1bf43b3db027'
   const actions = ['read', 'update']
   const definition = {
     objects: { ownerField: 'createdBy', actions: {
@@ -70,7 +71,11 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       default: return route.fallback()
     }
   })
+  await page.route('**/api/web/records/PlanningResource/query', route => route.fulfill({ json: {
+    items: [{ id: studio, version: 1, values: { name: 'Studio' } }],
+  } }))
   const read = { roleId: id, action: 'read', scope: 'group' }
+  const managed = ['read', 'create', 'update', 'delete', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))
   const objects = ['Invoice', 'Delivery', 'Task', 'TaskList', 'TaskFolder', 'TaskBoard', 'TaskStage', 'TaskType',
     'PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy', ...Array.from({ length: 10 }, (_, index) => 'Note' + index)]
   const defaults = { ownerField: 'createdBy', availableScopes: ['all', 'own'], grants: [] }
@@ -97,10 +102,10 @@ test('a role card assigns a specific member and publishes a revision-bound resou
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     expect(req.postDataJSON()).toEqual({ revision, definition: { ...definition,
       admin: { ...definition.admin, crm: { read: false }, tasks: { read: false } },
-      files: { logs: { read: true, delete: false } } },
+      files: { logs: { read: true, delete: false } }, deniedBookingResources: [studio] },
       policies: {
         Task: [{ roleId: id, action: 'read', scope: 'all', fieldAccess: { deadline: 'none' } }],
-        TaskBoard: ['read', 'create', 'update', 'delete', 'relate'].map(action => ({ roleId: id, action, scope: 'all' })),
+        TaskBoard: managed, Booking: managed, Occupancy: managed, PlanningResource: [managed[0]], ResourceSection: [managed[0]],
         Invoice: [read, { roleId: id, action: 'comment', scope: 'own' }],
         Delivery: [{ roleId: id, action: 'read', scope: 'group', fieldAccess: { fee: 'own' } }, { roleId: id, action: 'create', scope: 'all' }],
       } })
@@ -192,13 +197,24 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       await expect(table.getByRole('combobox', { name: 'Edit · Task · Deadline' })).toHaveCount(0)
       const services = dialog.getByRole('table', { name: 'Management' })
       await expect(services.getByRole('rowheader')).toHaveText([
-        'Shared lists', 'Shared folders', 'Boards', 'Board columns', 'Task types', 'Resources',
+        'Shared lists', 'Shared folders', 'Boards', 'Board columns', 'Task types', 'Resources', 'Booking',
       ])
       const boards = services.getByRole('combobox', { name: 'Management · Boards' })
       await boards.click()
       await expect(page.getByRole('option')).toHaveText(['No', 'Yes'])
       await page.getByRole('option', { name: 'Yes' }).click()
       await expect(boards).toHaveText('Yes')
+      await services.getByRole('button', { name: 'Booking' }).click()
+      await expect(services.getByText('Studio')).toBeVisible()
+      const exception = services.getByRole('combobox', { name: 'Management · Studio' })
+      await expect(exception).toHaveCount(0)
+      await services.getByRole('combobox', { name: 'Management · Booking' }).click()
+      await page.getByRole('option', { name: 'Yes' }).click()
+      await exception.click()
+      await expect(page.getByRole('option')).toHaveText(['Same as section', 'No'])
+      await page.getByRole('option', { name: 'No' }).click()
+      await expect(exception).toHaveText('No')
+      await expect(services.getByRole('combobox', { name: 'Management · Resources' })).toHaveText('No')
     }
     await dialog.getByRole('switch').click()
     await expect(dialog.getByRole('switch')).not.toBeChecked()

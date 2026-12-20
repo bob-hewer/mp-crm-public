@@ -140,6 +140,7 @@ function ResourceRelation(props: Props) {
   const fields = schema && ['name', 'kind', 'section'].filter(key => schema.fields[key])
   const { onSearch, items, failed } = useCandidates(props, fields, source.isPending)
   const candidates = items.filter(item => {
+    if (item.bookingRestricted) return false
     // The source-specific candidate endpoint also enforces the request filter
     // when the resource type is unavailable to this user.
     if (!schema?.fields.kind || item.ruleStates?.kind?.visible === false) return true

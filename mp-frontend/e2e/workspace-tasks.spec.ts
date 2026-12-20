@@ -1155,7 +1155,10 @@ test('the task calendar uses the imported date and priority fields without remov
   const fields = { ...schema.fields, start: scalar('start', 'datetime'), end: scalar('end', 'datetime'),
     allDay: scalar('allDay', 'boolean'), duration: scalar('duration', 'integer'),
     priority: { ...field('priority', 'enum'), settings: { options: [{ key: 'high', label: 'high', color: '#c2410c' }] } } }
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [{ object: 'Task', navigation: true, actions }] } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: true, actions },
+    ...['Booking', 'Occupancy', 'PlanningResource'].map(object => ({ object, navigation: false, actions: ['read'] })),
+  ] } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields } }))
   await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: {

@@ -207,7 +207,7 @@ func imageBound(v *fieldtypes.ImageVariant) int {
 
 func queryPageBound(rows []records.Row, remaining int) (int, bool) {
 	for _, row := range rows {
-		if len(row.Warnings) > 0 || len(row.RuleStates) > 0 {
+		if row.BookingRestricted || len(row.Warnings) > 0 || len(row.RuleStates) > 0 {
 			return 0, false
 		}
 		remaining -= 64 + escapedBound(row.ID) + queryValueBound(row.Values, 0) // fixed keys, quotes, braces and version

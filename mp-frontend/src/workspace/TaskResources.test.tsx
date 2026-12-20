@@ -26,6 +26,7 @@ it('skips ongoing work and hidden calendar defaults, allowing explicit selection
       { id: category, version: 1, values: { name: 'Sessions', requiresPresence: true } },
     ] })
     if (path.endsWith('/PlanningResource/query')) return Response.json({ items: [
+      { id: studio, version: 1, bookingRestricted: true, values: { name: 'Restricted' } },
       { id: hidden, version: 2, values: { name: 'Equipment', kind: 'equipment', showInCalendar: false } },
       { id: role, version: 1, values: { name: 'Arranger', kind: 'person', sectionId: department }, relationAccess: { section: { canOpen: true } } },
       { id: second, version: 3, values: { name: 'Engineer', kind: 'person', sectionId: category }, relationAccess: { section: { canOpen: true } } },
@@ -41,7 +42,7 @@ it('skips ongoing work and hidden calendar defaults, allowing explicit selection
   const client = new QueryClient()
   const { rerender } = render(<QueryClientProvider client={client}><Host /></QueryClientProvider>)
   expect(await screen.findByText('Engineer')).toBeVisible()
-  rerender(<QueryClientProvider client={client}><Host ids={[role, hidden]} /></QueryClientProvider>)
+  rerender(<QueryClientProvider client={client}><Host ids={[role, hidden, studio]} /></QueryClientProvider>)
   expect(await screen.findByText('Equipment')).toBeVisible()
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/records/PlanningResource/query', '/api/web/records/ResourceSection/query'])
 })
