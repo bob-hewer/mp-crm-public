@@ -44,6 +44,8 @@ type Config struct {
 const (
 	defaultPostgresPort = "5432"
 	defaultRedisPort    = "6379"
+	maxUploadMiB        = fieldtypes.MaxSafeInteger >> 20
+	maxSessionMinutes   = uint64(math.MaxInt64 / int64(time.Minute))
 )
 
 type PostgresConfig struct {
@@ -114,8 +116,8 @@ func validate(path string, loaded startup) (Config, error) {
 	// Receipts expose size as an exact JSON integer. Check the bound before
 	// converting MiB to bytes so the shift cannot overflow.
 	uploadMiB, err := strconv.ParseUint(loaded.public("MAX_UPLOAD_SIZE_MIB", strconv.FormatInt(storage.DefaultUploadLimit>>20, 10)), 10, 64)
-	if err != nil || uploadMiB == 0 || uploadMiB > uint64(fieldtypes.MaxSafeInteger>>20) {
-		return Config{}, fmt.Errorf("MAX_UPLOAD_SIZE_MIB must be a whole number between 1 and %d", fieldtypes.MaxSafeInteger>>20)
+	if err != nil || uploadMiB == 0 || uploadMiB > uint64(maxUploadMiB) {
+		return Config{}, &InvalidSetting{Name: "MAX_UPLOAD_SIZE_MIB", Code: "invalid_upload_limit"}
 	}
 	cfg.MaxUploadBytes = int64(uploadMiB) << 20
 	cfg.SessionTTL, err = parseMinutes("SESSION_TTL_MINUTES", loaded.public("SESSION_TTL_MINUTES", "1440"), 1)
@@ -132,7 +134,7 @@ func validate(path string, loaded startup) (Config, error) {
 	case "false":
 		cfg.SessionSlidingExpiration = false
 	default:
-		return Config{}, errors.New("SESSION_SLIDING_EXPIRATION must be true or false")
+		return Config{}, &InvalidSetting{Name: "SESSION_SLIDING_EXPIRATION", Code: "invalid_session_sliding"}
 	}
 	cfg.WorkflowHTTPOrigins, err = integrations.ParseWorkflowOrigins(loaded.public("WORKFLOW_HTTP_ORIGINS", ""))
 	if err != nil {
@@ -152,7 +154,7 @@ func validate(path string, loaded startup) (Config, error) {
 	rawOrigin := loaded.public("HTTP_TRUSTED_ORIGIN", defaultOrigin)
 	if cfg.HTTPEnabled {
 		if proxy != "" && !validOriginHost(proxy) {
-			return Config{}, errors.New("HTTP_TRUSTED_PROXY must be one proxy hostname or IP address")
+			return Config{}, &InvalidSetting{Name: "HTTP_TRUSTED_PROXY", Code: "invalid_host"}
 		}
 		cfg.HTTPTrustedProxy = proxy
 		if !validHost(host) {
@@ -355,10 +357,13 @@ func parsePort(name, value string) (int, error) {
 }
 
 func parseMinutes(name, value string, minMinutes uint64) (time.Duration, error) {
-	const maxMinutes = uint64(math.MaxInt64 / int64(time.Minute))
 	minutes, err := strconv.ParseUint(value, 10, 64)
-	if err != nil || minutes < minMinutes || minutes > maxMinutes {
-		return 0, fmt.Errorf("%s must be a whole number of minutes between %d and %d", name, minMinutes, maxMinutes)
+	if err != nil || minutes < minMinutes || minutes > maxSessionMinutes {
+		code := "invalid_session_ttl"
+		if minMinutes == 0 {
+			code = "invalid_session_idle"
+		}
+		return 0, &InvalidSetting{Name: name, Code: code}
 	}
 	return time.Duration(minutes) * time.Minute, nil
 }

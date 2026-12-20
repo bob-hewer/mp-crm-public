@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"strconv"
 
 	"mpcrm/internal/iam"
@@ -21,7 +20,7 @@ func loadLoginLimits(value func(string, string) string) (iam.LoginLimits, error)
 		raw := value(s.env, strconv.Itoa(*s.target))
 		n, err := strconv.ParseUint(raw, 10, 31)
 		if err != nil || n == 0 {
-			return iam.LoginLimits{}, fmt.Errorf("%s must be an integer from 1 to 2147483647", s.env)
+			return iam.LoginLimits{}, &InvalidSetting{Name: s.env, Code: "invalid_attempts"}
 		}
 		*s.target = int(n)
 	}

@@ -99,6 +99,11 @@ func (i installation) launchChecked(ctx context.Context, admin *web.EnvironmentA
 	cfg, stateDir := i.cfg, i.dir
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if admin != nil {
+		if err := i.checkProxy(startup, *admin); err != nil {
+			return nil, err
+		}
+	}
 	db, err := postgres.Open(startup, cfg.Postgres)
 	if err != nil {
 		return nil, err
