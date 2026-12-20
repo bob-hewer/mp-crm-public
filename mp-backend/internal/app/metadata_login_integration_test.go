@@ -469,6 +469,14 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)
 	}
+	t.Run("role copy", func(t *testing.T) {
+		admin, member := *browser, *browser
+		admin.t, member.t = t, t
+		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+		var operator struct{ CSRFToken string }
+		admin.call("GET", auth+"session", "", nil, 200, &operator)
+		checkRoleCopy(t, admin, member, operator.CSRFToken, session.CSRFToken, uid)
+	})
 	t.Run("role publishes independent modules and grants together", func(t *testing.T) {
 		admin, member := *browser, *browser
 		admin.t, member.t = t, t
@@ -499,6 +507,9 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			}
 			return view
 		}
+		assertEmptyRole(t, read())
+		member.call("GET", "/api/web/records/ProjectSite", "", nil, 403, nil)
+		public.call("GET", public.recordsPath("ProjectSite"), nil, 403, nil)
 		// A resource restriction is part of the role publication for both
 		// transports. Toggling booking keeps the exception in the role.
 		var studio records.Row
@@ -846,10 +857,19 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		if !base.Definition.Admin["crm"]["read"] {
 			t.Fatal("editor did not show effective module grant")
 		}
+		admin.call("POST", endpoint+"/copy", operator.CSRFToken, marshal(map[string]string{
+			"revision": base.Revision, "key": "overrideReader", "name": "Override reader",
+		}), 201, nil)
+		base = read()
 		base.Definition.Admin["crm"]["read"] = false
 		command := map[string]any{"revision": base.Revision, "definition": base.Definition}
 		admin.call("PUT", endpoint, operator.CSRFToken, marshal(command), 204, nil)
 		member.call("GET", "/api/web/records/ProjectSite/schema", "", nil, 403, nil)
+		var inherited metadata.RoleInspection
+		admin.call("GET", "/api/web/admin/acl/roles/overrideReader", "", nil, 200, &inherited)
+		if !inherited.Definition.Admin["crm"]["read"] {
+			t.Fatal("role copy lost an effective module override")
+		}
 		denied := read()
 		for _, actions := range denied.Definition.Admin {
 			for action := range actions {
@@ -913,7 +933,15 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 
 		var role records.Row
 		admin.call("POST", "/api/web/records/Role", adminSession.CSRFToken, []byte(fmt.Sprintf(`{"values":{"key":"groupContributor","name":"Group contributor","users":[{"id":%q},{"id":%q}]}}`, who.SubjectID, peerSession.SubjectID)), 201, &role)
-		admin.call("GET", acl, "", nil, 200, &policy) // Creating the role published its initial grants.
+		const rolePath = "/api/web/admin/acl/roles/groupContributor"
+		var inspection metadata.RoleInspection
+		admin.call("GET", rolePath, "", nil, 200, &inspection)
+		inspection.Definition.Admin["crm"]["read"] = true
+		admin.call("PUT", rolePath, adminSession.CSRFToken, marshal(map[string]any{
+			"revision": inspection.Revision, "definition": inspection.Definition,
+			"policies": map[string][]metadata.RoleGrant{"User": {{RoleID: role.ID, Action: "read", Scope: "all"}}},
+		}), 204, nil)
+		admin.call("GET", acl, "", nil, 200, &policy)
 		policy.Grants = append(grantsForRole(policy.ObjectACL, metadata.GeneralRoleID),
 			metadata.RoleGrant{RoleID: role.ID, Action: "create", Scope: "group"},
 			metadata.RoleGrant{RoleID: role.ID, Action: "read", Scope: "group"})
@@ -984,8 +1012,6 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		change(true, false)
 		// Saving another action through the role editor must preserve the
 		// existing group grants without offering that scope for a new one.
-		const rolePath = "/api/web/admin/acl/roles/groupContributor"
-		var inspection metadata.RoleInspection
 		admin.call("GET", rolePath, "", nil, 200, &inspection)
 		current := inspection.Policies[name]
 		if slices.Contains(current.AvailableScopes, "group") || current.GroupField != "" {

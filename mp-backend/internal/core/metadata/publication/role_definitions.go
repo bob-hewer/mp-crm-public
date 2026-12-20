@@ -187,7 +187,7 @@ func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending met
 	roles[general] = metadata.GeneralRoleID
 	var edits []roleChange
 	var recipe *metadata.RoleTemplate
-	// Materialize General first. Subsequent role creation copies the active role.
+	// Materialize General first for legacy roles without a definition.
 	order := []string{general}
 	for _, key := range slices.Sorted(maps.Keys(roles)) {
 		if key != general {
@@ -213,6 +213,8 @@ func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending met
 			current, err = metadata.DecodeRoleDefinition(key, raw)
 		} else if key == general {
 			current, err = metadata.ReadGeneralRoleTemplate(src.factory)
+		} else if pending[key] != "" {
+			current = c.EmptyRoleDefinition()
 		} else {
 			current = defs[general]
 		}

@@ -105,6 +105,10 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	admin.call("POST", manager, object{"revision": published.Revision, "objects": map[string]json.RawMessage{"JobSample": json.RawMessage(`{"fields":{"memo":{"type":"short_text"},"limited":{"type":"short_text","settings":{"maxLength":5}}}}`)}}, 200, nil)
 	var role records.Row
 	admin.call("POST", admin.recordsPath("Role"), object{"values": object{"name": "Batch reader", "key": "batchReader", "users": []object{{"id": memberID}}}}, 201, &role)
+	admin.grantRole("batchReader", func(def *metadata.RoleTemplate) {
+		def.Admin["crm"]["read"] = true
+		def.Admin["tasks"]["read"] = true
+	}, map[string][]string{"Task": {"read", "update"}})
 	setRead := func(grant bool) {
 		t.Helper()
 		rows := []records.RoleGrant{}
