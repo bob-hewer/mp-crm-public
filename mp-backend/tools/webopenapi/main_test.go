@@ -539,6 +539,13 @@ func TestWebContract(t *testing.T) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
 	}
+	validate := op("/records/{object}/{id}/validate", "post")
+	check := schemas["ValidateRecord"]
+	if !strings.Contains(dump(validate["requestBody"]), "ValidateRecord") || check["additionalProperties"] != false ||
+		dump(check["required"]) != `["version","values"]` || len(check["properties"].(obj)) != 3 ||
+		check["properties"].(obj)["related"] == nil || public.Components.Schemas["ValidateRecord"] != nil {
+		t.Fatal("validation accepts only version, values and related records", validate, check)
+	}
 	copyRole := op("/admin/acl/roles/{key}/copy", "post")
 	if !strings.Contains(dump(copyRole["requestBody"]), "RoleCopy") || dump(copyRole["security"]) != `[{"csrf":[],"session":[]}]` ||
 		!strings.Contains(dump(copyRole["responses"].(obj)["201"]), "RecordId") || copyRole["responses"].(obj)["409"] == nil ||
