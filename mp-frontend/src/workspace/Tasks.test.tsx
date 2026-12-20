@@ -24,6 +24,12 @@ const task = { id: first, version: 3, values: { name: 'Prepare notes', status: '
 const failures = () => Response.json({ error: 'unavailable' }, { status: 503 })
 const props = { dark: false, csrfToken: 'session' }
 
+function scrollToEnd() {
+  const viewport = document.querySelector('[data-list-scroll]')!
+  Object.defineProperty(viewport, 'clientHeight', { value: 320 })
+  fireEvent.scroll(viewport)
+}
+
 function setup(language = 'en') {
   const client = new QueryClient()
   const i18n = createI18n([language])
@@ -193,7 +199,7 @@ it('loads the inbox in server order, opens cards by click or Enter and starts ea
   expect(screen.getByText('New assignment')).toBeVisible()
   expect(screen.getByRole('tab', { name: 'List' })).toHaveTextContent(/^List$/)
   expect(document.querySelector('time')).toHaveAttribute('datetime', task.values.deadline)
-  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  scrollToEnd()
   const title = await screen.findByRole('button', { name: second })
   title.focus()
   await userEvent.keyboard('{Enter}')
@@ -241,7 +247,7 @@ it('nests visible tasks across pages and changes hierarchy through the list tab 
   await screen.findByText('Prepare notes')
   expect(item()).not.toHaveAttribute('data-parent')
   expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute('aria-selected', 'true')
-  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  scrollToEnd()
   await screen.findByText('Conference')
   expect(item()).toHaveAttribute('data-parent', second)
   expect(item()).not.toHaveAttribute('tabindex')
@@ -266,8 +272,10 @@ it('retries the failed page and never falls back to all tasks on an invalid scop
   const { rerender } = render(<Tasks {...props} scope={list} open={vi.fn()} />, { wrapper })
   await screen.findByRole('alert')
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'More' }))
+  await screen.findByText('Prepare notes')
+  scrollToEnd()
   await screen.findByRole('alert')
+  expect(screen.getByText('Prepare notes')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   await screen.findByText(second)
   expect(calls().map(call => call.body.offset)).toEqual([0, 0, 5, 5])

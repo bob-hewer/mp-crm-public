@@ -1868,7 +1868,7 @@ it('drops gallery thumbnails after the side card publishes a layout without its 
   expect(gallery.close).not.toHaveBeenCalled()
 })
 
-it('uses live selection and actual short-page offsets in the list, then opens a gallery record', async () => {
+it('continues a live list by cursor while Gallery still uses actual short-page offsets', async () => {
   const connect = live()
   const filter = { field: 'name', op: 'eq', value: 'First' }
   const sort = [{ field: 'name' }]
@@ -1880,18 +1880,31 @@ it('uses live selection and actual short-page offsets in the list, then opens a 
   list.page(1, 'First', 'next')
   expect(await screen.findByRole('listitem')).toHaveTextContent('First')
   await option('Single line')
-  await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+  expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+  calls.mockResolvedValueOnce(Response.json({ items: [{ id: second, version: 1, values: { name: 'Second' } }] }))
+  const viewport = document.querySelector('[data-list-scroll]')!
+  Object.defineProperty(viewport, 'clientHeight', { value: 320 })
+  fireEvent.scroll(viewport)
+  fireEvent.scroll(viewport)
+  await screen.findByText('Second')
+  expect(screen.getByText('First')).toBeVisible()
+  expect(calls).toHaveBeenCalledTimes(2)
+  expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/query')
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    fields: ['name'], limit: 50, includeAvatar: false, includeCover: false, includeRuleStates: true, cursor: 'next', filter, sort,
+  })
+  await option('Gallery · for me')
+  expect(list.close).not.toHaveBeenCalled()
+  expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: false, includeCover: false, offset: 0, filter, sort } })
+  expect(list.sent.at(-1)).not.toHaveProperty('query.includeTotal')
+  expect(list.sent).toHaveLength(1)
+  await userEvent.click(await screen.findByRole('button', { name: 'Next' }))
   expect(list.sent.at(-1)).toMatchObject({ query: { offset: 1, filter, sort } })
   expect(screen.queryByText('First')).toBeNull()
   list.page(2, 'Second')
   await userEvent.click(screen.getByRole('button', { name: 'Back' }))
   expect(list.sent.at(-1)).toMatchObject({ query: { offset: 0 } })
   list.page(3, 'First', 'next')
-  await option('Gallery · for me')
-  expect(list.close).not.toHaveBeenCalled()
-  expect(list.sent).toHaveLength(3)
-  expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: false, includeCover: false, offset: 0, filter, sort } })
-  expect(list.sent.at(-1)).not.toHaveProperty('query.includeTotal')
   const article = await screen.findByRole('article')
   expect(article.querySelector('[data-image-mode]')).toBeNull()
   const card = within(article)
@@ -1900,8 +1913,78 @@ it('uses live selection and actual short-page offsets in the list, then opens a 
   calls.mockResolvedValueOnce(Response.json({ count: 1, token: second }))
   await option('Bulk operations')
   await screen.findByRole('dialog', { name: 'Bulk operations' })
-  await waitFor(() => expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/selections'))
-  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({ filter })
+  await waitFor(() => expect(calls.mock.calls[2][0]).toBe('/api/web/records/Order/selections'))
+  expect(JSON.parse(String(calls.mock.calls[2][1].body))).toEqual({ filter })
+})
+
+it('cancels a pending continuation when Gallery reuses the live first page', async () => {
+  const connect = live()
+  const { calls } = await open()
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'First', 'pending')
+  let finish!: (response: Response) => void
+  calls.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const viewport = document.querySelector('[data-list-scroll]')!
+  Object.defineProperty(viewport, 'clientHeight', { value: 320 })
+  fireEvent.scroll(viewport)
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
+  const signal = calls.mock.calls[1][1].signal
+  expect(signal?.aborted).toBe(false)
+  await option('Gallery · for me')
+  expect(signal?.aborted).toBe(true)
+  finish(Response.json({ items: [{ id: second, version: 1, values: { name: 'Late' } }] }))
+  expect(await screen.findByRole('article')).toHaveTextContent('First')
+  expect(screen.queryByText('Late')).toBeNull()
+  expect(socket.close).not.toHaveBeenCalled()
+})
+
+it('rebuilds later list pages from a changed live boundary and drops them on revocation', async () => {
+  const connect = live()
+  const { calls } = await open()
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'First', 'after-first')
+  const third = 'ad3058a5-f919-4724-ba4a-fadc3551cf11'
+  const next = { id: second, version: 1, values: { name: 'Second' } }
+  const last = { id: third, version: 1, values: { name: 'Third' } }
+  calls.mockResolvedValueOnce(Response.json({ items: [next, last] }))
+  const viewport = document.querySelector('[data-list-scroll]')!
+  Object.defineProperty(viewport, 'clientHeight', { value: 320 })
+  fireEvent.scroll(viewport)
+  await screen.findByText('Third')
+  const frame = (data: object) => act(() => socket.onmessage?.({ data: JSON.stringify(data) }))
+  calls.mockResolvedValueOnce(Response.json({ items: [last] }))
+  frame({ type: 'update', cursor: 3, selection: 1,
+    page: { items: [next], order: [first, second], nextCursor: 'after-second' } })
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  expect(JSON.parse(String(calls.mock.calls[2][1].body))).toMatchObject({ cursor: 'after-second' })
+  const titles = () => screen.getAllByRole('listitem').map(row => row.textContent)
+  expect(titles()).toEqual(['First', 'Second', 'Third'])
+  calls.mockResolvedValueOnce(Response.json({ items: [{ ...last, version: 2, values: { name: 'Updated' } }] }))
+  frame({ type: 'update', cursor: 4, selection: 1, page: { items: [], nextCursor: 'after-second' } })
+  await screen.findByText('Updated')
+  expect(titles()).toEqual(['First', 'Second', 'Updated'])
+  frame({ type: 'revoked' })
+  expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+})
+
+it('leaves rows available for a continuation retry but clears them after lost read access', async () => {
+  const connect = live()
+  const { calls } = await open()
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'First', 'retry-here')
+  calls.mockResolvedValueOnce(Response.json({ error: 'unavailable' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ error: 'denied' }, { status: 403 }))
+  const viewport = document.querySelector('[data-list-scroll]')!
+  Object.defineProperty(viewport, 'clientHeight', { value: 320 })
+  fireEvent.scroll(viewport)
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(screen.getByRole('listitem')).toHaveTextContent('First')
+  await userEvent.click(retry)
+  await waitFor(() => expect(screen.queryByText('First')).toBeNull())
+  expect(calls.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init.body)).cursor)).toEqual(['retry-here', 'retry-here'])
 })
 
 it('launches only a published button for the active object or an explicit selection of rows', async () => {

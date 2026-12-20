@@ -108,7 +108,7 @@ export const capabilities = z.object({
   revision: z.string(),
   items: z.array(z.object({ id: z.guid(), version: z.int(), actions: z.string().array() })),
 })
-export async function readCapabilities({ schema, csrfToken }: Screen, ids: string[], trash = false, signal?: AbortSignal) {
+export async function readCapabilities({ schema, csrfToken }: Pick<Screen, 'schema' | 'csrfToken'>, ids: string[], trash = false, signal?: AbortSignal) {
   const result = capabilities.parse(await request('records/' + schema.object + '/capabilities', {
     method: 'POST', csrfToken, body: trash ? { ids, trash } : { ids },
   }, signal))

@@ -78,6 +78,8 @@ The initial `selection` is 1. Count each subsequent query sent on this socket. T
 
 The numeric frame `cursor` tracks the [commit journal](GO_HISTORY.md#live-cursors). It can repeat on a projection change or a clock tick. A linked value may change while the version of its source stays the same. Apply these updates even when both numbers are unchanged. Only a string continuation from `page.nextCursor` belongs in `query.cursor`.
 
+On the first page of an object list, `query.watchContinuation: true` asks the server to notify the browser when a recheck could affect later pages. It requires no cursor and an absent or zero offset. If the first page still has a continuation but its contents and metadata are unchanged, the update carries an empty `page.items` and the current `page.nextCursor`. This tells [CRM List](RECORD_VIEWS.md#connected-workspace) to refresh any loaded [continuations](QUERY_API_GO.md) through the browser query endpoint. The socket exposes no extra row IDs or values.
+
 | Member | Client action |
 | --- | --- |
 | `page.items` | Always present, possibly empty. Replace each returned row by ID. Remove old keys absent from the replacement. Apply link identity, title, navigation rights, image and related values together. |

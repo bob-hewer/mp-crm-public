@@ -335,7 +335,7 @@ function RecordViews(props: Props & {
   }
   const builtInBoard = builtin?.mode === 'board'
   // The list has its own server sort for page membership and a private
-  // manual order within each page. A table sort cannot lock the list.
+  // manual order among loaded rows. A table sort cannot lock the list.
   const order = rows === 'list' ? boardSort(schema, options.sort, selected?.sort)
     : builtInBoard ? boardSort(schema, options.sort, current.order) : current.order
   const pageFields = rows === 'list' ? listProjection(displaySchema, options) : fields

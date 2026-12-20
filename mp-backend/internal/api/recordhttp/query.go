@@ -27,9 +27,24 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 		}
 		delete(m, "tag")
 	}
+	// Only browser list continuations can request the live projection.
+	// Keep this option out of shared query inputs and nested selections.
+	rules, continuation := m["includeRuleStates"]
+	if continuation {
+		if p.KeyID != "" || route.search || rules != true {
+			return Result{}, records.ErrInvalid
+		}
+		delete(m, "includeRuleStates")
+	}
 	q, err := decodeQuery(m, route.search)
 	if err != nil {
 		return Result{}, err
+	}
+	if continuation {
+		if q.Cursor == "" || q.Fields == nil || q.ID != "" || q.Source != nil || q.CandidateField != "" || q.CountOnly {
+			return Result{}, records.ErrInvalid
+		}
+		q.LiveList = true
 	}
 	if _, err := q.TaskPlacement(route.Object, p.KeyID == ""); err != nil {
 		return Result{}, err
