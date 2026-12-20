@@ -537,7 +537,7 @@ it('adds service counts to a field-only layout and hides a forbidden file tree w
   expect(screen.getByRole('tab', { name: 'Intro' })).toBeVisible()
 })
 
-it('uses the primary fields and a single links section even for imported task layouts', async () => {
+it.each([true, false])('uses primary fields and one links section in imported task layouts (booking %s)', async canBook => {
   const many = { type: 'relation_many', multiple: true, create: true, update: true,
     relation: 'many', attributes: [], targets: ['PlanningResource'] }
   const dependency = { ...many, targets: ['Task'] }
@@ -561,14 +561,18 @@ it('uses the primary fields and a single links section even for imported task la
     requestedPerformers: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0cd', name: 'Director', canOpen: true }],
     requestedResources: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0ce', name: 'Studio', canOpen: true }],
   } }
-  mount(url => {
+  const client = new QueryClient()
+  const readable = canBook ? ['Booking', 'Occupancy', 'PlanningResource'] : ['PlanningResource']
+  const catalog = { revision: model.revision, items: readable.map(object => ({ object, navigation: false, actions: ['read'] })) }
+  client.setQueryData(['crm', 'catalog', undefined], catalog)
+  const fetch = mount(url => {
     if (url.endsWith('/TaskBoard/query')) return Response.json({ items: [{ id: nextID, version: 1,
       values: { resources: [...record.values.requestedPerformers, ...record.values.requestedResources] } }] })
     if (url === '/api/web/tasks/contexts') return Response.json({ items: [{ id: row.id, object: 'Deal', title: 'Design' }] })
-    if (url === '/api/web/records') return Response.json({ revision: model.revision, items: [] })
+    if (url === '/api/web/records') return Response.json(catalog)
     if (url.endsWith('/layouts/compact')) return response(layout, 3, model)
     throw new Error(url)
-  }, false, record, model)
+  }, false, record, model, undefined, undefined, client)
   await screen.findByText('Design')
   for (const name of ['completedAt', 'isCrmRoot', 'status']) {
     expect(document.querySelector('[data-placement="' + name + '"]')).toBeNull()
@@ -581,6 +585,13 @@ it('uses the primary fields and a single links section even for imported task la
   expect(document.querySelectorAll('[data-placement="predecessors"]')).toHaveLength(1)
   expect(screen.queryByRole('button', { name: 'Add waiting task' })).toBeNull()
   expect(screen.queryByText('Completed')).toBeNull()
+  if (!canBook) {
+    expect(screen.queryByRole('tab', { name: 'Resources' })).toBeNull()
+    expect(screen.queryByText('Director')).toBeNull()
+    expect(screen.queryByText('Studio')).toBeNull()
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/TaskBoard/query'))).toBe(false)
+    return
+  }
   await userEvent.click(await screen.findByRole('tab', { name: 'Resources' }))
   await screen.findByText('Director')
   await screen.findByText('Studio')
