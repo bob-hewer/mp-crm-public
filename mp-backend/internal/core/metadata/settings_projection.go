@@ -15,7 +15,7 @@ func (c *Catalog) ChangedSettings(prior *Catalog) []string {
 	objects, translations := len(a.Objects) != len(b.Objects), false
 	for key, after := range b.Objects {
 		before, exists := a.Objects[key]
-		if !bytes.Equal(before.Settings["translations"], after.Settings["translations"]) {
+		if changedTranslations(before, after) {
 			translations = true
 		}
 		if !exists || !reflect.DeepEqual(before.Fields, after.Fields) || !reflect.DeepEqual(before.Relations, after.Relations) {
@@ -50,6 +50,34 @@ func (c *Catalog) ChangedSettings(prior *Catalog) []string {
 		resources = append(resources, "catalogs")
 	}
 	return resources
+}
+
+// The calendar and task switches add translated captions to the source.
+// Compare the complete documents, including hidden captions. Exempt only
+// standard labels of newly generated fields, never edits to existing ones.
+func changedTranslations(before, after Object) bool {
+	old, next := before.Settings["translations"], after.Settings["translations"]
+	if bytes.Equal(old, next) {
+		return false
+	}
+	expected := map[string]Translation{}
+	var actual map[string]Translation
+	if len(old) > 0 && json.Unmarshal(old, &expected) != nil || json.Unmarshal(next, &actual) != nil {
+		return true
+	}
+	schedule := after.schedule()
+	for _, binding := range schedule.bindings() {
+		if _, exists := before.Fields[binding.key]; exists || *binding.field != binding.key {
+			continue
+		}
+		labels := expected["ru"]
+		if labels.Fields == nil {
+			labels.Fields = map[string]string{}
+		}
+		labels.Fields[binding.key] = binding.russian
+		expected["ru"] = labels
+	}
+	return !reflect.DeepEqual(expected, actual)
 }
 
 // RestrictSections limits a delegated manager response to the requested

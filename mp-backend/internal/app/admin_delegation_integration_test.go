@@ -284,6 +284,18 @@ func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish
 	translated := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"DelegatedNote":{"settings":{"translations":{"ru":{"label":"Документ"}}},"fields":{"label":{"type":"short_text"}}}}}`, objects.Revision))
 	member.call("POST", manager, subject.CSRFToken, translated, 403, nil)
 	member.call("POST", manager+"/preview", subject.CSRFToken, translated, 403, nil)
+	switches := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"DelegatedCalendar":{"settings":{"calendarEnabled":true}},"DelegatedTasks":{"settings":{"tasksEnabled":true}}}}`, objects.Revision))
+	member.call("POST", manager+"/preview", subject.CSRFToken, switches, 200, nil)
+	member.call("POST", manager, subject.CSRFToken, switches, 200, &saved)
+	for _, key := range []string{"DelegatedCalendar", "DelegatedTasks"} {
+		var schema records.RecordSchema
+		member.call("GET", "/api/web/records/"+key+"/schema", "", nil, 200, &schema)
+		if len(schema.Schedule) != 5 {
+			t.Fatalf("missing published schedule on %s", key)
+		}
+	}
+	manual := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"DelegatedCalendar":{"settings":{"calendarEnabled":true,"translations":{"ru":{"fields":{"scheduleStart":"Другое начало"}}}}}}}`, saved.Revision))
+	member.call("POST", manager, subject.CSRFToken, manual, 403, nil)
 	schema("metadata", "catalogs")
 	member.call("GET", manager, "", nil, 403, nil)
 	var captions metadata.ManagerView
