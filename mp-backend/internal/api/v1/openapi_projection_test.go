@@ -335,3 +335,18 @@ func TestOpenAPIDiscoveryFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAPITaskListAssignments(t *testing.T) {
+	list := integrations.Object{
+		ObjectActions: records.ObjectActions{Object: "TaskList", Actions: []string{"read", "update", "relate"}},
+		Fields:        map[string]integrations.Field{"sharingEnabled": {Type: "boolean", Update: true}},
+	}
+	spec, err := projectOpenAPI(integrations.Catalog{Revision: "revision", RecordRead: true, RecordWrite: true, Objects: []integrations.Object{list}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := objectAt(t, spec, "components", "schemas", "UpdateRecord_TaskList", "properties", "assignmentResolution")
+	if !reflect.DeepEqual(choice["required"], []string{"revision", "assigneeId"}) || choice["additionalProperties"] != false {
+		t.Fatal("incomplete assignment choice", choice)
+	}
+}
