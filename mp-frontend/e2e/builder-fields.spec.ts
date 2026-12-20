@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 import { saveDeal, savedDealEntry } from './object-save'
 import type { Layout } from '../src/workspace/schema'
@@ -963,6 +964,8 @@ test('two object editors merge independent choices and require review before rep
   const conflict = page.getByRole('alert')
   await expect(conflict).toContainText('Sale')
   await expect(conflict).toContainText('Purchase')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
+  await expect(page).toHaveURL('/crm/settings/Deal')
   await expect(name).toHaveValue('Purchase')
   await expect(page.getByText('Changes saved', { exact: true })).toHaveCount(0)
   expect(source.settings?.label).toBe('Sale')
@@ -1025,4 +1028,141 @@ test('a slow field refresh preserves the scrolled list and the next field dialog
   await expect(cell('Location')).toBeVisible()
   expect(source.fields?.line14.settings?.label).toBe('Reference')
   expect(source.fields?.line15.settings?.label).toBe('Location')
+})
+
+async function editDeal(page: Page, ...responses: (ReturnType<typeof gate> & { fail?: boolean })[]) {
+  const presentation = { create: true, detail: true, compact: true }
+  let source: Definition = {
+    settings: { label: 'Deal', historyEnabled: true, showNavigation: true },
+    fields: {
+      description: { type: 'rich_text', settings: { presentation } },
+      checklist: { type: 'checklist', settings: { presentation } },
+    },
+  }
+  const lead = { ...savedDealEntry({ settings: { label: 'Lead' } }), key: 'Lead', instance: false, overrideSource: {} }
+  let writes = 0
+  let version = revision
+  await page.route('**/api/web/admin/metadata', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: version, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(source), lead],
+    } })
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(version)
+    const response = responses[writes++]
+    await response?.promise
+    if (response?.fail) return route.fulfill({ status: 503, json: { error: 'metadata_unavailable' } })
+    version = writes.toString(16).padStart(64, '0')
+    source = body.objects.Deal
+    return route.fulfill({ json: { revision: version } })
+  })
+  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  return { writes: () => writes, toggle: (name: string) => page.getByRole('switch', { name, exact: true }) }
+}
+
+test('leaving the object editor for the profile waits for the latest queued edit', async ({ page }) => {
+  const first = gate()
+  const last = gate()
+  const { writes, toggle } = await editDeal(page, first, last)
+  await toggle('Description').click()
+  await expect.poll(writes).toBe(1)
+  await toggle('Checklist').click()
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  first.resolve()
+  await expect.poll(writes).toBe(2)
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  last.resolve()
+  await expect(page).toHaveURL('/crm/profile')
+  await page.goBack()
+  for (const name of ['Description', 'Checklist']) {
+    await expect(toggle(name)).toBeVisible()
+    await expect(toggle(name)).not.toBeChecked()
+  }
+})
+
+test('a failed departure keeps both object edits for retry without replaying the cancelled navigation', async ({ page }) => {
+  const failed = gate()
+  const { writes, toggle } = await editDeal(page, { ...failed, fail: true })
+  await toggle('Description').click()
+  await expect.poll(writes).toBe(1)
+  await toggle('Checklist').click()
+  const profile = page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true })
+  await profile.click()
+  failed.resolve()
+  const error = page.getByRole('alert')
+  await expect(error).toBeVisible()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await expect(toggle('Description')).not.toBeChecked()
+  await expect(toggle('Checklist')).not.toBeChecked()
+  await expect(page.getByText('Changes saved', { exact: true })).toHaveCount(0)
+  expect(writes()).toBe(1)
+  await error.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await profile.click()
+  await expect(page).toHaveURL('/crm/profile')
+  await expect(error).toHaveCount(0)
+  await page.goBack()
+  for (const name of ['Description', 'Checklist']) {
+    await expect(toggle(name)).toBeVisible()
+    await expect(toggle(name)).not.toBeChecked()
+  }
+})
+
+test('switching to permissions or returning to the object manager waits for publication without a discard prompt', async ({ page }) => {
+  const permissions = gate()
+  const catalog = gate()
+  await page.route('**/admin/acl/Deal', route => route.fulfill({ json: {
+    revision, grants: [], availableScopes: ['all'], defaultRoleId: '439d64f1-2432-4453-a3ba-911d5c9ca0cc',
+  } }))
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [] } }))
+  const { writes } = await editDeal(page, permissions, catalog)
+  const history = page.getByRole('switch', { name: 'History' })
+  const navigation = page.getByRole('switch', { name: 'Show in navigation' })
+  await history.click()
+  await page.getByRole('tab', { name: 'Permissions' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(history).toBeVisible()
+  permissions.resolve()
+  await expect(page.getByRole('button', { name: 'Save permissions' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await expect(history).not.toBeChecked()
+  await navigation.click()
+  await page.getByRole('button', { name: 'Object manager' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(navigation).toBeVisible()
+  catalog.resolve()
+  await expect(page).toHaveURL('/crm/settings')
+  await page.getByRole('row', { name: /Lead/ }).click()
+  await expect(page).toHaveURL('/crm/settings/Lead')
+  await page.goBack()
+  await page.getByRole('row', { name: /Deal/ }).click()
+  await expect(history).toBeVisible()
+  await expect(history).not.toBeChecked()
+  await expect(navigation).not.toBeChecked()
+  expect(writes()).toBe(2)
+})
+
+test('correcting an incomplete object name keeps the editor open after a blocked departure', async ({ page }) => {
+  const { writes } = await editDeal(page)
+  const name = page.getByRole('textbox', { name: 'Singular name' })
+  await name.fill('')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await name.fill('Quote')
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await name.fill('')
+  await page.getByRole('button', { name: 'Object manager' }).click()
+  const discard = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+  await discard.getByRole('button', { name: 'Cancel' }).click()
+  await expect(name).toHaveValue('')
+  await page.getByRole('button', { name: 'Object manager' }).click()
+  await discard.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(page).toHaveURL('/crm/settings')
+  await expect(page.getByRole('row', { name: /Quote/ })).toBeVisible()
+  expect(writes()).toBe(1)
 })

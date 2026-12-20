@@ -18,6 +18,7 @@ import { resetShell } from './appearance-model'
 import { Choice, useBuilderLabels } from './BuilderFields'
 import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
+import { usePageAutosave } from './AutosaveNavigation'
 import { PreferenceFeedback } from './PreferenceFeedback'
 import { usePreferenceAutosave } from './usePreferenceAutosave'
 import { useInputLabels } from './input-labels'
@@ -114,7 +115,8 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
     values: (data, patch) => patch.notifications ?
       { ...data.personal.values, notifications: resolvePreferences(data).notifications } : data[layer].values,
   })
-  useDraftGuard(time !== undefined || workspace.pending || save.isPending || unsavedTheme)
+  usePageAutosave(workspace.pending || time !== undefined, !!workspace.draft?.failure || time !== undefined)
+  useDraftGuard(save.isPending || unsavedTheme)
   const { data, edit } = workspace
   if (!data) return read.isError ? <div className="grid justify-items-start gap-2 p-4">
     <Alert dark={dark} tone="error" title={label('unknownFormat')} />
@@ -125,13 +127,13 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const overrides = editThemeValues(data[layer].values, workspace.draft?.patch ?? {})
   const values = resolvePreferences({ ...data, [layer]: { ...data[layer], values: overrides } })
   function setting(key: keyof PersonalSettings, title: string, field: ReactNode) {
+    const incomplete = key === 'taskDayStart' && time !== undefined
     return <div className="flex items-end gap-1">
       <div className="min-w-0 flex-1">{field}</div>
-      <ButtonControl iconOnly leading={<IconRestore />} appearance={action} label={label('reset') + ' · ' + title}
-        disabled={!Object.hasOwn(overrides, key)} onClick={() => {
-          if (key === 'taskDayStart') setTime(undefined)
-          edit({ [key]: undefined })
-        }} />
+      <ButtonControl iconOnly leading={<IconRestore />} appearance={action}
+        label={label(incomplete ? 'discardChanges' : 'reset') + ' · ' + title}
+        disabled={!incomplete && !Object.hasOwn(overrides, key)}
+        onClick={() => incomplete ? setTime(undefined) : edit({ [key]: undefined })} />
     </div>
   }
   const resetTheme = (key: 'mode' | 'locale', title: string) =>

@@ -167,9 +167,24 @@ test('personal lists keep comment and record links alongside their own keyboard 
   const comment = { ...favorite, id: notice, category: 'mention', commentId: notice }
   let read = false
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
-  await page.route('**/api/web/records/Deal/' + id + '**', route => route.fulfill({ json: {
-    id, version: 1, values: { name: 'Acme' },
+  const row = { id, version: 1, values: { name: 'Acme' } }
+  await page.route('**/api/web/records/Deal/' + id + '**', route => route.fulfill({ json: row }))
+  await page.route('**/api/web/records/Deal/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Deal/layouts/compact', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ status: 404 })
+  })
+  await page.route('**/api/web/records/Deal/capabilities', route => route.fulfill({ json: {
+    revision: candidate, items: [{ id, version: row.version, actions: object.actions }],
   } }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(data => {
+      if ('field' in JSON.parse(String(data))) return
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: 1, selection: ++selection,
+        page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
   await page.route('**/api/web/favorites?**', route => route.fulfill({ json: { items: [favorite] } }))
   await page.route('**/api/web/notifications**', route => {
     if (route.request().method() === 'POST') {
@@ -192,6 +207,7 @@ test('personal lists keep comment and record links alongside their own keyboard 
   await favorites.getByRole('link').press('Enter')
   await expect(page).toHaveURL('/crm/Deal/record/' + id)
   await expect(favorites).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Record' }).locator('[data-card-title]').getByRole('textbox')).toHaveValue('Acme')
 })
 
 test('transfer package keeps exact values, matches existing records and maps external references before confirmation', async ({ page }) => {
