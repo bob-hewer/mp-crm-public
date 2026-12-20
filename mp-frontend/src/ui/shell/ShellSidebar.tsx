@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type K
 import { Resizable } from 'react-resizable'
 import { IconPickerButton } from '../ColorIconField'
 import { Hint } from '../Hint'
-import { FeedbackLayer } from '../feedback/FeedbackLayer'
+import { FeedbackLayer, SaveFeedbackLayer } from '../feedback/FeedbackLayer'
 import { CheckboxControl } from '../ValueControls'
 import type { AvatarValue } from '../ControlAvatar'
 import { colorTransition } from '../button-preview'
@@ -289,7 +289,7 @@ export function ShellLayout({ locale, settings, dark, menu, rail, sidebar, tools
             collapsed={menu.collapsed} setCollapsed={menu.setCollapsed} />
         </div>
         <main data-testid="work-area" className="@container relative flex min-w-0 flex-1 flex-col [&_table]:border-t-0">
-          {children}
+          <SaveFeedbackLayer>{children}</SaveFeedbackLayer>
         </main>
         {tools}
         <div className="absolute inset-x-0 top-0" ref={portal} />
