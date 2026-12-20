@@ -14,11 +14,12 @@ type Props = {
   base: Publication
   proposal: Publication
   auto: boolean
+  onReview: (active: boolean) => void
   retry: (body: Publication) => void
   reload: () => void
 }
 
-export function BuilderConflict({ dark, csrfToken, base, proposal, auto, retry, reload }: Props) {
+export function BuilderConflict({ dark, csrfToken, base, proposal, auto, onReview, retry, reload }: Props) {
   const { action, t, b, problem } = useBuilderLabels(dark)
   const subject = useSubject()
   const objects = Object.keys(proposal.objects)
@@ -54,7 +55,15 @@ export function BuilderConflict({ dark, csrfToken, base, proposal, auto, retry, 
     started.current = true
     attempt(merged.value)
   }, [merged, independent])
-  if (independent || latest.isFetching) return null
+  // Reading the remote revision and rebasing independent changes are
+  // still part of the save. Cancel a pending departure only on review.
+  const reviewing = !independent && !latest.isFetching
+  useEffect(() => {
+    if (!reviewing) return
+    onReview(true)
+    return () => onReview(false)
+  }, [reviewing, onReview])
+  if (!reviewing) return null
   const format = (value: unknown) => value === undefined ? '—' : JSON.stringify(value)
   return <SaveFeedback dark={dark} tone="error" title={latest.error ? problem(latest.error) : b('reviewConflict')}
     description={merged?.conflicts.map(({ path, local, remote }) => <div key={JSON.stringify(path)}>

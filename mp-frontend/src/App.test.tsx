@@ -2,7 +2,7 @@ import { I18nProvider } from '@lingui/react'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, useLocation } from 'react-router'
+import { createMemoryRouter, RouterProvider, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { createI18n } from './i18n'
@@ -38,10 +38,11 @@ function mount(path: string, handler: (url: string, init?: RequestInit) => Respo
   vi.stubGlobal('fetch', fetcher)
   const client = new QueryClient()
   const { pathname, search, hash } = new URL(path, 'http://localhost')
+  const router = createMemoryRouter([{ path: '*', element: <><App /><Path /></> }], {
+    initialEntries: [{ pathname, search, hash, state }],
+  })
   render(<I18nProvider i18n={createI18n([language])}><QueryClientProvider client={client}>
-    <MemoryRouter initialEntries={[{ pathname, search, hash, state }]}>
-      <App /><Path />
-    </MemoryRouter></QueryClientProvider></I18nProvider>)
+    <RouterProvider router={router} /></QueryClientProvider></I18nProvider>)
   return fetcher
 }
 afterEach(() => {

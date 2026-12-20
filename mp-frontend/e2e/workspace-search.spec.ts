@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import { savedDealEntry } from './object-save'
 import { actions, fields, id, workspaceRoutes } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
@@ -415,4 +416,53 @@ test('the same global search opens from Tasks, Calendar and Trash', async ({ pag
     await expect(search).toBeFocused()
     await expect(button).toHaveAttribute('aria-current', 'page')
   }
+})
+
+test('opening a global result waits through an independent metadata conflict and returns to the saved object', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await workspaceRoutes(page)
+  await page.route('**/api/web/search', route => route.fulfill({ json: {
+    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }],
+  } }))
+  let release!: () => void
+  const first = new Promise<void>(resolve => { release = resolve })
+  const versions = ['a', 'b', 'c'].map(letter => letter.repeat(64))
+  let writes = 0
+  let source = { settings: { label: 'Deal', historyEnabled: true } }
+  await page.route('**/api/web/admin/metadata', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: versions[writes], relationTargets: [], fieldTypes: [], objects: [savedDealEntry(source)],
+    } })
+    const post = route.request().postDataJSON()
+    expect(post.revision).toBe(versions[writes])
+    if (++writes === 1) {
+      await first
+      source.settings.label = 'Quote'
+      return route.fulfill({ status: 409, json: { error: 'metadata_revision_conflict' } })
+    }
+    source = post.objects.Deal
+    return route.fulfill({ json: { revision: versions[writes] } })
+  })
+  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  const history = page.getByRole('switch', { name: 'History' })
+  await history.click()
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox', { name: 'Search' }).fill('First')
+  await dialog.getByRole('option', { name: /First/ }).click()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  release()
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue('First')
+  await expect(page).toHaveURL('/crm/Order/record/' + id)
+  expect(writes).toBe(2)
+  expect(source.settings).toMatchObject({ label: 'Quote', historyEnabled: false })
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/settings/Deal')
+  await expect(page.getByRole('textbox', { name: 'Singular name' })).toHaveValue('Quote')
+  await expect(history).not.toBeChecked()
 })

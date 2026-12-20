@@ -648,6 +648,8 @@ test('preserves personal input across workspace conflicts, discards on request a
   const conflict = page.getByRole('alert').filter({ hasText: 'Настройки на сервере изменились' })
   await expect(conflict).toBeVisible()
   await expect(conflict).toContainText('На сервере · 440')
+  await (await openUserMenu(page)).getByRole('link', { name: 'Профиль' }).click()
+  await expect(page).toHaveURL('/crm/preferences')
   await expect(conflict).toContainText('Ваше значение · 420')
   await expect(width).toContainText('420')
   expect(writes).toBe(1)
@@ -962,4 +964,89 @@ test('a late initial theme read keeps choices made while it was loading', async 
   await expect(page.getByText('Settings saved')).toBeVisible()
   expect(iam.preferences).toEqual({ mode: 'dark', locale: 'en', 'other.theme': true })
   expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(1)
+})
+
+test('browser Back waits for theme and workspace saves, with a reload warning only while pending', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { locale: 'ru', mode: 'light' }
+  const theme = gate()
+  const workspace = gate()
+  await page.route('**/api/web/theme/preferences', async route => {
+    await theme.promise
+    await route.fallback()
+  })
+  await page.route('**/api/web/workspace/preferences', async route => {
+    await workspace.promise
+    await route.fallback()
+  })
+  await page.goto('/crm/profile')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Интерфейс и регион' }).click()
+  const width = page.getByRole('combobox', { name: 'Ширина колонки канбана' })
+  await width.click()
+  await page.getByRole('option', { name: '420' }).click()
+  await page.getByRole('radio', { name: 'Тёмная тема' }).click()
+  const prompts: string[] = []
+  page.on('dialog', async native => {
+    prompts.push(native.type())
+    await native.dismiss()
+  })
+  await page.evaluate(() => window.location.reload())
+  await expect.poll(() => prompts).toEqual(['beforeunload'])
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/preferences')
+  const written = page.waitForResponse('**/api/web/workspace/preferences')
+  workspace.resolve()
+  await written
+  await expect(width).toContainText('420')
+  await expect(page).toHaveURL('/crm/preferences')
+  theme.resolve()
+  await expect(page).toHaveURL('/crm/profile')
+  await page.goForward()
+  await expect(page).toHaveURL('/crm/preferences')
+  await page.reload()
+  await expect(width).toContainText('420')
+  await expect(page.getByRole('radio', { name: 'Тёмная тема' })).toBeChecked()
+  expect(prompts).toEqual(['beforeunload'])
+})
+
+test('sign out waits for theme autosave and stays in the session when the write fails', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'light', locale: 'ru' }
+  const failed = gate()
+  await page.route('**/api/web/theme/preferences', async route => {
+    await failed.promise
+    await route.abort('failed')
+  }, { times: 1 })
+  await page.goto('/crm/profile')
+  const menu = await openUserMenu(page)
+  await menu.getByRole('radio', { name: 'Тёмная тема' }).click()
+  await menu.getByRole('button', { name: 'Выйти' }).click()
+  failed.resolve()
+  const error = page.getByRole('alert')
+  await expect(error).toContainText('Не удалось загрузить или сохранить тему')
+  expect(iam.state).toBe('authenticated')
+  await expect(page).toHaveURL('/crm/profile')
+  await error.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(iam.preferences.mode).toBe('dark')
+  expect(iam.state).toBe('authenticated')
+  await (await openUserMenu(page)).getByRole('button', { name: 'Выйти' }).click()
+  await expect(page).toHaveURL('/login')
+})
+
+test('an incomplete task time stays editable on departure and can be discarded without resetting the preference', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.goto('/crm/preferences')
+  const time = page.getByRole('textbox', { name: 'Начало дня для задач' })
+  await expect(time).toHaveValue('09:00')
+  await time.fill('12')
+  const profile = page.locator('[data-shell=menu]').getByRole('button', { name: 'Профиль' })
+  await profile.click()
+  await expect(page).toHaveURL('/crm/preferences')
+  await expect(time).toHaveValue(/^12/)
+  await page.getByRole('button', { name: /Отменить правки.*Начало дня/ }).click()
+  await expect(time).toHaveValue('09:00')
+  expect(iam.requests.some(request => request.method() === 'PUT')).toBe(false)
+  await profile.click()
+  await expect(page).toHaveURL('/crm/profile')
 })

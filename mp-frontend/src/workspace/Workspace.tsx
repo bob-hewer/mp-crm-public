@@ -21,6 +21,7 @@ import { ShellLayout, useShellMenu, type ShellMenuGroup } from '../ui/shell/Shel
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels, type Section } from '../ui/shell/shell-labels'
 import { changeSize } from '../ui/shell/shell-theme'
+import { AutosaveNavigation, useAfterAutosave } from './AutosaveNavigation'
 import { PreferenceFeedback } from './PreferenceFeedback'
 import { resolveShell } from './appearance-model'
 import { calendarSourceKey, defaultCalendarSource, taskCalendarSource, type CalendarSource } from './calendar-model'
@@ -92,6 +93,7 @@ function AccountMenu({ appearance, account, close, onSignOut }: Pick<Props, 'app
   const { i18n, input } = useLabels(dark)
   const labels = useShellLabels(appearance.locale)
   const { profile, failed, logout } = account
+  const afterSave = useAfterAutosave()
   return <>
     {failed ? <>
       <Alert tone="error" dark={dark} title={i18n._('auth.profileFailed')} />
@@ -106,14 +108,22 @@ function AccountMenu({ appearance, account, close, onSignOut }: Pick<Props, 'app
       <LayoutSettings close={close} />
     </>} preferences={<InterfaceSettings {...appearance} />}
       error={logout.isError && <Alert tone="error" dark={dark} title={i18n._('auth.signOutFailed')} />}
-      pending={logout.isPending} onSignOut={onSignOut} />
+      pending={logout.isPending} onSignOut={() => {
+        if (!afterSave) return onSignOut()
+        close()
+        afterSave(onSignOut)
+      }} />
   </>
 }
 
 export default function Workspace(props: Props) {
   const { subjectId } = props.session
   const storage = useMemo(() => workspaceStorage(subjectId), [subjectId])
-  return <WorkspaceStorageContext.Provider value={storage}><WorkspaceContent {...props} /></WorkspaceStorageContext.Provider>
+  return <WorkspaceStorageContext.Provider value={storage}>
+    <AutosaveNavigation theme={props.appearance.autosave}>
+      <WorkspaceContent {...props} />
+    </AutosaveNavigation>
+  </WorkspaceStorageContext.Provider>
 }
 
 // Keep all query data, mutations and open sockets inside the authenticated route.

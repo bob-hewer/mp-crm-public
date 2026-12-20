@@ -47,6 +47,7 @@ import type { CatalogOption } from '../ui/catalog-model'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { objectKey } from './schema'
 import { useTagCatalog } from './tag-catalog'
+import { useAfterAutosave, usePageAutosave } from './AutosaveNavigation'
 import { useAutosave } from './useAutosave'
 import { useBuilderCatalog, useObjectSource, usePublication } from './builder-publication'
 
@@ -127,6 +128,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
     else next()
   }
   useDraftGuard(dirty)
+  const leaveEditor = useAfterAutosave(leave) ?? leave
   const reload = () => leave(() => reset(value => value + 1))
   const result = useBuilderCatalog({
     locale: i18n.locale, admin, canManage, generation, enabled: !dirty || !!selected && selected !== 'new',
@@ -153,7 +155,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
       <div className="mx-auto grid max-w-[960px] gap-4">
         <header className="flex flex-wrap items-center gap-3">
           {selected && !directory && <ButtonControl label={b(languageObject ? 'translations' : 'catalog')} appearance={action} leading={<IconArrowLeft />}
-            onClick={() => leave(() => languageObject ? translate(undefined) : select(undefined))} />}
+            onClick={() => leaveEditor(() => languageObject ? translate(undefined) : select(undefined))} />}
           <h1 className="text-xl font-semibold">{selected === 'catalogs' ? b('optionCatalogs') : current ? caption(current) :
             selected === 'metadata' ? b('metadata') : selected === 'localization' ? b('translations') :
             data && creating ? b('newObject') : t('builder')}</h1>
@@ -185,7 +187,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
           </> :
           !current ? <Alert dark={dark} tone="error" title={t('denied')} /> :
             <Existing {...props} paused={!!pending} onPublished={saved} onAutosaved={key => saved(key, false)}
-              onReopen={async key => { await saved(key); reset(value => value + 1) }} leave={leave} onDirty={setDirty}
+              onReopen={async key => { await saved(key); reset(value => value + 1) }} leave={leaveEditor} onDirty={setDirty}
               key={[selected, generation, admin, canManage].join(':')} data={data} item={current}
               localization={Boolean(languageObject)} reload={reload} />}
         {target && operation && data && <ObjectActionDialog key={data.revision} {...props} item={target} revision={data.revision}
@@ -380,6 +382,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const [published, remember] = useState<{ draft: Publication; body: Publication }>()
   const lastWrite = useRef<typeof published>(undefined)
   const [reconciling, setReconciling] = useState(false)
+  const [review, setReview] = useState(false)
   const [dialogs, setDialogs] = useState(0)
   const register = useCallback(() => {
     setDialogs(count => count + 1)
@@ -434,6 +437,10 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const waiting = !!item && dirty && !busy && !editingField && !dialogs && !paused && !plan.id &&
     !tablesPublication.isError && !conflict && !confirm
   const { attempted, isCurrent, sending } = useAutosave(snapshot, waiting, () => submit(prepare && !!background))
+  const invalid = !!keyIssue || !!titleIssue || !name.trim() || problems.some(Boolean)
+  const needsInput = invalid || !!editingField || dialogs > 0 || paused ||
+    publish.isError && (!conflict || review) || tablesPublication.isError || plan.start.isError
+  usePageAutosave(!!item && !plan.id && (dirty || sending || busy), needsInput)
   useLayoutEffect(() => {
     if (!item || busy || sending || dialogs || dirty || incoming.revision === data.revision ||
       incoming.revision !== revision.current) return
@@ -633,7 +640,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     const local = publication()
     const proposal = pending(local)
     return <BuilderConflict dark={dark} csrfToken={csrfToken} base={baseline(proposal)} proposal={proposal}
-      auto={!reconciling} reload={reload} retry={body => {
+      auto={!reconciling} onReview={setReview} reload={reload} retry={body => {
         attempted.current = snapshot
         lastWrite.current = { draft: local, body }
         setReconciling(true)
@@ -642,7 +649,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   }
   function submit(inBackground = false) {
     check(true)
-    if (busy || keyIssue || titleIssue || !name.trim() || problems.some(Boolean)) return
+    if (busy || invalid) return
     attempted.current = snapshot
     if (!definitionDirty && placements.size) return tablesPublication.mutateAsync(revision.current)
     const local = publication()
