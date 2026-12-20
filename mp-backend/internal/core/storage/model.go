@@ -16,9 +16,10 @@ var (
 	ErrLeaseLost = errors.New("file repair lease lost")
 )
 
-// Connection exposes only the identity and label when serialized. List operations
+// Connection exposes only the identity, label and authorization mode when serialized. List operations
 // never load credentials. GetConnection supplies them to the internal adapter factory.
 type Connection struct {
+	OAuth  bool   `json:"oauth,omitempty"`
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Type   string `json:"type"`

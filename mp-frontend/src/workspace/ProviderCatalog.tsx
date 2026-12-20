@@ -30,7 +30,8 @@ export function ProviderIcon({ type }: { type: Adapter }) {
 
 const providers = ['google_drive', 's3', 'webdav'] as const
 
-export function ProviderCatalog({ dark, labels: s, connections, add }: {
+export function ProviderCatalog({ dark, labels: s, connections, add, oauthReady }: {
+  oauthReady: (type: Adapter) => boolean
   dark: boolean
   labels: (key: string) => string
   connections: { type: Adapter }[]
@@ -49,7 +50,7 @@ export function ProviderCatalog({ dark, labels: s, connections, add }: {
             <h3 className="flex items-center gap-2 font-semibold">{s(type)}
               {!!count && <Tag shape="badge" appearance={{ dark, border: action.border, variant: 'soft' }} label={String(count)} />}
             </h3>
-            <p className="mb-auto text-sm">{s(type + 'Hint')}</p>
+            <p className="mb-auto text-sm">{s(type + (oauthReady(type) ? 'OAuthHint' : 'Hint'))}</p>
             {add && <ButtonControl className="static! -ms-2 whitespace-normal! after:absolute after:inset-0" label={label}
               aria-label={label + ' ' + s(type)} leading={<IconPlus />} appearance={{ ...action, tone: 'accent' }}
               onClick={() => add(type)} />}

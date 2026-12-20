@@ -428,9 +428,24 @@ it('blocks a removed replica until a different connection is selected', async ()
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
 })
 
+it('keeps Google Drive and the existing connection visible when the installation client is removed', async () => {
+  mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/oauth' || target === 'GET admin/storage/assignments') return Response.json([])
+    expect(target).toBe('GET admin/storage/connections')
+    return Response.json([{ id, name: 'Drive archive', type: 'google_drive', oauth: true }])
+  })
+  expect(await screen.findByText('Drive archive')).toBeVisible()
+  expect(await screen.findByText(/configure OAuth for this service/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Replace credentials' })).toBeNull()
+  await click('Add another account Google Drive')
+  expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull()
+  expect(screen.getByLabelText('Service account key (JSON)')).toBeInTheDocument()
+})
+
 it('explains a changed storage destination and keeps replacement credentials private for correction', async () => {
   const path = 'admin/storage/connections'
   const fetch = mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/oauth') return Response.json([])
     if (target === 'GET ' + path) return Response.json([{ id, name: 'Accounting', type: 's3' }])
     if (target === 'GET admin/storage/assignments') return Response.json([])
     expect(target).toBe('PUT ' + path + '/' + id + '/credentials')
@@ -446,7 +461,7 @@ it('explains a changed storage destination and keeps replacement credentials pri
   expect(screen.getByLabelText('Secret access key')).toHaveAttribute('type', 'password')
   expect(screen.getByLabelText('Secret access key')).toHaveValue('new-secret')
   expect(screen.getByRole('alert')).not.toHaveTextContent('new-secret')
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(fetch).toHaveBeenCalledTimes(4)
 })
 
 it('keeps rejected origins in the form and can disable direct requests over a nonempty source', async () => {

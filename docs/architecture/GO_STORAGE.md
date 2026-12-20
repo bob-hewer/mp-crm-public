@@ -109,7 +109,7 @@ Each row shows primary and replica assignments by purpose. Matching names also s
 
 Use **Replace credentials** with the original destination and new credentials. The server checks the adapter’s destination and account rules before replacing the encrypted configuration. A mismatch leaves the previous configuration in place. Successful replacement preserves the ID, file references and assignments. The browser clears that row’s previous result, including a check in progress. Check again to confirm access.
 
-Select a [provider tile](../../mp-frontend/src/workspace/ProviderCatalog.tsx) to open a new S3, WebDAV or Google Drive form. Selecting it again starts a separate connection. Use **Add local folder** to register another directory on the installation disk. The Google Drive form reads a [service account JSON file](STORAGE_ADAPTERS.md#google-drive) up to 16 KiB into the dialog. Select a [shared drive or folder](#browse-and-create-cloud-folders) by ID. Replacing the file clears that choice. Existing Yandex Disk connections still support credential replacement for the same destination. Draft credentials stay out of the query cache and browser storage.
+Select a [provider tile](../../mp-frontend/src/workspace/ProviderCatalog.tsx) to open a new S3, WebDAV or Google Drive form. Selecting it again starts a separate connection. Use **Add local folder** to register another directory on the installation disk. When the installation has [Google OAuth credentials](STORAGE_ADAPTERS.md#google-sign-in), **Sign in with Google** opens consent and returns to the folder selector. Create a folder in My Drive or select one the application can access. For a shared drive, the Google Drive form also reads a [service account JSON file](STORAGE_ADAPTERS.md#google-drive) up to 16 KiB into the dialog. Select a [shared drive or folder](#browse-and-create-cloud-folders) by ID. Replacing the file clears that choice. Existing Yandex Disk connections still support credential replacement for the same destination. Draft credentials stay out of the query cache and browser storage.
 
 Saving refreshes the directory without writing assignments. Failed submissions keep the form open for correction. The list hides removal for the built-in disk and disables it for assigned destinations. Other rows require confirmation. The server also protects earlier files and pending repairs, even after reassignment.
 
@@ -129,7 +129,7 @@ All operations require a human browser session. Administrators have access, and 
 
 | Method and path | Request and result |
 | --- | --- |
-| `GET /api/web/admin/storage/connections` | Returns `200` with a JSON array of `{id,name,type}` objects shared by every purpose, including `local`. Configurations and credentials are write-only. |
+| `GET /api/web/admin/storage/connections` | Returns `200` with a JSON array of `{id,name,type}` objects shared by every purpose, including `local`. Connections using browser sign-in also have `oauth: true`. Configurations and credentials are write-only. |
 | `POST /api/web/admin/storage/connections` | JSON with `name`, `type`, optional relative `root` and adapter-specific `options`. Returns `201` with the public connection object. Creation does not change any assignment. |
 | `PUT /api/web/admin/storage/connections/{id}/credentials` | Send the complete adapter configuration (`type`, `root`, `options`) with replacement credentials for the same destination. Returns `204`. To switch destination, create a new connection. |
 | `DELETE /api/web/admin/storage/connections/{id}` | Removes an unused connection and its saved credentials. Returns `204`. A current assignment, stored file or repair referencing a connection prevents removal. The built-in connection is permanent. |
@@ -142,14 +142,31 @@ For example, create a local connection with `{"name":"Archive volume","type":"lo
 
 The web API returns `{"error":"<code>"}` on failure. Expect `400` for invalid configuration or assignment, `401` for failed authentication, `403` for a failed origin, CSRF or admin check, `404` for a missing connection, `409` for a duplicate or protected destination, `413` for a body above the request limit, `415` for a non-JSON body and `503` for an unavailable service. Connection configuration bodies are limited to 64 KiB and assignment bodies to 16 KiB. Send both assignment members, including an explicit `"replicaId":null` to remove the mirror. Rotation of the built-in `local` connection has no route.
 
+### Storage provider sign-in
+
+The [flow manager](../../mp-backend/internal/core/storage/oauth.go) keeps each setup on the server. The [browser](../../mp-frontend/src/workspace/storage-oauth.ts) sends only references, labels and folder IDs. Routes below are relative to `/api/web/admin/storage/`. All POSTs require `admin/storage:update`, the current session's CSRF token and a trusted origin. The callback only hands off a one-time reference. Provider network operations run outside settings transactions. Saving rechecks the update grant in the write transaction.
+
+| Operation | Contract |
+| --- | --- |
+| `GET oauth` | Requires read access. Returns the list of configured provider types, for example `["google_drive"]`. |
+| `POST oauth/start` | Send `type`, an optional draft `name` and, for replacement only, `connectionId`. Open the returned `url` in the current tab. The server builds the callback from its trusted origin. |
+| `GET oauth/google_drive/callback` | The provider returns `state` and a `code` or `error`. The top-level GET includes the installation's SameSite=Lax cookie. CRM consumes the session-bound state and returns HTTP 303 to `/crm/storage-connections#oauth=…` with referrer forwarding disabled. No provider response is echoed. |
+| `POST oauth/resume` | Send the fragment's `returnId` once. The browser clears the fragment before this request. CRM exchanges the code server-side and returns `type`, `name`, optional `connectionId` and `result` (`ready`, `cancelled` or `failed`). Only `ready` includes a `draftId`. No connection has been written. |
+| `POST oauth/save` | For a new connection, send `draftId`, `name` and the selected `folder` ID. For replacement send only `draftId`. CRM verifies the original account and folder. Returns 204 on success. A different account or duplicate destination returns 409. |
+| `POST oauth/cancel` | Send `draftId` to discard the setup. Returns 204. |
+
+State and the final draft each expire after ten minutes. The return reference lasts one minute. Each is bound to the initiating browser session. Saving consumes the draft even if the provider rejects the destination. A repeated callback, expired setup or daemon restart requires signing in again. Never log callback query strings at a reverse proxy. CRM stores neither authorization codes nor provider errors in the catalog, history or browser storage.
+
+The [storage migration](../OPERATIONS.md#updating-and-rolling-back) adds `mpcrm_filestore.connections.oauth`, defaulting to false on existing connections. Creation and replacement write this flag alongside the encrypted configuration so listing never has to load secrets. Assignments and destination identifiers remain unchanged. Removing installation credentials leaves the connections and encrypted configurations intact. Restore the same application credentials and check the connection before resuming use.
+
 ### Browse and create cloud folders
 
-These internal setup operations require a human session with `admin/storage:update`, a trusted origin, CSRF token and JSON body (up to 64 KiB). Both use POST so credentials stay out of URLs. Supply the proposed connection's credentials on each request. Folder browsing does not save credentials, register a connection or change an assignment. Creating a folder writes to the provider immediately, even if the administrator later abandons setup.
+These internal setup operations require a human session with `admin/storage:update`, a trusted origin, CSRF token and JSON body (up to 64 KiB). Both use POST so credentials stay out of URLs. For a new OAuth connection send `draftId` instead of both `type` and `options` on each request. For manual setup supply the proposed connection's credentials. Folder browsing does not save credentials, register a connection or change an assignment. Creating a folder writes to the provider immediately, even if the administrator later abandons setup.
 
 | Endpoint | JSON body | Success |
 | --- | --- | --- |
-| `POST /api/web/admin/storage/folders/list` | Required `type`, `options`. Optional strings `parent` and `cursor`. | `200` with `{"folders":[{"id":"…","name":"…"}]}` and optional `nextCursor`. |
-| `POST /api/web/admin/storage/folders/create` | Required `type`, `options` and `name`. Optional string `parent`. | `201` with the newly created folder's `id` and `name`. |
+| `POST /api/web/admin/storage/folders/list` | Require `draftId` or both `type` and `options`. Optional strings `parent` and `cursor`. | `200` with `{"folders":[{"id":"…","name":"…"}]}` and optional `nextCursor`. A Google folder with `readOnly: true` permits navigation only. |
+| `POST /api/web/admin/storage/folders/create` | Require `name` plus `draftId` or both `type` and `options`. Optional string `parent`. | `201` with the newly created folder's `id` and `name`. |
 
 Start with no parent. Use a returned ID as the next request's `parent`. Keep the ancestor IDs in the client to navigate back. For the next page, send `nextCursor` unchanged as `cursor` with the same parent and credentials. Stop only when the cursor is absent. A page may contain no selectable folders and still have another page. The provider page size is 50. The listing contains no files. The creation name is a single component of at most 255 UTF-8 bytes. Empty or whitespace-only names, control characters, path separators, `.` and `..` are rejected.
 
@@ -158,7 +175,9 @@ Start with no parent. Use a returned ID as the next request's `parent`. Keep the
 | `google_drive` | `service_account_credentials` as a JSON string containing the service account document. Omit `root_folder_id` while browsing. | The first page lists accessible shared drives. Enter a drive before creating a folder. Save the selected drive or folder ID as `options.root_folder_id` when creating the connection. Google permits duplicate folder names, so keep the ID. |
 | `yandex_disk` | `access_token`, optionally the matching `user_id`. | An empty parent is the Disk root. Returned IDs are relative paths, suitable for the connection's top-level `root`. The [connection path rules](STORAGE_ADAPTERS.md#connection-input) apply to selectable folders and new names. |
 
-For Google, send `{"type":"google_drive","options":{"service_account_credentials":"<service account JSON string>"}}`. If the result includes `{"id":"drive123","name":"Operations"}`, send the same credentials with `"parent":"drive123"` to browse its folders. Keep the parent when creating a child. Creating a shared drive itself is outside this endpoint. If the account can access a specific shared-drive folder by ID, that ID can also be supplied directly as the starting parent.
+For Google sign-in, start with `{"draftId":"<reference>"}`. The first page lists app-visible My Drive folders. Omit the parent to create the first folder there. Only a concrete folder ID can be saved.
+
+For a Google service account, send `{"type":"google_drive","options":{"service_account_credentials":"<service account JSON string>"}}`. If the result includes `{"id":"drive123","name":"Operations"}`, send the same credentials with `"parent":"drive123"` to browse its folders. Keep the parent when creating a child. Creating a shared drive itself is outside this endpoint. If the account can access a specific shared-drive folder by ID, that ID can also be supplied directly as the starting parent.
 
 For example, list the Yandex root with `{"type":"yandex_disk","options":{"access_token":"<token>"}}`. If it returns a folder with ID `Office`, create a child with `{"type":"yandex_disk","options":{"access_token":"<token>"},"parent":"Office","name":"CRM"}`. Use the returned `Office/CRM` as `root` in a separate `POST /api/web/admin/storage/connections` request. The [adapter guide](STORAGE_ADAPTERS.md) explains how to obtain each provider's credentials.
 

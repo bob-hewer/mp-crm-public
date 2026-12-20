@@ -35,7 +35,7 @@ const Namespace = "mpcrm_filestore"
 const fileStoreSchema = `CREATE SCHEMA mpcrm_filestore;
  CREATE TABLE mpcrm_filestore.connections (
    id text PRIMARY KEY, name text NOT NULL, type text NOT NULL,
-   destination text NOT NULL UNIQUE, config bytea NOT NULL);
+   destination text NOT NULL UNIQUE, config bytea NOT NULL, oauth boolean NOT NULL DEFAULT false);
  CREATE TABLE mpcrm_filestore.assignments (
    purpose text PRIMARY KEY CHECK (purpose IN ('files','backups','logs')),
    primary_id text NOT NULL REFERENCES mpcrm_filestore.connections,
@@ -142,13 +142,14 @@ func open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRu
 		}
 		// Refuse to reseed a partial existing schema. Missing destinations or files
 		// represent lost data and require operator recovery.
-		var ok, hasBlobKey, hasFolderID, hasPending bool
+		var ok, hasBlobKey, hasFolderID, hasPending, hasOAuth bool
 		if err := tx.QueryRow(ctx, `SELECT count(*)=3 AND to_regclass('mpcrm_filestore.files') IS NOT NULL
  AND to_regclass('mpcrm_filestore.repairs') IS NOT NULL AND to_regclass('mpcrm_filestore.incidents') IS NOT NULL,
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('mpcrm_filestore.files') AND attname='blob_key' AND NOT attisdropped),
  EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('mpcrm_filestore.files') AND attname='folder_id' AND NOT attisdropped),
- to_regclass('mpcrm_filestore.pending_uploads') IS NOT NULL
- FROM mpcrm_filestore.assignments`).Scan(&ok, &hasBlobKey, &hasFolderID, &hasPending); err != nil {
+ to_regclass('mpcrm_filestore.pending_uploads') IS NOT NULL,
+ EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('mpcrm_filestore.connections') AND attname='oauth' AND NOT attisdropped)
+ FROM mpcrm_filestore.assignments`).Scan(&ok, &hasBlobKey, &hasFolderID, &hasPending, &hasOAuth); err != nil {
 			return err
 		}
 		if !ok {
@@ -162,8 +163,13 @@ func open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRu
 		if err := checkRepairJobs(ctx, tx, migrate); err != nil {
 			return err
 		}
-		if !migrate && (!hasBlobKey || !hasFolderID || !hasPending) {
+		if !migrate && (!hasBlobKey || !hasFolderID || !hasPending || !hasOAuth) {
 			return ErrMigrationRequired
+		}
+		if !hasOAuth {
+			if _, err := tx.Exec(ctx, `ALTER TABLE mpcrm_filestore.connections ADD COLUMN oauth boolean NOT NULL DEFAULT false`); err != nil {
+				return err
+			}
 		}
 		// An empty key keeps existing objects and pending repairs at purpose/UUID.
 		if !hasBlobKey {
@@ -218,6 +224,7 @@ func (s *FileStore) scanConnection(row Row) (storage.Connection, error) {
 	if err != nil || json.Unmarshal(raw, &c.Config) != nil || c.Config.Type != c.Type {
 		return storage.Connection{}, errors.New("cannot decrypt stored file connection")
 	}
+	c.OAuth = c.Config.OAuth
 	return c, nil
 }
 func fileStoreError(err error) error {
@@ -242,13 +249,13 @@ func (s *FileStore) GetConnection(ctx context.Context, id string) (storage.Conne
 	return s.scanConnection(s.db.QueryRow(ctx, connectionSelect+` WHERE id=$1`, id))
 }
 func (s *FileStore) ListConnections(ctx context.Context) ([]storage.Connection, error) {
-	rows, err := s.db.Query(ctx, `SELECT id,name,type FROM mpcrm_filestore.connections ORDER BY name,id`)
+	rows, err := s.db.Query(ctx, `SELECT id,name,type,oauth FROM mpcrm_filestore.connections ORDER BY name,id`)
 	if err != nil {
 		return nil, err
 	}
 	return collect(rows, func(row Row) (storage.Connection, error) {
 		var c storage.Connection
-		err := row.Scan(&c.ID, &c.Name, &c.Type)
+		err := row.Scan(&c.ID, &c.Name, &c.Type, &c.OAuth)
 		return c, err
 	})
 }
@@ -260,12 +267,12 @@ func (s *FileStore) CreateConnection(ctx context.Context, name string, c storage
 	if name == "" || len(name) > 128 || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 || s.rules.Validate(c) != nil {
 		return storage.Connection{}, storage.ErrInvalid
 	}
-	ref := storage.Connection{ID: identity.New(), Name: name, Type: c.Type}
+	ref := storage.Connection{ID: identity.New(), Name: name, Type: c.Type, OAuth: c.OAuth}
 	sealed, err := s.seal(ref.ID, c)
 	if err != nil {
 		return storage.Connection{}, err
 	}
-	_, err = s.db.Exec(ctx, `INSERT INTO mpcrm_filestore.connections(id,name,type,destination,config) VALUES($1,$2,$3,$4,$5)`, ref.ID, name, c.Type, s.rules.Destination(c), sealed)
+	_, err = s.db.Exec(ctx, `INSERT INTO mpcrm_filestore.connections(id,name,type,destination,config,oauth) VALUES($1,$2,$3,$4,$5,$6)`, ref.ID, name, c.Type, s.rules.Destination(c), sealed, c.OAuth)
 	if err != nil {
 		return storage.Connection{}, fileStoreError(err)
 	}
@@ -293,7 +300,7 @@ func (s *FileStore) RotateConnection(ctx context.Context, id string, c storage.C
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE mpcrm_filestore.connections SET config=$2 WHERE id=$1`, id, sealed)
+		_, err = tx.Exec(ctx, `UPDATE mpcrm_filestore.connections SET config=$2, oauth=$3 WHERE id=$1`, id, sealed, c.OAuth)
 		return err
 	})
 }
