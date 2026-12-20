@@ -1,6 +1,6 @@
 import { displayProjection, displayValues, projectionKeys } from './display-path'
 import { hashKey, useMutation } from '@tanstack/react-query'
-import { IconTrash } from '@tabler/icons-react'
+import { IconLayoutSidebarRight, IconTrash } from '@tabler/icons-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
@@ -36,6 +36,7 @@ import { TableSurface } from './PendingRecordList'
 import { taskLineCompletion, useTaskToggle } from './task-completion'
 import { taskIssueText } from './TaskPlanReview'
 import { Lifecycle } from './Trash'
+import { useIdentityActions, type IdentityAccess } from './Identity'
 import { useFieldDisplay } from './field-display'
 import { label, priorityKey } from './schema'
 import type { ColorPlan } from './record-colors'
@@ -64,6 +65,7 @@ type Source = Screen & Appearance & {
   fields: string[]
   columnLayout: ColumnLayout
   totals?: ViewSettings['totals']
+  directory?: IdentityAccess
   rowCommands?: (id: string) => Command[]
   canDelete?: boolean
   canUpdate?: boolean
@@ -337,14 +339,15 @@ const RowMenu = memo(function RowMenu({ dark, name, disabled, commands, id, page
 })
 
 function useRowActions(props: Props) {
-  const { t, problem } = useLabels(props.dark)
+  const { i18n, t, problem } = useLabels(props.dark)
+  const identity = useIdentityActions(props, props.directory)
   const [menu, inspect] = useState<MenuTarget>()
   const [remove, confirm] = useState<RecordRow>()
   // Capture a single authorized window at menu open. Scrolling and mounting
   // virtual rows do not subscribe to per-row permission queries.
   const rights = useCapabilities(props, menu?.ids ?? [])
   const label = t('recordActions')
-  const rowActions: RowActions<RecordRow> | undefined = props.canDelete || props.rowCommands ? {
+  const rowActions: RowActions<RecordRow> | undefined = props.directory || props.canDelete || props.rowCommands ? {
     label,
     render(row, page) {
       const { id, version } = row
@@ -353,6 +356,10 @@ function useRowActions(props: Props) {
       const grant = !loading && !rights.isError && rights.data?.find(entry => entry.id === id)
       const allowed = grant && grant.version === version && grant.actions.includes('read') ? grant.actions : []
       const commands = allowed.length ? props.rowCommands?.(id) ?? [] : []
+      if (props.directory && allowed.length) {
+        commands.unshift({ id: 'open', label: i18n._('board.open'), icon: <IconLayoutSidebarRight />,
+          onClick: () => props.open(id) }, ...identity.commands(row))
+      }
       if (props.canDelete && allowed.includes('delete')) {
         commands.push({ id: 'delete', label: t('delete'), icon: <IconTrash />, onClick: () => confirm(row) })
       }
@@ -365,14 +372,14 @@ function useRowActions(props: Props) {
         id={id} page={page} inspect={inspect} />
     },
   } : undefined
-  return { rowActions, dialog: remove && <Lifecycle {...props} row={remove} operation="delete" onDismiss={() => confirm(undefined)}
+  return { rowActions, dialog: remove ? <Lifecycle {...props} row={remove} operation="delete" onDismiss={() => confirm(undefined)}
     done={() => {
       confirm(undefined)
       if (props.checked?.all || !props.checked?.items.has(remove.id)) return
       const remaining = new Map(props.checked.items)
       remaining.delete(remove.id)
       props.check({ items: remaining })
-    }} /> }
+    }} /> : identity.dialog }
 }
 
 const pageSize = z.literal(tablePageSizes)
