@@ -8,10 +8,13 @@ import { Alert } from '../ui/feedback/Feedback'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { ConfirmWorkflowCancel, controlDenied, runSchema, WorkflowDialog, workflowNodeTitle, workflowTaskTitle } from './Actions'
+import { Choice } from './BuilderFields'
 import { PreferencesContext } from './preferences'
+import { workflowKey } from './workflow-model'
+import { useWorkspaceState } from './workspace-state'
 import { WorkflowRecordLink } from './WorkflowRecordLink'
 import { quiet, useSubject, type Screen } from './runtime'
-import { useWorkflowLabels } from './WorkflowFields'
+import { useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
 const stepPage = 50
@@ -30,7 +33,11 @@ const page = z.object({
     .extend({ version: z.int(), createdAt: z.string(), actorLabel: z.string().optional() }).array(),
 })
 
-export function WorkflowHistory({ process, processLabel, close, ...props }: Props & { process?: string; processLabel?: string; close?: () => void }) {
+export function WorkflowHistory({ process: fixed, processLabel, close, canReadCatalog = false, ...props }: Props & {
+  process?: string; processLabel?: string; close?: () => void; canReadCatalog?: boolean
+}) {
+  const [filter, changeFilter] = useWorkspaceState('settings.workflowProcess', workflowKey.optional(), undefined)
+  const process = fixed ?? filter
   const { dark } = props
   const { w, action, problem, t, i18n } = useWorkflowLabels(dark)
   const subject = useSubject()
@@ -38,6 +45,7 @@ export function WorkflowHistory({ process, processLabel, close, ...props }: Prop
   const [confirm, ask] = useState(false)
   const [answer, respond] = useState<z.infer<typeof runDetails>>()
   const [depth, show] = useState(stepPage)
+  const catalog = useWorkflowCatalog(canReadCatalog)
   const list = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'workflowRuns', subject, process],
     initialPageParam: '',
@@ -62,6 +70,7 @@ export function WorkflowHistory({ process, processLabel, close, ...props }: Prop
   function refresh() {
     void list.refetch()
     if (picked) void detail.refetch()
+    else if (canReadCatalog) void catalog.refetch()
   }
   const control = useMutation({
     ...quiet, mutationFn: (command: 'retry' | 'cancel') =>
@@ -76,9 +85,15 @@ export function WorkflowHistory({ process, processLabel, close, ...props }: Prop
   }
   const busy = control.isPending || detail.isFetching || list.isFetching
   const rows = list.data?.pages.flatMap(page => page.items) ?? []
+  // Runs carry their published names even after the original draft is retired.
+  const names = new Map<string, string>()
+  if (canReadCatalog) for (const page of catalog.data?.pages ?? []) {
+    for (const draft of page.items) names.set(draft.key, draft.label || w('noLabel'))
+  }
+  for (const row of rows) if (!names.has(row.process)) names.set(row.process, row.processLabel || w('noLabel'))
   const run = detail.error ? undefined : detail.data
   const pending = run?.status === 'waiting' && !!run.form && !!subject && run.assignee === subject
-  const error = control.error ?? detail.error ?? list.error
+  const error = control.error ?? detail.error ?? list.error ?? (canReadCatalog && !picked && catalog.error)
   const { timeZone } = useContext(PreferencesContext)
   const date = (value: string) => new Date(value).toLocaleString(i18n.locale, { timeZone })
   const status = (state: string) => ['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled'].includes(state)
@@ -88,10 +103,17 @@ export function WorkflowHistory({ process, processLabel, close, ...props }: Prop
     disabled={busy} onClick={() => { control.reset(); refresh() }} />
   const content = <>
     <div className="grid min-w-0 gap-3">
-      {!close && <header className="flex flex-wrap items-center gap-2">
-        <h2 className="me-auto font-semibold wrap-anywhere">{title}</h2>
+      {!close && <div className="flex flex-wrap items-end justify-end gap-2">
+        {!picked && <div className="me-auto w-80 max-w-full">
+          <Choice dark={dark} label={w('historyProcess')} items={['$all', ...names.keys()]}
+            value={filter ?? '$all'} change={value => changeFilter(value === '$all' ? undefined : value)}
+            display={key => key === '$all' ? w('allProcesses') : names.get(key) || w('unavailableProcess')} />
+        </div>}
+        {!picked && canReadCatalog && catalog.hasNextPage &&
+          <ButtonControl label={w('moreProcesses')} appearance={action} disabled={catalog.isFetching}
+            onClick={() => void catalog.fetchNextPage()} />}
         {reload}
-      </header>}
+      </div>}
       {error && <Alert dark={dark} tone="error" title={problem(error)} />}
       <div className="grid min-h-0 gap-2 overflow-auto text-sm">
         {picked ? <>
