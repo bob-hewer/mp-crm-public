@@ -63,6 +63,8 @@ For [workflow assignments](architecture/GO_WORKFLOWS.md#workflow-assignments), t
 
 Check restricted totals and drilldowns, date boundaries, concurrent admission to the last stage slot, transactional rollback, worker recovery, approval after permission changes and replay of a lost response. The outbound adapter uses a local TLS receiver. Run `go test -race -count=1 ./internal/adapters/outbound ./internal/core/integrations` for the complete delivery and signing checks.
 
+The P0 [workspace session scenarios](../mp-frontend/e2e/workspace-session.spec.ts) cover both profile entry points, account changes and re-entry, administrator-only defaults, regional dates and the isolation of interface resets from notification choices. Run `Appearance.test.tsx` and `NotificationSettings.test.tsx` for theme preview, conflicts and device subscriptions.
+
 For [browser settings](architecture/PREFERENCES.md#browser-theme-in-go), use disposable PostgreSQL and Redis with `go test -race -count=1 ./internal/api/web ./internal/app ./internal/postgres ./internal/redis ./tools/webopenapi` from `mp-backend`. Cover the two-account browser workflow, lost-update protection, format changes, cache separation, corruption and revocation of the live administrator grant.
 
 When changing [object indexes](architecture/GO_METADATA.md#object-indexes), exercise metadata publication and replay, storage verification, filtering, matching and both scoped record schemas with the [Go database fixtures](../mp-backend/README.md). Check query plans with selective values as well as result semantics for null and inaccessible fields.
