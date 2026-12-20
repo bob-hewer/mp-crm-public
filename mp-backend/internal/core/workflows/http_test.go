@@ -28,13 +28,13 @@ func TestWorkflowHTTPPayload(t *testing.T) {
 	if issue := n.validate(nil, nil, frame, "post"); issue != "" {
 		t.Fatal(issue)
 	}
-	payload, err := n.HTTPPayload(frame)
+	payload, err := n.HTTPPayload(frame, nil)
 	if err != nil || string(payload.Body) != `["one","two"]` || payload.TimeoutSeconds != 5 ||
 		payload.Headers["X-Correlation-ID"] != actor || payload.Headers["Content-Language"] != "en-US" {
 		t.Fatal(payload, err)
 	}
 	n.HTTP.Body = Binding{Literal: json.RawMessage(`{"a":42}`)}
-	if p, err := n.HTTPPayload(frame); err != nil || string(p.Body) != `{"a":42}` {
+	if p, err := n.HTTPPayload(frame, nil); err != nil || string(p.Body) != `{"a":42}` {
 		t.Fatal(p, err)
 	}
 	n.With = Bindings{"ids": {Ref: "input.items"}}
@@ -42,7 +42,7 @@ func TestWorkflowHTTPPayload(t *testing.T) {
 		t.Fatal("accepted ambiguous request")
 	}
 	n.HTTP = nil
-	if p, err := n.HTTPPayload(frame); err != nil || string(p.Body) != `{"ids":["one","two"]}` {
+	if p, err := n.HTTPPayload(frame, nil); err != nil || string(p.Body) != `{"ids":["one","two"]}` {
 		t.Fatal(p, err)
 	}
 }
@@ -65,7 +65,7 @@ func TestWorkflowHTTPRejectsInvalidMetadata(t *testing.T) {
 		}
 	}
 	n.HTTP.Headers = Bindings{"Accept-Language": {Ref: "input.language"}}
-	if _, err := n.HTTPPayload(frame); err == nil {
+	if _, err := n.HTTPPayload(frame, nil); err == nil {
 		t.Fatal("unsafe header via reference")
 	}
 	n.HTTP.Headers = Bindings{"X-Request-ID": {Literal: json.RawMessage(`"` + strings.Repeat("x", 129) + `"`)}}
@@ -99,7 +99,7 @@ func TestWorkflowDirectHTTP(t *testing.T) {
 	if frame["fetch.status"].Kind != "integer" || frame["fetch.body"].Kind != "json" || frame["fetch.contentType"].Kind != "text" {
 		t.Fatal(frame)
 	}
-	req, err := n.HTTPPayload(frame)
+	req, err := n.HTTPPayload(frame, nil)
 	if err != nil || req.URL != "https://api.example.org/items" || req.Method != "PATCH" || req.TimeoutSeconds != 10 || req.Headers["X-Workflow-Trace"] != "trace" || string(req.Body) != `{"unit-price":21}` {
 		t.Fatal(req, err)
 	}
@@ -114,13 +114,13 @@ func TestWorkflowDirectHTTP(t *testing.T) {
 		t.Fatal("accepted subscription body in a direct request")
 	}
 	n.With = nil
-	if req, err = n.HTTPPayload(frame); err != nil || len(req.Body) != 0 {
+	if req, err = n.HTTPPayload(frame, nil); err != nil || len(req.Body) != 0 {
 		t.Fatal(req, err)
 	}
 	n.HTTP.HeaderEntries = append(n.HTTP.HeaderEntries, HTTPEntry{Key: Binding{Ref: "input.name"}, Value: Binding{Ref: "input.code"}})
 	for _, bad := range []string{"Authorization", "X-MP-Signature", "X-Api-Key", "Host", "X-Workflow-Secret", "x-workflow-trace"} {
 		frame.Put("input.name", "text", bad)
-		if _, err = n.HTTPPayload(frame); err == nil {
+		if _, err = n.HTTPPayload(frame, nil); err == nil {
 			t.Errorf("accepted header %q", bad)
 		}
 	}
@@ -128,5 +128,28 @@ func TestWorkflowDirectHTTP(t *testing.T) {
 	n.HTTP.Method = "CONNECT"
 	if n.draftIssue() == "" {
 		t.Fatal("accepted method")
+	}
+}
+
+func TestWorkflowRawHTTPBodyIsNeverTruncatedOrWrapped(t *testing.T) {
+	frame := Frame{}
+	n := Node{Kind: "http", Destination: records.NewID(), HTTP: &HTTPOptions{BodyMode: "raw", RawBody: ` {"nested":{"value":{{input.number}}}} `}}
+	frame.Put("input.number", "integer", int64(7))
+	payload, err := n.HTTPPayload(frame, nil)
+	if err != nil || string(payload.Body) != ` {"nested":{"value":7}} ` {
+		t.Fatal(string(payload.Body), err)
+	}
+	n.HTTP.RawBody = "{{input.value}}"
+	frame.Put("input.value", "text", strings.Repeat("я", MaxRequestBytes/2+1))
+	if _, err := n.HTTPPayload(frame, nil); err == nil {
+		t.Fatal("sent oversized substitution")
+	}
+	n.HTTP.RawBody = ""
+	if _, err := n.HTTPPayload(frame, nil); err == nil {
+		t.Fatal("sent an unfinished template")
+	}
+	n.HTTP.BodyMode = "none"
+	if payload, err := n.HTTPPayload(frame, nil); err != nil || len(payload.Body) != 0 {
+		t.Fatal("empty body acquired a JSON wrapper", payload, err)
 	}
 }

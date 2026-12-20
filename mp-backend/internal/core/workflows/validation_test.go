@@ -86,3 +86,36 @@ func TestPublicationRejectsAmbiguousAndUnboundedGraphs(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowPublicationRequiresCompatibleHTTPBody(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"qty":{"type":"integer"}}}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, scope string
+		options     workflows.HTTPOptions
+		want        string
+	}{
+		{"no record", "object", workflows.HTTPOptions{BodyMode: "record"}, "http.bodyMode"},
+		{"many records", "selection", workflows.HTTPOptions{BodyMode: "fields", BodyFields: []string{"qty"}}, "http.bodyMode"},
+		{"button", "record", workflows.HTTPOptions{BodyMode: "changes"}, "http.bodyMode"},
+		{"missing field", "record", workflows.HTTPOptions{BodyMode: "fields"}, "http.bodyFields"},
+		{"unknown field", "record", workflows.HTTPOptions{BodyMode: "fields", BodyFields: []string{"retired"}}, "http.bodyFields"},
+		{"repeated field", "record", workflows.HTTPOptions{BodyMode: "fields", BodyFields: []string{"qty", "qty"}}, "http.bodyFields"},
+		{"missing template", "record", workflows.HTTPOptions{BodyMode: "raw"}, "http.rawBody"},
+		{"missing source", "record", workflows.HTTPOptions{BodyMode: "raw", RawBody: "{{unknown.name}}"}, "http.rawBody"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := workflows.Definition{Label: "Send", Object: "Note", Scope: tc.scope, Placements: []string{"button"}, Start: "send",
+				Nodes: map[string]workflows.Node{"send": {Kind: "http", Destination: records.NewID(), HTTP: &tc.options, Next: "done"}, "done": {Kind: "end"}}}
+			if err := d.ValidateDraft(); err != nil {
+				t.Fatal("cannot save unfinished settings", err)
+			}
+			var issue *workflows.Issue
+			if _, err := d.Compile(c, nil); !errors.As(err, &issue) || issue.Node != "send" || issue.Input != tc.want {
+				t.Fatal("expected", tc.want, "got", err)
+			}
+		})
+	}
+}

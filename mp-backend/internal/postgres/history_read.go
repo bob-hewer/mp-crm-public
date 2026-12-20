@@ -276,6 +276,19 @@ func (v *historyView) item(row historyRow, targets historyTargets, q records.His
 	return item, match && (item.Action != "update" || len(item.After) > 0), nil
 }
 
+// Project one journal entry under the current reader and target grants.
+func (t *recordTx) projectHistoryEvent(row historyRow) (records.HistoryItem, bool, error) {
+	view, err := t.historyView(records.Ref{Object: row.Object, ID: row.ID})
+	if err != nil {
+		return records.HistoryItem{}, false, err
+	}
+	targets, err := view.visibleTargets([]historyRow{row})
+	if err != nil {
+		return records.HistoryItem{}, false, err
+	}
+	return view.item(row, targets, records.HistoryQuery{})
+}
+
 func (t *recordTx) historyPage(ref records.Ref, q records.HistoryQuery, single *historyView) (records.HistoryPage, error) {
 	page := records.HistoryPage{Items: []records.HistoryItem{}}
 	// Narrow the stored candidates without treating this coarse filter as

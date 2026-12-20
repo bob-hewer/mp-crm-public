@@ -1547,7 +1547,10 @@ test('a direct HTTPS step saves only the request for the approved origin', async
   await page.getByRole('button', { name: 'Add HTTP header' }).click()
   await input('HTTP header').fill('X-Workflow-Trace')
   await input('Header value').fill('review')
-  await choose('Request body', 'JSON properties')
+  await page.getByRole('combobox', { name: 'Request body' }).click()
+  await expect(page.getByRole('option')).toHaveText(['No body', 'Custom body'])
+  await page.getByRole('option', { name: 'Custom body' }).click()
+  await choose('Body format', 'JSON properties')
   await input('JSON key').fill('state')
   await input('Property value').fill('ready')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -1562,6 +1565,54 @@ test('a direct HTTPS step saves only the request for the approved origin', async
   await expect(url).toHaveValue('/orders')
   await expect(input('Property value')).toHaveValue('ready')
   await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('HTTP steps retain selected fields, changes and raw substitutions across reloads', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1760, height: 980 })
+  await configureOrders(page)
+  const origin = 'https://receiver.example.org'
+  const http = { method: 'POST', origin, url: { literal: '/orders' } }
+  let revision = 1
+  let definition = { label: 'Send order', object, scope: 'record', trigger: { events: ['update'] },
+    start: 'send', nodes: { send: { kind: 'http', http, next: 'end' }, end: { kind: 'end' } } }
+  await page.route('**/api/web/admin/workflows/http-origins', route => route.fulfill({ json: { origins: [origin] } }))
+  await page.route('**/api/web/admin/workflows/ship', route => {
+    if (route.request().method() === 'PUT') {
+      definition = route.request().postDataJSON().definition
+      revision++
+    }
+    return route.fulfill({ json: { definition, revision, published: 0 } })
+  })
+  await page.goto('/crm/workflows/ship')
+  const body = page.getByRole('combobox', { name: 'Request body' })
+  async function choose(mode: string) {
+    await body.click()
+    await page.getByRole('option', { name: mode, exact: true }).click()
+  }
+  async function reopen(mode: string, options: object) {
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    expect(definition.nodes.send.http).toEqual({ ...http, ...options })
+    await page.reload()
+    await expect(body).toContainText(mode)
+  }
+  await choose('Selected fields (JSON)')
+  await page.getByRole('combobox', { name: 'Fields to send' }).click()
+  await page.getByRole('option', { name: /^name$/i }).click()
+  await page.keyboard.press('Escape')
+  await reopen('Selected fields (JSON)', { bodyMode: 'fields', bodyFields: ['name'] })
+  await expect(page.getByRole('button', { name: /^Remove name$/i })).toBeVisible()
+  await choose('Changes only (JSON)')
+  await reopen('Changes only (JSON)', { bodyMode: 'changes' })
+  await choose('Custom body')
+  const insert = page.getByRole('button', { name: 'Insert into body' })
+  await expect(insert).toBeEnabled({ timeout: 15_000 })
+  await insert.click()
+  await page.getByRole('menuitem', { name: 'Record ID', exact: true }).click()
+  await reopen('Custom body', { bodyMode: 'raw', rawBody: '{{context.id}}' })
+  await expect(page.getByText('Record ID', { exact: true })).toBeVisible()
 })
 
 test('a parallel split with independent exits needs no join and confirms removing its steps', async ({ page, iam }) => {

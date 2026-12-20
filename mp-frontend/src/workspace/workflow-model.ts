@@ -99,6 +99,8 @@ const stepFields = z.strictObject({
   items: binding.optional(), limit: z.int().min(1).max(200).optional(), with: bindings.optional(),
   http: z.strictObject({
     origin: z.string().optional(), url: binding.optional(), method: z.enum(httpMethods).optional(),
+    bodyMode: z.enum(['none', 'raw', 'record', 'fields', 'changes']).optional(),
+    rawBody: z.string().optional(), bodyFields: z.string().array().max(1000).optional(),
     headerEntries: httpEntry.array().max(20).optional(), bodyEntries: httpEntry.array().max(100).optional(),
     timeoutSeconds: z.int().min(1).max(10).optional(), headers: bindings.optional(), body: binding.optional(),
   }).optional(),
