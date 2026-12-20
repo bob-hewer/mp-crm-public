@@ -91,7 +91,9 @@ async function withRegistry(run, releases, exercise) {
       '*',
       '--retry',
       '5',
-      '--retry-connrefused',
+      // Docker can accept and reset the connection before the registry is
+      // ready. Retry this read-only readiness probe for either startup race.
+      '--retry-all-errors',
       '--max-time',
       '5',
       '-fsS',
