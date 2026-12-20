@@ -98,9 +98,16 @@ func TestStorageSettingsReadAndUpdateAreAuthorizedInTransaction(t *testing.T) {
 	}
 	const path = "/admin/storage/connections"
 	const body = `{"name":"example","type":"local"}`
-	spy.settings = nil
-	if w := call(h, "POST", path, body, headers...); w.Code != 403 || lookedUp != "update" || len(spy.settings) != 0 {
-		t.Fatal("used a read grant to write", w.Code, lookedUp, spy.settings)
+	const connection = path + "/f29404a4-1b6d-4ac8-a5d5-722facb3dd25"
+	for _, tt := range []struct{ method, path, body string }{
+		{"POST", path, body},
+		{"PUT", connection + "/credentials", `{"type":"local","root":"archive"}`},
+		{"DELETE", connection, ""},
+	} {
+		spy.settings = nil
+		if w := call(h, tt.method, tt.path, tt.body, headers...); w.Code != 403 || lookedUp != "update" || len(spy.settings) != 0 {
+			t.Fatal("used a read grant to write", tt.method, w.Code, lookedUp, spy.settings)
+		}
 	}
 	// The preliminary lookup passed, but the settings grant was revoked before the database transaction.
 	spy.denyInTransaction = true

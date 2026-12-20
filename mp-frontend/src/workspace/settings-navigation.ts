@@ -42,6 +42,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
   const directory = (name: string) => items.some(item => item.object === name && !item.serviceOnly)
   const design = allowed('automations', 'read') || allowed('automations', 'create')
   const configureActions = allowed('actions', 'read') || allowed('actions', 'create')
+  const storage = allowed('storage', 'read') || allowed('storage', 'update')
   const grants: Record<string, boolean> = {
     profile: true, preferences: true, notifications: true,
     general: admin, settings: allowed('metadata', 'read'), catalogs: allowed('metadata', 'read'),
@@ -56,7 +57,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
     // Outgoing subscriptions follow API key management. webhooks.update is for workflow triggers.
     webhooks: allowed('apiKeys', 'update'),
     backup: admin, transfer: admin, export: admin, 'transfer-history': admin,
-    storage: allowed('storage', 'read') || allowed('storage', 'update'),
+    storage, 'storage-connections': storage,
     environment: admin,
     audit: allowed('audit', 'read'),
     jobs: allowed('jobs', 'read') || allowed('jobs', 'create') || allowed('jobs', 'update'),
@@ -89,6 +90,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
       ]),
       entry('integrations', IconKey, text('integrations.title'), [
         tab('integrations', text('integrations.api')), tab('webhooks', text('integrations.webhooks')),
+        tab('storage-connections', text('storage.title')),
       ]),
       entry('dataTransfer', IconDatabaseExport, label('dataTransfer'), [
         tab('transfer', label('import'), '/settings/transfer'), tab('export', label('export'), '/settings/export'),

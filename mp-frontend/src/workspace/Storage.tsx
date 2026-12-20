@@ -1,16 +1,20 @@
-import { IconFolder, IconPlus, IconRefresh } from '@tabler/icons-react'
+import { IconArrowUpRight, IconFolder, IconPlus, IconRefresh } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
-import { request } from '../records'
+import { RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
+import { AttachmentControl } from '../ui/AttachmentControl'
+import { buttonTone } from '../ui/button-preview'
+import { Tag } from '../ui/Tag'
 import { CrmField } from '../ui/CrmField'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { RecordList } from '../ui/records/RecordList'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
-import { quiet, type Screen } from './runtime'
+import { quiet, useSubject, type Screen } from './runtime'
+import { ProviderCatalog, ProviderIcon } from './ProviderCatalog'
 
 type Props = Pick<Screen, 'csrfToken' | 'dark'>
 const root = 'admin/storage/'
@@ -29,7 +33,7 @@ type Folder = z.infer<typeof folder>
 type Connection = z.infer<typeof connection>
 type Assignment = z.infer<typeof assignment>
 type Health = z.infer<typeof health>
-type Adapter = typeof adapters[number]
+export type Adapter = typeof adapters[number]
 
 function useStorageLabels(dark: boolean) {
   const ui = useBuilderLabels(dark)
@@ -85,16 +89,16 @@ const optionKeys: Record<Adapter, string[]> = {
   yandex_disk: ['access_token', 'user_id'],
 }
 const optional = new Set(['region', 'endpoint', 'user_id'])
-const secrets = new Set(['password', 'secret_access_key', 'access_key_id', 'access_token', 'service_account_credentials'])
+const secrets = new Set(['password', 'secret_access_key', 'access_key_id', 'access_token'])
 
-function ConnectionEditor({ dark, csrfToken, current, close, changed }: Props & {
-  current?: Connection; close: () => void; changed: () => Promise<void>
+function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Props & {
+  type: Adapter; current?: Connection; close: () => void; changed: () => Promise<void>
 }) {
   const { primary, action, s, t, problem } = useStorageLabels(dark)
   const [name, setName] = useState(current?.name ?? '')
-  const [type, setType] = useState<Adapter>(current?.type ?? 'local')
   const [directory, setDirectory] = useState('')
   const [options, setOptions] = useState<Record<string, string>>({})
+  const [files, setFiles] = useState<File[]>([])
   const [stack, setStack] = useState<Folder[]>([])
   const [page, setPage] = useState<z.infer<typeof listing>>()
   const [folderName, setFolderName] = useState('')
@@ -103,7 +107,7 @@ function ConnectionEditor({ dark, csrfToken, current, close, changed }: Props & 
   const drive = type === 'google_drive'
   const browse = drive || type === 'yandex_disk'
   const ready = optionKeys[type].every(key => optional.has(key) || options[key]?.trim())
-  const title = s(current ? 'rotate' : 'add')
+  const title = s(current ? 'rotate' : 'add') + ' · ' + s(type)
   // Draft credentials stay in this dialog, outside the query and mutation caches.
   async function run(operation: () => Promise<void>) {
     if (busy) return
@@ -111,6 +115,26 @@ function ConnectionEditor({ dark, csrfToken, current, close, changed }: Props & 
     setFailure(undefined)
     try { await operation() } catch (reason) { setFailure(reason) }
     finally { setBusy(false) }
+  }
+  function changeAccount(files: File[]) {
+    if (busy) return
+    // Changing the account invalidates the previous folder, including a typed ID.
+    setFiles(files)
+    setOptions({})
+    setDirectory('')
+    setStack([])
+    setPage(undefined)
+    setFolderName('')
+    void run(async () => {
+      const file = files[0]
+      if (!file || file.size > 16384) return
+      try {
+        const raw = await file.text()
+        if (JSON.parse(raw)?.type === 'service_account') setOptions({ service_account_credentials: raw })
+      } catch {
+        // Never expose a JSON parser error containing parts of the key.
+      }
+    })
   }
   function browseFolders(path: Folder[], cursor?: string, create?: string) {
     const parent = path.at(-1)?.id
@@ -146,21 +170,19 @@ function ConnectionEditor({ dark, csrfToken, current, close, changed }: Props & 
       close()
     })
   }
-  const dirty = name !== (current?.name ?? '') || type !== (current?.type ?? 'local') ||
+  const dirty = name !== (current?.name ?? '') || !!files.length ||
     !!directory || !!folderName || Object.values(options).some(Boolean)
   return <SettingsDialog dark={dark} title={title} dirty={dirty} busy={busy} onClose={close} onSubmit={submit}
     cancelLabel={t('cancel')} actions={
       <ButtonControl label={s('save')} type="submit" appearance={primary} disabled={!ready || !name.trim() || !!page} />
     }>
     <TextEntry label={s('name')} value={name} dark={dark} change={setName} disabled={!!current} />
-    <Choice dark={dark} label={s('adapter')} value={type} items={adapters} display={s} disabled={!!current}
-      change={value => {
-        const next = adapters.find(item => item === value)
-        if (next && type !== next) {
-          setType(next); setOptions({}); setDirectory(''); setPage(undefined); setStack([]); setFailure(undefined)
-        }
-      }} />
     {optionKeys[type].map(key => {
+      if (key === 'service_account_credentials') return <CrmField key={key} standalone required disabled={busy}
+        fieldType="files" widthUnits="full" dark={dark} label={s(key)}>
+        {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeAccount}
+          removeLabel={t('remove')} />}
+      </CrmField>
       const secret = secrets.has(key)
       return <CrmField key={key} standalone widthUnits="full" dark={dark} label={s(key)}
         required={!optional.has(key)} fieldType={secret ? 'password' : 'short_text'}>
@@ -168,23 +190,25 @@ function ConnectionEditor({ dark, csrfToken, current, close, changed }: Props & 
           value={options[key] ?? ''} onValueChange={value => { setOptions({ ...options, [key]: value }); setPage(undefined) }} />}
       </CrmField>
     })}
+    {!!files.length && !busy && !options.service_account_credentials &&
+      <Alert tone="error" dark={dark} title={s('invalidAccount')} />}
     <TextEntry label={s('directory')} dark={dark} value={directory} required={false} change={setDirectory} />
     {browse && <ButtonControl label={s('browse')} appearance={action} leading={<IconFolder />}
       disabled={!options[drive ? 'service_account_credentials' : 'access_token']} onClick={() => browseFolders([])} />}
     {page && <section className="grid gap-2">
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={!stack.length} onClick={() => browseFolders(stack.slice(0, -1))} />
         <span className="truncate">{stack.map(item => item.name).join(' / ') || s(type)}</span>
         <ButtonControl label={s('select')} appearance={action} disabled={drive && !stack.length}
           onClick={() => select(stack.at(-1)?.id ?? '')} />
       </div>
-      <div className="grid max-h-56 gap-1 overflow-y-auto">
-        {page.folders.map(item => <ButtonControl key={item.id} label={item.name} appearance={action} leading={<IconFolder />}
-          className="justify-start" onClick={() => browseFolders([...stack, item])} />)}
+      <div className="grid max-h-56 grid-cols-1 gap-1 overflow-y-auto">
+        {page.folders.map(item => <ButtonControl key={item.id} label={drive ? item.name + ' · ' + item.id : item.name}
+          appearance={action} leading={<IconFolder />} className="h-auto! justify-start! whitespace-normal! text-start wrap-anywhere" onClick={() => browseFolders([...stack, item])} />)}
         {page.nextCursor && <ButtonControl label={t('more')} appearance={action} onClick={() => browseFolders(stack, page.nextCursor)} />}
       </div>
       {(!drive || !!stack.length) && <>
-        <div className="flex items-end gap-1">
+        <div className="flex flex-wrap items-end gap-1">
           <TextEntry dark={dark} value={folderName} label={s('folder')} change={setFolderName} required={false} />
           <ButtonControl label={s('createFolder')} appearance={action} disabled={!folderName.trim()}
             onClick={() => browseFolders(stack, undefined, folderName.trim())} />
@@ -196,15 +220,16 @@ function ConnectionEditor({ dark, csrfToken, current, close, changed }: Props & 
   </SettingsDialog>
 }
 
-export function Storage(props: Props & { canManage?: boolean; canRead?: boolean }) {
-  const { dark, csrfToken, canManage = true, canRead = true } = props
-  const { s, action, primary, t, problem } = useStorageLabels(dark)
-  const [editor, edit] = useState<Connection | 'new'>()
+export function Storage(props: Props & { catalog: boolean; canManage: boolean; canRead: boolean; go: (path: string) => void }) {
+  const { dark, csrfToken, catalog, canManage, canRead, go } = props
+  const subject = useSubject()
+  const { s, action, t, problem } = useStorageLabels(dark)
+  const [editor, edit] = useState<{ type: Adapter; current?: Connection }>()
   const [remove, confirm] = useState<Connection>()
   const [failure, setFailure] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const read = useQuery({
-    ...quiet, enabled: canRead, queryKey: ['crm', 'storage'], refetchOnWindowFocus: false,
+    ...quiet, enabled: canRead, queryKey: ['crm', 'storage', subject], refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
       const get = (path: string) => request(root + path, { method: 'GET' }, signal)
       const [list, purposes] = await Promise.all([get('connections'), get('assignments')])
@@ -212,7 +237,7 @@ export function Storage(props: Props & { canManage?: boolean; canRead?: boolean 
     },
   })
   const check = useQuery({
-    ...quiet, queryKey: ['crm', 'storage-health', read.dataUpdatedAt], enabled: false,
+    ...quiet, queryKey: ['crm', 'storage-health', subject, read.dataUpdatedAt], enabled: false,
     queryFn: async ({ signal }) => report.array().parse(await request(root + 'status', { method: 'GET' }, signal)),
   })
   const changed = async () => { if (canRead) await read.refetch() }
@@ -229,39 +254,68 @@ export function Storage(props: Props & { canManage?: boolean; canRead?: boolean 
   }
   const { assignments, connections } = canRead && read.data || { connections: [], assignments: [] }
   const error = read.error || check.error
-  return <div className="min-h-0 flex-1 overflow-auto p-4">
-    <div className="grid max-w-3xl gap-5">
+  const removalError = failure instanceof RecordRequestError && failure.status === 409
+    ? s('inUse') : failure ? problem(failure) : undefined
+  const reload = canRead && <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />}
+    appearance={action} disabled={read.isFetching} onClick={changed} />
+  const feedback = <>
+    {!!error && <Alert dark={dark} tone="error" title={problem(error)} />}
+    {(read.isFetching || check.isFetching) && <ShellLoading>{t('loading')}</ShellLoading>}
+  </>
+  if (!catalog) return <div className="min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)">
+    <div className="grid max-w-3xl grid-cols-1 gap-5">
       <div className="flex flex-wrap gap-2">
-        {canManage && <ButtonControl label={s('add')} appearance={primary} leading={<IconPlus />} onClick={() => edit('new')} />}
-        {canRead && <>
-          <ButtonControl label={s('test')} appearance={action} disabled={!read.data || check.isFetching} onClick={() => void check.refetch()} />
-          <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action} disabled={read.isFetching} onClick={changed} />
-        </>}
+        <ButtonControl label={s('openCatalog')} leading={<IconArrowUpRight />} appearance={{ ...action, tone: 'accent' }}
+          onClick={() => go('/storage-connections')} />
+        {canRead && <ButtonControl label={s('test')} appearance={action}
+          disabled={!read.data || check.isFetching} onClick={() => void check.refetch()} />}
+        {reload}
       </div>
-      {!!error && <Alert dark={dark} tone="error" title={problem(error)} />}
-      {(read.isFetching || check.isFetching) && <ShellLoading>{t('loading')}</ShellLoading>}
-      {assignments.map(value => <Purpose {...props} canManage={canManage} key={[value.purpose, value.primaryId, value.replicaId].join('/')}
+      {feedback}
+      {assignments.map(value => <Purpose {...props} key={[value.purpose, value.primaryId, value.replicaId].join('/')}
         connections={connections} value={value} changed={changed} status={check.data?.find(item => item.purpose === value.purpose)} />)}
-      {canRead && <section>
-        <h2 className="font-semibold">{s('connections')}</h2>
-        {!!connections.length && <RecordList readOnly label={s('connections')} emptyLabel={t('empty')}
+    </div>
+  </div>
+  return <div className="min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)">
+    <div className="@container grid grid-cols-1 gap-5">
+      <ProviderCatalog dark={dark} labels={s} connections={connections}
+        add={canManage ? type => edit({ type }) : undefined} />
+      <section className="grid grid-cols-1 gap-2">
+        <header className="flex flex-wrap items-center gap-2 [&_button]:max-w-full [&_button]:whitespace-normal!">
+          {canRead && <h2 className="me-auto flex items-center gap-2 font-semibold">
+            {s('connections')}
+            {read.data && <Tag shape="badge" appearance={{ dark, border: action.border, variant: 'soft' }} label={String(connections.length)} />}
+          </h2>}
+          {canManage && <ButtonControl label={s('addLocal')} appearance={action}
+            leading={<IconPlus />} onClick={() => edit({ type: 'local' })} />}
+          {canRead && <ButtonControl label={s('assignments')} appearance={{ ...action, tone: 'accent' }}
+            leading={<IconArrowUpRight />} onClick={() => go('/storage')} />}
+          {reload}
+        </header>
+        {feedback}
+        {canRead && read.data && <RecordList readOnly label={s('connections')} emptyLabel={t('empty')}
           data={connections} rowId={item => item.id}>
-          {item => <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <span className="min-w-0 flex-1 whitespace-normal wrap-anywhere">{item.name} · {s(item.type)}</span>
-            {canManage && item.id !== 'local' && <>
-              {item.type !== 'local' && <ButtonControl label={s('rotate')} appearance={action} onClick={() => edit(item)} />}
-              <ButtonControl label={t('remove')} appearance={action}
+          {item => <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3 py-1.5">
+            <ProviderIcon type={item.type} />
+            <div className="min-w-0 flex-[1_1_9rem] whitespace-normal wrap-anywhere">
+              <h3 className="font-semibold">{item.name}</h3>
+              <p className="text-sm">{s(item.type)}</p>
+            </div>
+            {canManage && item.id !== 'local' && <div className="flex flex-wrap items-center gap-1 @max-[32rem]:basis-full">
+              {item.type !== 'local' && <ButtonControl label={s('rotate')} appearance={action}
+                onClick={() => edit({ type: item.type, current: item })} />}
+              <ButtonControl label={s('remove')} appearance={{ ...action, tone: buttonTone(dark, 'red') }}
                 disabled={busy || assignments.some(value => value.primaryId === item.id || value.replicaId === item.id)}
                 onClick={() => { setFailure(undefined); confirm(item) }} />
-            </>}
+            </div>}
           </div>}
         </RecordList>}
-      </section>}
-      {canManage && editor && <ConnectionEditor {...props} current={editor === 'new' ? undefined : editor} close={() => edit(undefined)} changed={changed} />}
-      <MessageDialog open={canManage && !!remove} dark={dark} size="md" tone="warning" title={s('delete') + ' ' + (remove?.name ?? '')}
-        busy={busy} error={failure ? problem(failure) : undefined}
+      </section>
+      {canManage && editor && <ConnectionEditor {...props} {...editor} close={() => edit(undefined)} changed={changed} />}
+      <MessageDialog open={canManage && !!remove} dark={dark} size="md" tone="error" title={s('delete') + ' ' + (remove?.name ?? '')}
+        busy={busy} error={removalError}
         onClose={() => confirm(undefined)} cancelLabel={t('cancel')}
-        confirm={{ label: t('remove'), onClick: () => { if (remove) void removeConnection(remove) } }} />
+        confirm={{ label: s('remove'), onClick: () => { if (remove) void removeConnection(remove) } }} />
     </div>
   </div>
 }
