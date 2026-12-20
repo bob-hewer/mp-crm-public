@@ -1,7 +1,7 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
-import { RecordRequestError, type Rebooking, type RecordRow, type ResolveRebooking } from '../records'
+import { getRecordFields, RecordRequestError, type Rebooking, type RecordRow, type ResolveRebooking } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
@@ -9,7 +9,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { usePlanningLabels } from './planning-labels'
-import { quiet } from './runtime'
+import { quiet, useSubject } from './runtime'
 import { taskPlan, type TaskChange } from './task-model'
 import type { TaskPreview } from './TaskPlanReview'
 import { useBoardResources } from './useBoardResources'
@@ -19,6 +19,7 @@ import { isWipOnly, resourceName, sectionIdOf, useResourceSections } from './use
 const details = z.object({ boardId: z.guid(), bookingId: z.guid(), bookingVersion: z.int().positive() })
 type Prompt = z.infer<typeof details> & {
   assignee: string
+  listTask?: string
   confirm: (choice: Rebooking) => Promise<void>
   cancel: () => void
 }
@@ -37,7 +38,7 @@ export function useTaskRebooking(dark: boolean, csrfToken: string) {
   const [prompt, show] = useState<Prompt>()
   const current = useRef<Prompt | undefined>(undefined)
   useEffect(() => () => current.current?.cancel(), [])
-  const ask = useCallback(<T,>(info: z.infer<typeof details>, assignee: string, confirm: (choice: Rebooking) => Promise<T>) =>
+  const ask = useCallback(<T,>(info: z.infer<typeof details> & { listTask?: string }, assignee: string, confirm: (choice: Rebooking) => Promise<T>) =>
     new Promise<T | undefined>(accept => {
       function finish(result?: T) {
         if (current.current !== next) return
@@ -62,7 +63,7 @@ export function useTaskRebooking(dark: boolean, csrfToken: string) {
   function resolveAssignment(error: unknown, assignee: string, choices: Record<string, Rebooking>) {
     const info = rebookingRequest(error)
     if (Object.hasOwn(choices, info.task) || current.current) throw error
-    return ask(info, assignee, async rebook => ({ task: info.task, rebook }))
+    return ask({ ...info, listTask: info.task }, assignee, async rebook => ({ task: info.task, rebook }))
   }
   async function preview(changes: TaskChange[]) {
     try {
@@ -78,6 +79,12 @@ export function useTaskRebooking(dark: boolean, csrfToken: string) {
 
 function TaskRebooking({ prompt, dark, csrfToken }: { prompt: Prompt; dark: boolean; csrfToken: string }) {
   const { t, primary, problem } = usePlanningLabels(dark)
+  const subject = useSubject()
+  const task = useQuery({
+    ...quiet, queryKey: ['crm', 'rebooking-title', subject, prompt.listTask], enabled: !!prompt.listTask,
+    queryFn: ({ signal }) => getRecordFields('Task', prompt.listTask!, ['name'], csrfToken, signal),
+  })
+  const name = task.isSuccess && task.data.ruleStates?.name?.visible !== false && task.data.values.name
   const board = useBoardResources(prompt.boardId, csrfToken)
   const resources = useSelectedResources([...board.ids])
   const people = resources.data?.filter(row => !row.bookingRestricted && row.values.kind === 'person' &&
@@ -85,7 +92,7 @@ function TaskRebooking({ prompt, dark, csrfToken }: { prompt: Prompt; dark: bool
     row.values.contactId === prompt.assignee) ?? []
   const grouped = people.some(sectionIdOf)
   const sections = useResourceSections(csrfToken, grouped)
-  const loading = board.loading || resources.isLoading || grouped && sections.isPending
+  const loading = task.isLoading || board.loading || resources.isLoading || grouped && sections.isPending
   const roles = people.filter(row => !isWipOnly(row, sections.data))
   const [selected, choose] = useState<string>()
   const role = roles.length === 1 ? roles[0] : roles.find(row => row.id === selected)
@@ -101,6 +108,9 @@ function TaskRebooking({ prompt, dark, csrfToken }: { prompt: Prompt; dark: bool
     <FieldSet usage="admin" layout="tile">
       <div className="grid w-96 max-w-full gap-3 p-4">
         <h2 className="font-semibold">{t('rebook')}</h2>
+        {prompt.listTask && !task.isLoading && <p className="wrap-anywhere">{t('task')} · {
+          typeof name === 'string' && name.trim() ? name : prompt.listTask
+        }</p>}
         <p>{t('rebookDetails')}</p>
         {loading ? <p>{t('loading')}</p> : roles.length ? <CrmField label={t('performer')} fieldType="enum"
           dark={dark} widthUnits="full" required disabled={check.isPending}>

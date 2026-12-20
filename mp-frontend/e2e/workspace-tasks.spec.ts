@@ -2512,6 +2512,7 @@ test('list sharing keeps personal and shared categories and respects invitation 
   const avatar = { id: task, width: 1, height: 1 }
   const user = { id: member, name: 'Alex Doe', avatar, canOpen: true }
   const rows = [
+    { id: member, version: 1, values: { name: 'Paused', private: true, sharingEnabled: true, members: [user] } },
     { id: list, version: 1, values: { name: 'Personal notes', private: true, sharingEnabled: null, members: [] } },
     { id: previous, version: 2, values: { name: 'Studio', private: false, sharingEnabled: null, members: [] } },
     { id: folder, version: 3, values: { name: 'Invitation', private: true } },
@@ -2542,6 +2543,11 @@ test('list sharing keeps personal and shared categories and respects invitation 
     const row = rows.find(item => item.id === key)!
     expect(req.method()).toBe('PATCH')
     expect(body.version).toBe(row.version)
+    if (key === member && row.version === 1) {
+      row.values.sharingEnabled = false
+      row.version++
+      return route.fulfill({ status: 409, json: { error: 'VERSION_CONFLICT' } })
+    }
     edits.push(body.values)
     Object.assign(row.values, body.values, body.values.members && { members: body.values.members.map(() => user) })
     row.version++
@@ -2599,7 +2605,15 @@ test('list sharing keeps personal and shared categories and respects invitation 
   await expect(sharing).toBeChecked()
   await expect(picker).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  expect(edits).toEqual([{ sharingEnabled: true }, { members: [{ id: member }] }, { sharingEnabled: true, members: [] }])
+  await open('Personal', 'Paused')
+  await dialog.getByRole('button', { name: 'Remove Alex Doe' }).click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('The data has changed')
+  await expect(sharing).not.toBeChecked()
+  await dialog.getByRole('button', { name: 'Apply to latest version' }).click()
+  await expect(dialog).toBeHidden()
+  expect(rows[0].values.sharingEnabled).toBe(false)
+  expect(edits).toEqual([{ sharingEnabled: true }, { members: [{ id: member }] }, { sharingEnabled: true, members: [] }, { members: [] }])
   await expect(menu.getByRole('button', { name: 'Invitation', exact: true })).toBeVisible()
   await expect(menu.getByRole('button', { name: 'List actions · Invitation' })).toHaveCount(0)
 })
@@ -2678,6 +2692,12 @@ test('list access confirms affected assignments, supports cancellation and retri
   let failed = false
   const boardId = 'ce9100b6-47f4-4d37-b6ee-000000000007'
   const bookings = [task, previous].map((id, index) => ({ id, version: 7 + index }))
+  await page.route('**/api/web/records/Task/query', route => {
+    const { id, fields } = route.request().postDataJSON()
+    expect(fields).toEqual(['name'])
+    return route.fulfill({ json: { items: [{ id, version: 3, values: { name: id === task ? 'Sound check' : 'Hidden title' },
+      ruleStates: { name: { visible: id === task } } }] } })
+  })
   const roles = [list, folder]
   await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: {
     items: [{ id: boardId, version: 1, values: { resources: roles.map(id => ({ id, canOpen: true })) } }],
@@ -2760,7 +2780,9 @@ test('list access confirms affected assignments, supports cancellation and retri
   await expect(dialog.getByText('Tasks affected (2)')).toBeVisible()
   expect(edits).toHaveLength(1)
   await save.click()
-  for (const label of ['Mixer', 'Studio engineer']) {
+  for (const [title, label] of [['Sound check', 'Mixer'], [previous, 'Studio engineer']]) {
+    await expect(rebook).toContainText(title)
+    await expect(rebook).not.toContainText('Hidden title')
     await rebook.getByRole('combobox', { name: 'Performer' }).click()
     await page.getByRole('option', { name: label }).click()
     await rebook.getByRole('button', { name: 'Check and rebook' }).click()

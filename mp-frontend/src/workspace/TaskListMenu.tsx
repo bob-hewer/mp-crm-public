@@ -300,13 +300,27 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
     setReview(undefined)
     if (!retry) save.reset()
     pin(first => first ?? row)
-    change(old => ({ ...old, ...values }))
+    change(old => {
+      const patch = { ...old, ...values }
+      const original = baseline ?? row
+      if (original) {
+        for (const key of Object.keys(values)) {
+          if (patch[key] === original.values[key]) delete patch[key]
+        }
+      }
+      return patch
+    })
   }
   const key = useRef<{ hash: string; id: string }>(undefined)
   const save = useMutation({
     ...quiet,
     mutationFn: async (assigneeId: string | null | undefined) => {
-      const values = { ...patch, ...('name' in patch && { name: name.trim() }),
+      // Legacy lists infer sharing from membership. Removing the last
+      // invitation should not turn the switch off. An explicit pause from
+      // another editor must survive a retry of a membership-only change.
+      const legacy = personal && row?.values.sharingEnabled === null && sharing &&
+        Array.isArray(patch.members) && !patch.members.length
+      const values = { ...(legacy && { sharingEnabled: true }), ...patch, ...('name' in patch && { name: name.trim() }),
         ...(create && can('private') && { private: command === 'createPersonal' }) }
       const rebookings: Record<string, Rebooking> = {}
       for (;;) {
@@ -403,7 +417,7 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
           <div hidden={!sharing}>
             <RecordInput dark={dark} csrfToken={csrfToken} name="members" mode="admin" relationView="tags"
               row={{ ...row, values: { ...row.values, ...patch } }} field={taskField('members', fields.members, text)}
-              onChange={values => editValues({ ...(personal && { sharingEnabled: true }), ...values })} />
+              onChange={editValues} />
             <p className="text-sm text-muted">{text(personal ? 'personalSharingHint' : 'sharedSharingHint')}</p>
           </div>
           {review && <div className="grid gap-2 border-t border-divider pt-2">
