@@ -13,6 +13,7 @@ import { useExpressionCatalog } from './expression-catalog'
 import type { FeedbackLabels } from '../ui/feedback/messages'
 import { checkInput } from '../ui/feedback/validation'
 import { CheckboxControl, TextareaControl } from '../ui/ValueControls'
+import { currencyChoices, currencyCodes } from '../ui/currencies'
 import { CurrencyControl } from '../ui/CurrencyControl'
 import { PhoneControl } from '../ui/PhoneControl'
 import { UrlControl } from '../ui/UrlControl'
@@ -25,7 +26,6 @@ import { PreferencesContext } from './preferences'
 import { useLabels } from './runtime'
 
 const RichTextControl = lazy(async () => ({ default: (await import('../ui/RichTextControl')).RichTextControl }))
-const currencies = Intl.supportedValuesOf('currency')
 const amount = z.object({ value: z.string(), currency: z.string() })
 
 type Row = Record<string, string>
@@ -36,7 +36,7 @@ function parseItem(kind: string, value: string, timeZone: string, component?: st
   if (component === 'duration') return durationSeconds(value, 'seconds')
   if (component === 'currency') {
     const row = amount.safeParse(JSON.parse(value)).data
-    if (!row?.value || !currencies.includes(row.currency)) return
+    if (!row?.value || !currencyCodes.includes(row.currency)) return
     const checked = checkInput({ type: 'decimal' }, row.value)
     return checked.status === 'ok' ? { ...row, value: checked.value } : undefined
   }
@@ -135,7 +135,7 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
   const { kind } = field
   const { t, i18n } = useLabels(props.dark)
   const { locale, t: calendar, feedback } = useInputLabels()
-  const { timeZone, defaultCountry } = useContext(PreferencesContext)
+  const { timeZone, defaultCountry, availableCurrencies, defaultCurrency } = useContext(PreferencesContext)
   const collection = kind.endsWith('[]')
   const item = collection ? kind.slice(0, -2) : kind
   function entry(control: FieldControl, value: string, update: (next: string) => void, column: Parameter, ref?: Ref<HTMLInputElement>) {
@@ -162,10 +162,14 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
     if (component === 'long_text') return <TextareaControl {...input} />
     if (component === 'duration') return <CalendarControl {...input} kind="duration" durationPrecision="seconds" locale={locale} t={calendar} />
     if (component === 'currency') {
-      const current = value ? amount.parse(JSON.parse(value)) : { value: '', currency: '' }
+      const current = value ? amount.parse(JSON.parse(value)) : { value: '', currency: defaultCurrency ?? '' }
       return <CurrencyControl {...control} locale={locale} unitLabel={calendar('unit')} emptyLabel={calendar('empty')}
-        value={{ amount: current.value, unit: current.currency }} units={currencies}
-        onValueChange={({ amount, unit }) => update(amount || unit ? JSON.stringify({ value: amount, currency: unit }) : '')} />
+        value={{ amount: current.value, unit: current.currency }} units={currencyChoices(availableCurrencies)}
+        onValueChange={({ amount, unit }) => {
+          // A unit may be chosen first. Clearing an amount also clears the optional parameter.
+          if (!amount && current.value) update('')
+          else update(JSON.stringify({ value: amount, currency: unit }))
+        }} />
     }
     if (component === 'rich_text') {
       const document: unknown = value && JSON.parse(value)

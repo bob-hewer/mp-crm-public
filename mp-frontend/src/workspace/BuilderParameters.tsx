@@ -1,6 +1,9 @@
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
+import { currencyChoices, currencyLabels } from '../ui/currencies'
 import { CrmField } from '../ui/CrmField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
+import { LocaleChoice } from './LocaleChoices'
+import { PreferencesContext } from './preferences'
 import { RecordInput } from './RecordInput'
 import { display, relationCreationAllowed } from './schema'
 import { BuilderCalculation } from './BuilderCalculation'
@@ -147,7 +150,8 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
 
 export function BuilderParameters(props: FieldParameters) {
   const { dark, type, field, settings, update, creating } = props
-  const { b } = useBuilderLabels(dark)
+  const { b, i18n } = useBuilderLabels(dark)
+  const { availableCurrencies } = useContext(PreferencesContext)
   const can = (name: string) => setting(field, name)?.editable
   const write = (key: string, value?: Settings[string]) => update(withSetting(settings, key, value))
   const flags = ['nullable', 'allowCreate', 'relativeDisplay', 'preserveEmpty'].filter(can)
@@ -171,9 +175,17 @@ export function BuilderParameters(props: FieldParameters) {
         return <TextEntry key={key} dark={dark} label={b(key)} required={false} value={String(value ?? '')}
           issue={invalid ? b('invalidLimit') : conflict ? b('fileLimits') : undefined} change={v => write(key, integer ? exactInteger(v) : v)} />
       })}
-      {['prefix', 'suffix', 'displayFormat', 'defaultCountry', 'currency', 'format']
+      {can('currency') && <LocaleChoice dark={dark} label={b('fixedCurrency')} fallback={b('noFixedCurrency')}
+        items={currencyChoices(availableCurrencies)} labels={currencyLabels(i18n.locale)}
+        value={typeof settings.currency === 'string' ? settings.currency : undefined} change={code => write('currency', code)} />}
+      {!settings.currency && can('defaultCurrency') && <LocaleChoice dark={dark}
+        label={i18n._('settings.defaultCurrency')} fallback={b('inheritCurrency')}
+        items={currencyChoices(availableCurrencies)} labels={currencyLabels(i18n.locale)}
+        value={typeof settings.defaultCurrency === 'string' ? settings.defaultCurrency : undefined}
+        change={code => write('defaultCurrency', code)} />}
+      {['prefix', 'suffix', 'displayFormat', 'defaultCountry', 'format']
         .filter(key => can(key) && !setting(field, key)?.declaration?.choices?.length)
-        .map(key => <TextEntry key={key} dark={dark} label={b(key === 'currency' ? 'fixedCurrency' : key)}
+        .map(key => <TextEntry key={key} dark={dark} label={b(key)}
           required={false} value={String(settings[key] ?? '')} change={v => write(key, v)} />)}
       {['displayMode', 'displayFormat', 'version', ...(creating ? [] : ['mode'])].filter(can).map(key => {
         const desc = setting(field, key)?.declaration

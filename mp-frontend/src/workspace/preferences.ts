@@ -4,6 +4,7 @@ import { createContext } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError } from '../records'
 import { editThemeValues } from '../theme'
+import { currencyChoices, currencyCodes } from '../ui/currencies'
 import { cardMetrics } from '../ui/card/card-layout'
 import { buttonPalettes } from '../ui/order-theme'
 import { categories } from './personal-data'
@@ -87,13 +88,21 @@ const phoneDefaults = z.object({
   defaultCountry: z.string().transform(value => isSupportedCountry(value) ? value : undefined).optional().catch(undefined),
   displayFormat: z.enum(phoneFormats).catch('national'),
 })
+const currencyDefaults = z.object({
+  availableCurrencies: z.array(z.string()).catch([]).transform(codes => [...new Set(codes.filter(code => currencyCodes.includes(code)))]),
+  defaultCurrency: z.string().optional().catch(undefined),
+}).transform(({ availableCurrencies, defaultCurrency }) => ({
+  availableCurrencies,
+  defaultCurrency: currencyChoices(availableCurrencies).find(code => code === defaultCurrency),
+}))
+export type CurrencyDefaults = z.infer<typeof currencyDefaults>
 export type PersonalSettings = z.infer<typeof personalSettings>
 export type PhoneDefaults = z.infer<typeof phoneDefaults>
 
-// Phone defaults belong to the instance. Never read them from personal overrides.
+// Phone and currency defaults belong to the instance. Never read them from personal overrides.
 export function resolvePreferences(data?: WorkspaceSnapshot) {
   const shared = data?.workspace.values ?? {}
-  return { ...personalSettings.parse({ ...shared, ...data?.personal.values }), ...phoneDefaults.parse(shared) }
+  return { ...personalSettings.parse({ ...shared, ...data?.personal.values }), ...phoneDefaults.parse(shared), ...currencyDefaults.parse(shared) }
 }
 export const PreferencesContext = createContext(resolvePreferences())
 
@@ -114,7 +123,7 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
     scope: { id: 'workspace-preferences:' + subject },
     mutationFn: async ({ layer, patch, base }: {
       layer: 'workspace' | 'personal'
-      patch: Partial<PersonalSettings & PhoneDefaults> & {
+      patch: Partial<PersonalSettings & PhoneDefaults & CurrencyDefaults> & {
         navigation?: NavigationEntry[]
         sidebarFolders?: Record<string, boolean>
         cardExpanded?: boolean

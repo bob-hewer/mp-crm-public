@@ -37,7 +37,7 @@ export function BuilderFieldPreview({ dark, csrfToken, object, name, descriptor,
       onClick={() => setOpen(!open)} /></div>
     {open && <>
       <p className="text-sm text-muted">{b(local ? 'previewLocal' : 'previewPublished')}</p>
-      <Sample key={JSON.stringify([key, type, settings.defaultValue, settings.options, settings.currency])}
+      <Sample key={JSON.stringify([key, type, settings.defaultValue, settings.options, settings.currency, settings.defaultCurrency])}
         dark={dark} csrfToken={csrfToken} object={object} name={key} field={field} />
     </>}
   </section>

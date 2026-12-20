@@ -552,6 +552,40 @@ it('accepts safe integer input as a number, including zero, without truncating o
   expect(screen.getByRole('textbox')).toHaveValue('9007199254740992')
 })
 
+it('prefers an available field currency over the shared default only when a new amount is entered', async () => {
+  const change = vi.fn()
+  const view = (availableCurrencies: string[]) => <PreferencesContext value={{
+    ...resolvePreferences(), availableCurrencies, defaultCurrency: 'USD',
+  }}>
+    <RecordInput {...props} field={{ ...field, settings: { ...field.settings, defaultCurrency: 'EUR' } }}
+      row={{ ...row, values: {} }} mode="create" onChange={change} />
+  </PreferencesContext>
+  const { rerender } = render(view([]))
+  const unit = screen.getByRole('combobox')
+  expect(unit).toHaveTextContent('€')
+  rerender(view(['KZT', 'USD']))
+  expect(unit).toHaveTextContent('$')
+  expect(change).not.toHaveBeenCalled()
+  edit('32.01')
+  expect(change).toHaveBeenLastCalledWith({ amount: '32.01', unit: 'USD' })
+  await userEvent.click(unit)
+  expect(screen.getAllByRole('option')).toHaveLength(2)
+  await userEvent.click(screen.getByRole('option', { name: /KZT/ }))
+  expect(change).toHaveBeenLastCalledWith({ amount: '32.01', unit: 'KZT' })
+})
+
+it('retains a fixed currency outside the selection without offering an invalid replacement', () => {
+  const change = vi.fn()
+  render(<PreferencesContext value={{ ...resolvePreferences(), availableCurrencies: ['USD'], defaultCurrency: 'USD' }}>
+    <RecordInput {...props} field={{ ...field, settings: { ...field.settings, currency: 'EUR' } }}
+      row={{ ...row, values: {} }} mode="create" onChange={change} />
+  </PreferencesContext>)
+  expect(screen.getByRole('combobox')).toBeDisabled()
+  expect(screen.getByRole('combobox')).toHaveTextContent('€')
+  edit('8.95')
+  expect(change).toHaveBeenLastCalledWith({ amount: '8.95', unit: 'EUR' })
+})
+
 it('does not edit a hidden currency unit or an administrator-defined additional role', () => {
   const single = { ...field, attributes: field.attributes.slice(0, 1) }
   const { rerender } = render(<RecordInput {...props} field={single} mode="saved" />)

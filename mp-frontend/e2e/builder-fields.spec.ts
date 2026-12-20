@@ -950,12 +950,17 @@ test('configures a relation from both objects, retaining manual captions and end
   expect(objects.Invoice.settings?.translations).toMatchObject({ ru: { fields: { contacts: 'Получатели' } } })
 })
 
-test('currency fields open with an empty unit and save a selected default', async ({ page }) => {
+for (const limited of [false, true]) test('currency fields save defaults with ' + (limited ? 'selected currencies' : 'the full catalog'), async ({ page }) => {
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: limited ? { availableCurrencies: ['EUR', 'KZT'], defaultCurrency: 'EUR' } : {} },
+    personal: { revision: 0, values: {} }, canManage: true,
+  } }))
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
   } }))
   const currency = { key: 'currency', instanceOpen: true,
-    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/currency', editable: true }],
+    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/currency', editable: true },
+      { path: '/settings/defaultCurrency', editable: true }],
     composition: { component: 'currency', attributes: [
       { suffix: 'Value', storage: 'column', role: 'value', kind: 'decimal' },
       { suffix: 'Currency', storage: 'column', role: 'currency', kind: 'text' },
@@ -973,20 +978,32 @@ test('currency fields open with an empty unit and save a selected default', asyn
   const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
   await dialog.getByRole('combobox', { name: 'Тип поля' }).click()
   await page.getByRole('option', { name: /^Валюта/ }).click()
-  const unit = dialog.getByRole('combobox', { name: 'Валюта' })
-  await expect(unit).toHaveText('')
+  const unit = dialog.getByRole('combobox', { name: 'Валюта', exact: true })
+  await expect(unit).toHaveText(limited ? '€' : '')
+  const fixed = dialog.getByRole('combobox', { name: 'Фиксированная валюта' })
+  await fixed.click()
+  await expect(page.getByRole('option', { name: /USD/ })).toHaveCount(limited ? 0 : 1)
+  await fixed.press('Escape')
+  const preferred = dialog.getByRole('combobox', { name: 'Валюта по умолчанию' })
+  await preferred.click()
+  await expect(page.getByRole('option', { name: /USD/ })).toHaveCount(limited ? 0 : 1)
+  if (limited) {
+    await page.getByRole('option', { name: /KZT/ }).click()
+    await expect(unit).toHaveAccessibleDescription(/KZT/)
+  } else await preferred.press('Escape')
   await dialog.getByRole('textbox', { name: 'Название поля' }).fill('Сумма')
   await dialog.getByRole('textbox', { name: 'Ключ поля' }).fill('amount')
   await unit.click()
+  await expect(page.getByRole('option', { name: /USD/ })).toHaveCount(limited ? 0 : 1)
   await page.getByRole('option', { name: /EUR/ }).click()
   await dialog.getByRole('textbox', { name: 'Значение по умолчанию' }).fill('12,70')
   const saved = await saveDeal(page, { ru: true, tab: 'Поля', fieldTypes: [currency],
     change: () => dialog.getByRole('button', { name: 'Применить изменения' }).click() })
   expect(saved.fields.amount).toEqual({ type: 'currency',
-    settings: { label: 'Сумма', defaultValue: { value: '12.70', currency: 'EUR' } } })
+    settings: { label: 'Сумма', ...(limited && { defaultCurrency: 'KZT' }), defaultValue: { value: '12.70', currency: 'EUR' } } })
   await page.getByRole('cell', { name: 'Сумма', exact: true }).click()
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Значение по умолчанию' })).toHaveValue('12.70')
-  await expect(page.getByRole('dialog').getByRole('combobox', { name: 'Валюта' })).toHaveText('€')
+  await expect(page.getByRole('dialog').getByRole('combobox', { name: 'Валюта', exact: true })).toHaveText('€')
 })
 
 function gate() {
