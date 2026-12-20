@@ -381,6 +381,9 @@ func (s *Service) SubmitRoleDefinition(ctx context.Context, p access.Principal, 
 		policy, _ := c.ObjectACL(object)
 		policy.Grants = slices.DeleteFunc(policy.Grants, func(g metadata.RoleGrant) bool { return g.RoleID == view.RoleID })
 		policy.Grants = append(policy.Grants, grants...)
+		if err := c.PreserveOwnership(object, &policy); err != nil {
+			return errors.Join(records.ErrInvalid, err)
+		}
 		changes.ACL[object], err = c.ACLOverride(object, policy)
 		if err != nil {
 			return errors.Join(records.ErrInvalid, err)

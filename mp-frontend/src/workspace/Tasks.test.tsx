@@ -374,7 +374,7 @@ it('restores a task tab only after its schema is available and keeps the inbox o
 })
 const listSchema = { object: 'TaskList', revision: 'r', maxHops: 1, titleField: 'name', fields: {
   name: field('name'), private: field('private', 'boolean'), board: relation('board', 'TaskBoard'), position: field('position', 'integer'),
-  members: relation('members', 'User'), owner: relation('owner', 'User'),
+  sharingEnabled: field('sharingEnabled', 'boolean'), members: relation('members', 'User'), owner: relation('owner', 'User'),
   createdBy: relation('createdBy', 'User'),
 } }
 
@@ -651,7 +651,7 @@ it.each([true, false])('moving between lists only retains a board required by th
   expect(submitted).toEqual([{ listId: second, ...(!pinned && { boardId: null }) }])
 })
 
-it.each(['member', 'owner'])('creates a private task for the list %s with a versioned draft', async mode => {
+it.each(['member', 'owner', 'shared', 'paused'])('creates a task with a versioned draft for an eligible assignee (%s)', async mode => {
   const paths: string[] = []
   loadTasks((path, body, init) => {
     paths.push(path)
@@ -660,10 +660,13 @@ it.each(['member', 'owner'])('creates a private task for the list %s with a vers
       return Response.json({ id: second, revision: 1, values: {} })
     }
     if (path === 'POST records/TaskList/query') {
-      expect(body).toMatchObject({ id: list, limit: 1, fields: ['name', 'private', 'owner', 'createdBy', 'members'] })
+      expect(body).toMatchObject({ id: list, limit: 1, fields: ['name', 'private', 'sharingEnabled', 'owner', 'createdBy', 'members'] })
       return Response.json({ items: [{ id: list, version: 2, values: {
-        name: 'Team', private: true, boardId: first, boardName: 'Production',
-        ...(mode === 'owner' ? { ownerId: member, createdById: first } : { members: [{ id: member }] }),
+        name: 'Team', private: mode !== 'shared', boardId: first, boardName: 'Production',
+        ...(mode === 'shared' && { createdById: first }),
+        ...(mode === 'paused' && { ownerId: member, sharingEnabled: false, members: [{ id: first }] }),
+        ...(mode === 'owner' && { ownerId: member, createdById: first }),
+        ...((mode === 'member' || mode === 'shared') && { members: [{ id: member }] }),
       } }] })
     }
     if (path === 'GET records/TaskBoard/schema') return Response.json({ ...listSchema, object: 'TaskBoard' })

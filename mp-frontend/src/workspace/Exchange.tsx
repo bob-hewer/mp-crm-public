@@ -16,6 +16,7 @@ import { CheckboxControl } from '../ui/ValueControls'
 import { RecordList } from '../ui/records/RecordList'
 import { RecordTable } from '../ui/records/RecordTable'
 import { Choice, TextEntry } from './BuilderFields'
+import { reservedFieldKey } from './builder-model'
 import { label } from './schema'
 import { projectionKeys } from './display-path'
 import { quiet, type Screen, useLabels } from './runtime'
@@ -214,7 +215,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const diagnostics = current?.rowFailure
   const error = operation.error ?? status.error
   const invalidMapping = mapping.some(item => item.newField
-    ? !admin || !/^[a-z][A-Za-z0-9]{0,127}$/.test(item.field) || Object.hasOwn(schema.fields, item.field) ||
+    ? !admin || reservedFieldKey(item.field) || !/^[a-z][A-Za-z0-9]{0,127}$/.test(item.field) || Object.hasOwn(schema.fields, item.field) ||
       !item.newField.label.trim() || Array.from(item.newField.label).length > 255 || mapping.some(other => other !== item && other.field === item.field)
     : !writable.includes(item.field) || (schema.fields[item.field].targets?.length ?? 0) > 1 && !item.target)
   const invalidScope = scope === 'selected' && (!selected?.size || selected.size > 200)
@@ -306,7 +307,8 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                       </CrmField>
                       {item && added && <>
                         <TextEntry dark={dark} disabled={busy} label={i18n._('builder.fieldKey')} value={item.field}
-                          issue={!/^[a-z][A-Za-z0-9]{0,127}$/.test(item.field) ? i18n._('builder.invalidField') :
+                          issue={reservedFieldKey(item.field) ? i18n._('builder.reservedField') :
+                            !/^[a-z][A-Za-z0-9]{0,127}$/.test(item.field) ? i18n._('builder.invalidField') :
                             Object.hasOwn(schema.fields, item.field) || mapping.some(other => other !== item && other.field === item.field)
                               ? i18n._('builder.duplicate') : undefined}
                           change={value => update(value, undefined, added)} />

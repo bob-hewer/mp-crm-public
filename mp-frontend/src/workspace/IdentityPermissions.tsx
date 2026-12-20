@@ -12,7 +12,7 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { useSettingsDraft } from './AutosaveNavigation'
-import { RoleGrantFields, roleActions } from './BuilderAccess'
+import { RoleGrantFields, canAssign, effectiveScope, roleActions } from './BuilderAccess'
 import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import { caption, manager, managerCaptions, policy, type Grant, type ObjectSummary } from './builder-model'
 import { quiet, useSubject } from './runtime'
@@ -201,25 +201,30 @@ function RoleObjects({ dark, section, snapshot, policies, change, objects, selec
       }} />
     {change && item ? <RoleGrantFields key={key} dark={dark} item={item} role={snapshot.roleId}
       draft={{ ...current, grants }} change={next => change(key, next)} /> :
-      <GrantDetails dark={dark} object={key} grants={grants} />}
+      <GrantDetails dark={dark} object={key} policy={current} />}
   </section>
 }
 
-function GrantDetails({ dark, object, grants }: { dark: boolean; object: string; grants: Grant[] }) {
+function GrantDetails({ dark, object, policy }: { dark: boolean; object: string; policy: Inspection['policies'][string] }) {
   const { b, i18n } = useBuilderLabels(dark)
   const fieldLabel = (field: string) => factoryFieldCaption(object, field, i18n.locale) || field
   function details(grant: Grant) {
-    const labels = [b(grant.scope)]
+    const labels = [b(effectiveScope(policy, grant.scope))]
     if (grant.fields) labels.push(b('fieldAccess') + ' · ' + (grant.fields.map(fieldLabel).join(', ') || b('none')))
     for (const kind of ['fieldAccess', 'attributeAccess'] as const) {
       for (const [field, level] of Object.entries(grant[kind] ?? {})) {
-        labels.push(b(kind) + ' · ' + (kind === 'fieldAccess' ? fieldLabel(field) : field) + ' · ' + b(level))
+        labels.push(b(kind) + ' · ' + (kind === 'fieldAccess' ? fieldLabel(field) : field) + ' · ' + b(effectiveScope(policy, level)))
       }
     }
     return labels.join(' / ')
   }
   return <div className="grid gap-2 sm:grid-cols-2">
+    <CrmValue fieldType="enum" widthUnits="full" label={b('ownerField')} framed
+      value={policy.ownerField && policy.ownerField !== 'createdBy' ? fieldLabel(policy.ownerField) : b('creator')} />
+    <CrmValue fieldType="enum" widthUnits="full" label={b('groupField')} framed
+      value={policy.groupField ? fieldLabel(policy.groupField) : b('noGroup')} />
     {roleActions.map(name => <CrmValue key={name} fieldType="enum" widthUnits="full" label={b(name)}
-      value={grants.filter(g => g.action === name).map(details).join(' + ') || b('none')} framed />)}
+      value={name === 'assign' && !canAssign(policy) ? '—' :
+        policy.grants.filter(g => g.action === name).map(details).join(' + ') || b('none')} framed />)}
   </div>
 }

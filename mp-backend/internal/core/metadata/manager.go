@@ -216,7 +216,7 @@ func (c *Catalog) ObjectSetting(object, path string) SettingAccess {
 	if c.ObjectDeleted(object) {
 		return SettingAccess{Visible: path == "/settings/deleted" && c.ObjectAccess(object).Visible}
 	}
-	if path == "/settings/deleted" {
+	if path == "/settings/deleted" || path == "/settings/assigneeEnabled" || path == "/settings/groupEnabled" {
 		if !c.InstanceObject(object) {
 			return SettingAccess{}
 		}
@@ -242,7 +242,15 @@ func (c *Catalog) FieldSetting(object, field, path string) SettingAccess {
 		// writable property and a policy cannot rename an installed field.
 		return SettingAccess{Visible: fieldKeyVisible(local, typ)}
 	}
-	return nodeSetting(local, path).intersect(wholeProperty(typ.Settings, path, typ.SettingDefault))
+	access := nodeSetting(local, path).intersect(wholeProperty(typ.Settings, path, typ.SettingDefault))
+	switch path {
+	case "/settings/hidden", "/settings/archived", "/settings/deleted":
+		policy := c.policies[object]
+		if field == policy.AssigneeField() || field == policy.GroupField {
+			access.Editable = false
+		}
+	}
+	return access
 }
 
 // IsCredential identifies values exclusively owned by credential services.

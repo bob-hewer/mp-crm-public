@@ -177,7 +177,7 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	}
 	defs := next.Definitions()
 	for object, fields := range map[string][]string{
-		"TaskList": {"owner"}, "TaskFolder": {"owner", "lists"}, "Task": {"allDay", "priority", "relatedTasks", "checklist"},
+		"TaskList": {"owner", "sharingEnabled"}, "TaskFolder": {"owner", "lists"}, "Task": {"allDay", "priority", "relatedTasks", "checklist"},
 	} {
 		for _, field := range fields {
 			delete(defs.Objects[object].Fields, field)
@@ -203,7 +203,9 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	admin := iam.Principal{SubjectID: user}
 	r := newACLFixture(db, old, nil)
 	folder := fCreate(t, r.RecordRepository, admin, "TaskFolder", map[string]any{"name": "Team"})
-	list := fCreate(t, r.RecordRepository, admin, "TaskList", map[string]any{"name": "Private", "private": true, "folderId": folder.ID})
+	list := fCreate(t, r.RecordRepository, admin, "TaskList", map[string]any{
+		"name": "Private", "private": true, "folderId": folder.ID, "members": []any{map[string]any{"id": user}},
+	})
 	board := fCreate(t, r.RecordRepository, admin, "TaskBoard", map[string]any{"name": "Review"})
 	stage := fCreate(t, r.RecordRepository, admin, "TaskStage", map[string]any{"name": "Pending", "boardId": board.ID})
 	blocker := fCreate(t, r.RecordRepository, admin, "Task", map[string]any{"name": "Prepare", "listId": list.ID})
@@ -219,6 +221,9 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	got, err := r.Get(ctx, admin, "TaskList", list.ID)
 	if err != nil || got.Values["folderId"] != folder.ID || got.Values["ownerId"] != nil {
 		t.Fatal(err, got.Values)
+	}
+	if got.Version != list.Version || got.Values["sharingEnabled"] != nil || !reflect.DeepEqual(got.Values["members"], list.Values["members"]) {
+		t.Fatal("upgrade changed existing invitations", got.Values)
 	}
 	previous, err := r.Get(ctx, admin, "Task", task.ID)
 	if err != nil || previous.Values["priority"] != nil || previous.Values["allDay"] != nil {

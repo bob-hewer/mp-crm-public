@@ -39,6 +39,7 @@ func (ep endpoint) symmetricTaskLink() bool {
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
 	createCRMRoot   bool
+	mayLeaveList    bool
 	successorDelta  bool
 	transition      *pipelines.Transition
 	transitionGraph *pipelines.Model
@@ -131,7 +132,10 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 		if err != nil {
 			return err
 		}
-		result, err = t.saveChange(root, change)
+		plan := t.newGraph(root)
+		plan.mayLeaveList = root.Object == "TaskList" && change.Version > 0 && len(change.Related) == 0 &&
+			len(change.Values) == 1 && change.Values["members"] != nil
+		result, err = plan.saveChange(change)
 		return err
 	})
 	if err != nil {
@@ -140,15 +144,20 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 	return result, nil
 }
 
-func (t *recordTx) saveChange(root records.Ref, cmd records.Change) (records.Row, error) {
+func (plan *recordGraph) saveChange(cmd records.Change) (records.Row, error) {
+	t, root := plan.t, plan.root
 	g, err := records.CommandGraph(t.cat, records.Node{Object: root.Object, ID: root.ID, Version: cmd.Version, Values: cmd.Values}, cmd.Related)
 	if err != nil {
 		return records.Row{}, err
 	}
-	if _, err := t.persistGraph(g); err != nil {
+	if _, err := plan.persistGraph(g); err != nil {
 		return records.Row{}, err
 	}
 	result, err := t.readRecord(root, cmd.Version > 0)
+	if plan.mayLeaveList && errors.Is(err, records.ErrNotFound) {
+		// Acknowledge only the submitted identity and its new version.
+		return records.Row{ID: root.ID, Version: cmd.Version + 1, Values: map[string]any{}}, nil
+	}
 	if err != nil {
 		return records.Row{}, err
 	}
@@ -462,8 +471,20 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 			return err
 		}
 	}
-	if err := g.writeEdges(); err != nil {
-		return err
+	// Only a standalone allowlist replacement can revoke the editor's own
+	// access. Check its full authority while the locked list is still visible,
+	// then apply the exact edges before verification and history capture.
+	if g.mayLeaveList {
+		var err error
+		g.mayLeaveList, err = g.leavesSharedList()
+		if err != nil {
+			return err
+		}
+	}
+	if !g.mayLeaveList {
+		if err := g.writeEdges(); err != nil {
+			return err
+		}
 	}
 	if err := g.loadRelationScopes(g.changed, false); err != nil {
 		return err
@@ -473,6 +494,11 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 	}
 	if err := g.checkRelationMutations(false); err != nil {
 		return err
+	}
+	if g.mayLeaveList {
+		if err := g.writeEdges(); err != nil {
+			return err
+		}
 	}
 	if err := g.bindFiles(false); err != nil {
 		return err
