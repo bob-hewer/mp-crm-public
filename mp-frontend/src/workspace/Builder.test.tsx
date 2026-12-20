@@ -62,6 +62,19 @@ async function autosaved(calls: ReturnType<typeof mount>['calls'], writes = 1) {
     url === path && init.method === 'POST')).toHaveLength(writes), { timeout: 2500 })
 }
 
+// Multiple completed edits can publish separately on a fast connection.
+// Wait for the acknowledgement of the latest form, then check its document.
+async function latestObject(calls: ReturnType<typeof mount>['calls']) {
+  expect(screen.queryByRole('button', { name: /^(Save|Сохранить)$/ })).toBeNull()
+  await screen.findByText(/^(Changes saved|Изменения сохранены)$/)
+  const writes = calls.mock.calls.filter(([url, init]) => url === path && init.method === 'POST')
+  expect(writes.length).toBeGreaterThan(1)
+  const bodies = writes.map(([, init]) => JSON.parse(String(init.body)))
+  expect(bodies[0].revision).toBe(revision)
+  for (const body of bodies.slice(1)) expect(body.revision).toBe(candidate)
+  return bodies.at(-1).objects.Order
+}
+
 async function input(name: string, value: string) {
   const control = await screen.findByRole('textbox', { name })
   expect(control.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
@@ -120,11 +133,11 @@ it('mirrors the shared card and removes only the dedicated table, keeping the or
   expect(screen.queryByRole('switch', { name: 'Full card' })).toBeNull()
   expect(calls.mock.calls.some(([url]) => url.endsWith('/layouts/detail'))).toBe(false)
   fireEvent.click(compact)
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0)
   await click('Apply changes')
   fireEvent.click(await screen.findByRole('row', { name: /Sources/ }))
   expect(await screen.findByRole('switch', { name: 'Related table in a separate section' })).not.toBeChecked()
   await click('Cancel')
-  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0)
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
   const writes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
@@ -546,15 +559,26 @@ it('coalesces settings and sends an edit made during publication against the ack
     <Builder csrfToken="session" dark={false} object="Order" onPublished={published} />
   </QueryClientProvider></I18nProvider>)
   await input('Singular name', 'Sale')
+  await waitFor(() => expect(edits).toHaveLength(1), { timeout: 450 })
   await input('Singular name', 'Sales')
-  await autosaved(calls)
   await input('Singular name', 'Purchases')
   acknowledge(Response.json({ revision: candidate }))
   await autosaved(calls, 2)
   expect(edits.map(edit => [edit.revision, edit.objects.Order.settings.label])).toEqual([
-    [revision, 'Sales'], [candidate, 'Purchases'],
+    [revision, 'Sale'], [candidate, 'Purchases'],
   ])
   await waitFor(() => expect(published).toHaveBeenCalledTimes(1))
+})
+
+it('does not repeat a previous success when cancelling a new field', async () => {
+  const { calls } = manage()
+  await input('Object description', 'Revised')
+  await screen.findByText('Changes saved')
+  await openFields()
+  await click('Add field')
+  await click('Cancel')
+  expect(screen.queryByText('Changes saved')).toBeNull()
+  await autosaved(calls)
 })
 
 it('preserves authored settings and rejects stale publication without silently retrying', async () => {
@@ -574,7 +598,9 @@ it('preserves authored settings and rejects stale publication without silently r
   await autosaved(calls)
   await screen.findByRole('alert')
   expect(published).not.toHaveBeenCalled()
-  expect(calls).toHaveBeenCalledTimes(3)
+  expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+    [path, 'GET'], ['/api/web/admin/configuration/export', 'POST'], [path, 'POST'], [path, 'GET'],
+  ])
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order).toEqual({
     ...original, settings: { ...original.settings, label: 'Orders 2' },
   })
@@ -723,8 +749,8 @@ it('uses the editable limits of each published file field and preserves unrelate
       fileLimits[0], { ...fileLimits[1], value: field.settings.maxItems, editable: key !== 'locked' },
     ],
   })) }
-  const { calls } = mount(url => {
-    if (url === path) return Response.json({ ...metadata, objects: [item] })
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: { fields } }, records: [],
     })
@@ -752,8 +778,7 @@ it('uses the editable limits of each published file field and preserves unrelate
   expect(screen.getByRole('button', { name: 'Apply changes' })).toBeDisabled()
   await input('Minimum items', '')
   await click('Apply changes')
-  await autosaved(calls)
-  expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields).toEqual({
+  expect((await latestObject(calls)).fields).toEqual({
     invoice: { type: 'attachments', settings: { label: 'Invoice', required: true } },
     scans: { type: 'attachments', settings: { label: 'Scans', maxItems: 1 } },
     locked: fields.locked,
@@ -895,8 +920,7 @@ it('uses the active installation captions in the manager and edits only the curr
   await input('Название поля', 'Номер')
   await click('Применить изменения')
   expect(screen.getByRole('cell', { name: 'Номер' })).toBeVisible()
-  await autosaved(calls)
-  const result = JSON.parse(String(calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')![1].body)).objects.Order
+  const result = await latestObject(calls)
   expect(result.fields.code).toEqual(authored.fields.code)
   expect(result.settings).toEqual({ ...authored.settings, pluralLabel: 'Orders', titleField: 'code', implicitName: false,
     translations: { ...translations, ru: { label: 'Заказ клиента', pluralLabel: 'Заказы клиентов',
@@ -922,8 +946,7 @@ it('keeps an English override attached to its locale when its editor is temporar
   expect(plural).toHaveValue('Purchases')
   await user.clear(plural)
   await user.type(plural, 'Sales')
-  await autosaved(calls)
-  const result = JSON.parse(String(calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')![1].body)).objects.Order
+  const result = await latestObject(calls)
   expect(result.settings).toEqual({ ...authored.settings, pluralLabel: 'Orders',
     translations: { ...translations, en: { pluralLabel: 'Sales' } } })
 })
@@ -968,8 +991,7 @@ it('changes an existing field and title while keeping unrelated settings and hid
   await input('Field name', 'Order code')
   expect(screen.queryByRole('switch', { name: 'Hidden' })).toBeNull()
   await click('Apply changes')
-  await autosaved(calls)
-  expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order).toEqual({
+  expect(await latestObject(calls)).toEqual({
     settings: { label: 'Orders', description: 'Revised', titleField: 'code' },
     fields: { code: { type: 'short_text', settings: { label: 'Order code', maxLength: 42, hidden: true } } },
   })
@@ -1120,14 +1142,12 @@ it('binds the shared priority once, keeps a conflicting column intact and preser
   fireEvent.click(toggle)
   fireEvent.click(toggle)
   expect(toggle).toBeChecked()
-  await autosaved(calls)
+  const doc = await latestObject(calls)
   const created = { type: 'enum', settings: { label: 'Priority', defaultValue: 'normal', optionSource: { kind: 'catalog', catalogId: id } } }
-  const doc = JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order
   expect(doc.settings).toMatchObject({ priorityEnabled: true, priorityField: 'priority2', historyEnabled: false })
   expect(doc.fields).toEqual({ ...fields, priority2: created })
   fireEvent.click(await screen.findByRole('switch', { name: 'Priority' }))
-  await autosaved(calls, 2)
-  expect(JSON.parse(String(calls.mock.calls[3][1].body)).objects.Order).toEqual({
+  expect(await latestObject(calls)).toEqual({
     ...doc, settings: { ...doc.settings, priorityEnabled: false },
   })
 })
@@ -1326,8 +1346,8 @@ it('publishes the selected catalog and field together without changing the catal
   await input('Field name', 'Order stages')
   fireEvent.change(await screen.findByDisplayValue('In progress'), { target: { value: 'In review' } })
   fireEvent.click(screen.getByRole('switch', { name: 'Allow users to add options' }))
-  await click('Apply changes')
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path, '/api/web/admin/configuration/export'])
+  await click('Apply changes')
   await autosaved(calls)
   expect(screen.queryByRole('switch', { name: 'Prepare in background' })).toBeNull()
   const submit = calls.mock.calls[2]
@@ -1548,9 +1568,7 @@ it('saves the pipeline and the object from a single draft, including edits made 
   expect(screen.queryByRole('switch', { name: 'Kanban' })).toBeNull()
   expect(screen.queryByRole('combobox', { name: 'Kanban field' })).toBeNull()
   expect(screen.getByRole('textbox', { name: 'Object description' })).toHaveValue('Updated')
-  await autosaved(calls)
-  const body = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')![1].body
-  const order = JSON.parse(String(body)).objects.Order
+  const order = await latestObject(calls)
   expect(order.settings).not.toHaveProperty('kanbanField')
   expect(order.settings).not.toHaveProperty('kanbanEnabled')
   expect(order).toMatchObject({
@@ -1600,9 +1618,9 @@ it('removes a field from the draft only after confirming the row action', async 
   await click('Cancel')
   expect(await screen.findByRole('row', { name: /Code/ })).toBeVisible()
   await click('Delete field · Code')
+  expect(calls).toHaveBeenCalledTimes(2)
   await click('Delete field')
   expect(screen.queryByRole('row', { name: /Code/ })).toBeNull()
-  expect(calls).toHaveBeenCalledTimes(2)
   await autosaved(calls)
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields.code.settings)
     .toEqual({ ...authored.fields.code.settings, deleted: true })
@@ -1864,8 +1882,7 @@ it('edits stored currency and collection defaults through the same administrativ
   expect(recipient.closest('[data-field-usage]')).toHaveAttribute('data-field-usage', 'admin')
   fireEvent.change(recipient, { target: { value: 'new@example.org' } })
   await click('Apply changes')
-  await autosaved(calls)
-  const draft = JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order.fields
+  const draft = (await latestObject(calls)).fields
   expect(draft.amount.settings.defaultValue).toEqual({ value: '12.70', currency: 'EUR' })
   expect(draft.recipients.settings.defaultValue).toEqual(['a@example.org', 'new@example.org'])
 })
@@ -2188,8 +2205,8 @@ it('publishes a locale-specific object and field caption without replacing the o
   const object = { ...custom, fields: [field], properties: [...custom.properties, { path: '/settings/pluralLabel', editable: true }, {
     path: '/settings/translations', editable: true, value: translations,
   }] }
-  const { calls } = mount(url => {
-    if (url === path) return Response.json({ ...metadata, objects: [object] })
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [object] })
     if (url.endsWith('/configuration/export')) return Response.json({
       format: 'mpcrm.configuration', version: 1, objects: { Order: {
         ...authored, settings: { ...authored.settings, translations },
@@ -2201,9 +2218,7 @@ it('publishes a locale-specific object and field caption without replacing the o
   await input('Singular translation', 'Order')
   await input('Plural translation', 'Customer orders')
   await input('Code · code', 'Order code')
-  await autosaved(calls)
-  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
-  expect(JSON.parse(String(submit?.[1].body)).objects.Order.settings.translations).toEqual({
+  expect((await latestObject(calls)).settings.translations).toEqual({
     ...translations, en: { label: 'Order', pluralLabel: 'Customer orders', fields: { code: 'Order code' } },
   })
 })
@@ -2246,6 +2261,7 @@ it('preserves long decimal bounds while editing another field and stops before r
 
 it('keeps unsaved object edits while switching its tabs and confirms before leaving the draft', async () => {
   const { calls } = manage()
+  await input('Singular name', '')
   await input('Object description', 'Draft')
   fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }))
   fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }))

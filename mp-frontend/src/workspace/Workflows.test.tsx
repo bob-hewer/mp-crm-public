@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useParams } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { PreferencesContext, resolvePreferences } from './preferences'
+import { automationNavigation, type SettingsItem } from './settings-navigation'
 import { WorkflowActions, Workflows } from './Workflows'
 
 const id = '97ea885b-49f0-49d5-87be-7e4584dfed8a'
@@ -19,7 +20,7 @@ const run = { id, process: 'review', version: 1, object: 'Album', node: 'later',
 
 type Grants = { canRead?: boolean; canCreate?: boolean; canUpdate?: boolean; canPublish?: boolean; canWebhook?: boolean; canAddAction?: boolean; canReadGraph?: boolean }
 
-function Page({ admin, ...grants }: { admin: boolean } & Grants) {
+function Page({ admin, ...grants }: { admin: boolean; navigation: SettingsItem } & Grants) {
   const { key } = useParams()
   return <Workflows {...grants} dark={false} csrfToken="csrf" workflowKey={key} admin={admin}
     items={[{ object: 'Album', navigation: true, label: 'Albums', actions: ['read'] }]} />
@@ -34,11 +35,15 @@ function mount(admin: boolean, responder: (path: string, init: RequestInit) => R
   vi.stubGlobal('fetch', fetch)
   const client = new QueryClient()
   client.setQueryData(['web', 'iam', 'auth'], { subjectId: 'owner' })
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+  const i18n = createI18n(['en'])
+  const canList = admin || !!grants.canRead || !!grants.canCreate
+  const actions = path.startsWith('/crm/workflow-actions')
+  const navigation = automationNavigation(actions ? admin || !!grants.canReadGraph : canList, actions ? canList : admin, key => i18n._(key))
+  render(<I18nProvider i18n={i18n}><QueryClientProvider client={client}>
     <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Europe/Berlin' }}>
       <MemoryRouter initialEntries={[path]}><Routes>
-        <Route path="/crm/workflows/:key?" element={<Page {...grants} admin={admin} />} />
-        <Route path="/crm/workflow-actions" element={<WorkflowActions {...grants} admin={admin} csrfToken="csrf" dark={false}
+        <Route path="/crm/workflows/:key?" element={<Page {...grants} navigation={navigation} admin={admin} />} />
+        <Route path="/crm/workflow-actions" element={<WorkflowActions {...grants} navigation={navigation} admin={admin} csrfToken="csrf" dark={false}
           items={[{ object: 'Album', navigation: true, label: 'Albums', actions: ['read'] }]} />} />
       </Routes></MemoryRouter>
     </PreferencesContext.Provider>

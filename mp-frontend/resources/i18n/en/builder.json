@@ -1,6 +1,9 @@
 {
   "trash.correction": "Complete the required fields, then preview the restore. Changes apply only after confirmation.",
   "builder.saved": "Changes saved",
+  "builder.reviewConflict": "The object changed elsewhere. Review the values before retrying your changes.",
+  "builder.serverValue": "Saved value",
+  "builder.draftValue": "Your value",
   "builder.object": "Object",
   "builder.newObject": "New object",
   "builder.fields": "Fields",

@@ -26,6 +26,20 @@ The trash button opens the last available trash destination or `/crm/trash` on f
 
 The [trash toolbar](../../mp-frontend/src/workspace/TrashToolbar.tsx) shares the expanding search control. On the overview it filters object names and keys. Within one object it filters the displayed title or fallback identifier of deleted records. The API accepts offsets and limits only. [Trash](../../mp-frontend/src/workspace/Trash.tsx) searches batches of 200 and offers to load the next batch when the user reaches the last page of local matches. Clearing the query restores normal paging. Empty trash requires its own permission and confirmation and covers every page of the selected object regardless of search.
 
+## Settings menu
+
+[Workspace](../../mp-frontend/src/workspace/Workspace.tsx) opens Profile on the first Settings visit. The avatar menu and the sidebar share that route. [Settings navigation](../../mp-frontend/src/workspace/settings-navigation.ts) builds the groups and their ordered destinations from [workspace permissions](PREFERENCES.md#delegated-workspace-actions) and the authorized object catalog.
+
+| Group | Entries in order |
+| --- | --- |
+| Personal settings | Profile, Interface and region, Notifications |
+| CRM settings | General, Objects, Catalogs, Automation, Translations |
+| Administration | Users and access, Integrations, Data transfer, System |
+
+Each entry opens its first authorized destination. Users and access checks the directory grant and the presence of each object in the catalog. The administrator can open account operations even on an empty installation. API key creation can stand alone. System filters Storage, Audit log and Background jobs independently. General and Data transfer require an administrator. Personal launches and assignments remain accessible in [Automation](GO_WORKFLOWS.md#editing-and-running-in-the-browser) independently of editor permissions.
+
+[Settings tabs](../../mp-frontend/src/workspace/SettingsTabs.tsx) use the shared tab strip. The selected tab follows its route, so a browser history entry can switch the underlying object. A pointer click contributes one history entry. Keyboard focus can also activate a tab. To add a destination, define its localized caption, route and required grant in settings navigation, connect its screen in Workspace and check [section restoration](#returning-to-a-section). Keep access checks on the target API operation. An unavailable direct destination cannot mount a restricted list. A separately authorized card can still be opened from a relation.
+
 ## Returning to a section
 
 The rail keeps a [destination](../../mp-frontend/src/workspace/section-destinations.ts) per section. The active URL still controls direct links, reloads and Back or Forward. Switching sections resolves the last destination against the current object catalog and module grants, falling back to the section entry when unavailable. Individual records, task lists and subpages still check access on entry. Clicking the active section goes to its starting page. An incidental card opened from the calendar, a task list, search or a relation does not replace the target section's previous destination.

@@ -14,12 +14,12 @@ test('a delegated storage reader sees assignments without administration command
     route.fulfill({ json: [{ purpose: 'backups', primaryId: 'local', replicaId: null }] }))
   await page.goto('/crm/general')
   const menu = page.locator('[data-shell=menu]')
-  await menu.getByRole('button', { name: 'Storage', exact: true }).click()
+  await menu.getByRole('button', { name: 'System', exact: true }).click()
   await expect(page.getByRole('group', { name: 'Backup archives' })).toContainText('Local')
   await expect(page.getByRole('button', { name: 'Test connections' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'New connection' })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Replica' })).toHaveCount(0)
-  await expect(menu.getByRole('button', { name: 'Users', exact: true })).toHaveCount(0)
+  await expect(menu.getByRole('button', { name: 'Users and access', exact: true })).toHaveCount(0)
 })
 
 test('storage assignment changes only the chosen purpose and probes on request', async ({ page, iam }) => {
@@ -154,4 +154,27 @@ test('connection editor keeps actions on screen and preserves the draft for a co
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()
   expect(names).toEqual(['Draft', 'Corrected'])
+})
+
+test('system keeps the authorized tab on direct links, Back, Forward and reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/admin/storage/connections', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/storage/assignments', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/audit?*', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/audit')
+  const menu = page.locator('[data-shell=menu]').getByRole('button', { name: 'System', exact: true })
+  const tabs = page.getByRole('tablist', { name: 'System' })
+  await expect(menu).toHaveAttribute('aria-current', 'page')
+  await expect(tabs.getByRole('tab')).toHaveText(['Storage', 'Audit log', 'Background jobs'])
+  const audit = tabs.getByRole('tab', { name: 'Audit log' })
+  await expect(audit).toHaveAttribute('aria-selected', 'true')
+  await tabs.getByRole('tab', { name: 'Storage' }).click()
+  await expect(page).toHaveURL('/crm/storage')
+  await page.goBack()
+  await expect(audit).toHaveAttribute('aria-selected', 'true')
+  await page.goForward()
+  await expect(page).toHaveURL('/crm/storage')
+  await page.reload()
+  await expect(tabs.getByRole('tab', { name: 'Storage' })).toHaveAttribute('aria-selected', 'true')
 })

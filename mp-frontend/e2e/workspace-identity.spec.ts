@@ -98,7 +98,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   expect(published).toBe(true)
 })
 
-test('directory and settings grants open separate menu entries without administrator controls', async ({ page, iam }) => {
+test('directory and settings grants open only the permitted tabs without administrator controls', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const revision = '4'.repeat(64)
   await page.route('**/api/web/records', route => route.fulfill({ json: {
@@ -111,12 +111,32 @@ test('directory and settings grants open separate menu entries without administr
   } }))
   const menu = page.locator('[data-shell=menu]')
   const entry = (name: string) => menu.getByRole('button', { name, exact: true })
-  for (const [resource, visible] of Object.entries({ users: ['Users'], roles: ['Roles', 'Groups'], metadata: ['Metadata', 'Catalogs'] })) {
+  await page.route('**/api/web/records/*/views', route => route.fulfill({ json: {
+    items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
+  } }))
+  await page.route('**/api/web/records/*/schema', route => route.fulfill({ json: {
+    revision, maxHops: 1, object: new URL(route.request().url()).pathname.split('/').at(-2),
+    titleField: 'name', fields: { name: { type: 'short_text', create: false, update: false, multiple: false,
+      attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] } },
+  } }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    ws.onMessage(() => ws.send(JSON.stringify({
+      type: 'ready', cursor: 1, selection: 1, page: { items: [], order: [], total: 0, nextCursor: '' },
+    })))
+  })
+  for (const [resource, visible] of Object.entries({ users: ['Users and access'], roles: ['Users and access'], metadata: ['Objects', 'Catalogs', 'Translations'] })) {
     grant = resource
-    await page.goto('/crm/general')
+    await page.goto('/crm/profile')
     for (const name of visible) await expect(entry(name)).toBeVisible()
-    for (const name of ['Users', 'Groups', 'Roles', 'Catalogs', 'Metadata', 'Storage', 'Configuration transfer']) {
+    for (const name of ['Users and access', 'Objects', 'Catalogs', 'Translations', 'Metadata', 'System', 'Data transfer']) {
       if (!visible.includes(name)) await expect(entry(name)).toHaveCount(0)
+    }
+    if (resource !== 'metadata') {
+      await entry('Users and access').click()
+      await expect(page).toHaveURL(resource === 'users' ? '/crm/User' : '/crm/Group')
+      const tabs = page.getByRole('tablist', { name: 'Users and access' })
+      await expect(tabs.getByRole('tab')).toHaveText(resource === 'users' ? ['Users'] : ['Groups', 'Roles'])
+      await expect(page.getByRole('button', { name: 'Accounts' })).toHaveCount(0)
     }
     await page.goto(resource === 'users' ? '/crm/Role' : '/crm/User')
     await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()

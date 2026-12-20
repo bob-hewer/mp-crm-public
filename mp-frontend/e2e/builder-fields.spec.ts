@@ -216,7 +216,7 @@ test('rollup filters stay with the collection when editing its path', async ({ p
   await aggregate.click()
   await page.getByRole('option', { name: 'Maximum' }).click()
   const saved = await saveDeal(page, { tab: 'Fields', change: () => confirm.click() })
-  expect(saved.fields.total.settings.calculation).toEqual({
+  expect(saved.fields.total.settings?.calculation).toEqual({
     path: 'lines.paid', aggregate: 'max', filter: { op: 'isNull', field: 'paid' },
   })
 })
@@ -571,18 +571,21 @@ test('autosaves the primary checklist switch and reuses the same field after hid
   await expect(toggle).toBeEnabled()
   await expect(toggle).not.toBeChecked()
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
-  for (const [index, enabled] of [true, false, true].entries()) {
+  await toggle.click()
+  await expect.poll(() => writes).toBe(1)
+  await expect(toggle).toBeChecked()
+  await expect(toggle).toBeEnabled()
+  expect(document.fields).toEqual({ preparation, checklist: { type: 'checklist', settings: {
+    label: 'Checklist', presentation: { layoutEditor: false },
+  } } })
+  for (const enabled of [false, true]) {
     const refreshed = page.waitForResponse('**/admin/configuration/export')
     await toggle.click()
-    if (!index) {
-      await expect(toggle).toBeDisabled()
-      release()
-    }
+    if (!enabled) release()
     await refreshed
     await expect(toggle).toBeEnabled()
     await expect(toggle).toBeChecked({ checked: enabled })
-    const presentation = writes === 1 ? { layoutEditor: false } :
-      { layoutEditor: false, create: enabled, compact: enabled, detail: enabled }
+    const presentation = { layoutEditor: false, create: enabled, compact: enabled, detail: enabled }
     expect(document.fields).toEqual({ preparation, checklist: { type: 'checklist', settings: { label: 'Checklist', presentation } } })
   }
   expect(writes).toBe(3)
@@ -801,4 +804,225 @@ test('currency fields open with an empty unit and save a selected default', asyn
   await page.getByRole('cell', { name: 'Сумма', exact: true }).click()
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Значение по умолчанию' })).toHaveValue('12.70')
   await expect(page.getByRole('dialog').getByRole('combobox', { name: 'Валюта' })).toHaveText('€')
+})
+
+function gate() {
+  let resolve!: () => void
+  const promise = new Promise<void>(release => { resolve = release })
+  return { promise, resolve }
+}
+
+test('object switches stay editable and keep the latest choices through slow publication and refresh', async ({ page }) => {
+  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64)]
+  const presentation = { create: true, detail: true, compact: true }
+  let source: Definition = {
+    settings: { label: 'Deal', priorityField: 'priority', priorityEnabled: true, calendarEnabled: true },
+    fields: {
+      description: { type: 'rich_text', settings: { presentation } },
+      checklist: { type: 'checklist', settings: { presentation } },
+    },
+  }
+  const posted: { revision: string; objects: { Deal: Definition } }[] = []
+  const first = gate()
+  const reading = gate()
+  const refresh = gate()
+  const last = gate()
+  await page.route('**/api/web/admin/metadata', async route => {
+    if (route.request().method() === 'GET') {
+      const json = { revision: versions[posted.length], relationTargets: [], fieldTypes: [], objects: [savedDealEntry(source)] }
+      if (posted.length === 2) {
+        reading.resolve()
+        await refresh.promise
+      }
+      return route.fulfill({ json })
+    }
+    const body = route.request().postDataJSON()
+    posted.push(body)
+    if (posted.length === 1) await first.promise
+    if (posted.length === 3) await last.promise
+    source = body.objects.Deal
+    return route.fulfill({ json: { revision: versions[posted.length] } })
+  })
+  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  const toggle = (name: string) => page.getByRole('switch', { name, exact: true })
+  const saved = page.getByText('Changes saved', { exact: true })
+  await toggle('Description').click()
+  await expect.poll(() => posted.length, { timeout: 500, intervals: [10, 30, 50] }).toBe(1)
+  await toggle('Checklist').click()
+  await toggle('Description').click()
+  await toggle('Description').click()
+  first.resolve()
+  await reading.promise
+  await toggle('Priority').click()
+  await toggle('Calendar').click()
+  const focused = await toggle('Calendar').elementHandle()
+  refresh.resolve()
+  await expect.poll(() => posted.length).toBe(3)
+  await expect(saved).toHaveCount(0)
+  last.resolve()
+  await expect(saved).toHaveCount(1)
+  expect(await focused.evaluate(node => node === document.activeElement)).toBe(true)
+  expect(posted.map(post => post.revision)).toEqual(versions.slice(0, 3))
+  await page.reload()
+  for (const name of ['Description', 'Checklist', 'Priority', 'Calendar']) {
+    await expect(toggle(name)).toBeVisible()
+    await expect(toggle(name)).not.toBeChecked()
+  }
+})
+
+test('object autosave reports a failed write with a retry and one confirmed result in the work area', async ({ page }) => {
+  let source: Definition = { settings: { label: 'Deal', showNavigation: true } }
+  let attempts = 0
+  await page.route('**/api/web/admin/metadata', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: attempts ? 'b'.repeat(64) : revision, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(source)],
+    } })
+    if (++attempts === 1) return route.fulfill({ status: 503, json: { error: 'metadata_unavailable' } })
+    source = route.request().postDataJSON().objects.Deal
+    return route.fulfill({ json: { revision: 'b'.repeat(64) } })
+  })
+  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  const toggle = page.getByRole('switch', { name: 'Show in navigation' })
+  const area = page.getByTestId('work-area')
+  await toggle.click()
+  const error = area.getByRole('alert')
+  const success = area.getByRole('status').filter({ hasText: 'Changes saved' })
+  async function checkNotice(tone: 'error' | 'success') {
+    const notice = tone === 'error' ? error : success
+    await expect(notice).toHaveCount(1)
+    await expect(notice.locator('svg').first()).toBeVisible()
+    const workspace = (await area.boundingBox())!
+    const box = (await notice.boundingBox())!
+    expect(Math.abs(workspace.x + workspace.width / 2 - box.x - box.width / 2)).toBeLessThan(2)
+    expect(box.y - workspace.y).toBeLessThan(45)
+    const [red, green, , alpha] = await notice.evaluate(node => {
+      const ctx = document.createElement('canvas').getContext('2d')!
+      ctx.fillStyle = getComputedStyle(node).backgroundColor
+      ctx.fillRect(0, 0, 1, 1)
+      return [...ctx.getImageData(0, 0, 1, 1).data]
+    })
+    expect(alpha).toBe(255)
+    expect(tone === 'success' ? green - red : red - green).toBeGreaterThan(10)
+  }
+  await checkNotice('error')
+  await expect(toggle).not.toBeChecked()
+  await expect(success).toHaveCount(0)
+  await error.getByRole('button', { name: 'Retry' }).click()
+  await checkNotice('success')
+  await expect(error).toHaveCount(0)
+  expect(source.settings?.showNavigation).toBe(false)
+})
+
+test('two object editors merge independent choices and require review before replacing a concurrent name', async ({ page, iam }) => {
+  iam.canManageTheme = true
+  const other = await page.context().newPage()
+  await iam.attach(other)
+  await other.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
+  let source: Definition = { settings: { label: 'Deal', showNavigation: true, historyEnabled: true } }
+  let version = 0
+  let stale = 0
+  const current = () => version.toString(16).padStart(64, '0')
+  for (const tab of [page, other]) {
+    await tab.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
+    await tab.route('**/api/web/admin/metadata', route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: {
+        revision: current(), relationTargets: [], fieldTypes: [], objects: [savedDealEntry(source)],
+      } })
+      const post = route.request().postDataJSON()
+      if (post.revision !== current()) {
+        stale++
+        return route.fulfill({ status: 409, json: { error: 'metadata_revision_conflict' } })
+      }
+      version++
+      source = post.objects.Deal
+      return route.fulfill({ json: { revision: current() } })
+    })
+    await tab.route('**/admin/configuration/export', route => route.fulfill({ json: {
+      format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
+    } }))
+    await tab.goto('/crm/settings/Deal')
+    await expect(tab.getByRole('textbox', { name: 'Singular name' })).toHaveValue('Deal')
+  }
+  await page.getByRole('switch', { name: 'History' }).click()
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  await other.getByRole('switch', { name: 'Show in navigation' }).click()
+  await expect(other.getByText('Changes saved', { exact: true })).toBeVisible()
+  expect(stale).toBe(1)
+  expect(source.settings).toMatchObject({ historyEnabled: false, showNavigation: false })
+  await expect(other.getByRole('switch', { name: 'History' })).not.toBeChecked()
+  await other.getByRole('textbox', { name: 'Singular name' }).fill('Sale')
+  await expect.poll(() => source.settings?.label).toBe('Sale')
+  const name = page.getByRole('textbox', { name: 'Singular name' })
+  await name.fill('Purchase')
+  const conflict = page.getByRole('alert')
+  await expect(conflict).toContainText('Sale')
+  await expect(conflict).toContainText('Purchase')
+  await expect(name).toHaveValue('Purchase')
+  await expect(page.getByText('Changes saved', { exact: true })).toHaveCount(0)
+  expect(source.settings?.label).toBe('Sale')
+  await conflict.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  expect(source.settings).toEqual({ label: 'Purchase', historyEnabled: false, showNavigation: false })
+  await other.reload()
+  await expect(other.getByRole('textbox', { name: 'Singular name' })).toHaveValue('Purchase')
+})
+
+test('a slow field refresh preserves the scrolled list and the next field dialog', async ({ page }) => {
+  await page.setViewportSize({ width: 1240, height: 520 })
+  let source: Definition = { settings: { label: 'Deal' }, fields: Object.fromEntries(Array.from({ length: 20 }, (_, n) =>
+    ['line' + n, { type: 'short_text', settings: { label: 'Line ' + n } }])) }
+  let writes = 0
+  const delayed = gate()
+  const opened = gate()
+  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64)]
+  await page.route('**/api/web/admin/metadata', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: versions[writes], relationTargets: [], fieldTypes: [], objects: [savedDealEntry(source)],
+    } })
+    const post = route.request().postDataJSON()
+    expect(post.revision).toBe(versions[writes])
+    source = post.objects.Deal
+    return route.fulfill({ json: { revision: versions[++writes] } })
+  })
+  await page.route('**/admin/configuration/export', async route => {
+    const json = { format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [] }
+    if (writes === 1) {
+      opened.resolve()
+      await delayed.promise
+    }
+    await route.fulfill({ json })
+  })
+  await page.goto('/crm/settings/Deal')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
+  const cell = (name: string) => page.getByRole('cell', { name, exact: true })
+  await cell('Line 14').click()
+  const input = page.getByRole('textbox', { name: 'Field name' })
+  const apply = page.getByRole('button', { name: 'Apply changes' })
+  await input.fill('Reference')
+  await apply.click()
+  await opened.promise
+  const row = await cell('Line 15').elementHandle()
+  await cell('Line 15').click()
+  await input.fill('Location')
+  const position = await row.boundingBox()
+  expect(position).not.toBeNull()
+  const refreshed = page.waitForResponse('**/admin/configuration/export')
+  delayed.resolve()
+  await refreshed
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('Location')
+  expect(await row.boundingBox()).toEqual(position)
+  expect(writes).toBe(1)
+  await apply.click()
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  await expect(cell('Reference')).toBeVisible()
+  await expect(cell('Location')).toBeVisible()
+  expect(source.fields?.line14.settings?.label).toBe('Reference')
+  expect(source.fields?.line15.settings?.label).toBe('Location')
 })

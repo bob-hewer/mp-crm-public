@@ -49,3 +49,28 @@ test('an administrator issues an integration and can return to it without redisp
   await expect(entry).toContainText('Revoked')
   await expect(entry.getByRole('button', { name: 'Rotate key' })).toHaveCount(0)
 })
+
+test('a delegated API key creator can reopen Integrations without access to other administration screens', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { apiKeys: ['create'] },
+  } }))
+  await page.goto('/crm/integrations')
+  const administration = page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })
+  await expect(administration.getByRole('button')).toHaveText(['Integrations'])
+  const create = page.getByRole('button', { name: 'New integration' })
+  await expect(create).toBeVisible()
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
+  await page.goBack()
+  await expect(create).toBeVisible()
+  await page.goForward()
+  await expect(page).toHaveURL('/crm/profile')
+  await administration.getByRole('button', { name: 'Integrations' }).click()
+  await expect(page).toHaveURL('/crm/integrations')
+  await page.reload()
+  await expect(create).toBeVisible()
+  await page.goto('/crm/storage')
+  await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+  await expect(administration.getByRole('button')).toHaveText(['Integrations'])
+})
