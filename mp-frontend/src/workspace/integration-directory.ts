@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
+import { ListQueries, useLocalSearch } from './local-search'
 import { quiet, useSubject } from './runtime'
 
 // Only the two public directory projections are shared with workflow settings.
@@ -13,12 +14,36 @@ export const keyInfo = z.object({
   createdAt: z.iso.datetime({ offset: true }), revokedAt: z.iso.datetime({ offset: true }).optional(),
 })
 export const hook = z.object({ id: z.guid(), keyId: z.guid(), object: z.string(), origin: z.string(), actions: z.string().array() })
-const keys = z.object({ items: keyInfo.array(), more: z.boolean() })
+export const keys = z.object({ items: keyInfo.array(), more: z.boolean() })
 const subscriptions = z.object({ items: hook.array() })
 export const invalidName = (text: string) => Array.from(text).length > 160 || /\p{Cc}/u.test(text)
 export const keyPageSize = 50
 
-export function useIntegrationDirectory(term: string, enabled = true, initial?: { search: string; offset: number }) {
+export function useIntegrationDirectory(term: string) {
+  return useDirectory(term, keyPath, keys, true)
+}
+
+export function useDirectoryPage<T>(scope: string, path: string, schema: z.ZodType<T>, enabled = true) {
+  const [term, type] = useLocalSearch(scope)
+  const memory = useContext(ListQueries)?.directories
+  const page = useDirectory(term, path, schema, enabled, memory?.get(scope))
+  const { search, offset, invalid, result } = page
+  const viewport = useRef<HTMLElement>(null)
+  const ready = enabled && result.isSuccess && !invalid && term.trim() === search
+  useLayoutEffect(() => {
+    const element = viewport.current
+    if (!ready || !memory || !element) return
+    const previous = memory.get(scope)
+    element.scrollTop = previous?.search === search && previous.offset === offset ? previous.top : 0
+    const remember = () => memory.set(scope, { search, offset, top: element.scrollTop })
+    remember()
+    element.addEventListener('scroll', remember)
+    return () => element.removeEventListener('scroll', remember)
+  }, [ready, memory, scope, search, offset])
+  return { ...page, term, type, viewport }
+}
+
+function useDirectory<T>(term: string, path: string, schema: z.ZodType<T>, enabled: boolean, initial?: { search: string; offset: number }) {
   const subject = useSubject()
   const invalid = invalidName(term.trim())
   const [selection, select] = useState(() => ({
@@ -31,11 +56,11 @@ export function useIntegrationDirectory(term: string, enabled = true, initial?: 
     return () => clearTimeout(timer)
   }, [term, search, invalid])
   const result = useQuery({
-    ...quiet, enabled, queryKey: ['crm', 'apiKeys', subject, search, offset],
+    ...quiet, enabled, queryKey: ['crm', path === keyPath ? 'apiKeys' : path, subject, search, offset],
     queryFn: async ({ signal }) => {
       const query = new URLSearchParams({ limit: String(keyPageSize), offset: String(offset) })
       if (search) query.set('search', search)
-      return keys.parse(await request(keyPath + '?' + query, { method: 'GET' }, signal))
+      return schema.parse(await request(path + '?' + query, { method: 'GET' }, signal))
     },
   })
   return { select, search, offset, invalid, result }

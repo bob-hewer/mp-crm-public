@@ -1,0 +1,130 @@
+package recordhttp
+
+import (
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"mpcrm/internal/core/integrations"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+func matchOutgoing(path string) (Route, bool) {
+	if path == "/admin/outgoing" {
+		return Route{operation: "outgoing_rules", Methods: "GET, POST"}, true
+	}
+	tail, ok := strings.CutPrefix(path, "/admin/outgoing/")
+	id, extra, suffix := strings.Cut(tail, "/")
+	if !ok || !records.ValidID(id) || suffix && extra != "history" {
+		return Route{}, false
+	}
+	if suffix {
+		return Route{ID: id, operation: "outgoing_history", Methods: "GET"}, true
+	}
+	return Route{ID: id, operation: "outgoing_rule", Methods: "GET, PUT, PATCH, DELETE"}, true
+}
+
+func outgoingPage(q url.Values) (string, int, int, error) {
+	limit, offset := 50, 0
+	for key, values := range q {
+		if len(values) != 1 || values[0] == "" {
+			return "", 0, 0, records.ErrInvalid
+		}
+		if key == "search" {
+			continue
+		}
+		n, err := strconv.Atoi(values[0])
+		if err != nil {
+			return "", 0, 0, records.ErrInvalid
+		}
+		switch key {
+		case "limit":
+			limit = n
+		case "offset":
+			offset = n
+		default:
+			return "", 0, 0, records.ErrInvalid
+		}
+	}
+	return q.Get("search"), limit, offset, nil
+}
+
+func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
+	if p.KeyID != "" {
+		return Result{}, records.ErrNotFound
+	}
+	if len(r.Header.Values("Idempotency-Key")) != 0 || r.URL.RawQuery != "" && (r.Method != "GET" || path.ID != "") {
+		return Result{}, records.ErrInvalid
+	}
+	repo, ok := h.Repository.(integrations.OutgoingStore)
+	if !ok {
+		return Result{}, records.ErrUnavailable
+	}
+	ctx := r.Context()
+	if r.Method == "GET" {
+		if !emptyBody(r) {
+			return Result{}, records.ErrInvalid
+		}
+		switch path.operation {
+		case "outgoing_rules":
+			search, limit, offset, err := outgoingPage(q)
+			if err != nil {
+				return Result{}, err
+			}
+			page, err := repo.ListOutgoing(ctx, p, search, limit, offset)
+			return Result{http.StatusOK, page}, err
+		case "outgoing_rule":
+			rule, err := repo.Outgoing(ctx, p, path.ID)
+			return Result{http.StatusOK, rule}, err
+		default:
+			items, err := repo.OutgoingHistory(ctx, p, path.ID)
+			return Result{http.StatusOK, map[string]any{"items": items}}, err
+		}
+	}
+	body, err := readCommandObject(w, r)
+	if err != nil {
+		return Result{}, err
+	}
+	var revision int64
+	if path.ID != "" {
+		raw, err := json.Marshal(body["revision"])
+		if err != nil || json.Unmarshal(raw, &revision) != nil || revision < 1 || revision > records.MaxSafeInteger {
+			return Result{}, records.ErrInvalid
+		}
+		delete(body, "revision")
+	}
+	switch r.Method {
+	case "DELETE":
+		if len(body) != 0 {
+			return Result{}, records.ErrInvalid
+		}
+		return Result{Status: http.StatusNoContent}, repo.DeleteOutgoing(ctx, p, path.ID, revision)
+	case "PATCH":
+		active, ok := body["active"].(bool)
+		if len(body) != 1 || !ok {
+			return Result{}, records.ErrInvalid
+		}
+		rule, err := repo.ActivateOutgoing(ctx, p, path.ID, revision, active)
+		return Result{http.StatusOK, rule}, err
+	}
+	for _, key := range []string{"label", "object", "active", "scope", "trigger", "http"} {
+		if body[key] == nil {
+			return Result{}, records.ErrInvalid
+		}
+	}
+	var input integrations.RuleSettings
+	raw, err := json.Marshal(body)
+	if err != nil || jsonv2.Unmarshal(raw, &input, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
+		return Result{}, records.ErrInvalid
+	}
+	rule, err := repo.SaveOutgoing(ctx, p, path.ID, revision, input)
+	status := http.StatusOK
+	if path.ID == "" {
+		status = http.StatusCreated
+	}
+	return Result{status, rule}, err
+}

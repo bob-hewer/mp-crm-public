@@ -33,7 +33,7 @@ export const palette = Object.values(stepGroups).flat()
 export type Block = typeof palette[number] | 'command'
 export const kinds = ['read', 'command', 'compound-command', 'form', 'approval', 'condition', 'wait', 'foreach', 'parallel', 'end', 'call', 'http'] as const
 export const operations = ['create', 'update', 'delete', 'restore', 'transition', 'link', 'unlink'] as const
-export const scopes = ['object', 'record', 'selection'] as const
+export const scopes = ['record', 'selection', 'object'] as const
 export const parameterComponents: Record<string, string[]> = {
   text: ['short_text', 'long_text', 'email', 'phone', 'url'],
   'text[]': ['multi_email', 'multi_phone', 'multi_url', 'string_array'],
@@ -136,6 +136,11 @@ const definition = z.strictObject({
   parameters: parameters.optional(), trigger: trigger.optional(), button: buttonSchema.optional(), start: z.string(), nodes: z.record(workflowKey, node),
   triggerPosition: position.optional(), suppressTriggers: z.boolean().optional(), compensation: workflowKey.optional(),
 })
+export const outgoingSettings = definition.pick({ label: true, object: true, scope: true }).extend({
+  trigger, http: stepFields.shape.http.unwrap(), active: z.boolean(),
+  keepURL: z.boolean().optional(), keepBody: z.boolean().optional(), keepHeaders: z.boolean().optional(),
+})
+
 export const draftSchema = z.object({
   integrationLabels: z.record(z.string(), z.string()).optional(),
   publishedInputs: z.object({ label: z.string(), scope: z.enum(scopes), parameters: parameters.optional() }).optional(),

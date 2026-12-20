@@ -80,6 +80,7 @@
   "operations.inbox_push": "Push notification",
   "operations.expire_push_subscription": "Expire push subscription",
   "operations.record_webhook": "Send record webhook",
+  "operations.outgoing_webhook": "Send outgoing webhook",
   "operations.failure": "Last failure",
   "operations.failureTime": "Failure time",
   "operations.failureRow": "Source row",

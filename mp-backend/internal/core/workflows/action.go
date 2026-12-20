@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"slices"
 	"strings"
 
 	"mpcrm/internal/core/metadata"
@@ -63,6 +64,11 @@ func (a ActionSettings) CheckTarget(d Definition) error {
 				return &Issue{Input: issue}
 			}
 		}
+	}
+	// Buttons always use the published input form. Only an integration
+	// supplies an independent contract to check against the process.
+	if !slices.Contains(a.Placements, "api") {
+		return nil
 	}
 	for key, target := range d.Parameters {
 		input, ok := a.Parameters[key]

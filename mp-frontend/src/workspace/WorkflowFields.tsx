@@ -75,10 +75,15 @@ export function Multiple({ value, change, items, display, ...props }: Props & Ed
   </CrmField>
 }
 
+export function workflowObjectLabel(items: CatalogItem[], key: string, w: (key: string) => string) {
+  const item = items.find(item => item.object === key)
+  return item ? item.label || item.object : w('unavailableObject')
+}
+
 export function ObjectChoice({ dark, items, value, change }: Editable<string> & { dark: boolean; items: CatalogItem[] }) {
   const { w } = useWorkflowLabels(dark)
   return <Choice dark={dark} label={w('object')} value={value} change={change}
-    items={items.map(item => item.object)} display={key => items.find(item => item.object === key)?.label || w('unavailableObject')} />
+    items={items.map(item => item.object)} display={key => workflowObjectLabel(items, key, w)} />
 }
 
 export function OptionalChoice({ items, value, change, display, ...props }: Props & Editable<string> & {
@@ -270,7 +275,7 @@ export function ParameterFields({ dark, value, change, objects, reserved = [], c
         {kind === 'text' && !parameter.component && <ParameterOptions dark={dark} value={parameter.options ?? []}
           change={options => set({ options: options.length ? options : undefined })} />}
         {kind === 'uuid' && objects && <OptionalChoice dark={dark} label={w('chooseObject')} value={parameter.target ?? ''}
-          items={objects.map(item => item.object)} display={key => objects.find(item => item.object === key)?.label || w('unavailableObject')}
+          items={objects.map(item => item.object)} display={key => workflowObjectLabel(objects, key, w)}
           change={target => set({ target: target || undefined })} />}
         {!columns && kind === 'json' && array && <ParameterFields dark={dark} columns objects={objects}
           value={parameter.columns ?? {}} change={next => set({ columns: Object.keys(next).length ? next : undefined })} />}

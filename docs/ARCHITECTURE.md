@@ -253,7 +253,7 @@ Start with the [metadata model](architecture/METADATA.md). A publication produce
 
 - [Identity](architecture/IDENTITY.md) covers accounts and the first administrator. [Authentication](architecture/AUTHENTICATION.md) covers browser sessions, sign-in limits, invitations and credential recovery.
 - [Authorization](architecture/ACL.md) defines role publication, row ownership, grants on fields and attributes, and delegated administration. [API behavior](architecture/API.md) describes the HTTP boundary.
-- [Integrations](architecture/INTEGRATIONS.md) use dedicated API users. [Discovery](architecture/GO_OPENAPI.md) projects the contract for an authenticated key. Incoming [workflow triggers](architecture/GO_WORKFLOWS.md) and [outgoing event subscriptions](architecture/GO_WEBHOOKS.md) have different delivery contracts.
+- [Integrations](architecture/INTEGRATIONS.md) use dedicated API users for v1. [Standalone outgoing webhooks](architecture/GO_WEBHOOKS.md#standalone-rules) use their publisher’s access. [Discovery](architecture/GO_OPENAPI.md) projects the contract for an authenticated key. Incoming [workflow triggers](architecture/GO_WORKFLOWS.md) and [outgoing event subscriptions](architecture/GO_WEBHOOKS.md#configure-a-subscription) have different delivery contracts.
 
 ## Cross-Cutting Mechanisms
 

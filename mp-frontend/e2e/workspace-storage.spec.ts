@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import { watchWorkspace } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
 
@@ -809,8 +810,9 @@ test.describe('narrow storage catalog', () => {
 test('workflow origins wait through a restart and reload System once without repeating Save', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
+  const { sessions } = await watchWorkspace(page)
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: true,
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: true, aclRevision: 1,
   } }))
   const field = 'WORKFLOW_HTTP_ORIGINS'
   const original = 'https://original.example.org'
@@ -819,11 +821,18 @@ test('workflow origins wait through a restart and reload System once without rep
   let navigations = 0
   let ready = false
   page.on('request', request => { if (request.isNavigationRequest() && request.url().endsWith('/crm/environment')) navigations++ })
-  await page.route('**/api/web/admin/environment', route => {
+  // Draining the daemon closes the personal socket. Its session check can
+  // hit the proxy before the initiating PUT has delivered its 202 response.
+  await page.route('**/api/web/iam/auth', route => writes && !ready
+    ? route.fulfill({ status: 502 }) : route.fallback())
+  await page.route('**/api/web/admin/environment', async route => {
     const request = route.request()
     if (request.method() === 'PUT') {
       writes++
       expect(request.postDataJSON()).toEqual({ revision: 'current', changes: [{ name: field, value: proposed }] })
+      const unavailable = page.waitForResponse(r => r.url().endsWith('/api/web/iam/auth') && r.status() === 502)
+      await sessions.at(-1)!.close()
+      await unavailable
       return route.fulfill({ status: 202, json: { revision: 'trial' } })
     }
     if (writes && !ready) return route.abort('connectionrefused')
@@ -837,6 +846,7 @@ test('workflow origins wait through a restart and reload System once without rep
   const area = page.getByTestId('work-area')
   const input = area.getByLabel(field, { exact: true })
   const save = area.getByRole('button', { name: 'Save', exact: true })
+  await expect.poll(() => sessions.length).toBe(1)
   await input.fill(proposed)
   await save.click()
   await expect(area.getByRole('status')).toContainText('Waiting for CRM')
@@ -881,3 +891,49 @@ test('System reads the rollback reason after losing the save response at the pro
   await expect(input).toHaveValue('')
   expect(writes).toBe(1)
 })
+
+for (const status of [401, 403, 'revoked'] as const) {
+  test(`System stops waiting and removes the settings on restart access loss via ${status}`, async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    iam.canManageTheme = true
+    const { sessions } = await watchWorkspace(page)
+    await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+      workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+      canManage: iam.canManageTheme, aclRevision: iam.canManageTheme ? 1 : 2,
+    } }))
+    const field = 'WORKFLOW_HTTP_ORIGINS'
+    let writes = 0
+    let denied = 0
+    await page.route('**/api/web/admin/environment', route => {
+      if (route.request().method() === 'PUT') {
+        writes++
+        return route.fulfill({ status: 202, json: { revision: 'trial' } })
+      }
+      if (writes) {
+        denied++
+        if (status === 403) iam.canManageTheme = false
+        else iam.state = 'login_required'
+        if (status === 'revoked') {
+          sessions.at(-1)!.send(JSON.stringify({ type: 'revoked' }))
+          return route.fulfill({ status: 502 })
+        }
+        return route.fulfill({ status })
+      }
+      return route.fulfill({
+        headers: { ETag: '"current"' },
+        json: [{ name: field, value: '', source: 'default', default: '', pending: null, apply: 'restart' }],
+      })
+    })
+    await page.goto('/crm/environment')
+    const area = page.getByTestId('work-area')
+    const input = area.getByLabel(field, { exact: true })
+    await expect.poll(() => sessions.length).toBe(1)
+    await input.fill('https://trial.example.org')
+    await area.getByRole('button', { name: 'Save', exact: true }).click()
+    if (status !== 403) await expect(page).toHaveURL('/login')
+    else await expect(area.getByText('Access denied or the item is no longer available')).toBeVisible()
+    await expect(input).toHaveCount(0)
+    expect(writes).toBe(1)
+    expect(denied).toBe(1)
+  })
+}

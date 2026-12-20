@@ -242,3 +242,12 @@ func actionVisible(p access.Principal, placements []string) bool {
 	}
 	return slices.Contains(placements, "button")
 }
+
+// A button prompts for the published process inputs. The action's additional
+// parameters belong to integrations, even when both launch methods are enabled.
+func launchSettings(p access.Principal, d process, settings workflows.ActionSettings) workflows.ActionSettings {
+	if p.KeyID == "" {
+		settings.Parameters = d.Parameters
+	}
+	return settings
+}

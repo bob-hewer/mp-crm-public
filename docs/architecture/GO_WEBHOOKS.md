@@ -1,6 +1,43 @@
 # Outgoing record webhooks in Go
 
-The browser manages destinations on behalf of an API user. The [integration service](../../mp-backend/internal/core/integrations/outbound.go) owns validation, signing credentials and the retry decision. [PostgreSQL](../../mp-backend/internal/postgres/outbound.go) enforces authorization and projects one committed event per attempt. The [HTTPS adapter](../../mp-backend/internal/adapters/outbound/client.go) signs and sends the bytes after the database transaction has ended.
+The [Outgoing webhooks tab](INTEGRATIONS.md#api-key-lifecycle) lists independent rules. Existing [signed subscriptions](#configure-a-subscription) continue to use API keys, separate addresses and signing secrets. The two delivery paths share the [journal](GO_HISTORY.md), [worker group](GO_JOBS.md#execution-and-recovery) and [HTTPS adapter](../../mp-backend/internal/adapters/outbound/client.go). Each path rechecks access and releases its database transaction before connecting.
+
+## Standalone rules
+
+A human session with [`admin/outgoing`](ACL.md#file-and-administration-permissions) can view the list and delivery history with `read`. The editor and mutations require `update`. Writes require the trusted origin and CSRF token. No API user, key or workflow is created. The [dialog](../../mp-frontend/src/workspace/OutgoingEditor.tsx) combines the automation trigger and HTTP request editors. Pick a readable object other than User, set the record creation condition and choose a [request body](#workflow-request-bodies). The recipient must be on the server's [approved origin list](#direct-workflow-requests). The direct request limits, allowed headers and transport checks apply here too.
+
+| Browser request under `/api/web/admin/outgoing` | Contract |
+| --- | --- |
+| `GET` | Filter labels with `search`, `limit` and `offset` as in the [key directory](INTEGRATIONS.md#api-key-lifecycle). Returns summaries in `items`, a `more` flag and approved `origins` for editors when configured. |
+| `POST` | Create from the settings below. Returns 201 with the rule ID, revision and safe settings. |
+| `GET /{id}` | Load the safe settings for editing. |
+| `PUT /{id}` | Send the revision and replacement settings. The editor becomes the publisher. |
+| `PATCH /{id}` | Send `revision` and `active`. The publisher stays the same. |
+| `DELETE /{id}` | Send the current `revision`. Removal returns 204 and closes access to the rule's history. |
+| `GET /{id}/history` | Read up to 50 recent deliveries, newest first. Each item has a delivery `id`, creation time `at`, `state` and an optional HTTP `status`. |
+
+```json
+{
+  "label": "New invoices",
+  "active": true,
+  "object": "Invoice",
+  "scope": "record",
+  "trigger": {"events": ["create"]},
+  "http": {
+    "origin": "https://events.example.org",
+    "method": "POST",
+    "url": {"literal": "/invoices"},
+    "bodyMode": "fields",
+    "bodyFields": ["name"]
+  }
+}
+```
+
+Use a literal path or a full URL at the chosen origin. The [rule service](../../mp-backend/internal/core/integrations/outgoing.go) encrypts the whole HTTP configuration with the [installation key](#recovery). It binds the ciphertext to the rule ID, revision, publisher and object. Responses omit the path, all header entries and custom bodies. On edit, keep the indicated `keepURL`, `keepHeaders` or `keepBody` flags to reuse the corresponding stored values. Omit a flag when supplying a replacement. Changing the URL requires supplying any private headers or custom body again. Stale revisions return 409.
+
+The [record transaction](../../mp-backend/internal/postgres/outgoing_triggers.go) evaluates the [event conditions](GO_WORKFLOWS.md#triggers-and-human-work) with the writer's permissions. Each active match queues one `outgoing_webhook` job with the rule ID, revision and journal entry ID. Rollback leaves no delivery. A command replay produces no second event. Disabling, editing or removing a rule invalidates earlier queued revisions. An in-flight request can still complete.
+
+The [worker](../../mp-backend/internal/postgres/outgoing_delivery.go) verifies the revision, publisher's current editing grant, object, record and fields. Changes also need `read_feed`. The request context supplies the publisher as `context.actor`, the record ID and the event version. The worker renders the request and checks its lease before sending. The delivery ID is the `Idempotency-Key`. Deduplicate it at the receiver because recovery can repeat a request. History shows queued and running work, skipped deliveries after loss of access, successful 2xx responses and failures. It contains no addresses, request contents, response text or raw transport errors.
 
 ## Configure a subscription
 
@@ -96,4 +133,4 @@ The timeout defaults to 10 seconds and can be reduced to any whole number of sec
 
 ## Recovery
 
-[`mpcrm migrate`](../../mp-backend/internal/app/installation.go) creates the private webhook key on first installation. Startup and `mpcrm migrate status` read the existing file. Back up `webhooks/key` on the installation state volume together with PostgreSQL, including the journal and queue. Protect that file separately. The AES-GCM ciphertext in the subscription binds the endpoint and HMAC secret to the subscription, API key, object, event selection and origin. The database retains the HTTPS origin and a URL digest for duplicate detection. Restoring a different installation key prevents decryption. Restore the matching key or replace the affected subscriptions. The service never sends unsigned events as a fallback.
+[`mpcrm migrate`](../../mp-backend/internal/app/installation.go) creates the private webhook key on first installation. Startup and `mpcrm migrate status` read the existing file. Back up `webhooks/key` on the installation state volume together with PostgreSQL, including the journal and queue. Protect that file separately. Schema migration creates the [standalone rule table](../../mp-backend/internal/postgres/outgoing.go) once and records its identity. Existing subscriptions and pending deliveries stay in place. A missing registered table stops reconciliation. The AES-GCM ciphertext in the subscription binds the endpoint and HMAC secret to the subscription, API key, object, event selection and origin. The database retains the HTTPS origin and a URL digest for duplicate detection. Restoring a different installation key prevents decryption. Restore the matching key or replace the affected rules or subscriptions. The service never sends unsigned events as a fallback.
