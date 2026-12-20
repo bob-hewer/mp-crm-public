@@ -760,6 +760,19 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			plan.liveRules.removeInputs(t, object, out)
 		}
 	}
+	if object == "Role" {
+		for i := range out {
+			row := &out[i]
+			if row.ID == metadata.GeneralRoleID {
+				if row.RuleStates == nil {
+					row.RuleStates = map[string]records.RuleState{}
+				}
+				state := row.RuleStates["name"]
+				state.Editable = new(false)
+				row.RuleStates["name"] = state
+			}
+		}
+	}
 	if len(outcome) > 0 {
 		for i := range out {
 			t.projectTaskOutcome(&out[i], &scanned[i], outcome)

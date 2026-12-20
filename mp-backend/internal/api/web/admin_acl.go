@@ -245,6 +245,9 @@ func validGrantList(value any) bool {
 				return false
 			}
 		}
+		if g["action"] == "archive" || g["action"] == "restore" {
+			return false
+		}
 		// This object switch cannot carry selectors, even empty ones.
 		// The ACL serializer would otherwise omit empty maps.
 		if g["action"] == metadata.ProtectedFieldsAction && len(g) != 3 {

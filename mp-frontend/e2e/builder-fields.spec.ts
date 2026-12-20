@@ -1499,10 +1499,12 @@ test('discarding a failed permissions write clears the guard for tabs and the ob
       revision, grants: [], availableScopes: ['all'], defaultRoleId: '439d64f1-2432-4453-a3ba-911d5c9ca0cc',
     } })
   })
-  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [{ id: '4abec4d7-68b2-48b9-bfd0-0960e980bed5', version: 1, values: { name: 'Sales' } }] } }))
   await editDeal(page)
   for (const [index, save] of saves.entries()) {
     await page.getByRole('tab', { name: 'Permissions' }).click()
+    await page.getByRole('combobox', { name: 'Role' }).click()
+    await page.getByRole('option', { name: 'Sales' }).click()
     await page.getByRole('combobox', { name: 'Read', exact: true }).click()
     await page.getByRole('option', { name: 'All records' }).click()
     await page.getByRole('button', { name: 'Save permissions' }).click()
@@ -1522,7 +1524,7 @@ test('discarding a failed permissions write clears the guard for tabs and the ob
 })
 
 test('object permissions survive a cancelled search and release navigation once saved', async ({ page }) => {
-  const roleId = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const roleId = '4abec4d7-68b2-48b9-bfd0-0960e980bed5'
   const grant = { action: 'read', scope: 'all', roleId }
   const save = gate()
   let saved = false
@@ -1534,12 +1536,17 @@ test('object permissions survive a cancelled search and release navigation once 
       return route.fulfill({ status: 204 })
     }
     return route.fulfill({ json: {
-      revision: saved ? 'e'.repeat(64) : revision, grants: saved ? [grant] : [], availableScopes: ['all'], defaultRoleId: roleId,
+      revision: saved ? 'e'.repeat(64) : revision, grants: saved ? [grant] : [], availableScopes: ['all'], defaultRoleId: '00000000-0000-4000-8000-000000000002',
     } })
   })
-  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [{ id: '4abec4d7-68b2-48b9-bfd0-0960e980bed5', version: 1, values: { name: 'Sales' } }] } }))
   await editDeal(page)
   await page.getByRole('tab', { name: 'Permissions' }).click()
+  const chooseRole = async () => {
+    await page.getByRole('combobox', { name: 'Role' }).click()
+    await page.getByRole('option', { name: 'Sales' }).click()
+  }
+  await chooseRole()
   const read = page.getByRole('combobox', { name: 'Read', exact: true })
   await read.click()
   await page.getByRole('option', { name: 'All records' }).click()
@@ -1555,6 +1562,7 @@ test('object permissions survive a cancelled search and release navigation once 
   await expect(page).toHaveURL('/crm/profile')
   expect(saved).toBe(true)
   await page.goBack()
+  await chooseRole()
   await expect(read).toContainText('All records')
   await expect(page.getByRole('button', { name: 'Save permissions' })).toBeDisabled()
 })

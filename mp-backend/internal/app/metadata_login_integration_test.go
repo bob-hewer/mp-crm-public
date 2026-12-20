@@ -450,7 +450,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		var operator struct{ CSRFToken string }
 		admin.call("GET", auth+"session", "", nil, 200, &operator)
 		var key iam.RecordKeyGrant
-		admin.call("POST", "/api/web/admin/api-keys", operator.CSRFToken, []byte(`{"name":"Workspace reader","scopes":["records:read"]}`), 201, &key)
+		admin.call("POST", "/api/web/admin/api-keys", operator.CSRFToken, []byte(`{"name":"Workspace editor","scopes":["records:read","records:write"]}`), 201, &key)
 		public := recordHTTPFixture{T: t, addr: admin.base, client: &http.Client{Timeout: client.Timeout}, key: key.Token}
 		var role records.Row
 		admin.call("POST", "/api/web/records/Role", operator.CSRFToken, marshal(map[string]any{"values": map[string]any{
@@ -472,6 +472,40 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 				}
 			}
 			return view
+		}
+		// Neither transport can write a closed object. With own read, both
+		// principals can create their first record but cannot see each other's.
+		const collection = "/api/web/records/ProjectSite"
+		publicPath := public.recordsPath("ProjectSite")
+		for _, readable := range []bool{false, true} {
+			view := read()
+			view.Definition.Admin["crm"]["read"] = true
+			actions := []metadata.RoleGrant{{RoleID: role.ID, Action: "create", Scope: "all"}}
+			status := 403
+			if readable {
+				actions = append(actions, metadata.RoleGrant{RoleID: role.ID, Action: "read", Scope: "own", AttributeAccess: map[string]metadata.AccessLevel{"title": metadata.AccessNone}})
+				status = 201
+			}
+			admin.call("PUT", endpoint, operator.CSRFToken, marshal(map[string]any{
+				"revision": view.Revision, "definition": view.Definition, "policies": map[string][]metadata.RoleGrant{"ProjectSite": actions, "Task": {}},
+			}), 204, nil)
+			if readable {
+				var browserPage, apiPage records.QueryPage
+				member.call("GET", collection, "", nil, 200, &browserPage)
+				public.call("GET", publicPath, nil, 200, &apiPage)
+				if len(browserPage.Items) != 0 || len(apiPage.Items) != 0 {
+					t.Fatal("expected both actors to start with empty lists")
+				}
+			}
+			var own, external records.Row
+			member.call("POST", collection, session.CSRFToken, []byte(`{"values":{"name":"Member"}}`), status, &own)
+			public.call("POST", publicPath, map[string]any{"values": map[string]any{"name": "Integration"}}, status, &external)
+			if readable {
+				member.call("GET", collection+"/"+own.ID, "", nil, 200, nil)
+				member.call("GET", collection+"/"+external.ID, "", nil, 404, nil)
+				public.call("GET", publicPath+"/"+external.ID, nil, 200, nil)
+				public.call("GET", publicPath+"/"+own.ID, nil, 404, nil)
+			}
 		}
 		grants := []metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}
 		var site records.Row
@@ -523,6 +557,8 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		for _, invalid := range []any{
 			[]metadata.RoleGrant{{RoleID: metadata.GeneralRoleID, Action: "read", Scope: "all"}},
 			[]metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "unknown"}},
+			[]metadata.RoleGrant{{RoleID: role.ID, Action: "archive", Scope: "all"}},
+			[]metadata.RoleGrant{{RoleID: role.ID, Action: "restore", Scope: "all"}},
 			[]map[string]any{{"roleId": role.ID, "action": "read", "scope": "all", "fields": nil}},
 		} {
 			change := map[string]any{"revision": before.Revision, "definition": before.Definition,
@@ -531,6 +567,14 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			if read().Revision != before.Revision {
 				t.Fatal("invalid role change committed partially")
 			}
+		}
+		massEdit := read()
+		massEdit.Definition.Objects.Actions["read"] = "own"
+		admin.call("PUT", endpoint, operator.CSRFToken, marshal(map[string]any{
+			"revision": massEdit.Revision, "definition": massEdit.Definition,
+		}), 400, nil)
+		if read().Revision != before.Revision {
+			t.Fatal("a role edit changed object defaults")
 		}
 		// An independent resource override can disagree with the installed role.
 		// Show the active grant and let the editor revoke it in the same session.
@@ -618,7 +662,10 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		var role records.Row
 		admin.call("POST", "/api/web/records/Role", adminSession.CSRFToken, []byte(fmt.Sprintf(`{"values":{"key":"groupContributor","name":"Group contributor","users":[{"id":%q},{"id":%q}]}}`, who.SubjectID, peerSession.SubjectID)), 201, &role)
 		admin.call("GET", acl, "", nil, 200, &policy) // Creating the role published its initial grants.
-		admin.call("PUT", acl, adminSession.CSRFToken, marshal(metadata.ACLView{Revision: policy.Revision, ObjectACL: metadata.ObjectACL{OwnerField: "assignee", Grants: []metadata.RoleGrant{{RoleID: role.ID, Action: "create", Scope: "group"}, {RoleID: role.ID, Action: "read", Scope: "group"}}}}), 204, nil)
+		policy.Grants = append(grantsForRole(policy.ObjectACL, metadata.GeneralRoleID),
+			metadata.RoleGrant{RoleID: role.ID, Action: "create", Scope: "group"},
+			metadata.RoleGrant{RoleID: role.ID, Action: "read", Scope: "group"})
+		admin.call("PUT", acl, adminSession.CSRFToken, marshal(policy), 204, nil)
 		var created, fetched records.Row
 		creator.call("POST", collection, session.CSRFToken, []byte(`{"values":{"name":"Proposal"}}`), 201, &created)
 		creator.call("GET", collection+"/"+created.ID, "", nil, 200, &fetched)
