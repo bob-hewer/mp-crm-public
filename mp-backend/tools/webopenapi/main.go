@@ -393,11 +393,18 @@ func browserSchemas() map[string]obj {
 			"admin":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 			"files":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 		})}),
+		"RoleChange": obj{"allOf": []any{ref("RoleDefinition"), obj{
+			"type": "object",
+			"properties": obj{"policies": obj{
+				"description": "Replace only this role's grants on the specified objects. Use [] to clear the role's grants on one object. The complete request is atomic.",
+				"type":        "object", "additionalProperties": obj{"type": "array", "items": grant},
+			}},
+		}}},
 		"RoleInspection": obj{"allOf": []any{ref("RoleDefinition"), obj{
-			"type": "object", "description": "Delegated readers receive only the selected role's grants. Administrators edit full object policies separately.",
+			"type": "object", "description": "Only the selected role's grants are returned. Delegated readers cannot submit changes.",
 			"required": []string{"roleId", "policies"},
-			"properties": obj{"roleId": ref("RecordId"), "policies": obj{"type": "object", "additionalProperties": object([]string{"grants"}, obj{
-				"grants": obj{"type": "array", "items": grant}, "ownerField": str, "groupField": str,
+			"properties": obj{"roleId": ref("RecordId"), "policies": obj{"type": "object", "additionalProperties": object([]string{"grants", "availableScopes"}, obj{
+				"availableScopes": stringsArray, "grants": obj{"type": "array", "items": grant}, "ownerField": str, "groupField": str,
 			})}},
 		}}},
 		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": grant}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
@@ -445,7 +452,7 @@ func browserOperation(r endpoint) obj {
 		success["content"] = jsonContent(ref("ObjectPolicy"))
 	}
 	if r.path == "/admin/acl/roles/{key}" && r.method == "GET" {
-		success["content"] = jsonContent(obj{"anyOf": []any{ref("RoleDefinition"), ref("RoleInspection")}})
+		success["content"] = jsonContent(ref("RoleInspection"))
 	}
 	addJobOrStorageSuccess(r, success)
 	if strings.HasPrefix(r.path, "/profile/avatar") && r.method == "GET" {

@@ -225,7 +225,7 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SubmitRoleDefinition(ctx, actor, metadata.GeneralRoleKey, role.Revision, edited); err != nil {
+	if err = s.SubmitRoleDefinition(ctx, actor, metadata.GeneralRoleKey, role.Revision, edited, nil); err != nil {
 		t.Fatal(err)
 	}
 	recipe, err := metadata.ReadGeneralRoleTemplate(original)

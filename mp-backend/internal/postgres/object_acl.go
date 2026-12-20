@@ -123,24 +123,11 @@ func (r *RecordRepository) InspectRole(ctx context.Context, p iam.Principal, key
 		if !records.ReadableField(t.cat, p, "Role", "key") || !t.decisions["Role"].PermitsValue("read", mask, "key", "key") {
 			return records.ErrNotFound
 		}
-		def, ok := t.cat.RoleDefinition(key)
-		if !ok {
+		view, ok := t.cat.InspectRole(key)
+		if !ok || view.RoleID != id {
 			return records.ErrNotFound
 		}
-		out = metadata.RoleInspection{
-			RoleView: metadata.RoleView{Revision: t.cat.Digest(), Definition: def},
-			RoleID:   id, Policies: map[string]metadata.ObjectACL{},
-		}
-		selected := map[string]bool{id: true}
-		for object := range t.cat.RecordObjects() {
-			if !t.cat.ObjectUse(object).Visible {
-				continue
-			}
-			policy, ok := t.cat.RecordACL(object, selected)
-			if ok {
-				out.Policies[object] = metadata.CanonicalACL(policy)
-			}
-		}
+		out = view
 		return nil
 	})
 	if err != nil {

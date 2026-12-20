@@ -138,6 +138,55 @@ test('the calendar section uses authorized sources from Shell and opens the even
   await expect(page).toHaveURL('/crm/Task/record/' + id)
 })
 
+for (const modules of [['crm', 'tasks'], ['tasks'], ['crm'], []]) {
+  const label = modules.join(', ') || 'none'
+  const crm = modules.includes('crm')
+  const tasks = modules.includes('tasks')
+  async function workspace(page: import('@playwright/test').Page) {
+    await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+      workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+      canManage: false, adminActions: Object.fromEntries(modules.map(key => [key, ['read']])),
+    } }))
+    // Even a previously loaded catalog cannot authorize disabled modules.
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+      { object: 'Task', navigation: false, serviceOnly: true, actions },
+      { object: 'TaskList', navigation: false, serviceOnly: true, actions },
+      { object: 'Meeting', navigation: true, label: 'Meetings', actions },
+    ] } }))
+  }
+  test('module grants filter menu and calendar sources · ' + label, async ({ page }) => {
+    await workspace(page)
+    await page.route('**/api/web/records/Meeting/schema', route => route.fulfill({ json: { ...schema, object: 'Meeting' } }))
+    await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
+      items: [{ id: resource, version: 1, values: { name: 'Production' } }],
+    } }))
+    await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+    await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: { scope, items: [], sources: [{}] } }))
+    const rail = page.locator('[data-shell=rail]')
+    const menu = page.locator('[data-shell=menu]')
+    const denied = page.getByText('Access denied or the item is no longer available')
+    await page.goto('/crm/calendar')
+    if (!modules.length) await expect(denied).toBeVisible()
+    else {
+      await expect(menu.getByRole('checkbox')).toHaveCount(modules.length)
+      await expect(page.getByRole('button', { name: 'Calendar settings' })).toBeVisible()
+    }
+    await expect(menu.getByRole('checkbox', { name: 'Meetings' })).toHaveCount(Number(crm))
+    await expect(menu.getByRole('checkbox', { name: 'Production' })).toHaveCount(Number(tasks))
+    await expect(rail.getByRole('button', { name: 'CRM', exact: true })).toHaveCount(Number(crm))
+    await expect(rail.getByRole('button', { name: 'Tasks', exact: true })).toHaveCount(Number(tasks))
+    await expect(rail.getByRole('button', { name: 'Calendar', exact: true })).toHaveCount(Number(crm || tasks))
+  })
+  for (const [key, path] of [['crm', '/crm/Meeting'], ['tasks', '/crm/tasks']]) {
+    if (modules.includes(key)) continue
+    test('module grants reject a direct link to ' + path + ' · ' + label, async ({ page }) => {
+      await workspace(page)
+      await page.goto(path)
+      await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+    })
+  }
+}
+
 test('a saved calendar keeps its filter, point mapping, period and option colors after reload', async ({ page }) => {
   const filter = { field: 'name', op: 'eq', value: 'Session' }
   const view = { id, version: 1, editable: true, name: 'Current sessions', scope: 'personal', filter }

@@ -5,17 +5,23 @@ import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
-import { SettingsDialog, SettingsDialogActions } from '../ui/SettingsDialog'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { CheckboxControl } from '../ui/ValueControls'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { Permissions, roleActions } from './BuilderAccess'
-import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
-import { caption, manager, policy, type Grant, type ObjectSummary } from './builder-model'
+import { useShellLabels } from '../ui/shell/shell-labels'
+import { useSettingsDraft } from './AutosaveNavigation'
+import { RoleGrantFields, canAssign, effectiveScope, roleActions } from './BuilderAccess'
+import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
+import { caption, manager, managerCaptions, policy, type Grant, type ObjectSummary } from './builder-model'
 import { quiet, useSubject } from './runtime'
+import { identityObjects } from './settings-navigation'
+import { taskModuleObjects } from './task-model'
 import { factoryCaptions, factoryFieldCaption, objectKey } from './schema'
 
+const modules = ['crm', 'tasks']
+const sections = ['settings', 'crm', 'tasks'] as const
 const resource = z.record(z.string(), z.record(z.string(), z.boolean()))
 const roleView = z.object({
   revision: z.string().min(1),
@@ -23,123 +29,116 @@ const roleView = z.object({
     objects: z.strictObject({ ownerField: z.string(), actions: z.record(z.string(), z.enum(['none', 'own', 'all'])) }),
     admin: resource, files: resource,
   }),
-}).refine(view => roleActions.every(name => name in view.definition.objects.actions))
+}).refine(view => roleActions.every(name => name in view.definition.objects.actions) &&
+  modules.every(name => typeof view.definition.admin[name]?.read === 'boolean'))
 const inspection = roleView.safeExtend({
   roleId: z.guid(),
-  policies: z.record(objectKey, policy.pick({ ownerField: true, groupField: true, grants: true })),
+  policies: z.record(objectKey, policy.pick({ ownerField: true, groupField: true, grants: true, availableScopes: true })),
 }).refine(view => Object.values(view.policies).every(item => item.grants.every(grant => grant.roleId === view.roleId)))
-const editing = { ...quiet, staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false }
-const sections = ['defaults', 'overrides']
+type Inspection = z.infer<typeof inspection>
+type Definition = Inspection['definition']
 type Props = {
   id: string; title: string; roleKey: string; dark: boolean; csrfToken: string; close: () => void; readOnly: boolean
 }
-type Editor = Props & {
-  onDirty: (next: boolean) => void; onSaving: (next: boolean) => void; onPublished: () => void; reload: () => void
-}
 
 export function RolePermissions(props: Props) {
-  const { dark, close, title } = props
-  const { i18n, b, t } = useBuilderLabels(dark)
-  const text = (key: string) => i18n._('identity.' + key)
-  const client = useQueryClient()
-  const [section, select] = useState('defaults')
-  const [object, choose] = useState('')
-  const [generation, reset] = useState(0)
-  const [dirty, changed] = useState(false)
-  const [saving, busy] = useState(false)
-  const [pending, prompt] = useState<() => void>()
-  function leave(next: () => void) {
-    if (saving) return
-    if (dirty) prompt(() => next)
-    else next()
-  }
-  const editor = {
-    ...props, onDirty: changed, onSaving: busy, reload: () => leave(() => reset(value => value + 1)),
-    onPublished: () => {
-      changed(false)
-      close()
-      void client.invalidateQueries({ queryKey: ['crm'] })
-    },
-  }
-  return <SettingsDialog dark={dark} title={text('permissions') + ' · ' + title} onClose={close} busy={saving} dirty={dirty} wide>
-    <Tabs.Root value={section} className="@container grid min-w-0 grid-cols-1 gap-3"
-      onValueChange={value => { if (section !== value) leave(() => select(value)) }}>
-      <ViewTabList label={text('permissions')} variant="pill" dark={dark}>
-        {sections.map(name => <ViewTab key={name} value={name} name={text(name)} active={section === name} />)}
-      </ViewTabList>
-      {props.readOnly ? <RoleInspection {...props} object={object} choose={choose} /> : <>
-        <Tabs.Panel value="defaults">
-          {section === 'defaults' && <RoleDefaults {...editor} key={generation} generation={generation} />}
-        </Tabs.Panel>
-        <Tabs.Panel value="overrides">
-          {section === 'overrides' && <RoleObjects {...editor} key={generation} generation={generation}
-            object={object} saving={saving} choose={key => leave(() => choose(key))} />}
-        </Tabs.Panel>
-      </>}
-    </Tabs.Root>
-    {pending && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
-      cancelLabel={t('cancel')} onClose={() => prompt(undefined)}
-      confirm={{ label: b('discard'), onClick: () => { changed(false); prompt(undefined); pending() } }} />}
-  </SettingsDialog>
-}
-
-function RoleInspection({ id, roleKey, dark, object, choose }: Props & { object: string; choose: (key: string) => void }) {
-  const { t, i18n, b } = useBuilderLabels(dark)
+  const { id, dark, roleKey, close } = props
+  const { t, i18n } = useBuilderLabels(dark)
   const subject = useSubject()
-  // The reader has no metadata access. The selected role, its template and
-  // its grants must all come from the same authorized catalog snapshot.
+  const path = 'admin/acl/roles/' + roleKey
+  const title = i18n._('identity.permissions') + ' · ' + props.title
+  const [generation, reset] = useState(0)
+  const reload = () => reset(value => value + 1)
   const result = useQuery({
-    ...quiet, queryKey: ['crm', 'role-inspection', subject, id, roleKey],
+    ...quiet, queryKey: ['crm', 'role-inspection', subject, id, roleKey, generation],
+    staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false,
     queryFn: async ({ signal }) => {
-      const current = inspection.parse(await request('admin/acl/roles/' + roleKey, { method: 'GET' }, signal))
+      const current = inspection.parse(await request(path, { method: 'GET' }, signal))
       if (current.roleId !== id) throw new RecordRequestError(409)
       return current
     },
   })
-  if (result.isError) return <Failure dark={dark} error={result.error} reload={() => void result.refetch()} />
-  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
-  const { definition, policies } = result.data
-  const keys = Object.keys(policies).sort()
-  const key = keys.includes(object) ? object : keys[0]
-  const item = policies[key]
-  const fieldLabel = (object: string, field: string) => factoryFieldCaption(object, field, i18n.locale) || field
-  const value = (name: string, text: string) =>
-    <CrmValue key={name} fieldType="enum" widthUnits="full" label={b(name)} value={text} framed />
-  function grantDetails(grant: Grant) {
-    const labels = [b(grant.scope)]
-    if (grant.fields) labels.push(b('fieldAccess') + ' · ' + (grant.fields.map(field => fieldLabel(key, field)).join(', ') || b('none')))
-    for (const kind of ['fieldAccess', 'attributeAccess'] as const) {
-      for (const [field, level] of Object.entries(grant[kind] ?? {})) {
-        labels.push(b(kind) + ' · ' + (kind === 'fieldAccess' ? fieldLabel(key, field) : field) + ' · ' + b(level))
-      }
-    }
-    return labels.join(' / ')
-  }
-  return <>
-    <Tabs.Panel value="defaults" className="grid gap-3">
-      <h3 className="font-semibold">{i18n._('identity.objects')}</h3>
-      {value('ownerField', definition.objects.ownerField === 'createdBy' ? b('creator') : definition.objects.ownerField)}
-      <div className="grid gap-2 sm:grid-cols-2">
-        {roleActions.map(name => value(name, b(definition.objects.actions[name])))}
-      </div>
-      <RoleResources dark={dark} definition={definition} />
-    </Tabs.Panel>
-    <Tabs.Panel value="overrides">
-      {!item ? <p>{i18n._('identity.empty')}</p> : <div className="grid gap-3">
-        <Choice dark={dark} label={b('object')} items={keys} value={key} change={choose}
-          display={name => factoryCaptions(name, i18n.locale)?.label || name} />
-        <p className="text-sm text-muted">{i18n._('identity.objectHint')}</p>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {value('ownerField', item.ownerField ? fieldLabel(key, item.ownerField) : b('creator'))}
-          {value('groupField', item.groupField ? fieldLabel(key, item.groupField) : b('noGroup'))}
-          {roleActions.map(name => value(name, item.grants.filter(g => g.action === name).map(grantDetails).join(' + ') || b('none')))}
-        </div>
-      </div>}
-    </Tabs.Panel>
-  </>
+  if (!result.data) return <SettingsDialog dark={dark} fullScreen title={title} onClose={close}>
+    {result.isError ? <Failure dark={dark} error={result.error} reload={reload} /> : <ShellLoading>{t('loading')}</ShellLoading>}
+  </SettingsDialog>
+  return <RoleEditor {...props} key={generation} title={title} initial={result.data} path={path} reload={reload} />
 }
 
-function Failure({ dark, error, reload }: Pick<Editor, 'dark' | 'reload'> & { error: unknown }) {
+function RoleEditor({ dark, title, close, initial, readOnly, csrfToken, path, reload }: Props & {
+  initial: Inspection; path: string; reload: () => void
+}) {
+  const { t, i18n, b, primary } = useBuilderLabels(dark)
+  const label = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const client = useQueryClient()
+  const subject = useSubject()
+  const [selected, choose] = useState<Record<string, string>>({})
+  const [section, select] = useState('settings')
+  // A background refresh must never attach a new revision to an older draft.
+  const [snapshot] = useState(initial)
+  // Delegated readers only need their authorized projection. Fields for the
+  // administrator's rule editor must belong to the same catalog revision.
+  const objects = useQuery({
+    ...quiet, enabled: !readOnly && !!Object.keys(snapshot.policies).length, staleTime: Infinity,
+    queryKey: ['crm', 'role-objects', subject, snapshot.revision],
+    queryFn: async ({ signal }) => {
+      const result = manager.parse(await request('admin/metadata', { method: 'GET' }, signal))
+      if (result.revision !== snapshot.revision) throw new RecordRequestError(409)
+      return result
+    },
+    select: data => managerCaptions(data, i18n.locale).objects,
+  })
+  const [definition, set] = useState(snapshot.definition)
+  const [discard, prompt] = useState(false)
+  const [policies, setPolicies] = useState<Record<string, Grant[]>>({})
+  const edited = Object.keys(policies).length > 0
+  const dirty = edited || JSON.stringify(definition) !== JSON.stringify(snapshot.definition)
+  function change(object: string, grants: Grant[]) {
+    const next = { ...policies, [object]: grants }
+    if (JSON.stringify(grants) === JSON.stringify(snapshot.policies[object].grants)) delete next[object]
+    setPolicies(next)
+  }
+  const save = useMutation({
+    ...quiet,
+    mutationFn: () => request(path, { method: 'PUT', csrfToken, body: { revision: snapshot.revision, definition, ...edited && { policies } } }),
+    onSuccess: () => {
+      close()
+      void client.invalidateQueries({ queryKey: ['crm'] })
+    },
+  })
+  const locked = readOnly || save.isPending
+  const conflict = save.error instanceof RecordRequestError && save.error.status === 409
+  // Browser history goes through the workspace's dirty-form confirmation.
+  // The editor's own arrow and Escape use the standard dialog confirmation.
+  useSettingsDraft(dirty, save.isPending)
+  return <SettingsDialog dark={dark} title={title} onClose={close} busy={save.isPending} dirty={dirty} fullScreen
+    actions={!readOnly && <ButtonControl appearance={primary} label={b('save')} onClick={() => save.mutate()}
+      disabled={!dirty || locked || conflict} />}>
+    <Tabs.Root value={section} className="@container grid min-w-0 grid-cols-1 gap-3" onValueChange={select}>
+      <ViewTabList label={title} variant="pill" dark={dark}>
+        {sections.map(name => <ViewTab key={name} value={name} name={label(name)} active={section === name} />)}
+      </ViewTabList>
+      {sections.map(name => <Tabs.Panel key={name} value={name} className="grid min-w-0 gap-4">
+        {name === 'settings' ?
+          <RoleResources dark={dark} definition={definition} change={locked ? undefined : set} /> :
+          <Toggle dark={dark} label={i18n._('identity.' + name)} disabled={locked}
+            checked={definition.admin[name].read}
+            change={read => set({ ...definition, admin: { ...definition.admin, [name]: { ...definition.admin[name], read } } })} />}
+        {name === section && (objects.isError ?
+          <Failure dark={dark} error={objects.error} reload={() => dirty ? prompt(true) : reload()} /> :
+          objects.isLoading ? <ShellLoading>{t('loading')}</ShellLoading> :
+          <RoleObjects dark={dark} section={name} snapshot={snapshot} policies={policies} objects={objects.data}
+            selected={selected[name] ?? ''} choose={key => choose({ ...selected, [name]: key })}
+            change={readOnly ? undefined : change} />)}
+      </Tabs.Panel>)}
+    </Tabs.Root>
+    {save.isError && <Failure dark={dark} error={save.error} reload={() => prompt(true)} />}
+    {discard && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
+      cancelLabel={t('cancel')} onClose={() => prompt(false)}
+      confirm={{ label: b('discard'), onClick: reload }} />}
+  </SettingsDialog>
+}
+
+function Failure({ dark, error, reload }: { dark: boolean; reload: () => void; error: unknown }) {
   const { t, i18n, action, problem } = useBuilderLabels(dark)
   return <div className="grid gap-2">
     <Alert dark={dark} tone="error" title={error instanceof RecordRequestError && error.status === 400
@@ -147,69 +146,6 @@ function Failure({ dark, error, reload }: Pick<Editor, 'dark' | 'reload'> & { er
     <div><ButtonControl label={t('reload')} appearance={action} onClick={reload} /></div>
   </div>
 }
-
-function RoleDefaults(props: Editor & { generation: number }) {
-  const { t } = useBuilderLabels(props.dark)
-  const path = 'admin/acl/roles/' + props.roleKey
-  const result = useQuery({
-    ...editing, queryKey: ['crm', 'role-definition', props.roleKey, props.generation],
-    queryFn: async ({ signal }) => roleView.parse(await request(path, { method: 'GET' }, signal)),
-  })
-  if (result.isError) return <Failure {...props} error={result.error} />
-  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
-  return <TemplateForm {...props} base={result.data} path={path} />
-}
-
-function TemplateForm({ base, path, dark, csrfToken, onDirty, onSaving, onPublished, reload }: Editor & {
-  base: z.infer<typeof roleView>; path: string
-}) {
-  const { i18n, b, primary } = useBuilderLabels(dark)
-  const text = (key: string) => i18n._('identity.' + key)
-  // A background catalog refresh must never attach a new revision to an older draft.
-  const [snapshot] = useState(base)
-  const [definition, set] = useState(snapshot.definition)
-  const { objects } = definition
-  const invalid = !/^[a-z][A-Za-z0-9]{0,127}$/.test(objects.ownerField)
-  const baseline = JSON.stringify(snapshot.definition)
-  const change = (next: typeof definition) => {
-    set(next)
-    onDirty(JSON.stringify(next) !== baseline)
-  }
-  const save = useMutation({
-    ...quiet,
-    mutationFn: () => request(path, { method: 'PUT', csrfToken, body: { revision: snapshot.revision, definition } }),
-    onMutate: () => onSaving(true),
-    onSuccess: onPublished,
-    onSettled: () => onSaving(false),
-  })
-  return <div className="grid gap-3">
-    <p className="text-sm text-muted">{text('hint')}</p>
-    <fieldset className="grid min-w-0 gap-4" disabled={save.isPending}>
-      <section className="grid gap-2">
-        <h3 className="font-semibold">{text('objects')}</h3>
-        <TextEntry dark={dark} label={b('ownerField')} value={objects.ownerField} issue={invalid ? b('invalidField') : undefined}
-          change={ownerField => change({ ...definition, objects: { ...objects, ownerField } })} />
-        <div className="grid gap-2 sm:grid-cols-2">
-          {roleActions.map(name => <Choice dark={dark} key={name} label={b(name)} display={b}
-            items={name === 'protected_fields' ? ['none', 'all'] : ['none', 'own', 'all']} value={objects.actions[name]}
-            change={next => {
-              if (next !== 'none' && next !== 'own' && next !== 'all') return
-              change({ ...definition, objects: { ...objects, actions: { ...objects.actions, [name]: next } } })
-            }} />)}
-        </div>
-      </section>
-      <RoleResources dark={dark} definition={definition} change={save.isPending ? undefined : change} />
-    </fieldset>
-    {save.isError && <Failure dark={dark} error={save.error} reload={reload} />}
-    <SettingsDialogActions>
-      <ButtonControl label={b('savePermissions')} appearance={primary} onClick={() => save.mutate()}
-        disabled={save.isPending || invalid || JSON.stringify(definition) === baseline ||
-          save.error instanceof RecordRequestError && save.error.status === 409} />
-    </SettingsDialogActions>
-  </div>
-}
-
-type Definition = z.infer<typeof roleView>['definition']
 
 function RoleResources({ dark, definition, change }: {
   dark: boolean; definition: Definition; change?: (next: Definition) => void
@@ -222,7 +158,7 @@ function RoleResources({ dark, definition, change }: {
       if (key === 'roles') return text('rolesAndGroups')
       if (key === 'sharedFilters') return text('sharedFilters')
     }
-    const keys = ['crm', 'tasks', 'actions', 'apiKeys', 'jobs', 'metadata', 'storage', 'backups', 'files', 'logs',
+    const keys = ['actions', 'apiKeys', 'jobs', 'metadata', 'storage', 'backups', 'files', 'logs',
       'audit', 'automations', 'triggers', 'webhooks']
     return keys.includes(key) ? text(key) : key
   }
@@ -230,7 +166,7 @@ function RoleResources({ dark, definition, change }: {
   // complete maps, including disabled operations, when changing one flag.
   return <>{(['admin', 'files'] as const).map(space => <section key={space} className="grid gap-2">
     <h3 className="font-semibold">{text(space === 'files' ? 'storage' : 'admin')}</h3>
-    {Object.entries(definition[space]).map(([key, operations]) =>
+    {Object.entries(definition[space]).filter(([name]) => space !== 'admin' || !modules.includes(name)).map(([key, operations]) =>
       <div className="grid gap-2 sm:grid-cols-2" key={key}>
         {Object.entries(operations).map(([name, checked]) => <CheckboxControl key={name} appearance={action}
           label={space === 'admin' && key === 'jobs' && name === 'update' ? text('manageQueues') :
@@ -243,39 +179,52 @@ function RoleResources({ dark, definition, change }: {
   </section>)}</>
 }
 
-function RoleObjects(props: Editor & { generation: number; object: string; choose: (key: string) => void; saving: boolean }) {
-  const { dark, object, generation, choose, saving } = props
-  const { i18n, b, t } = useBuilderLabels(dark)
-  const result = useQuery({
-    ...editing, queryKey: ['crm', 'role-objects', generation],
-    queryFn: async ({ signal }) => manager.parse(await request('admin/metadata', { method: 'GET' }, signal)),
-  })
-  if (result.isError) return <Failure {...props} error={result.error} />
-  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
-  const { objects, revision } = result.data
-  const item = objects.find(item => item.key === object) ?? objects[0]
-  if (!item) return <p>{i18n._('identity.empty')}</p>
-  const labels = Object.fromEntries(objects.map(entry => [entry.key, caption(entry)]))
-  return <div className="grid gap-3">
-    <Choice dark={dark} label={b('object')} items={Object.keys(labels)} display={key => labels[key]} value={item.key}
-      disabled={saving} change={choose} />
-    <p className="text-sm text-muted">{i18n._('identity.objectHint')}</p>
-    <ObjectPolicy {...props} key={props.id + ':' + item.key} item={item} revision={revision} />
-  </div>
+function RoleObjects({ dark, section, snapshot, policies, change, objects, selected, choose }: {
+  dark: boolean; section: typeof sections[number]; snapshot: Inspection; policies: Record<string, Grant[]>
+  change?: (object: string, grants: Grant[]) => void; objects?: ObjectSummary[]
+  selected: string; choose: (key: string) => void
+}) {
+  const { b, i18n } = useBuilderLabels(dark)
+  const keys = Object.keys(snapshot.policies).filter(key =>
+    (identityObjects.has(key) ? 'settings' : taskModuleObjects.has(key) ? 'tasks' : 'crm') === section).sort()
+  if (!keys.length) return section === 'settings' ? null : <p>{i18n._('identity.empty')}</p>
+  const key = keys.includes(selected) ? selected : keys[0]
+  const current = snapshot.policies[key]
+  const grants = policies[key] ?? current.grants
+  const items = new Map(objects?.map(item => [item.key, item]))
+  const item = items.get(key)
+  return <section className="grid min-w-0 gap-3">
+    <Choice dark={dark} label={b('object')} items={keys} value={key} change={choose}
+      display={name => {
+        const entry = items.get(name)
+        return entry ? caption(entry) : factoryCaptions(name, i18n.locale)?.label || name
+      }} />
+    {change && item ? <RoleGrantFields key={key} dark={dark} item={item} role={snapshot.roleId}
+      draft={{ ...current, grants }} change={next => change(key, next)} /> :
+      <GrantDetails dark={dark} object={key} policy={current} />}
+  </section>
 }
 
-function ObjectPolicy(props: Editor & { item: ObjectSummary; revision: string }) {
-  const { t } = useBuilderLabels(props.dark)
-  const { item, revision } = props
-  const result = useQuery({
-    ...editing, queryKey: ['crm', 'role-policy', item.key, revision],
-    queryFn: async ({ signal }) => {
-      const current = policy.parse(await request('admin/acl/' + item.key, { method: 'GET' }, signal))
-      if (current.revision !== revision) throw new RecordRequestError(409)
-      return current
-    },
-  })
-  if (result.isError) return <Failure {...props} error={result.error} />
-  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
-  return <Permissions {...props} fixedRole={props.id} base={result.data} />
+function GrantDetails({ dark, object, policy }: { dark: boolean; object: string; policy: Inspection['policies'][string] }) {
+  const { b, i18n } = useBuilderLabels(dark)
+  const fieldLabel = (field: string) => factoryFieldCaption(object, field, i18n.locale) || field
+  function details(grant: Grant) {
+    const labels = [b(effectiveScope(policy, grant.scope))]
+    if (grant.fields) labels.push(b('fieldAccess') + ' · ' + (grant.fields.map(fieldLabel).join(', ') || b('none')))
+    for (const kind of ['fieldAccess', 'attributeAccess'] as const) {
+      for (const [field, level] of Object.entries(grant[kind] ?? {})) {
+        labels.push(b(kind) + ' · ' + (kind === 'fieldAccess' ? fieldLabel(field) : field) + ' · ' + b(effectiveScope(policy, level)))
+      }
+    }
+    return labels.join(' / ')
+  }
+  return <div className="grid gap-2 sm:grid-cols-2">
+    <CrmValue fieldType="enum" widthUnits="full" label={b('ownerField')} framed
+      value={policy.ownerField && policy.ownerField !== 'createdBy' ? fieldLabel(policy.ownerField) : b('creator')} />
+    <CrmValue fieldType="enum" widthUnits="full" label={b('groupField')} framed
+      value={policy.groupField ? fieldLabel(policy.groupField) : b('noGroup')} />
+    {roleActions.map(name => <CrmValue key={name} fieldType="enum" widthUnits="full" label={b(name)}
+      value={name === 'assign' && !canAssign(policy) ? '—' :
+        policy.grants.filter(g => g.action === name).map(details).join(' + ') || b('none')} framed />)}
+  </div>
 }
