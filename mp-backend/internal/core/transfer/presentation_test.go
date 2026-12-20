@@ -427,6 +427,11 @@ func TestLegacyPresentationRecordOpening(t *testing.T) {
 	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_record_opening"}) || len(result.Preferences) != 0 {
 		t.Fatal("legacy source rules replaced the object defaults", err, result)
 	}
+	sections["entity:Task"] = []byte(`{"key":"Task","ui":{"recordOpening":{}}}`)
+	result, err = ConvertPresentation(cat, sections)
+	if err != nil || len(result.Warnings) != 0 || len(result.Preferences) != 0 {
+		t.Fatal("empty legacy settings should be silent", err, result)
+	}
 	sections["entity:Task"] = []byte(`{"key":"Task","ui":{"recordOpening":{
 		"table":{"view":"standard_modal","create":"full_modal"},
 		"relatedView":{"view":"standard_modal"},"search":{"create":"standard_drawer"}

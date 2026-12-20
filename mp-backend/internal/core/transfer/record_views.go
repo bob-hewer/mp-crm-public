@@ -44,10 +44,12 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 			}
 			d.globalCalendar[object] = enabled
 		}
-		if _, ok := ui["recordOpening"]; ok {
+		if raw, exists := ui["recordOpening"]; exists {
 			// Imported per-source preferences must never override the target
 			// object's opening settings, including after the upgrade ran.
-			b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: "recordOpening"})
+			if rules, ok := raw.(map[string]any); !ok || len(rules) > 0 {
+				b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: "recordOpening"})
+			}
 		}
 		if nav := property(ui, "navigation"); nav != nil && nav["visible"] != false {
 			var entry originalMenuItem
