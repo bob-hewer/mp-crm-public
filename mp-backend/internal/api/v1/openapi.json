@@ -2653,7 +2653,7 @@
       "post": {
         "operationId": "postRecordComment",
         "summary": "Post a comment or reply on a record",
-        "description": "The key needs records:read and records:write. Its API user needs read, read_feed and comment on the record. Reply to a comment on the same record and mention only visible, active human users. Supply a new UUID for each comment. Retry with the same ID and content to receive the original comment. Reusing the ID for another author, record or payload returns 409.",
+        "description": "The key needs records:read and records:write. Its API user needs read, read_feed and comment on the record. Reply to a comment on the same record and mention only visible, active human users. Send up to 128 KiB of JSON with a new UUID for each comment. Omit Idempotency-Key. Retry with the same ID and content to receive the original comment, including your API user's authorId. Reusing the ID for another author, record or payload returns 409.",
         "security": [
           {
             "apiKeyBearer": []

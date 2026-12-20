@@ -65,10 +65,14 @@ func scanComment(row pgx.Row) (records.Comment, error) {
 	return c, err
 }
 
+type discussionUser struct {
+	canMention bool
+}
+
 // Resolve references under the viewer's User grants. API users can author
 // comments, but only active humans can be mentioned.
-func (t *recordTx) discussionUsers(ids []string) (map[string]string, error) {
-	visible := map[string]string{}
+func (t *recordTx) discussionUsers(ids []string) (map[string]discussionUser, error) {
+	visible := map[string]discussionUser{}
 	if len(ids) == 0 {
 		return visible, nil
 	}
@@ -88,7 +92,10 @@ func (t *recordTx) discussionUsers(ids []string) (map[string]string, error) {
 		return nil, err
 	}
 	var id, userType string
-	_, err = pgx.ForEachRow(rows, []any{&id, &userType}, func() error { visible[id] = userType; return nil })
+	_, err = pgx.ForEachRow(rows, []any{&id, &userType}, func() error {
+		visible[id] = discussionUser{canMention: userType == "user"}
+		return nil
+	})
 	return visible, err
 }
 
@@ -108,10 +115,10 @@ func (t *recordTx) projectComments(items []records.Comment) error {
 	files := t.actor.KeyID == "" && t.cat.AllowsResource("files", "files", "read", *t.membership)
 	for i := range items {
 		c := &items[i]
-		if visible[c.AuthorID] == "" {
+		if _, ok := visible[c.AuthorID]; !ok {
 			c.AuthorID = ""
 		}
-		c.Mentions = slices.DeleteFunc(c.Mentions, func(id string) bool { return visible[id] != "user" })
+		c.Mentions = slices.DeleteFunc(c.Mentions, func(id string) bool { return !visible[id].canMention })
 		if !files {
 			c.Attachments = nil
 		}
@@ -179,7 +186,7 @@ func (r *RecordRepository) PostComment(ctx context.Context, p iam.Principal, ref
 			return err
 		}
 		for _, id := range in.Mentions {
-			if users[id] != "user" {
+			if !users[id].canMention {
 				return records.ErrNotFound
 			}
 		}
