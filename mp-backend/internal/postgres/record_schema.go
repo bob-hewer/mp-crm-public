@@ -192,7 +192,7 @@ func (t *recordTx) describePipelines(view *records.RecordSchema, canWrite bool) 
 		// A draft has no row scope yet. Preview only potential destinations,
 		// using the same permissions as the object-wide list of actions.
 		if canWrite {
-			for _, action := range t.stageActions(view.Object, graph, graph.Start, metadata.AnyScope) {
+			for _, action := range t.stageActions(view.Object, graph, graph.Start, metadata.PotentialScopes) {
 				description.StartActions = append(description.StartActions, action.To)
 			}
 		}
@@ -259,7 +259,7 @@ func (t *recordTx) describeIndexes(view *records.RecordSchema) {
 func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attribute, canWrite bool) (records.FieldDescription, error) {
 	var out records.FieldDescription
 	d := t.decisions[object]
-	if !d.Permits("read", metadata.AnyScope, key) || !records.ReadableField(t.cat, t.actor, object, key) {
+	if !d.Permits("read", metadata.PotentialScopes, key) || !records.ReadableField(t.cat, t.actor, object, key) {
 		return out, nil
 	}
 	f, ft, _ := t.cat.RecordField(object, key)
@@ -365,10 +365,10 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		if object == "User" || !canWrite || !d.AllowsObject(object, action) || !records.WritableField(t.cat, t.actor, object, key, action == "create") {
 			return false
 		}
-		if t.checkFields(object, d, action, metadata.AnyScope, []string{key}) != nil {
+		if t.checkFields(object, d, action, metadata.PotentialScopes, []string{key}) != nil {
 			return false
 		}
-		return ft.Relation == "" || t.checkFields(object, d, relationAction(d, key), metadata.AnyScope, []string{key}) == nil
+		return ft.Relation == "" || t.checkFields(object, d, relationAction(d, key), metadata.PotentialScopes, []string{key}) == nil
 	}
 	out.Create, out.Update = can("create"), can("update")
 	if m := t.pipelines[object]; m != nil && (key == m.Field || key == m.Selector) {
@@ -379,7 +379,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 			continue
 		}
 		use := t.cat.AttributeUse(object, a.Key)
-		if !use.Visible || !d.PermitsValue("read", metadata.AnyScope, key, a.Key) {
+		if !use.Visible || !d.PermitsValue("read", metadata.PotentialScopes, key, a.Key) {
 			if a.Storage != "derived" {
 				out.Create = false
 				out.Update = false
@@ -476,12 +476,12 @@ func (t *recordTx) canCreateRelated(ep endpoint, target string) (bool, error) {
 		return err == nil, err
 	}
 	return records.WritableField(t.cat, t.actor, target, field, true) &&
-		t.checkFields(target, d, "create", metadata.AnyScope, []string{field}) == nil &&
-		t.checkFields(target, d, relationAction(d, field), metadata.AnyScope, []string{field}) == nil, nil
+		t.checkFields(target, d, "create", metadata.PotentialScopes, []string{field}) == nil &&
+		t.checkFields(target, d, relationAction(d, field), metadata.PotentialScopes, []string{field}) == nil, nil
 }
 
 func (t *recordTx) visiblePairedEndpoint(object, field string) bool {
-	return t.relationIdentityVisible(object, field, metadata.AnyScope) &&
+	return t.relationIdentityVisible(object, field, metadata.PotentialScopes) &&
 		t.cat.FieldSetting(object, field, "/key").Visible &&
 		t.cat.FieldSetting(object, field, "/relation/inverseOf").Visible
 }

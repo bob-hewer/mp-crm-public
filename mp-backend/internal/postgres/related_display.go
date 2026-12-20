@@ -68,7 +68,7 @@ func (t *recordTx) bindDisplayField(object, key string) (displayPath, bool, erro
 			if a.Storage != "reference" {
 				continue
 			}
-			if !t.cat.AttributeUse(path.object, a.Key).Visible || !t.decisions[path.object].PermitsValue("read", metadata.AnyScope, field, a.Key) {
+			if !t.cat.AttributeUse(path.object, a.Key).Visible || !t.decisions[path.object].PermitsValue("read", metadata.PotentialScopes, field, a.Key) {
 				return path, false, nil
 			}
 			switch a.Role {
@@ -99,7 +99,7 @@ func (t *recordTx) bindDisplayField(object, key string) (displayPath, bool, erro
 		return path, false, nil
 	}
 	for _, a := range t.editorFields[path.object][path.field] {
-		if t.cat.AttributeUse(path.object, a.Key).Visible && t.decisions[path.object].PermitsValue("read", metadata.AnyScope, path.field, a.Key) {
+		if t.cat.AttributeUse(path.object, a.Key).Visible && t.decisions[path.object].PermitsValue("read", metadata.PotentialScopes, path.field, a.Key) {
 			if typ.Collection {
 				path.outputs = []string{path.field}
 				break

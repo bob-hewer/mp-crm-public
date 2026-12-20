@@ -1089,7 +1089,7 @@ test('the task menu creates a private list, separates CRM actions and applies th
   const lists: { id: string; version: number; values: { name: string; private: boolean } }[] = []
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, actions },
-    { object: 'TaskList', navigation: false, serviceOnly: true, actions: [...actions, 'delete'] },
+    { object: 'TaskList', navigation: false, serviceOnly: true, personalListsOnly: true, actions: [...actions, 'delete'] },
     { object: 'Deal', navigation: true, label: 'Contracts', tasksEnabled: true, actions },
   ] } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
@@ -1115,6 +1115,7 @@ test('the task menu creates a private list, separates CRM actions and applies th
   const week = page.waitForRequest(req => req.url().endsWith('/tasks/query') && req.postDataJSON().weekStart === 'today')
   await page.getByRole('menuitem', { name: 'Today and the next 6 days' }).click()
   expect((await week).postDataJSON()).toMatchObject({ scope: 'week', timeZone: expect.any(String) })
+  await expect(group('Shared').getByRole('button', { name: /Create/ })).toHaveCount(0)
   await group('Personal').getByRole('heading').hover()
   await group('Personal').getByRole('button', { name: 'Create personal list' }).click()
   const dialog = page.getByRole('dialog', { name: 'Create personal list' })

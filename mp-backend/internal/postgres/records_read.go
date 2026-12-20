@@ -229,7 +229,7 @@ type recordPageRow struct {
 // A selection has one object, principal and ordered field list. The SQL
 // mask includes every predicate needed by its field and attribute grants.
 // Keep these decisions local even when a transaction reads another page.
-type pageReadAccess [(metadata.AnyScope | metadata.ScopeListGuest) + 1]rowReadAccess
+type pageReadAccess [(metadata.PotentialScopes | metadata.ScopeListGuest) + 1]rowReadAccess
 
 type rowReadAccess struct {
 	decision *metadata.RecordAccess
@@ -467,7 +467,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		if plan.fields != nil && !plan.fields[a.Field] && (plan.liveRules == nil || !plan.liveRules.inputs[a.Field]) {
 			continue
 		}
-		if !d.Permits("read", metadata.AnyScope, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible {
+		if !d.Permits("read", metadata.PotentialScopes, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible {
 			continue
 		}
 		ft := t.defs.FieldTypes[obj.Fields[a.Field].Type]

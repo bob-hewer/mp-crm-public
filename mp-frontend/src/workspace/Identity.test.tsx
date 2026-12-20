@@ -212,8 +212,8 @@ it('saves only edited objects for the selected role, keeping field exceptions an
   expect((await screen.findAllByRole('option')).map(item => item.textContent)).toEqual(['No', 'Yes'])
   await userEvent.click(screen.getByRole('option', { name: 'Yes' }))
   await userEvent.click(screen.getByRole('tab', { name: 'Tasks' }))
-  await userEvent.click(await screen.findByRole('combobox', { name: 'Read' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Read · Task' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Own' }))
   await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
   expect(await screen.findByRole('combobox', { name: 'Read · Invoice' })).toHaveTextContent('Own')
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0)
@@ -227,6 +227,47 @@ it('saves only edited objects for the selected role, keeping field exceptions an
   expect(JSON.parse(String(init.body))).toEqual({ revision, policies: { Invoice: [other, dormant, own, { roleId: id, action: 'create', scope: 'all' }], Task: [own] },
     definition: { ...definition, admin: { ...definition.admin, crm: { read: false } } } })
   expect(calls.mock.calls.some(([url]) => url.endsWith('/Role/query'))).toBe(false)
+})
+
+it('edits task management separately from task fields, restores legacy restrictions and keeps bookings unchanged', async () => {
+  const read = { roleId: id, action: 'read', scope: 'all' }
+  const update = { roleId: id, action: 'update', scope: 'own', attributeAccess: { name: 'none' } }
+  const objects = ['TaskList', 'TaskFolder', 'TaskBoard', 'TaskStage', 'TaskType', 'PlanningResource',
+    'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy']
+  const policies = Object.fromEntries(objects.map(key => [key, { availableScopes: ['all', 'own'],
+    grants: key === 'TaskList' || key === 'TaskStage' ? [read, update] : [read] }]))
+  const calls = mount('Role', (url, init) => {
+    if (url.endsWith('/metadata')) return Response.json({ revision, objects: [], relationTargets: [], fieldTypes: [] })
+    return init.method === 'GET' ? Response.json({ revision, definition, roleId: id, policies }) :
+      new Response(null, { status: 204 })
+  })
+  await click('Role permissions')
+  await userEvent.click(await screen.findByRole('tab', { name: 'Tasks' }))
+  const table = within(await screen.findByRole('table', { name: 'Management' }))
+  expect(table.getAllByRole('columnheader').map(th => th.textContent)).toEqual(['Object', 'Management'])
+  expect(table.getAllByRole('rowheader').map(th => th.textContent)).toEqual([
+    'Shared lists', 'Shared folders', 'Boards', 'Board columns', 'Task types', 'Resources',
+  ])
+  async function choose(item: string, value: string) {
+    const selector = table.getByRole('combobox', { name: 'Management · ' + item })
+    await userEvent.click(selector)
+    expect((await screen.findAllByRole('option')).map(option => option.textContent)).toEqual(['No', 'Yes'])
+    await userEvent.click(screen.getByRole('option', { name: value }))
+    expect(selector).toHaveTextContent(value)
+  }
+  await choose('Shared lists', 'No')
+  await choose('Shared lists', 'Yes')
+  await choose('Board columns', 'No')
+  await choose('Resources', 'Yes')
+  expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0)
+  await click('Save')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const writes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  expect(writes).toHaveLength(1)
+  const managed = [read, ...['create', 'update', 'delete', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))]
+  expect(JSON.parse(String(writes[0][1].body))).toEqual({ revision, definition, policies: {
+    TaskStage: [read], PlanningResource: managed, ResourceSection: managed, ResourceWorkingHours: managed,
+  } })
 })
 
 it('keeps both field sets and attribute denials when two read scopes become one', async () => {

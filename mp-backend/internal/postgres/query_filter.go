@@ -28,6 +28,9 @@ func (t *recordTx) visibleAt(object string, a metadata.Attribute, scope string, 
 		if permitted(mask) {
 			masks = append(masks, fmt.Sprint(mask))
 		}
+		if object == "TaskList" && permitted(mask|metadata.ScopePersonalList) {
+			masks = append(masks, fmt.Sprint(mask|metadata.ScopePersonalList))
+		}
 		if object == "TaskList" && permitted(mask|metadata.ScopeListGuest) {
 			masks = append(masks, fmt.Sprint(mask|metadata.ScopeListGuest))
 		}

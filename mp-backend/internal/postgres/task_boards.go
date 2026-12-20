@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"reflect"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -292,8 +293,93 @@ func (t *recordTx) startTaskBoard(board string) error {
 	}
 	plan := t.newGraph(graph.Root().Ref())
 	plan.batchRoots = ids
-	_, err = plan.persistGraph(graph)
-	return err
+	return plan.persistTaskDefaults(graph, []string{"name", "outcome", "position", "board"})
+}
+
+// Initial structure is a consequence of an authorized list or board write.
+// The temporary grants apply only to the fixed graph built by the server.
+// Callers still need their own permissions for explicit boards and columns.
+func (g *recordGraph) persistTaskDefaults(graph *records.Graph, fields []string) error {
+	t, object := g.t, g.root.Object
+	d, err := t.decision(object)
+	if err != nil {
+		return err
+	}
+	if d.AllowsObject(object, "create") {
+		_, err = g.persistGraph(graph)
+		return err
+	}
+	defer t.taskStructureGrants(object, d, fields, "read", "create", "relate")()
+	saved, err := g.persistGraph(graph)
+	if err != nil {
+		return err
+	}
+	// Save hooks must not use this authority to expand the command.
+	if len(saved.Records()) != len(graph.Records()) || len(saved.MembershipEdits()) != 0 {
+		return records.ErrForbidden
+	}
+	for _, source := range graph.Records() {
+		row, ok := saved.Lookup(source.Ref())
+		if !ok || !reflect.DeepEqual(row.Assignments(), source.Assignments()) {
+			return records.ErrForbidden
+		}
+	}
+	return nil
+}
+
+// A list or board can be archived and restored with its own
+// generated structure. Check the physical ownership links even for old tombstones.
+// No standalone board or column command goes through this path.
+func (t *recordTx) taskStructureCascade(p *lifecyclePlan, object, action string, versions map[string]int64) (func(), error) {
+	if !t.hasBoardOwners() {
+		return nil, nil
+	}
+	d, err := t.decision(object)
+	if err != nil || d.AllowsObject(object, action) {
+		return nil, err
+	}
+	parent, field := "TaskList", "listId"
+	if object == "TaskStage" {
+		parent, field = "TaskBoard", "boardId"
+	}
+	parents := sortedKeys(p.versions[parent])
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	query := "SELECT count(*) FROM " + objectTable(object) + " o WHERE o.id=ANY($1::text[]::uuid[]) AND o." + attr(field) + "=ANY($2::text[]::uuid[])"
+	var count int
+	if err := t.QueryRow(t.ctx, query, sortedKeys(versions), parents).Scan(&count); err != nil || count != len(versions) {
+		return nil, err
+	}
+	return t.taskStructureGrants(object, d, nil, "read", "delete"), nil
+}
+
+// Only the internal write uses these narrowly scoped actions. Never change
+// the role policy, override an existing field limit or cache a decision for
+// the user's next command, even when it shares the transaction.
+func (t *recordTx) taskStructureGrants(object string, original metadata.RecordAccess, fields []string, actions ...string) func() {
+	decision := original
+	decision.Grants = slices.Clone(original.Grants)
+	for _, action := range actions {
+		if decision.Scopes(action) == 0 {
+			decision.Grants = append(decision.Grants, metadata.RoleGrant{Action: action, Scope: "own", Fields: fields})
+		}
+	}
+	membership := t.membership
+	t.decisions[object] = decision
+	return func() {
+		// A graph hook can invalidate the membership cache.
+		if membership == t.membership {
+			t.decisions[object] = original
+		} else {
+			delete(t.decisions, object)
+		}
+		for key := range t.permissions {
+			if key[0] == object {
+				delete(t.permissions, key)
+			}
+		}
+	}
 }
 
 // A board never establishes a CRM link by itself. Use the same selection as
@@ -378,7 +464,7 @@ func (t *recordTx) ensureTaskListBoards(lists []string) error {
 		if err != nil {
 			return err
 		}
-		if _, err = t.persistGraph(board); err != nil {
+		if err = t.newGraph(board.Root().Ref()).persistTaskDefaults(board, []string{"name", "list"}); err != nil {
 			return err
 		}
 	}

@@ -248,7 +248,16 @@ func TestTaskListBoardCreationPermissions(t *testing.T) {
 		if err := r.publishACL(ctx, admin, object, policy); err != nil {
 			t.Fatal(err)
 		}
-		_, err := r.Create(ctx, user, "TaskList", records.Change{Values: data{"name": "My list"}})
+		// Explicit structure still needs separate grants even though an empty
+		// list can receive its initial board and columns automatically.
+		list, board := records.NewID(), records.NewID()
+		_, err := r.Create(ctx, user, "TaskList", records.Change{
+			ID: list, Values: data{"name": "My list", "boardId": board},
+			Related: []records.Node{
+				{Object: "TaskBoard", ID: board, Values: data{"name": "Board", "listId": list}},
+				{Object: "TaskStage", ID: records.NewID(), Values: data{"name": "Column", "boardId": board, "outcome": "open"}},
+			},
+		})
 		if object == "TaskStage" {
 			if err != nil {
 				t.Fatal("failed with all required grants", err)

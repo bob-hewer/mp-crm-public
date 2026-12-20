@@ -71,12 +71,15 @@ test('a role card assigns a specific member and publishes a revision-bound resou
     }
   })
   const read = { roleId: id, action: 'read', scope: 'group' }
-  const objects = ['Invoice', 'Delivery', ...Array.from({ length: 10 }, (_, index) => 'Note' + index)]
+  const objects = ['Invoice', 'Delivery', 'Task', 'TaskList', 'TaskFolder', 'TaskBoard', 'TaskStage', 'TaskType',
+    'PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy', ...Array.from({ length: 10 }, (_, index) => 'Note' + index)]
   const defaults = { ownerField: 'createdBy', availableScopes: ['all', 'own'], grants: [] }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], fieldTypes: [],
     objects: objects.map(key => ({ key, open: true, addFields: true, addRelations: true,
-      fields: key === 'Delivery' ? [
+      fields: key === 'Task' ? [
+        { key: 'deadline', open: false, grantActions: ['read', 'create', 'update', 'read_feed'] },
+      ] : key === 'Delivery' ? [
         { key: 'fee', open: true, grantActions: ['read', 'create', 'update', 'read_feed'], properties: [{ path: '/settings/label', editable: true, value: 'Shipping fee' }] },
         { key: 'tracking', open: false, grantActions: ['read'] },
       ] : [],
@@ -87,6 +90,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
     if (req.method() === 'GET') return route.fulfill({ json: { revision, definition, roleId: id, policies: {
       ...Object.fromEntries(objects.map(key => [key, defaults])),
       Invoice: { ...defaults, grants: [read] },
+      Task: { ...defaults, ownerField: 'assignee', grants: [{ roleId: id, action: 'read', scope: 'all' }] },
       Delivery: { ...defaults, availableScopes: ['all', 'own', 'group'], groupField: 'team' },
     } } })
     expect(req.method()).toBe('PUT')
@@ -95,6 +99,8 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       admin: { ...definition.admin, crm: { read: false }, tasks: { read: false } },
       files: { logs: { read: true, delete: false } } },
       policies: {
+        Task: [{ roleId: id, action: 'read', scope: 'all', fieldAccess: { deadline: 'none' } }],
+        TaskBoard: ['read', 'create', 'update', 'delete', 'relate'].map(action => ({ roleId: id, action, scope: 'all' })),
         Invoice: [read, { roleId: id, action: 'comment', scope: 'own' }],
         Delivery: [{ roleId: id, action: 'read', scope: 'group', fieldAccess: { fee: 'own' } }, { roleId: id, action: 'create', scope: 'all' }],
       } })
@@ -175,6 +181,24 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       await search.clear()
       await toggle.click()
       await expect(fee).toHaveText('Own')
+      await search.fill('Task')
+      await expect(table).toHaveCount(0)
+    } else {
+      const table = dialog.getByRole('table', { name: 'Role permissions' })
+      await expect(table.getByRole('rowheader')).toHaveText(['Task'])
+      await table.getByRole('button', { name: 'Task' }).click()
+      await table.getByRole('combobox', { name: 'Read · Task · Deadline' }).click()
+      await page.getByRole('option', { name: 'No' }).click()
+      await expect(table.getByRole('combobox', { name: 'Edit · Task · Deadline' })).toHaveCount(0)
+      const services = dialog.getByRole('table', { name: 'Management' })
+      await expect(services.getByRole('rowheader')).toHaveText([
+        'Shared lists', 'Shared folders', 'Boards', 'Board columns', 'Task types', 'Resources',
+      ])
+      const boards = services.getByRole('combobox', { name: 'Management · Boards' })
+      await boards.click()
+      await expect(page.getByRole('option')).toHaveText(['No', 'Yes'])
+      await page.getByRole('option', { name: 'Yes' }).click()
+      await expect(boards).toHaveText('Yes')
     }
     await dialog.getByRole('switch').click()
     await expect(dialog.getByRole('switch')).not.toBeChecked()
