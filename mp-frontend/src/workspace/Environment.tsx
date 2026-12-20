@@ -36,7 +36,7 @@ export function Environment({ dark }: { dark: boolean }) {
     queryFn: async ({ signal }) => variables.parse(await request('admin/environment', { method: 'GET' }, signal)),
   })
   if (query.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
-  if (query.isError) return <div className="grid justify-items-start gap-2">
+  if (query.isError) return <div className="shell-page grid content-start justify-items-start gap-2">
     <Alert dark={dark} tone="error" title={problem(query.error)} />
     <ButtonControl appearance={action} label={t('reload')} onClick={() => void query.refetch()} />
   </div>
@@ -53,7 +53,7 @@ export function Environment({ dark }: { dark: boolean }) {
   }
   const term = search.trim().toLowerCase()
   const rows = query.data.filter(row => row.name.toLowerCase().includes(term) || label(row.name).toLowerCase().includes(term))
-  return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto px-2.5 py-1.25">
+  return <div className="shell-page flex flex-col">
     <RecordTable label={i18n._('settings.environment')} emptyLabel={label('empty')} data={rows} rowId={row => row.name}
       columns={[
         { id: 'name', header: label('name'), cell: ({ row }) => <div className="min-w-56 max-w-80 whitespace-normal wrap-anywhere">

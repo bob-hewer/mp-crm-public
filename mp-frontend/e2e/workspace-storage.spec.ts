@@ -257,6 +257,8 @@ test('a jobs monitor finds status and authorized commands in System without open
 test('only an administrator can open and search the installation variables in System', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
+  iam.preferences = { 'sizes.sideGutter': 16, 'sizes.gutter': 7 }
+  await page.setViewportSize({ width: 1650, height: 900 })
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
     canManage: iam.canManageTheme,
@@ -280,6 +282,8 @@ test('only an administrator can open and search the installation variables in Sy
   await expect(page).toHaveURL('/crm/environment')
   const table = area.getByRole('table', { name: 'Environment variables' })
   await expect(table.getByRole('row', { name: /DB_USER/ })).toContainText('crm-user')
+  const panel = (await area.getByRole('tabpanel', { name: 'Environment variables' }).boundingBox())!
+  expect(await table.boundingBox()).toMatchObject({ x: panel.x + 16, y: panel.y + 7, width: panel.width - 32 })
   await expect(table.getByRole('row', { name: /DB_PASSWORD/ })).toContainText('Configured')
   await area.getByRole('button', { name: 'Search', exact: true }).click()
   await area.getByRole('textbox', { name: 'Search', exact: true }).fill('WORKFLOW_HTTP_ORIGINS')

@@ -28,6 +28,12 @@ The trash button opens the last available trash destination or `/crm/trash` on f
 
 The [trash toolbar](../../mp-frontend/src/workspace/TrashToolbar.tsx) shares the expanding search control. On the overview it filters object names and keys. Within one object it filters the displayed title or fallback identifier of deleted records. The API accepts offsets and limits only. [Trash](../../mp-frontend/src/workspace/Trash.tsx) searches batches of 200 and offers to load the next batch when the user reaches the last page of local matches. Clearing the query restores normal paging. Empty trash requires its own permission and confirmation and covers every page of the selected object regardless of search.
 
+## Workspace spacing
+
+The [shell theme](../../mp-frontend/src/ui/shell/shell-theme.ts) supplies the side and vertical gutters. The [workspace utilities](../../mp-frontend/src/styles.css) apply them at the edge of the active presentation. Use `shell-page` on a scrolling settings page. Keep any form width limit inside it with normal left alignment. An outer route or tab panel that hosts the page must leave the gutters to the page. This also lets the scroll area follow the available height when toolbar commands wrap.
+
+For the [CRM List](RECORD_VIEWS.md#connected-workspace), [Tasks](GO_TASKS.md#browser-workspace) and resource lists, `shell-list` applies the [content limit](../REQUIREMENTS.md) to the direct children inside the panel’s gutters. Its background spans the whole work area. Quick task entry sits in that same panel. A docked card reduces the available width through the parent flex layout. View commands stay in the full-width toolbar. The shared [record list](../../mp-frontend/src/ui/records/RecordList.tsx) accepts `flushTree` to omit the extra space outside a tree in this panel. Lists embedded in forms and cards keep their local spacing. Other presentations retain their existing `shell-inset` sizing, including [Kanban’s bottom inset](RECORD_VIEWS.md#kanban).
+
 ## Settings menu
 
 [Workspace](../../mp-frontend/src/workspace/Workspace.tsx) opens Profile on the first Settings visit. The avatar menu and the sidebar share that route. [Settings navigation](../../mp-frontend/src/workspace/settings-navigation.ts) builds the groups and their ordered destinations from [workspace permissions](PREFERENCES.md#delegated-workspace-actions) and the authorized object catalog.

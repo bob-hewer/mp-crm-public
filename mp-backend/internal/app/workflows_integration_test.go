@@ -43,6 +43,19 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 		t.Fatal(incomplete)
 	}
 	web.call("POST", unfinished+"/publish", object{"revision": incomplete.Revision, "active": true}, 400, nil)
+	// The template editor deliberately clears literal request data. A blank
+	// binding must round-trip as a draft, never a sendable empty string.
+	copy := json.RawMessage(`{"revision":1,"definition":{"label":"Dispatch copy","scope":"object","object":"Ticket",
+	"start":"send","nodes":{"send":{"kind":"http","next":"done","http":{"body":{"draft":{"kind":"json","source":""}}}},
+	"done":{"kind":"end"}}}}`)
+	web.call("PUT", unfinished, copy, 200, nil)
+	var restored workflows.Draft
+	web.call("GET", unfinished, nil, 200, &restored)
+	request := restored.Definition.Nodes["send"].HTTP
+	if restored.Published != 0 || request == nil || request.Body.Draft == nil ||
+		request.Body.Draft.Kind != "json" || request.Body.Draft.Source != "" || request.Body.Literal != nil {
+		t.Fatal("lost a cleared template binding", restored)
+	}
 	web.call("PUT", admin, save, 200, &draft)
 	if draft.Revision != 1 || draft.Published != 0 {
 		t.Fatal(draft)
@@ -210,8 +223,42 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	}
 	checkHistory(runs + "&cursor=" + history.NextCursor)
 	web.call("POST", admin+"/publish", object{"revision": draft.Revision, "active": false}, 200, &draft)
-	if draft.Published != 0 {
+	if draft.Published != 0 || draft.PreviousVersion != 1 {
 		t.Fatal(draft)
+	}
+	// The editor withdraws before saving. A stale action or webhook must
+	// already be unable to start work, even with the original valid input.
+	start.idempotencyKey = "after-edit"
+	start.call("POST", "/api/web/actions/"+key+"/run", input, 404, nil)
+	public.call("POST", "/api/v1/webhooks/"+key, input, 202, &replayed)
+	if replayed != hook {
+		t.Fatal("lost the receipt for the existing run")
+	}
+	public.idempotencyKey = "after-edit"
+	public.call("POST", "/api/v1/actions/"+key+"/run", input, 404, nil)
+	public.call("POST", "/api/v1/webhooks/"+key, input, 404, nil)
+
+	// Keep a partially entered result across a publication error. A second
+	// editor cannot overwrite it or publish another editor's revision.
+	stale := object{"revision": draft.Revision, "definition": definition}
+	draft.Definition.Nodes = map[string]workflows.Node{"done": {Kind: "end", Result: workflows.Binding{
+		Draft: &workflows.DraftInput{Kind: "json", Source: "["},
+	}}}
+	web.call("PUT", admin, object{"revision": draft.Revision, "definition": draft.Definition}, 200, &draft)
+	web.call("PUT", admin, stale, 409, nil)
+	web.call("POST", admin+"/publish", object{"revision": stale["revision"], "active": true}, 409, nil)
+	var failure struct{ Issue workflows.Issue }
+	web.call("POST", admin+"/publish", object{"revision": draft.Revision, "active": true}, 400, &failure)
+	var reopened workflows.Draft
+	web.call("GET", admin, nil, 200, &reopened)
+	pending := reopened.Definition.Nodes["done"].Result.Draft
+	if failure.Issue.Node != "done" || failure.Issue.Input != "result" || reopened.Published != 0 ||
+		reopened.Revision != draft.Revision || pending == nil || pending.Source != "[" {
+		t.Fatal(failure, reopened)
+	}
+	web.call("GET", runs, nil, 200, &history)
+	if len(history.Items) != 4 || history.Items[0].ID != second.ID {
+		t.Fatal("withdrawn workflow accepted a new run", history)
 	}
 
 	// Exercise the real session codec and database with a loop nested in a
@@ -246,7 +293,7 @@ func checkWorkflowMonitor(t *testing.T, admin, member recordHTTPFixture, memberI
 		"start": "review", "nodes": object{
 			"review": object{"kind": "approval", "label": "Confirm job", "assignee": object{"literal": memberID},
 				"task": object{"title": "Private task"}, "next": "end", "else": "end"},
-			"end": object{"kind": "end"},
+			"end": object{"kind": "end", "result": object{"literal": "original route"}},
 		},
 	}
 	admin.call("PUT", process, object{"revision": 0, "definition": definition}, 200, nil)
@@ -282,9 +329,29 @@ func checkWorkflowMonitor(t *testing.T, admin, member recordHTTPFixture, memberI
 	reply := "/api/web/workflow-runs/" + receipt.ID + "/answer"
 	answer := object{"node": "review", "values": object{"approved": true, "comment": "Private answer"}}
 	admin.call("POST", reply, answer, 403, nil)
+	// Replace the graph while the member is deciding. The new publication
+	// has neither the question nor the original successor.
+	var draft workflows.Draft
+	admin.call("POST", process+"/publish", object{"revision": receipt.Version, "active": false}, 200, &draft)
+	definition["start"] = "newExit"
+	definition["nodes"] = object{"newExit": object{"kind": "end", "result": object{"literal": "new route"}}}
+	admin.call("PUT", process, object{"revision": draft.Revision, "definition": definition}, 200, &draft)
+	admin.call("POST", process+"/publish", object{"revision": draft.Revision, "active": true}, 200, &draft)
 	member.call("POST", reply, answer, 204, nil)
 	admin.call("GET", monitor, nil, 200, &page)
 	if page.Items == nil || len(page.Items) != 0 {
 		t.Fatal("answered approval still listed", page)
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		var run workflows.Run
+		admin.call("GET", "/api/web/workflow-runs/"+receipt.ID, nil, 200, &run)
+		if run.Status == "completed" || time.Now().After(deadline) {
+			if run.Status != "completed" || run.Version != receipt.Version || run.Version == draft.Published || run.Result != "original route" {
+				t.Fatal("approval did not continue its pinned version", run)
+			}
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

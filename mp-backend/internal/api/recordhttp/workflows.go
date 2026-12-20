@@ -332,6 +332,17 @@ var workflowMembers = jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, dst any
 	switch {
 	case fields["literal"] != nil:
 		b.Literal = fields["literal"]
+	case fields["draft"] != nil:
+		// An empty editor buffer is meaningful, including when a template
+		// cleared an HTTP binding. Missing or null source is malformed.
+		var input struct {
+			Kind   string  `json:"kind"`
+			Source *string `json:"source"`
+		}
+		if jsonv2.Unmarshal(fields["draft"], &input, jsonv2.RejectUnknownMembers(true)) != nil || input.Kind == "" || input.Source == nil {
+			return records.ErrInvalid
+		}
+		b.Draft = &workflows.DraftInput{Kind: input.Kind, Source: *input.Source}
 	case fields["expression"] != nil:
 		if json.Unmarshal(fields["expression"], &b.Expression) != nil || b.Expression == "" {
 			return records.ErrInvalid

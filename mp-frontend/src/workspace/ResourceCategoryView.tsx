@@ -64,6 +64,7 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
       onClick={() => open('ResourceSection', category.id)} />
   </>
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
+  const inset = view === 'list' ? 'shell-list' : 'shell-inset shell-inset-top'
   const calendarBar = view !== 'list' && rows.length > 0
   return <Tabs.Root value={view} onValueChange={value => change(categoryView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
@@ -72,7 +73,7 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
       <ViewTab active={view === 'timeline'} value="timeline" name={label('timeline')} icon={IconChartGantt} />
       <ViewTab active={view === 'calendar'} value="calendar" name={t('calendar')} icon={IconCalendar} />
     </ViewTabList>
-    <Tabs.Panel value={view} className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
+    <Tabs.Panel value={view} className={`${inset} flex min-h-0 flex-1 flex-col gap-2`}>
       <CalendarToolbarContext value={calendarBar ? toolbar : undefined}>
         {query.isError ? <Alert tone="error" title={problem(query.error)} dark={dark} /> :
           query.isPending ? <ShellLoading>{label('loading')}</ShellLoading> :

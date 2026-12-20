@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import product from '../../package.json' with { type: 'json' }
 import { openUserMenu } from './user-menu'
 
@@ -21,7 +21,79 @@ async function enterCredential(field: Locator, value: string) {
   }, value)
 }
 
+async function checkWorkflowPublication(page: Page) {
+  const button = (name: RegExp) => page.getByRole('button', { name })
+  const save = button(/^(Save|Сохранить)$/)
+  const publish = button(/^(Publish|Опубликовать)$/)
+  const launch = button(/^(Run active version|Запустить активную версию)$/)
+  const seconds = page.getByLabel(/^(Seconds|Секунды)$/)
+  const palette = page.getByRole('region', { name: /^(Add step|Добавить шаг)$/ })
+  const name = page.getByRole('textbox', { name: /^(Process name|Название процесса)$/ })
+  const saveDraft = async () => {
+    const response = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/api/web/admin/workflows/'))
+    await save.click()
+    const saved = await response
+    expect(saved.status()).toBe(200)
+    await expect(page).toHaveURL(/\/crm\/workflows\/wf[a-z0-9]+$/)
+    return saved.json()
+  }
+  await page.goto('/crm/workflows?new=1')
+  await name.fill('Review order')
+  await palette.getByRole('button', { name: /^(Wait|Ожидание)$/ }).click()
+  await seconds.fill('65')
+  expect(await saveDraft()).toMatchObject({ published: 0, definition: { nodes: { wait: { seconds: 65 } } } })
+  const key = new URL(page.url()).pathname.split('/').at(-1)!
+  await page.reload()
+  await expect(seconds).toHaveValue('65')
+  await publish.press('Enter')
+  await expect(publish).toHaveAccessibleDescription(/Validation failed|Проверка не пройдена/)
+  await palette.getByRole('button', { name: /^(Finish|Завершение)$/ }).click()
+  await publish.click()
+  await expect(publish).toHaveAccessibleDescription(/Published version is current|Опубликована текущая версия/)
+  await expect(launch).toBeEnabled()
+  await page.reload()
+  await expect(launch).toBeEnabled()
+
+  // Check the actual launch catalog before saving the first edit.
+  const actions = () => page.evaluate(async () => {
+    const response = await fetch('/api/web/actions')
+    if (!response.ok) throw new Error('Cannot read the launch catalog')
+    return (await response.json()).items
+  })
+  expect(await actions()).toContainEqual(expect.objectContaining({ key }))
+  const withdrawal = page.waitForResponse('**/api/web/admin/workflows/' + key + '/publish')
+  await seconds.fill('70')
+  expect(await (await withdrawal).json()).toMatchObject({ published: 0 })
+  await expect(launch).toBeHidden()
+  expect(await actions()).not.toContainEqual(expect.objectContaining({ key }))
+
+  // A template clears the example HTTP body. Saving that empty binding
+  // must work through the same browser API as a partially typed value.
+  await palette.getByRole('button', { name: /^(HTTP request|HTTP-запрос)$/ }).click()
+  await page.getByRole('combobox', { name: /^(Body format|Формат тела)$/ }).click()
+  await page.getByRole('option', { name: /^(Entire JSON value|JSON целиком)$/ }).click()
+  await page.getByRole('textbox', { name: /^(JSON value|Значение JSON)$/ }).fill('{"example":true}')
+  expect(await saveDraft()).toMatchObject({ published: 0, definition: {
+    nodes: { wait: { seconds: 70 }, http: { http: { body: { literal: { example: true } } } } },
+  } })
+  await page.goto('/crm/workflows')
+  await button(/^(Actions|Действия) · Review order$/).click()
+  await page.getByRole('menuitem', { name: /^(Create from template|Создать по шаблону)$/ }).click()
+  await name.fill('Review copy')
+  await saveDraft()
+  const copy = new URL(page.url()).pathname.split('/').at(-1)!
+  expect(copy).not.toBe(key)
+  const read = page.waitForResponse('**/api/web/admin/workflows/' + copy)
+  await page.reload()
+  expect(await (await read).json()).toMatchObject({ published: 0, definition: {
+    label: 'Review copy', nodes: { http: { http: { body: { draft: { kind: 'json', source: '' } } } } },
+  } })
+  await expect(page.getByText(/Complete these settings before publishing|Перед публикацией заполните настройки/)).toBeVisible()
+  await expect(publish).toBeDisabled()
+}
+
 test('the Go session survives a reload and ends on explicit sign-out', async ({ page }) => {
+  if (process.env.MPCRM_E2E_RECORD_MARKER) test.slow()
   const signIn = page.getByRole('button', { name: /^(Sign in|Войти)$/ })
   const remember = page.getByRole('checkbox', { name: /^(Remember me|Запомнить меня)$/ })
 
@@ -138,6 +210,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await title.click()
           await expect(page).toHaveURL(path)
           await expect(name).toHaveValue(value)
+          await checkWorkflowPublication(page)
         } finally {
           await page.goto('/')
           await expectWorkspace(displayName)

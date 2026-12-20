@@ -262,7 +262,7 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
     {!!error && <Alert dark={dark} tone="error" title={problem(error)} />}
     {(read.isFetching || check.isFetching) && <ShellLoading>{t('loading')}</ShellLoading>}
   </>
-  if (!catalog) return <div className="min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)">
+  if (!catalog) return <div className="shell-page">
     <div className="grid max-w-3xl grid-cols-1 gap-5">
       <div className="flex flex-wrap gap-2">
         <ButtonControl label={s('openCatalog')} leading={<IconArrowUpRight />} appearance={{ ...action, tone: 'accent' }}
@@ -276,7 +276,7 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
         connections={connections} value={value} changed={changed} status={check.data?.find(item => item.purpose === value.purpose)} />)}
     </div>
   </div>
-  return <div className="min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)">
+  return <div className="shell-page">
     <div className="@container grid grid-cols-1 gap-5">
       <ProviderCatalog dark={dark} labels={s} connections={connections}
         add={canManage ? type => edit({ type }) : undefined} />

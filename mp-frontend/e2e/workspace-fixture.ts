@@ -1,6 +1,17 @@
 import { expect, test } from './iam'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 
+export async function expectListFit(bar: Locator, ...entries: Locator[]) {
+  const toolbar = (await bar.boundingBox())!
+  for (const [index, entry] of entries.entries()) {
+    await expect(entry).toBeInViewport({ ratio: 1 })
+    const area = (await entry.boundingBox())!
+    expect(area.x).toBe(toolbar.x + 10)
+    expect(area.width).toBe(Math.min(960, toolbar.width - 20))
+    if (!index) expect(area.y).toBe(toolbar.y + toolbar.height + 5)
+  }
+}
+
 export async function expectColumns(panel: Locator, count: 1 | 2 | 3) {
   await expect(panel).toHaveAttribute('data-card-columns', String(count))
   // Each column keeps the 640 px canvas, with a 5 px gap and 10 px outer insets.

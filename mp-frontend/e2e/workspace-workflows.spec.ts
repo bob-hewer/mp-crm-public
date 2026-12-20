@@ -658,6 +658,10 @@ test('the workflow editor keeps translated fields and keyboard insertion reachab
   const diagram = page.getByRole('application', { name: 'Схема процесса' })
   const trigger = diagram.locator('.react-flow__node').filter({ hasText: 'Триггер' })
   await expect(trigger).toBeVisible()
+  const area = page.getByTestId('work-area')
+  const origin = (await area.boundingBox())!
+  expect(await area.locator('header').filter({ has: page.getByRole('heading', { level: 1 }) }).boundingBox())
+    .toMatchObject({ x: origin.x + 10, y: origin.y + 5 })
   await expect(diagram.locator('.react-flow__node')).toHaveCount(1)
   await expect(diagram.locator('[data-id="end"]')).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Тип триггера' })).toContainText('Действие')
@@ -749,7 +753,7 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
     const body = route.request().postDataJSON()
     changes.push(body)
     published = body.active ? revision : 0
-    revision++
+    if (!body.active) revision++
     await route.fulfill({ json: { definition, revision, published } })
   })
   await page.goto('/crm/workflows/review')
@@ -757,14 +761,18 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
   const unpublish = page.getByRole('button', { name: 'Unpublish', exact: true })
   const save = page.getByRole('button', { name: 'Save', exact: true })
   await expect(unpublish).toBeVisible()
+  await expect(publish).toHaveAccessibleDescription('Published version is current')
+  await expect(publish).toBeDisabled()
   await expect(save).toBeDisabled()
   const seconds = page.getByLabel('Seconds', { exact: true })
   await seconds.fill('61')
+  await expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
   await seconds.fill('62')
   await expect(publish).toBeEnabled()
   expect(changes).toEqual([{ revision: 1, active: false }])
   await publish.click()
   await expect(unpublish).toBeVisible()
+  await expect(publish).toHaveAccessibleDescription('Published version is current')
   expect(changes.slice(1)).toEqual([
     { revision: 2, definition: expect.objectContaining({ nodes: expect.objectContaining({ later: expect.objectContaining({ seconds: 62 }) }) }) },
     { revision: 3, active: true },
@@ -777,12 +785,48 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
   await save.click()
   await expect(save).toBeDisabled()
   expect(changes.slice(3)).toEqual([
-    { revision: 4, active: false }, { revision: 5, definition: expect.objectContaining({ draftTrigger: 'webhook' }) },
+    { revision: 3, active: false }, { revision: 4, definition: expect.objectContaining({ draftTrigger: 'webhook' }) },
   ])
   await page.reload()
   await page.locator('.react-flow__node').filter({ hasText: 'Trigger' }).click()
   await expect(trigger).toContainText('Webhook')
   await expect(publish).toBeDisabled()
+})
+
+test('a second editor keeps local changes on conflict and reloads the saved unfinished step', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const second = await page.context().newPage()
+  await iam.attach(second)
+  let revision = 1
+  let definition = { label: 'Review order', scope: 'object', object, start: 'later',
+    nodes: { later: { kind: 'wait', label: 'Follow up', seconds: 60 } } }
+  const input = (tab: Page) => tab.getByLabel('Seconds', { exact: true })
+  for (const tab of [page, second]) {
+    await configureOrders(tab)
+    await tab.route('**/api/web/admin/workflows/review', route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON()
+        if (body.revision !== revision) return route.fulfill({ status: 409, json: { error: 'conflict' } })
+        definition = body.definition
+        revision++
+      }
+      return route.fulfill({ json: { definition, revision, published: 0 } })
+    })
+    await tab.goto('/crm/workflows/review')
+    await expect(input(tab)).toHaveValue('60')
+  }
+  const publish = page.getByRole('button', { name: 'Publish', exact: true })
+  await input(page).fill('94')
+  await publish.press('Enter')
+  await expect(publish).toHaveAccessibleDescription(/Validation failed.*Follow up.*next step/)
+  await input(second).fill('78')
+  await second.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(second.getByRole('alert')).toContainText(/data has changed/i)
+  await expect(input(second)).toHaveValue('78')
+  await second.reload()
+  await expect(input(second)).toHaveValue('94')
+  await second.close()
 })
 
 test('workflow graph edits survive search and Back until saved or explicitly discarded', async ({ page, iam }) => {
