@@ -68,6 +68,8 @@ After successful checks the application starts the session monitor and backgroun
 
 `mpcrm status` reports this process's state without querying the data services. A live result has `data.applicationState`, `instanceId`, `pid`, `protocolVersion` and `uptimeMs`. The optional `hint` suggests an operator action and `lastError` describes a failed operation. The instance ID and uptime belong to the process and survive a pause and resume.
 
+For [installation settings](../ARCHITECTURE.md#installation-variables), `settingsRevision` identifies the accepted configuration. `settingsRestart` identifies the latest restart attempt when present. A rollback adds `settingsFailure` with a safe reason. If even the previous configuration failed to start, `lastError` explains the second failure.
+
 If the socket is missing or refuses the connection, the client checks the instance lock without creating files. The offline result contains just `data.applicationState`. Both offline states can return exit code 0. Permission errors, incompatible replies and broken streams remain errors.
 
 ### Shutdown
@@ -86,6 +88,7 @@ The manual pause survives shutdown. PostgreSQL and Redis continue running. To st
 | `migration_required` | Run `mpcrm migrate status`. If it reports `required`, run `mpcrm migrate --start`. |
 | `migration_failed` | Inspect the reported stage and server logs. Correct the cause before retrying migration. |
 | `start_pending` | Migration finished without activation, or activation failed. Resolve the cause and run `mpcrm maintenance leave`. |
+| `applying_settings`, `restoring_settings` | CRM is restarting services with a checked configuration or returning to the accepted one. Wait for the result before taking a backup. |
 | `draining` | Work is still stopping. Wait before taking any backup. |
 | `maintenance` | The manual pause is active. Use only `status` during an actual copy. |
 | `maintenance_failed` | Drain or pause recovery failed. Do not copy data. Check logs and state directory access, restart the daemon and confirm the pause again. |
@@ -94,7 +97,7 @@ The manual pause survives shutdown. PostgreSQL and Redis continue running. To st
 
 ## Migration and maintenance
 
-The [operator controller](../../mp-backend/internal/app/maintenance.go) serializes migration checks, migrations, pause changes and cache clearing. A competing operation fails immediately. Top-level `status` and `shutdown` remain callable during an operation. While `maintenance_failed` persists, use those two commands for diagnosis and shutdown.
+The [operator controller](../../mp-backend/internal/app/maintenance.go) serializes installation setting changes, migration checks, migrations, pause changes and cache clearing. A competing operation fails immediately. Top-level `status` and `shutdown` remain callable during an operation. While `maintenance_failed` persists, use those two commands for diagnosis and shutdown.
 
 ### Migrate
 

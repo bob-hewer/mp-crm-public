@@ -420,3 +420,27 @@ it('explains a changed storage destination and keeps replacement credentials pri
   expect(screen.getByRole('alert')).not.toHaveTextContent('new-secret')
   expect(fetch).toHaveBeenCalledTimes(3)
 })
+
+it('keeps rejected origins in the form and can disable direct requests over a nonempty source', async () => {
+  const name = 'WORKFLOW_HTTP_ORIGINS'
+  const changes: unknown[] = []
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return Response.json([
+      { name, source: 'process', value: 'https://original.example.org', default: '', apply: 'restart', pending: null },
+    ], { headers: { ETag: '"current"' } })
+    changes.push(JSON.parse(String(init.body)).changes)
+    return Response.json({ error: 'invalid_environment', issues: [{ code: changes.length === 1
+      ? 'invalid_workflow_origins' : 'installation_unavailable', field: name }] }, { status: 400 })
+  })
+  const field = await screen.findByLabelText(name)
+  fill(name, 'http://invalid.example.org')
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('WORKFLOW_HTTP_ORIGINS · Enter public HTTPS origins')
+  expect(field).toHaveValue('http://invalid.example.org')
+  expect(field).toHaveAttribute('aria-invalid', 'true')
+  await click('Undo change')
+  await click('Disable direct requests')
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Check the installation files')
+  expect(changes).toEqual([[{ name, value: 'http://invalid.example.org' }], [{ name, value: '' }]])
+})
