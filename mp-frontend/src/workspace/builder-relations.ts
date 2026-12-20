@@ -1,6 +1,6 @@
 import {
   captionTarget, compileFields, existingFieldKeys, fieldCaption, fieldProblem, multipleRelation, newField,
-  objectValue, relation, setting, taskScopeProblem, typeOf, withFieldTranslation, withTaskFieldScope,
+  objectValue, relation, reservedFieldKey, setting, taskScopeProblem, typeOf, withFieldTranslation, withTaskFieldScope,
   type Definition, type DraftField, type FieldSummary, type Manager, type ObjectSummary,
 } from './builder-model'
 
@@ -81,6 +81,7 @@ export function suggestedKey(object: string, type: string, occupied: Set<string>
   const [first, ...rest] = object.replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(' ')
   const base = first.toLowerCase() + rest.join('') + (multipleRelation(type) ? 's' : '')
+  if (reservedFieldKey(base)) return base // Prompt for a valid key instead of inventing a numbered variant.
   const ends = suffixes(type, types)
   // Match the old editor's 63-character suggestions. User-entered keys follow the current field contract.
   for (let n = 1; ; n++) {

@@ -60,7 +60,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
 		accounts = db.Accounts().WithLoginLimits(iam.LoginLimits{Name: 2, IPInitial: 3, IPAfterHour: 2, IPAfterDay: 2})
 		recordRepository := db.Records(store.Snapshot).WithRolePublication(store.PublishPendingRoles)
-		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin, HTTPTrustedProxy: "127.0.0.1"}, sessions, webProviders(accounts, sessions, store, recordRepository), recordAPI{repository: recordRepository, snapshot: store.Snapshot})
+		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin, HTTPTrustedProxy: "127.0.0.1"}, sessions, webProviders(accounts, sessions, store, recordRepository), recordAPI{repository: recordRepository, keys: accounts, snapshot: store.Snapshot})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -443,6 +443,133 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)
 	}
+	t.Run("role publishes independent modules and grants together", func(t *testing.T) {
+		admin, member := *browser, *browser
+		admin.t, member.t = t, t
+		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+		var operator struct{ CSRFToken string }
+		admin.call("GET", auth+"session", "", nil, 200, &operator)
+		var key iam.RecordKeyGrant
+		admin.call("POST", "/api/web/admin/api-keys", operator.CSRFToken, []byte(`{"name":"Workspace reader","scopes":["records:read"]}`), 201, &key)
+		public := recordHTTPFixture{T: t, addr: admin.base, client: &http.Client{Timeout: client.Timeout}, key: key.Token}
+		var role records.Row
+		admin.call("POST", "/api/web/records/Role", operator.CSRFToken, marshal(map[string]any{"values": map[string]any{
+			"key": "workspaceMember", "name": "Workspace member", "users": []map[string]string{{"id": who.SubjectID}, {"id": key.UserID}},
+		}}), 201, &role)
+		const endpoint = "/api/web/admin/acl/roles/workspaceMember"
+		read := func() metadata.RoleInspection {
+			t.Helper()
+			var view metadata.RoleInspection
+			admin.call("GET", endpoint, "", nil, 200, &view)
+			if view.RoleID != role.ID || len(view.Policies["ProjectSite"].AvailableScopes) == 0 || len(view.Policies["Task"].AvailableScopes) == 0 {
+				t.Fatalf("missing role or supported scopes in editor for %s", role.ID)
+			}
+			for _, policy := range view.Policies {
+				for _, grant := range policy.Grants {
+					if grant.RoleID != role.ID {
+						t.Fatal("editor exposed grants belonging to another role")
+					}
+				}
+			}
+			return view
+		}
+		grants := []metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}
+		var site records.Row
+		admin.call("POST", "/api/web/records/ProjectSite", operator.CSRFToken, []byte(`{"values":{"name":"Workspace fixture"}}`), 201, &site)
+		for _, enabled := range [][2]bool{{true, true}, {true, false}, {false, true}, {false, false}} {
+			base := read()
+			base.Definition.Admin["crm"]["read"] = enabled[0]
+			base.Definition.Admin["tasks"]["read"] = enabled[1]
+			base.Definition.Admin["metadata"]["read"] = true
+			command := map[string]any{"revision": base.Revision, "definition": base.Definition,
+				"policies": map[string][]metadata.RoleGrant{"ProjectSite": grants, "Task": grants}}
+			admin.call("PUT", endpoint, operator.CSRFToken, marshal(command), 204, nil)
+			current := read()
+			for object, allowed := range map[string]bool{"ProjectSite": enabled[0], "Task": enabled[1]} {
+				if !slices.EqualFunc(current.Policies[object].Grants, grants, func(a, b metadata.RoleGrant) bool {
+					return a.RoleID == b.RoleID && a.Action == b.Action && a.Scope == b.Scope
+				}) {
+					t.Fatalf("module switch lost %s grants", object)
+				}
+				status := 403
+				if allowed {
+					status = 200
+				}
+				member.call("GET", "/api/web/records/"+object+"/schema", "", nil, status, nil)
+				public.call("GET", public.recordsPath(object)+"/schema", nil, status, nil)
+				if object == "ProjectSite" {
+					member.call("GET", "/api/web/records/ProjectSite/"+site.ID, "", nil, status, nil)
+					public.call("GET", public.recordsPath(object)+"/"+site.ID, nil, status, nil)
+				}
+			}
+			var results records.SearchPage
+			member.call("POST", "/api/web/search", session.CSRFToken, []byte(`{"search":"Workspace fixture"}`), 200, &results)
+			if slices.ContainsFunc(results.Items, func(item records.SearchItem) bool { return item.Row.ID == site.ID }) != enabled[0] {
+				t.Fatal("search did not follow CRM access")
+			}
+			var workspace struct{ AdminActions map[string][]string }
+			member.call("GET", "/api/web/workspace", "", nil, 200, &workspace)
+			if slices.Contains(workspace.AdminActions["crm"], "read") != enabled[0] || slices.Contains(workspace.AdminActions["tasks"], "read") != enabled[1] {
+				t.Fatal("workspace did not follow module grants")
+			}
+			member.call("GET", "/api/web/profile", "", nil, 200, nil)
+			member.call("GET", auth+"session", "", nil, 200, nil)
+			member.call("GET", manager, "", nil, 200, nil)
+		}
+		// A malformed grant, a different role, or a stale revision must
+		// reject the entire edit, including a valid module change.
+		before := read()
+		before.Definition.Admin["tasks"]["read"] = true
+		for _, invalid := range []any{
+			[]metadata.RoleGrant{{RoleID: metadata.GeneralRoleID, Action: "read", Scope: "all"}},
+			[]metadata.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "unknown"}},
+			[]map[string]any{{"roleId": role.ID, "action": "read", "scope": "all", "fields": nil}},
+		} {
+			change := map[string]any{"revision": before.Revision, "definition": before.Definition,
+				"policies": map[string]any{"Task": []metadata.RoleGrant{}, "ProjectSite": invalid}}
+			admin.call("PUT", endpoint, operator.CSRFToken, marshal(change), 400, nil)
+			if read().Revision != before.Revision {
+				t.Fatal("invalid role change committed partially")
+			}
+		}
+		// An independent resource override can disagree with the installed role.
+		// Show the active grant and let the editor revoke it in the same session.
+		override := filepath.Join(root, "acl/admin/crm.json")
+		if err := os.WriteFile(override, []byte(`{"workspaceMember":{"read":{}}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		admin.call("PUT", endpoint, operator.CSRFToken, marshal(map[string]any{"revision": before.Revision, "definition": before.Definition,
+			"policies": map[string]any{"Task": []metadata.RoleGrant{}}}), 409, nil)
+		base := read()
+		if base.Definition.Admin["tasks"]["read"] || len(base.Policies["Task"].Grants) != 1 {
+			t.Fatal("stale role change committed partially")
+		}
+		if !base.Definition.Admin["crm"]["read"] {
+			t.Fatal("editor did not show effective module grant")
+		}
+		base.Definition.Admin["crm"]["read"] = false
+		command := map[string]any{"revision": base.Revision, "definition": base.Definition}
+		admin.call("PUT", endpoint, operator.CSRFToken, marshal(command), 204, nil)
+		member.call("GET", "/api/web/records/ProjectSite/schema", "", nil, 403, nil)
+		denied := read()
+		for _, actions := range denied.Definition.Admin {
+			for action := range actions {
+				actions[action] = false
+			}
+		}
+		admin.call("PUT", endpoint, operator.CSRFToken, marshal(denied.RoleView), 204, nil)
+		var workspace struct{ AdminActions map[string][]string }
+		member.call("GET", "/api/web/workspace", "", nil, 200, &workspace)
+		if workspace.AdminActions == nil || len(workspace.AdminActions) != 0 {
+			t.Fatal("explicitly disabled modules must be distinct from a missing workspace snapshot")
+		}
+		link := fmt.Sprintf("/api/web/records/Role/%s/relations/users/User/%s?version=%d", role.ID, who.SubjectID, role.Version)
+		admin.call("DELETE", link, operator.CSRFToken, nil, 204, nil)
+		admin.call("DELETE", "/api/web/admin/api-keys/"+key.ID, operator.CSRFToken, nil, 204, nil)
+	})
 	t.Run("group rights for a creator without groups", func(t *testing.T) {
 		admin, creator, peer := *browser, *browser, *browser
 		admin.t, creator.t, peer.t = t, t, t
@@ -482,7 +609,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 		var view metadata.ManagerView
 		admin.call("GET", manager, "", nil, 200, &view)
-		admin.call("POST", manager, adminSession.CSRFToken, save(view.Revision, name, `{"fields":{"teams":{"type":"relation_many"},"assignee":{"type":"relation"}},"relations":{"teams":{"targets":["Group"]},"assignee":{"targets":["User"]}}}`), 200, nil)
+		admin.call("POST", manager, adminSession.CSRFToken, save(view.Revision, name, `{"settings":{"assigneeEnabled":true,"groupEnabled":true},"fields":{"teams":{"type":"relation_many"}},"relations":{"teams":{"targets":["Group"]}}}`), 200, nil)
 		admin.call("GET", acl, "", nil, 200, &policy)
 		if !slices.Contains(policy.AvailableScopes, "group") {
 			t.Fatal("group missing for M:M Group relation")
@@ -507,6 +634,94 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			t.Fatalf("unexpected group-scoped lists: creator=%v peer=%v", own.Items, other.Items)
 		}
 		testLiveUpdates(t, admin, creator, peer, created)
+
+		// Group grants include the creator and the current assignee. An
+		// unrelated relation to Group must never replace a disabled one.
+		var team, assigned, shared, mine records.Row
+		admin.call("POST", "/api/web/records/Group", adminSession.CSRFToken, marshal(map[string]any{"values": map[string]any{
+			"name": "Proposal editors", "users": []map[string]string{{"id": peerSession.SubjectID}},
+		}}), 201, &team)
+		links := []map[string]string{{"id": team.ID}}
+		admin.call("POST", collection, adminSession.CSRFToken, marshal(map[string]any{"values": map[string]any{
+			"name": "Assigned", "assigneeId": peerSession.SubjectID,
+		}}), 201, &assigned)
+		admin.call("POST", collection, adminSession.CSRFToken, marshal(map[string]any{"values": map[string]any{
+			"name": "Shared", "group": links, "teams": links,
+		}}), 201, &shared)
+		peer.call("POST", collection, peerSession.CSRFToken, []byte(`{"values":{"name":"Own"}}`), 201, &mine)
+		inTrash := false
+		change := func(assignee, group bool) {
+			t.Helper()
+			var source struct{ Objects map[string]metadata.Object }
+			admin.call("POST", "/api/web/admin/configuration/export", adminSession.CSRFToken, []byte(`{"objects":["GroupProposal"],"sourceOnly":true}`), 200, &source)
+			doc := source.Objects[name]
+			doc.Settings["assigneeEnabled"] = marshal(assignee)
+			doc.Settings["groupEnabled"] = marshal(group)
+			admin.call("GET", manager, "", nil, 200, &view)
+			admin.call("POST", manager, adminSession.CSRFToken, save(view.Revision, name, string(marshal(doc))), 200, nil)
+			var current metadata.ACLView
+			admin.call("GET", acl, "", nil, 200, &current)
+			if slices.Contains(current.AvailableScopes, "group") != group || !slices.ContainsFunc(current.Grants, func(g metadata.RoleGrant) bool {
+				return g.RoleID == role.ID && g.Scope == "group" && g.Action == "read"
+			}) {
+				t.Fatal("lost group scope or rewrote role", current)
+			}
+			var updated struct{ Objects map[string]metadata.Object }
+			admin.call("POST", "/api/web/admin/configuration/export", adminSession.CSRFToken, []byte(`{"objects":["GroupProposal"],"sourceOnly":true}`), 200, &updated)
+			for key, enabled := range map[string]bool{"assignee": assignee, "group": group} {
+				field := updated.Objects[name].Fields[key]
+				if field.Inactive() || (string(field.Settings["hidden"]) == "true") == enabled {
+					t.Fatal("filled field must remain installed", key, field)
+				}
+			}
+			for id, enabled := range map[string]bool{mine.ID: true, assigned.ID: assignee && !inTrash, shared.ID: group && !inTrash} {
+				status := 404
+				if enabled {
+					status = 200
+				}
+				peer.call("GET", collection+"/"+id, "", nil, status, nil)
+			}
+		}
+		change(true, false)
+		// Saving another action through the role editor must preserve the
+		// existing group grants without offering that scope for a new one.
+		const rolePath = "/api/web/admin/acl/roles/groupContributor"
+		var inspection metadata.RoleInspection
+		admin.call("GET", rolePath, "", nil, 200, &inspection)
+		current := inspection.Policies[name]
+		if slices.Contains(current.AvailableScopes, "group") || current.GroupField != "" {
+			t.Fatal("role editor still offered the disabled group")
+		}
+		savePermission := func(scope string, status int) {
+			t.Helper()
+			grants := append(slices.Clone(current.Grants), metadata.RoleGrant{RoleID: role.ID, Action: "comment", Scope: scope})
+			admin.call("PUT", rolePath, adminSession.CSRFToken, marshal(map[string]any{
+				"revision": inspection.Revision, "definition": inspection.Definition,
+				"policies": map[string][]metadata.RoleGrant{name: grants},
+			}), status, nil)
+		}
+		savePermission("group", 400)
+		savePermission("own", 204)
+		change(false, false)
+		change(false, true)
+		change(true, true)
+		// Only the two retained rows now carry ownership values.
+		for _, row := range []records.Row{assigned, shared} {
+			admin.call("DELETE", fmt.Sprintf("%s/%s?version=%d", collection, row.ID, row.Version), adminSession.CSRFToken, nil, 204, nil)
+		}
+		inTrash = true
+		change(false, false)
+		change(true, true)
+		for _, row := range []records.Row{assigned, shared} {
+			admin.call("POST", collection+"/trash/"+row.ID+"/restore", adminSession.CSRFToken, marshal(map[string]any{"version": row.Version + 1}), 200, nil)
+		}
+		var restored records.Row
+		admin.call("GET", collection+"/"+assigned.ID, "", nil, 200, &restored)
+		if restored.Values["assigneeId"] != peerSession.SubjectID {
+			t.Fatal("lost assignee", restored)
+		}
+		admin.call("GET", collection+"/"+shared.ID, "", nil, 200, &restored)
+		assertLinks(t, restored, "group", map[string]string{team.ID: "Proposal editors"})
 	})
 	t.Run("theme defaults and personal preferences", func(t *testing.T) {
 		admin, member := *browser, *browser

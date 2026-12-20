@@ -41,7 +41,7 @@ export function BuilderRelationSide({ dark, csrfToken, object, objects, fieldTyp
   const field = published ?? { key, open: true, properties: descriptor?.properties }
   const rename = editable && (!published || setting(field, 'label')?.editable &&
     captionTarget(item, i18n.locale, key, true) !== 'readonly')
-  const keyIssue = issue && ['invalidField', 'duplicate', 'descriptionReserved'].includes(issue) ? b(issue) : undefined
+  const keyIssue = issue && ['invalidField', 'duplicate', 'descriptionReserved', 'reservedField'].includes(issue) ? b(issue) : undefined
   const visible = !(settings.hidden ?? setting(field, 'hidden')?.value) && !(settings.archived ?? setting(field, 'archived')?.value)
   const targets = value.target ? [value.target] : value.targets
   const required = value.required || !!value.when

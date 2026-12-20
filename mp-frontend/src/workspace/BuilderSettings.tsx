@@ -21,6 +21,7 @@ const columns = 'grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[34rem]:grid-
 
 type Props = {
   dark: boolean
+  admin?: boolean
   item?: ObjectSummary
   draft: Definition
   fields: DraftField[]
@@ -40,7 +41,7 @@ type Props = {
   addFields: (next: DraftField[]) => void
 }
 
-export function BuilderSettings({ dark, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
+export function BuilderSettings({ dark, admin, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
   firstTitle, titleIssue, setTitle, setKey, setName, update, addFields }: Props) {
   const { action, b, i18n: { locale } } = useBuilderLabels(dark)
   const settings = draft.settings ?? {}
@@ -191,6 +192,9 @@ export function BuilderSettings({ dark, item, draft, fields, submittedFields, ca
       {can('showNavigation') && <Toggle dark={dark} label={b('showNavigation')} checked={settings.showNavigation !== false}
         change={showNavigation => set({ showNavigation })} />}
       {primaryCardFields.map(cardToggle)}
+      {admin && ['assigneeEnabled', 'groupEnabled'].map(key => can(key) &&
+        <Toggle key={key} dark={dark} label={b(key)} checked={(settings[key] ?? setting(item, key)?.value) === true}
+          change={enabled => set({ [key]: enabled })} />)}
       {can('tasksEnabled') && <Toggle dark={dark} label={b('tasksEnabled')} checked={tasks} change={value => toggleSchedule(true, value)} />}
       {can('calendarEnabled') && <Toggle dark={dark} label={b('calendarEnabled')} checked={calendar}
         disabled={tasks} change={value => toggleSchedule(false, value)} />}

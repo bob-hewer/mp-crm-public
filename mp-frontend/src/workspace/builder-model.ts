@@ -422,8 +422,15 @@ export function withTaskFieldScope(settings: Settings, key: string, scope?: stri
   return withSetting(settings, 'taskFieldScopes', Object.keys(scopes).length ? scopes : undefined)
 }
 
+const ownershipKeys = new Set(['assignee', 'assigneeId', 'assigneeName', 'group', 'groupId', 'groupName', 'groupIds', 'groupNames'])
+
+export function reservedFieldKey(key: string) {
+  return ownershipKeys.has(key)
+}
+
 export function fieldProblem(field: DraftField, fields: DraftField[], existing: Set<string>, conditions: Map<string, string>) {
   if (!/^[a-z][A-Za-z0-9]{0,127}$/.test(field.key)) return 'invalidField'
+  if (reservedFieldKey(field.key)) return 'reservedField'
   if (field.key === 'description' && field.automaticName !== 'description') return 'descriptionReserved'
   if (existing.has(field.key) || fields.some(other => other !== field && field.key === other.key)) return 'duplicate'
   if (!field.label.trim()) return 'missingName'
@@ -571,7 +578,7 @@ export type Policy = z.infer<typeof policy>
 export type Grant = Policy['grants'][number]
 
 // Never replace scoped field-level exceptions with a broad role grant.
-export function roleScope(base: Policy, action: string, roleId: string) {
+export function roleScope(base: Pick<Policy, 'grants'>, action: string, roleId: string) {
   const grants = base.grants.filter(g => g.action === action && g.roleId === roleId)
   if (grants.length === 0) return 'none'
   if (grants.length > 1 || Object.keys(grants[0]).length !== 3) return 'custom'

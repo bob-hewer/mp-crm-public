@@ -42,6 +42,7 @@ func (c *Catalog) aclReceiptBytes() ([]byte, error) {
 	var rowOwnership string
 	objects := make(map[string]policy, len(c.policies))
 	for key, p := range c.policies {
+		p = c.activeOwnership(key, p)
 		grants := make([]grant, len(p.Grants))
 		for i, g := range p.Grants {
 			grants[i] = grant{g, receiptLevels(g.FieldAccess), receiptLevels(g.AttributeAccess)}

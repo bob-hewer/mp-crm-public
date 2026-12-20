@@ -77,7 +77,7 @@ func (s *Service) publishObjects(ctx context.Context, c *metadata.Catalog, expec
 }
 
 // A metadata update grant allows authoring definitions. Only a live human
-// administrator can delete objects, change protected field access or scope
+// administrator can delete objects, change ownership, protect fields or scope
 // task fields to private lists and boards.
 // Check the effective catalog even when a full document omits a previous flag.
 func requireProtectionEditor(ctx context.Context, tx pgx.Tx, actor iam.Principal, active, next *metadata.Catalog) error {
@@ -85,6 +85,9 @@ func requireProtectionEditor(ctx context.Context, tx pgx.Tx, actor iam.Principal
 		return nil
 	}
 	if err := lockAdministrator(ctx, tx, actor, records.ErrForbidden); err != nil {
+		return err
+	}
+	if err := verifyOwnershipArchives(ctx, tx, active, next); err != nil {
 		return err
 	}
 	return validateTaskFieldTargets(ctx, tx, active, next)

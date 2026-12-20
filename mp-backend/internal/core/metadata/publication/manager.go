@@ -222,6 +222,14 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 	}
 	if authoring {
 		objects, err = s.Snapshot().PreserveWorkflowFields(objects)
+		if err == nil {
+			err = s.Snapshot().ApplyOwnershipSettings(objects, func(object, field string) (bool, error) {
+				if s.db.FieldHasValues == nil {
+					return false, records.ErrUnavailable
+				}
+				return s.db.FieldHasValues(ctx, s.Snapshot(), object, field)
+			})
+		}
 		if err != nil {
 			return sources{}, Changes{}, invalidChange(err)
 		}
@@ -288,6 +296,9 @@ func (s *Service) SubmitACL(ctx context.Context, p access.Principal, object, exp
 	}
 	if _, found := c.ObjectACL(object); !found {
 		return records.ErrNotFound
+	}
+	if err := c.PreserveOwnership(object, &policy); err != nil {
+		return errors.Join(records.ErrInvalid, err)
 	}
 	src, err := s.sources(ctx)
 	if err != nil {

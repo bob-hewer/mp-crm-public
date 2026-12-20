@@ -128,14 +128,17 @@ func (c *Catalog) ObjectACL(object string) (ObjectACL, bool) {
 func (c *Catalog) AvailableScopes(object string) []string {
 	// Every published object carries the immutable createdBy relation.
 	scopes := []string{"all", "own"}
-	if len(c.groupScopeFields(object)) != 0 {
+	if c.activeOwnership(object, c.policies[object]).GroupField != "" {
 		scopes = append(scopes, "group")
 	}
 	return scopes
 }
 func (c *Catalog) ValidScopeField(object, field, target string) bool {
+	return c.validScopeField(object, field, target, false)
+}
+func (c *Catalog) validScopeField(object, field, target string, disabled bool) bool {
 	b, ok := c.RelationBinding(object, field)
-	if !ok || b.TargetObject != target || field == "updatedBy" || !c.FieldUse(object, field).Visible {
+	if !ok || b.TargetObject != target || field == "updatedBy" || !disabled && !c.FieldUse(object, field).Visible {
 		return false
 	}
 	if b.Reversed && (target != "Group" || b.OwnerCardinality != "many") {
@@ -147,9 +150,9 @@ func (c *Catalog) ValidScopeField(object, field, target string) bool {
 	}
 	switch b.OwnerCardinality {
 	case "one":
-		return c.AttributeUse(object, field+"Id").Visible
+		return disabled || c.AttributeUse(object, field+"Id").Visible
 	case "many":
-		return target == "Group" && c.AttributeUse(object, field+"Ids").Visible
+		return target == "Group" && (disabled || c.AttributeUse(object, field+"Ids").Visible)
 	}
 	return false
 }
@@ -159,10 +162,10 @@ func (c *Catalog) validateObjectACL(object string, p ObjectACL) error {
 	if !ok {
 		return fmt.Errorf("unknown ACL object %q", object)
 	}
-	if p.OwnerField != "" && !c.ValidScopeField(object, p.OwnerField, "User") {
+	if p.OwnerField != "" && !c.validScopeField(object, p.OwnerField, "User", string(o.Settings["assigneeEnabled"]) == "false") {
 		return errors.New("invalid ownerField")
 	}
-	if p.GroupField != "" && !c.ValidScopeField(object, p.GroupField, "Group") {
+	if p.GroupField != "" && !c.validScopeField(object, p.GroupField, "Group", string(o.Settings["groupEnabled"]) == "false") {
 		return errors.New("invalid groupField")
 	}
 	attrs := map[string]bool{}

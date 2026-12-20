@@ -153,12 +153,59 @@ type RoleView struct {
 	Definition RoleTemplate `json:"definition"`
 }
 
-// RoleInspection gives a delegated reader the selected role only. Unlike
+// RoleInspection exposes only the selected role to a reader or editor. Unlike
 // the complete object editor it contains no grants for other roles.
 type RoleInspection struct {
 	RoleView
 	RoleID   string               `json:"roleId"`
 	Policies map[string]ObjectACL `json:"policies"`
+}
+
+// EffectiveRoleDefinition applies the current resource grants to a detached
+// copy of the template, preserving the defaults for new objects.
+func (c *Catalog) EffectiveRoleDefinition(key string) (RoleTemplate, bool) {
+	def, ok := c.RoleDefinition(key)
+	id := c.roleKeys.byKey[key]
+	if !ok || id == "" {
+		return RoleTemplate{}, false
+	}
+	// Resource files can contain independently authored overrides. Display
+	// what an assignment actually contributes, including explicit denials.
+	for space, resources := range map[string]map[string]map[string]bool{"admin": def.Admin, "files": def.Files} {
+		for resource, actions := range resources {
+			for action := range actions {
+				actions[action] = c.resourcePolicies[space][resource][action][id]
+			}
+		}
+	}
+	return def, true
+}
+
+// InspectRole projects only the selected role. Its object grants and revision
+// come from the same publication even when the editor spans multiple tabs.
+func (c *Catalog) InspectRole(key string) (RoleInspection, bool) {
+	def, ok := c.EffectiveRoleDefinition(key)
+	if !ok {
+		return RoleInspection{}, false
+	}
+	id := c.roleKeys.byKey[key]
+	view := RoleInspection{
+		RoleView: RoleView{Revision: c.Digest(), Definition: def},
+		RoleID:   id, Policies: map[string]ObjectACL{},
+	}
+	selected := map[string]bool{id: true}
+	for object := range c.RecordObjects() {
+		if !c.ObjectUse(object).Visible {
+			continue
+		}
+		policy, ok := c.RecordACL(object, selected)
+		if ok {
+			policy = CanonicalACL(policy)
+			policy.AvailableScopes = c.AvailableScopes(object)
+			view.Policies[object] = policy
+		}
+	}
+	return view, true
 }
 
 // RoleDefinition returns a detached copy for the role editor.
