@@ -773,6 +773,44 @@ test('workflow origins wait through a restart and reload System once without rep
   expect(writes).toBe(1)
 })
 
+test('System keeps the Redis password edit across a lost save response until the restart is confirmed', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  const field = 'REDIS_PASSWORD'
+  let writes = 0
+  let ready = false
+  await page.route('**/api/web/admin/environment', route => {
+    if (route.request().method() === 'PUT') {
+      writes++
+      expect(route.request().postDataJSON()).toEqual({ revision: 'first', changes: [{ name: field, value: 'sample' }] })
+      return route.fulfill({ status: 502 })
+    }
+    if (writes && !ready) return route.fulfill({ status: 502 })
+    return route.fulfill({
+      headers: ready ? { ETag: '"second"', 'X-Settings-Restart': 'second' } : { ETag: '"first"' },
+      json: [{ name: field, configured: true, apply: 'restart', pending: null, source: ready ? 'override' : 'process',
+        original: ready ? { source: 'process', configured: true } : undefined }],
+    })
+  })
+  await page.goto('/crm/environment')
+  const area = page.getByTestId('work-area')
+  const input = area.getByLabel(field, { exact: true })
+  await expect(input).toHaveAttribute('type', 'password')
+  await input.fill('sample')
+  await area.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(area.getByRole('status')).toContainText('Waiting for CRM')
+  await expect(input).toHaveValue('sample')
+  await expect(input).toBeDisabled()
+  ready = true
+  await expect(area.getByText('Changes applied', { exact: true })).toBeVisible()
+  await expect(input).toHaveValue('')
+  await expect(area.getByRole('button', { name: 'Use original source' })).toBeVisible()
+  expect(writes).toBe(1)
+})
+
 test('System reads the rollback reason after losing the save response at the proxy', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true

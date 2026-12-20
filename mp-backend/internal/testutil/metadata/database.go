@@ -17,6 +17,13 @@ import (
 // Tests create no objects in the supplied maintenance database.
 func Database(t *testing.T) *pgxpool.Pool {
 	t.Helper()
+	return DatabaseFromTemplate(t, "template0")
+}
+
+// DatabaseFromTemplate prepares a second, independent fixture preserving the
+// source database's object OIDs. Close connections to the test source first.
+func DatabaseFromTemplate(t *testing.T, source string) *pgxpool.Pool {
+	t.Helper()
 	url := os.Getenv("MPCRM_TEST_METADATA_DATABASE_URL")
 	if url == "" {
 		t.Skip("set MPCRM_TEST_METADATA_DATABASE_URL to test on a disposable PostgreSQL cluster")
@@ -32,7 +39,7 @@ func Database(t *testing.T) *pgxpool.Pool {
 	}
 	t.Cleanup(admin.Close)
 	name := "mpcrm_metadata_test_" + strings.ToLower(rand.Text())
-	if _, err = admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE template0"); err != nil {
+	if _, err = admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+pgx.Identifier{source}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

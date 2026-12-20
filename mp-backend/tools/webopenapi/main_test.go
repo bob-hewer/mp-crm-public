@@ -77,6 +77,13 @@ func TestWebContract(t *testing.T) {
 		if slices.Contains(apply, "deployment") || !slices.Contains(apply, "address") {
 			t.Fatal("expected a trusted origin change without external deployment controls")
 		}
+		changes := schemas["InstallationChanges"]["properties"].(obj)["changes"].(obj)
+		names := changes["items"].(obj)["properties"].(obj)["name"].(obj)["enum"].([]string)
+		for _, name := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD"} {
+			if !slices.Contains(names, name) || changes["maxItems"] != len(names) {
+				t.Fatalf("incomplete batch contract for %s", name)
+			}
+		}
 		save := op("/admin/environment", "put")
 		if dump(save["security"]) != `[{"csrf":[],"session":[]}]` ||
 			!strings.Contains(dump(save["requestBody"]), "InstallationChanges") ||

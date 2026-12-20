@@ -166,6 +166,7 @@ func (a *App) status(cmd *cobra.Command) error {
 	if settings != nil {
 		revision, _ := settings.Environment()
 		result["settingsRevision"] = revision
+		result["bundledDataServices"] = settings.BundledDataServices()
 		if restart := settings.LastRestart(); restart.Revision != "" {
 			result["settingsRestart"] = restart.Revision
 			if restart.Failure != "" {

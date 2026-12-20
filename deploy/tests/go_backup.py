@@ -33,6 +33,34 @@ class BackupTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(self.cli.Error):
                 self.cli.settings_for({**env, key: value}, False)
 
+    def test_create_rechecks_accepted_data_sources_before_stopping_or_copying(self):
+        ids = {name: name for name in self.cli.SERVICES}
+        for external_at in ("ready", "maintenance"):
+            with self.subTest(external_at=external_at):
+                state = "ready"
+                calls = []
+
+                def docker(*args):
+                    nonlocal state
+                    calls.append(args)
+                    if args == ("exec", "server", "mpcrm", "--output", "ndjson", "status"):
+                        return json.dumps({"data": {"applicationState": state, "settingsRevision": "active",
+                                                    "bundledDataServices": state != external_at}})
+                    if args[:4] == ("exec", "server", "mpcrm", "maintenance"):
+                        state = "ready" if args[-1] == "leave" else "maintenance"
+                        return ""
+                    self.fail(f"Unexpected Docker call {args}")
+
+                directory = self.directory / external_at
+                with patch.dict(self.cli.create.__globals__, docker=docker, service_ids=lambda _: ids,
+                                inspect_source=lambda *_: {}):
+                    with self.assertRaisesRegex(self.cli.Error, "External"):
+                        self.cli.create("mpcrm-test-" + self.directory.name, directory)
+                self.assertEqual(state, "ready")
+                if external_at == "ready":
+                    self.assertEqual(len(calls), 1)
+                    self.assertFalse(directory.exists())
+
     def test_rejects_storage_payloads_links_and_unsafe_paths(self):
         path = self.directory / "state.tar"
         for name in ("mpcrm/storage-data/.mpcrm-volume", "mpcrm/storage-data/files/_staged/upload",
