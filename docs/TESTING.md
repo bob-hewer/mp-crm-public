@@ -337,6 +337,8 @@ When fixing a defect, reproduce it with an existing or new test before implement
 
 Tests should verify observable behavior and established contracts rather than incidental implementation details.
 
+For test-driven work, identify the observable behavior and where to exercise it when agreeing on the scenario. Reuse these decisions from the specification or ticket. Start with one failing example and implement enough to make it pass before adding the next example. Review the resulting design and coverage together.
+
 Do not couple tests to internal component structures, call sequences, or other implementation details unless those details are themselves part of the contract being verified.
 
 When requirements change by agreement, update the corresponding tests.
@@ -425,7 +427,7 @@ Regular development checks cover the following areas.
 
 When modifying shared mechanisms, expand the scope of verification to account for their use by other subsystems.
 
-Do not run the full project test suite unless necessary or required by the testing procedures.
+At the end of implementation, cover the full scope of the change and its affected consumers. A skill's final test pass uses this same selection. Run the entire project locally only when necessary or required by these procedures. [Hosted checks](#pull-request-checks) run the suites selected for the proposed merge.
 
 Documentation-only changes that do not affect application execution require checks for documentation accuracy and consistency rather than mandatory functional testing.
 
@@ -505,7 +507,7 @@ pnpm test src/record-live.test.ts src/records.test.ts src/relations.test.ts src/
 pnpm test:e2e e2e/record-live.spec.ts e2e/field-edit.spec.ts e2e/relation-clear.spec.ts
 ```
 
-Use [Storybook](../mp-frontend/README.md#component-previews) for manual checks of component examples. The [Gantt browser test](../mp-frontend/e2e/workspace-calendar-gantt.spec.ts) exercises a task move in the CRM workspace with controlled API responses.
+Use [Storybook](DEVELOPMENT.md#ux-prototypes) as an optional component reference. Write tests for the components and their application consumers. Do not add tests for stories or require a catalog build to verify a UX change. For example, the [Gantt browser test](../mp-frontend/e2e/workspace-calendar-gantt.spec.ts) exercises a task move in the CRM workspace with controlled API responses.
 
 The isolated installation check supplies `MPCRM_E2E_RECORD_MARKER` for the record created before restart. The signed-in browser opens and reloads that card. It then creates a second record through the UI, saves and reloads its draft, submits the draft to Go and checks the returned ID and name against the saved card, a direct reload and the row reopened from the list. Manual sign-in checks without this marker skip record operations.
 

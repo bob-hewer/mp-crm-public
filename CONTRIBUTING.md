@@ -15,10 +15,12 @@ Decisions regarding product direction, significant architectural changes, and ac
 The project uses the following GitHub features:
 
 - Discussions — questions, general discussions, sharing experience, and exploring ideas.
-- Issues — bug reports, feature requests, technical debt, and specific development tasks.
+- Issues — public bug reports, feature requests and collaboration on public changes.
 - Pull Requests — reviewing and accepting changes to the project.
 
-Issues and pull requests must be written in English. Other languages are welcome in Discussions.
+Use Russian for tasks, specifications, discussions, pull request titles and descriptions, and review comments. Keep the [glossary](GLOSSARY.md), [architecture decisions](docs/adr/) and [agent instructions](AGENTS.md) in Russian too. Keep [commit messages](#commits) and [source code](docs/DEVELOPMENT.md#comments-and-code-documentation) in English. Preserve technical identifiers and quote diagnostics in their original form.
+
+Maintainers plan development in [TickTick](docs/agents/issue-tracker.md). Contributors can work entirely through GitHub. Keep public issues and PRs understandable without access to private tasks. Link to public work from the tracker and keep private identifiers, URLs and notes out of the repository and GitHub.
 
 Contributors are expected to communicate respectfully and constructively, keeping proposals and feedback focused on their technical or practical merits.
 
@@ -46,9 +48,9 @@ Significant changes to functionality, user-facing behavior, or architecture must
 
 Do not begin implementing significant changes until their goals and scope have been agreed upon.
 
-Significant changes require a corresponding issue. Minor fixes that do not require prior discussion may be submitted directly through a pull request.
+Significant changes require a corresponding task in the development tracker or a public GitHub issue. Reuse an existing report when it describes the work. Minor fixes that do not require prior discussion may be submitted directly through a pull request.
 
-Before starting substantial work on an existing issue, leave a comment indicating your intention to work on it to avoid duplicating effort.
+Before starting substantial work, claim the task in its tracker. For a public issue, leave a comment indicating your intention to work on it to avoid duplicating effort.
 
 ## Getting Started
 
@@ -104,6 +106,14 @@ Merge the queries and API branches into the backend. Merge the backend and front
 Before merging, fetch the current branch tips and inspect the incoming commits and changes. For example, `git log --oneline origin/refactor/full-rewrite..origin/refactor/go-backend` lists the commits the backend would contribute. Skip the merge if the target already contains them. Resolve conflicts and run the [focused checks](docs/TESTING.md#preflight-before-a-pull-request) on the combined result.
 
 Before opening the final pull request into `main`, fetch the current `main` and check for commits missing from the combined branch. With the combined branch checked out, `git rev-list --count HEAD..origin/main` gives that count. Merge `main` only when the count is nonzero and resolve conflicts in the combined branch. Verify the final result and follow the usual [review and acceptance](#review-and-acceptance) process.
+
+### Parallel implementation of a specification
+
+An explicit request to run `implement-spec` authorizes a combined working branch, one child branch and isolated worktree per ticket, integration into the combined branch and publication of the working branches. Start with unblocked tickets. Keep the original checkout and unrelated worktrees intact. Bring each child up to date with its parent before integration. Verify the combined result before starting dependent work.
+
+After the first integration and [local preflight](docs/TESTING.md#preflight-before-a-pull-request), open a draft PR from the combined branch to `main`. Keep it in draft while implementing the remaining tickets. Repeat the [branch update check](#combining-related-working-branches) before marking it ready. Review the complete change against the specification and project conventions, resolve findings, verify the result and update the PR. Remove only temporary worktrees created for this run after checking that their work is preserved.
+
+This workflow authorizes marking the PR ready for review. [Acceptance and merging](#review-and-acceptance) remain separate decisions. A request for a commit, push or single ticket does not authorize opening a PR or creating additional worktrees.
 
 ### Allowed Merge Directions
 
@@ -167,7 +177,7 @@ Recommended prefixes:
 - `perf/` — performance improvements.
 - `chore/` — maintenance and infrastructure changes.
 
-Include the corresponding issue number in the branch name when an issue exists.
+Include the public GitHub issue number in the branch name when one exists. Otherwise use a short descriptive name.
 
 Examples:
 
@@ -236,13 +246,13 @@ Run the [local preflight](docs/TESTING.md#preflight-before-a-pull-request) befor
 
 For pull requests into a primary branch, use `develop` for integration testing and `main` for final acceptance.
 
-Pull request titles must be written in English, follow the Conventional Commits format, and reflect the primary purpose of the changes.
+Use the [project language](#communication-and-collaboration) for the description in a Conventional Commits title. Keep the type and optional scope in English, for example `feat(tasks): добавить фильтр по исполнителю`.
 
 Pull request descriptions must include:
 
 - The purpose of the changes and the problem being addressed.
 - A brief summary of significant changes.
-- References to related issues, where applicable.
+- References to related public issues, where applicable.
 - Checks performed and their results.
 - Dependencies on other changes under development, where applicable.
 - Breaking changes, migrations, limitations, and upgrade considerations, where applicable.

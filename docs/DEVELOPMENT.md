@@ -22,11 +22,19 @@ Choose the environment for the behavior you want to exercise.
 
 | Goal | How to run it | What to expect |
 | --- | --- | --- |
-| Develop a component or compare layouts | `pnpm storybook` in `mp-frontend/` | Open [Storybook](http://localhost:6006) for the [component previews](../mp-frontend/README.md#component-previews). These use local examples and work without Go. |
+| Look up an existing component | `pnpm storybook` in `mp-frontend/` | Browse [local examples](../mp-frontend/README.md#component-previews) at [localhost:6006](http://localhost:6006) without Go. |
 | Check the React entry point in isolation | `pnpm dev` in `mp-frontend/` | [Vite](../mp-frontend/vite.config.ts) requires port 3201. At `http://localhost:3201` the client offers a retry because standalone Vite has no IAM service. |
 | Exercise real sign-in, registration and account preferences | Follow [Local Environment](#local-environment) from the repository root | Use Caddy's browser URL. It serves the React client and forwards the [browser API](ARCHITECTURE.md#browser-and-integration-api-contracts) on the same origin. |
 
 At the repository root, [`pnpm setup:dev`](../package.json) installs the locked repository tools and React workspace and verifies Go modules. `pnpm build:client` writes the production client to `mp-frontend/dist/`. `pnpm build:server` writes `mp-backend/bin/mpcrm`. Run `pnpm build` for both. See the [application image](RELEASING.md#application-image-and-deployment-archive) for packaging. The React development image runs Vite from source. For a static copy of the previews, run `pnpm exec storybook build` in `mp-frontend/`. The output in `storybook-static/` contains the component catalog. See [UI testing](TESTING.md#user-interface-testing) for the React checks.
+
+### UX prototypes
+
+Start with the current screen, its shared components and the agreed user scenario. Storybook is an optional reference for reuse. Examples can lag behind the application. Check current consumers before introducing a new control or changing a shared one.
+
+Use a prototype to settle a specific design question. Prefer switchable alternatives in the existing screen so the surrounding navigation, available space and data density stay visible. Keep experimental writes in memory, isolate sample data from the application and keep the experiment out of production builds.
+
+Record the chosen behavior and the reason for it in the relevant task. Keep the experiment available on a separate prototype branch, with a link from the task when suitable for publication. Implement the chosen behavior in the working branch without the switcher, discarded variants or simulated writes. Verify the [actual interaction](TESTING.md#interaction-checks) in the application.
 
 ## Local Environment
 

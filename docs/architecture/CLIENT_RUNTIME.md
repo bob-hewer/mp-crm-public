@@ -440,9 +440,9 @@ The preview uses FullCalendar's [AGPLv3 option](https://fullcalendar.io/license#
 
 ### Component development and verification
 
-[Storybook](../../mp-frontend/.storybook/preview.tsx) loads the shared stylesheet and scrolling behavior, a TanStack Query client and an English Lingui provider. Individual stories can switch locale, theme and preview settings.
+[Storybook](../../mp-frontend/.storybook/preview.tsx) loads the shared stylesheet and scrolling behavior, a TanStack Query client and an English Lingui provider. Individual stories can switch locale, theme and preview settings. See [UX prototypes](../DEVELOPMENT.md#ux-prototypes) for the role of these examples in design.
 
-| Storybook group | What to exercise |
+| Storybook group | Example content |
 | --- | --- |
 | `Workspace` | Sign-in, lockouts, both registration forms and the [workspace shell](#workspace-and-preview-colors) |
 | `Foundations` | Typography, size scales, order preview, primitives, tags, card fields and administrative fields |

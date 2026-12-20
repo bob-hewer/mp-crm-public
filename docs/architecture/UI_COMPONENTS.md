@@ -19,7 +19,9 @@ Use the [published editor schema](FIELD_VALUES_GO.md#browser-editor) to decide w
 
 ## Where fields appear
 
-A CRM field combines its caption, help, state and value with the appropriate control. A grouped control joins adjacent primitives inside one field. A [layout group](LAYOUTS.md) arranges multiple fields. Choose the [layout and editing policy](CLIENT_RUNTIME.md#crm-fields) independently. Card fields own an edit session. All other forms use administrative fields, which keep editable inputs outlined and leave submission to the enclosing form. Follow [choice control presentation and button sizing](CLIENT_RUNTIME.md#control-primitives) for checkboxes, radio buttons, switches and actions.
+A [CRM field](../../GLOSSARY.md#поля-в-интерфейсе) combines its caption, help, state and value with the appropriate control. In design discussions, `GroupField`, `GroupInput` and `GroupButton` mean [grouped controls](CLIENT_RUNTIME.md#control-colors-and-grouping) inside one field. A [layout group](LAYOUTS.md) arranges multiple fields.
+
+Choose the [layout and editing policy](CLIENT_RUNTIME.md#crm-fields) independently. Card fields own an edit session. All other forms use administrative fields, which keep editable inputs outlined and leave submission to the enclosing form. Follow [choice control presentation and button sizing](CLIENT_RUNTIME.md#control-primitives) for checkboxes, radio buttons, switches and actions.
 
 | Surface | Intended placement and behavior |
 | --- | --- |

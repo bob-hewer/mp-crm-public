@@ -17,7 +17,7 @@ import { compareVersions, parseVersion } from './version.mjs';
 export { classifyTest };
 const repository = fileURLToPath(new URL('../../', import.meta.url));
 const documentation =
-  /^(?:docs\/.*\.md|README\.md|CONTRIBUTING\.md|CHANGELOG\.md|SECURITY\.md|AGENTS\.md)$/;
+  /^(?:docs\/.*\.md|README\.md|CONTRIBUTING\.md|CHANGELOG\.md|SECURITY\.md|AGENTS\.md|GLOSSARY\.md)$/;
 const targets = ['local', 'develop', 'main', 'release'];
 const releaseTypes = ['patch', 'minor', 'major', 'prerelease'];
 const purposes = ['targeted', 'integration', 'qualification'];
