@@ -1029,7 +1029,7 @@ test('imported opening settings distinguish table rows, new records, search and 
   await page.locator('[data-shell=menu]').getByRole('button', { name: 'Global search' }).click()
   await page.getByRole('dialog', { name: 'Global search' }).getByRole('combobox', { name: 'Search' }).fill('Second')
   await page.getByRole('option', { name: /All results/ }).click()
-  await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'Second' }).click()
+  await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'Second', exact: true }).click()
   await expect(panel.getByRole('separator', { name: 'Side panel width' })).toBeVisible()
   await page.goto('about:blank')
   await page.goto('/crm/Order/record/' + id)
