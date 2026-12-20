@@ -32,7 +32,7 @@ it('accepts a drop on an empty unfocused comment and waits for Send before stagi
   const file = new File(['hello'], 'test.txt')
   const writes: string[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-    if (init.method === 'GET') return Response.json({ items: [] })
+    if (init.method === 'GET') return Response.json({ canComment: true, canAttach: true, items: [] })
     writes.push(url)
     if (url.startsWith('/api/web/attachments?')) {
       expect(init.body).toBe(file)
@@ -71,11 +71,11 @@ it('requests older pages to focus a linked comment, stages the reply file once a
       return Response.json({ id: fileId })
     }
     if (url === root + '/comments?before=earlier%2B%2F') {
-      return Response.json({ items: [{ id: parent, text: 'Original', createdAt }] })
+      return Response.json({ canComment: true, canAttach: true, items: [{ version: 1, id: parent, text: 'Original', createdAt }] })
     }
     expect(url).toBe(root + '/comments')
     if (init.method === 'GET') return Response.json({
-      items: [{ id: fileId, text: 'Newest', createdAt, replyTo: parent }], nextCursor: 'earlier+/',
+      canComment: true, canAttach: true, items: [{ version: 1, id: fileId, text: 'Newest', createdAt, replyTo: parent }], nextCursor: 'earlier+/',
     })
     expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
     submitted.push(JSON.parse(String(init.body)))
@@ -109,7 +109,7 @@ it('round trips the shared formatting controls, Unicode, a mention and a dropped
   const sent: object[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (url.startsWith('/api/web/attachments?')) return Response.json({ id: fileId })
-    if (init.method === 'GET') return Response.json({ items: sent.map(item => ({ ...item, createdAt, mentions: [] })) })
+    if (init.method === 'GET') return Response.json({ canComment: true, canAttach: true, items: sent.map(item => ({ ...item, createdAt, version: 1, mentions: [] })) })
     sent.push(JSON.parse(String(init.body)))
     return Response.json(sent[0], { status: 201 })
   })
@@ -146,7 +146,7 @@ it('round trips the shared formatting controls, Unicode, a mention and a dropped
 it('counts UTF-8 bytes and requires a successful reload after a conflicting comment', async () => {
   const attempts: string[] = []
   vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
-    if (init.method === 'GET') return Response.json({ items: [] })
+    if (init.method === 'GET') return Response.json({ canComment: true, canAttach: true, items: [] })
     attempts.push(JSON.parse(String(init.body)).id)
     return Response.json({}, { status: attempts.length === 1 ? 409 : 201 })
   })
@@ -431,4 +431,42 @@ it('reports focus for editable record fields only, clears it on blur and dedupli
   await waitFor(() => expect(report).toHaveBeenLastCalledWith('name'))
   unmount()
   expect(report.mock.calls).toEqual([['name'], [''], ['name'], ['']])
+})
+
+it('shows the discussion without write controls when the feed is read-only', async () => {
+  vi.stubGlobal('fetch', async () => Response.json({ canComment: false, canAttach: false,
+    items: [{ id: parent, version: 1, text: 'Visible', createdAt }] }))
+  mount(<Activity {...props} widget="comments" />)
+  expect(await screen.findByText('Visible')).toBeVisible()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Reply|Edit comment|Delete comment|Attach files/ })).toBeNull()
+})
+
+it('retains the edited draft on conflict and refreshes the formatted comment', async () => {
+  const writes: object[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (init.method === 'GET') return Response.json({ canComment: true, canAttach: false,
+      items: [{ id: parent, version: writes.length ? 2 : 1, text: writes.length ? 'Peer' : 'Mine',
+        format: [{ from: 0, to: 4, bold: true }], createdAt, canEdit: true }] })
+    expect(url).toBe(root + '/comments/' + parent)
+    expect(init.method).toBe('PATCH')
+    writes.push(JSON.parse(String(init.body)))
+    return Response.json({}, { status: 409 })
+  })
+  mount(<Activity {...props} widget="comments" />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Edit comment' }))
+  const dialog = within(screen.getByRole('dialog'))
+  const field = dialog.getByRole('textbox')
+  expect(field.querySelector('strong')).toHaveTextContent('Mine')
+  if (!('editor' in field && field.editor instanceof Editor)) throw Error('Missing editor')
+  const editor = field.editor
+  act(() => { editor.commands.setContent('<strong>Revised</strong>') })
+  await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  expect(writes).toEqual([{ version: 1, text: 'Revised', format: [{ from: 0, to: 7, bold: true }] }])
+  expect(await dialog.findByRole('alert')).toHaveTextContent('changed')
+  expect(field).toHaveTextContent('Revised')
+  await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+  const article = await screen.findByRole('article')
+  await waitFor(() => expect(article.querySelector('[role=document] strong')).toHaveTextContent('Peer'))
+  expect(article).toHaveTextContent('Edited')
 })

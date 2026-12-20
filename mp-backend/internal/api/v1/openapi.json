@@ -2711,6 +2711,137 @@
         }
       }
     },
+    "/api/v1/records/{object}/{id}/comments/{commentId}": {
+      "patch": {
+        "operationId": "editRecordComment",
+        "summary": "Edit a comment body and formatting",
+        "description": "The key needs records:read and records:write. Its API user needs read, read_feed and comment on the record and must be the comment author. Supply the comment version. A concurrent edit returns 409. Omit Idempotency-Key.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RecordId"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Comment edited."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRecordComment",
+        "summary": "Remove a comment, preserving replies",
+        "description": "The key needs records:read and records:write. Its API user needs read, read_feed and comment on the record and must be the comment author. Supply the comment version. A concurrent edit returns 409. Omit Idempotency-Key.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RecordId"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RecordVersion"
+            },
+            "description": "Last observed version of the comment."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Comment deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
     "/api/v1/records/{object}/{id}/pipeline": {
       "get": {
         "operationId": "getRecordPipeline",
@@ -6990,13 +7121,41 @@
           }
         }
       },
+      "CommentEdit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "text"
+        ],
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384,
+            "description": "Nonblank plain text up to 16384 UTF-8 bytes."
+          },
+          "format": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/CommentSpan"
+            },
+            "description": "Ordered, nonempty, nonoverlapping [from, to) ranges in Unicode code points of text. Code is exclusive. Links total at most 16384 UTF-8 bytes."
+          }
+        }
+      },
       "Comment": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "id",
           "text",
-          "createdAt"
+          "createdAt",
+          "version"
         ],
         "properties": {
           "id": {
@@ -7004,7 +7163,7 @@
           },
           "text": {
             "type": "string",
-            "description": "Plain text. A file-only comment has empty text. Attachment IDs are omitted."
+            "description": "Plain text. File-only comments and deleted parents have empty text. Attachment IDs are omitted."
           },
           "replyTo": {
             "$ref": "#/components/schemas/RecordId"
@@ -7031,6 +7190,22 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion",
+            "description": "Starts at 1. A higher version on a live comment indicates an edit."
+          },
+          "canEdit": {
+            "type": "boolean",
+            "default": false
+          },
+          "canDelete": {
+            "type": "boolean",
+            "default": false
+          },
+          "deleted": {
+            "type": "boolean",
+            "default": false
           }
         }
       },
@@ -7038,7 +7213,9 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "items"
+          "items",
+          "canComment",
+          "canAttach"
         ],
         "properties": {
           "items": {
@@ -7051,6 +7228,13 @@
           "nextCursor": {
             "type": "string",
             "minLength": 1
+          },
+          "canComment": {
+            "type": "boolean"
+          },
+          "canAttach": {
+            "const": false,
+            "description": "Comment uploads require a browser session."
           }
         }
       },

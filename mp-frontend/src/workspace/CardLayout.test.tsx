@@ -55,7 +55,7 @@ function mount(respond: (url: string, init: RequestInit) => Response, admin = tr
   const fetch = vi.fn(async (url: string, init: RequestInit) => respond(url, init))
   const path = '/api/web/records/' + model.object + '/' + record.id
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-    if (url === path + '/comments' && init.method === 'GET') return Response.json({ items: [] })
+    if (url === path + '/comments' && init.method === 'GET') return Response.json({ canComment: true, canAttach: true, items: [] })
     if (url === path + '/history' && init.method === 'GET') return Response.json({ items: [] })
     if (url === path + '/attachment-tree' && init.method === 'POST') return fileTree()
     return fetch(url, init)
@@ -231,7 +231,7 @@ type Display = {
   tasksEnabled?: boolean; historyEnabled?: boolean
 }
 
-function reader(layout: Layout, discussion = () => Response.json({ items: [] }), model = schema, sample: RecordProjection = row) {
+function reader(layout: Layout, discussion = () => Response.json({ canComment: true, canAttach: true, items: [] }), model = schema, sample: RecordProjection = row) {
   const client = new QueryClient()
   const writes: Record<string, unknown>[] = []
   const readComments = vi.fn(discussion)
@@ -1106,7 +1106,8 @@ it('saves a configured priority from a non-task header without duplicating it in
       items: [{ id: row.id, version: 1, actions: ['update'] }] })
     if (url === compact) return response(layout, 1, model)
     if (url.endsWith('pipeline')) return new Response(null, { status: 404 })
-    if (url.includes('favorites') || url.endsWith('comments')) return Response.json({ items: [] })
+    if (url.endsWith('comments')) return Response.json({ canComment: true, canAttach: true, items: [] })
+    if (url.includes('favorites')) return Response.json({ items: [] })
     throw new Error(url)
   })
   try {
@@ -1347,7 +1348,8 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
         : { scope, records: { items: [{ id: nextID, version: 1, values: {} }], total: 1 } })
     }
     if (url.endsWith('pipeline')) return new Response(null, { status: 404 })
-    if (url.includes('favorites') || url.endsWith('comments')) return Response.json({ items: [] })
+    if (url.endsWith('comments')) return Response.json({ canComment: true, canAttach: true, items: [] })
+    if (url.includes('favorites')) return Response.json({ items: [] })
     throw new Error(url)
   })
   const client = new QueryClient()
