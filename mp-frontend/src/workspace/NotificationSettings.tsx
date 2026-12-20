@@ -8,6 +8,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { SwitchControl } from '../ui/ValueControls'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { usePersonalLabels } from './Personal'
+import { useSettingTarget } from './setting-target'
 import { categories } from './personal-data'
 import { PreferencesContext, type NotificationPreferences } from './preferences'
 import { quiet, useSubject } from './runtime'
@@ -99,19 +100,22 @@ function Switch({ dark, label, checked, change }: {
 
 export function NotificationSettings({ dark, csrfToken, change, value }: Props) {
   const { t } = usePersonalLabels(dark)
+  const target = useSettingTarget()
   const preferences = useContext(PreferencesContext)
   const settings = value ?? preferences.notifications
   return <section className="grid gap-3">
     <h2 className="font-semibold">{t('notifications')}</h2>
-    <Switch dark={dark} label={t('badge')} checked={settings.badge} change={badge => change({ ...settings, badge })} />
+    <div ref={target('badge')}><Switch dark={dark} label={t('badge')} checked={settings.badge} change={badge => change({ ...settings, badge })} /></div>
     <p className="text-sm text-muted">{t('deviceHint')}</p>
     <div className="grid justify-items-start gap-2"><Device dark={dark} csrfToken={csrfToken} /></div>
     <div className="grid gap-2 sm:grid-cols-2">
       {categories.map(category => (['popup', 'push'] as const).map(channel =>
-        <Switch dark={dark} key={category + channel} label={t(channel) + ' · ' + t(category)}
-          checked={settings.categories[category][channel]} change={enabled => change({
-            ...settings, categories: { ...settings.categories, [category]: { ...settings.categories[category], [channel]: enabled } },
-          })} />))}
+        <div key={category + channel} ref={target(category + '.' + channel)}>
+          <Switch dark={dark} label={t(channel) + ' · ' + t(category)}
+            checked={settings.categories[category][channel]} change={enabled => change({
+              ...settings, categories: { ...settings.categories, [category]: { ...settings.categories[category], [channel]: enabled } },
+            })} />
+        </div>))}
     </div>
   </section>
 }

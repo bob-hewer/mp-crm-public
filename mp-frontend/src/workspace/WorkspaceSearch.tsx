@@ -1,3 +1,4 @@
+import { useLingui } from '@lingui/react'
 import { IconRefresh, IconSearch, IconTag } from '@tabler/icons-react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
@@ -9,8 +10,11 @@ import { tagLabel } from '../ui/catalog-model'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
 import { textClasses } from '../ui/typography'
-import { SearchCombobox, SearchDialog } from '../ui/shell/ShellSearch'
+import { SearchCombobox, SearchDialog, type SettingMatch } from '../ui/shell/ShellSearch'
 import { searchLabels, searchTerm } from '../ui/shell/search-data'
+import { useAppearanceLabels } from './appearance-labels'
+import { useShellLabels } from '../ui/shell/shell-labels'
+import { filterSettings, settingMatches, type Settings, type SettingResults } from './settings-search'
 import { usePersonalLabels } from './Personal'
 import { useLinkedCard } from './card-navigation'
 import { quiet, useSubject, type Screen } from './runtime'
@@ -21,6 +25,7 @@ type Workspace = Pick<Screen, 'dark' | 'csrfToken'> & {
   items: CatalogItem[]
 }
 type Props = Workspace & {
+  settings?: Settings
   requestLeave?: (proceed: () => void) => void
 }
 type TagFilter = { id: string; label: string }
@@ -40,10 +45,18 @@ export function useWorkspaceSearch(props: Props) {
     label={labels(target === 'global' ? 'byTag' : 'byTitle')}
     onClick={() => setTarget(target === 'global' ? 'tags' : 'global')} />
   const objectLabel = useObjectLabel(props.items)
+  const shell = useShellLabels(locale)
+  const { i18n } = useLingui()
+  const interfaceLabels = useAppearanceLabels(locale)
+  const settings = props.settings && (target === 'global' || typeof target === 'object' && 'rows' in target) ? {
+    label: shell('settings'),
+    matches: settingMatches(props.settings, key => i18n._(key), interfaceLabels, t),
+    select: ({ path }: SettingMatch) => { close(); props.settings?.open(path) },
+  } : undefined
   const dialog = target && <SearchDialog dark={props.dark} locale={locale} title={title} close={close} actions={actions}>
-    {target === 'global' ? <WorkspaceSearch {...props} close={close} show={setTarget} /> :
+    {target === 'global' ? <WorkspaceSearch {...props} settings={settings} close={close} show={setTarget} /> :
       target === 'tags' ? <TagPicker dark={props.dark} select={searchTag} /> :
-      'rows' in target ? <SearchResults {...target} dark={props.dark} objectLabel={objectLabel} close={close} /> :
+      'rows' in target ? <SearchResults {...target} settings={settings} dark={props.dark} objectLabel={objectLabel} close={close} /> :
       <TagResults {...props} tag={target} close={close} />}
   </SearchDialog>
   return { search, searchTag, dialog }
@@ -54,7 +67,7 @@ export function useTagSearch() {
 }
 
 type Match = { object: string; id: string; title: string }
-type Selection = { title: string; rows: Match[]; note?: string }
+type Selection = { title: string; rows: Match[]; note?: string; search: string }
 const limit = 200
 const path = ({ object, id }: Match) => '/crm/' + object + '/record/' + id
 
@@ -114,7 +127,8 @@ function TagResults({ dark, csrfToken, items, tag, close }: Workspace & { tag: T
   </>
 }
 
-function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => proceed(), close, show }: Props & {
+function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => proceed(), close, show, settings }: Omit<Props, 'settings'> & {
+  settings?: SettingResults
   close: () => void; show: (selection: Selection) => void
 }) {
   const { t, action, locale, problem } = usePersonalLabels(dark)
@@ -148,19 +162,21 @@ function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => pro
         disabled={results.isFetching} onClick={() => void results.refetch()} />
     </div> : undefined
   const note = matches.length === limit ? t('narrow') : undefined
-  return <SearchCombobox locale={locale} dark={dark} pendingLabel={pending ? t('loading') : undefined}
+  return <SearchCombobox settings={filterSettings(settings, query)} locale={locale} dark={dark} pendingLabel={pending ? t('loading') : undefined}
     query={typed} setQuery={type} records={matches} objectLabel={objectLabel} empty={empty} note={note} placeholder={t('start')}
     onSelect={row => {
       close()
       requestLeave(() => void navigate(path(row), { state: entry }))
     }}
-    onAll={(search, rows) => show({ title: labels('all') + ' · ' + search, rows, note })} />
+    onAll={(search, rows) => show({ title: labels('all') + ' · ' + search, rows, note, search })} />
 }
 
-function SearchResults({ rows, note, dark, objectLabel, close }: Omit<Selection, 'title'> & {
+function SearchResults({ rows, note, dark, objectLabel, close, settings, search }: Pick<Selection, 'rows' | 'note'> & {
+  settings?: SettingResults; search?: string
   dark: boolean; objectLabel: (object: string) => string; close: () => void
 }) {
-  const { t } = usePersonalLabels(dark)
+  const { t, action } = usePersonalLabels(dark)
+  const found = filterSettings(settings, search)
   const entry = useLinkedCard('search')
   const groups = useMemo(() => {
     const groups = new Map<string, Match[]>()
@@ -174,6 +190,16 @@ function SearchResults({ rows, note, dark, objectLabel, close }: Omit<Selection,
   return <>
     {note && <p role="status" className="text-sm text-muted">{note}</p>}
     <div className="min-h-0 overflow-auto">
+      {found && <RecordTable label={found.label} emptyLabel={t('noResults')} data={found.matches}
+        rowId={row => row.id} columns={[{
+          id: 'title', header: found.label, cell: ({ row: { original } }) =>
+            <div className="grid">
+              {original.path ? <Link to={'/crm' + original.path} onClick={close} className={textClasses('link', 'sm')}>
+                {original.title}
+              </Link> : <ButtonControl appearance={action} label={original.title} onClick={() => found.select(original)} />}
+              <span className="text-xs text-muted">{original.detail}</span>
+            </div>,
+        }]} />}
       {[...groups].map(([object, rows]) =>
         <RecordTable key={object} label={objectLabel(object)} emptyLabel={t('noResults')} data={rows}
           rowId={row => row.id} columns={[{

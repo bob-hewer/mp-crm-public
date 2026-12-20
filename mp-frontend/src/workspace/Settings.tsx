@@ -18,9 +18,10 @@ import { resetShell } from './appearance-model'
 import { Choice, useBuilderLabels } from './BuilderFields'
 import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
-import { usePageAutosave } from './AutosaveNavigation'
+import { usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
 import { PreferenceFeedback } from './PreferenceFeedback'
 import { usePreferenceAutosave } from './usePreferenceAutosave'
+import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
 import {
   dayStart, phoneFormats, resolvePreferences, systemZone, widths, zones,
@@ -51,6 +52,7 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
   base: SharedDefaults; appearance: Props['appearance']; pending: boolean; save: (patch: Partial<SharedDefaults>) => void
 }) {
   const { dark, locale } = appearance
+  const target = useSettingTarget()
   const { i18n, primary } = useBuilderLabels(dark)
   // Shared edits enter the same revision and conflict checks only on explicit save.
   const [patch, setPatch] = useState<Partial<SharedDefaults>>({})
@@ -66,24 +68,24 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
     code, label: (countries.of(code) ?? code) + ' +' + getCountryCallingCode(code),
   })).sort((a, b) => a.label.localeCompare(b.label, locale))
   const dirty = Object.keys(patch).length > 0
-  useDraftGuard(dirty)
+  useSettingsDraft(dirty)
   return <section className="grid gap-3" inert={pending}>
-    <TimeZoneField dark={dark} title={label('crmZone')} value={draft.timeZone}
-      fallback={label('browserDefault') + ' · ' + systemZone} change={zone => change('timeZone', zone)} />
-    <h2 className="font-semibold">{label('phones')}</h2>
-    <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={label('region')}>
+    <div ref={target('crmZone')}><TimeZoneField dark={dark} title={label('crmZone')} value={draft.timeZone}
+      fallback={label('browserDefault') + ' · ' + systemZone} change={zone => change('timeZone', zone)} /></div>
+    <h2 ref={target('phones')} className="font-semibold">{label('phones')}</h2>
+    <div ref={target('region')}><CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={label('region')}>
       {control => <ComboboxControl {...control} width="full" emptyLabel={label('noRegion')}
         items={[label('noRegion'), ...options.map(item => item.label)]}
         value={options.find(item => item.code === draft.defaultCountry)?.label ?? label('noRegion')}
         onValueChange={value => {
           if (value) change('defaultCountry', options.find(item => item.label === value)?.code)
         }} />}
-    </CrmField>
-    <Choice dark={dark} label={label('displayFormat')} value={draft.displayFormat} items={phoneFormats}
+    </CrmField></div>
+    <div ref={target('displayFormat')}><Choice dark={dark} label={label('displayFormat')} value={draft.displayFormat} items={phoneFormats}
       display={label} change={value => {
         const displayFormat = phoneFormats.find(item => item === value)
         if (displayFormat) change('displayFormat', displayFormat)
-      }} />
+      }} /></div>
     <ButtonControl label={label('save')} appearance={primary} className="justify-self-end"
       disabled={!dirty || pending} onClick={() => { save(patch); setPatch({}) }} />
   </section>
@@ -91,6 +93,7 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
 
 const interfaceKeys = ['interfaceMode', 'accentColor', 'kanbanColumnWidth', 'taskDayStart', 'timeZone'] as const
 export function Settings({ appearance, preferences, page, csrfToken }: Props) {
+  const target = useSettingTarget()
   const general = page === 'general'
   const { read, save } = preferences
   const { dark, locale } = appearance
@@ -128,7 +131,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const values = resolvePreferences({ ...data, [layer]: { ...data[layer], values: overrides } })
   function setting(key: keyof PersonalSettings, title: string, field: ReactNode) {
     const incomplete = key === 'taskDayStart' && time !== undefined
-    return <div className="flex items-end gap-1">
+    return <div ref={target(key)} className="flex items-end gap-1">
       <div className="min-w-0 flex-1">{field}</div>
       <ButtonControl iconOnly leading={<IconRestore />} appearance={action}
         label={label(incomplete ? 'discardChanges' : 'reset') + ' · ' + title}
@@ -148,7 +151,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
         description={<ButtonControl label={t('retry')} appearance={action} disabled={read.isFetching} onClick={() => void read.refetch()} />} />}
       {page === 'preferences' && <>
         <p className="text-sm text-muted">{label('personalOnly')}</p>
-        <h2 className="font-semibold">{label('appearance')}</h2>
+        <h2 ref={target('appearance')} className="font-semibold">{label('appearance')}</h2>
       </>}
       {page !== 'notifications' && <Appearance general={general} appearance={appearance}
         accent={general ? defaults.accentColor : preferences.values.accentColor} />}
@@ -161,22 +164,22 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
               base={{ defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
                 timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />
             <section className="grid justify-items-start gap-2">
-              <h2 className="font-semibold">{label('currencies')}</h2>
+              <h2 ref={target('currencies')} className="font-semibold">{label('currencies')}</h2>
               <p className="text-sm text-muted">{label('currencyField')}</p>
               <Link className="font-medium text-accent hover:text-accent/80" to="/crm/settings">{t('objects')}</Link>
             </section>
           </>}
         </> : <>
-          <InterfaceSettings {...appearance} only="mode" renderReset={resetTheme} />
-          <h2 className="font-semibold">{label('languageRegion')}</h2>
-          <div className="flex flex-wrap items-center gap-3">
+          <div ref={target('mode')}><InterfaceSettings {...appearance} only="mode" renderReset={resetTheme} /></div>
+          <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>
+          <div ref={target('locale')} className="flex flex-wrap items-center gap-3">
             <InterfaceSettings {...appearance} only="locale" renderReset={resetTheme} />
-            <span className="text-sm text-muted">{label('dateFormat')} · {calendarFormats[locale].example}</span>
+            <span ref={target('dateFormat')} className="text-sm text-muted">{label('dateFormat')} · {calendarFormats[locale].example}</span>
           </div>
           {setting('timeZone', label('zone'), <TimeZoneField dark={dark} title={label('zone')}
             value={Object.hasOwn(overrides, 'timeZone') ? values.timeZone : undefined}
             fallback={label('inheritZone') + ' · ' + defaults.timeZone} change={timeZone => edit({ timeZone })} />)}
-          <h2 className="font-semibold">{label('work')}</h2>
+          <h2 ref={target('work')} className="font-semibold">{label('work')}</h2>
           {setting('kanbanColumnWidth', label('kanbanWidth'), <Choice dark={dark} label={label('kanbanWidth')}
             items={widths.map(String)} value={String(values.kanbanColumnWidth)}
             change={width => edit({ kanbanColumnWidth: Number(width) })} />)}

@@ -1,7 +1,5 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { createContext, useState, type ComponentProps, type ReactNode } from 'react'
-import type { LiveQuery } from '../record-live'
-import type { Preset } from './filter-model'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import type { SettingsTab } from './settings-navigation'
 
@@ -16,16 +14,9 @@ type Props = {
 
 // Keep the route tabs mounted across object loads. The active table owns
 // its commands and places them here for the lifetime of that table only.
-type DirectoryQuery = {
-  revision: string
-  filters: { filter?: object; quick?: Preset[] }
-  tags: Record<string, Preset[]>
-  sort?: { key: string; order?: LiveQuery['sort'] }
-}
 export const DirectoryToolbar = createContext<{
   menu: HTMLDivElement | null
   actions: HTMLDivElement | null
-  queries: Map<string, DirectoryQuery>
 } | null>(null)
 
 // The route selects the panel. A tab can open another object or a completely
@@ -33,7 +24,6 @@ export const DirectoryToolbar = createContext<{
 export function SettingsTabs({ section, current, dark, go, children, directory, endActions, ...controls }: Props) {
   const [menu, setMenu] = useState<HTMLDivElement | null>(null)
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
-  const [queries] = useState(() => new Map<string, DirectoryQuery>())
   if (!section || !current) return children
   return <Tabs.Root value={current} className={`flex min-h-0 min-w-0 flex-1 flex-col ${directory ? '@container' : ''}`} onValueChange={(id, { event }) => {
     // A route transition can outlast the pointer press. Keep focus activation
@@ -50,7 +40,7 @@ export function SettingsTabs({ section, current, dark, go, children, directory, 
       {section.tabs.map(tab => <ViewTab key={tab.id} value={tab.id} name={tab.label} active={current === tab.id} />)}
     </ViewTabList>
     <Tabs.Panel className="flex min-h-0 min-w-0 flex-1 flex-col" value={current}>
-      {directory ? <DirectoryToolbar value={{ menu, actions, queries }}>{children}</DirectoryToolbar> : children}
+      {directory ? <DirectoryToolbar value={{ menu, actions }}>{children}</DirectoryToolbar> : children}
     </Tabs.Panel>
   </Tabs.Root>
 }

@@ -1,11 +1,15 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import { useBlocker } from 'react-router'
 import type { useEntryPreferences } from '../entry-preferences'
+import { MessageDialog } from '../ui/feedback/Feedback'
+import { useLabels } from './runtime'
 import { useDraftGuard } from '../unsaved'
 
 type Status = 'idle' | 'saving' | 'failed'
 type Action = () => void
 type Destination = { run: Action; discardPage?: boolean }
+type Forms = { dirty: number; saving: number }
+const FormStatus = createContext<((change: Forms) => void) | undefined>(undefined)
 const PageAutosave = createContext<((status: Status) => void) | undefined>(undefined)
 const AfterAutosave = createContext<{
   page: Status
@@ -31,11 +35,32 @@ export function usePageAutosave(pending: boolean, failed: boolean) {
   }, [report, pending, failed])
 }
 
+// General settings can contain more than one form with a Save button.
+// Count them separately so saving one does not clear another's warning.
+export function useSettingsDraft(dirty: boolean, saving = false) {
+  const report = useContext(FormStatus)
+  useDraftGuard(dirty || saving)
+  useLayoutEffect(() => {
+    if (!report || !dirty && !saving) return
+    report({ dirty: Number(dirty), saving: Number(saving) })
+    return () => report({ dirty: -Number(dirty), saving: -Number(saving) })
+  }, [report, dirty, saving])
+}
+
+function ConfirmLeave({ dark, decide }: { dark: boolean; decide: (leave: boolean) => void }) {
+  const { t } = useLabels(dark)
+  return <MessageDialog open tone="warning" dark={dark} title={t('unsaved')} onClose={() => decide(false)}
+    confirm={{ label: t('leave'), onClick: () => decide(true) }} cancelLabel={t('cancel')} />
+}
+
 // One blocker owns links, programmatic navigation and Back/Forward. Keep
 // the editor mounted until it has accepted the last edit in the queue.
-export function AutosaveNavigation({ theme, children }: {
-  theme: ReturnType<typeof useEntryPreferences>['autosave']; children: ReactNode
+export function AutosaveNavigation({ theme, dark = false, children }: {
+  dark?: boolean; theme: ReturnType<typeof useEntryPreferences>['autosave']; children: ReactNode
 }) {
+  const [forms, update] = useReducer((current: Forms, change: Forms) => ({
+    dirty: current.dirty + change.dirty, saving: current.saving + change.saving,
+  }), { dirty: 0, saving: 0 })
   const [page, report] = useState<Status>('idle')
   // Some actions (the Permissions tab, sign-out) replace the editor
   // without changing the URL. Keep only the last requested destination.
@@ -43,15 +68,18 @@ export function AutosaveNavigation({ theme, children }: {
   // Confirming an object discard never waives a pending account write.
   const discarded = action?.discardPage && page === 'failed'
   const failed = !!theme.draft?.failure || page === 'failed' && !discarded
-  const pending = theme.pending || page !== 'idle' && !discarded
+  const waiting = theme.pending || page !== 'idle' && !discarded || forms.saving > 0
+  const pending = waiting || forms.dirty > 0
   // The router changes state synchronously, but React can still render an
   // older blocker. Match the latest request and consume it before reset or
   // proceed so a correction cannot resume a cancelled navigation.
   const route = useRef<{ key: string; cancelled: boolean }>(undefined)
-  const blocker = useBlocker(({ nextLocation }) => {
-    route.current = pending ? { key: nextLocation.key, cancelled: failed } : undefined
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    // A setting anchor on this same form does not unmount its inputs.
+    const blocked = waiting || forms.dirty > 0 && currentLocation.pathname !== nextLocation.pathname
+    route.current = blocked ? { key: nextLocation.key, cancelled: failed } : undefined
     setAction(undefined)
-    return pending
+    return blocked
   })
   function defer(next: Destination) {
     if (route.current) route.current.cancelled = true
@@ -70,7 +98,21 @@ export function AutosaveNavigation({ theme, children }: {
       if (!failed) action.run()
     }
   }, [action, blocker, failed, pending])
+  function decide(leave: boolean) {
+    if (action) {
+      setAction(undefined)
+      if (leave) action.run()
+    } else if (blocker.state === 'blocked' && route.current?.key === blocker.location.key) {
+      route.current = undefined
+      if (leave) blocker.proceed()
+      else blocker.reset()
+    }
+  }
   return <PageAutosave value={report}>
-    <AfterAutosave value={pending ? { page, defer } : undefined}>{children}</AfterAutosave>
+    <FormStatus value={update}>
+      <AfterAutosave value={pending ? { page, defer } : undefined}>{children}</AfterAutosave>
+      {!failed && !waiting && forms.dirty > 0 && (action || blocker.state === 'blocked') &&
+        <ConfirmLeave dark={dark} decide={decide} />}
+    </FormStatus>
   </PageAutosave>
 }

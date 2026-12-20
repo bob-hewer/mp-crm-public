@@ -1,38 +1,43 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { setupI18n } from '@lingui/core'
 import { IconRestore } from '@tabler/icons-react'
 import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
+import { useAppearanceLabels } from './appearance-labels'
+import { useSettingRequest, useSettingTarget } from './setting-target'
 import { useWorkspaceState } from './workspace-state'
-import en from '../../resources/i18n/en/shell-settings.json'
-import ru from '../../resources/i18n/ru/shell-settings.json'
 import type { useEntryPreferences } from '../entry-preferences'
 import { editThemeValues, ThemeRequestError, type ThemePatch } from '../theme'
-import { useDraftGuard } from '../unsaved'
+import { useSettingsDraft } from './AutosaveNavigation'
 import { ButtonControl } from '../ui/ActionControls'
 import { PreviewSizeRow } from '../ui/FloatingPreviewPanel'
 import { calendarFormats } from '../ui/calendar-values'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Alert } from '../ui/feedback/Feedback'
 import type { Tone } from '../ui/order-theme'
-import { primitiveMessages } from '../ui/primitive-preview'
 import { ShellColorRow, ShellPalettes } from '../ui/shell/ShellPalettes'
 import { colorRoles, groupsByTab, initialShell, shellColors, shellVariables, sizeBounds } from '../ui/shell/shell-theme'
 import { Choice, useBuilderLabels } from './BuilderFields'
 import { resetShell, resolveShell, schemes } from './appearance-model'
 
-const messages = { en: { ...primitiveMessages.en, ...en }, ru: { ...primitiveMessages.ru, ...ru satisfies typeof en } }
 const sections = ['sizes', 'colors'] as const
 type Props = { general: boolean; appearance: ReturnType<typeof useEntryPreferences>; accent?: Tone['palette'] }
 
 function Sections({ scope, dark, label, items }: { scope: string; dark: boolean; label: string; items: { key: string; name: string; content: ReactNode }[] }) {
   const [saved, select] = useWorkspaceState('settings.appearance.' + scope, z.string(), items[0].key)
+  const request = useSettingRequest()
+  const target = useSettingTarget()
+  const parent = scope.split('.')[1]
+  const requested = parent ? request?.[0] === parent && request[1] : request?.[0]
+  const desired = items.find(item => item.key === requested)?.key
+  useLayoutEffect(() => {
+    if (desired) select(desired)
+  }, [request, desired, select])
   const selected = items.some(item => item.key === saved) ? saved : items[0].key
   return <Tabs.Root value={selected} onValueChange={select} className="grid min-w-0 gap-2">
-    <ViewTabList dark={dark} label={label} variant="pill" tone="neutral">
+    <ViewTabList dark={dark} reveal={selected} label={label} variant="pill" tone="neutral">
       {items.map(({ key, name }) => <ViewTab key={key} value={key} name={name} active={selected === key} />)}
     </ViewTabList>
-    {items.map(({ key, content }) => <Tabs.Panel key={key} value={key} className="grid min-w-0 gap-2">
+    {items.map(({ key, content }) => <Tabs.Panel key={key} value={key} ref={target(parent ? parent + '.' + key : key)} className="grid min-w-0 gap-2">
       {content}
     </Tabs.Panel>)}
   </Tabs.Root>
@@ -41,14 +46,23 @@ function Sections({ scope, dark, label, items }: { scope: string; dark: boolean;
 export function Appearance({ general, appearance, accent }: Props) {
   const { snapshot, issue, saving, apply, setPreview, dark, locale } = appearance
   const { i18n, action, primary, t } = useBuilderLabels(dark)
-  const labels = useMemo(() => setupI18n({ locale, messages }), [locale])
-  const text = (key: keyof typeof messages.en) => labels._(key)
+  const text = useAppearanceLabels(locale)
+  const target = useSettingTarget()
   const label = (id: string) => i18n._('settings.' + id)
   const [patch, edit] = useState<ThemePatch>()
   const dirty = !!patch && Object.keys(patch).length > 0
-  useDraftGuard(dirty)
+  useSettingsDraft(dirty, dirty && saving)
   const [mode, changeMode] = useState<typeof schemes[number]>()
   const layer = general ? 'shared' : 'personal'
+  const request = useSettingRequest()
+  useLayoutEffect(() => {
+    if (sections.some(section => section === request?.[0])) {
+      changeMode(dark ? 'dark' : 'light')
+      edit(previous => previous ?? {})
+    } else if (!dirty) {
+      changeMode(undefined)
+    }
+  }, [request])
   const draft = useMemo(() => {
     if (!snapshot || !patch || general && !snapshot.canManage) return
     // The common preview must not inherit the administrator's personal values.
@@ -102,26 +116,26 @@ export function Appearance({ general, appearance, accent }: Props) {
       onClick={async () => { if (patch && await apply({ base: snapshot, layer, patch })) close() }} />
   </>
   if (!draft || !mode) {
-    const customize = <ButtonControl label={label('customize')} appearance={action} className="justify-self-start"
-      disabled={saving || !!issue || dirty} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit({}) }} />
+    const customize = <div ref={target('customize')}><ButtonControl label={label('customize')} appearance={action} className="justify-self-start"
+      disabled={saving || !!issue || dirty} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit({}) }} /></div>
     if (!general) return <>{error}{customize}</>
     const browser = label('browserDefault')
     return <>
       {error}
       <section className="grid gap-3" inert={saving || !!issue}>
         <p className="text-sm text-muted">{label('defaults')}</p>
-        <h2 className="font-semibold">{label('appearance')}</h2>
-        <Choice dark={dark} label={text('themeChoice')} items={['browser', 'system', ...schemes]}
+        <h2 ref={target('appearance')} className="font-semibold">{label('appearance')}</h2>
+        <div ref={target('mode')}><Choice dark={dark} label={text('themeChoice')} items={['browser', 'system', ...schemes]}
           value={values.mode === 'light' || values.mode === 'dark' || values.mode === 'system' ? values.mode : 'browser'}
           display={key => key === 'light' || key === 'dark' ? text(key) : key === 'system' ? text('systemTheme') : browser}
-          change={key => update('mode', key === 'browser' ? undefined : key)} />
+          change={key => update('mode', key === 'browser' ? undefined : key)} /></div>
         {customize}
-        <h2 className="font-semibold">{label('languageRegion')}</h2>
-        <Choice dark={dark} label={text('languageChoice')} items={['browser', 'ru', 'en']}
+        <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>
+        <div ref={target('locale')}><Choice dark={dark} label={text('languageChoice')} items={['browser', 'ru', 'en']}
           value={values.locale === 'ru' || values.locale === 'en' ? values.locale : 'browser'}
           display={key => key === 'ru' || key === 'en'
             ? text(key === 'ru' ? 'russian' : 'english') + ' · ' + calendarFormats[key].example : browser}
-          change={key => update('locale', key === 'browser' ? undefined : key)} />
+          change={key => update('locale', key === 'browser' ? undefined : key)} /></div>
         {dirty && <div className="flex flex-wrap justify-end gap-2">{actions}</div>}
       </section>
     </>
@@ -133,8 +147,8 @@ export function Appearance({ general, appearance, accent }: Props) {
     return <ButtonControl key={key} appearance={action} label={label('reset') + ' · ' + title}
       iconOnly leading={<IconRestore />} disabled={!Object.hasOwn(values, key)} onClick={() => update(key, undefined)} />
   }
-  function row(key: string, title: string, content: ReactNode) {
-    return <div key={key} className="flex items-center gap-1">
+  function row(key: string, anchor: string, title: string, content: ReactNode) {
+    return <div key={key} ref={target(anchor)} className="flex items-center gap-1">
       <div className="min-w-0 flex-1">{content}</div>
       {resetButton(key, title)}
     </div>
@@ -169,12 +183,12 @@ export function Appearance({ general, appearance, accent }: Props) {
             key: group.label, name: text(`group.${group.label}`),
             content: tab === 'sizes' ? group.sizes.map(key => {
               const label = text(`size.${key}`)
-              return row('sizes.' + key, label, <PreviewSizeRow t={text} dark={dark} label={label}
+              return row('sizes.' + key, tab + '.' + group.label + '.' + key, label, <PreviewSizeRow t={text} dark={dark} label={label}
                 value={shell.sizes[key]} bounds={sizeBounds(key, shell.sizes)} change={next => update('sizes.' + key, next)} />)
             }) : group.colors.map(key => {
               const name = mode + '.colors.' + key
               const label = text(`color.${key}`)
-              return row(name, label, <ShellColorRow t={text} label={label} tone={colors[key]} onChange={value => update(name, value)} />)
+              return row(name, tab + '.' + group.label + '.' + key, label, <ShellColorRow t={text} label={label} tone={colors[key]} onChange={value => update(name, value)} />)
             }),
           }))} />
         </>,
