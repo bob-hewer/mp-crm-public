@@ -14,7 +14,8 @@ type RecordAccess struct {
 	Groups []string
 	ObjectACL
 	// A shared catalog index unless the actor has additional restrictions.
-	restricted map[string]bool
+	restricted    map[string]bool
+	personalLists bool
 }
 
 // Each bit denotes a predicate satisfied by THIS row. Keep fields paired with
@@ -27,7 +28,13 @@ const (
 	ScopeGroup
 	// A restriction on a matched row, never an additional role grant.
 	ScopeListGuest
-	AnyScope = ScopeAll | ScopeOwn | ScopeGroup
+	// Only the immutable owner of a personal list. A shared list never
+	// matches this predicate, even when its creator is the actor.
+	ScopePersonalList
+	// AnyScope covers the ordinary role scopes. PotentialScopes includes
+	// personal operations when describing an object before selecting a row.
+	AnyScope        = ScopeAll | ScopeOwn | ScopeGroup
+	PotentialScopes = AnyScope | ScopePersonalList
 )
 
 // matchingScopes lists the row predicates that independently satisfy this level.
@@ -51,6 +58,24 @@ func writesField(action string) bool {
 	return action == "create" || action == "update" || action == "assign" || action == "relate"
 }
 
+// Personal organization is part of Tasks. Keep any existing role's
+// field and attribute restrictions on operations it already grants.
+func (d RecordAccess) personalScope(action string) RowScopes {
+	if !d.personalLists {
+		return 0
+	}
+	switch action {
+	case "read", "create", "update", "relate", "delete":
+		for _, grant := range d.Grants {
+			if grant.Action == action {
+				return 0
+			}
+		}
+		return ScopePersonalList
+	}
+	return 0
+}
+
 func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attribute string) bool {
 	if matched&ScopeListGuest != 0 {
 		// An invitation covers tasks, not the owner's list settings.
@@ -72,6 +97,14 @@ func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attr
 		return false
 	}
 	action = grantAction(action)
+	if matched&ScopePersonalList != 0 && d.personalScope(action) != 0 {
+		// Only built-in menu settings can be written through this rule.
+		switch field {
+		case "", "name", "icon", "color", "position", "private", "sharingEnabled", "members", "folder", "bookingEnabled":
+			return true
+		}
+		return action == "read" && (field == "board" || field == "owner" || field == "createdBy")
+	}
 	for _, g := range d.Grants {
 		if g.Action != action || matched&matchingScopes(g.Scope) == 0 {
 			continue
@@ -97,8 +130,8 @@ func (d RecordAccess) Scopes(action string) RowScopes {
 	if d.Admin {
 		return ScopeAll
 	}
-	var scopes RowScopes
 	action = grantAction(action)
+	scopes := d.personalScope(action)
 	for _, grant := range d.Grants {
 		if grant.Action == action {
 			scopes |= matchingScopes(grant.Scope)
@@ -113,8 +146,11 @@ func (d RecordAccess) RequiredScopes(action string) RowScopes {
 	if d.Admin {
 		return ScopeAll
 	}
-	var scopes RowScopes
 	action = grantAction(action)
+	scopes := d.personalScope(action)
+	if writesField(action) {
+		scopes |= d.personalScope("read")
+	}
 	for _, grant := range d.Grants {
 		if grant.Action == action {
 			scopes |= grant.requiredScopes()
@@ -152,7 +188,7 @@ func (d RecordAccess) AllowsObject(object, action string) bool {
 			}
 		}
 	}
-	return d.Permits(action, AnyScope, "")
+	return d.Permits(action, PotentialScopes, "")
 }
 
 // Module access and object grants are independent. Shared identities
@@ -208,6 +244,7 @@ func (c *Catalog) RecordPermissions(object string, actor access.Membership) (Rec
 	}
 	d := RecordAccess{Admin: actor.Administrator, Groups: actor.Groups, ObjectACL: policy}
 	d.limitToRead()
+	d.personalLists = object == "TaskList" && len(roles) != 0
 	// Resolve the extra object-wide permission once for all row masks.
 	if protected := c.recordFields[object].protected; protected != nil && d.Scopes(ProtectedFieldsAction)&ScopeAll == 0 {
 		d.restricted = protected

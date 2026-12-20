@@ -83,7 +83,7 @@ func (t *recordTx) querySelection(object string, q *records.Query) (selection, e
 	if q.Fields != nil {
 		plan.fields = make(map[string]bool, len(q.Fields))
 		for _, key := range q.Fields {
-			if _, ok := t.defs.Objects[object].Fields[key]; !ok || plan.fields[key] || !records.ReadableField(t.cat, t.actor, object, key) || !t.decisions[object].Permits("read", metadata.AnyScope, key) {
+			if _, ok := t.defs.Objects[object].Fields[key]; !ok || plan.fields[key] || !records.ReadableField(t.cat, t.actor, object, key) || !t.decisions[object].Permits("read", metadata.PotentialScopes, key) {
 				return plan, records.ErrInvalid
 			}
 			plan.fields[key] = true
@@ -300,7 +300,7 @@ func (t *recordTx) initialQueryChunk(object string, plan selection, related *rel
 		if plan.fields != nil && !plan.fields[field] {
 			continue
 		}
-		if large(f) && records.ReadableField(t.cat, t.actor, object, field) && t.decisions[object].Permits("read", metadata.AnyScope, field) {
+		if large(f) && records.ReadableField(t.cat, t.actor, object, field) && t.decisions[object].Permits("read", metadata.PotentialScopes, field) {
 			return 8
 		}
 	}
@@ -425,7 +425,7 @@ func (t *recordTx) matchTitle(object, search string, plan *selection) (string, e
 func (t *recordTx) readableTitle(object string) string {
 	var title string
 	if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil &&
-		records.ReadableField(t.cat, t.actor, object, title) && t.decisions[object].Permits("read", metadata.AnyScope, title) {
+		records.ReadableField(t.cat, t.actor, object, title) && t.decisions[object].Permits("read", metadata.PotentialScopes, title) {
 		return title
 	}
 	return ""

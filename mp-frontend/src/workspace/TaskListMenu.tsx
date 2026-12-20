@@ -97,7 +97,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
       const ranking = order(group)
       result.push({
         id: 'tasks-' + group, label: group === 'crm' ? labels('crm') : text(group + 'Lists'),
-        add: group !== 'crm' && lists?.actions.includes('create') ?
+        add: group !== 'crm' && lists?.actions.includes('create') && (group === 'personal' || !lists.personalListsOnly) ?
           { label: text(command), onClick: () => show({ command }) } : undefined,
         move: ranking && ((id, index) => {
           if (move.isPending || !ranking.canMove(id)) return

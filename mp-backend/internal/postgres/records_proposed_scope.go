@@ -27,6 +27,22 @@ func (t *recordTx) proposedScopes(g *records.Graph, ref records.Ref, fresh bool,
 		}
 		return g.LinksFrom(ref, field, stored)
 	}
+	if needed&metadata.ScopePersonalList != 0 && ref.Object == "TaskList" {
+		node, ok := g.Lookup(ref)
+		private := false
+		if !fresh {
+			stmt := "SELECT o." + attr("private") + " IS TRUE AND " + t.taskListOwner("o") + "=$2::uuid FROM " + objectTable(ref.Object) + " o WHERE o.id=$1"
+			if err := t.QueryRow(t.ctx, stmt, ref.ID, t.actor.SubjectID).Scan(&private); err != nil {
+				return 0, err
+			}
+		}
+		if ok && node.IsAssigned("private") {
+			private = (fresh || private) && node.Assignments()["private"] == true
+		}
+		if private {
+			mask |= metadata.ScopePersonalList
+		}
+	}
 	if needed&metadata.ScopeOwn != 0 {
 		own := fresh // The repository stamps every inserted node with the authenticated actor.
 		if !fresh {

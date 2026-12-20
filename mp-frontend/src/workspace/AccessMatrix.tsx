@@ -17,13 +17,25 @@ export type AccessRow = {
 }
 
 function AccessLevel({ row, action, dark, field }: { row: AccessRow; action: string; dark: boolean; field?: FieldSummary }) {
-  const { i18n, input } = useBuilderLabels(dark)
+  const { i18n } = useBuilderLabels(dark)
   const level = field ? fieldOperation(row.policy, row.role, action, field) : operation(row.policy, row.role, action)
   if (!level || action === 'assign' && !canAssign(row.policy, row.item)) {
     return <span className="block text-center text-muted">—</span>
   }
-  const { options, value, binary, enabled, inherited } = level
   const label = [i18n._('identity.matrix.' + action), row.name, ...(field ? [caption(field)] : [])].join(' · ')
+  return <AccessChoice dark={dark} label={label} {...level} field={!!field}
+    change={row.change && level.enabled ? next => {
+      const { policy, role, baseline, item } = row
+      row.change?.(field ? changeField({ grants: policy.grants, baseline }, role, action, field, next)
+        : { grants: changeOperation(policy, baseline, role, action, next, item), baseline })
+    } : undefined} />
+}
+
+function AccessChoice({ dark, label, value, binary, options, inherited, field, change }: {
+  dark: boolean; label: string; value: string; binary: boolean; options: string[]; inherited?: string; field?: boolean
+  change?: (next: string) => void
+}) {
+  const { i18n, input } = useBuilderLabels(dark)
   const text = (key: string) => i18n._('identity.matrix.' + (binary && key === 'all' ? 'yes' : key))
   function display(key: string) {
     const effective = key === 'inherit' ? inherited : key
@@ -31,16 +43,13 @@ function AccessLevel({ row, action, dark, field }: { row: AccessRow; action: str
       ? dark ? 'text-emerald-300' : 'text-emerald-700' : 'text-content'
     return <span className={color}>{text(key)}</span>
   }
-  if (!row.change || !enabled) return <div className="px-2.5">{display(value === 'inherit' && inherited ? inherited : value)}</div>
+  if (!change) return <div className="px-2.5">{display(value === 'inherit' && inherited ? inherited : value)}</div>
   return <SelectControl label={label} appearance={{ ...input, size: 'sm', fontSize: 'sm' }}
     width="full" items={options} value={value} emptyLabel={label} renderItem={display}
     triggerClassName={field ? 'min-w-40!' : undefined}
     valueHint={value === 'inherit' && inherited ? text(inherited) : undefined}
     itemLabels={Object.fromEntries(options.map(key => [key, text(key)]))} onValueChange={next => {
-      if (!next || next === value) return
-      const { policy, role, baseline, item } = row
-      row.change?.(field ? changeField({ grants: policy.grants, baseline }, role, action, field, next)
-        : { grants: changeOperation(policy, baseline, role, action, next, item), baseline })
+      if (next && next !== value) change(next)
     }} />
 }
 
@@ -66,12 +75,18 @@ function Exceptions({ row, dark }: { row: AccessRow; dark: boolean }) {
   </details> : null
 }
 
-export function AccessMatrix({ rows, dark, heading }: { rows: AccessRow[]; dark: boolean; heading: string }) {
+type ManagementRow = { key: string; name: string; enabled: boolean; change?: (next: boolean) => void }
+
+export function AccessMatrix({ rows, dark, heading, management = [] }: {
+  rows: AccessRow[]; dark: boolean; heading: string; management?: ManagementRow[]
+}) {
   const { action, b, input, i18n } = useBuilderLabels(dark)
   const [query, search] = useState('')
   const [expanded, expand] = useState<Record<string, boolean>>({})
   const pattern = query.trim().toLocaleLowerCase(i18n.locale)
   const includes = (name: string, key: string) => [name, key].some(text => text.toLocaleLowerCase(i18n.locale).includes(pattern))
+  const manage = i18n._('identity.matrix.manage')
+  const services = management.filter(row => includes(row.name, row.key))
   const matches = rows.flatMap(row => {
     const fields = (row.item?.fields ?? []).filter(field => field.grantActions?.includes('read'))
     const found = pattern ? fields.filter(field => includes(caption(field), field.key)) : []
@@ -84,6 +99,7 @@ export function AccessMatrix({ rows, dark, heading }: { rows: AccessRow[]; dark:
       <AccessLevel dark={dark} row={row} field={field} action={action} />
     </td>)
   }
+  const columnHeading = 'sticky top-0 border-b border-divider bg-elevated px-3 py-2 text-start font-semibold'
   const rowHeading = 'sticky left-0 z-1 min-w-32 border-r border-b border-divider bg-surface px-3 py-2 text-start wrap-anywhere group-hover:bg-elevated'
   const find = i18n._('identity.search')
   return <section className="grid min-w-0 gap-2">
@@ -95,7 +111,7 @@ export function AccessMatrix({ rows, dark, heading }: { rows: AccessRow[]; dark:
       <table aria-label={i18n._('identity.permissions')} className="w-full border-separate border-spacing-0 text-start text-sm">
         <thead>
           <tr>{[heading, ...roleActions.map(action => i18n._('identity.matrix.' + action))].map((name, index) =>
-            <th key={name} scope="col" className={`sticky top-0 border-b border-divider bg-elevated px-3 py-2 text-start font-semibold
+            <th key={name} scope="col" className={`${columnHeading}
               ${index === 0 ? 'left-0 z-10 w-48 border-r' : 'z-1 min-w-28 whitespace-nowrap'}`}>{name}</th>)}</tr>
         </thead>
         <tbody>{matches.map(({ row, fields, open, visible }) => <Fragment key={row.key}>
@@ -120,6 +136,21 @@ export function AccessMatrix({ rows, dark, heading }: { rows: AccessRow[]; dark:
           </tr>)}
         </Fragment>)}</tbody>
       </table>
-    </div> : <p className="text-muted">{i18n._('identity.empty')}</p>}
+    </div> : !services.length && <p className="text-muted">{i18n._('identity.empty')}</p>}
+    {!!services.length && <div className="max-h-[max(10rem,calc(100dvh-18rem))] max-w-xl overflow-auto rounded-md border border-divider">
+      <table aria-label={manage} className="w-full border-separate border-spacing-0 text-start text-sm">
+        <thead><tr>
+          <th scope="col" className={`${columnHeading} left-0 z-10 border-r`}>{heading}</th>
+          <th scope="col" className={`${columnHeading} z-1 w-40 min-w-28`}>{manage}</th>
+        </tr></thead>
+        <tbody>{services.map(row => <tr className="group" key={row.key}>
+          <th scope="row" className={`${rowHeading} font-medium`}>{row.name}</th>
+          <td className="border-b border-divider p-1 group-hover:bg-elevated">
+            <AccessChoice dark={dark} binary label={manage + ' · ' + row.name} options={['none', 'all']}
+              value={row.enabled ? 'all' : 'none'} change={row.change && (next => row.change?.(next === 'all'))} />
+          </td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
   </section>
 }
