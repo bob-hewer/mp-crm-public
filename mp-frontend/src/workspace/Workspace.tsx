@@ -2,7 +2,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
 import {
   IconActivity, IconAdjustments, IconHome, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
-  IconBolt, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
+  IconBolt, IconInbox, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
 import { Activity, lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
@@ -44,6 +44,7 @@ import { categoryName, useResourceSections } from './useResourceSections'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
 import { Tasks } from './Tasks'
+import { useAssignmentList, WorkflowAssignmentCard, WorkflowAssignments } from './WorkflowAssignments'
 import { useTaskLists } from './task-lists'
 import { useTaskMenu } from './TaskListMenu'
 import { taskObjects as taskCatalogs } from './task-model'
@@ -200,11 +201,18 @@ function WorkspaceContent({ session, appearance }: Props) {
   const trashItems = trash ? items.filter(canBrowseTrash) : []
   const current = trash ? trashItems.find(item => item.object === section) : items.find(item => item.object === object)
   const tasks = items.find(item => item.object === 'Task')
-  const taskHome = tasks ? 'tasks' : visible.find(item => taskMenu(item.object))?.object
+  const taskScope = section === 'digest' ? 'inbox' : section ?? 'inbox'
+  const inInbox = object === 'tasks' && taskScope === 'inbox'
+  const assignmentID = inInbox && z.guid().safeParse(routeKey).data
+  // Assignment access follows the workflow. It does not grant list, calendar or Task record access.
+  const assignments = useAssignmentList(result.isSuccess && (inInbox || !tasks && preferences.read.isSuccess), !inInbox)
+  const hasAssignments = !!assignments.rows.length || assignments.query.hasNextPage
+  const taskDirectory = visible.find(item => taskMenu(item.object))?.object
+  const taskHome = tasks || hasAssignments ? 'tasks' : taskDirectory
   const available: Section[] = []
   if (crmEnabled) available.push('crm')
   if (taskHome) available.push('tasks')
-  if (available.length) available.push('calendar')
+  if (crmEnabled || tasks || taskDirectory) available.push('calendar')
   const calendar = object === 'calendar' && available.includes('calendar')
   const AdminScreen = object && Object.hasOwn(adminScreens, object) ? adminScreens[object as keyof typeof adminScreens] : undefined
   const canVisit = (id: string) => {
@@ -226,7 +234,6 @@ function WorkspaceContent({ session, appearance }: Props) {
   const setting = (key: string) => i18n._('settings.' + key)
   const inTasks = object === 'tasks' || !!object && taskMenu(object)
   const selected: Section = calendar ? 'calendar' : inTasks ? 'tasks' : 'crm'
-  const taskScope = section === 'digest' ? 'inbox' : section ?? 'inbox'
   const taskNavigation = useTaskMenu({ dark, csrfToken, preferences, catalog: items, go })
   const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken,
     items.some(item => item.object === 'TaskList'), items, taskNavigation.crm, inTasks)
@@ -365,6 +372,10 @@ function WorkspaceContent({ session, appearance }: Props) {
     }
   } else {
     if (inTasks && tasks) groups.push(...taskNavigation.groups(lists))
+    else if (inInbox || inTasks && hasAssignments) groups.push({
+      id: 'task-filters', label: i18n._('tasks.Task'),
+      items: [{ id: 'inbox', label: i18n._('tasks.inbox'), icon: IconInbox, select: () => go('/tasks/inbox') }],
+    })
     if (inTasks && categoryItem && resourceItem) {
       const entries: ShellMenuGroup['items'] = [...(categories.data?.values() ?? [])].map(row => ({
         id: categoryPath(row.id), label: categoryName(row), icon: IconFolderOpen, select: () => go(categoryPath(row.id)),
@@ -438,6 +449,8 @@ function WorkspaceContent({ session, appearance }: Props) {
     createLabel={category ? planning('newResource') : t('new')}
     onCreate={() => startCreate()} /> : undefined
   const screen = { dark, csrfToken }
+  const assigned = inInbox && (hasAssignments || assignments.query.isError)
+    ? <WorkflowAssignments dark={dark} list={assignments} open={id => go('/tasks/inbox/' + id)} /> : undefined
   const rail = <SectionRail t={labels} section={settings || trash ? undefined : selected} onSection={showSection}
     available={available}>
     <NotificationBell {...screen} labels={labels} ready={!!preferences.read.data} />
@@ -537,10 +550,13 @@ function WorkspaceContent({ session, appearance }: Props) {
                 onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} /></div> :
             object === 'tasks' && tasks ? <>
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
-              <Tasks key={taskScope} {...screen} createAction={createAction} scope={taskScope} open={id => open('Task', id)}
+              <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={id => open('Task', id)}
                 weekStart={taskNavigation.weekStart} boardRequested={taskNavigation.boardTarget === taskScope}
                 onBoardOpened={taskNavigation.clearTarget} catalog={items} preferences={preferences} />
-            </> : calendar ? <>
+            </> : inInbox ? <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
+              {assigned ?? (assignments.query.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+                <p role="status" className="py-6 text-center text-muted">{i18n._('workflows.noTasks')}</p>)}
+            </div> : calendar ? <>
               {!!sourceErrors.length && <Alert dark={dark} tone="error" title={problem(sourceErrors[0].error) + ' · ' + t('retry')}
                 onClick={() => sourceErrors.forEach(item => void item.refetch())} />}
               {preferences.read.isPending || sources.some(item => item.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
@@ -570,6 +586,8 @@ function WorkspaceContent({ session, appearance }: Props) {
             </div>}
         </Suspense>
         </div>
+        {result.isSuccess && assignmentID && <WorkflowAssignmentCard {...screen} key={assignmentID} id={assignmentID}
+          close={() => navigate('/crm/tasks/inbox', { replace: true })} />}
         {result.data && !result.isError && <AnimatePresence>{cards.map((address, index) => {
           const item = items.find(entry => entry.object === address.object)
           const covered = index < cards.length - 1

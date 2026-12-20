@@ -86,6 +86,8 @@ The [display projection](../../mp-frontend/src/workspace/task-fields.ts) combine
 
 ## Browser workspace
 
+The Inbox list displays [workflow assignments](GO_WORKFLOWS.md#workflow-assignments) alongside ordinary tasks. The [assignment card](../../mp-frontend/src/workspace/WorkflowAssignments.tsx) at `/crm/tasks/inbox/{runId}` requests the current question directly and opens the same answer dialog used during launch. The task list and assignments paginate independently. A failed assignment request offers a retry without blocking ordinary tasks. An assignee without access to Task records gets the Inbox entry for pending requests and only the assignment list. Workflow answers and ordinary completion use separate commands. Neither a task checkbox nor dismissing the dialog advances a waiting process.
+
 [Quick entry](../../mp-frontend/src/workspace/TaskQuickForm.tsx) expands downward on focus in the List tab, in an eligible board column and above related tasks on a saved card. The first edit or a control requiring candidate permissions opens a [private creation draft](RECORDS.md#editing-a-server-side-draft). Priority sits beside the title. The lower row uses the card schedule editor and shortcuts for today, tomorrow and next Monday in the user’s time zone. List and card entry add tags and a popover for further fields. Compact board entry supplies the destination. Enter submits from the title. Escape or leaving the whole control, including its popovers, discards the draft without a confirmation.
 
 The list action **Add subtask** focuses quick entry with the parent title above it. A task card uses its own task as the parent. Both keep the parent and its list fixed, and preselect the board and column when visible and writable.

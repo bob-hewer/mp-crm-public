@@ -95,6 +95,15 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 		t.Fatal("incorrect workflow discovery in the authenticated OpenAPI document")
 	}
 	web.call("GET", "/api/web/workflow-inbox", nil, 200, nil)
+	var assignments workflows.Page[workflows.Run]
+	web.call("GET", "/api/web/workflow-inbox?limit=1", nil, 200, &assignments)
+	if assignments.Items == nil || len(assignments.Items) != 0 || assignments.NextCursor != "" {
+		t.Fatal("expected an empty assignment page", assignments)
+	}
+	web.call("GET", "/api/web/workflow-inbox?id="+records.NewID(), nil, 200, nil)
+	for _, query := range []string{"limit=0", "limit=201", "id=unknown", "cursor=invalid", "id=" + records.NewID() + "&cursor=x", "limit=1&limit=2", "assignee=all"} {
+		web.call("GET", "/api/web/workflow-inbox?"+query, nil, 400, nil)
+	}
 	input := object{"values": object{"amount": 3}}
 	var browserID, integrationID string
 	for _, client := range []recordHTTPFixture{web, public} {
