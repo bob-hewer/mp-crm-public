@@ -1029,14 +1029,15 @@ test('tab order and list layout survive a reload without persisting search or ro
   await page.keyboard.press('Escape')
   const rail = page.locator('[data-shell=rail]')
   await rail.getByRole('button', { name: 'Settings' }).click()
-  await expect(page).toHaveURL('/crm/general')
-  await page.getByRole('button', { name: 'Profile', exact: true }).click()
   await expect(page).toHaveURL('/crm/profile')
+  await page.getByRole('button', { name: 'Interface and region', exact: true }).click()
+  await expect(page).toHaveURL('/crm/preferences')
+  await expect(page.getByRole('combobox', { name: 'Kanban column width' })).toBeVisible()
   await rail.getByRole('button', { name: 'CRM', exact: true }).click()
   await expect(page).toHaveURL('/crm/Order')
   await expect(list).toHaveAttribute('aria-selected', 'true')
   await rail.getByRole('button', { name: 'Settings' }).click()
-  await expect(page).toHaveURL('/crm/profile')
+  await expect(page).toHaveURL('/crm/preferences')
 })
 
 test('other views restore the selected fifth tab and persist the full order only after a move', async ({ page }) => {

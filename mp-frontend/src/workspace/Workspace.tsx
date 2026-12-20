@@ -1,8 +1,8 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
 import {
-  IconActivity, IconAdjustments, IconHome, IconArchive, IconHistory, IconServer, IconBook2, IconBriefcase2, IconDatabase, IconDatabaseExport, IconKey, IconLanguage, IconPlayerPlay, IconBuilding, IconCalendarEvent, IconFolderOpen, IconListCheck,
-  IconBolt, IconPalette, IconSettings, IconShield, IconTable, IconUser, IconUserPlus, IconUsers, IconUsersGroup, type Icon,
+  IconBriefcase2, IconBuilding, IconCalendarEvent, IconFolderOpen, IconHome, IconListCheck,
+  IconTable, IconUser, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
 import { Activity, lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
@@ -32,7 +32,7 @@ import type { CatalogItem } from './schema'
 import { catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
 import { catalogGlyph } from '../ui/CatalogIcon'
 import { colorAccent } from '../ui/catalog-colors'
-import { AccountDialog } from './Accounts'
+import { AccountDialog, Accounts } from './Accounts'
 import { cardEntry, PreferencesContext, recordOpening, useWorkspacePreferences, type ViewSource } from './preferences'
 import { ListDimensionsProvider, PendingRecordList } from './PendingRecordList'
 import { Profile, useProfileAvatar } from './Profile'
@@ -50,6 +50,8 @@ import { taskObjects as taskCatalogs } from './task-model'
 import { Trash } from './Trash'
 import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
+import { SettingsTabs } from './SettingsTabs'
+import { identityObjects, settingId, settingsNavigation } from './settings-navigation'
 import { SearchProvider } from './WorkspaceSearch'
 import { useCatalogUpdates } from './catalog-updates'
 import { TagCatalogAdmin } from './tag-catalog'
@@ -73,7 +75,6 @@ type Props = { session: BrowserSession; appearance: ReturnType<typeof useEntryPr
 
 const taskObjects = new Set<string>(['Task', ...taskCatalogs])
 const planningObjects = new Set(['PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy'])
-const identityObjects = new Set(['User', 'Role', 'Group'])
 const defaultIcons = new Map<string, Icon>([
   ['Deal', IconBriefcase2], ['Contact', IconUsers], ['Company', IconBuilding], ['Project', IconFolderOpen],
   ['Task', IconListCheck], ['TaskList', IconUsersGroup], ['TaskFolder', IconFolderOpen],
@@ -207,23 +208,8 @@ function WorkspaceContent({ session, appearance }: Props) {
   if (available.length) available.push('calendar')
   const calendar = object === 'calendar' && available.includes('calendar')
   const AdminScreen = object && Object.hasOwn(adminScreens, object) ? adminScreens[object as keyof typeof adminScreens] : undefined
-  const canVisit = (id: string) => {
-    switch (id) {
-      case 'User': return allowed('users', 'read')
-      case 'Role': case 'Group': return allowed('roles', 'read')
-      case 'audit': return allowed('audit', 'read')
-      case 'storage': return allowed('storage', 'read') || allowed('storage', 'update')
-      case 'jobs': return allowed('jobs', 'read') || allowed('jobs', 'create') || allowed('jobs', 'update')
-      case 'integrations': return allowed('apiKeys', 'read') || allowed('apiKeys', 'create')
-      case 'workflow-actions': return allowed('actions', 'read') || allowed('actions', 'create')
-      case 'settings': case 'catalogs': case 'metadata': case 'localization': return allowed('metadata', 'read')
-      default: return admin
-    }
-  }
-  const isSetting = (key: string) => Object.hasOwn(adminScreens, key) ||
-    ['settings', 'general', 'profile', 'preferences', 'workflows', 'workflow-actions', 'User', 'Role', 'Group'].includes(key)
+  const { groups: settingsGroups, automation, canVisit, isSetting } = settingsNavigation({ admin, allowed, items }, key => i18n._(key))
   const settings = isSetting(object ?? '')
-  const setting = (key: string) => i18n._('settings.' + key)
   const inTasks = object === 'tasks' || !!object && taskMenu(object)
   const selected: Section = calendar ? 'calendar' : inTasks ? 'tasks' : 'crm'
   const taskScope = section === 'digest' ? 'inbox' : section ?? 'inbox'
@@ -276,7 +262,9 @@ function WorkspaceContent({ session, appearance }: Props) {
         if (identityObjects.has(name)) return canVisit(name) ? 'settings' : undefined
         return taskMenu(name) ? 'tasks' : 'crm'
       },
-      setting: id => isSetting(id) && (['general', 'preferences', 'profile', 'workflows'].includes(id) || canVisit(id)),
+      setting: id => isSetting(target.object) && canVisit(id) &&
+        (id !== 'workflows' || !target.section || allowed('automations', 'read')) &&
+        (id !== 'workflow-actions' || !target.edit || allowed('actions', 'read')),
       trash: id => items.some(item => item.object === id && canBrowseTrash(item)),
       tasks: !!tasks, taskSource: id => standalone.some(item => item.object === id && item.tasksEnabled),
     })
@@ -289,12 +277,13 @@ function WorkspaceContent({ session, appearance }: Props) {
     if (section === 'record' && ['taskList', 'calendar', 'relation', 'notification', 'search'].includes(state?.cardSource)) return
     const params = new URLSearchParams(search)
     const target = destination.safeParse({ object, section, key: routeKey,
+      tab: object === 'workflows' ? params.get('tab') ?? undefined : undefined,
       edit: object === 'workflow-actions' ? params.get('edit') ?? undefined : undefined,
       pipelineObject: object === 'workflows' ? params.get('pipelineObject') ?? undefined : undefined })
     if (target.success && resolve(area, target.data)) storage.write('section.' + area, target.data)
   }, [storage, area, object, section, routeKey, search, state, ready, result.data, grants, admin, cards.length])
   function showSection(key: Area) {
-    const target = key === 'crm' ? home : key === 'tasks' ? taskHome : key === 'settings' ? 'general' : key
+    const target = key === 'crm' ? home : key === 'tasks' ? taskHome : key === 'settings' ? 'profile' : key
     const previous = key !== area && storage.read('section.' + key, destination)
     const path = previous && resolve(key, previous)
     if (path) go(path)
@@ -316,38 +305,11 @@ function WorkspaceContent({ session, appearance }: Props) {
       })) })
     }
   } else if (settings) {
-    groups.push({ label: labels('settings'), items: [
-      { id: 'general', label: setting('general'), icon: IconSettings, select: () => go('/general') },
-      { id: 'profile', label: t('profile'), icon: IconUser, select: () => go('/profile') },
-      { id: 'preferences', label: setting('preferences'), icon: IconPalette, select: () => go('/preferences') },
-      { id: 'workflows', label: i18n._('workflows.title'), icon: IconBolt, select: () => go('/workflows') },
-    ] })
-    if (admin || grants) {
-      const users = [
-        { id: 'User', label: setting('users'), icon: IconUser },
-        { id: 'Group', label: setting('groups'), icon: IconUsersGroup },
-        { id: 'Role', label: setting('roles'), icon: IconShield },
-      ]
-      const administration: ShellMenuGroup['items'] = [
-        { id: 'catalogs', label: setting('catalogs'), icon: IconBook2, select: () => go('/settings/catalogs') },
-        { id: 'metadata', label: setting('metadata'), icon: IconDatabase, select: () => go('/settings/metadata') },
-        { id: 'storage', label: setting('storage'), icon: IconServer, select: () => go('/storage') },
-        { id: 'settings', label: t('builder'), icon: IconAdjustments, select: () => go('/settings') },
-        { id: 'localization', label: setting('localization'), icon: IconLanguage, select: () => go('/settings/localization') },
-        { id: 'backup', label: i18n._('backup.title'), icon: IconArchive, select: () => go('/backup') },
-        { id: 'transfer', label: setting('transfer'), icon: IconDatabaseExport, select: () => go('/settings/transfer') },
-        { id: 'integrations', label: i18n._('integrations.title'), icon: IconKey, select: () => go('/integrations') },
-        { id: 'jobs', label: i18n._('operations.jobs'), icon: IconActivity, select: () => go('/jobs') },
-        { id: 'audit', label: i18n._('operations.audit'), icon: IconHistory, select: () => go('/audit') },
-        { id: 'workflow-actions', label: i18n._('workflows.actionSettings'), icon: IconPlayerPlay, select: () => go('/workflow-actions') },
-        ...users.filter(entry => items.some(item => item.object === entry.id))
-          .map(entry => ({ ...entry, select: () => go('/' + entry.id) })),
-        ...(object === 'User' ? [{ id: 'invite', label: i18n._('accounts.invitation'), icon: IconUserPlus, select: () => showAccounts(true) }] : []),
-        { id: 'accounts', label: i18n._('accounts.title'), icon: IconUsers, select: () => showAccounts(true) },
-      ]
-      const permitted = administration.filter(entry => canVisit(entry.id))
-      if (permitted.length) groups.push({ label: setting('administration'), items: permitted })
-    }
+    for (const group of settingsGroups) groups.push({
+      ...group, items: group.items.map(({ id, label, icon, tabs }) => ({
+        id, label, icon, select: () => tabs.length ? go(tabs[0].path) : showAccounts(true),
+      })),
+    })
   } else if (calendar) {
     for (const isTask of [false, true]) {
       const entries = preferences.read.isPending ? [] : calendars.filter(source => !!source.taskScope === isTask)
@@ -422,11 +384,12 @@ function WorkspaceContent({ session, appearance }: Props) {
         category || object === 'tasks' || cards.length ? linkedCard(origin, location) : cardEntry(origin))
     } catch { setFailed(true) } finally { setOpening(false) }
   }
-  const nestedSetting = object === 'settings' && ['catalogs', 'transfer', 'metadata', 'localization'].includes(section ?? '')
-  const currentPage = trash || nestedSetting ? section : object
+  const currentPage = trash ? section : object && settingId(object, section)
   const directory = current && identityObjects.has(current.object)
   const showList = !current?.serviceOnly && (!directory || canVisit(current.object))
-  const activeSetting = settings ? groups.flatMap(group => group.items).find(entry => entry.id === currentPage) : undefined
+  const activeSetting = settings ? settingsGroups.flatMap(group => group.items)
+    .find(entry => object === 'workflows' ? entry === automation : entry.tabs.some(tab => tab.id === currentPage)) : undefined
+  const sectionTabs = activeSetting && ['system', 'dataTransfer', 'access'].includes(activeSetting.id) ? activeSetting : undefined
   const pageTitle = category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
       ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected))
@@ -468,7 +431,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     <TagCatalogAdmin value={admin}>
     <ShellLayout locale={locale} settings={shellSettings} dark={dark} menu={menu} rail={rail}
       sidebar={{
-        t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : currentPage, groups,
+        t: labels, current: category ? categoryPath(category.id) : object === 'tasks' ? taskScope : activeSetting?.id ?? currentPage, groups,
         setWidth,
         account: { name: profile?.name || profile?.login || labels('account'), avatar: accountAvatar,
           toolbar: <LayoutToolbar dark={dark} />,
@@ -497,6 +460,8 @@ function WorkspaceContent({ session, appearance }: Props) {
           <div className="h-full w-1/4 rounded-full bg-accent" />
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <SettingsTabs section={sectionTabs} current={currentPage} go={go} dark={dark}
+          endActions={sectionTabs?.id === 'access' && admin && <Accounts {...screen} />}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
             <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
@@ -512,7 +477,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 </div>} /> :
             object === 'profile' ? <Profile dark={dark} account={account} session={session} /> :
             object === 'workflows' && (!section || allowed('automations', 'read')) ?
-              <Workflows {...screen} admin={admin} items={standalone} workflowKey={section}
+              <Workflows {...screen} navigation={automation} admin={admin} items={standalone} workflowKey={section}
                 canRead={allowed('automations', 'read')} canCreate={allowed('automations', 'create')}
                 canUpdate={allowed('automations', 'update')} canPublish={allowed('triggers', 'update')}
                 canWebhook={allowed('webhooks', 'update')} canAddAction={allowed('actions', 'create')}
@@ -526,11 +491,14 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canManage={object === 'storage' || object === 'jobs' ? allowed(object, 'update') :
                   object === 'integrations' ? allowed('apiKeys', 'update') : admin} /> :
             object === 'workflow-actions' && canVisit(object) ?
-              <WorkflowActions {...screen} admin={admin} items={standalone} canRead={allowed('actions', 'read')}
+              <WorkflowActions {...screen} navigation={automation} admin={admin} items={standalone} canRead={allowed('actions', 'read')}
                 canReadGraph={allowed('automations', 'read')}
                 canCreate={allowed('actions', 'create')} canUpdate={allowed('actions', 'update')} /> :
-            object === 'general' || object === 'preferences' ?
-              <Settings key={object} csrfToken={csrfToken} general={object === 'general'} appearance={appearance} preferences={preferences} /> :
+            object === 'general' && !canVisit(object) ?
+              preferences.read.isPending || !appearance.snapshot && !appearance.failed ? <ShellLoading>{t('loading')}</ShellLoading> :
+                <Navigate replace to={'/crm/preferences' + search + hash} /> :
+            object === 'general' || object === 'preferences' || object === 'notifications' ?
+              <Settings key={object} csrfToken={csrfToken} page={object} appearance={appearance} preferences={preferences} /> :
             object === 'settings' && canVisit(currentPage ?? 'settings') ? <div className="flex-1 overflow-auto p-3">
               <Builder {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
                 onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
@@ -569,6 +537,7 @@ function WorkspaceContent({ session, appearance }: Props) {
               {!object && canVisit('settings') && <ButtonControl label={t('builder')} appearance={action} onClick={() => selectObject()} />}
             </div>}
         </Suspense>
+        </SettingsTabs>
         </div>
         {result.data && !result.isError && <AnimatePresence>{cards.map((address, index) => {
           const item = items.find(entry => entry.object === address.object)

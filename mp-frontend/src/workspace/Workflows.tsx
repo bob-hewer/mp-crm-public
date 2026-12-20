@@ -1,11 +1,12 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { DragDropProvider, PointerSensor, useDraggable } from '@dnd-kit/react'
-import { IconArrowLeft, IconHistory, IconInbox, IconPlayerPlay, IconPlus, IconRefresh, IconRoute, IconTrash } from '@tabler/icons-react'
+import { IconArrowLeft, IconHistory, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { z } from 'zod'
-import { useWorkspaceState } from './workspace-state'
+import { SettingsTabs } from './SettingsTabs'
+import { workflowTab, type SettingsItem } from './settings-navigation'
 import { RecordRequestError, request } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
@@ -34,6 +35,7 @@ import {
 } from './workflow-model'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
+  navigation: SettingsItem
   admin: boolean; items: CatalogItem[]; workflowKey?: string; actionsOnly?: boolean
   canRead?: boolean; canCreate?: boolean; canUpdate?: boolean
   canReadGraph?: boolean; canPublish?: boolean; canWebhook?: boolean; canAddAction?: boolean; canEditAction?: boolean
@@ -83,7 +85,7 @@ export function Workflows(props: Props) {
           !!pipeline, actionsOnly ? '' : 'Untitled-' + String(highest + 1).padStart(2, '0'),
           props.admin || !!actionsOnly || !!props.canAddAction,
         )} /> :
-        !key ? actionsOnly ? <List {...props} /> : <Library {...props} /> :
+        !key ? <Library {...props} /> :
         draft.isError ? <div className="flex flex-wrap items-center gap-2">
           <Link className="crm-link" to={root}>{w('title')}</Link>
           <Alert tone="error" dark={dark} title={problem(draft.error)} />
@@ -93,25 +95,19 @@ export function Workflows(props: Props) {
   </DragDropProvider></FieldSet>
 }
 
-const tabs = { drafts: IconRoute, actions: IconPlayerPlay, inbox: IconInbox, history: IconHistory }
-
 function Library(props: Props) {
-  const { dark, admin } = props
-  const { w } = useWorkflowLabels(dark)
-  const drafts = admin || props.canRead || props.canCreate
-  const [picked, select] = useWorkspaceState('settings.workflows', z.enum(['drafts', 'actions', 'inbox', 'history']).optional(), undefined)
-  const tab = picked && (drafts || picked !== 'drafts') ? picked : drafts ? 'drafts' : 'actions'
-  return <Tabs.Root value={tab} onValueChange={select} className="mx-auto grid max-w-6xl gap-3">
-    <h1 className="text-xl font-semibold">{w('title')}</h1>
-    <ViewTabList label={w('title')} variant="pill" dark={dark}>
-      {Object.entries(tabs).map(([key, icon]) => (key !== 'drafts' || drafts) &&
-        <ViewTab key={key} value={key} icon={icon} name={w(key)} active={tab === key} />)}
-    </ViewTabList>
-    {drafts && <Tabs.Panel value="drafts"><List {...props} /></Tabs.Panel>}
-    <Tabs.Panel value="actions"><Available {...props} tasks={false} /></Tabs.Panel>
-    <Tabs.Panel value="inbox"><Available {...props} tasks /></Tabs.Panel>
-    <Tabs.Panel value="history"><WorkflowHistory dark={dark} csrfToken={props.csrfToken} /></Tabs.Panel>
-  </Tabs.Root>
+  const { dark, actionsOnly, navigation } = props
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const requested = workflowTab.safeParse(params.get('tab')).data
+  const tab = actionsOnly ? 'workflow-actions' :
+    requested ?? (navigation.tabs.some(item => item.id === 'workflows') ? 'workflows' : 'actions')
+  return <SettingsTabs current={tab} section={navigation} dark={dark} go={path => void navigate('/crm' + path)}>
+    <div className="mx-auto grid w-full max-w-6xl gap-3">
+      {tab === 'history' ? <WorkflowHistory dark={dark} csrfToken={props.csrfToken} /> :
+        tab === 'inbox' || tab === 'actions' ? <Available {...props} tasks={tab === 'inbox'} /> : <List {...props} />}
+    </div>
+  </SettingsTabs>
 }
 
 function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }) {

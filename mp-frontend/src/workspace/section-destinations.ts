@@ -2,12 +2,13 @@ import { z } from 'zod'
 import type { Section } from '../ui/shell/shell-labels'
 import { objectKey } from './schema'
 import { taskScopes } from './task-model'
+import { nestedSettings, settingId, workflowTab } from './settings-navigation'
 import { workflowKey } from './workflow-model'
 
 export type Area = Section | 'settings' | 'trash'
 export const destination = z.strictObject({
   object: z.string().max(128), section: z.string().max(132).optional(), key: z.guid().optional(),
-  edit: workflowKey.optional(), pipelineObject: objectKey.optional(),
+  tab: workflowTab.optional(), edit: workflowKey.optional(), pipelineObject: objectKey.optional(),
 })
 type Destination = z.infer<typeof destination>
 
@@ -30,12 +31,13 @@ export function sectionPath(area: Area, target: Destination, access: {
       section.startsWith('crm-') && access.taskSource(section.slice(4))) return '/tasks/' + section
     return
   }
-  if (area === 'settings' && access.setting(object)) {
+  if (area === 'settings' && access.setting(settingId(object, section))) {
     if (object === 'settings' && section && (objectKey.safeParse(section).success ||
-      ['localization', 'catalogs', 'metadata', 'transfer'].includes(section))) return '/settings/' + section
+      section === 'metadata' || nestedSettings.includes(section))) return '/settings/' + section
     if (object === 'workflows' && section && workflowKey.safeParse(section).success) {
       return '/workflows/' + section + (target.pipelineObject ? '?pipelineObject=' + target.pipelineObject : '')
     }
+    if (object === 'workflows' && target.tab) return '/workflows?tab=' + target.tab
     if (object === 'workflow-actions' && target.edit) return '/workflow-actions?edit=' + target.edit
     if (!objectKey.safeParse(object).success) return '/' + object
   }

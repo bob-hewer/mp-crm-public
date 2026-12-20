@@ -50,7 +50,7 @@ The first successful write advances `theme.revision` to 1. A user reading that v
 
 The result contains the common values and `personal.revision` 1. Use the returned documents as the next editing baseline. Serialize saves for each layer. To reset this user's overrides, send `{"themeRevision":1,"revision":1,"values":{}}`. To clear a single override, omit that key while sending the other personal entries. Do not copy the resolved theme into the personal document. That would freeze inherited defaults at their current values.
 
-The browser uses the shared layer for **General settings** and the personal layer for **Preferences**. Resetting sizes and colors removes only the keys recognized by the shell. Mode and language can be reset independently. The personal preferences reset also removes the recognized shell overrides. Unknown entries survive these actions. On conflict, **Reload from server** discards the pending change. **Apply to latest version** reads both documents again and overlays only the pending keys on the new revision. A cancelled preview makes no request.
+The [settings menu](NAVIGATION.md#settings-menu) uses the shared layer for **General** and the personal layer for **Interface and region**. Resetting sizes and colors removes only the keys recognized by the shell. Mode and language can be reset independently. The personal preferences reset also removes the recognized shell overrides. Unknown entries survive these actions. On conflict, **Reload from server** discards the pending change. **Apply to latest version** reads both documents again and overlays only the pending keys on the new revision. A cancelled preview makes no request.
 
 ### Format and conflicts
 
