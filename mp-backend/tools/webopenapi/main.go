@@ -538,11 +538,16 @@ func browserOperation(r endpoint) obj {
 		success["headers"] = obj{"ETag": obj{"required": true, "schema": obj{"type": "string"}}}
 		if r.method == "GET" {
 			headers := success["headers"].(obj)
+			headers["X-Settings-Login-Origin"] = obj{"description": "Prepared origin awaiting administrator sign-in for this restart.", "schema": obj{"type": "string", "format": "uri"}}
 			headers["X-Settings-Restart"] = obj{"description": "Revision of the last restart attempt.", "schema": obj{"type": "string"}}
 			headers["X-Settings-Failure"] = obj{"description": "Safe failure code when the previous version was restored.", "schema": obj{"type": "string"}}
 		}
 		if r.method == "PUT" {
-			responses["202"] = obj{"description": "Restart in progress. Read the active revision and restart outcome with GET.", "content": jsonContent(obj{"type": "object", "required": []string{"revision"}, "properties": obj{"revision": obj{"type": "string"}}})}
+			responses["202"] = obj{"description": "Restart in progress. Read the outcome with GET. If loginOrigin is present, the administrator must sign in there.", "content": jsonContent(obj{
+				"type": "object", "required": []string{"revision"}, "properties": obj{
+					"revision": obj{"type": "string"}, "loginOrigin": obj{"type": "string", "format": "uri"},
+				},
+			})}
 			for _, code := range []string{"400", "409", "413", "415"} {
 				responses[code] = webError(code)
 			}

@@ -53,13 +53,7 @@ func (s *outgoingScenario) receive(count int) {
 		if err != nil {
 			s.Fatal(err)
 		}
-		step, err := s.RunOutgoing(ctx, j)
-		if err != nil || !step.Done {
-			s.Fatal("delivery", err)
-		}
-		if err := s.queue.Finish(ctx, j, step); err != nil {
-			s.Fatal(err)
-		}
+		s.finishDelivery(j)
 	}
 	if len(s.got) != count {
 		s.Fatalf("got %d requests, want %d", len(s.got), count)
@@ -477,5 +471,70 @@ func TestOutgoingRepeatingSchedule(t *testing.T) {
 	}
 	if !cron || !interval {
 		t.Fatal("lost schedule alignment")
+	}
+}
+
+func TestOutgoingPendingOccurrenceKeepsOtherAddress(t *testing.T) {
+	ctx := t.Context()
+	s := watchOutgoing(workflowDB(t))
+	input := twoDestinations()
+	for _, date := range []bool{true, false} {
+		config := strings.Replace(input, `"events":["create"]`, `"dateField":"due","zone":"UTC"`, 1)
+		if !date {
+			config = strings.NewReplacer(`"record"`, `"object"`, `"events":["create"]`, `"startAt":"2020-02-04T12:00:00Z"`, `"bodyMode":"fields","bodyFields":["name"]`, `"bodyMode":"none"`).Replace(input)
+		}
+		rule := s.createRule(config)
+		if date {
+			fCreate(t, s.RecordRepository, s.admin, "Note", map[string]any{"name": "Dispatch", "due": "2020-02-04T12:00:00Z"})
+		}
+		held, err := s.queue.Claim(ctx, []string{integrations.OutgoingOccurrenceKind}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, active := range []bool{false, true} {
+			rule.Additional.Active = active
+			rule, err = s.SaveOutgoing(ctx, s.admin, rule.ID, rule.Revision, rule.RuleSettings)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.RunOutgoingOccurrence(ctx, held); err != nil {
+			t.Fatal(err)
+		}
+		s.receive(1)
+		if s.got[0].URL != "https://receiver.example.test/private-path" {
+			t.Fatal("replayed previous occurrence to restored address")
+		}
+	}
+}
+
+func TestOutgoingFutureOccurrenceUsesCurrentRecipients(t *testing.T) {
+	ctx := t.Context()
+	s := watchOutgoing(workflowDB(t))
+	input := strings.NewReplacer(`"record"`, `"object"`, `"events":["create"]`, `"startAt":"2099-02-04T12:00:00Z"`, `"bodyMode":"fields","bodyFields":["name"]`, `"bodyMode":"none"`).Replace(twoDestinations())
+	rule := s.createRule(input)
+	for _, active := range []bool{false, true} {
+		rule.Additional.Active = active
+		var err error
+		rule, err = s.SaveOutgoing(ctx, s.admin, rule.ID, rule.Revision, rule.RuleSettings)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only the shared timer should exist. Advance it in the disposable queue.
+	tag, err := s.pool.Exec(ctx, `UPDATE mpcrm_jobs.jobs SET due=now() WHERE state='queued' AND kind=$1`, integrations.OutgoingOccurrenceKind)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("duplicate timer", err)
+	}
+	job, err := s.queue.Claim(ctx, []string{integrations.OutgoingOccurrenceKind}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RunOutgoingOccurrence(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	s.receive(2)
+	if s.got[0].URL == s.got[1].URL {
+		t.Fatal("future occurrence duplicated one recipient")
 	}
 }

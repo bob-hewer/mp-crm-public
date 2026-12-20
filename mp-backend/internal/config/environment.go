@@ -33,7 +33,7 @@ type OriginalInput struct {
 
 func (s *startup) originalInput(name, fallback string, secret bool) *OriginalInput {
 	in := s.original[name]
-	if in.Source == "" {
+	if in.Source == "" || name == "HTTP_TRUSTED_ORIGIN" && in.Value == "" {
 		in = input{fallback, "default"}
 	}
 	if secret {

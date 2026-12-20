@@ -83,6 +83,9 @@ func (rt *Router) installationVariables(w http.ResponseWriter, r *http.Request, 
 		revision, rows = rt.environment.Environment()
 		if restart := rt.environment.LastRestart(); restart.Revision != "" {
 			w.Header().Set("X-Settings-Restart", restart.Revision)
+			if restart.LoginOrigin != "" {
+				w.Header().Set("X-Settings-Login-Origin", restart.LoginOrigin)
+			}
 			if restart.Failure != "" {
 				w.Header().Set("X-Settings-Failure", restart.Failure)
 			}
@@ -113,7 +116,11 @@ func (rt *Router) installationVariables(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	if rows == nil {
-		reply(w, http.StatusAccepted, map[string]string{"revision": revision})
+		result := map[string]string{"revision": revision}
+		if restart := rt.environment.LastRestart(); restart.Revision == revision && restart.LoginOrigin != "" {
+			result["loginOrigin"] = restart.LoginOrigin
+		}
+		reply(w, http.StatusAccepted, result)
 		return
 	}
 	// A compressing proxy can rewrite a strong ETag. The browser needs the

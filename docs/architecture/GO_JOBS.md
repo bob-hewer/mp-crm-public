@@ -13,12 +13,14 @@ A group selects which work can run and when it is eligible. A queue is a service
 | Group | Initial queues | Initial release policy | Consumers in this backend |
 | --- | ---: | --- | --- |
 | `workflows` | 2 | Immediate | [Process steps, timers and scheduled occurrences](GO_WORKFLOWS.md) |
-| `webhooks` | 1 | Immediate | [Browser push delivery and subscription expiry](GO_PUSH.md), [outgoing record webhooks](GO_WEBHOOKS.md) |
+| `webhooks` | 2 | Immediate | [Browser push delivery and subscription expiry](GO_PUSH.md), [outgoing record webhooks](GO_WEBHOOKS.md) |
 | `mail` | 1 | Every five minutes, UTC | Reserved for mailbox polling |
 | `bulk` | 1 | Immediate | Record import, export, batch changes, trash retention, [file placement and cleanup](GO_STORAGE.md#placement-and-renames) |
 | `storage` | 1 | Immediate | Recovery of missing or corrupt file copies |
 
 Multiple jobs can wait for the same group. The dispatcher takes a free queue from that group and gives preference to groups that have waited longest since their last dispatch. Additional queues allow more jobs from one group to run concurrently, subject to a daemon-wide limit. Producers supply a group and handler kind. No producer or administrator assigns individual jobs to queue IDs. Pending work survives a restart even in immediate mode.
+
+The dispatcher skips jobs with a `serial_key` already running in that group. It checks under the group lock, after recovering expired claims. [Standalone webhook deliveries](GO_WEBHOOKS.md#standalone-rules) use the rule ID and recipient slot as this key. A slow recipient occupies at most one queue. Unkeyed work retains normal dispatch order. The jobs migration adds a second webhook queue when only one exists and leaves existing queue identities, additional capacity, group activation and release schedules intact.
 
 While application services are active, the local operator can run `mpcrm jobs status` for all groups or `mpcrm jobs status bulk` for one. The command displays queued, running, successful, failed and canceled counts plus the age in seconds of the oldest queued run. `mpcrm --output ndjson jobs status` emits control-protocol frames over the private socket. Read `data.groups` from the successful terminal result frame. Text mode reports one line per group, for example `bulk  queued=2  running=1  succeeded=8  failed=0  canceled=0  oldest=12s`. A group name that does not exist returns a nonzero exit code. These read-only commands never include job input or exported records. Use the web settings API to change capacity or scheduling.
 

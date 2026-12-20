@@ -139,6 +139,11 @@ const definition = z.strictObject({
 })
 export const outgoingSettings = definition.pick({ label: true, object: true, scope: true }).extend({
   trigger, http: stepFields.shape.http.unwrap(), active: z.boolean(),
+  primaryDisabled: z.boolean().optional(),
+  additional: z.strictObject({
+    active: z.boolean(), origin: z.string(), keepURL: z.boolean().optional(),
+    url: z.strictObject({ literal: z.string() }).optional(),
+  }).optional(),
   keepURL: z.boolean().optional(), keepBody: z.boolean().optional(), keepHeaders: z.boolean().optional(),
 })
 

@@ -13,30 +13,40 @@ import (
 )
 
 type outgoingTicket struct {
-	RuleID   string `json:"ruleId"`
-	Revision int64  `json:"revision"`
-	EventID  int64  `json:"eventId,omitempty"`
-	Source   string `json:"source,omitempty"`
-	RecordID string `json:"recordId,omitempty"`
-	Version  int64  `json:"version,omitempty"`
+	Destination string `json:"destination"`
+	RuleID      string `json:"ruleId"`
+	Revision    int64  `json:"revision"`
+	EventID     int64  `json:"eventId,omitempty"`
+	Source      string `json:"source,omitempty"`
+	RecordID    string `json:"recordId,omitempty"`
+	Version     int64  `json:"version,omitempty"`
 }
 
-func (r *RecordRepository) loadOutgoing(t *recordTx, id string, edit bool) (integrations.OutgoingRule, string, error) {
+// Each enabled recipient accepts tickets from its own continuous run
+// of revisions. Zero disables the recipient and nil means it is absent.
+type outgoingPublication struct {
+	actor      string
+	trigger    int64
+	primary    int64
+	additional *int64
+}
+
+func (r *RecordRepository) loadOutgoing(t *recordTx, id string, edit bool) (integrations.OutgoingRule, outgoingPublication, error) {
 	var rule integrations.OutgoingRule
-	var actor string
+	var pub outgoingPublication
 	var sealed []byte
 	rule.ID = id
 	lock := " FOR SHARE"
 	if edit {
 		lock = " FOR UPDATE"
 	}
-	err := t.QueryRow(t.ctx, "SELECT revision,actor::text,label,active,object_key,scope,trigger,sealed FROM "+outgoingRules+" WHERE id=$1"+lock, id).Scan(
-		&rule.Revision, &actor, &rule.Label, &rule.Active, &rule.Object, &rule.Scope, &rule.Trigger, &sealed)
+	err := t.QueryRow(t.ctx, "SELECT revision,actor::text,label,active,object_key,scope,trigger,sealed,primary_since,additional_since,trigger_since FROM "+outgoingRules+" WHERE id=$1"+lock, id).Scan(
+		&rule.Revision, &pub.actor, &rule.Label, &rule.Active, &rule.Object, &rule.Scope, &rule.Trigger, &sealed, &pub.primary, &pub.additional, &pub.trigger)
 	if err != nil {
-		return rule, "", err
+		return rule, pub, err
 	}
-	err = r.outgoing.OpenRule(&rule, actor, sealed)
-	return rule, actor, err
+	err = r.outgoing.OpenRule(&rule, pub.actor, sealed)
+	return rule, pub, err
 }
 
 func (r *RecordRepository) outgoingPayload(t *recordTx, job jobs.Job, ticket outgoingTicket) (workflows.HTTPPayload, error) {
@@ -44,13 +54,30 @@ func (r *RecordRepository) outgoingPayload(t *recordTx, job jobs.Job, ticket out
 	if err := t.outgoingAccess("update"); err != nil {
 		return empty, err
 	}
-	rule, actor, err := r.loadOutgoing(t, ticket.RuleID, false)
+	rule, pub, err := r.loadOutgoing(t, ticket.RuleID, false)
 	if err != nil {
 		return empty, err
 	}
-	if !rule.Active || rule.Revision != ticket.Revision || actor != job.SubjectID {
+	actor := pub.actor
+	if !rule.Active || rule.Revision < ticket.Revision || actor != job.SubjectID {
 		return empty, records.ErrForbidden
 	}
+	// Render and authorize only this recipient. Changes to the other
+	// recipient's allowlist must not interrupt a valid delivery.
+	switch ticket.Destination {
+	case "", "primary":
+		if rule.PrimaryDisabled || pub.primary == 0 || ticket.Revision < pub.primary {
+			return empty, records.ErrForbidden
+		}
+	case "additional":
+		if rule.Additional == nil || !rule.Additional.Active || pub.additional == nil || *pub.additional == 0 || ticket.Revision < *pub.additional {
+			return empty, records.ErrForbidden
+		}
+		rule.HTTP.Origin, rule.HTTP.URL = rule.Additional.Origin, rule.Additional.URL
+	default:
+		return empty, records.ErrInvalid
+	}
+	rule.Additional = nil
 	if err := t.validateOutgoing(rule, r.workflowRequests); err != nil {
 		return empty, err
 	}

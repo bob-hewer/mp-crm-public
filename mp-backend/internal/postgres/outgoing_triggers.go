@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -81,27 +82,33 @@ func (t *recordTx) matchOutgoing(batch []*pendingChange, defs map[string][]outgo
 
 // Every source enters the delivery queue here. Carry only references and
 // the pinned revision, never rendered values or request settings.
-const insertOutgoing = `INSERT INTO mpcrm_jobs.jobs(group_id,kind,subject_id,dedup_key,payload)
- SELECT '` + integrations.OutboundGroup + `','` + integrations.OutgoingKind + `',r.actor::text,r.id::text||':'||s.source_key,
- s.ticket || jsonb_build_object('ruleId',r.id,'revision',r.revision)
- FROM outgoing_sources s JOIN ` + outgoingRules + ` r ON r.id=s.rule_id AND r.revision=s.revision AND r.active
- ORDER BY s.position,r.id`
+// A recipient enabled after a timer was set receives its future ticks,
+// but a past tick processed late must not revive an old delivery.
+const insertOutgoing = `INSERT INTO mpcrm_jobs.jobs(group_id,kind,subject_id,serial_key,dedup_key,payload)
+ SELECT '` + integrations.OutboundGroup + `','` + integrations.OutgoingKind + `',r.actor::text,
+ r.id::text||':'||d.destination,r.id::text||':'||s.source_key||':'||d.destination,
+ s.ticket || jsonb_build_object('ruleId',r.id,'revision',r.revision,'destination',d.destination)
+ FROM outgoing_sources s JOIN ` + outgoingRules + ` r ON r.id=s.rule_id AND s.revision BETWEEN r.trigger_since AND r.revision AND r.active
+ CROSS JOIN LATERAL (VALUES ('primary',r.primary_since,r.primary_started),
+   ('additional',r.additional_since,r.additional_started)) d(destination,since,started)
+ WHERE d.since>0 AND (d.since<=s.revision OR s.due>=d.started)
+ ORDER BY s.position,r.id,d.destination DESC`
 
 const enqueueOutgoing = `, outgoing_sources AS (
- SELECT a.rule_id,a.revision,h.event_id AS position,h.event_id::text AS source_key,
+ SELECT a.rule_id,a.revision,h.event_id AS position,h.event_id::text AS source_key,NULL::timestamptz AS due,
  jsonb_build_object('eventId',h.event_id,'source',a.source) AS ticket
  FROM jsonb_to_recordset($%d::jsonb) AS a(rule_id uuid,record_id uuid,revision bigint,source text)
  JOIN inserted h ON h.record_id=a.record_id
 ), outgoing AS (` + insertOutgoing + `)`
 
-func (t *recordTx) queueOutgoing(ticket outgoingTicket, key string) error {
+func (t *recordTx) queueOutgoing(ticket outgoingTicket, key string, due *time.Time) error {
 	raw, err := json.Marshal(ticket)
 	if err != nil {
 		return err
 	}
 	_, err = t.Exec(t.ctx, `WITH outgoing_sources AS (
- SELECT $1::uuid AS rule_id,$2::bigint AS revision,1 AS position,$3::text AS source_key,$4::jsonb AS ticket)
- `+insertOutgoing, ticket.RuleID, ticket.Revision, key, raw)
+ SELECT $1::uuid AS rule_id,$2::bigint AS revision,1 AS position,$3::text AS source_key,$4::jsonb AS ticket,$5::timestamptz AS due)
+ `+insertOutgoing, ticket.RuleID, ticket.Revision, key, raw, due)
 	return err
 }
 
@@ -141,7 +148,7 @@ func (t *recordTx) notifyOutgoingView(opening *pendingChange, defs []outgoingTri
 			}
 		}
 		ticket := outgoingTicket{RuleID: d.id, Revision: d.revision, Source: "read", RecordID: opening.ID, Version: version}
-		if err := t.queueOutgoing(ticket, records.NewID()); err != nil {
+		if err := t.queueOutgoing(ticket, records.NewID(), nil); err != nil {
 			return err
 		}
 	}

@@ -263,15 +263,18 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	ruleTrigger := object(automatic)
 	ruleTrigger["description"] = "Record scope accepts event conditions, date fields and pipeline transitions. Object scope requires a cron or calendar schedule."
 	createRule := obj{"label": text, "active": flag, "object": text, "scope": enum("record", "object"), "trigger": ruleTrigger,
-		"http": object(direct, "origin", "method", "url")}
+		"http": object(direct, "origin", "method", "url"), "primaryDisabled": flag,
+		"additional": object(obj{"active": flag, "origin": text, "url": direct["url"]}, "active", "origin", "url")}
 	editRule := maps.Clone(createRule)
 	maps.Copy(editRule, obj{"revision": ref("RecordVersion"), "http": object(direct, "origin", "method"),
-		"keepURL": flag, "keepBody": flag, "keepHeaders": flag})
+		"keepURL": flag, "keepBody": flag, "keepHeaders": flag,
+		"additional": object(obj{"active": flag, "origin": text, "url": direct["url"], "keepURL": flag}, "active", "origin")})
 	visibleRule := maps.Clone(editRule)
 	visibleRule["id"] = ref("RecordId")
 	visibleRule["http"] = object(safe, "origin", "method")
-	overview := object(obj{"id": ref("RecordId"), "revision": ref("RecordVersion"), "active": flag, "label": text, "object": text}, "id", "revision", "active", "label", "object")
-	delivery := object(obj{"id": ref("RecordId"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled"), "status": obj{"type": "integer"}}, "id", "at", "state")
+	visibleRule["additional"] = object(obj{"active": flag, "origin": text, "keepURL": flag}, "active", "origin", "keepURL")
+	overview := object(obj{"id": ref("RecordId"), "revision": ref("RecordVersion"), "active": flag, "label": text, "object": text, "primaryDisabled": flag, "additionalActive": flag}, "id", "revision", "active", "label", "object")
+	delivery := object(obj{"id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
 	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	return map[string]obj{
 		"OutgoingPage":          object(obj{"items": list(overview), "more": flag, "origins": list(text)}, "items", "more"),

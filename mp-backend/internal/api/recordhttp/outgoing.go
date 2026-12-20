@@ -116,6 +116,12 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 			return Result{}, records.ErrInvalid
 		}
 	}
+	if raw, present := body["additional"]; present {
+		destination, ok := raw.(map[string]any)
+		if !ok || destination["active"] == nil || destination["origin"] == nil {
+			return Result{}, records.ErrInvalid
+		}
+	}
 	var input integrations.RuleSettings
 	raw, err := json.Marshal(body)
 	if err != nil || jsonv2.Unmarshal(raw, &input, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
