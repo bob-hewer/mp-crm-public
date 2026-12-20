@@ -23,12 +23,23 @@ type Server struct {
 
 // Listen binds before returning so an address conflict is a startup error.
 func Listen(address string, web, public http.Handler) (*Server, error) {
+	return ListenChecked(address, web, public, nil)
+}
+
+// ListenChecked reserves the real socket before committing a startup change.
+// No request can observe the trial handlers before the check succeeds.
+func ListenChecked(address string, web, public http.Handler, check func() error) (*Server, error) {
 	if web == nil || public == nil {
 		return nil, errors.New("both web and public API handlers are required")
 	}
 	ln, err := net.Listen("tcp", address)
 	if err != nil {
 		return nil, err
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return nil, errors.Join(err, ln.Close())
+		}
 	}
 	s := &Server{
 		http: &http.Server{

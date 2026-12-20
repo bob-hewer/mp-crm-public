@@ -17,6 +17,7 @@ type Settings struct {
 	revision  string
 	persisted string
 	current   Config
+	restart   *Restart
 }
 
 type Change struct {
@@ -28,13 +29,22 @@ type Change struct {
 var ErrInvalidChange = errors.New("invalid installation settings change")
 var ErrSettingsConflict = errors.New("installation settings changed")
 
-type InvalidSetting struct{ Name string }
+type InvalidSetting struct{ Name, Code string }
 
 func (e *InvalidSetting) Error() string {
-	return e.Name + " must contain 1 to 1024 printable ASCII characters without spaces"
+	if e.Code == "invalid_workflow_origins" {
+		return e.Name + " requires comma-separated public HTTPS origins without a port, path or credentials"
+	}
+	if e.Code == "invalid_oauth_credential" {
+		return e.Name + " must contain 1 to 1024 printable ASCII characters without spaces"
+	}
+	return e.Name + ": " + e.Code
 }
 
 func editable(name string) bool {
+	if name == "WORKFLOW_HTTP_ORIGINS" {
+		return true
+	}
 	for _, provider := range oauthProviders {
 		if name == provider.id || name == provider.secret {
 			return true
@@ -54,7 +64,7 @@ func OpenSettings(path, stateDir string) (*Settings, error) {
 	}
 	s := &Settings{
 		path: path, dir: stateDir, original: make(map[string]input), overrides: make(map[string]string),
-		revision: saved.Revision, persisted: saved.Revision,
+		revision: saved.Revision, persisted: saved.Revision, restart: saved.Restart,
 	}
 	for name, in := range saved.Inputs {
 		// The accepted version records the complete working set. Only explicit
@@ -106,20 +116,22 @@ func (s *Settings) Environment() (string, []Variable) {
 	return s.revision, s.current.Environment(s.dir)
 }
 
-func (s *Settings) Save(revision string, changes []Change) (string, []Variable, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// Prepare parses a complete prospective configuration against the frozen
+// startup inputs. The caller may inspect it without affecting current readers.
+func (s *Settings) Prepare(revision string, changes []Change) (*Settings, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if revision == "" || len(changes) == 0 {
-		return "", nil, ErrInvalidChange
+		return nil, false, ErrInvalidChange
 	}
 	if revision != s.revision {
-		return "", nil, ErrSettingsConflict
+		return nil, false, ErrSettingsConflict
 	}
 	seen := make(map[string]bool)
 	overrides := maps.Clone(s.overrides)
 	for _, change := range changes {
 		if !editable(change.Name) || seen[change.Name] || change.Reset == (change.Value != nil) {
-			return "", nil, ErrInvalidChange
+			return nil, false, ErrInvalidChange
 		}
 		seen[change.Name] = true
 		if change.Reset {
@@ -130,13 +142,37 @@ func (s *Settings) Save(revision string, changes []Change) (string, []Variable, 
 	}
 	next, err := validate(s.path, startup{original: s.original, frozen: true, overrides: overrides})
 	if err != nil {
+		return nil, false, err
+	}
+	return &Settings{
+		path: s.path, dir: s.dir, original: s.original, current: next, overrides: overrides,
+		revision: rand.Text(), persisted: s.persisted,
+	}, seen["WORKFLOW_HTTP_ORIGINS"], nil
+}
+
+func (s *Settings) Save(revision string, changes []Change) (string, []Variable, error) {
+	next, restart, err := s.Prepare(revision, changes)
+	if err != nil {
 		return "", nil, err
 	}
-	saved := accepted{Revision: rand.Text(), Inputs: s.workingSet(overrides)}
+	if restart {
+		return "", nil, ErrInvalidChange
+	}
+	return s.Publish(revision, next)
+}
+
+func (s *Settings) Publish(revision string, next *Settings) (string, []Variable, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if revision != s.revision {
+		return "", nil, ErrSettingsConflict
+	}
+	saved := accepted{Revision: next.revision, Inputs: next.workingSet(next.overrides)}
 	if err := writeAccepted(s.dir, s.persisted, saved); err != nil {
 		return "", nil, err
 	}
 	s.persisted = saved.Revision
-	s.current, s.overrides, s.revision = next, overrides, saved.Revision
-	return s.revision, next.Environment(s.dir), nil
+	s.restart = nil
+	s.current, s.overrides, s.revision = next.current, next.overrides, saved.Revision
+	return s.revision, s.current.Environment(s.dir), nil
 }

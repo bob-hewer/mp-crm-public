@@ -1,0 +1,296 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+
+	"mpcrm/internal/cli"
+	testmetadata "mpcrm/internal/testutil/metadata"
+)
+
+const settingsURL = "/api/web/admin/environment"
+
+type settingsFixture struct {
+	browser  browserIAMClient
+	process  *testProcess
+	csrf     string
+	revision string
+}
+
+func settingsServer(t *testing.T) settingsFixture {
+	t.Helper()
+	if os.Getenv("MPCRM_TEST_SESSION_STORAGE") != "1" {
+		t.Skip("requires isolated PostgreSQL and Redis")
+	}
+	db := testmetadata.Database(t).Config().ConnConfig
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	t.Cleanup(cancel)
+	const origin = "http://crm.example.com"
+	for key, value := range map[string]string{
+		"DB_HOST": db.Host, "DB_PORT": strconv.Itoa(int(db.Port)), "DB_USER": db.User, "DB_PASSWORD": db.Password, "DB_NAME": db.Database,
+		"XDG_STATE_HOME": t.TempDir(), "METADATA_DIR": t.TempDir(), "STORAGE_DIR": t.TempDir(),
+		"HTTP_ENABLED": "true", "HTTP_TRUSTED_ORIGIN": origin, "WORKFLOW_HTTP_ORIGINS": "https://original.example.org",
+	} {
+		t.Setenv(key, value)
+	}
+	i, err := loadInstallation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = i.migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.cfg.HTTPAddress = ln.Addr().String()
+	ln.Close()
+	a, err := i.open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	process := serveApp(t, a, io.Discard)
+	jar, _ := cookiejar.New(nil)
+	b := browserIAMClient{t: t, ctx: ctx, origin: origin, base: "http://" + i.cfg.HTTPAddress, client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+	var session struct{ CSRFToken string }
+	credentials, _ := json.Marshal(map[string]string{"login": "settings@example.com", "password": rand.Text()})
+	const iam = "/api/web/iam/"
+	b.call("POST", iam+"register", "", credentials, 201, nil)
+	b.call("POST", iam+"login/challenge", "", nil, 200, &session)
+	b.call("POST", iam+"login", session.CSRFToken, credentials, 200, &session)
+	revision := b.call("GET", settingsURL, "", nil, 200, nil).Get("ETag")
+	return settingsFixture{b, process, session.CSRFToken, revision}
+}
+
+func (f settingsFixture) save(status int, reply any) {
+	f.browser.t.Helper()
+	data := fmt.Sprintf(`{"revision":%s,"changes":[{"name":"WORKFLOW_HTTP_ORIGINS","value":"https://approved.example.org"},{"name":"GOOGLE_OAUTH_CLIENT_ID","value":"new-client"}]}`, f.revision)
+	f.browser.call("PUT", settingsURL, f.csrf, []byte(data), status, reply)
+}
+
+func (f settingsFixture) status() map[string]any {
+	f.browser.t.Helper()
+	var result map[string]any
+	err := f.process.call(f.browser.ctx, func(frame cli.Frame) error {
+		if frame.Type == "result" {
+			result, _ = frame.Data.(map[string]any)
+		}
+		return nil
+	}, "status")
+	if err != nil {
+		f.browser.t.Fatal(err)
+	}
+	return result
+}
+
+func TestInstallationRestartChecksBeforeStopping(t *testing.T) {
+	f := settingsServer(t)
+	// Simulate a required resource disappearing after startup.
+	key := os.Getenv("XDG_STATE_HOME") + "/mpcrm/webhooks/key"
+	if err := os.Rename(key, key+".held"); err != nil {
+		t.Fatal(err)
+	}
+	var problem struct {
+		Issues []struct{ Field, Code string }
+	}
+	f.save(400, &problem)
+	if len(problem.Issues) != 1 || problem.Issues[0].Field != "WORKFLOW_HTTP_ORIGINS" || problem.Issues[0].Code != "installation_unavailable" {
+		t.Fatalf("missing resource diagnostic: %+v", problem)
+	}
+	if current := f.browser.call("GET", settingsURL, "", nil, 200, nil).Get("ETag"); current != f.revision || f.status()["applicationState"] != "ready" {
+		t.Fatal("failed checks stopped CRM or partially applied the batch")
+	}
+}
+
+func (f settingsFixture) waitForState(want string) map[string]any {
+	f.browser.t.Helper()
+	for {
+		status := f.status()
+		if want == "ready" && status["applicationState"] == "start_pending" {
+			f.browser.t.Fatalf("restart failed: %+v", status)
+		}
+		if status["applicationState"] == want {
+			return status
+		}
+		select {
+		case <-f.browser.ctx.Done():
+			f.browser.t.Fatalf("expected %s, last status %+v", want, status)
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+func (f settingsFixture) origins(want string) {
+	f.browser.t.Helper()
+	var data struct{ Origins []string }
+	f.browser.call("GET", "/api/web/admin/workflows/http-origins", "", nil, 200, &data)
+	if len(data.Origins) != 1 || data.Origins[0] != want {
+		f.browser.t.Fatal("workflow service did not use the expected origin")
+	}
+}
+
+func TestInstallationRestartConfirmsAndKeepsLogin(t *testing.T) {
+	f := settingsServer(t)
+	var attempt struct{ Revision string }
+	f.save(202, &attempt)
+	status := f.waitForState("ready")
+	if attempt.Revision == "" || status["settingsRevision"] != attempt.Revision || status["settingsFailure"] != nil {
+		t.Fatalf("unexpected result %+v", status)
+	}
+	var auth struct{ State, CSRFToken string }
+	f.browser.call("GET", "/api/web/iam/auth", "", nil, 200, &auth)
+	if auth.State != "authenticated" || auth.CSRFToken != f.csrf {
+		t.Fatal("lost session")
+	}
+	headers := f.browser.call("GET", settingsURL, "", nil, 200, nil)
+	if headers.Get("ETag") != strconv.Quote(attempt.Revision) || headers.Get("X-Settings-Restart") != attempt.Revision {
+		t.Fatal("browser and operator disagree")
+	}
+	f.origins("https://approved.example.org")
+	f.save(409, nil)
+	// A manual stop and resume must also use the accepted version.
+	for _, cmd := range []string{"enter", "leave"} {
+		if err := f.process.call(f.browser.ctx, nil, "maintenance", cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.origins("https://approved.example.org")
+}
+
+// Hold a real command across the drain to introduce a fault after preflight,
+// without racing the service restart or relying on a particular startup speed.
+func (f settingsFixture) beginRestart() (string, context.CancelFunc) {
+	t := f.browser.t
+	t.Helper()
+	ctx, release := context.WithCancel(f.browser.ctx)
+	t.Cleanup(release)
+	admitted := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- f.process.call(ctx, func(frame cli.Frame) error {
+			select {
+			case admitted <- struct{}{}:
+			default:
+			}
+			return nil
+		}, "echo", "-t", "hold", "-n", "1000", "--interval-ms", "100")
+	}()
+	select {
+	case <-admitted:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	var attempt struct{ Revision string }
+	f.save(202, &attempt)
+	if f.status()["applicationState"] != "applying_settings" {
+		t.Fatal("missing restart progress")
+	}
+	return attempt.Revision, release
+}
+
+func TestInstallationRestartRejectsLostTrialAndReturnsToAccepted(t *testing.T) {
+	f := settingsServer(t)
+	attempt, release := f.beginRestart()
+	if err := os.Remove(os.Getenv("XDG_STATE_HOME") + "/mpcrm/settings/trial"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	status := f.waitForState("ready")
+	if status["settingsFailure"] != "settings_unavailable" || status["settingsRestart"] != attempt {
+		t.Fatalf("unexpected status %+v", status)
+	}
+	headers := f.browser.call("GET", settingsURL, "", nil, 200, nil)
+	if headers.Get("ETag") != f.revision || headers.Get("X-Settings-Failure") != "settings_unavailable" || headers.Get("X-Settings-Restart") != attempt {
+		t.Fatal("browser and operator disagree on rollback")
+	}
+	f.origins("https://original.example.org")
+}
+
+func TestInstallationRestartInterruptedDuringDrain(t *testing.T) {
+	f := settingsServer(t)
+	attempt, _ := f.beginRestart()
+	if err := f.process.call(f.browser.ctx, nil, "shutdown"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-f.process.result; err != nil {
+		t.Fatal(err)
+	}
+	// On a subsequent daemon start even the accepted connection can be down.
+	// Keep operator control without replaying the trial or looping on startup.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := os.Getenv("REDIS_PORT")
+	t.Setenv("REDIS_PORT", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
+	listener.Close()
+	for launch := range 2 {
+		i, err := loadInstallation()
+		if err != nil {
+			t.Fatal(err)
+		}
+		i.cfg.HTTPAddress = f.browser.base[len("http://"):]
+		a, err := i.open(f.browser.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.process = serveApp(t, a, io.Discard)
+		// Browser access can be unavailable, so inspect only the daemon socket.
+		status := f.status()
+		if status["settingsRestart"] != attempt || status["settingsFailure"] != "interrupted" {
+			t.Fatalf("lost interrupted attempt: %+v", status)
+		}
+		if launch == 0 {
+			if status["applicationState"] != "start_pending" || status["lastError"] != "Previous settings retained. Cannot resume CRM (redis_unavailable)." {
+				t.Fatalf("expected safe offline status: %+v", status)
+			}
+			if err := f.process.call(f.browser.ctx, nil, "shutdown"); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-f.process.result; err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("REDIS_PORT", port)
+		} else {
+			if status["applicationState"] != "ready" || strconv.Quote(status["settingsRevision"].(string)) != f.revision {
+				t.Fatalf("wrong working version: %+v", status)
+			}
+			f.origins("https://original.example.org")
+		}
+	}
+}
+
+func TestInstallationRestartWaitsForOperatorWhenRecoveryFails(t *testing.T) {
+	f := settingsServer(t)
+	attempt, release := f.beginRestart()
+	key := os.Getenv("XDG_STATE_HOME") + "/mpcrm/webhooks/key"
+	if err := os.Rename(key, key+".held"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	status := f.waitForState("start_pending")
+	if status["settingsRestart"] != attempt || status["settingsFailure"] != "installation_unavailable" || status["lastError"] == nil {
+		t.Fatalf("incomplete recovery status %+v", status)
+	}
+	if err := os.Rename(key+".held", key); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.process.call(f.browser.ctx, nil, "maintenance", "leave"); err != nil {
+		t.Fatal(err)
+	}
+	f.origins("https://original.example.org")
+	if h := f.browser.call("GET", settingsURL, "", nil, 200, nil); h.Get("ETag") != f.revision || h.Get("X-Settings-Restart") != attempt {
+		t.Fatal("failed trial was retried")
+	}
+}

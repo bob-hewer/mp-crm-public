@@ -608,3 +608,79 @@ test.describe('narrow storage catalog', () => {
     await expect(page.getByLabel('Токен доступа')).toHaveValue('')
   })
 })
+
+test('workflow origins wait through a restart and reload System once without repeating Save', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  const field = 'WORKFLOW_HTTP_ORIGINS'
+  const original = 'https://original.example.org'
+  const proposed = 'https://approved.example.org'
+  let writes = 0
+  let navigations = 0
+  let ready = false
+  page.on('request', request => { if (request.isNavigationRequest() && request.url().endsWith('/crm/environment')) navigations++ })
+  await page.route('**/api/web/admin/environment', route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      writes++
+      expect(request.postDataJSON()).toEqual({ revision: 'current', changes: [{ name: field, value: proposed }] })
+      return route.fulfill({ status: 202, json: { revision: 'trial' } })
+    }
+    if (writes && !ready) return route.abort('connectionrefused')
+    return route.fulfill({
+      headers: ready ? { ETag: '"trial"', 'X-Settings-Restart': 'trial' } : { ETag: '"current"' },
+      json: [{ name: field, value: ready ? proposed : original, source: ready ? 'override' : 'process',
+        original: ready ? { source: 'process', value: original } : undefined, default: '', pending: null, apply: 'restart' }],
+    })
+  })
+  await page.goto('/crm/environment')
+  const area = page.getByTestId('work-area')
+  const input = area.getByLabel(field, { exact: true })
+  const save = area.getByRole('button', { name: 'Save', exact: true })
+  await input.fill(proposed)
+  await save.click()
+  await expect(area.getByRole('status')).toContainText('Waiting for CRM')
+  await expect(input).toHaveValue(proposed)
+  await expect(save).toBeDisabled()
+  expect(navigations).toBe(1)
+  ready = true
+  await expect(area.getByText('Changes applied', { exact: true })).toBeVisible()
+  await expect(area.getByText(proposed, { exact: true })).toBeVisible()
+  await expect(area.getByText(original, { exact: true })).toBeVisible()
+  await expect(area.getByText('Process environment', { exact: true })).toBeVisible()
+  await expect(input).toHaveValue('')
+  expect(navigations).toBe(2)
+  expect(writes).toBe(1)
+})
+
+test('System reads the rollback reason after losing the save response at the proxy', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  const field = 'WORKFLOW_HTTP_ORIGINS'
+  let writes = 0
+  await page.route('**/api/web/admin/environment', route => {
+    if (route.request().method() === 'PUT') {
+      writes++
+      return route.fulfill({ status: 503, body: 'Service unavailable' })
+    }
+    return route.fulfill({
+      headers: writes ? { ETag: '"current"', 'X-Settings-Restart': 'trial', 'X-Settings-Failure': 'interrupted' } : { ETag: '"current"' },
+      json: [{ name: field, value: 'https://previous.example.org', source: 'process', default: '', pending: null, apply: 'restart' }],
+    })
+  })
+  await page.goto('/crm/environment')
+  const area = page.getByTestId('work-area')
+  const input = area.getByLabel(field, { exact: true })
+  await input.fill('https://trial.example.org')
+  await area.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(area.getByRole('alert')).toContainText('CRM restored the previous settings. The restart was interrupted.')
+  await expect(area.getByText('https://previous.example.org', { exact: true })).toBeVisible()
+  await expect(input).toHaveValue('')
+  expect(writes).toBe(1)
+})
