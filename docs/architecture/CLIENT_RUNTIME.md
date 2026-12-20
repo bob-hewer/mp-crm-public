@@ -38,6 +38,8 @@ On `tasks`, the listener refreshes open task selections, CRM card counts, links 
 
 A visible tab rechecks access after sleep, network recovery and page restoration. A broken stream reconnects with backoff up to 30 seconds. While reconnecting, the tab also rechecks by HTTP every 30 seconds. A revoked session goes through the entry check. Frames from retired sockets are ignored. Directory dialogs remain mounted across table replacements. Clean object and role forms adopt fresh revisions. Pending input retains its own baseline and a role publication during editing requires a conflict decision. See [preference autosave](PREFERENCES.md#preference-autosave) for per-setting comparisons.
 
+When applying [installation settings](../ARCHITECTURE.md#installation-variables) that restart HTTP, the initiating tab retries background session checks on a lost connection or a proxy 502, 503 or 504. This starts with the save itself because the personal socket can close before the save response arrives. The editor keeps polling the authorized status without resending the write. A revocation or a 401 or 403 from the operation clears the current session view and requires a fresh access check. Other tabs and ordinary saves use the usual entry checks.
+
 #### Leaving autosaved settings
 
 The [entry point](../../mp-frontend/src/main.tsx) creates a React Router data router. Each authenticated workspace mounts one [AutosaveNavigation](../../mp-frontend/src/workspace/AutosaveNavigation.tsx) with a single `useBlocker` for links, programmatic navigation including global search, and Back or Forward. A session change unmounts the blocker and drops its pending destination. Session checks and access revocation remain independent of saving.
