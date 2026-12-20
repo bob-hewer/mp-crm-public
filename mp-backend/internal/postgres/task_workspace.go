@@ -232,7 +232,7 @@ func (r *RecordRepository) TaskPlan(ctx context.Context, p access.Principal, edi
 			if err := t.scheduleTasks(true); err != nil {
 				return err
 			}
-			if err := t.validateResourceTasks(); err != nil {
+			if err := t.validateResourceTasks(false); err != nil {
 				return err
 			}
 		}

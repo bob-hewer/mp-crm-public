@@ -137,9 +137,6 @@ func (r *RecordRepository) ResourceCalendar(ctx context.Context, p access.Princi
 
 func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Principal, source planning.Backlog) (records.QueryPage, error) {
 	q := records.Query{Limit: source.Limit, Cursor: source.Cursor, Filter: json.RawMessage(`{"op":"and","args":[{"field":"status","op":"oneOf","value":["open","in_progress"]},{"op":"or","args":[{"field":"start","op":"isNull"},{"field":"end","op":"isNull"}]}]}`)}
-	if source.SourceObject == "" && source.ListID == "" {
-		return r.Query(ctx, p, "Task", q)
-	}
 	if q.Limit == 0 {
 		q.Limit = records.DefaultPageSize
 	}
@@ -155,6 +152,9 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 		if err != nil {
 			return err
 		}
+		if err := t.scopeBookingBoards(&plan); err != nil {
+			return err
+		}
 		if source.SourceObject != "" {
 			if !t.cat.BookingEnabled(source.SourceObject) {
 				return records.ErrInvalid
@@ -162,7 +162,7 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 			if err := t.scopeCRMTasks(&plan, source.SourceObject); err != nil {
 				return err
 			}
-		} else {
+		} else if source.ListID != "" {
 			if err := t.planningRead("TaskList", []string{source.ListID}, "bookingEnabled"); err != nil {
 				return err
 			}
@@ -188,6 +188,34 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 		return err
 	})
 	return page, err
+}
+
+// The source controls which workspace the picker searches. Only a readable
+// board with a nonempty resource selection can contribute tasks to a page.
+func (t *recordTx) scopeBookingBoards(plan *selection) error {
+	if err := t.allow("TaskBoard", "read"); err != nil {
+		return err
+	}
+	visible := func(object, field string) (string, error) {
+		link, err := t.cat.QueryLink(object, field)
+		if err != nil {
+			return "", records.ErrInvalid
+		}
+		return t.queryVisibility(object, link, &plan.args)
+	}
+	board, err := visible("Task", "board")
+	if err != nil {
+		return err
+	}
+	resources, err := visible("TaskBoard", "resources")
+	if err != nil {
+		return err
+	}
+	read := t.scopeFilter("TaskBoard", t.decisions["TaskBoard"], "read", &plan.args)
+	plan.from += " AND (" + board + ") AND o." + attr("boardId") + " IN (SELECT o.id FROM " + objectTable("TaskBoard") + " o JOIN " +
+		edgeTable("TaskBoard", "resources") + " req ON req.source_id=o.id WHERE " + activeKeyPredicate("TaskBoard", "o") +
+		"(" + read + ") AND (" + resources + "))"
+	return nil
 }
 
 func (r *RecordRepository) TaskAssignments(ctx context.Context, p access.Principal, id string) (records.QueryPage, error) {

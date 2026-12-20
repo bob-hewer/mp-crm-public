@@ -177,6 +177,9 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 				if err := verifyArchiveViews(ctx, tx, old, c, operation.purge); err != nil {
 					return err
 				}
+				if err := upgradeBoardBooking(ctx, tx, old, defs.Objects["TaskBoard"]); err != nil {
+					return err
+				}
 				if err := upgradeTaskSnapshots(ctx, tx, old, defs.Objects["Task"]); err != nil {
 					return err
 				}

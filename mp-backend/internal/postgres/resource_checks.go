@@ -29,8 +29,8 @@ func (t *recordTx) canSetBookingGrant(d metadata.RecordAccess, action string, ma
 
 // Check the final graph, including generic record, trash, bulk and task
 // planner writes. Purging already inactive rows cannot change availability.
-func (t *recordTx) validateResourceTasks() error {
-	var tasks, boards, bookings, performers, hours []string
+func (t *recordTx) validateResourceTasks(restoring bool) error {
+	var tasks, moved, boards, bookings, performers, hours []string
 	var requests, kinds, limits, types, sections []string
 	resources := map[string]bool{}
 	for id, c := range t.history {
@@ -69,6 +69,9 @@ func (t *recordTx) validateResourceTasks() error {
 				performers = append(performers, id)
 			}
 		case "Task":
+			if c.Action == "update" && c.affects("board") {
+				moved = append(moved, id)
+			}
 			if c.affects("requestedPerformers", "requestedResources", "taskType") {
 				requests = append(requests, id)
 			}
@@ -80,7 +83,7 @@ func (t *recordTx) validateResourceTasks() error {
 				types = append(types, id)
 			}
 		case "TaskBoard":
-			if c.affects("resources") {
+			if c.affects("resources", "autoBooking") {
 				boards = append(boards, id)
 			}
 		}
@@ -122,7 +125,8 @@ func (t *recordTx) validateResourceTasks() error {
 		return nil
 	}
 	var invalid bool
-	if err := t.QueryRow(t.ctx, resourceTaskConstraints(), tasks, boards, bookings, performers).Scan(&invalid); err != nil {
+	_, configured := t.defs.Objects["TaskBoard"].Fields["autoBooking"]
+	if err := t.QueryRow(t.ctx, resourceTaskConstraints(boardAutomatic(configured)), tasks, boards, bookings, performers, configured && !restoring, moved).Scan(&invalid); err != nil {
 		return err
 	}
 	if invalid {
@@ -152,11 +156,21 @@ func (t *recordTx) validateRequestedResources(tasks, resources []string) error {
 	return nil
 }
 
-// A scheduled task on a board with required resources must have a matching
-// reservation. An allocation for a requirement covers the entire session.
-// Errors deliberately contain no private task, user or reservation identity.
-func resourceTaskConstraints() string {
-	return fmt.Sprintf(`WITH tasks AS NOT MATERIALIZED (
+func boardAutomatic(configured bool) string {
+	if !configured {
+		return "TRUE" // Older catalogs treated every board resource as required.
+	}
+	return "board." + attr("autoBooking") + " IS TRUE"
+}
+
+// Existing bookings can predate board membership. Check the allowed set
+// when booking, moving or reconfiguring, without blocking unrelated edits
+// or restoring historical data. Automatic boards also require full coverage.
+func resourceTaskConstraints(automatic string) string {
+	return fmt.Sprintf(`WITH automatic AS NOT MATERIALIZED (
+ SELECT req.* FROM %[19]s req JOIN %[20]s board ON board.id=req.source_id
+ WHERE %[21]s %[22]s),
+ tasks AS NOT MATERIALIZED (
  SELECT x.id,x.%[1]s board,x.%[2]s starts,x.%[3]s ends,x.%[4]s assignee,x.%[5]s state
  FROM %[6]s x WHERE %[7]s TRUE),
  bookings AS NOT MATERIALIZED (
@@ -181,9 +195,13 @@ func resourceTaskConstraints() string {
  SELECT EXISTS(SELECT FROM affected a LEFT JOIN resources r ON r.id=a.performer
  WHERE a.task IS NOT NULL AND (a.task_id IS NULL OR a.starts IS DISTINCT FROM a.task_start OR a.ends IS DISTINCT FROM a.task_end)
  OR a.performer IS NOT NULL AND (r.contact IS NULL OR r.contact IS DISTINCT FROM a.assignee)
- OR EXISTS(SELECT FROM %[19]s req WHERE req.source_id=a.board AND NOT EXISTS(
+ OR ($5 AND a.task IS NOT NULL AND
+   (a.id=ANY($3::text[]::uuid[]) OR a.board=ANY($2::text[]::uuid[]) OR a.task=ANY($6::text[]::uuid[])) AND EXISTS(
+   SELECT FROM slots s WHERE s.booking=a.id AND NOT EXISTS(
+     SELECT FROM %[19]s req WHERE req.source_id=a.board AND req.target_id=s.resource)))
+ OR EXISTS(SELECT FROM automatic req WHERE req.source_id=a.board AND NOT EXISTS(
    SELECT FROM slots s WHERE s.booking=a.id AND s.resource=req.target_id AND s.starts=a.starts AND s.ends=a.ends)))
- OR EXISTS(SELECT FROM changed_tasks t WHERE t.starts<t.ends AND t.state IN ('open','in_progress') AND EXISTS(SELECT FROM %[19]s req WHERE req.source_id=t.board)
+ OR EXISTS(SELECT FROM changed_tasks t WHERE t.starts<t.ends AND t.state IN ('open','in_progress') AND EXISTS(SELECT FROM automatic req WHERE req.source_id=t.board)
  AND NOT EXISTS(SELECT FROM bookings b WHERE b.task=t.id))
  OR EXISTS(SELECT FROM %[19]s req JOIN %[20]s board ON board.id=req.source_id
  WHERE %[21]s (req.source_id=ANY($2::text[]::uuid[]) OR req.target_id=ANY($4::text[]::uuid[]))
@@ -192,7 +210,7 @@ func resourceTaskConstraints() string {
 		attr("taskId"), attr("performerId"), objectTable("Booking"), activeKeyPredicate("Booking", "b"),
 		attr("contactId"), objectTable("PlanningResource"), activeKeyPredicate("PlanningResource", "r"),
 		attr("bookingId"), attr("resourceId"), objectTable("Occupancy"), activeKeyPredicate("Occupancy", "o"),
-		edgeTable("TaskBoard", "resources"), objectTable("TaskBoard"), activeKeyPredicate("TaskBoard", "board"))
+		edgeTable("TaskBoard", "resources"), objectTable("TaskBoard"), activeKeyPredicate("TaskBoard", "board"), automatic)
 }
 
 func (t *recordTx) reservationWriteAllowed(object, id string) bool {

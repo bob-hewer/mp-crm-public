@@ -18,6 +18,7 @@ import type { Interval } from './calendar-model'
 import { localDateTime } from './field-display'
 import { PreferencesContext } from './preferences'
 import { useInputLabels } from './input-labels'
+import { bookingBoard, useBoardResources } from './useBoardResources'
 import { usePlanningLabels } from './planning-labels'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { catalogQuery, quiet, useSubject } from './runtime'
@@ -81,9 +82,10 @@ function Existing(props: Props & { bookingId: string }) {
     [...props.resources, ...props.choices ?? []].find(row => row.id === data.row.values.performerId)
   const range = data && projectedRange(data.row)
   const closed = isClosedTask(data?.task)
+  const board = useBoardResources(bookingBoard(data?.task), props.csrfToken)
   const canEdit = data && range && !closed && typeof data.row.values.name === 'string' &&
     data.row.ruleStates?.name?.visible !== false &&
-    (data.row.values.taskId === null || !!data.task) &&
+    (data.row.values.taskId === null || !!data.task && board.ids.size > 0) &&
     (data.row.values.performerId === null || data.row.relationAccess?.performer?.canOpen)
   const allocations = useQuery({
     ...quiet, queryKey: ['crm', 'planning', 'allocations', bookingId, data?.row.version],
@@ -179,15 +181,11 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
     const instant = bookingInstant(start, timeZone)
     return { start, end: instant ? localDateTime(new Date(+instant + 3600000).toISOString(), timeZone) : '' }
   })
-  const [drafts, setDrafts] = useState<Draft[]>(() => existing ? existing.rows.map(({ resource, quantity, window }) => ({
+  const [selection, setDrafts] = useState<Draft[]>(() => existing ? existing.rows.map(({ resource, quantity, window }) => ({
     id: resource.id, quantity, dates: window && (+window.start !== +existing.range.start || +window.end !== +existing.range.end)
       ? dates(window, timeZone) : undefined,
   })) : resources.map(row => ({ id: row.id, quantity: '1' })))
   const [overLimit, warn] = useState(false)
-  const availableResources = new Map([...(choices ?? []), ...resources, ...(existing?.rows.map(row => row.resource) ?? [])]
-    .map(row => [row.id, row]))
-  const extraSections = useResourceSections(csrfToken, !props.sections && !!existing?.rows.some(row => sectionIdOf(row.resource)))
-  const titles = Object.fromEntries([...availableResources].map(([id, row]) => [id, resourceName(row, props.sections ?? extraSections.data)]))
   const chooseTask = !existing && !props.task
   const { source, setSource, objects, lists, backlog, error: backlogError } = useBacklog(chooseTask, csrfToken, labels.locale)
   const sources = Object.fromEntries([
@@ -197,6 +195,17 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   ])
   const tasks = chooseTask ? backlog.data?.pages.flatMap(page => page.items) ?? [] : []
   const task = existing?.task ?? props.task ?? tasks.find(item => item.id === taskId)
+  const board = useBoardResources(bookingBoard(task), csrfToken)
+  // A calendar selection is only a starting point. Never drop an existing
+  // allocation silently if the board changed after the original booking.
+  const incompatible = !!task && existing?.rows.some(row => !board.ids.has(row.resource.id))
+  const drafts: Draft[] = board.automatic
+    ? [...board.ids].map(id => ({ id, quantity: selection.find(item => item.id === id)?.quantity ?? '1' }))
+    : selection.filter(item => !task || board.ids.has(item.id))
+  const availableResources = new Map([...(choices ?? []), ...resources, ...(existing?.rows.map(row => row.resource) ?? [])]
+    .filter(row => !task || board.ids.has(row.id)).map(row => [row.id, row]))
+  const extraSections = useResourceSections(csrfToken, !props.sections && !!existing?.rows.some(row => sectionIdOf(row.resource)))
+  const titles = Object.fromEntries([...availableResources].map(([id, row]) => [id, resourceName(row, props.sections ?? extraSections.data)]))
   const range = parsed(date, timeZone, existing?.range)
   const rows = drafts.map(draft => {
     const resource = availableResources.get(draft.id)
@@ -209,7 +218,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const selected: Allocation[] = rows.filter(row => row !== undefined)
   const candidates = range ? selected.filter(row => eligible(row, range)).map(row => row.resource.id) : []
   const invalidPerformer = !!performer && !candidates.includes(performer)
-  const body = range && !overLimit && selected.length === rows.length && (!taskId || task)
+  const body = range && !overLimit && !incompatible && !board.incomplete && selected.length === rows.length && (!taskId || task)
     ? reservation(name, range, selected, task, performer, existing?.row, status) : undefined
   const available = useMutation({
     ...quiet, mutationFn: (command: NonNullable<typeof body>) => bookingWindows(command, csrfToken),
@@ -217,7 +226,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const checked = !!body && available.isSuccess && hashKey([available.variables]) === hashKey([body])
   const free = checked && available.data.includes(0)
   const write = useBookingWrite(props)
-  const error = write.error ?? available.error ?? backlogError
+  const error = write.error ?? available.error ?? board.error ?? backlogError
   // A concurrent claim of Booking.task is a field error on the new booking.
   const conflict = write.error instanceof RecordRequestError && (write.error.status === 409 ||
     write.error.issues.some(issue => issue.object === 'Booking' && issue.field === 'task' && issue.code === 'relation_occupied'))
@@ -283,14 +292,14 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
       </CrmField>
       <div className="grid gap-2 sm:grid-cols-2">{interval(date, setDate, !!range)}</div>
       <CrmField label={t('resources')} fieldType="multi_enum" dark={dark} widthUnits="full"
-        required issue={overLimit ? t('limit') : !drafts.length ? t('choose') : undefined}>
+        disabled={board.loading || board.automatic} required issue={overLimit ? t('limit') : !drafts.length ? t('choose') : undefined}>
         {control => <MultiChoiceControl {...control} items={[...availableResources.keys()]} emptyLabel={t('none')}
           itemLabels={titles} removeLabel={t('remove')} value={drafts.map(row => row.id)} onValueChange={ids => {
             warn(ids.length > 100)
             if (ids.length <= 100) setDrafts(ids.map(id => drafts.find(draft => draft.id === id) ?? { id, quantity: '1' }))
           }} />}
       </CrmField>
-      {props.missingResources && <Alert tone="warning" title={t('missingResource')} dark={dark} />}
+      {(props.missingResources || !board.loading && (board.incomplete || incompatible)) && <Alert tone="warning" title={t('missingResource')} dark={dark} />}
       {props.skippedWip && <p className="text-sm text-muted">{t('skippedWip')}</p>}
       {props.moreResources && <ButtonControl label={t('loadResources')} appearance={dialogSecondary(dark)}
         disabled={props.moreResources.busy} onClick={props.moreResources.load} />}
@@ -302,7 +311,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
             widthUnits="full" issue={validQuantity(quantity) ? undefined : t('quantityRange')}>
             {control => <InputControl {...control} inputMode="numeric" value={quantity} onValueChange={value => update(id, { quantity: value })} />}
           </CrmField>
-          <CrmField label={t('customWindow')} dark={dark} fieldType="boolean" widthUnits="full" hideLabel>
+          <CrmField label={t('customWindow')} dark={dark} fieldType="boolean" widthUnits="full" hideLabel disabled={board.automatic}>
             {control => <SwitchControl {...control} appearance={{ ...control.appearance, variant: 'none' }} checked={!!dates}
               onCheckedChange={enabled => update(id, { dates: enabled ? date : undefined })} />}
           </CrmField>
