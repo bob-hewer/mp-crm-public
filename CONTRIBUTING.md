@@ -20,7 +20,7 @@ The project uses the following GitHub features:
 
 Use Russian for tasks, specifications, discussions, pull request titles and descriptions, and review comments. Keep the [glossary](GLOSSARY.md), [architecture decisions](docs/adr/) and [agent instructions](AGENTS.md) in Russian too. Keep [commit messages](#commits) and [source code](docs/DEVELOPMENT.md#comments-and-code-documentation) in English. Preserve technical identifiers and quote diagnostics in their original form.
 
-Maintainers plan development in [TickTick](docs/agents/issue-tracker.md). Contributors can work entirely through GitHub. Keep public issues and PRs understandable without access to private tasks. Link to public work from the tracker and keep private identifiers, URLs and notes out of the repository and GitHub.
+Maintainers plan development in a [private task list in MP CRM](docs/agents/issue-tracker.md). Contributors can work entirely through GitHub. Keep public issues and PRs understandable without access to private tasks. Link to public work from the tracker and keep private identifiers, URLs and notes out of the repository and GitHub.
 
 Contributors are expected to communicate respectfully and constructively, keeping proposals and feedback focused on their technical or practical merits.
 
