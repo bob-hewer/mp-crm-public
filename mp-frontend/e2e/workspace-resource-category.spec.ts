@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import { expectListFit } from './workspace-fixture'
 
 const actions = ['read', 'update', 'create', 'relate', 'delete']
 const views = { items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false }
@@ -174,10 +175,15 @@ for (const wip of [false, true]) test('category list, timeline and calendar stay
   await expect(page.getByRole('button', { name: 'Second', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Previous resources' }).click()
   await expect(first).toBeVisible()
+  await page.setViewportSize({ width: 1650, height: 900 })
+  await expectListFit(page.locator('[data-shell=views]'), page.getByRole('listitem').filter({ has: first }))
   for (const name of ['Timeline', 'Calendar']) {
     const count = requests.length
     await page.getByRole('tab', { name, exact: true }).click()
     await expect.poll(() => requests.length).toBeGreaterThan(count)
+    const calendar = page.getByRole('tabpanel').locator('.crm-calendar')
+    await expect(calendar).toBeVisible()
+    expect((await calendar.boundingBox())!.width).toBeGreaterThan(960)
     await expect(page.getByText('Foreign')).toHaveCount(0)
     if (wip) await expect(page.getByText('Mixing', { exact: true }).first()).toBeVisible()
   }

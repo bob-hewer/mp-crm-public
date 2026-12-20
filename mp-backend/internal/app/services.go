@@ -29,18 +29,25 @@ import (
 	"mpcrm/resources"
 )
 
+func loadInstallation() (installation, error) {
+	root, err := installationStateDir()
+	if err != nil {
+		return installation{}, err
+	}
+	settings, err := config.OpenSettings("", root)
+	if err != nil {
+		return installation{}, fmt.Errorf("load server configuration: %w", err)
+	}
+	return installation{cfg: settings.Current(), dir: root, settings: settings}, nil
+}
+
 // Called only after taking the instance lock. A command client never loads
 // credentials or opens a database connection.
 func openApplication(ctx context.Context) (*App, error) {
-	cfg, err := config.Load("")
-	if err != nil {
-		return nil, fmt.Errorf("load server configuration: %w", err)
-	}
-	root, err := installationStateDir()
+	i, err := loadInstallation()
 	if err != nil {
 		return nil, err
 	}
-	i := installation{cfg: cfg, dir: root}
 	a := New(nil, nil)
 	a.services = nil
 	a.control = &operatorActions{pause: i.pause, launch: i.launch, needed: i.needed, migrate: i.migrate, clear: i.clear}
@@ -129,7 +136,7 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 		accounts = accounts.WithPreferenceCache(cache.NewPreferenceCache(loaded.identity))
 		data := recordAPI{repository: store, drafts: drafts.NewService(draftStore, store), keys: accounts, snapshot: catalog.Snapshot}
 		providers := webProviders(accounts, sessions, catalog, store)
-		providers.Environment = cfg.Environment(stateDir)
+		providers.Environment = i.settings
 		providers.Webhooks = hooks
 		providers.Jobs = adminJobs
 		providers.StorageStatus = files.Status

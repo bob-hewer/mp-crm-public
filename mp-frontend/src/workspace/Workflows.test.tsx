@@ -208,16 +208,28 @@ it.each([0, 2])('reads typed child inputs directly, using the active version whe
 
 it('allows unfinished drafts and identifies the broken step only on publish', async () => {
   const draft = { ...definition, nodes: { later: { kind: 'wait', label: 'Overnight', seconds: 60 } } }
-  mount(true, path => {
-    expect(path).toBe('GET admin/workflows/review')
-    return Response.json({ revision: 1, definition: draft, published: 0 })
+  const requests: string[] = []
+  mount(true, (path, init) => {
+    requests.push(path)
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, definition: draft, published: 0 })
+    expect(path).toBe('PUT admin/workflows/review')
+    const body = JSON.parse(String(init.body))
+    expect(body.definition.nodes.later.seconds).toBe(75)
+    return Response.json({ revision: 2, definition: body.definition, published: 0 })
   }, '/crm/workflows/review')
   await screen.findByLabelText('Seconds')
+  const publish = screen.getByRole('button', { name: 'Publish' })
+  fill('Seconds', '75')
   expect(screen.queryByRole('alert')).toBeNull()
+  expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
   await click('Publish')
   expect(await screen.findByRole('alert')).toHaveTextContent(/Overnight.*next step/i)
+  expect(requests).toEqual(['GET admin/workflows/review', 'PUT admin/workflows/review'])
+  expect(publish).toHaveAccessibleDescription(/Validation failed.*Overnight.*next step/i)
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   fill('Seconds', '90')
   expect(screen.queryByRole('alert')).toBeNull()
+  expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
 })
 
 it('creates an automation, saves a connected graph and publishes only the saved revision', async () => {
@@ -414,10 +426,41 @@ it('keeps unsaved input on conflict and shows server node errors on publication'
   }, '/crm/workflows/review')
   await click('Publish')
   expect(await screen.findByRole('alert')).toHaveTextContent('Wait · Seconds')
+  const publish = screen.getByRole('button', { name: 'Publish' })
+  expect(publish).toHaveAccessibleDescription(/Validation failed.*Wait · Seconds/)
   fill('Seconds', '90')
   await click('Save')
   expect(await screen.findByRole('alert')).toHaveTextContent(/data has changed/)
+  expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
   expect(screen.getByLabelText('Seconds')).toHaveValue('90')
+})
+
+it('keeps the rejected revision and points to the exact step when a server check fails', async () => {
+  const draft = { ...definition, nodes: {
+    ...definition.nodes, later: { ...definition.nodes.later, next: 'send' },
+    send: { kind: 'http', label: 'Dispatch', next: 'end', destination: id, http: { bodyMode: 'fields' } },
+  } }
+  const writes: string[] = []
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 3, published: 0, definition: draft })
+    if (init.method === 'GET') return Response.json({ items: [] })
+    writes.push(path)
+    const body = JSON.parse(String(init.body))
+    if (init.method === 'PUT') return Response.json({ revision: 4, published: 0, definition: body.definition })
+    expect(body).toEqual({ revision: 4, active: true })
+    return Response.json({ error: 'invalid_record', issue: { node: 'send', input: 'http.bodyMode' } }, { status: 400 })
+  }, '/crm/workflows/review')
+  await screen.findByLabelText('Seconds')
+  fill('Seconds', '80')
+  const publish = screen.getByRole('button', { name: 'Publish' })
+  await userEvent.click(publish)
+  await waitFor(() => expect(publish).toHaveAccessibleDescription(/Validation failed.*Dispatch · Request body/))
+  expect(screen.getByRole('combobox', { name: 'Request body' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await userEvent.click(publish)
+  await waitFor(() => expect(writes).toEqual([
+    'PUT admin/workflows/review', 'POST admin/workflows/review/publish', 'POST admin/workflows/review/publish',
+  ]))
 })
 
 it('offers trigger settings to a creator of a new automation and its button without update or read grants', async () => {
@@ -466,6 +509,31 @@ it('allows a delegated graph edit without granting publication', async () => {
   await screen.findByText('Draft saved')
   expect(saved).toBe(true)
   expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
+})
+
+it('blocks publication and saving after a failed withdrawal without dropping the edit', async () => {
+  const writes: unknown[] = []
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 5, published: 4, definition })
+    if (path === 'GET actions') return Response.json({ items: [] })
+    expect(path).toBe('POST admin/workflows/review/publish')
+    writes.push(JSON.parse(String(init.body)))
+    if (writes.length === 1) return Response.json({ error: 'unavailable' }, { status: 503 })
+    return Response.json({ revision: 6, published: 0, definition })
+  }, '/crm/workflows/review')
+  const publish = await screen.findByRole('button', { name: 'Publish' })
+  expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
+  expect(publish).toBeEnabled()
+  fill('Seconds', '89')
+  await screen.findByRole('alert')
+  const save = screen.getByRole('button', { name: 'Save' })
+  expect(save).toBeDisabled()
+  expect(publish).toBeDisabled()
+  await click('Unpublish')
+  await waitFor(() => expect(save).toBeEnabled())
+  expect(publish).toBeEnabled()
+  expect(screen.getByLabelText('Seconds')).toHaveValue('89')
+  expect(writes).toEqual([{ revision: 5, active: false }, { revision: 5, active: false }])
 })
 
 it('resumes only the last publication from the list', async () => {

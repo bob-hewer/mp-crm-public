@@ -14,7 +14,13 @@ const credentials = "DB_USER=app\nDB_PASSWORD='file value!$'\nDB_NAME=crm\nREDIS
 
 func cleanEnvironment(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY WORKFLOW_HTTP_ORIGINS MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS") {
+	for _, key := range strings.Fields(`
+		DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD
+		HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY WORKFLOW_HTTP_ORIGINS
+		MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES
+		SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
+		LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET
+		YANDEX_OAUTH_CLIENT_ID YANDEX_OAUTH_CLIENT_SECRET`) {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -403,6 +409,7 @@ func TestInstallationVariablesIncludeOptionalAndDeploymentInputs(t *testing.T) {
 		STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES
 		SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
 		LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS WORKFLOW_HTTP_ORIGINS
+		GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET YANDEX_OAUTH_CLIENT_ID YANDEX_OAUTH_CLIENT_SECRET
 		MPCRM_ENV_FILE XDG_STATE_HOME XDG_RUNTIME_DIR SSL_CERT_FILE SSL_CERT_DIR
 		COMPOSE_PROJECT_NAME COMPOSE_FILE MP_CRM_IMAGE_REPOSITORY MP_CRM_IMAGE_TAG
 		POSTGRES_PORT REDIS_PUBLISH_PORT`) {
@@ -424,6 +431,31 @@ func TestInstallationVariablesIncludeOptionalAndDeploymentInputs(t *testing.T) {
 		rows["SESSION_IDLE_MINUTES"].Unit != "minutes" || rows["LOGIN_IP_INITIAL_ATTEMPTS"].Unit != "attempts" ||
 		rows["REDIS_PUBLISH_PORT"].Apply != "deployment" {
 		t.Fatal("missing units, source or deployment semantics")
+	}
+}
+
+func TestOAuthVariablesUseInstallationSourcesAndOnlyReportSecretPresence(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"GOOGLE_OAUTH_CLIENT_ID=original\nGOOGLE_OAUTH_CLIENT_SECRET=private\n")
+	t.Setenv("GOOGLE_OAUTH_CLIENT_ID", "active")
+	cfg, err := Load("settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]Variable{}
+	for _, row := range cfg.Environment("/state") {
+		rows[row.Name] = row
+	}
+	id := rows["GOOGLE_OAUTH_CLIENT_ID"]
+	if id.Source != "process" || id.Value == nil || *id.Value != "active" || id.Apply != "live" {
+		t.Fatal("missing active Google identifier")
+	}
+	secret := rows["GOOGLE_OAUTH_CLIENT_SECRET"]
+	if secret.Source != "file" || secret.Configured == nil || !*secret.Configured || secret.Value != nil || secret.Default != nil || secret.Pending != nil {
+		t.Fatal("Google secret should only report its presence")
+	}
+	if row := rows["YANDEX_OAUTH_CLIENT_SECRET"]; row.Source != "default" || row.Configured == nil || *row.Configured {
+		t.Fatal("Yandex OAuth must be optional")
 	}
 }
 

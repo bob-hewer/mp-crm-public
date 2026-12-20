@@ -73,6 +73,14 @@ func TestWebContract(t *testing.T) {
 			dump(read["security"]) != `[{"session":[]}]` || !strings.Contains(dump(schemas["InstallationVariable"]), "configured") {
 			t.Fatal("missing administrator-only browser schema or secret state")
 		}
+		save := op("/admin/environment", "put")
+		if dump(save["security"]) != `[{"csrf":[],"session":[]}]` ||
+			!strings.Contains(dump(save["requestBody"]), "InstallationChanges") ||
+			!strings.Contains(dump(save["responses"]), "409") ||
+			!strings.Contains(dump(read["responses"]), "ETag") ||
+			!strings.Contains(dump(schemas["InstallationVariable"]), "oauthReady") {
+			t.Fatal("missing versioned installation settings update")
+		}
 	})
 	t.Run("catalog option commands", func(t *testing.T) {
 		for _, name := range []string{"Publication", "PreviewDefinitions"} {

@@ -58,8 +58,8 @@ export function Integrations(props: Props & {
   const close = () => show(undefined)
   const title = text(outgoing ? 'webhooks' : 'title')
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section ref={viewport} className="min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)" aria-label={title}>
-      <div className="mx-auto grid max-w-5xl min-w-0 grid-cols-1 gap-3">
+    <section ref={viewport} className="shell-page" aria-label={title}>
+      <div className="grid max-w-5xl min-w-0 grid-cols-1 gap-3">
         {outgoing && !canRead && canManage && <KnownKeyWebhooks {...props} />}
         {(canRead || canCreate) && <header className="flex flex-wrap items-center justify-end gap-2">
           {canRead && <ButtonControl label={t('reload')} iconOnly appearance={action} leading={<IconRefresh />}

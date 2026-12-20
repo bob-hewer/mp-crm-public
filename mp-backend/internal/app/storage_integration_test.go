@@ -105,7 +105,20 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 		}
 		targets[i] = c.ID
 	}
+	var assignments []storage.Assignment
+	web.call("GET", "/api/web/admin/storage/assignments", nil, 200, &assignments)
+	if len(assignments) != 3 {
+		t.Fatal("missing assignments", assignments)
+	}
+	for _, a := range assignments {
+		if a.PrimaryID != "local" || a.ReplicaID != "" {
+			t.Fatal("creating a connection changed an assignment", a)
+		}
+	}
 	web.call("PUT", binding, map[string]string{"primaryId": targets[0], "replicaId": targets[1]}, 204, nil)
+	for _, id := range targets {
+		web.call("DELETE", connections+"/"+id, nil, 409, nil)
+	}
 	var key iam.RecordKeyGrant
 	web.call("POST", keys, map[string]any{"name": "Storage client", "scopes": []string{"records:read", "records:write", "storage:files:read", "storage:files:write", "storage:backups:read", "storage:logs:read", "storage:logs:write"}}, 201, &key)
 	if key.Token == "" {
@@ -203,6 +216,8 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 		}
 	}
 	setLogPolicy("create")
+	// The built-in disk is permanent even when all three purposes have moved.
+	web.call("DELETE", connections+"/local", nil, 409, nil)
 	var logFile storage.File
 	if err := json.Unmarshal(transfer("POST", basePath+"logs", payload, 201), &logFile); err != nil {
 		t.Fatal(err)

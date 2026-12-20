@@ -30,11 +30,70 @@ func TestEnvironmentRequiresCurrentBrowserAdministrator(t *testing.T) {
 		{"GET", nil, 401},
 		{"GET", []string{"Cookie", cookie, "Authorization", "Bearer external"}, 401},
 		{"GET", []string{"Cookie", cookie}, 403},
-		{"PUT", []string{"Cookie", cookie}, 405},
+		{"PUT", []string{"Cookie", cookie}, 403},
+		{"PUT", []string{"Cookie", cookie, "Origin", origin, "X-CSRF-Token", "session-csrf"}, 403},
+		{"POST", []string{"Cookie", cookie}, 405},
 	} {
 		if w := call(h, tc.method, path, "", tc.headers...); w.Code != tc.want {
 			t.Errorf("%s returned %d, want %d", tc.method, w.Code, tc.want)
 		}
+	}
+}
+
+func TestAdministratorAppliesOnlyValidatedOAuthChanges(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.env")
+	if err := os.WriteFile(path, []byte("DB_USER=user\nDB_NAME=name\nDB_PASSWORD=database\nREDIS_PASSWORD=cache\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOOGLE_OAUTH_CLIENT_ID", "process-id")
+	t.Setenv("GOOGLE_OAUTH_CLIENT_SECRET", "original-private")
+	settings, err := config.OpenSettings(path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewRouter(origin, Providers{
+		Sessions: new(testIAM), Environment: settings,
+		IsAdministrator: func(context.Context, iam.Principal) (bool, error) { return true, nil },
+	})
+	const endpoint = "/admin/environment"
+	cookie := h.cookie(sessionCookie, "signed-in").String()
+	request := func(method, token, payload string, status int) (string, string) {
+		t.Helper()
+		w := call(h, method, endpoint, payload, "Cookie", cookie, "Origin", origin, "X-CSRF-Token", token, "Content-Type", "application/json")
+		cache := "no-store"
+		if status == 200 {
+			cache += ", no-transform"
+		}
+		if w.Code != status || w.Header().Get("Cache-Control") != cache || strings.Contains(w.Body.String(), "private") {
+			t.Fatalf("unexpected status %d, cached response or leaked secret", w.Code)
+		}
+		return w.Header().Get("ETag"), w.Body.String()
+	}
+	revision, _ := request("GET", "", "", 200)
+	if revision == "" {
+		t.Fatal("missing revision")
+	}
+	batch := `{"revision":` + revision + `,"changes":[{"name":"GOOGLE_OAUTH_CLIENT_SECRET","value":"new-private"},{"name":"GOOGLE_OAUTH_CLIENT_ID","value":"updated"}]}`
+	request("PUT", "wrong", batch, 403)
+	request("PUT", "session-csrf", strings.Replace(batch, `"name":"GOOGLE_OAUTH_CLIENT_SECRET"`, `"name":"YANDEX_OAUTH_CLIENT_SECRET","name":"GOOGLE_OAUTH_CLIENT_SECRET"`, 1), 400)
+	request("PUT", "session-csrf", strings.Replace(batch, `"value":"updated"`, `"value":"updated","reset":false`, 1), 400)
+	request("PUT", "session-csrf", strings.Replace(batch, "GOOGLE_OAUTH_CLIENT_ID", "HTTP_PORT", 1), 400)
+	_, problem := request("PUT", "session-csrf", strings.Replace(batch, "new-private", "invalid private", 1), 400)
+	if !strings.Contains(problem, "GOOGLE_OAUTH_CLIENT_SECRET") {
+		t.Fatal("missing safe field diagnostic")
+	}
+	next, body := request("PUT", "session-csrf", batch, 200)
+	if next == revision || next == "" || !strings.Contains(body, `"oauthReady":true`) || !strings.Contains(body, `"value":"updated"`) || !strings.Contains(body, `"source":"override"`) {
+		t.Fatal("save must return the new redacted state")
+	}
+	request("PUT", "session-csrf", batch, 409)
+	if got, current := request("GET", "", "", 200); got != next || current != body {
+		t.Fatal("a conflicting write changed the active version")
+	}
+	request("PUT", "session-csrf", `{"revision":`+next+`,"changes":[{"name":"GOOGLE_OAUTH_CLIENT_SECRET","reset":true}]}`, 200)
+	if id, secret, ready := settings.OAuth("google"); !ready || id != "updated" || secret != "original-private" {
+		t.Fatal("reset must only restore the selected source")
 	}
 }
 
@@ -57,17 +116,17 @@ func TestAdministratorReadsOnlySupportedStartupValues(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg, err := config.Load(path)
+	cfg, err := config.OpenSettings(path, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DB_USER", "subsequent-user")
 	h := NewRouter(origin, Providers{
-		Sessions: new(testIAM), Environment: cfg.Environment(dir),
+		Sessions: new(testIAM), Environment: cfg,
 		IsAdministrator: func(context.Context, iam.Principal) (bool, error) { return true, nil },
 	})
 	w := call(h, "GET", "/admin/environment", "", "Cookie", h.cookie(sessionCookie, "signed-in").String())
-	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store, no-transform" {
 		t.Fatalf("expected non-cacheable configuration, status %d", w.Code)
 	}
 	for _, hidden := range []string{"file-secret", "redis-secret", "OTHER", "UNRELATED", "file-private", "private-value", "subsequent-user", "file-user"} {

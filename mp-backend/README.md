@@ -91,7 +91,9 @@ A native daemon started in the checkout root or `mp-backend` discovers the root 
 
 #### Environment variables
 
-Administrators can search the read-only [Environment variables](../docs/ARCHITECTURE.md#installation-variables) tab in **Administration → System**. It shows the settings loaded at startup, including defaults for optional inputs. Compose supplies the installation file as process environment. The server cannot observe separate host-only overrides or the port Docker selects when given `0`.
+Administrators can search [Environment variables](../docs/ARCHITECTURE.md#installation-variables) in **Administration → System**. It shows active settings, including defaults for optional inputs. Compose supplies the installation file as process environment. The server cannot observe separate host-only overrides or the port Docker selects when given `0`.
+
+For OAuth, enter only the values you want to change and select **Save**. A blank input keeps the current setting. Choose **Use original source** to stage a reset. Saving updates the active client immediately. The status reports whether both credentials are present. The form never displays a stored secret.
 
 The three session settings are optional. A root `.env` copied from the template leaves them unset. To override a setting in Compose, add it to the root `.env` and recreate the server container. Its existing `env_file` passes the value to Go. For a native process, export the variable or set it in the root `.env`. A supplied empty string is invalid.
 
@@ -121,6 +123,8 @@ The three session settings are optional. A root `.env` copied from the template 
 | `HTTP_TRUSTED_ORIGIN` | Optional exact public origin for browser mutations, for example `https://crm.example.com` behind TLS termination |
 | `HTTP_TRUSTED_PROXY` | Optional immediate proxy allowed to supply a verified client IP. The native default is the direct peer and Compose uses Caddy. See [proxy configuration](../docs/architecture/AUTHENTICATION.md#client-address-behind-a-proxy). |
 | `WORKFLOW_HTTP_ORIGINS` | Optional comma-separated list of exact HTTPS origins for [direct workflow requests](../docs/architecture/GO_WEBHOOKS.md#direct-workflow-requests). Use lowercase DNS names without a port, path, credentials or trailing slash. Empty or unset disables direct requests. Invalid entries prevent startup. |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Optional Google OAuth application identifier and secret. Each accepts 1–1024 printable ASCII characters without spaces. Both default to empty. An empty or missing value disables the shared OAuth client. |
+| `YANDEX_OAUTH_CLIENT_ID`, `YANDEX_OAUTH_CLIENT_SECRET` | Optional Yandex OAuth application identifier and secret. Each accepts 1–1024 printable ASCII characters without spaces. Both default to empty. An empty or missing value disables the shared OAuth client. |
 | `LOGIN_ACCOUNT_ATTEMPTS`, `LOGIN_IP_INITIAL_ATTEMPTS`, `LOGIN_IP_AFTER_HOUR_ATTEMPTS`, `LOGIN_IP_AFTER_DAY_ATTEMPTS` | Optional thresholds for consecutive failed sign-ins. See [defaults, escalation and reset](../docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go). |
 
 For example, adding just `SESSION_SLIDING_EXPIRATION=false` uses the default one-day lifetime measured from sign-in. Existing sessions keep the policy under which they were issued. See [session storage and renewal](../docs/ARCHITECTURE.md#durable-browser-sessions) for minute rounding and cache recovery.

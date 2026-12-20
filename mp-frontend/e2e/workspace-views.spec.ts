@@ -1,7 +1,7 @@
 import { expect, test } from './iam'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import {
-  actions, columnWorkspace, expectColumns, fields, id, schema, scrollAndPaint, steps, setupWorkspace,
+  actions, columnWorkspace, expectColumns, expectListFit, fields, id, schema, scrollAndPaint, steps, setupWorkspace,
 } from './workspace-fixture'
 
 setupWorkspace()
@@ -1627,6 +1627,53 @@ test('switches named views without flashing loading or showing rows from another
   await expect(panel.getByRole('article')).toContainText('Gallery row')
   await expect(panel.getByRole('status')).toHaveCount(0)
   expect(await gallery.boundingBox()).toEqual(initial)
+})
+
+test('List keeps its left edge and fits beside a docked card and on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1650, height: 900 })
+  await savedRowViews(page)
+  await page.goto('/crm/Order')
+  const bar = page.locator('[data-shell=views]')
+  const table = page.getByRole('table')
+  await expect(table).toBeVisible()
+  expect((await table.boundingBox())!.width).toBeGreaterThan(960)
+  await bar.getByRole('tab', { name: 'List' }).click()
+  const row = page.getByRole('listitem').filter({ hasText: 'First' })
+  await expectListFit(bar, row)
+  const frame = (await bar.boundingBox())!
+  // The background extends past the last row to the edge of the work area.
+  expect((await page.getByRole('tabpanel', { name: 'List' }).boundingBox())!.width).toBe(frame.width)
+  for (const available of [961, 960, 959]) {
+    await page.setViewportSize({ width: frame.x + 20 + available, height: 900 })
+    await expectListFit(bar, row)
+  }
+  await page.setViewportSize({ width: 1650, height: 900 })
+  await row.getByRole('button', { name: 'First' }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card).toBeVisible()
+  await expect.poll(async () => (await bar.boundingBox())!.width).toBeLessThan(960)
+  await expectListFit(bar, row)
+  const options = bar.getByRole('button', { name: 'View options' })
+  await options.click()
+  const menu = page.getByRole('menu')
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  const trigger = (await options.boundingBox())!
+  const popup = (await menu.boundingBox())!
+  expect(popup.x).toBeCloseTo(trigger.x, 0)
+  expect(popup.y).toBeGreaterThanOrEqual(trigger.y + trigger.height)
+  await menu.getByRole('menuitem', { name: 'View settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'View settings' })
+  await expect(dialog).toBeInViewport({ ratio: 1 })
+  const bounds = (await dialog.boundingBox())!
+  expect(bounds.x + bounds.width / 2).toBeCloseTo(1650 / 2, 0)
+  expect(bounds.y + bounds.height / 2).toBeCloseTo(900 / 2, 0)
+  await page.keyboard.press('Escape')
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(card).toBeHidden()
+  await page.setViewportSize({ width: 360, height: 760 })
+  await expectListFit(bar, row)
+  await bar.getByRole('button', { name: 'Select records' }).click()
+  await expect(row.getByRole('checkbox')).toBeInViewport()
 })
 
 test('one live row can be selected in a table and opened from the line or gallery presentation', async ({ page, iam }) => {

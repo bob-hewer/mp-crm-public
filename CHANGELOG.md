@@ -6,7 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
-- Administrators can search [Environment variables](docs/ARCHITECTURE.md#installation-variables) under **System** to check active settings, defaults and sources. Passwords show only whether they are configured.
+- Administrators can search [Environment variables](docs/ARCHITECTURE.md#installation-variables) under **System** to check active settings, defaults and sources. They can set or reset Google and Yandex OAuth credentials in one save without restarting CRM. Stored secrets show only whether they are configured.
 - Open [About](docs/architecture/NAVIGATION.md#entry-and-route-ownership) from the question mark on the left to check the application version, identify local builds and visit the project, changelog and license.
 - Find [settings by name](docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) in the sidebar search. Results show the path to each setting and take you straight to its control. Going back restores the table filters and scroll position.
 - Approve or decline [workflow requests](docs/architecture/GO_WORKFLOWS.md#workflow-assignments) and fill out forms from cards in the task inbox. Requests pending before the upgrade appear there too.
@@ -17,17 +17,20 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- [List views](docs/architecture/NAVIGATION.md#workspace-spacing) in CRM and Tasks now align with the left edge of settings pages. Rows and quick task entry fit the available space up to 960 px, including beside an open card.
 - New production installations keep PostgreSQL, Redis, private state and local files in `data/` beside `compose.yaml`. Existing deployments can [move their Docker volumes](deploy/INSTALL.md#move-existing-docker-volumes-into-data) without changing the application version.
 - The [settings menu](docs/architecture/NAVIGATION.md#settings-menu) groups personal preferences, CRM settings and administration. Each section opens its first permitted tab. **Profile**, **Interface and region** and **Notifications** each have their own page.
-- Switch between users, groups and roles in **Users and access** and open records in a side panel. **Integrations** groups API keys and webhooks. **System** groups storage, audit logs, background jobs and installation variables.
+- Switch between users, groups and roles in **Users and access** and open records in a side panel. **Integrations** groups API keys, webhooks and [storage connections](docs/architecture/GO_STORAGE.md#connection-catalog). Choose a provider to add an account or upload a Google Drive service account JSON file. **System** groups storage assignments, audit logs, background jobs and installation variables.
 - Restore archived objects from **Objects** and fields from the object editor. Search catalogs and translations in their own tabs.
 - **Automation** lists draft, inactive and published workflows together. Filter run history by process.
+- The [Publish button](docs/architecture/GO_WORKFLOWS.md#publish-a-process) shows whether a workflow has pending changes, is current or failed validation. A rejected graph stays saved with its unfinished steps.
 - Create and edit [workflow actions](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) in a dialog over the list. Existing links open the same dialog. Saving preserves your list filters.
 - [Sidebar search](docs/architecture/QUERY_API_GO.md#global-search) finds records and accessible tasks across the workspace. Search beside the tabs filters only the current table.
 - The **Import** tab in **Data transfer** recognizes JSON packages and legacy ZIP archives. Choose objects and records for a JSON package on the **Export** tab.
 
 ### Fixed
 
+- [Workflow drafts](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) retain unfinished JSON and formula inputs, including HTTP bindings cleared by **Create from template**.
 - [Autosave](docs/architecture/CLIENT_RUNTIME.md#leaving-autosaved-settings) keeps the latest object and preference edits during slow requests. Navigation waits for confirmation. Failed saves and conflicts keep the draft available for review and retry.
 - Settings dialogs preserve edited forms on Escape or an outside click and prevent duplicate submissions.
 - Administrators can change the CRM time zone independently of their own. Reset your personal time zone to follow the CRM default again.
