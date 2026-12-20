@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { IdentityActions } from './Identity'
+import type { FieldSummary, Grant } from './builder-model'
 
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
 const userId = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
@@ -315,4 +316,125 @@ it('does not offer account controls on the current administrator', () => {
   mount('User', () => new Response(null, { status: 204 }), userId)
   expect(screen.queryByRole('button', { name: 'Accounts' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Roles and groups' })).toBeEnabled()
+})
+
+const fieldActions = ['read', 'create', 'update', 'read_feed']
+const amountField: FieldSummary = {
+  grantActions: fieldActions, key: 'amount', open: true, attributes: [{ key: 'amountCurrency', role: 'currency', open: true }],
+}
+
+async function openInvoiceMatrix(grants: Grant[], fields: FieldSummary[] = [amountField], groupField?: string) {
+  const availableScopes = groupField ? ['all', 'group', 'own'] : ['all', 'own']
+  const calls = mount('Role', (url, init) => {
+    if (url.endsWith('/metadata')) return Response.json({
+      revision, relationTargets: [], fieldTypes: [],
+      objects: [{ key: 'Invoice', open: true, addFields: true, addRelations: true, fields }],
+    })
+    return init.method === 'GET' ? Response.json({ revision, definition, roleId: id,
+      policies: { Invoice: { availableScopes, groupField, grants } },
+    }) : new Response(null, { status: 204 })
+  })
+  await click('Role permissions')
+  await userEvent.click(await screen.findByRole('tab', { name: 'CRM' }))
+  return async () => {
+    await click('Save')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const saved = calls.mock.calls.find(([, init]) => init.method === 'PUT')!
+    return JSON.parse(String(saved[1].body)).policies.Invoice
+  }
+}
+
+it('finds a field in the role field matrix and offers only narrower levels', async () => {
+  const grants = ['read', 'create', 'update'].map(action => ({ roleId: id, action, scope: 'all' }))
+  const save = await openInvoiceMatrix(grants, [
+    { key: 'name', open: true, grantActions: fieldActions },
+    { key: 'cost', open: true, grantActions: fieldActions, properties: [{ path: '/settings/label', editable: true, value: 'Invoice amount' }] },
+  ], 'team')
+  await userEvent.type(await screen.findByRole('textbox', { name: 'Find by name' }), 'aMouNt')
+  expect(screen.getAllByRole('rowheader').map(header => header.textContent)).toEqual(['Invoice', 'Invoice amount'])
+  await click('Invoice')
+  expect(screen.queryByRole('row', { name: /Invoice amount/ })).toBeNull()
+  await click('Invoice')
+  const field = within(screen.getByRole('row', { name: /Invoice amount/ }))
+  const select = async (action: string, options: string[], next: string) => {
+    const input = field.getByRole('combobox', { name: new RegExp('^' + action) })
+    expect(input).toHaveTextContent('Same as object')
+    await userEvent.click(input)
+    expect((await screen.findAllByRole('option')).map(option => option.textContent)).toEqual(options)
+    await userEvent.click(screen.getByRole('option', { name: next }))
+  }
+  expect(field.getAllByRole('combobox')).toHaveLength(3)
+  await select('Read', ['Same as object', 'Group', 'Own', 'No'], 'Group')
+  await select('Create', ['Same as object', 'No'], 'No')
+  await select('Edit', ['Same as object', 'Own', 'No'], 'Own')
+  expect(await save()).toEqual([
+    { ...grants[0], fieldAccess: { cost: 'group' } },
+    { ...grants[1], fieldAccess: { cost: 'none' } },
+    { ...grants[2], fieldAccess: { cost: 'own' } },
+  ])
+})
+
+it('keeps field matrix edits through changing and temporarily removing the object grant', async () => {
+  const read: Grant = { roleId: id, action: 'read', scope: 'all', attributeAccess: { amountCurrency: 'none' } }
+  const update = { roleId: id, action: 'update', scope: 'all' }
+  const save = await openInvoiceMatrix([read, update])
+  await click('Invoice')
+  const select = async (name: string, value: string) => {
+    await userEvent.click(screen.getByRole('combobox', { name }))
+    await userEvent.click(await screen.findByRole('option', { name: value }))
+  }
+  await select('Read · Invoice · amount', 'Own')
+  await select('Read · Invoice', 'Own')
+  await select('Read · Invoice', 'No')
+  expect(screen.queryByRole('combobox', { name: 'Read · Invoice · amount' })).toBeNull()
+  await userEvent.click(screen.getByRole('tab', { name: 'Tasks' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
+  await click('Invoice')
+  await select('Read · Invoice', 'All')
+  expect(screen.getByRole('combobox', { name: 'Read · Invoice · amount' })).toHaveTextContent('Own')
+  await select('Read · Invoice · amount', 'No')
+  expect(screen.queryByRole('combobox', { name: 'Edit · Invoice · amount' })).toBeNull()
+  expect(await save()).toEqual([
+    { ...read, fieldAccess: { amount: 'none' } }, update,
+  ])
+})
+
+it('restores inheritance in the field matrix without losing an attribute restriction from a narrower grant', async () => {
+  const read = { roleId: id, action: 'read' }
+  const currency = { amountCurrency: 'none' } as const
+  const broad = { ...read, scope: 'all', fields: ['name'] }
+  const own = { ...read, scope: 'own', fields: ['amount'], attributeAccess: currency }
+  const save = await openInvoiceMatrix([broad, own])
+  await click('Invoice')
+  const amount = screen.getByRole('combobox', { name: 'Read · Invoice · amount' })
+  expect(amount).toHaveTextContent('Own')
+  await userEvent.click(amount)
+  expect((await screen.findAllByRole('option')).map(option => option.textContent)).toEqual(['Same as object', 'Own', 'No'])
+  await userEvent.click(screen.getByRole('option', { name: 'Same as object' }))
+  expect(await save()).toEqual([
+    { ...broad, fields: ['name', 'amount'], attributeAccess: currency }, own,
+  ])
+})
+
+it('gates private fields in the field matrix and skips operations unavailable on computed and create-only fields', async () => {
+  const grants = ['read', 'create', 'update', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))
+  const property = (path: string, value: string | boolean) => ({ path, value, editable: false })
+  await openInvoiceMatrix(grants, [
+    { key: 'memo', open: true, grantActions: fieldActions, properties: [property('/settings/protected', true)] },
+    { key: 'total', open: true, grantActions: ['read', 'read_feed'], properties: [property('/type', 'expression')] },
+    { key: 'code', open: true, grantActions: ['read', 'create', 'read_feed'], properties: [property('/settings/editability', 'read_only_after_create')] },
+    { key: 'customer', open: false, grantActions: [...fieldActions, 'relate'] },
+    { key: 'disabled', open: true, properties: [property('/settings/hidden', true)] },
+  ])
+  await click('Invoice')
+  const row = (name: RegExp) => within(screen.getByRole('row', { name }))
+  expect(screen.queryByRole('row', { name: /disabled/ })).toBeNull()
+  expect(row(/total/).getAllByRole('combobox')).toHaveLength(1)
+  expect(row(/code/).getAllByRole('combobox')).toHaveLength(2)
+  expect(row(/customer/).getByRole('combobox', { name: /Link/ })).toBeVisible()
+  expect(row(/memo/).getByText('Private field')).toBeVisible()
+  expect(row(/memo/).queryByRole('combobox')).toBeNull()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Private fields · Invoice' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Yes' }))
+  expect(row(/memo/).getAllByRole('combobox')).toHaveLength(3)
 })

@@ -584,6 +584,44 @@ test('a conflicting CRM time zone is reviewed before retrying with the current p
   await expect(page.getByRole('combobox', { name: 'Отображение телефона' })).toContainText('Без разделителей')
 })
 
+test('the first day of the week follows the shared locale until a personal override and after reset', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const state = {
+    workspace: { formatVersion: 1, revision: 3, values: {} },
+    personal: { revision: 1, values: {} }, canManage: true,
+  }
+  await page.route('**/api/web/{admin/,}workspace{,/preferences}', async route => {
+    if (route.request().method() === 'PUT') {
+      const { revision, values } = route.request().postDataJSON()
+      const layer = route.request().url().endsWith('/preferences') ? state.personal : state.workspace
+      expect(revision).toBe(layer.revision)
+      layer.values = values
+      layer.revision++
+    }
+    await route.fulfill({ json: state })
+  })
+  const first = page.getByRole('combobox', { name: 'Первый день недели' })
+  await page.goto('/crm/general')
+  await expect(first).toHaveText('Понедельник')
+  await first.click()
+  await page.getByRole('option', { name: 'Воскресенье' }).click()
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect.poll(() => state.workspace.values).toEqual({ firstDayOfWeek: 'sunday' })
+  await page.goto('/crm/preferences')
+  await expect(first).toHaveText('Воскресенье')
+  const reset = page.getByRole('button', { name: 'Сбросить · Первый день недели' })
+  await expect(reset).toBeDisabled()
+  await first.click()
+  await page.getByRole('option', { name: 'Понедельник' }).click()
+  await expect.poll(() => state.personal.values).toEqual({ firstDayOfWeek: 'monday' })
+  await page.reload()
+  await expect(first).toHaveText('Понедельник')
+  await reset.click()
+  await expect.poll(() => state.personal.values).toEqual({})
+  await expect(first).toHaveText('Воскресенье')
+})
+
 test('the shared currency list limits the default and clearing the tags restores all currencies', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true

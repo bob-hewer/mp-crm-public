@@ -2,19 +2,21 @@ import { useLingui } from '@lingui/react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { queryRecords, RecordRequestError, recordRow, request, type RecordRow } from '../records'
+import type { FirstDayOfWeek } from '../ui/calendar-values'
 import { quiet, schemaQuery, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 import { editableTaskField, taskName, taskScopes, type TaskChange } from './task-model'
 import { taskOrder } from './task-order'
 import { useTaskRights } from './task-rights'
 
-export const weekStarts = ['monday', 'sunday', 'today'] as const
-export type WeekStart = typeof weekStarts[number]
+export const weekPeriods = ['today', 'calendar'] as const
+export type WeekPeriod = typeof weekPeriods[number]
+export type WeekStart = FirstDayOfWeek | 'today'
 const appearance = z.strictObject({
   label: z.string().trim().min(1).max(128), icon: z.string().optional(), color: z.string().optional(),
 })
 export const taskNavigation = z.strictObject({
-  weekStart: z.enum(weekStarts).optional(),
+  weekStart: z.enum(weekPeriods).optional(),
   crm: z.record(z.string(), appearance).optional(),
 })
 export type TaskNavigation = z.infer<typeof taskNavigation>
@@ -72,7 +74,7 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
     queryFn: ({ signal }) => taskLists(csrfToken, signal),
   })
   const filters: Filter[] = enabled ? taskScopes.map(id =>
-    ({ id, label: i18n._('tasks.' + (id === 'week' ? 'weekFilter' : id)) })) : []
+    ({ id, label: i18n._(id === 'unassigned' ? 'board.unassigned' : 'tasks.' + (id === 'week' ? 'weekFilter' : id)) })) : []
   const rows = enabled && listsVisible && result.isSuccess ? result.data : []
   const groups: Record<'personal' | 'shared', RecordRow[]> = { personal: [], shared: [] }
   if (inTasks) for (const row of rows) groups[listGroup(row)].push(row)

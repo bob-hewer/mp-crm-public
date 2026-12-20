@@ -36,9 +36,13 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		plan.skipHints = true
 		var required []string
 		switch q.Scope {
-		case "inbox", "digest", "mine":
+		case "inbox", "digest", "mine", "unassigned":
 			required = []string{"assigneeId"}
-			plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID)
+			if q.Scope == "unassigned" {
+				plan.from += " AND o." + attr("assigneeId") + " IS NULL"
+			} else {
+				plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID)
+			}
 			if q.Scope != "mine" {
 				required = append(required, "status")
 				plan.from += " AND o." + attr("status") + " NOT IN ('cancelled','completed')"
@@ -119,6 +123,18 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 				match += " OR (o." + attr("deadline") + ">=" + first + " AND o." + attr("deadline") + "<" + last + ")"
 			}
 			plan.from += " AND (" + match + ")"
+		}
+		if q.DeadlineWeek {
+			first, last, err := q.DeadlineWindow(t.evaluationTime)
+			if err != nil {
+				return err
+			}
+			// Intersect with the original list before counting and paging.
+			// The read guard applies to NULL too, including backlog entries.
+			required = append(required, "deadline")
+			due := "o." + attr("deadline")
+			plan.from += " AND (" + due + " IS NULL OR (" + due + ">=" + addArg(&plan.args, first) +
+				" AND " + due + "<" + addArg(&plan.args, last) + "))"
 		}
 		for _, a := range t.cat.Attributes("Task") {
 			if slices.Contains(required, a.Key) {

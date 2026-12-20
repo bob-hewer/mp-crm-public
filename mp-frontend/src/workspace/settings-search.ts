@@ -61,11 +61,12 @@ export function settingMatches({ groups, defaults, email, theme }: Settings, lab
         if (tab.id === 'preferences') {
           for (const key of ['dateFormat', 'work']) parameter(key, text(key))
           parameter('timeZone', text('zone'))
+          parameter('firstDayOfWeek', text('firstDayOfWeek'))
           parameter('kanbanColumnWidth', text('kanbanWidth'))
           parameter('taskDayStart', text('taskStart'))
         }
         if (tab.id === 'general' && defaults) {
-          for (const key of ['crmZone', 'currencies', 'availableCurrencies', 'availableCountries', 'defaultCurrency', 'region', 'phones', 'displayFormat']) parameter(key, text(key))
+          for (const key of ['crmZone', 'firstDayOfWeek', 'currencies', 'availableCurrencies', 'availableCountries', 'defaultCurrency', 'region', 'phones', 'displayFormat']) parameter(key, text(key))
         }
       }
     }

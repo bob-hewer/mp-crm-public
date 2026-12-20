@@ -1,36 +1,46 @@
-import { IconSearch } from '@tabler/icons-react'
-import { useState } from 'react'
-import { InputControl } from '../ui/ActionControls'
+import { IconChevronDown, IconChevronRight, IconSearch } from '@tabler/icons-react'
+import { Fragment, useState } from 'react'
+import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { SelectControl } from '../ui/ChoiceControls'
 import { useBuilderLabels } from './BuilderFields'
-import { canAssign, changeOperation, effectiveScope, operation, roleActions, type GrantPolicy } from './access-levels'
-import { type Grant, type ObjectSummary } from './builder-model'
+import {
+  canAssign, changeField, changeOperation, effectiveScope, fieldOperation, operation, roleActions,
+  type AccessDraft, type GrantPolicy,
+} from './access-levels'
+import { caption, setting, type FieldSummary, type Grant, type ObjectSummary } from './builder-model'
 import { factoryFieldCaption } from './schema'
 
 export type AccessRow = {
   key: string; name: string; role: string; object: string; item?: ObjectSummary
-  policy: GrantPolicy; original: Grant[]
-  change?: (grants: Grant[]) => void
+  policy: GrantPolicy; baseline: Grant[]
+  change?: (draft: AccessDraft) => void
 }
 
-function AccessLevel({ row, action, dark }: { row: AccessRow; action: string; dark: boolean }) {
+function AccessLevel({ row, action, dark, field }: { row: AccessRow; action: string; dark: boolean; field?: FieldSummary }) {
   const { i18n, input } = useBuilderLabels(dark)
-  if (action === 'assign' && !canAssign(row.policy, row.item)) {
+  const level = field ? fieldOperation(row.policy, row.role, action, field) : operation(row.policy, row.role, action)
+  if (!level || action === 'assign' && !canAssign(row.policy, row.item)) {
     return <span className="block text-center text-muted">—</span>
   }
-  const { options, value, binary, enabled } = operation(row.policy, row.role, action)
-  const label = i18n._('identity.matrix.' + action) + ' · ' + row.name
-  const text = (level: string) => i18n._('identity.matrix.' + (binary && level === 'all' ? 'yes' : level))
-  function display(level: string) {
-    const color = level === 'none' ? 'text-danger' : level === 'all'
+  const { options, value, binary, enabled, inherited } = level
+  const label = [i18n._('identity.matrix.' + action), row.name, ...(field ? [caption(field)] : [])].join(' · ')
+  const text = (key: string) => i18n._('identity.matrix.' + (binary && key === 'all' ? 'yes' : key))
+  function display(key: string) {
+    const effective = key === 'inherit' ? inherited : key
+    const color = effective === 'none' ? 'text-danger' : effective === 'all'
       ? dark ? 'text-emerald-300' : 'text-emerald-700' : 'text-content'
-    return <span className={color}>{text(level)}</span>
+    return <span className={color}>{text(key)}</span>
   }
-  if (!row.change || !enabled) return <div className="px-2.5">{display(value)}</div>
+  if (!row.change || !enabled) return <div className="px-2.5">{display(value === 'inherit' && inherited ? inherited : value)}</div>
   return <SelectControl label={label} appearance={{ ...input, size: 'sm', fontSize: 'sm' }}
     width="full" items={options} value={value} emptyLabel={label} renderItem={display}
+    triggerClassName={field ? 'min-w-40!' : undefined}
+    valueHint={value === 'inherit' && inherited ? text(inherited) : undefined}
     itemLabels={Object.fromEntries(options.map(key => [key, text(key)]))} onValueChange={next => {
-      if (next && next !== value) row.change?.(changeOperation(row.policy, row.original, row.role, action, next, row.item))
+      if (!next || next === value) return
+      const { policy, role, baseline, item } = row
+      row.change?.(field ? changeField({ grants: policy.grants, baseline }, role, action, field, next)
+        : { grants: changeOperation(policy, baseline, role, action, next, item), baseline })
     }} />
 }
 
@@ -57,15 +67,29 @@ function Exceptions({ row, dark }: { row: AccessRow; dark: boolean }) {
 }
 
 export function AccessMatrix({ rows, dark, heading }: { rows: AccessRow[]; dark: boolean; heading: string }) {
-  const { input, i18n } = useBuilderLabels(dark)
+  const { action, b, input, i18n } = useBuilderLabels(dark)
   const [query, search] = useState('')
+  const [expanded, expand] = useState<Record<string, boolean>>({})
   const pattern = query.trim().toLocaleLowerCase(i18n.locale)
-  const matches = rows.filter(row => [row.name, row.key].some(text => text.toLocaleLowerCase(i18n.locale).includes(pattern)))
-    .sort((a, b) => a.name.localeCompare(b.name, i18n.locale, { numeric: true }))
+  const includes = (name: string, key: string) => [name, key].some(text => text.toLocaleLowerCase(i18n.locale).includes(pattern))
+  const matches = rows.flatMap(row => {
+    const fields = (row.item?.fields ?? []).filter(field => field.grantActions?.includes('read'))
+    const found = pattern ? fields.filter(field => includes(caption(field), field.key)) : []
+    if (!includes(row.name, row.key) && !found.length) return []
+    const open = expanded[row.key] ?? (found.length > 0)
+    return [{ row, fields, open, visible: !open ? [] : found.length ? found : fields }]
+  }).sort((a, b) => a.row.name.localeCompare(b.row.name, i18n.locale, { numeric: true }))
+  function cells(row: AccessRow, field?: FieldSummary) {
+    return roleActions.map(action => <td key={action} className="border-b border-divider p-1 group-hover:bg-elevated">
+      <AccessLevel dark={dark} row={row} field={field} action={action} />
+    </td>)
+  }
+  const rowHeading = 'sticky left-0 z-1 min-w-32 border-r border-b border-divider bg-surface px-3 py-2 text-start wrap-anywhere group-hover:bg-elevated'
   const find = i18n._('identity.search')
   return <section className="grid min-w-0 gap-2">
     <div className="max-w-sm">
-      <InputControl appearance={input} label={find} leading={<IconSearch />} placeholder={find} value={query} onValueChange={search} />
+      <InputControl appearance={input} label={find} leading={<IconSearch />} placeholder={find} value={query}
+        onValueChange={value => { search(value); expand({}) }} />
     </div>
     {matches.length ? <div className="max-h-[max(10rem,calc(100dvh-18rem))] min-w-0 overflow-auto rounded-md border border-divider">
       <table aria-label={i18n._('identity.permissions')} className="w-full border-separate border-spacing-0 text-start text-sm">
@@ -74,15 +98,27 @@ export function AccessMatrix({ rows, dark, heading }: { rows: AccessRow[]; dark:
             <th key={name} scope="col" className={`sticky top-0 border-b border-divider bg-elevated px-3 py-2 text-start font-semibold
               ${index === 0 ? 'left-0 z-10 w-48 border-r' : 'z-1 min-w-28 whitespace-nowrap'}`}>{name}</th>)}</tr>
         </thead>
-        <tbody>{matches.map(row => <tr key={row.key} className="group">
-          <th scope="row" className="sticky left-0 z-1 min-w-32 border-r border-b border-divider bg-surface px-3 py-2 text-start font-medium wrap-anywhere group-hover:bg-elevated">
-            {row.name}
-            {!row.change && <Exceptions row={row} dark={dark} />}
-          </th>
-          {roleActions.map(action => <td key={action} className="border-b border-divider p-1 group-hover:bg-elevated">
-            <AccessLevel dark={dark} row={row} action={action} />
-          </td>)}
-        </tr>)}</tbody>
+        <tbody>{matches.map(({ row, fields, open, visible }) => <Fragment key={row.key}>
+          <tr className="group">
+            <th scope="row" className={`${rowHeading} font-medium`}>
+              <div className="flex items-center gap-1">
+                {!!fields.length && <ButtonControl iconOnly appearance={{ ...action, variant: 'ghost', size: 'sm' }}
+                  leading={open ? <IconChevronDown /> : <IconChevronRight />} label={row.name} aria-expanded={open}
+                  onClick={() => expand({ ...expanded, [row.key]: !open })} />}
+                {row.name}
+              </div>
+              {!row.change && <Exceptions row={row} dark={dark} />}
+            </th>
+            {cells(row)}
+          </tr>
+          {visible.map(field => <tr key={field.key} className="group">
+            <th scope="row" className={`${rowHeading} pl-10 font-normal`}>
+              {caption(field)}
+              {setting(field, 'protected')?.value === true && <span className="block text-xs text-muted">{b('protected')}</span>}
+            </th>
+            {cells(row, field)}
+          </tr>)}
+        </Fragment>)}</tbody>
       </table>
     </div> : <p className="text-muted">{i18n._('identity.empty')}</p>}
   </section>

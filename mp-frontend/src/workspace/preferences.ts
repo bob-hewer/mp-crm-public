@@ -4,6 +4,7 @@ import { createContext } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError } from '../records'
 import { editThemeValues } from '../theme'
+import { firstDaysOfWeek } from '../ui/calendar-values'
 import { currencyChoices, currencyCodes } from '../ui/currencies'
 import { availableCountry } from '../ui/phone-regions'
 import { cardMetrics } from '../ui/card/card-layout'
@@ -20,8 +21,18 @@ export const zones = [...new Set([systemZone, 'UTC', ...Intl.supportedValuesOf('
 export const dayStart = /^([01]\d|2[0-3]):[0-5]\d$/
 const actions = z.array(z.enum(['read', 'create', 'update'])).optional()
 const document = z.object({ revision: z.int().nonnegative(), values: z.record(z.string(), z.json()) })
+// The task menu used to store both the calendar boundary and the rolling
+// period in weekStart. Normalize only an explicit day, preserving inheritance
+// for users who never chose one. The next personal save persists both keys.
+const personalDocument = document.transform<z.infer<typeof document>>(data => {
+  const { taskNavigation } = data.values
+  if (!taskNavigation || typeof taskNavigation !== 'object' || Array.isArray(taskNavigation)) return data
+  const day = taskNavigation.weekStart
+  if (day !== 'monday' && day !== 'sunday') return data
+  return { ...data, values: { firstDayOfWeek: day, ...data.values, taskNavigation: { ...taskNavigation, weekStart: 'calendar' } } }
+})
 export const workspaceSnapshot = z.object({
-  workspace: document.extend({ formatVersion: z.literal(1) }), personal: document, canManage: z.boolean(),
+  workspace: document.extend({ formatVersion: z.literal(1) }), personal: personalDocument, canManage: z.boolean(),
   adminActions: z.object({
     jobs: actions, metadata: actions, storage: actions, apiKeys: actions, actions, crm: actions, tasks: actions,
     audit: actions, automations: actions, triggers: actions, webhooks: actions,
@@ -83,6 +94,7 @@ const personalSettings = z.object({
   accentColor: z.enum(buttonPalettes).catch('blue'),
   kanbanColumnWidth: z.number().refine(n => widths.includes(n)).catch(300),
   taskDayStart: z.string().regex(dayStart).catch('09:00'),
+  firstDayOfWeek: z.enum(firstDaysOfWeek).catch('monday'),
   timeZone: z.string().refine(name => zones.includes(name)).catch(systemZone),
 })
 const phoneDefaults = z.object({

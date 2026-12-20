@@ -1,6 +1,6 @@
 import { IconCalendarTime, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useRef, useState } from 'react'
+import { useContext, useMemo, useRef, useState } from 'react'
 import { RecordRequestError, recordRow, request, type RecordRow } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CalendarControl } from '../ui/CalendarControl'
@@ -17,6 +17,7 @@ import { relatedRows } from './booking-model'
 import { resourcePage } from './calendar-model'
 import { useInputLabels } from './input-labels'
 import { usePlanningLabels } from './planning-labels'
+import { PreferencesContext } from './preferences'
 import { isWipOnly, resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { dailyLoad, hourRange, loadInterval, minuteText, resourceWeek } from './resource-hours'
 import { capabilities, quiet, schemaQuery, useLabels, useSubject } from './runtime'
@@ -56,14 +57,15 @@ function Schedule({ hours, capacity, sections, close, ...props }: Props & {
   const [booking, reserve] = useState(false)
   const [offset, setOffset] = useState(0)
   const zone = row.values.timeZone
+  const { firstDayOfWeek } = useContext(PreferencesContext)
   const week = useMemo<Week | undefined>(() => {
     if (typeof zone !== 'string' || row.ruleStates?.timeZone?.visible === false) return
     try {
-      return { zone, days: resourceWeek(zone, offset) }
+      return { zone, days: resourceWeek(zone, offset, new Date(), firstDayOfWeek) }
     } catch {
       return
     }
-  }, [zone, row.ruleStates?.timeZone?.visible, offset])
+  }, [zone, row.ruleStates?.timeZone?.visible, offset, firstDayOfWeek])
   const client = useQueryClient()
   const title = t('availability') + ' · ' + resourceName(row, sections)
   return <FieldSet usage="admin" layout="tile">

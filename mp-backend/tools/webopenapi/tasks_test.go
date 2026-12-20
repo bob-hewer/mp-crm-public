@@ -30,6 +30,9 @@ func TestTaskQueryWebContract(t *testing.T) {
 	}
 	query, page := schemas["TaskQuery"], schemas["TaskPage"]
 	scopes := query["properties"].(obj)["scope"].(obj)["enum"].([]string)
+	if !slices.Contains(scopes, "unassigned") {
+		t.Fatal("missing unassigned task filter", scopes)
+	}
 	if !slices.Contains(scopes, "card") || !slices.Contains(scopes, "context") || !slices.Contains(scopes, "subtree") {
 		t.Fatal("card membership and raw context links require separate queries", scopes)
 	}
@@ -41,9 +44,11 @@ func TestTaskQueryWebContract(t *testing.T) {
 	if paths["$ref"] != "#/components/schemas/RelatedFields" || slices.Contains(query["required"].([]string), "relatedFields") {
 		t.Error("task projections must accept the shared optional related display paths", query)
 	}
-	include := query["properties"].(obj)["includeTotal"].(obj)
-	if include["type"] != "boolean" || include["default"] != false || slices.Contains(query["required"].([]string), "includeTotal") {
-		t.Error("task totals must be opt-in", query)
+	for _, flag := range []string{"includeTotal", "deadlineWeek"} {
+		include := query["properties"].(obj)[flag].(obj)
+		if include["type"] != "boolean" || include["default"] != false || slices.Contains(query["required"].([]string), flag) {
+			t.Error("task query flag must be opt-in", flag, query)
+		}
 	}
 	total := page["properties"].(obj)["total"].(obj)
 	if total["type"] != "integer" || total["minimum"] != 0 || slices.Contains(page["required"].([]string), "total") {

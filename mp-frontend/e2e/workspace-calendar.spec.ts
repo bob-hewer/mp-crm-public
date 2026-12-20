@@ -248,6 +248,27 @@ async function useMeetingCalendar(page: import('@playwright/test').Page) {
     route.fulfill({ json: { revision: 'r', items: [{ id, version: 3, actions }] } }))
 }
 
+test('the weekly calendar follows the user locale and time zone independently of the rolling task period', async ({ page }) => {
+  await useMeetingCalendar(page)
+  // UTC is already Sunday, Los Angeles is still on Saturday.
+  await page.clock.setFixedTime(new Date('2026-03-08T01:00:00Z'))
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: { firstDayOfWeek: 'monday' } },
+    personal: { revision: 3, values: { firstDayOfWeek: 'sunday', timeZone: 'America/Los_Angeles',
+      taskNavigation: { weekStart: 'today' }, calendar: { display: { period: 'week', startHour: 8, endHour: 18 } } } },
+    canManage: false,
+  } }))
+  const weeks: object[] = []
+  await page.route('**/api/web/presentation/calendar', route => {
+    weeks.push(route.request().postDataJSON())
+    return route.fulfill({ json: { scope, items: [], sources: [{}] } })
+  })
+  await page.goto('/crm/calendar')
+  await expect.poll(() => weeks.at(-1)).toMatchObject({ timeZone: 'America/Los_Angeles', from: '2026-03-01', to: '2026-03-08' })
+  await page.getByRole('button', { name: 'Next week' }).click()
+  await expect.poll(() => weeks.at(-1)).toMatchObject({ from: '2026-03-08', to: '2026-03-15' })
+})
+
 test('a calendar restored with a duration and an all-day flag shows the event in the all-day row', async ({ page }) => {
   await useMeetingCalendar(page)
   const mapping = { startField: 'start', durationField: 'duration', allDayField: 'allDay', titleField: 'name' }

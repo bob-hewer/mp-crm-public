@@ -9,7 +9,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { BookingDialog } from './BookingDialog'
 import { Calendar, WorkspaceCalendar } from './Calendar'
 import { Planning } from './Planning'
-import { useWorkspacePreferences } from './preferences'
+import { resolvePreferences, useWorkspacePreferences, workspaceSnapshot } from './preferences'
 import { useCalendarFilters } from './useCalendarFilters'
 import { translateSchema } from './schema'
 import { workspaceStorage, WorkspaceStorageContext } from './workspace-state'
@@ -28,6 +28,23 @@ function mount(child: ReactNode, locale: 'ru' | 'en' = 'en') {
 afterEach(() => {
   vi.unstubAllGlobals()
   sessionStorage.clear()
+})
+
+it('inherits the first day from the workspace and keeps explicit legacy task week preferences', () => {
+  const snapshot = (values: object) => workspaceSnapshot.parse({
+    workspace: { formatVersion: 1, revision: 5, values: { firstDayOfWeek: 'sunday' } },
+    personal: { revision: 7, values }, canManage: false,
+  })
+  expect(resolvePreferences().firstDayOfWeek).toBe('monday')
+  expect(resolvePreferences(snapshot({})).firstDayOfWeek).toBe('sunday')
+  const crm = { 'crm-Deal': { label: 'Projects' } }
+  const calendar = snapshot({ taskNavigation: { weekStart: 'monday', crm } })
+  expect(resolvePreferences(calendar).firstDayOfWeek).toBe('monday')
+  expect(calendar.personal.values.taskNavigation).toEqual({ weekStart: 'calendar', crm })
+  const rolling = snapshot({ taskNavigation: { weekStart: 'today' } })
+  expect(resolvePreferences(rolling).firstDayOfWeek).toBe('sunday')
+  expect(rolling.personal.values.taskNavigation).toEqual({ weekStart: 'today' })
+  expect(resolvePreferences(snapshot({ firstDayOfWeek: 'sunday', taskNavigation: { weekStart: 'monday' } })).firstDayOfWeek).toBe('sunday')
 })
 
 it('restores the global calendar week, layout and date without carrying it to another user', async () => {

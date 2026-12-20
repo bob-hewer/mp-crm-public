@@ -75,7 +75,12 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   const defaults = { ownerField: 'createdBy', availableScopes: ['all', 'own'], grants: [] }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], fieldTypes: [],
-    objects: objects.map(key => ({ key, open: true, addFields: true, addRelations: true })),
+    objects: objects.map(key => ({ key, open: true, addFields: true, addRelations: true,
+      fields: key === 'Delivery' ? [
+        { key: 'fee', open: true, grantActions: ['read', 'create', 'update', 'read_feed'], properties: [{ path: '/settings/label', editable: true, value: 'Shipping fee' }] },
+        { key: 'tracking', open: false, grantActions: ['read'] },
+      ] : [],
+    })),
   } }))
   await page.route('**/api/web/admin/acl/roles/report_editor', route => {
     const req = route.request()
@@ -91,7 +96,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       files: { logs: { read: true, delete: false } } },
       policies: {
         Invoice: [read, { roleId: id, action: 'comment', scope: 'own' }],
-        Delivery: [{ roleId: id, action: 'read', scope: 'group' }, { roleId: id, action: 'create', scope: 'all' }],
+        Delivery: [{ roleId: id, action: 'read', scope: 'group', fieldAccess: { fee: 'own' } }, { roleId: id, action: 'create', scope: 'all' }],
       } })
     published = true
     return route.fulfill({ status: 204 })
@@ -148,6 +153,28 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       await table.getByRole('combobox', { name: 'Create · Delivery' }).click()
       await expect(page.getByRole('option')).toHaveText(['No', 'Yes'])
       await page.getByRole('option', { name: 'Yes' }).click()
+      const toggle = table.getByRole('button', { name: 'Delivery' })
+      await toggle.click()
+      await expect(table.getByRole('rowheader')).toHaveText(['Delivery', 'Shipping fee', 'tracking'])
+      await toggle.click()
+      await expect(table.getByRole('rowheader')).toHaveText(['Delivery'])
+      await search.fill('shipping')
+      await expect(table.getByRole('rowheader')).toHaveText(['Delivery', 'Shipping fee'])
+      const fee = table.getByRole('combobox', { name: 'Read · Delivery · Shipping fee' })
+      await expect(fee).toHaveText('Same as object')
+      await fee.hover()
+      await expect(page.getByRole('tooltip')).toHaveText('Group')
+      await search.hover()
+      await expect(page.getByRole('tooltip')).toHaveCount(0)
+      await page.keyboard.press('Tab')
+      await fee.focus()
+      await expect(page.getByRole('tooltip')).toHaveText('Group')
+      await fee.click()
+      await expect(page.getByRole('option')).toHaveText(['Same as object', 'Own', 'No'])
+      await page.getByRole('option', { name: 'Own' }).click()
+      await search.clear()
+      await toggle.click()
+      await expect(fee).toHaveText('Own')
     }
     await dialog.getByRole('switch').click()
     await expect(dialog.getByRole('switch')).not.toBeChecked()

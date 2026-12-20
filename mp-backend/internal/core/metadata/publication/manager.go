@@ -95,7 +95,16 @@ func (s *Service) View(ctx context.Context) (metadata.ManagerView, error) {
 	if c == nil {
 		return metadata.ManagerView{}, errors.New("CRM metadata unavailable")
 	}
-	return c.ManagerEditView(), nil
+	view := c.ManagerEditView()
+	for i := range view.Objects {
+		object := &view.Objects[i]
+		policy, _ := c.RecordACL(object.Key, nil)
+		for j := range object.Fields {
+			field := &object.Fields[j]
+			field.GrantActions = records.FieldGrantActions(c, policy, object.Key, field.Key)
+		}
+	}
+	return view, nil
 }
 func (s *Service) recoverPending(ctx context.Context) error {
 	pending, err := s.instance.Pending()

@@ -8,7 +8,7 @@ export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType'] a
 export const taskModuleObjects = new Set<string>(['Task', ...taskObjects, 'TaskStage',
   'PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy'])
 export type TaskObject = 'Task' | typeof taskObjects[number]
-export const taskScopes = ['inbox', 'all', 'mine', 'today', 'week', 'overdue']
+export const taskScopes = ['inbox', 'all', 'mine', 'unassigned', 'today', 'week', 'overdue']
 
 const schedule = ['start', 'end', 'deadline', 'duration', 'allDay', 'milestone', 'reminderMinutes', 'repeat',
   'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatZone', 'repeatUntil', 'afterCompletion']
