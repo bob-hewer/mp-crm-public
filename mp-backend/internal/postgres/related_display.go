@@ -433,7 +433,7 @@ func (in *ruleInputs) hasDraftInverse(ref records.Ref, path *displayPath, depth 
 	}
 	hop := path.steps[depth]
 	b, ok := in.t.cat.RelationBinding(ref.Object, hop.field)
-	if !ok || b.InverseField == "" {
+	if !ok || b.InverseFor(hop.target) == "" {
 		return false
 	}
 	for _, rec := range in.draft.Records() {

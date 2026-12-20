@@ -448,8 +448,17 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 			t.cat.FieldSetting(object, key, "/settings/allowCreate").Editable
 		out.CreateTargets = []string{}
 		if (out.Create || out.Update) && string(f.Settings["allowCreate"]) != "false" {
+			var disabled []string
+			if raw := f.Settings["disabledCreateTargets"]; raw != nil && (ft.Relation == "parent" || ft.Relation == "parents") {
+				if err := json.Unmarshal(raw, &disabled); err != nil {
+					return out, err
+				}
+			}
 			ep := endpoint{anchor: records.Ref{Object: object}, field: key}
 			for _, target := range out.Targets {
+				if slices.Contains(disabled, target) {
+					continue
+				}
 				allowed, err := t.canCreateRelated(ep, target)
 				if err != nil {
 					return out, err
@@ -481,9 +490,13 @@ func (t *recordTx) canCreateRelated(ep endpoint, target string) (bool, error) {
 }
 
 func (t *recordTx) visiblePairedEndpoint(object, field string) bool {
+	path := "/relation/inverseOf"
+	if binding, _ := t.cat.RelationBinding(object, field); binding.TargetObject == "" {
+		path = "/relation/targets"
+	}
 	return t.relationIdentityVisible(object, field, metadata.AnyScope) &&
 		t.cat.FieldSetting(object, field, "/key").Visible &&
-		t.cat.FieldSetting(object, field, "/relation/inverseOf").Visible
+		t.cat.FieldSetting(object, field, path).Visible
 }
 
 // Use the comparison type checker also used by SQL. The value to the right
