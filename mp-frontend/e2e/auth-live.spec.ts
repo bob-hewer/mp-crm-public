@@ -50,6 +50,42 @@ async function checkOutgoingEditor(page: Page) {
   await expect(dialog).toHaveCount(0)
 }
 
+async function checkDisabledOutgoingRule(page: Page, origin: string) {
+  await page.goto('/crm/webhooks')
+  const label = 'Disabled order rule ' + crypto.randomUUID()
+  await page.getByRole('button', { name: /^(New webhook|Создать вебхук)$/ }).click()
+  const dialog = page.getByRole('dialog')
+  const active = dialog.getByRole('switch', { name: /^(Active|Действует)$/ })
+  await active.click()
+  await expect(active).not.toBeChecked()
+  await dialog.getByRole('textbox', { name: /Webhook name|Название вебхука/ }).fill(label)
+  await dialog.getByRole('combobox', { name: /^(Object|Объект)$/ }).click()
+  await page.getByRole('option', { name: 'ContainerSave', exact: true }).click()
+  const trigger = dialog.getByRole('combobox', { name: /^(Trigger type|Тип триггера)$/ })
+  const update = /^(Update record|Изменение записи)$/
+  await trigger.click()
+  await page.getByRole('option', { name: update }).click()
+  await dialog.getByRole('textbox', { name: /Path starting|Путь от/ }).fill('/disabled')
+  const response = page.waitForResponse(r => r.url().endsWith('/api/web/admin/outgoing') && r.request().method() === 'POST')
+  await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+  const saved = await response
+  expect(saved.status()).toBe(201)
+  const rule = await saved.json()
+  expect(rule).toMatchObject({ label, active: false, object: 'ContainerSave', trigger: { events: ['update'] }, http: { origin } })
+  await expect(dialog).toHaveCount(0)
+  await page.reload()
+  const row = page.getByRole('article').filter({ hasText: label })
+  await row.getByRole('button', { name: /^(Edit webhook|Изменить вебхук)$/ }).click()
+  await expect(trigger).toHaveText(update)
+  await expect(active).not.toBeChecked()
+  await expect(dialog.getByRole('combobox', { name: /^(Tracked fields|Отслеживаемые поля)$/ })).toBeVisible()
+  const history = await page.request.get('/api/web/admin/outgoing/' + rule.id + '/history')
+  expect(history.status()).toBe(200)
+  expect((await history.json()).items).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+}
+
 async function checkTaskList(page: Page, name: string) {
   await page.goto('/crm/tasks/all')
   const entry = page.getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
@@ -339,6 +375,11 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
             const active = await page.request.get('/api/web/admin/workflows/http-origins')
             expect(active.status()).toBe(200)
             expect((await active.json()).origins).toEqual(reset ? [] : [approved])
+            if (!reset) {
+              await test.step('Save and reopen a disabled outgoing webhook', () => checkDisabledOutgoingRule(page, approved))
+              await page.goto('/crm/environment')
+              await expect(variables).toBeVisible()
+            }
           })
         }
 

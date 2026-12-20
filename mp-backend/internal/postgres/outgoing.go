@@ -11,6 +11,7 @@ import (
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/integrations"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
@@ -64,7 +65,23 @@ func (t *recordTx) validateOutgoing(rule integrations.OutgoingRule, requests int
 	if err := t.allow(rule.Object, "read"); err != nil {
 		return err
 	}
-	if rule.HTTP.BodyMode == "changes" {
+	if field := rule.Trigger.DateField; field != "" {
+		if !records.ReadableField(t.cat, t.actor, rule.Object, field) || !t.decisions[rule.Object].PermitsValue("read", metadata.AnyScope, field, field) {
+			return records.ErrForbidden
+		}
+	}
+	if rule.Trigger.Pipeline {
+		m := t.pipelines[rule.Object]
+		if m == nil {
+			return records.ErrInvalid
+		}
+		if !records.ReadableField(t.cat, t.actor, rule.Object, m.Field) ||
+			!t.decisions[rule.Object].PermitsValue("read", metadata.AnyScope, m.Field, m.Field) ||
+			!t.decisions[rule.Object].PermitsValue("read_feed", metadata.AnyScope, m.Field, m.Field) {
+			return records.ErrForbidden
+		}
+	}
+	if rule.HTTP.BodyMode == "changes" || rule.Trigger.Pipeline {
 		if err := t.allow(rule.Object, "read_feed"); err != nil {
 			return err
 		}
@@ -145,6 +162,7 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 			return err
 		}
 		actor := p.SubjectID
+		var previousStart string
 		if id == "" {
 			if revision != 0 || activate != nil {
 				return records.ErrInvalid
@@ -159,6 +177,7 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 				return records.ErrConflict
 			}
 			rule = previous
+			previousStart = previous.Trigger.StartAt
 			if activate != nil {
 				// A switch never upgrades the rule to the authority of another editor.
 				actor = publisher
@@ -186,7 +205,11 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 			statement = `UPDATE ` + outgoingRules + ` SET revision=$2,actor=$3,label=$4,active=$5,object_key=$6,scope=$7,trigger=$8,sealed=$9 WHERE id=$1`
 		}
 		_, err = t.Exec(ctx, statement, rule.ID, rule.Revision, actor, rule.Label, rule.Active, rule.Object, rule.Scope, rule.Trigger, sealed)
-		return err
+		if err != nil || !rule.Active || !rule.Trigger.Scheduled() {
+			return err
+		}
+		ticket := outgoingTicket{RuleID: rule.ID, Revision: rule.Revision, Source: "schedule"}
+		return t.scheduleOutgoing(ticket, actor, rule.Trigger, t.evaluationTime, previousStart == rule.Trigger.StartAt)
 	})
 	return rule.Redacted(), err
 }
