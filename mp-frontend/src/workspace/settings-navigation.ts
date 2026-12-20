@@ -53,6 +53,8 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
     Group: directory('Group') && allowed('roles', 'read'),
     Role: directory('Role') && allowed('roles', 'read'),
     integrations: allowed('apiKeys', 'read') || allowed('apiKeys', 'create'),
+    // Outgoing subscriptions follow API key management. webhooks.update is for workflow triggers.
+    webhooks: allowed('apiKeys', 'update'),
     backup: admin, transfer: admin, export: admin, 'transfer-history': admin,
     storage: allowed('storage', 'read') || allowed('storage', 'update'),
     audit: allowed('audit', 'read'),
@@ -84,7 +86,9 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
       entry('access', IconUsers, label('access'), [
         tab('User', label('users')), tab('Group', label('groups')), tab('Role', label('roles')),
       ]),
-      entry('integrations', IconKey, text('integrations.title')),
+      entry('integrations', IconKey, text('integrations.title'), [
+        tab('integrations', text('integrations.api')), tab('webhooks', text('integrations.webhooks')),
+      ]),
       entry('dataTransfer', IconDatabaseExport, label('dataTransfer'), [
         tab('transfer', label('import'), '/settings/transfer'), tab('export', label('export'), '/settings/export'),
         tab('transfer-history', label('transferHistory'), '/settings/transfer-history'),
