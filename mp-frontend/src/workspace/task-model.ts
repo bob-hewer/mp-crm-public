@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  getRecordFields, issue, queryCardTasks, RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues,
+  getRecordFields, issue, queryCardTasks, RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues, type Rebooking,
 } from '../records'
 import { fieldVisible, type Schema } from './schema'
 
@@ -18,6 +18,8 @@ export const taskSections = {
   reopen: [],
   organize: ['name', 'description', 'status', 'priority', 'taskType', 'board', 'stage', 'assignee', 'tags', 'position'],
   schedule,
+  changeAssignee: ['assignee'],
+  changeDeadline: ['deadline'],
   move: ['list', 'board', 'stage', 'parentTask', 'position'],
   dependencies: ['predecessors'],
   TaskList: ['name', 'folder', 'position', 'private', 'members'],
@@ -34,7 +36,7 @@ export type TaskDraft = z.infer<typeof taskDraft>
 export type TaskEdit = {
   object: TaskObject; mode: TaskMode; initial?: RecordValues
 } & ({ draft: TaskDraft; row?: never } | { row: RecordRow; draft?: never })
-export type TaskChange = { id: string; version: number; values: RecordValues; bookingBacklog?: boolean }
+export type TaskChange = { id: string; version: number; values: RecordValues; bookingBacklog?: boolean; rebook?: Rebooking }
 
 export function busyBookingTask(error: unknown) {
   if (error instanceof RecordRequestError) {

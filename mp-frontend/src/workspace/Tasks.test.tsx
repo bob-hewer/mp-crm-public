@@ -1139,3 +1139,52 @@ it('previews the same plan with only the conflicting task left in the booking ba
     { url: '/api/web/tasks/apply', body },
   ])
 })
+
+it('offers only eligible roles and checks the chosen booking before confirming the plan', async () => {
+  const { wrapper, fetch } = setup()
+  const board = '00000000-0000-4000-8000-000000000005'
+  const booking = '00000000-0000-4000-8000-000000000006'
+  const row = { ...task, values: { ...task.values, assigneeId: second, assigneeName: 'Alex' } }
+  const change = { id: row.id, version: row.version, values: { assigneeId: member } }
+  const resource = (id: string, name: string) => ({ id, version: 7,
+    values: { name, kind: 'person', contactId: member }, relationAccess: { contact: { canOpen: true } } })
+  const roles = [resource(first, 'Mixing'), resource(second, 'Recording'), { ...resource(list, 'Restricted'), bookingRestricted: true }]
+  const applied: unknown[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('/TaskBoard/query')) return Response.json({ items: [{ id: board, version: 1, values: {
+      resources: roles.map(item => ({ id: item.id, name: item.values.name, canOpen: true })),
+    } }] })
+    if (url.includes('/PlanningResource/')) return Response.json(roles.find(role => url.includes(role.id)))
+    const body = JSON.parse(String(init.body))
+    if (url.endsWith('tasks/preview') && !body.changes[0].rebook) {
+      return Response.json({ error: 'INVALID_RECORD', issues: [{ object: 'Task', id: row.id, field: 'assignee',
+        code: 'task_rebook', params: { boardId: board, bookingId: booking, bookingVersion: 2 } }] }, { status: 400 })
+    }
+    if (url.endsWith('tasks/apply')) applied.push(body)
+    if (body.changes[0].rebook.performer.id === first) return Response.json({ error: 'conflict' }, { status: 409 })
+    return Response.json({ items: [{ ...row, version: 4, values: { ...row.values, assigneeId: member, assigneeName: 'Anna' } }] })
+  })
+  function Review() {
+    const plan = useTaskPlan({ ...props, schema: descriptor, loading: false, reload: vi.fn(),
+      records: new Map([[row.id, row]]), grants: new Map([[row.id, { version: row.version, actions: ['update', 'assign'] }]]),
+    })
+    return <><button onClick={() => plan.propose([change])}>Start</button>{plan.feedback}</>
+  }
+  render(<Review />, { wrapper })
+  await click('Start')
+  await screen.findByRole('dialog', { name: 'Rebook for the new assignee' })
+  expect(screen.getByRole('button', { name: 'Check and rebook' })).toBeDisabled()
+  await click('Performer', 'combobox')
+  expect(screen.queryByRole('option', { name: 'Restricted' })).toBeNull()
+  await click('Mixing', 'option')
+  await click('Check and rebook')
+  await screen.findByText('The role is unavailable or the booking has changed. The original booking is unchanged.')
+  expect(applied).toEqual([])
+  await click('Performer', 'combobox')
+  await click('Recording', 'option')
+  await click('Check and rebook')
+  await click('Apply changes')
+  await waitFor(() => expect(applied).toEqual([{ changes: [{ ...change, rebook: {
+    booking: { id: booking, version: 2 }, performer: { id: second, version: 7 },
+  } }] }]))
+})

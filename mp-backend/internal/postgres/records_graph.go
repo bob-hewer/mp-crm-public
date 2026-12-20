@@ -147,6 +147,12 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 			return records.ErrInvalid
 		}
 		result, err = plan.saveChange(change)
+		if err == nil && cmd.Rebook != nil {
+			if root.Object != "Task" || cmd.Version == 0 || cmd.Values["assigneeId"] == nil || cmd.BookingBacklog {
+				return records.ErrInvalid
+			}
+			t.trackChange(root).rebook = cmd.Rebook
+		}
 		if err == nil && cmd.BookingBacklog {
 			t.trackChange(root).bookingBacklog = true
 		}

@@ -194,6 +194,11 @@ func addRecordSchemas(schemas apiMap, o integrations.Object) {
 				"description": "After task_booking_busy, resubmit with true to save the desired interval without an automatic reservation. Existing bookings cannot be replaced this way.",
 			}
 		}
+		if action == "update" && o.Object == "Task" && o.Fields["assignee"].Update {
+			props["rebook"] = apiMap{"type": "object", "additionalProperties": false, "required": []string{"booking", "performer"},
+				"description": "Confirm a synchronized assignee change after task_rebook. Supply the current reservation and the new person's role.",
+				"properties":  apiMap{"booking": schemaRef("VersionedID"), "performer": schemaRef("VersionedID")}}
+		}
 		if action == "update" && o.Object == "TaskList" &&
 			(o.Fields["members"].Update || o.Fields["sharingEnabled"].Update || o.Fields["private"].Update) {
 			props["assignmentResolution"] = apiMap{

@@ -57,7 +57,14 @@ type AssignmentResolution struct {
 	AssigneeID string
 }
 
+// Rebooking confirms replacing only the synchronized allocation of a task.
+type Rebooking struct {
+	Booking   VersionedID `json:"booking"`
+	Performer VersionedID `json:"performer"`
+}
+
 type Change struct {
+	Rebook               *Rebooking            `json:",omitempty"`
 	BookingBacklog       bool                  `json:",omitempty"`
 	AssignmentResolution *AssignmentResolution `json:",omitempty"`
 	ID                   string

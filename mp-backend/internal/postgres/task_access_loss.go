@@ -117,6 +117,7 @@ func (t *recordTx) releaseInaccessibleAssignments(subjects []string) error {
 	}
 	changed := make(map[records.Ref]bool, len(ids))
 	for _, id := range ids {
+		t.history[id].revokedAssignee = true
 		changed[records.Ref{Object: "Task", ID: id}] = true
 	}
 	return t.refreshComputations(changed)

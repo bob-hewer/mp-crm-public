@@ -4,7 +4,7 @@ import { startOfCalendarWeek } from '../ui/calendar-values'
 import { boardFields, boardPreset, lanes, type Lane } from './board-model'
 import { valueFields, type Schema } from './schema'
 import type { WeekStart } from './task-lists'
-import { editableTaskField } from './task-model'
+import { canPlanTaskField, editableTaskField, type TaskGrant } from './task-model'
 
 // Use the protected start field as the preference key, even when only the
 // deadline is visible. This cannot shadow a custom enum called "weekday".
@@ -53,6 +53,10 @@ export function taskAssignee(row: RecordRow) {
   const { assigneeId: id, assigneeName: name } = row.values
   if (id === null && name == null) return null
   if (typeof id === 'string' && id && typeof name === 'string' && name.trim()) return { id, name }
+}
+
+export function canReassignTask(schema: Schema, row: RecordRow, grant?: TaskGrant) {
+  return taskAssignee(row) !== undefined && !!grant?.actions.includes('assign') && canPlanTaskField(schema, row, grant, 'assigneeId')
 }
 
 type SummaryLane = Lane & { id: string; records: RecordRow[]; initial?: RecordValues }

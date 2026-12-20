@@ -1,4 +1,5 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import type { RecordRow } from '../src/records'
 import { expect, test } from './iam'
 import { expectBoardFit } from './board-layout'
 
@@ -628,7 +629,8 @@ test('the assignee tab moves only the visible assignment with fresh permissions 
   const byAssignee = page.getByRole('tab', { name: 'By assignee' })
   const column = (name: string) => page.getByRole('region', { name, exact: true })
   const card = page.getByRole('group', { name: /Move.*Proofread/ }).getByRole('button', { name: 'Proofread' })
-  await byAssignee.click()
+  await pickUpTask(page)
+  await dragOver(page, byAssignee)
   await expect(column('Alex')).toContainText('Proofread')
   await expect(column('Column unavailable')).toContainText('Private')
   await expect(column('Unassigned')).toContainText('Waiting')
@@ -637,7 +639,9 @@ test('the assignee tab moves only the visible assignment with fresh permissions 
   await expect(page.getByRole('group', { name: /Move.*(Private|Blocked|Waiting)/ })).toHaveCount(0)
   expect(writes).toEqual([])
   const drop = (name: string) => card.dragTo(column(name).locator('[data-items]'), { steps: 20 })
-  await drop('Anna')
+  await dragOver(page, column('Anna'))
+  expect(writes).toEqual([])
+  await page.mouse.up()
   await expect(column('Anna')).toContainText('Proofread')
   await expect(column('Alex')).toHaveCount(0)
   await drop('Unassigned')
@@ -699,7 +703,8 @@ test('the week tab moves just the deadline across local dates and the backlog an
     return route.fulfill({ json: { items: [next] } })
   })
   await page.goto('/crm/tasks/mine')
-  await page.getByRole('tab', { name: 'Week' }).click()
+  await pickUpTask(page)
+  await dragOver(page, page.getByRole('tab', { name: 'Week' }))
   const column = (name: string) => page.getByRole('region', { name, exact: true })
   const card = page.getByRole('group', { name: /Move.*Proofread/ }).getByRole('button', { name: 'Proofread' })
   const drop = (name: string) => card.dragTo(column(name).locator('[data-items]'), { steps: 20 })
@@ -707,7 +712,9 @@ test('the week tab moves just the deadline across local dates and the backlog an
   await expect(page.getByRole('button', { name: 'Proofread' })).toHaveCount(1)
   await expect(column('No deadline')).toContainText('Waiting')
   await expect(page.getByRole('group', { name: /Move.*Waiting/ })).toHaveCount(0)
-  await drop('Sun, Mar 8')
+  await dragOver(page, column('Sun, Mar 8'))
+  expect(writes).toEqual([])
+  await page.mouse.up()
   await expect(column('Sun, Mar 8')).toContainText('Proofread')
   await drop('No deadline')
   await expect(column('No deadline')).toContainText('Proofread')
@@ -2897,4 +2904,298 @@ test('the branch editor confirms detaching a subtask and moves its whole subtree
     await expect(dialog).toHaveCount(0)
   }
   expect(commits).toBe(1)
+})
+
+async function taskDragFixture(page: Page) {
+  const origin = { id: list, version: 1, values: { name: 'Studio', private: true } }
+  const target = { id: folder, version: 1, values: { name: 'Release', private: false } }
+  const boards = [{ id: member, version: 1, values: { name: 'Main' } },
+    { id: previous, version: 1, values: { name: 'Mastering' } }]
+  const row: RecordRow = { id: task, version: 4, relationAccess: { assignee: { canOpen: true } },
+    values: { name: 'Mix', status: 'open', listId: list, listName: 'Studio',
+      parentTaskId: previous, parentTaskName: 'Track', boardId: null, stageId: null, position: 10,
+      assigneeId: member, assigneeName: 'Alex', deadline: '2026-03-07T01:00:00Z' } }
+  const plans: unknown[] = []
+  await page.route(/\/api\/web\/(records|tasks)(\/.*)?$/, route => {
+    const req = route.request()
+    const send = (json: object) => route.fulfill({ json })
+    const path = new URL(req.url()).pathname.slice('/api/web/'.length)
+    switch (path) {
+      case 'records': return send({ revision: 'r', items: [
+        { object: 'Task', actions, serviceOnly: true, navigation: false },
+        ...['TaskList', 'TaskBoard', 'TaskStage'].map(object => ({ object, actions: ['read'], serviceOnly: true, navigation: false })),
+      ] })
+      case 'records/Task/schema': return send({ ...schema, fields: { ...schema.fields,
+        parentTask: relation('parentTask', 'Task'), board: relation('board', 'TaskBoard'),
+        stage: relation('stage', 'TaskStage'), position: field('position', 'integer'),
+        start: field('start', 'datetime'), deadline: field('deadline', 'datetime'),
+      } })
+      case 'records/TaskList/schema': case 'records/TaskBoard/schema':
+        return send({ ...shared, object: path.split('/')[1], fields: { name: field('name') } })
+      case 'records/TaskList/query':
+        return send({ items: [origin, target].filter(item => !req.postDataJSON().id || req.postDataJSON().id === item.id) })
+      case 'records/TaskBoard/capabilities': return send({ revision: 'r', items: boards.filter(item =>
+        req.postDataJSON().ids.includes(item.id)).map(({ id, version }) => ({ id, version, actions: ['read'] })) })
+      case 'records/TaskBoard/query':
+        return send({ items: boards.filter(item => !req.postDataJSON().id || req.postDataJSON().id === item.id) })
+      case 'records/TaskStage/query':
+        return send({ items: req.postDataJSON().filter.value === previous ?
+          [{ id: member, version: 1, values: { name: 'Review', outcome: 'open' } },
+            { id: folder, version: 1, values: { name: 'Signed off', outcome: 'completed' } }] : [] })
+      case 'records/Task/capabilities': return send({ revision: 'r', items: [{ id: task, version: row.version, actions }] })
+      case 'records/Task/query': return send({ items: [row] })
+      case 'records/User/query': return send({ items: [] })
+      case 'tasks/query': {
+        const { id, boardId, deadlineWeek } = req.postDataJSON()
+        const matches = id === row.values.listId && (!boardId || boardId === row.values.boardId) &&
+          (!deadlineWeek || row.values.deadline === null)
+        return send({ items: matches ? [row] : [] })
+      }
+      case 'tasks/preview':
+      case 'tasks/apply': {
+        const { changes } = req.postDataJSON()
+        plans.push(changes)
+        const patch = changes[0].values
+        const next = { ...row, version: row.version + 1, values: { ...row.values, ...patch,
+          ...(patch.listId && { listName: 'Release' }), ...(patch.parentTaskId === null && { parentTaskName: null }),
+          ...(patch.stageId === folder && { status: 'completed' }), ...(patch.assigneeId === null && { assigneeName: null }) } }
+        if (path === 'tasks/apply') {
+          expect(req.headers()['idempotency-key']).toBeTruthy()
+          Object.assign(row, next)
+        }
+        return send({ items: [next] })
+      }
+      default: return route.fallback()
+    }
+  })
+  await page.goto('/crm/tasks/' + list)
+  const source = page.locator('li[data-record="' + task + '"]')
+  const release = page.locator('[data-shell=menu]').getByRole('button', { name: 'Release', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Move branch' })
+  await expect(source).toHaveAttribute('tabindex', '0')
+  return { source, release, dialog, plans }
+}
+
+test('task drag to a sidebar list waits for detachment confirmation and keeps the original version', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { source, release, dialog, plans } = await taskDragFixture(page)
+  await source.dragTo(release, { steps: 14, sourcePosition: { x: 5, y: 10 } })
+  await expect(dialog).toContainText('Release')
+  expect(plans).toEqual([])
+  await dialog.getByRole('button', { name: 'Preview changes' }).click()
+  const changes = [{ id: task, version: 4, values: { listId: folder, parentTaskId: null } }]
+  await expect(dialog.getByRole('button', { name: 'Detach and move' })).toBeVisible()
+  expect(plans).toEqual([changes])
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Leave without saving' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(plans).toEqual([changes])
+})
+
+async function dragOver(page: Page, target: Locator) {
+  await expect(target).toBeVisible()
+  const box = (await target.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 })
+}
+
+async function pickUpTask(page: Page) {
+  const source = page.locator('li[data-record="' + task + '"]')
+  await expect(source).toHaveAttribute('tabindex', '0')
+  const from = (await source.boundingBox())!
+  await page.mouse.move(from.x + 5, from.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 30, from.y + 10, { steps: 5 })
+  await expect(page.locator('[data-row-preview]')).toBeVisible()
+}
+
+test('task drag survives a list change and opens a specific board before release', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { source, release, dialog, plans } = await taskDragFixture(page)
+  await pickUpTask(page)
+  await dragOver(page, release)
+  await expect(page).toHaveURL('/crm/tasks/' + folder)
+  await expect(source).toHaveCount(0)
+  const boards = page.getByRole('tab', { name: 'Boards' })
+  await dragOver(page, boards)
+  await expect(boards).toHaveAttribute('aria-selected', 'true')
+  const mastering = page.getByRole('button', { name: 'Mastering', exact: true })
+  await dragOver(page, mastering)
+  await expect(mastering).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  expect(plans).toEqual([])
+  await page.mouse.up()
+  await expect(dialog).toContainText('Release')
+  await expect(dialog).toContainText('Mastering')
+  await dialog.getByRole('button', { name: 'Preview changes' }).click()
+  await dialog.getByRole('button', { name: 'Detach and move' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Review', exact: true })).toContainText('Mix')
+  const changes = [{ id: task, version: 4, values: { listId: folder, boardId: previous, stageId: member, parentTaskId: null } }]
+  expect(plans).toEqual([changes, changes])
+})
+
+test('task drag onto a named column in the same list changes just the board and column', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { dialog, plans } = await taskDragFixture(page)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Show flat list' }).click()
+  await pickUpTask(page)
+  await dragOver(page, page.getByRole('tab', { name: 'Boards' }))
+  await dragOver(page, page.getByRole('button', { name: 'Mastering', exact: true }))
+  await dragOver(page, page.getByRole('region', { name: 'Signed off', exact: true }))
+  await page.mouse.up()
+  await expect(dialog).toContainText('Signed off')
+  await dialog.getByRole('button', { name: 'Preview changes' }).click()
+  await dialog.getByRole('button', { name: 'Apply changes' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Signed off', exact: true })).toContainText('Mix')
+  const changes = [{ id: task, version: 4, values: { boardId: previous, stageId: folder } }]
+  expect(plans).toEqual([changes, changes])
+})
+
+for (const interruption of ['Escape', 'access loss', 'version conflict']) {
+  test('task drag through a list change stops on ' + interruption + ' before release', async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    const { source, release, dialog, plans } = await taskDragFixture(page)
+    await pickUpTask(page)
+    await dragOver(page, release)
+    await expect(page).toHaveURL('/crm/tasks/' + folder)
+    await expect(source).toHaveCount(0)
+    if (interruption === 'Escape') await page.keyboard.press('Escape')
+    else await page.route('**/api/web/records/Task/query', route => interruption === 'access loss' ?
+      route.fulfill({ status: 403, json: { error: 'forbidden' } }) :
+      route.fulfill({ json: { items: [{ id: task, version: 5, values: { name: 'Updated elsewhere' } }] } }))
+    await page.mouse.up()
+    if (interruption === 'Escape') {
+      await expect(dialog).toHaveCount(0)
+      await expect(page.getByText('Mix', { exact: true })).toHaveCount(0)
+    } else {
+      await expect(dialog).toContainText(interruption === 'access loss' ?
+        'Access denied or the item is no longer available' : 'The data has changed')
+      await expect(dialog.getByRole('button', { name: 'Preview changes' })).toHaveCount(0)
+    }
+    expect(plans).toEqual([])
+  })
+}
+
+test('task drag directly onto Boards offers a choice and keeps the current list', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { source, dialog, plans } = await taskDragFixture(page)
+  await source.dragTo(page.getByRole('tab', { name: 'Boards' }), { steps: 10, sourcePosition: { x: 5, y: 10 } })
+  await expect(dialog.getByRole('combobox', { name: 'Board', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(plans).toEqual([])
+})
+
+test('task drag directly onto By assignee lets the user choose just the assignment', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { source, plans } = await taskDragFixture(page)
+  await source.dragTo(page.getByRole('tab', { name: 'By assignee' }), { steps: 10, sourcePosition: { x: 5, y: 10 } })
+  const dialog = page.getByRole('dialog', { name: 'Change assignee' })
+  await expect(dialog).toContainText('Alex')
+  await expect(dialog.getByRole('combobox', { name: 'Board', exact: true })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Clear' }).click()
+  await dialog.getByRole('combobox', { name: 'Assignee' }).press('Escape')
+  await dialog.getByRole('button', { name: 'Preview changes' }).click()
+  await expect(dialog.getByRole('button', { name: 'Apply changes' })).toBeVisible()
+  expect(plans).toEqual([[{ id: task, version: 4, values: { assigneeId: null } }]])
+})
+
+test('task drag directly onto Week offers only the deadline and accepts cancellation', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { source, plans } = await taskDragFixture(page)
+  await source.dragTo(page.getByRole('tab', { name: 'Week' }), { steps: 10, sourcePosition: { x: 5, y: 10 } })
+  const dialog = page.getByRole('dialog', { name: 'Change deadline' })
+  await expect(dialog).toContainText('Deadline')
+  await expect(dialog).not.toContainText('Start')
+  await expect(dialog.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(plans).toEqual([])
+})
+
+test('task drag across Week reaches the offscreen backlog without changing the schedule', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const { plans } = await taskDragFixture(page)
+  await pickUpTask(page)
+  await dragOver(page, page.getByRole('tab', { name: 'Week' }))
+  const backlog = page.getByRole('region', { name: 'No deadline', exact: true })
+  await expect(backlog).toBeVisible()
+  await expect(backlog).not.toBeInViewport()
+  const board = (await page.locator('.record-board').boundingBox())!
+  await page.mouse.move(board.x + board.width - 8, board.y + board.height / 2, { steps: 14 })
+  await expect(backlog).toBeInViewport({ ratio: 0.9 })
+  await dragOver(page, backlog)
+  expect(plans).toEqual([])
+  await page.mouse.up()
+  await expect(backlog).toContainText('Mix')
+  const changes = [{ id: task, version: 4, values: { deadline: null } }]
+  expect(plans).toEqual([changes, changes])
+})
+
+test('a task card confirms rebooking in the selected role before replacing its assignee', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const boardId = 'ce9100b6-47f4-4d37-b6ee-000000000007'
+  const bookingId = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  const row = { version: 3, id: task, values: { name: 'Sound check', status: 'open', assigneeId: previous, assigneeName: 'Alex' },
+    relationAccess: { assignee: { canOpen: true } } }
+  const refresh = await liveTaskCard(page, row, schema.fields)
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id: task, version: row.version, actions }],
+  } }))
+  await page.route('**/api/web/records/User/query', route => route.fulfill({ json: {
+    items: [{ id: member, version: 2, values: { name: 'Anna' } }],
+  } }))
+  const roles = [list, folder]
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: {
+    items: [{ id: boardId, version: 1, values: { resources: roles.map(id => ({ id, canOpen: true })) } }],
+  } }))
+  for (const id of roles) await page.route('**/api/web/records/PlanningResource/' + id + '*', route => route.fulfill({ json: {
+    id, version: 5, values: { name: id === list ? 'Studio engineer' : 'Mixer', kind: 'person', contactId: member },
+    relationAccess: { contact: { canOpen: true } },
+  } }))
+  const values = { assigneeId: member }
+  const rebook = { booking: { id: bookingId, version: 7 }, performer: { id: folder, version: 5 } }
+  const replacement = { version: 3, values, rebook }
+  const requests: string[] = []
+  await page.route('**/api/web/records/Task/' + task, route => {
+    const request = route.request()
+    requests.push(request.headers()['idempotency-key'])
+    if (!request.postDataJSON().rebook) {
+      expect(request.postDataJSON()).toEqual({ version: 3, values })
+      return route.fulfill({ status: 400, json: { error: 'INVALID_RECORD',
+        issues: [{ object: 'Task', id: task, field: 'assignee', code: 'task_rebook', params: { boardId, bookingId, bookingVersion: 7 } }] } })
+    }
+    expect(request.postDataJSON()).toEqual(replacement)
+    row.version++
+    Object.assign(row.values, values, { assigneeName: 'Anna' })
+    refresh()
+    return route.fulfill({ json: row })
+  })
+  await page.route('**/api/web/tasks/preview', route => {
+    expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, ...replacement }] })
+    return route.fulfill({ json: { items: [{ ...row, version: 4, values: { ...row.values, ...values, assigneeName: 'Anna' } }] } })
+  })
+  await page.goto('/crm/Task/record/' + task)
+  const field = page.locator('[data-placement=assignee]')
+  await expect(field).toContainText('Alex')
+  await field.getByRole('button', { name: 'Clear' }).click()
+  await page.getByRole('option', { name: 'Anna' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Rebook for the new assignee' })
+  await expect(dialog).toBeVisible()
+  expect(row.version).toBe(3)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(field).toContainText('Alex')
+  expect(row.version).toBe(3)
+  await field.getByRole('button', { name: 'Clear' }).click()
+  await page.getByRole('option', { name: 'Anna' }).click()
+  await dialog.getByRole('combobox', { name: 'Performer' }).click()
+  await page.getByRole('option', { name: 'Mixer' }).click()
+  await dialog.getByRole('button', { name: 'Check and rebook' }).click()
+  await expect.poll(() => row.version).toBe(4)
+  await expect(dialog).toHaveCount(0)
+  await expect(field).toContainText('Anna')
+  expect(new Set(requests).size).toBe(3)
 })

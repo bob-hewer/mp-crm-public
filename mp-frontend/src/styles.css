@@ -272,6 +272,7 @@
 /* The selection boundary also covers popups portaled outside the app root. */
 @layer base {
   body { @apply cursor-default select-none; }
+  [data-task-destination] { @apply outline-2 -outline-offset-2 outline-record-selection; }
   /* dnd-kit injects a document-wide grabbing cursor during a drag. */
   :root:has([data-dnd-dragging]), :root:has([data-dnd-dragging]) * {
     cursor: default !important;

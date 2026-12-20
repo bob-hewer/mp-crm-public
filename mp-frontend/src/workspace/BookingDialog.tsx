@@ -177,7 +177,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const [picked, setTask] = useState<RecordRow>()
   const taskId = picked?.id ?? ''
   const [status, setStatus] = useState<TaskStatus>()
-  const [performer, setPerformer] = useState(String(existing?.row.values.performerId ?? ''))
+  const [chosenRole, setPerformer] = useState<string | undefined>(String(existing?.row.values.performerId ?? ''))
   const [edited, setDate] = useState<Dates>()
   const [defaultDate] = useState<Dates>(() => {
     const start = localDateTime(day.toISOString(), timeZone).slice(0, 10) + ' ' + taskDayStart
@@ -224,8 +224,13 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   })
   const selected: Allocation[] = rows.filter(row => row !== undefined)
   const candidates = range ? selected.filter(row => eligible(row, range)).map(row => row.resource.id) : []
-  const invalidPerformer = !!performer && !candidates.includes(performer)
-  const body = range && !overLimit && !incompatible && !board.incomplete && selected.length === rows.length && (!taskId || task)
+  // An empty string is an explicit opt-out. While linked, infer only a
+  // unique full-time role and ask the user to disambiguate the rest.
+  const sync = chosenRole !== ''
+  const performer = !sync ? '' : chosenRole && candidates.includes(chosenRole) ? chosenRole :
+    candidates.length === 1 ? candidates[0] : ''
+  const invalidPerformer = sync && !performer
+  const body = range && !invalidPerformer && !overLimit && !incompatible && !board.incomplete && selected.length === rows.length && (!taskId || task)
     ? reservation(name, range, selected, task, performer, existing?.row, status) : undefined
   const available = useMutation({
     ...quiet, mutationFn: (command: NonNullable<typeof body>) => bookingWindows(command, csrfToken),
@@ -341,6 +346,10 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
         </fieldset>
       })}
       {!!task && <div className="grid gap-2 sm:grid-cols-2">
+        <CrmField label={t('syncAssignee')} fieldType="boolean" dark={dark} widthUnits="full" hideLabel>
+          {control => <SwitchControl {...control} appearance={{ ...control.appearance, variant: 'none' }} checked={sync}
+            onCheckedChange={enabled => setPerformer(enabled ? undefined : '')} />}
+        </CrmField>
         <CrmField label={t('performer')} fieldType="enum" dark={dark} widthUnits="full"
           issue={invalidPerformer ? t('performerError') : undefined}>
           {control => <SelectControl {...control} items={['', ...candidates]} value={performer} emptyLabel={t('none')}

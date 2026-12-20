@@ -271,9 +271,14 @@ const membershipChanges = memberChange.array().max(2048).refine(
   changes => new Set(changes.map(member => member.id)).size === changes.length,
 )
 
+type VersionedID = Pick<RecordRow, 'id' | 'version'>
+export type Rebooking = { booking: VersionedID; performer: VersionedID }
+export type ResolveRebooking = (error: RecordRequestError, task: Pick<RecordRow, 'id' | 'version' | 'values'>) => Promise<Rebooking | undefined>
+export class RecordEditCancelled extends Error {}
+
 // Share one patcher across all fields of the loaded record. Each field supplies
 // only its writable attributes, including explicit nulls for a cleared value.
-export function createRecordPatcher(source: z.infer<typeof record>, signal?: AbortSignal) {
+export function createRecordPatcher(source: z.infer<typeof record>, signal?: AbortSignal, resolveRebooking?: ResolveRebooking) {
   const { object, id, csrfToken, version: initialVersion } = record.parse(source)
   const acknowledgement = recordRow.extend({ id: z.literal(id) })
   const path = `records/${object}/${id}`
@@ -328,7 +333,18 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       const body = { version: currentVersion, ...changes }
       const idempotencyKey = crypto.randomUUID()
       try {
-        const response = await request(url, { method, body, csrfToken, idempotencyKey }, signal)
+        const response = await request(url, { method, body, csrfToken, idempotencyKey }, signal).catch(async error => {
+          if (!resolveRebooking || object !== 'Task' || method !== 'PATCH' || !('values' in body) ||
+            !(error instanceof RecordRequestError) || !error.issues.some(item => item.code === 'task_rebook' && item.id === id)) throw error
+          const rebook = await resolveRebooking(error, { id, version: body.version, values: attributes.parse(body.values) })
+          if (!rebook) throw new RecordEditCancelled()
+          // Keep the original version while the user is choosing a role.
+          while (paused && !signal?.aborted) await paused
+          signal?.throwIfAborted()
+          if (!writable) throw new RecordRequestError(403)
+          if (currentVersion !== body.version || live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
+          return request(url, { method, body: { ...body, rebook }, csrfToken, idempotencyKey: crypto.randomUUID() }, signal)
+        })
         signal?.throwIfAborted()
         const saved = acknowledgement.parse(response)
         // Related names, visibility and thumbnails may change without bumping the
@@ -344,7 +360,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
         live = undefined
         return { ...saved, object }
       } catch (error) {
-        if (error instanceof RecordRequestError || signal?.aborted) throw error
+        if (error instanceof RecordRequestError || error instanceof RecordEditCancelled || signal?.aborted) throw error
         throw new UnconfirmedWrite('Refresh the record before continuing', { cause: error })
       }
     }

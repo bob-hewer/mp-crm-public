@@ -271,3 +271,43 @@ it('limits task bookings to board resources even after selecting other resources
   expect(await screen.findByRole('option', { name: 'Engineer' })).toBeVisible()
   expect(screen.queryByRole('option', { name: 'Technician' })).toBeNull()
 })
+
+it('links a single eligible person only while assignment sync is on', async () => {
+  const person = { id: role, version: 7, values: { name: 'Alex', kind: 'person', contactId: hidden },
+    relationAccess: { contact: { canOpen: true } } }
+  const session = { id: task, version: 4, values: { name: 'Session', boardId: studio },
+    relationAccess: { board: { canOpen: true } } }
+  const bodies: object[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/TaskBoard/query')) return Response.json({ items: [{ id: studio, version: 1, values: {
+      resources: [{ id: role, name: 'Alex', canOpen: true }],
+    } }] })
+    const body = JSON.parse(String(init.body))
+    if (url.endsWith('/availability')) return Response.json([{ start: body.start, end: body.end }])
+    if (url.endsWith('/reservations/create')) {
+      bodies.push(body)
+      return Response.json({ id: hidden, version: 1, values: {} })
+    }
+    throw new Error(url)
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <BookingDialog dark={false} csrfToken="csrf" resources={[person]} task={session}
+      day={new Date('2026-03-02T10:00:00Z')} close={vi.fn()} done={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
+  await screen.findByRole('group', { name: 'Alex' })
+  const toggle = screen.getByRole('switch', { name: 'Sync task assignee' })
+  expect(toggle).not.toBeChecked()
+  await userEvent.type(screen.getByRole('textbox', { name: 'Booking name' }), 'Visit')
+  for (const enabled of [true, false]) {
+    await userEvent.click(toggle)
+    const performer = screen.getByRole('combobox', { name: 'Performer' })
+    expect(performer).toHaveTextContent(enabled ? 'Alex' : 'No performer')
+    await userEvent.click(screen.getByRole('button', { name: 'Check availability' }))
+    const reserve = screen.getByRole('button', { name: 'Reserve' })
+    await waitFor(() => expect(reserve).toBeEnabled())
+    await userEvent.click(reserve)
+    await waitFor(() => expect(bodies).toHaveLength(enabled ? 1 : 2))
+  }
+  expect(bodies[0]).toMatchObject({ taskId: task, performerId: role })
+  expect(bodies[1]).not.toHaveProperty('performerId')
+})
