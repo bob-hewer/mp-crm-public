@@ -36,7 +36,9 @@ func (h replayHTTP) execute(t *testing.T, method, path, body, key string, prefer
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
-	r.Header.Set("Idempotency-Key", key)
+	if key != "" {
+		r.Header.Set("Idempotency-Key", key)
+	}
 	for _, value := range prefer {
 		r.Header.Add("Prefer", value)
 	}

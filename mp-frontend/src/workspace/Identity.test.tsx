@@ -356,7 +356,8 @@ it('edits task management separately from task fields, restores legacy restricti
 
 it('saves booking exceptions independently of resource management and restores them after a temporary ban', async () => {
   const empty = { availableScopes: ['all', 'own'], grants: [] }
-  const policies = { Booking: empty, Occupancy: empty, PlanningResource: empty, ResourceSection: empty }
+  const policies = { Booking: empty, Occupancy: empty, PlanningResource: empty, ResourceSection: empty,
+    TaskList: empty, TaskBoard: empty, Task: { ...empty, grants: [{ roleId: id, action: 'read', scope: 'all' }] } }
   const calls = mount('Role', (url, init) => {
     if (url.endsWith('/metadata')) return Response.json({ revision, objects: [], relationTargets: [], fieldTypes: [] })
     if (url.endsWith('/PlanningResource/query')) return Response.json({ items: [
@@ -375,6 +376,9 @@ it('saves booking exceptions independently of resource management and restores t
   await screen.findByText('Studio')
   expect(screen.queryByRole('combobox', { name: 'Management · Studio' })).toBeNull()
   await choose('Booking', 'Yes')
+  await choose('Boards', 'Yes')
+  await choose('Boards', 'No')
+  expect(screen.getByRole('combobox', { name: 'Management · Shared lists' })).toHaveTextContent('No')
   await choose('Studio', 'No')
   await choose('Booking', 'No')
   await choose('Booking', 'Yes')
