@@ -390,6 +390,7 @@ func checkNamedActions(t *testing.T, web, public recordHTTPFixture) {
 	web.call("PUT", settings+"/sendTicket", api, 200, nil)
 	web.call("PUT", settings+"/sendTicket", api, 409, nil)
 	both := write("Submit", "button", "api")
+	both["settings"].(object)["parameters"] = api["settings"].(object)["parameters"]
 	web.call("PUT", settings+"/submitTicket", both, 200, nil)
 	var saved workflows.ManagedAction
 	web.call("GET", settings+"/sendTicket", nil, 200, &saved)
@@ -407,19 +408,27 @@ func checkNamedActions(t *testing.T, web, public recordHTTPFixture) {
 	public.call("GET", "/api/v1/actions", nil, 200, &commands)
 	if len(commands.Items) != 2 || commands.Items[0].Key != "sendTicket" || commands.Items[0].Label != "Send" ||
 		commands.Items[0].Scope != "object" || commands.Items[0].Object != "Ticket" || !commands.Items[0].Parameters["code"].Required ||
-		commands.Items[0].Parameters["code"].Label != "" || commands.Items[1].Key != "submitTicket" {
+		commands.Items[0].Parameters["code"].Label != "" || commands.Items[1].Key != "submitTicket" || !commands.Items[1].Parameters["code"].Required {
 		t.Fatal(commands)
 	}
 	web.call("POST", "/api/web/actions/sendTicket/preview", object{}, 404, nil)
+	public.call("POST", "/api/v1/actions/submitTicket/preview", object{}, 400, nil)
+	web.call("POST", button+"/preview", object{}, 200, nil)
 	public.call("POST", command+"/preview", object{}, 400, nil)
 	input := object{"values": object{"code": "test"}}
 	public.call("POST", command+"/preview", input, 200, nil)
+	public.call("POST", "/api/v1/actions/submitTicket/preview", input, 200, nil)
+	web.call("POST", button+"/preview", input, 400, nil)
 	var first, second, replay workflows.Receipt
 	public.idempotencyKey = "dispatch-ticket"
 	public.call("POST", command+"/run", input, 202, &first)
 	public.call("POST", "/api/v1/actions/submitTicket/run", object{}, 409, nil)
 	web.idempotencyKey = "dispatch-ticket-ui"
 	web.call("POST", button+"/run", object{}, 202, &second)
+	web.call("POST", button+"/run", object{}, 202, &replay)
+	if replay != second {
+		t.Fatal("unexpected second launch of a shared action", replay)
+	}
 	web.idempotencyKey = ""
 	for _, receipt := range []workflows.Receipt{first, second} {
 		var run workflows.Run
@@ -438,7 +447,7 @@ func checkNamedActions(t *testing.T, web, public recordHTTPFixture) {
 	public.idempotencyKey = ""
 	public.call("POST", command+"/preview", input, 404, nil)
 	web.call("GET", "/api/web/actions", nil, 200, &commands)
-	if len(commands.Items) != 3 || commands.Items[0].Key != "dispatch" || commands.Items[1].Label != "Resend" || commands.Items[2].Label != "Submit" {
+	if len(commands.Items) != 3 || commands.Items[0].Key != "dispatch" || commands.Items[1].Label != "Resend" || commands.Items[2].Label != "Submit" || len(commands.Items[2].Parameters) != 0 {
 		t.Fatal(commands)
 	}
 	var graph workflows.Draft

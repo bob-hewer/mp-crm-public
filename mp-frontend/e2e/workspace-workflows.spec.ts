@@ -121,6 +121,7 @@ test('an action editor can save from the creation link without reading automatio
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Publish' })).toHaveCount(0)
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Review order')
+  await expect(dialog.getByRole('combobox', { name: 'Object', exact: true })).toHaveText(object)
   await dialog.getByLabel('Process key').fill('check')
   await dialog.getByRole('textbox', { name: 'Key', exact: true }).fill('review')
   await dialog.getByRole('button', { name: 'Save' }).click()
@@ -414,10 +415,12 @@ async function configureOrders(page: Page, ids: string[] = []) {
   const items = ids.map((id, i) => ({ id, version: 3, values: { name: 'Order ' + (i + 1) } }))
   await page.routeWebSocket('**/api/web/live', socket => {
     let selection = 0
-    socket.onMessage(() => {
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      const visible = query.search ? items.filter(row => row.values.name.includes(query.search)) : items
       selection++
       socket.send(JSON.stringify({ type: selection === 1 ? 'ready' : 'update', selection, cursor: selection,
-        page: { items, total: items.length, order: ids, nextCursor: '' } }))
+        page: { items: visible, total: visible.length, order: visible.map(row => row.id), nextCursor: '' } }))
     })
   })
   await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
@@ -623,6 +626,16 @@ test('previews exactly the checked records, invalidates a changed input and laun
   await first.check()
   await expect(ship).toBeEnabled()
   await first.uncheck()
+  await expect(ship).toHaveCount(0)
+  await views.getByRole('button', { name: 'Search', exact: true }).click()
+  await views.getByRole('textbox', { name: 'Search', exact: true }).fill('Order 2')
+  await expect(first).toHaveCount(0)
+  const second = page.getByRole('row', { name: /Order 2/ }).getByRole('checkbox')
+  await second.check()
+  await expect(ship).toBeEnabled()
+  await views.getByRole('button', { name: 'Clear search' }).click()
+  await expect(first).toBeVisible()
+  await expect(second).not.toBeChecked()
   await expect(ship).toHaveCount(0)
   await first.check()
   await page.getByRole('row', { name: /Order 3/ }).getByRole('checkbox').check()
@@ -1477,6 +1490,94 @@ test('the automation list keeps its local filter when returning from the editor'
   await expect(page.getByRole('link', { name: 'Approve order' })).toBeVisible()
 })
 
+test('configures a named button for selected records without loading the API input editor', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page, ['f289157c-7c50-4aeb-8e61-d1894a33a676', 'f289157c-7c50-4aeb-8e61-d1894a33a677'])
+  const process = 'dispatch'
+  const button = { label: 'Send now', icon: 'play', color: 'slate', variant: 'solid', iconOnly: true, position: -32 }
+  const settings = { label: 'Send', object, scope: 'selection', placements: ['button'], button }
+  const row = { key: 'send', process, revision: 1, published: 3, settings }
+  let saved = false
+  const graphs: string[] = []
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [{
+    key: process, revision: 3, published: 3, label: 'Dispatch', object, scope: 'object',
+    publishedObject: object, publishedScope: 'object', publishedLabel: 'Dispatch', hasPublishedInputs: true,
+  }] } }))
+  await page.route('**/api/web/admin/workflows/dispatch', route => {
+    graphs.push(route.request().url())
+    return route.fulfill({ status: 403 })
+  })
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: saved ? [row] : [] } }))
+  await page.route('**/api/web/admin/workflow-actions/send', route => {
+    expect(route.request().method()).toBe('PUT')
+    expect(route.request().postDataJSON()).toEqual({ revision: 0, process, settings })
+    saved = true
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/workflows')
+  await page.getByRole('tab', { name: 'Workflow actions' }).click()
+  await page.getByRole('button', { name: 'Add action' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add action' })
+  const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
+  const key = dialog.getByRole('textbox', { name: 'Key', exact: true })
+  await name.fill(settings.label)
+  await key.fill(row.key)
+  await expect(name).toHaveAttribute('required')
+  await expect(key).toHaveAttribute('required')
+  expect((await key.boundingBox())!.y).toBeCloseTo((await name.boundingBox())!.y, 0)
+  await dialog.getByRole('combobox', { name: 'Automation', exact: true }).click()
+  await page.getByRole('option', { name: 'Dispatch · dispatch' }).click()
+  await dialog.getByRole('combobox', { name: 'Run for' }).click()
+  await expect(page.getByRole('option')).toHaveText(['Record', 'Selected records', 'Object'])
+  await page.getByRole('option', { name: 'Selected records' }).click()
+  await expect(dialog.getByLabel('Parameter name')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Action button' })).toHaveAttribute('aria-expanded', 'true')
+  const caption = dialog.getByLabel('Button text')
+  const pair = dialog.getByRole('group', { name: 'Color and icon' })
+  await caption.fill(button.label)
+  await pair.getByRole('button', { name: 'Choose color' }).click()
+  await page.getByRole('button', { name: 'Slate', exact: true }).click()
+  await pair.getByRole('button', { name: 'Choose icon' }).click()
+  await page.getByRole('option', { name: 'Play', exact: true }).click()
+  await dialog.getByRole('combobox', { name: 'Button appearance' }).click()
+  await page.getByRole('option', { name: 'Solid' }).click()
+  await dialog.getByRole('switch', { name: 'Icon only' }).click()
+  const position = dialog.getByRole('textbox', { name: 'Position' })
+  await position.fill('-32')
+  await position.press('Tab')
+  const preview = dialog.getByRole('group', { name: 'Preview' })
+  const sample = preview.getByRole('button', { name: button.label })
+  await expect(sample).toBeDisabled()
+  await expect(sample).toHaveCSS('opacity', '1')
+  await expect(sample).toHaveText('')
+  await expect(sample.locator('svg.tabler-icon-player-play')).toBeVisible()
+  await expect(preview).toContainText('Position · -32')
+  const background = await sample.evaluate(el => getComputedStyle(el).backgroundColor)
+  expect(background).not.toBe('rgba(0, 0, 0, 0)')
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 720 })
+    expect((await key.boundingBox())!.y).toBeCloseTo((await name.boundingBox())!.y, 0)
+    expect((await pair.boundingBox())!.y).toBeCloseTo((await caption.boundingBox())!.y, 0)
+    expect((await position.boundingBox())!.width).toBeLessThan(110)
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('link', { name: settings.label, exact: true })).toBeVisible()
+  expect(graphs).toEqual([])
+  await page.route('**/api/web/actions', route => route.fulfill({ json: {
+    items: [{ key: row.key, version: row.published, ...settings }],
+  } }))
+  await page.goto('/crm/Order')
+  const table = page.getByRole('table')
+  const launch = page.getByRole('button', { name: button.label, exact: true })
+  await table.getByRole('checkbox', { name: 'Order 2' }).check()
+  await expect(launch).toHaveCSS('background-color', background)
+  await expect(launch.locator('svg.tabler-icon-player-play')).toBeVisible()
+  await expect(launch).toHaveText('')
+})
+
 test('adds a named API command beside a button on one active automation', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
@@ -1514,6 +1615,7 @@ test('adds a named API command beside a button on one active automation', async 
   await page.getByRole('option', { name: 'Integration API' }).click()
   await page.keyboard.press('Escape')
   await expect(dialog.getByLabel('Button text')).toBeVisible()
+  await dialog.getByLabel('Button text').fill('Unused caption')
   await expect(dialog.getByLabel('Parameter name')).toBeVisible()
   await dialog.getByRole('button', { name: 'Remove CRM button' }).click()
   await expect(dialog.getByLabel('Button text')).toHaveCount(0)
