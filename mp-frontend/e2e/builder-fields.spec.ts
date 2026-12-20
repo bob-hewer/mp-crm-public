@@ -1061,6 +1061,49 @@ test('object autosave reports a failed write with a retry and one confirmed resu
   expect(source.settings?.showNavigation).toBe(false)
 })
 
+test('approving a delayed migration only acknowledges the object name submitted with it', async ({ page }) => {
+  let source: Definition = { settings: { label: 'Deal' }, fields: {
+    total: { type: 'expression', settings: { materialized: true, expressionTemplate: { source: '{price}' } } },
+  } }
+  const delayed = gate()
+  const names: string[] = []
+  let current = revision
+  const params = { from: 'decimal', to: 'text', irreversible: true }
+  await page.route('**/api/web/admin/metadata', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: current, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(source)],
+    } })
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(current)
+    names.push(body.objects.Deal.settings.label)
+    if (names.length === 1) {
+      await delayed.promise
+      return route.fulfill({ status: 400, json: { error: 'invalid_metadata_change', issues: [{
+        object: 'Deal', field: 'total', code: 'migration_required', path: '/fields/total/settings', params,
+      }] } })
+    }
+    if (names.length === 2) expect(body.retypes).toEqual([{ object: 'Deal', field: 'total', ...params }])
+    else expect(body.retypes).toBeUndefined()
+    current = (names.length === 2 ? 'b' : 'c').repeat(64)
+    source = body.objects.Deal
+    return route.fulfill({ json: { revision: current } })
+  })
+  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
+  } }))
+  await page.goto('/crm/settings/Deal')
+  const name = page.getByRole('textbox', { name: 'Singular name' })
+  await name.fill('Sale')
+  await expect.poll(() => names).toEqual(['Sale'])
+  await name.fill('Purchase')
+  delayed.resolve()
+  await page.getByRole('button', { name: 'Archive previous values and publish' }).click()
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  expect(names).toEqual(['Sale', 'Sale', 'Purchase'])
+  await page.reload()
+  await expect(name).toHaveValue('Purchase')
+})
+
 test('cancelling a stored type change leaves a reviewable draft with retry and discard', async ({ page }) => {
   const source = { settings: { label: 'Deal' }, fields: {
     total: { type: 'expression', settings: { materialized: true, expressionTemplate: { source: '{price}' } } },
@@ -1100,48 +1143,66 @@ test('cancelling a stored type change leaves a reviewable draft with retry and d
   await expect(page).toHaveURL('/crm/profile')
 })
 
-test('a name edited during a conflict retry needs review against the concurrently accepted name', async ({ page }) => {
-  let source: Definition = { settings: { label: 'Deal', historyEnabled: true } }
-  let version = 0
-  const current = () => version.toString(16).padStart(64, '0')
-  const delayed = gate()
-  const writes: Definition[] = []
-  await page.route('**/api/web/admin/metadata', async route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: {
-      revision: current(), relationTargets: [], fieldTypes: [], objects: [savedDealEntry(source)],
-    } })
-    const post = route.request().postDataJSON()
-    if (post.revision !== current()) return route.fulfill({ status: 409, json: { error: 'metadata_revision_conflict' } })
-    writes.push(post.objects.Deal)
-    if (writes.length === 1) await delayed.promise
-    source = post.objects.Deal
+for (const again of [false, true]) {
+  test('a name edited during a conflict retry needs review against the concurrently accepted name' +
+    (again ? ' after a second stale response' : ''), async ({ page }) => {
+    let source: Definition = { settings: { label: 'Deal', historyEnabled: true, showNavigation: true } }
+    let version = 0
+    const current = () => version.toString(16).padStart(64, '0')
+    const delayed = gate()
+    const stale = gate()
+    let retrying = false
+    const writes: Definition[] = []
+    await page.route('**/api/web/admin/metadata', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: {
+        revision: current(), relationTargets: [], fieldTypes: [], objects: [savedDealEntry(source)],
+      } })
+      const post = route.request().postDataJSON()
+      if (again && version === 2) {
+        retrying = true
+        source = { ...source, settings: { ...source.settings, description: 'External update' } }
+        version++
+        await stale.promise
+      }
+      if (post.revision !== current()) return route.fulfill({ status: 409, json: { error: 'metadata_revision_conflict' } })
+      writes.push(post.objects.Deal)
+      if (writes.length === 1) await delayed.promise
+      source = post.objects.Deal
+      version++
+      return route.fulfill({ json: { revision: current() } })
+    })
+    await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+      format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
+    } }))
+    await page.goto('/crm/settings/Deal')
+    const name = page.getByRole('textbox', { name: 'Singular name' })
+    await expect(name).toHaveValue('Deal')
+    source = { settings: { label: 'Sale', historyEnabled: true, showNavigation: true } }
     version++
-    return route.fulfill({ json: { revision: current() } })
+    await page.getByRole('switch', { name: 'History' }).click()
+    await expect.poll(() => writes.length).toBe(1)
+    expect(writes[0].settings).toMatchObject({ label: 'Sale', historyEnabled: false })
+    if (again) {
+      await page.getByRole('switch', { name: 'Show in navigation' }).click()
+      delayed.resolve()
+      await expect.poll(() => retrying).toBe(true)
+    }
+    await name.fill('Purchase')
+    delayed.resolve()
+    stale.resolve()
+    const conflict = page.getByRole('alert')
+    await expect(conflict).toContainText('Sale')
+    await expect(conflict).toContainText('Purchase')
+    await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
+    await expect(name).toHaveValue('Purchase')
+    expect(writes).toHaveLength(1)
+    await conflict.getByRole('button', { name: 'Retry' }).click()
+    await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+    expect(writes).toHaveLength(2)
+    expect(source.settings).toMatchObject({ label: 'Purchase', historyEnabled: false })
+    if (again) expect(source.settings).toMatchObject({ showNavigation: false, description: 'External update' })
   })
-  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
-    format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
-  } }))
-  await page.goto('/crm/settings/Deal')
-  const name = page.getByRole('textbox', { name: 'Singular name' })
-  await expect(name).toHaveValue('Deal')
-  source = { settings: { label: 'Sale', historyEnabled: true } }
-  version++
-  await page.getByRole('switch', { name: 'History' }).click()
-  await expect.poll(() => writes.length).toBe(1)
-  expect(writes[0].settings).toMatchObject({ label: 'Sale', historyEnabled: false })
-  await name.fill('Purchase')
-  delayed.resolve()
-  const conflict = page.getByRole('alert')
-  await expect(conflict).toContainText('Sale')
-  await expect(conflict).toContainText('Purchase')
-  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
-  await expect(name).toHaveValue('Purchase')
-  expect(writes).toHaveLength(1)
-  await conflict.getByRole('button', { name: 'Retry' }).click()
-  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
-  expect(writes).toHaveLength(2)
-  expect(source.settings).toMatchObject({ label: 'Purchase', historyEnabled: false })
-})
+}
 
 test('two object editors merge independent choices and require review before replacing a concurrent name', async ({ page, iam }) => {
   iam.canManageTheme = true

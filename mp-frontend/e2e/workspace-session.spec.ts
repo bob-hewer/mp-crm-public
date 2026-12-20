@@ -328,6 +328,44 @@ test('personal language controls regional dates and keeps work settings separate
   await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', 'dark')
 })
 
+test('refreshing the personal language does not replace the base of an unsaved shared theme', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  let personal = { revision: 1, values: { locale: 'ru' } }
+  let theme = { formatVersion: 1, revision: 7, values: { mode: 'system' } }
+  const writes: number[] = []
+  await page.route('**/api/web/{admin/,}theme{,/preferences}', route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      const body = request.postDataJSON()
+      const shared = request.url().endsWith('/admin/theme')
+      if (shared) writes.push(body.revision)
+      if (theme.revision !== (shared ? body.revision : body.themeRevision)) {
+        return route.fulfill({ status: 409, json: { error: 'theme_conflict' } })
+      }
+      if (shared) theme = { ...body, revision: theme.revision + 1 }
+      else personal = { revision: personal.revision + 1, values: body.values }
+    }
+    return route.fulfill({ json: { theme, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  await page.getByRole('combobox', { name: 'Тема', exact: true }).click()
+  await page.getByRole('option', { name: /Светлая/ }).click()
+  theme = { ...theme, revision: 8, values: { mode: 'dark' } }
+  await (await openUserMenu(page)).getByRole('radio', { name: 'English' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  await page.getByRole('button', { name: 'Save appearance' }).click()
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('changed on the server')
+  await page.getByRole('button', { name: 'Apply to latest version' }).click()
+  await expect(alert).toContainText('Dark theme')
+  await expect(alert).toContainText('Light theme')
+  expect(writes).toEqual([7])
+  await page.getByRole('button', { name: 'Reload from server' }).click()
+  await expect(page.getByRole('combobox', { name: 'Theme', exact: true })).toContainText('Dark theme')
+  expect(theme.values.mode).toBe('dark')
+})
+
 test('shared appearance compares a conflicting choice and retries only the reviewed theme revision', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const personal = { revision: 1, values: { locale: 'en' } }

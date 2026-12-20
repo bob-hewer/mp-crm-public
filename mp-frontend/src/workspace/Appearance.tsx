@@ -6,7 +6,7 @@ import { useAppearanceLabels } from './appearance-labels'
 import { useSettingRequest, useSettingTarget } from './setting-target'
 import { useWorkspaceState } from './workspace-state'
 import { ThemeReview, type useEntryPreferences } from '../entry-preferences'
-import { editThemeValues, ThemeRequestError, type ThemePatch } from '../theme'
+import { editThemeValues, ThemeRequestError, type ThemePatch, type ThemeSnapshot } from '../theme'
 import { PreferenceComparison } from './PreferenceFeedback'
 import { useSettingsDraft } from './AutosaveNavigation'
 import { ButtonControl } from '../ui/ActionControls'
@@ -50,7 +50,8 @@ export function Appearance({ general, appearance, accent }: Props) {
   const text = useAppearanceLabels(locale)
   const target = useSettingTarget()
   const label = (id: string) => i18n._('settings.' + id)
-  const [patch, edit] = useState<ThemePatch>()
+  const [proposal, edit] = useState<{ patch: ThemePatch; base?: ThemeSnapshot }>()
+  const patch = proposal?.patch
   const dirty = !!patch && Object.keys(patch).length > 0
   useSettingsDraft(dirty, dirty && saving)
   const [mode, changeMode] = useState<typeof schemes[number]>()
@@ -59,7 +60,7 @@ export function Appearance({ general, appearance, accent }: Props) {
   useLayoutEffect(() => {
     if (sections.some(section => section === request?.[0])) {
       changeMode(dark ? 'dark' : 'light')
-      edit(previous => previous ?? {})
+      edit(previous => previous ?? { patch: {} })
     } else {
       // A same-page search may target an input hidden by the preview.
       // Suspend the preview without dropping the explicit patch.
@@ -81,7 +82,7 @@ export function Appearance({ general, appearance, accent }: Props) {
     setPreview({
       dark: mode === 'dark', shell: draft.shell,
       setWidth: width => {
-        if (!saving && !issue) edit(current => current && { ...current, 'sizes.menu': Math.round(width) })
+        if (!saving && !issue && snapshot) update('sizes.menu', Math.round(width))
       },
     })
     return () => setPreview(undefined)
@@ -111,19 +112,21 @@ export function Appearance({ general, appearance, accent }: Props) {
   const values = draft?.values ?? base
   function update(key: string, value: ThemePatch[string]) {
     edit(current => {
-      const next = { ...current, [key]: value }
+      const next = { ...current?.patch, [key]: value }
       if (value === base[key]) delete next[key]
-      return next
+      // The other layer can refresh while this draft is open. Keep the
+      // revision that was actually visible when the first key was edited.
+      return { patch: next, base: Object.keys(next).length ? current?.base ?? snapshot : undefined }
     })
   }
   const actions = <>
     <ButtonControl label={t('cancel')} appearance={action} onClick={close} />
     <ButtonControl label={label('saveAppearance')} appearance={primary} disabled={!dirty}
-      onClick={async () => { if (patch && await apply({ base: snapshot, layer, patch })) close() }} />
+      onClick={async () => { if (proposal && await apply({ ...proposal, layer })) close() }} />
   </>
   if (!draft || !mode) {
     const customize = <div ref={target('customize')}><ButtonControl label={label('customize')} appearance={action} className="justify-self-start"
-      disabled={saving || !!issue} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit(patch ?? {}) }} /></div>
+      disabled={saving || !!issue} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit(proposal ?? { patch: {} }) }} /></div>
     if (!general) return <>{error}{customize}
       {dirty && <div className="flex flex-wrap justify-end gap-2" inert={saving || !!issue}>{actions}</div>}
     </>

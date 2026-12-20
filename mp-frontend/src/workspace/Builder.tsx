@@ -411,7 +411,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const revision = useRef(data.revision)
   const [accepted, accept] = useState<typeof snapshot>()
   const [published, remember] = useState<{ draft: Publication; body: Publication }>()
-  const lastWrite = useRef<typeof published>(undefined)
+  const lastWrite = useRef<{ draft: Publication; body: Publication; snapshot: typeof snapshot }>(undefined)
   const [reconciling, setReconciling] = useState(false)
   const [review, setReview] = useState(false)
   const [queuedReview, setQueuedReview] = useState<{ snapshot: typeof snapshot; conflicts: SettingConflict[] }>()
@@ -663,8 +663,10 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
       if (peer && peer.object !== key && proposal.objects[peer.object]) objects[peer.object] = peer.source
     }
     const options = Object.keys(proposal.catalogOptions ?? {}).map(id => [id, data.optionCatalogs[id].options])
-    return { revision: proposal.revision, objects: { ...objects, ...published?.body.objects },
-      ...options.length && { catalogOptions: { ...Object.fromEntries(options), ...published?.body.catalogOptions } } }
+    // The user still sees the draft that preceded the last rebase. Compare
+    // it directly with the newest server document, including on another 409.
+    return { revision: proposal.revision, objects: { ...objects, ...published?.draft.objects },
+      ...options.length && { catalogOptions: { ...Object.fromEntries(options), ...published?.draft.catalogOptions } } }
   }
   function pending(local: Publication) {
     // While a refresh is in flight the form may still show the pre-merge
@@ -677,11 +679,10 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   }
   function compare() {
     const local = publication()
-    const { value: proposal } = pending(local)
-    return <BuilderConflict dark={dark} csrfToken={csrfToken} base={baseline(proposal)} proposal={proposal}
+    return <BuilderConflict dark={dark} csrfToken={csrfToken} base={baseline(local)} proposal={local}
       auto={!reconciling} onReview={setReview} reload={reload} retry={body => {
         attempted.current = snapshot
-        lastWrite.current = { draft: local, body }
+        lastWrite.current = { draft: local, body, snapshot }
         setReconciling(true)
         publish.mutate(body)
       }} />
@@ -698,7 +699,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
       return
     }
     setQueuedReview(undefined)
-    lastWrite.current = { draft: local, body }
+    lastWrite.current = { draft: local, body, snapshot }
     setReconciling(false)
     if (inBackground) {
       publish.reset()
@@ -778,8 +779,12 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
       confirm && migration && submitted ? <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmType')}
       description={key + '.' + migration.field + ' · ' + migration.params.from + ' → ' + migration.params.to + '. ' + b('typeWarning')}
       cancelLabel={t('cancel')} onClose={() => dismiss(publish.error)}
-      confirm={{ label: b('confirmPublish'), onClick: () => publish.mutate({ ...submitted,
-        retypes: [...approved, { object: key, field: migration.field, ...migration.params }] }) }} /> :
+      confirm={{ label: b('confirmPublish'), onClick: () => {
+        // A failure pauses all queued input. This approval resends only the
+        // rejected publication, so newer edits still need their own write.
+        attempted.current = lastWrite.current?.snapshot
+        publish.mutate({ ...submitted, retypes: [...approved, { object: key, field: migration.field, ...migration.params }] })
+      } }} /> :
       conflict && item && !editingField && !dialogs && name.trim() && !problems.some(Boolean) ? compare() :
       publish.isError && <Failure error={publish.error} dark={dark} reload={reload} autosave={!!item}
         retry={item && canRetry ? () => submit()?.catch(() => {}) : undefined} />}
