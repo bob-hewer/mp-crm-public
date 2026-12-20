@@ -15,6 +15,7 @@
   "storage.unassigned": "Не назначено",
   "storage.unchecked": "Не проверено",
   "storage.checking": "Идёт проверка…",
+  "storage.missingConnection": "Выбранное подключение больше недоступно. Выберите другое подключение.",
   "storage.checkFailed": "Проверка не выполнена",
   "storage.checkDenied": "Нет прав на проверку этого подключения.",
   "storage.checkRetry": "Не удалось выполнить проверку. Повторите попытку.",

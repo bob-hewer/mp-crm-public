@@ -113,6 +113,16 @@ Select a [provider tile](../../mp-frontend/src/workspace/ProviderCatalog.tsx) to
 
 Saving refreshes the directory without writing assignments. Failed submissions keep the form open for correction. The list hides removal for the built-in disk and disables it for assigned destinations. Other rows require confirmation. The server also protects earlier files and pending repairs, even after reassignment.
 
+## Assigning destinations
+
+In **System → Storage**, users with `admin/storage:update` choose a primary and an optional replica independently for files, backup archives and logs. Each picker lists the built-in disk and existing connections. The replica excludes the primary. Selecting the current replica as primary clears the replica choice. Matching names include IDs. **Cancel** resets just that purpose. **Save** sends one [assignment update](#administrator-web-api). A failed update leaves the choice available for correction.
+
+**New connection** opens the [catalog](#connection-catalog) for the selected purpose. Saving or canceling the new connection returns focus to that purpose. Use **Storage assignments** to go back without opening a provider. The **Storage connections** shortcut also keeps the pending choices and uses the most recently edited purpose for the return. A newly added destination becomes available for selection. Only a separate **Save** in System changes the assignment.
+
+For this round trip, the [workspace store](NAVIGATION.md#returning-to-a-section) remembers only the purpose and the previous and selected connection IDs, scoped to the current account and tab. The selection survives a full page load when session storage is available. The browser clears it from storage when the assignments load again or the update grant is lost. A changed server assignment takes precedence. If a selected destination has disappeared, choose another destination or cancel before saving.
+
+Changing an assignment affects future writes. Existing files and repairs keep the destinations recorded at upload. See [replication and recovery](#replication-and-recovery).
+
 ## Administrator web API
 
 All operations require a human browser session. Administrators have access, and other users need the appropriate `admin/storage` grant for reading or changing settings. Mutations also require the trusted browser origin and the current session's `X-CSRF-Token`. Send `Content-Type: application/json` when a body is required. See the [web session contract](../ARCHITECTURE.md#browser-and-integration-api-contracts). Bearer credentials cannot call these routes.
