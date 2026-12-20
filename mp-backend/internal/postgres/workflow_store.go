@@ -336,6 +336,8 @@ func (t *recordTx) mergeManualAction(before, after workflows.Definition, create,
 		merged.Nodes, merged.Start = before.Nodes, before.Start
 		merged.TriggerPosition = before.TriggerPosition
 		merged.SuppressTriggers, merged.Compensation = before.SuppressTriggers, before.Compensation
+		// The action projection cannot complete a missing incoming webhook.
+		merged.DraftTrigger = before.DraftTrigger
 	}
 	if len(after.Nodes) != 0 || after.Start != "" || after.TriggerPosition != nil || after.SuppressTriggers || after.Compensation != "" {
 		if !readGraph || create {

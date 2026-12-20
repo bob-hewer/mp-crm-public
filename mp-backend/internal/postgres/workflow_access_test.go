@@ -76,6 +76,26 @@ func TestWorkflowActionDelegation(t *testing.T) {
 	if _, err := r.PublishWorkflow(ctx, admin, "manual", delegated.Revision, true); err != nil {
 		t.Fatal(err)
 	}
+	// Editing the button of a copied process must not complete its webhook.
+	copyDraft := basic
+	copyDraft.Definition.Start = "finish"
+	copyDraft.Definition.Nodes = draft.Definition.Nodes
+	copyDraft.Definition.DraftTrigger = "webhook"
+	if _, err := r.SaveWorkflow(ctx, admin, "copy", copyDraft); err != nil {
+		t.Fatal(err)
+	}
+	button, err := r.WorkflowDraft(ctx, editor, "copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	button.Definition.Button.Label = "Start copy"
+	if _, err := r.SaveWorkflow(ctx, editor, "copy", button); err != nil {
+		t.Fatal(err)
+	}
+	copyGraph, err := r.WorkflowDraft(ctx, admin, "copy")
+	if err != nil || copyGraph.Definition.DraftTrigger != "webhook" || copyGraph.Definition.Button.Label != "Start copy" {
+		t.Fatal(err, copyGraph)
+	}
 }
 
 func TestWorkflowTaskTemplateHonorsAssigneeProjection(t *testing.T) {
