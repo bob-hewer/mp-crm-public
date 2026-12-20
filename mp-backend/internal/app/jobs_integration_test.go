@@ -16,6 +16,7 @@ import (
 
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
@@ -110,8 +111,9 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		if grant {
 			rows = append(rows, records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"})
 		}
-		var policy struct{ Revision string }
+		var policy metadata.ACLView
 		admin.call("GET", aclPath, nil, 200, &policy)
+		rows = append(rows, grantsForRole(policy.ObjectACL, metadata.GeneralRoleID)...)
 		admin.call("PUT", aclPath, object{"revision": policy.Revision, "grants": rows}, 204, nil)
 	}
 	setRead(true)

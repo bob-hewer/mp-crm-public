@@ -33,7 +33,11 @@ func TestGeneralRoleSurvivesStartupAndCannotBeDeleted(t *testing.T) {
 	if err := repo.Delete(ctx, p, "Role", id, role.Version); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("deleted General", err)
 	}
-	if _, err := repo.Update(ctx, p, "Role", id, records.Change{Version: role.Version, Values: map[string]any{"name": "Everyone"}}); err != nil {
+	if _, err := repo.Update(ctx, p, "Role", id, records.Change{Version: role.Version, Values: map[string]any{"name": "Everyone"}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("renamed General", err)
+	}
+	// Preserve names already chosen before the role became read-only.
+	if _, err := pool.Exec(ctx, "UPDATE "+objectTable("Role")+" SET "+attr("name")+"='Everyone' WHERE id=$1", id); err != nil {
 		t.Fatal(err)
 	}
 	db := &Service{sessionPool: pool}
@@ -97,7 +101,7 @@ func TestGeneralRoleUpgradeRejectsAnExistingIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = repo.Update(ctx, p, "Role", role.ID, records.Change{Version: role.Version, Values: map[string]any{"name": "Customer data"}}); err != nil {
+	if _, err = pool.Exec(ctx, "UPDATE "+objectTable("Role")+" SET "+attr("name")+"='Customer data' WHERE id=$1", role.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err = (&Service{sessionPool: pool}).PublishCatalog(ctx, repo.snapshot(), false); err == nil {

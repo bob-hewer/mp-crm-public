@@ -324,6 +324,9 @@ func (s *Service) SubmitRoleDefinition(ctx context.Context, p access.Principal, 
 	if !metadata.ValidRoleKey(key) {
 		return records.ErrNotFound
 	}
+	if key == metadata.GeneralRoleKey {
+		return records.ErrForbidden
+	}
 	doc, err := jsonutil.ParseObject(raw)
 	if err != nil {
 		return records.ErrInvalid
@@ -355,6 +358,11 @@ func (s *Service) SubmitRoleDefinition(ctx context.Context, p access.Principal, 
 	view, ok := c.InspectRole(key)
 	if !ok {
 		return records.ErrNotFound
+	}
+	// Object defaults exist for compatibility with materialized sources.
+	// Editing a row must never propagate grants to every other object.
+	if !reflect.DeepEqual(definition.Objects, view.Definition.Objects) {
+		return records.ErrInvalid
 	}
 	src, err := s.sources(ctx)
 	if err != nil {

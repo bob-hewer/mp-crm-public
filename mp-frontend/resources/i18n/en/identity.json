@@ -45,5 +45,20 @@
   "identity.files": "Files",
   "identity.logs": "Logs",
   "identity.invalid": "Check the selected permissions.",
-  "identity.empty": "No eligible objects."
+  "identity.empty": "No eligible objects.",
+  "identity.matrix.read": "Read",
+  "identity.matrix.create": "Create",
+  "identity.matrix.update": "Edit",
+  "identity.matrix.delete": "Delete",
+  "identity.matrix.relate": "Link",
+  "identity.matrix.assign": "Assign",
+  "identity.matrix.read_feed": "Feed",
+  "identity.matrix.comment": "Comments",
+  "identity.matrix.attach": "Attachments",
+  "identity.matrix.protected_fields": "Private fields",
+  "identity.matrix.none": "No",
+  "identity.matrix.own": "Own",
+  "identity.matrix.group": "Group",
+  "identity.matrix.all": "All",
+  "identity.matrix.yes": "Yes"
 }

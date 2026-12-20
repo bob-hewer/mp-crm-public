@@ -446,3 +446,65 @@ func TestRelationDisplayAndNavigation(t *testing.T) {
 		t.Fatal(redacted)
 	}
 }
+
+func TestInverseCreationChecksBothFields(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Box.json":  {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"box"}}}`)},
+		"definition/objects/Item.json": {Data: []byte(`{"fields":{"box":{"type":"relation"}},"relations":{"box":{"targets":["Box"]}}}`)},
+	})
+	type values = map[string]any
+	actor := discussionMember(t, r, admin, "boxeditor")
+	role := fCreate(t, r, admin, "Role", values{"name": "Box editor", "key": "box_editor", "users": []any{values{"id": actor.SubjectID}}})
+	grant := func(object string, actions ...string) {
+		t.Helper()
+		var acl records.ObjectACL
+		for _, action := range actions {
+			acl.Grants = append(acl.Grants, records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
+		}
+		if err := r.publishACL(ctx, admin, object, acl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	box := fCreate(t, r, admin, "Box", values{"name": "Box"})
+	id := records.NewID()
+	change := records.Change{Version: box.Version, Values: values{"items": []any{values{"id": id}}},
+		Related: []records.Node{{Object: "Item", ID: id, Values: values{"name": "Item"}}}}
+	grant("Box", "read", "update", "relate")
+	for _, actions := range [][]string{{"read", "relate"}, {"read", "create"}, {"read", "create", "relate"}} {
+		grant("Item", actions...)
+		view, err := r.RecordSchema(ctx, actor, "Box")
+		if err != nil {
+			t.Fatal(err)
+		}
+		field := view.Fields["items"]
+		if !reflect.DeepEqual(field.Targets, []string{"Item"}) {
+			t.Fatalf("lost candidates for %v: %+v", actions, field)
+		}
+		if field.EditCreation {
+			t.Fatal("offered metadata changes to an ordinary user")
+		}
+		if len(actions) < 3 {
+			if !reflect.DeepEqual(field.CreateTargets, []string{}) {
+				t.Errorf("offered creation without all grants %v: %+v", actions, field)
+			}
+			if _, err = r.Update(ctx, actor, "Box", box.ID, change); !errors.Is(err, records.ErrForbidden) {
+				t.Fatalf("expected denied linked create with %v: %v", actions, err)
+			}
+			if _, err = r.Get(ctx, admin, "Item", id); !errors.Is(err, records.ErrNotFound) {
+				t.Fatal("committed unauthorized child", err)
+			}
+			continue
+		}
+		if !reflect.DeepEqual(field.CreateTargets, []string{"Item"}) {
+			t.Errorf("missing allowed target: %+v", field)
+		}
+		if _, err = r.Update(ctx, actor, "Box", box.ID, change); err != nil {
+			t.Fatal(err)
+		}
+		linked, err := r.Get(ctx, actor, "Item", id)
+		if err != nil || linked.Values["boxId"] != box.ID {
+			t.Fatal(linked, err)
+		}
+	}
+}

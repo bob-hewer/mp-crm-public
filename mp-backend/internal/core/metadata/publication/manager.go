@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"reflect"
+	"slices"
 	"time"
 
 	"mpcrm/internal/core/access"
@@ -294,7 +296,8 @@ func (s *Service) SubmitACL(ctx context.Context, p access.Principal, object, exp
 	if expected == "" || expected != c.Digest() {
 		return metadata.ErrRevisionConflict
 	}
-	if _, found := c.ObjectACL(object); !found {
+	current, found := c.ObjectACL(object)
+	if !found {
 		return records.ErrNotFound
 	}
 	if err := c.PreserveOwnership(object, &policy); err != nil {
@@ -307,6 +310,16 @@ func (s *Service) SubmitACL(ctx context.Context, p access.Principal, object, exp
 	minimal, err := c.ACLOverrideWithRoleKeys(object, policy, src.roles)
 	if err != nil {
 		return errors.Join(records.ErrInvalid, err)
+	}
+	// A full replacement must echo General unchanged, including the
+	// exceptions in legacy installations. Never infer a removal from omission.
+	general := func(policy metadata.ObjectACL) []metadata.RoleGrant {
+		return slices.DeleteFunc(metadata.CanonicalACL(policy).Grants, func(g metadata.RoleGrant) bool {
+			return g.RoleID != metadata.GeneralRoleID
+		})
+	}
+	if !reflect.DeepEqual(general(current), general(policy)) {
+		return records.ErrForbidden
 	}
 	_, err = s.save(ctx, src, expected, Changes{ACL: map[string]json.RawMessage{object: minimal}}, func(next *metadata.Catalog, expected string) error {
 		return s.db.PublishObjectACL(ctx, next, expected, p, object)

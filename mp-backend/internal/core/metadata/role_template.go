@@ -95,6 +95,12 @@ func decodeRoleTemplate(doc document) (RoleTemplate, error) {
 			return t, AtSourcePath("/objects/actions/"+escapePointer(a), fmt.Errorf("invalid object action or scope"))
 		}
 	}
+	for _, legacy := range []string{"archive", "restore"} {
+		if level, ok := t.Objects.Actions[legacy]; ok {
+			t.Objects.Actions["delete"] = widerLevel(t.Objects.Actions["delete"], level)
+			delete(t.Objects.Actions, legacy)
+		}
+	}
 	for _, section := range []string{"admin", "files"} {
 		space := t.Admin
 		if section == "files" {
