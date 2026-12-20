@@ -1,6 +1,6 @@
 import { replaceEqualDeep } from '@tanstack/react-query'
 import { IconRestore } from '@tabler/icons-react'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { useEntryPreferences } from '../entry-preferences'
 import { editThemeValues } from '../theme'
@@ -106,6 +106,11 @@ function WorkspaceDefaults({ base, appearance, pending, save, recovered, clear }
   const regions = phoneRegions[locale]
   const dirty = Object.keys(patch).length > 0
   useSettingsDraft(dirty)
+  // Reverting the final recovered edit to the current server value also
+  // releases the failed autosave that would otherwise block navigation.
+  useLayoutEffect(() => {
+    if (recovered && !dirty) clear()
+  }, [recovered, dirty, clear])
   return <section className="grid gap-3" inert={pending}>
     <div ref={target('crmZone')}><TimeZoneField dark={dark} title={label('crmZone')} value={draft.timeZone}
       fallback={label('browserDefault') + ' · ' + systemZone} change={zone => change('timeZone', zone)} /></div>
