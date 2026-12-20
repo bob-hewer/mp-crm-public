@@ -4,7 +4,7 @@ import { IconChevronDown, IconCornerLeftUp, IconSubtask } from '@tabler/icons-re
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Hint } from '../Hint'
 import type { RecordGrouping } from './RecordList'
-import { recordPointer, SlotKeyboard, type RecordColumn } from './SortableRecords'
+import { recordPointer, SlotKeyboard, type RecordColumn, type RecordPointerDrag } from './SortableRecords'
 import { recordOutline, watchRowDwell, type Branch, type Direction, type Placement, type RecordHierarchy, type RecordReorder, type RowHover } from './record-outline'
 
 export type BranchDisplay = {
@@ -30,6 +30,7 @@ type Props<T> = {
   renderColumn: (column: RecordColumn<T>, rows: ReactNode, active: boolean) => ReactNode
   collapsed: Set<string>
   toggle: (ids: string[], collapse: boolean) => void
+  onPointerDrag?: RecordPointerDrag<T>
   onReorder: RecordReorder<T>
   controls: (ids: string[]) => ReactNode
   preview: (record: T, branch?: ReactNode) => ReactNode
@@ -82,7 +83,7 @@ export function branchIndicator<T>(
 
 export function SortableOutline<T>({
   label, className, data, rowId, hierarchy, columns, grouping, collapsedGroups, renderColumn,
-  collapsed, toggle, controls, onReorder, preview, children,
+  collapsed, toggle, controls, onPointerDrag, onReorder, preview, children,
 }: Props<T>) {
   const tree = useMemo(() => recordOutline(data, rowId, hierarchy, grouping?.key), [data, rowId, hierarchy, grouping])
   const list = useRef<HTMLElement>(null)
@@ -178,9 +179,13 @@ export function SortableOutline<T>({
     <>
       {controls([...tree.visible].filter(node => node.children.length).map(node => node.id))}
       <DragDropProvider sensors={sensors} onCollision={event => event.preventDefault()} onDragOver={event => event.preventDefault()}
-        onDragStart={({ operation: { source, activatorEvent } }) => {
+        onDragStart={({ operation: { source, activatorEvent } }, manager) => {
           if (!source) return
           if (activatorEvent instanceof KeyboardEvent) keyboardId.current = String(source.id)
+          const node = tree.nodes.get(String(source.id))
+          if (node && activatorEvent instanceof PointerEvent) {
+            onPointerDrag?.(node.record, activatorEvent, () => manager.actions.stop({ canceled: true }))
+          }
           setActive(String(source.id))
         }}
         onDragMove={({ operation, to }) => {

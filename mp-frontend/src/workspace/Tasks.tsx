@@ -30,13 +30,14 @@ import { ListLine } from './ListLine'
 import { ListSettings } from './ListSettings'
 import { VisibleColumns } from './RecordListDialogs'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
-import { taskGroupings } from './task-summary'
+import { canReassignTask, taskGroupings } from './task-summary'
 import { TaskCatalog } from './TaskCatalog'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { taskCompletion, taskLineCompletion, useTaskToggle } from './task-completion'
 import { taskIssueText } from './TaskPlanReview'
 import { bookingAccess } from './useBookingAccess'
-import { editableTaskField, subtaskInitial, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
+import { canPlanTaskField, editableTaskField, subtaskInitial, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
+import { TaskDragContext } from './task-drag'
 import { taskOrder } from './task-order'
 import { useTaskRights } from './task-rights'
 import { useTaskPlan } from './task-plan'
@@ -140,7 +141,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     if (!listSchema) return
     const keys = timeline ? ['name', 'start', 'end', 'milestone', 'duration', 'deadline', 'parentTask', 'predecessors',
       'assignee', ...(selected === 'planning' ? ['requestedPerformers'] : [])] :
-      [...listProjection(listSchema, listSettings), 'name', 'list', 'board', 'stage', 'assignee', 'status', 'parentTask', 'position']
+      [...listProjection(listSchema, listSettings), 'name', 'list', 'board', 'stage', 'assignee', 'deadline', 'status', 'parentTask', 'position']
     return displayProjection([...new Set(keys.filter(key => listSchema.fields[key]))], listSchema)
   }, [listSchema, timeline, selected, listSettings])
   const editor = useTaskEditor({ dark, csrfToken, fields: projection?.fields })
@@ -249,11 +250,23 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     expandAllLabel: text('expandAll'), collapseAllLabel: text('collapseAll'),
     toggleLabel: (row: RecordRow, expanded: boolean) => text(expanded ? 'collapse' : 'expand') + ' ' + title(row),
   } : undefined
-  const listProps = rows.some(order.canMove) ? {
+  const drag = useContext(TaskDragContext)
+  function canMove(row: RecordRow) {
+    if (order.canMove(row)) return true
+    if (!drag || !descriptor) return false
+    const grant = grants.get(row.id)
+    return canReassignTask(descriptor, row, grant) ||
+      ['deadline', 'listId', 'boardId', 'stageId'].some(field => canPlanTaskField(descriptor, row, grant, field))
+  }
+  const listProps = rows.some(canMove) ? {
+    onPointerDrag: (row: RecordRow, event: PointerEvent, cancelLocal: () => void) => {
+      const grant = grants.get(row.id)
+      if (grant && descriptor) drag?.start({ scope, row, schema: descriptor, grant }, event, cancelLocal)
+    },
     readOnly: false as const,
     hierarchy: hierarchy && { ...hierarchy, rootLabel: text('root'), canAccept: order.canAccept },
     moveLabel: (row: RecordRow) => text('move') + ' · ' + title(row),
-    canMove: (row: RecordRow) => !plan.busy && !editor.busy && !completion.pending.has(row.id) && order.canMove(row),
+    canMove: (row: RecordRow) => !plan.busy && !editor.busy && !completion.pending.has(row.id) && canMove(row),
     onReorder: (row: RecordRow, siblings: readonly RecordRow[], index: number, parent?: RecordRow) =>
       plan.propose(order.change(row, siblings, index, parent)),
   } : { readOnly: true as const, hierarchy }
@@ -286,13 +299,19 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       switchView(taskView.parse(viewAfterRemoval(['list', ...tabs.map(tab => tab.id)], selected)))
     } }] : [],
   )
+  function tabTarget(id: z.infer<typeof taskView>) {
+    const open = selected === id ? undefined : () => switchView(id)
+    if (id === 'list' && byList) return drag?.placement({ listId: scope, boardId: null }, open)
+    if (id === 'board') return drag?.placement({ listId: byList ? scope : undefined }, open)
+    if (id === 'assignee' || id === 'week') return drag?.grouping(id, open)
+  }
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} calendarRef={calendarBar ? setToolbar : undefined}
       label={t('tasks')} reveal={selected} tools={tools} endActions={selected === 'list' && !source ? createAction : undefined}
       menu={viewCommands.length ? { label: t('viewOptions'), items: viewCommands } : undefined}>
-      <ViewTab active={selected === 'list'} value="list" name={text('list')} icon={IconList} />
-      {tabs.map(({ id, label, icon }) => <ViewTab key={id} active={selected === id} value={id} name={label} icon={icon} />)}
+      <ViewTab ref={tabTarget('list')} active={selected === 'list'} value="list" name={text('list')} icon={IconList} />
+      {tabs.map(({ id, label, icon }) => <ViewTab key={id} ref={tabTarget(id)} active={selected === id} value={id} name={label} icon={icon} />)}
     </ViewTabList>
     {!!views.failure && <Alert dark={dark} tone="error" title={t('viewSettingsFailed')} onClick={views.reload} />}
     {!!personal.failure && <div className="flex items-center gap-2">

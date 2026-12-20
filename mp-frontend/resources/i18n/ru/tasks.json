@@ -46,6 +46,8 @@
   "tasks.addPredecessor": "Добавить блокирующую задачу",
   "tasks.addSuccessor": "Добавить ожидающую задачу",
   "tasks.addRelated": "Добавить связанную задачу",
+  "tasks.changeAssignee": "Изменить исполнителя",
+  "tasks.changeDeadline": "Изменить дедлайн",
   "tasks.move": "Переместить ветку",
   "tasks.root": "Переместить на верхний уровень",
   "tasks.orderMore": "Загрузите ещё задачи, чтобы определить место для вставки.",

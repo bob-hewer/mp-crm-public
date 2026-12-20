@@ -10,6 +10,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { RecordInput } from './RecordInput'
 import { CrmField } from '../ui/CrmField'
 import { SelectControl } from '../ui/ChoiceControls'
+import { canReassignTask } from './task-summary'
 import { proposedTaskPlacement } from './task-fields'
 import { useTaskStages } from './task-stages'
 import { TaskBookingConflict, TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
@@ -86,10 +87,8 @@ function editorProjection(schema: Schema, edit: TaskEdit, fields: readonly strin
     keys.add('status')
     keys.add('parentTask')
   }
-  if (edit.mode === 'organize' || edit.mode === 'move') {
-    if (keys.has('assignee')) keys.add('list')
-    if (keys.has('board')) keys.add('taskType')
-  }
+  if (keys.has('assignee')) keys.add('list')
+  if (keys.has('board')) keys.add('taskType')
   const required = [...keys].filter(name => schema.fields[name] && edit.row?.ruleStates?.[name]?.visible !== false)
   // A nullable value can be absent even in a complete projection.
   return required.some(name => !fields.includes(name)) ? required : []
@@ -192,6 +191,8 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   if (transfer && moving.values.boardId && !('boardId' in edits)) edits.boardId = null
   const statusChange = edit.mode === 'complete' || edit.mode === 'reopen'
   const authorized = inline || !!draft || !!grants?.includes('update') && (!statusChange || editableTaskField(schema, 'status', false)) &&
+    (edit.mode !== 'changeDeadline' || !!edit.row && canPlanTaskField(schema, edit.row, grant, 'deadline')) &&
+    (edit.mode !== 'changeAssignee' || !!edit.row && canReassignTask(schema, edit.row, grant)) &&
     (!moving || !!grants.includes('relate') && Object.keys(edits).every(key => canPlanTaskField(schema, moving, grant, key)))
   const defaults = draft?.preview?.find(record => record.object === edit.object && record.id === draft.id)?.values
   const values = { ...defaults, ...source?.values, ...edits }
@@ -203,8 +204,8 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const canChooseBoard = assigning && (full || !edit.initial?.boardId) && editableTaskField(schema, 'board', !!draft) &&
     source?.ruleStates?.board?.visible !== false && source?.ruleStates?.board?.editable !== false &&
     (!!draft || !!grants?.includes('relate'))
-  const assignee = assigning && full && edit.mode !== 'move' && editableTaskField(schema, 'assignee', !!draft)
-  const list = useTaskReference('TaskList', assigning ? listId : undefined, [
+  const assignee = (assigning || edit.mode === 'changeAssignee') && full && edit.mode !== 'move' && editableTaskField(schema, 'assignee', !!draft)
+  const list = useTaskReference('TaskList', assigning || assignee ? listId : undefined, [
     ...(full && edit.initial?.listId === listId ? ['name'] : []),
     ...(assignee ? ['private', 'sharingEnabled', 'owner', 'createdBy', 'members'] : []),
   ], csrfToken)
