@@ -251,6 +251,57 @@ test('offers a client update without stealing focus and preserves unsaved input 
   await expect(title).toHaveCount(0)
 })
 
+test('About opens from the rail for a regular user and returns focus without leaving the page', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.setViewportSize({ width: 390, height: 740 })
+  await page.goto('/crm/profile')
+  await page.getByRole('button', { name: 'Развернуть меню' }).click()
+  const trigger = page.getByRole('button', { name: 'О программе' })
+  const dialog = page.getByRole('dialog', { name: 'О программе' })
+  await trigger.click()
+  await expect(dialog).toBeFocused()
+  await dialog.getByRole('button', { name: 'Закрыть' }).click()
+  await expect(trigger).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('button', { name: 'Закрыть' })).toBeFocused()
+  for (const link of await dialog.getByRole('link').all()) {
+    await page.keyboard.press('Tab')
+    await expect(link).toBeFocused()
+  }
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Свернуть меню' })).toBeVisible()
+  await expect(page).toHaveURL('/crm/profile')
+})
+
+test('About keeps the project links on one desktop row and reachable on narrow screens', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark', locale: 'ru' }
+  await page.goto('/crm')
+  await page.getByRole('button', { name: 'О программе' }).click()
+  const dialog = page.getByRole('dialog', { name: 'О программе' })
+  await expect(dialog.getByText('Система учёта клиентов и проектов с открытым исходным кодом.')).toBeVisible()
+  const links = dialog.getByRole('link')
+  const repository = 'https://github.com/bob-hewer/mp-crm-public'
+  await expect(links).toHaveText(['GitHub', 'История изменений', 'Лицензия AGPLv3'])
+  await expect(links.nth(0)).toHaveAttribute('href', repository)
+  await expect(links.nth(1)).toHaveAttribute('href', repository + '/blob/main/CHANGELOG.md')
+  await expect(links.nth(2)).toHaveAttribute('href', repository + '/blob/main/LICENSE')
+  for (const link of await links.all()) {
+    await expect(link).toHaveAttribute('target', '_blank')
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  }
+  const tops = await links.evaluateAll(items => items.map(item => item.getBoundingClientRect().top))
+  expect(new Set(tops).size).toBe(1)
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect(dialog).toBeInViewport({ ratio: 1 })
+    for (const link of await links.all()) await expect(link).toBeInViewport({ ratio: 1 })
+  }
+})
+
 test('the inbox opens beside the rail bell, follows the dark shell and closes without blocking the workspace', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.preferences = { mode: 'dark', locale: 'ru' }

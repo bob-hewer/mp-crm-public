@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
+import product from '../../package.json' with { type: 'json' }
 import { openUserMenu } from './user-menu'
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? ''
@@ -71,6 +72,17 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
       await expectWorkspace(displayName)
       const marker = process.env.MPCRM_E2E_RECORD_MARKER
       if (marker && rememberMe) {
+        const about = page.getByRole('button', { name: /^(About|О программе)$/ })
+        await about.click()
+        const dialog = page.getByRole('dialog', { name: /^(About|О программе)$/ })
+        try {
+          await expect(dialog.getByText(product.version, { exact: true })).toBeVisible()
+          await expect(dialog).not.toContainText(/Local build|Локальная сборка/)
+        } finally {
+          await page.keyboard.press('Escape')
+        }
+        await expect(about).toBeFocused()
+
         // The isolated installation probe created this record before restart.
         // Leave manually supplied local accounts and their data untouched.
         const catalog = page.waitForResponse('**/api/web/records')

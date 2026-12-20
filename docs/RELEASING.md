@@ -215,7 +215,7 @@ MP CRM has a single canonical product version.
 
 Server and client component versions, installation materials, Docker images, and other release artifacts must correspond to the product version.
 
-For a release, build tools must carry the canonical version into the corresponding artifacts and make the source revision identifiable. The preview binary reports `preview-<commit>` via `mpcrm version`. The private React development package has no published product version.
+For a release, build tools must carry the canonical version into the corresponding artifacts and make the source revision identifiable. The preview binary reports `preview-<commit>` via `mpcrm version`. The [application image build](../Dockerfile) checks the private React package version against the root manifest. A supplied `PRODUCT_VERSION` must match both. This build argument selects Vite's `release` mode and sets the Go version. Without it, the [About dialog](architecture/CLIENT_RUNTIME.md#application-updates) labels the client as a local build, as it does in development and during a plain `vite build`.
 
 Version changes must be performed centrally, updating all relevant files and build metadata.
 
