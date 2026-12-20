@@ -13,8 +13,10 @@ import (
 )
 
 type Restart struct {
-	Revision string `json:"revision"`
-	Failure  string `json:"failure,omitempty"`
+	// Only the owner of the running trial can accept a new browser login.
+	LoginOrigin string `json:"-"`
+	Revision    string `json:"revision"`
+	Failure     string `json:"failure,omitempty"`
 }
 
 type accepted struct {

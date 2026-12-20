@@ -71,6 +71,12 @@ The [development proxy](../deploy/go-dev/Caddyfile) listens over HTTP. Compose p
 
 The Go listener uses port 3200 inside the container. Native HTTP defaults to disabled and uses `127.0.0.1:3200` when enabled with the default host. Compose sets `HTTP_TRUSTED_PROXY=proxy` and Caddy replaces incoming forwarded client addresses. For a separate proxy, configure only the immediate trusted peer and ensure that it supplies the verified client address. Keep the backend and control socket private. See the [service settings](../mp-backend/README.md#environment-variables).
 
+Before changing `HTTP_TRUSTED_ORIGIN` in **Administration → System → Environment variables**, prepare the new public route to this installation, including TLS if needed. Preserve the public `Host` header and any non-default port. Keep the previous route available for progress and recovery. Check that the client opens on the new route. CRM only changes its trusted browser origin. It leaves the installation file, published ports and proxy configuration untouched.
+
+Enter the full origin without a trailing slash or path, or select **Use original source**. Select **Save**. If the effective address changes, ordinary API traffic and workers pause until confirmation. Check the destination, follow the link and sign in with an administrator account. Even a return to a previously used address requires a fresh sign-in. The new session opens **Environment variables** with the accepted settings.
+
+If the tab closes, check [`mpcrm status`](architecture/GO_CLI.md#status). In `awaiting_address_login`, open `settingsLoginOrigin` and sign in. There is no automatic timeout. To abandon an unconfirmed address when the route cannot be used, restart the daemon. It starts the accepted version and reports the attempt as `interrupted`. An interrupted attempt restores the previous CRM settings, including any connection changes saved with the address.
+
 ## External services
 
 ### PostgreSQL

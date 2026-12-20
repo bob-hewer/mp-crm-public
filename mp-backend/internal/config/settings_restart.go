@@ -48,21 +48,30 @@ func (s *Settings) Stage(revision string, next *Settings) error {
 	if err := writeAccepted(s.dir, revision, current); err != nil {
 		return err
 	}
+	if next.current.HTTPTrustedOrigin != s.current.HTTPTrustedOrigin {
+		s.restart = &Restart{Revision: next.revision, LoginOrigin: next.current.HTTPTrustedOrigin}
+	}
 	next.persisted = revision
 	return nil
 }
 
-// Confirm runs after acquiring the listener and verifying login, before
-// admitting requests or starting workers. Never accept a substituted trial.
-func (s *Settings) Confirm() error {
+// VerifyTrial checks that the staged version still matches the checked inputs.
+func (s *Settings) VerifyTrial() error {
 	trial, _, err := readVersion(s.dir, "trial", trialFormat)
-	if err != nil {
-		return err
-	}
-	if trial.Revision != s.revision || !maps.Equal(trial.Inputs, s.workingSet(s.overrides)) {
+	if err != nil || trial.Revision != s.revision || !maps.Equal(trial.Inputs, s.workingSet(s.overrides)) {
 		return ErrSettingsConflict
 	}
-	trial.Restart = &Restart{Revision: trial.Revision}
+	return nil
+}
+
+// Confirm runs after acquiring the listener and verifying login, before
+// admitting ordinary requests or starting workers. Check again after any
+// wait for administrator sign-in, before accepting the staged inputs.
+func (s *Settings) Confirm() error {
+	if err := s.VerifyTrial(); err != nil {
+		return err
+	}
+	trial := accepted{Revision: s.revision, Inputs: s.workingSet(s.overrides), Restart: &Restart{Revision: s.revision}}
 	if err := writeAccepted(s.dir, s.persisted, trial); err != nil {
 		return err
 	}

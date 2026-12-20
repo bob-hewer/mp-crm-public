@@ -167,6 +167,10 @@ func (i installation) launchChecked(ctx context.Context, admin *web.EnvironmentA
 		providers.StorageFolders = adapters
 		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)
 		data.storage = fileAPI(files, store)
+		var login *addressLogin
+		if admin != nil && i.app.settings.Current().HTTPTrustedOrigin != cfg.HTTPTrustedOrigin {
+			login = newAddressLogin(i.app.settings, accounts, sessions)
+		}
 		var verify func() error
 		if admin != nil || i.settings != nil && i.settings.LastRestart().Failure != "" {
 			verify = func() error {
@@ -179,10 +183,16 @@ func (i installation) launchChecked(ctx context.Context, admin *web.EnvironmentA
 				if err := checkSession(check, db, loaded.identity, *admin); err != nil {
 					return err
 				}
+				if login != nil {
+					return i.settings.VerifyTrial()
+				}
 				return i.settings.Confirm()
 			}
 		}
-		web, err = openCheckedHTTP(cfg, sessions, providers, data, verify)
+		web, err = openCheckedHTTP(cfg, sessions, providers, data, verify, login)
+		if err == nil && login != nil {
+			err = login.serve(ctx, web, i)
+		}
 		if err != nil {
 			stopSessions()
 			return nil, errors.Join(fmt.Errorf("listen for HTTP: %w", err), cache.Close(), db.Close())

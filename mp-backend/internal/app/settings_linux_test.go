@@ -9,6 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"strconv"
 	"testing"
@@ -23,10 +26,11 @@ import (
 const settingsURL = "/api/web/admin/environment"
 
 type settingsFixture struct {
-	browser  browserIAMClient
-	process  *testProcess
-	csrf     string
-	revision string
+	credentials []byte
+	browser     browserIAMClient
+	process     *testProcess
+	csrf        string
+	revision    string
 }
 
 func settingsServer(t *testing.T) settingsFixture {
@@ -37,7 +41,12 @@ func settingsServer(t *testing.T) settingsFixture {
 	db := testmetadata.Database(t).Config().ConnConfig
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
-	const origin = "http://crm.example.com"
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := "http://" + ln.Addr().String()
+	t.Cleanup(func() { ln.Close() })
 	for key, value := range map[string]string{
 		"DB_HOST": db.Host, "DB_PORT": strconv.Itoa(int(db.Port)), "DB_USER": db.User, "DB_PASSWORD": db.Password, "DB_NAME": db.Database,
 		"XDG_STATE_HOME": t.TempDir(), "METADATA_DIR": t.TempDir(), "STORAGE_DIR": t.TempDir(),
@@ -50,10 +59,6 @@ func settingsServer(t *testing.T) settingsFixture {
 		t.Fatal(err)
 	}
 	if err = i.migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
 		t.Fatal(err)
 	}
 	i.cfg.HTTPAddress = ln.Addr().String()
@@ -72,7 +77,7 @@ func settingsServer(t *testing.T) settingsFixture {
 	b.call("POST", iam+"login/challenge", "", nil, 200, &session)
 	b.call("POST", iam+"login", session.CSRFToken, credentials, 200, &session)
 	revision := b.call("GET", settingsURL, "", nil, 200, nil).Get("ETag")
-	return settingsFixture{b, process, session.CSRFToken, revision}
+	return settingsFixture{credentials, b, process, session.CSRFToken, revision}
 }
 
 func (f settingsFixture) save(status int, reply any) {
@@ -450,4 +455,183 @@ func TestInstallationConnectionSwitchKeepsSessionAndOperatorCommands(t *testing.
 		t.Fatal(err)
 	}
 	f.browser.call("GET", settingsURL, "", nil, 403, nil)
+}
+
+// Prepare a second public port before changing the browser origin. Preserve
+// the public Host and share a cookie jar, as browsers do across ports.
+func (f settingsFixture) preparedAddress() browserIAMClient {
+	t := f.browser.t
+	t.Helper()
+	upstream, err := url.Parse(f.browser.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httptest.NewServer(httputil.NewSingleHostReverseProxy(upstream))
+	t.Cleanup(proxy.Close)
+	b := f.browser
+	b.base, b.origin = proxy.URL, proxy.URL
+	return b
+}
+
+func (f *settingsFixture) reboot() {
+	t := f.browser.t
+	t.Helper()
+	if err := f.process.call(f.browser.ctx, nil, "shutdown"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-f.process.result; err != nil {
+		t.Fatal(err)
+	}
+	i, err := loadInstallation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.cfg.HTTPAddress = f.browser.base[len("http://"):]
+	a, err := i.open(f.browser.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.process = serveApp(t, a, io.Discard)
+}
+
+func TestInstallationAddressRequiresNewAdministratorLogin(t *testing.T) {
+	f := settingsServer(t)
+	next := f.preparedAddress()
+	var attempt struct{ Revision, LoginOrigin string }
+	f.change(map[string]string{
+		"HTTP_TRUSTED_ORIGIN": next.origin, "WORKFLOW_HTTP_ORIGINS": "https://approved.example.org",
+	}, 202, &attempt)
+	if attempt.LoginOrigin != next.origin || attempt.Revision == "" {
+		t.Fatal("missing sign-in destination or attempt")
+	}
+	status := f.waitForState("awaiting_address_login")
+	if status["settingsRestart"] != attempt.Revision || status["settingsLoginOrigin"] != next.origin || strconv.Quote(status["settingsRevision"].(string)) != f.revision {
+		t.Fatalf("local readiness promoted a trial: %+v", status)
+	}
+	headers := f.browser.call("GET", settingsURL, "", nil, 200, nil)
+	if headers.Get("ETag") != f.revision || headers.Get("X-Settings-Restart") != attempt.Revision || headers.Get("X-Settings-Login-Origin") != next.origin {
+		t.Fatal("the original tab cannot recover the sign-in link after losing the PUT response")
+	}
+	const iam = "/api/web/iam/"
+	var auth struct{ State, CSRFToken string }
+	f.browser.call("GET", iam+"auth", "", nil, 200, &auth)
+	if auth.State != "authenticated" || auth.CSRFToken != f.csrf {
+		t.Fatal("the application page lost its session before confirmation")
+	}
+	next.call("GET", iam+"auth", "", nil, 200, &auth)
+	if auth.State != "login_required" {
+		t.Fatal("must sign in on the new port")
+	}
+	wrong := f.browser
+	wrong.origin = next.origin
+	wrong.call("POST", iam+"login/challenge", "", nil, 403, nil)
+	wrong.base, wrong.origin = next.base, f.browser.origin
+	wrong.call("POST", iam+"login/challenge", "", nil, 403, nil)
+	next.call("POST", iam+"login/challenge", "", nil, 200, &auth)
+	next.call("POST", iam+"login", auth.CSRFToken, []byte(`{"login":"settings@example.com","password":"wrong"}`), 401, nil)
+	if f.status()["applicationState"] != "awaiting_address_login" {
+		t.Fatal("a failed sign-in decided the trial")
+	}
+	next.call("POST", iam+"login/challenge", "", nil, 200, &auth)
+	next.call("POST", iam+"login", auth.CSRFToken, f.credentials, 200, &auth)
+	status = f.waitForState("ready")
+	if status["settingsRevision"] != attempt.Revision || status["settingsLoginOrigin"] != nil || status["settingsFailure"] != nil {
+		t.Fatalf("successful administrator sign-in did not promote the trial: %+v", status)
+	}
+	if h := next.call("GET", settingsURL, "", nil, 200, nil); h.Get("ETag") != strconv.Quote(attempt.Revision) || h.Get("X-Settings-Login-Origin") != "" {
+		t.Fatal("the new session cannot see the confirmed version")
+	}
+	f.browser.call("POST", iam+"login/challenge", "", nil, 403, nil)
+	f.reboot()
+	if h := next.call("GET", settingsURL, "", nil, 200, nil); h.Get("ETag") != strconv.Quote(attempt.Revision) || h.Get("X-Settings-Login-Origin") != "" {
+		t.Fatal("a daemon restart should retain the accepted origin and session")
+	}
+	f.browser = next
+	f.origins("https://approved.example.org")
+}
+
+func TestInstallationAddressInterruptedBeforeLoginRestoresEntireBatch(t *testing.T) {
+	f := settingsServer(t)
+	next := f.preparedAddress()
+	var attempt struct{ Revision string }
+	f.change(map[string]string{
+		"HTTP_TRUSTED_ORIGIN": next.origin, "WORKFLOW_HTTP_ORIGINS": "https://approved.example.org",
+	}, 202, &attempt)
+	f.waitForState("awaiting_address_login")
+	if err := f.process.call(f.browser.ctx, nil, "maintenance", "enter"); err == nil {
+		t.Fatal("maintenance was allowed to take over a trial")
+	}
+	next.call("GET", "/api/v1/openapi.json", "", nil, 503, nil)
+	f.reboot()
+	status := f.waitForState("ready")
+	if status["settingsFailure"] != "interrupted" || status["settingsRestart"] != attempt.Revision ||
+		strconv.Quote(status["settingsRevision"].(string)) != f.revision || status["settingsLoginOrigin"] != nil {
+		t.Fatalf("wrong recovery status %+v", status)
+	}
+	f.origins("https://original.example.org")
+	headers := f.browser.call("GET", settingsURL, "", nil, 200, nil)
+	if headers.Get("X-Settings-Failure") != "interrupted" || headers.Get("X-Settings-Login-Origin") != "" {
+		t.Fatal("interrupted sign-in still pending")
+	}
+	next.call("POST", "/api/web/iam/login/challenge", "", nil, 403, nil)
+}
+
+func TestInstallationAddressRejectsMemberAndLostTrial(t *testing.T) {
+	f := settingsServer(t)
+	next := f.preparedAddress()
+	var invitation struct{ URL string }
+	f.browser.call("POST", "/api/web/admin/iam/invitations", f.csrf, []byte(`{"login":"member@example.com"}`), 201, &invitation)
+	link, err := url.Parse(invitation.URL)
+	if err != nil {
+		t.Fatal("invalid invitation")
+	}
+	values, err := url.ParseQuery(link.Fragment)
+	if err != nil {
+		t.Fatal("invalid invitation fragment")
+	}
+	const iam = "/api/web/iam/"
+	member := map[string]string{"login": "member@example.com", "password": rand.Text(), "invitationKey": values.Get("invitationKey")}
+	data, _ := json.Marshal(member)
+	f.browser.call("POST", iam+"register", "", data, 201, nil)
+	delete(member, "invitationKey")
+	data, _ = json.Marshal(member)
+	var attempt struct{ Revision string }
+	f.change(map[string]string{"HTTP_TRUSTED_ORIGIN": next.origin}, 202, &attempt)
+	f.waitForState("awaiting_address_login")
+	var auth struct{ CSRFToken string }
+	next.call("POST", iam+"login/challenge", "", nil, 200, &auth)
+	next.call("POST", iam+"login", auth.CSRFToken, data, 401, nil)
+	if f.status()["applicationState"] != "awaiting_address_login" {
+		t.Fatal("ordinary member confirmed the address")
+	}
+	// The checked file can disappear during the wait. Never substitute the
+	// in-memory edits, even when credentials and the new route are valid.
+	if err := os.Remove(os.Getenv("XDG_STATE_HOME") + "/mpcrm/settings/trial"); err != nil {
+		t.Fatal(err)
+	}
+	next.call("POST", iam+"login/challenge", "", nil, 200, &auth)
+	next.call("POST", iam+"login", auth.CSRFToken, f.credentials, 503, nil)
+	status := f.waitForState("ready")
+	if status["settingsFailure"] != "settings_unavailable" || status["settingsRestart"] != attempt.Revision ||
+		status["settingsLoginOrigin"] != nil || strconv.Quote(status["settingsRevision"].(string)) != f.revision {
+		t.Fatalf("wrong recovery status %+v", status)
+	}
+	if f.browser.call("GET", settingsURL, "", nil, 200, nil).Get("ETag") != f.revision {
+		t.Fatal("failed address confirmation lost the original session")
+	}
+}
+
+func TestInstallationAddressUnchangedKeepsSession(t *testing.T) {
+	f := settingsServer(t)
+	var attempt struct{ Revision, LoginOrigin string }
+	f.change(map[string]string{"HTTP_TRUSTED_ORIGIN": f.browser.origin}, 202, &attempt)
+	status := f.waitForState("ready")
+	if attempt.LoginOrigin != "" || status["settingsRevision"] != attempt.Revision || status["settingsLoginOrigin"] != nil {
+		t.Fatalf("the same origin should not require a login: %+v", status)
+	}
+	var auth struct{ State, CSRFToken string }
+	f.browser.call("GET", "/api/web/iam/auth", "", nil, 200, &auth)
+	if auth.State != "authenticated" || auth.CSRFToken != f.csrf {
+		t.Fatal("lost the original login at the same address")
+	}
 }
