@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
+import { expectBoardFit } from './board-layout'
 
 const task = 'ede08886-c59e-434d-bf36-30bf12e06c07'
 const previous = 'b92ac30f-b9b4-43c9-b3f0-159831937f46'
@@ -572,12 +573,46 @@ test('summary boards group tasks independently without loading or changing actua
   expect(violations).toEqual([])
 })
 
+test('task board pagination stays reachable and releases its space after the final page', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
+    personal: { revision: 1, values: { taskViews: { mine: ['board'] } } },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  const tasks = Array.from({ length: 51 }, (_, index) => ({
+    id: index.toString().padStart(8, '0') + task.slice(8), version: 1,
+    values: { name: 'Task ' + (index + 1), status: index === 50 ? 'completed' : 'open' },
+  }))
+  await page.route('**/api/web/tasks/query', route => {
+    const { offset = 0, limit } = route.request().postDataJSON()
+    const end = offset + limit
+    return route.fulfill({ json: { items: tasks.slice(offset, end), ...end < tasks.length && { nextOffset: end } } })
+  })
+  await page.goto('/crm/tasks/mine')
+  await page.getByRole('tab', { name: 'Board', exact: true }).click()
+  const panel = page.getByRole('tabpanel')
+  const board = panel.getByRole('region', { name: 'Kanban', exact: true })
+  const more = panel.getByRole('button', { name: 'Load more' })
+  await expect(more).toBeInViewport({ ratio: 1 })
+  const height = (await board.boundingBox())!.height
+  await more.click()
+  await expect(board.getByRole('button', { name: 'Task 51' })).toBeInViewport()
+  await expect(more).toHaveCount(0)
+  expect((await board.boundingBox())!.height).toBeGreaterThan(height)
+  await expectBoardFit(panel)
+})
+
 test('a task board owns its named columns, order, quick entry and terminal moves', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const state = { workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: false }
   const columns: { id: string; version: number; values: { name: string; outcome: string; position: number } }[] = []
   const record = { id: task, version: 1, values: { name: 'Proofread', status: 'open', boardId: list, stageId: null as string | null } }
   let quick: object | undefined
+  const records: { id: string; version: number; values: object }[] = [record]
   await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
   await page.route('**/api/web/workspace/preferences', route => {
     state.personal = { revision: state.personal.revision + 1, values: route.request().postDataJSON().values }
@@ -638,13 +673,17 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await page.route('**/api/web/tasks/query', route => {
     const body = route.request().postDataJSON()
     expect(body).toMatchObject({ scope: 'list', id: folder })
-    return route.fulfill({ json: { items: body.boardId === list ? [record] : [] } })
+    return route.fulfill({ json: { items: body.boardId === list ? records : [] } })
   })
   await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
-    revision: 'r', items: [{ id: task, version: record.version, actions }],
+    revision: 'r', items: records.map(({ id, version }) => ({ id, version, actions })),
   } }))
   await page.route('**/api/web/records/Task/drafts**', route => {
-    if (route.request().url().endsWith('/save')) return route.fulfill({ json: { id: folder, version: 1, values: quick } })
+    if (route.request().url().endsWith('/save')) {
+      const saved = { id: folder, version: 1, values: { ...quick, status: 'completed' } }
+      records.push(saved)
+      return route.fulfill({ json: saved })
+    }
     if (route.request().method() === 'PATCH') quick = route.request().postDataJSON().values
     return route.fulfill({ json: { id: folder, revision: quick ? 2 : 1, values: quick ?? {} } })
   })
@@ -674,6 +713,8 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await save.click()
   await expect(lanes).toHaveCount(2)
   await expect(lanes.getByRole('textbox', { name: 'Add task' })).toHaveCount(2)
+  await page.setViewportSize({ width: 1160, height: 540 })
+  await expectBoardFit(page.getByRole('tabpanel'))
   await page.getByRole('button', { name: 'Column settings · Draft' }).click()
   await page.getByRole('menuitem', { name: 'Edit column' }).click()
   await title.fill('Review')
@@ -687,6 +728,7 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await add.fill('Published')
   await add.press('Enter')
   await expect.poll(() => quick).toEqual({ name: 'Published', listId: folder, stageId: member, boardId: list })
+  await expect(lanes.first().getByRole('button', { name: 'Published' })).toBeInViewport()
   const card = page.locator('[data-record="' + task + '"]')
   await expect(card).toHaveAttribute('tabindex', '0')
   await card.getByRole('button', { name: 'Proofread' }).dragTo(lanes.first().locator('[data-items]'), { steps: 20 })

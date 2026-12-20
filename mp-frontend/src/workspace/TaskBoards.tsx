@@ -434,7 +434,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
         code === 'PIPELINE_CAPACITY' ? t('capacity') : b('moveFailed')} />}
     {rights.some(page => page.isError) && <LoadError dark={dark} error={rights.find(page => page.isError)?.error}
       reload={() => { for (const page of rights) if (page.isError) void page.refetch() }} />}
-    <div className="min-h-0 flex-1 overflow-auto">
+    <div className="flex min-h-0 flex-1 flex-col items-start">
       <RecordBoard<RecordRow> columns={columns} label={b('board')} emptyLabel={t('empty')} readOnly={!!grouping}
         columnWidth={props.kanbanWidth ?? 300} pending={busy} rowId={row => row.id} moveLabel={row => t('move') + ' · ' + name(row)}
         canMove={row => [...(backlog ? ['boardId'] : []), setup?.custom ? 'stageId' : 'status', 'position'].some(key => canWrite(row, key))}
