@@ -15,6 +15,121 @@ test.beforeEach(async ({ iam, page }) => {
   } }))
 })
 
+test('a settings reader searches catalogs and translations independently without editing rights', async ({ page }) => {
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { metadata: ['read'] },
+  } }))
+  const deal = savedDealEntry({ settings: { label: 'Deal', translations: { ru: { label: 'Сделка', pluralLabel: 'Сделки' } } } })
+  const other = { ...savedDealEntry({ settings: { label: 'Sale', translations: { ru: { label: 'Продажа' } } } }), key: 'Sale' }
+  const archived = { ...savedDealEntry({ settings: { label: 'Contract', archived: true } }), key: 'Contract' }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, objects: [deal, other, archived], relationTargets: [], fieldTypes: [],
+    optionCatalogs: { 'eeb11b42-42e5-4db4-b254-c9faf388e537': { key: 'customerLevel', name: 'Levels', options: ['standard'] } },
+  } }))
+  await page.route('**/api/web/tags', route => route.fulfill({ json: {
+    version: 1, items: [{ key: 'repeat', label: 'Returning', color: 'neutral', active: true }],
+  } }))
+  const menu = page.locator('[data-shell=menu]')
+  const open = (name: string) => menu.getByRole('button', { name, exact: true }).click()
+  const search = page.getByRole('textbox', { name: 'Search', exact: true })
+  const expand = page.getByRole('button', { name: 'Search', exact: true })
+  await page.goto('/crm/settings/metadata')
+  await expect(page).toHaveURL('/crm/settings')
+  await page.getByRole('tab', { name: 'Archived' }).click()
+  await expect(page.getByRole('row', { name: /Contract/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Restore object|New object|Transfer configuration/ })).toHaveCount(0)
+  await open('Catalogs')
+  await expand.click()
+  await search.fill('CUSTOMERLEVEL')
+  await expect(page.getByRole('row', { name: /Levels/ })).toBeVisible()
+  await search.fill('repeat')
+  await expect(page.getByRole('row', { name: /Levels/ })).toHaveCount(0)
+  await page.getByRole('row', { name: /Tags.*Returning/ }).click()
+  await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Value', exact: true })).toHaveAttribute('readonly')
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+  await open('Translations')
+  await expand.click()
+  await search.fill('сДЕлкИ')
+  await expect(page.getByRole('row', { name: /Продажа/ })).toHaveCount(0)
+  await page.getByRole('row', { name: /Сделка/ }).click()
+  await expect(page.getByRole('cell', { name: 'Сделка' })).toBeVisible()
+  await page.getByTestId('work-area').getByRole('button', { name: 'Translations', exact: true }).click()
+  await expect(search).toHaveValue('сДЕлкИ')
+  await open('Catalogs')
+  await expect(search).toHaveValue('repeat')
+  await expect(page.getByRole('button', { name: /Create list|Add view/ })).toHaveCount(0)
+  await open('Translations')
+  await page.getByRole('row', { name: /Сделка/ }).click()
+  await expect(page.getByRole('cell', { name: 'Сделка' })).toBeVisible()
+  // A remembered selection cannot reopen an object removed from the translation projection.
+  deal.properties = []
+  await page.reload()
+  await expect(page.getByRole('row', { name: /Продажа/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /Deal/ })).toHaveCount(0)
+})
+
+test('archived field search stays with its object and restoration preserves the definition', async ({ page }) => {
+  const field = { type: 'short_text', settings: { label: 'Contract number', archived: true, maxLength: 128 } }
+  const definition = { settings: { label: 'Sale' }, fields: {
+    reference: field, detail: { type: 'short_text', settings: { label: 'Detail', archived: true } },
+    amount: { type: 'integer', settings: { label: 'Amount' } },
+  } }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, objects: [savedDealEntry(definition)], relationTargets: [], fieldTypes: [],
+  } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition }, records: [],
+  } }))
+  await page.setViewportSize({ width: 390, height: 670 })
+  await page.goto('/crm/settings')
+  const expand = page.getByRole('button', { name: 'Search', exact: true })
+  const search = page.getByRole('textbox', { name: 'Search', exact: true })
+  await expand.click()
+  await search.fill('deal')
+  await expect(search).toBeInViewport({ ratio: 1 })
+  const object = page.getByRole('row', { name: /Sale.*Deal/ })
+  await object.click()
+  const fields = page.getByRole('tab', { name: 'Fields', exact: true })
+  await fields.click()
+  const archive = page.getByRole('switch', { name: 'Show archived fields' })
+  const row = page.getByRole('row', { name: /Contract number/ })
+  await expect(row).toHaveCount(0)
+  await archive.click()
+  await expand.click()
+  await search.fill('CONTRACT')
+  await expect(search).toBeInViewport({ ratio: 1 })
+  await expect(archive).toBeInViewport({ ratio: 1 })
+  await expect(row).toBeVisible()
+  await expect(page.getByRole('row', { name: /Detail/ })).toHaveCount(0)
+  await search.fill('referen')
+  await row.click()
+  const dialog = page.getByRole('dialog', { name: 'Contract number' })
+  await expect(dialog.getByRole('textbox', { name: 'Field name' })).toHaveValue('Contract number')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('tab', { name: 'Relations' }).click()
+  await expect(search).toHaveCount(0)
+  await fields.click()
+  await page.getByRole('button', { name: 'Object manager' }).click()
+  await expect(search).toHaveValue('deal')
+  await object.click()
+  await expect(fields).toHaveAttribute('aria-selected', 'true')
+  await expect(archive).toBeChecked()
+  await expect(search).toHaveValue('referen')
+  const saved = await saveDeal(page, { tab: 'Fields', change: () =>
+    row.getByRole('button', { name: 'Restore field · Contract number' }).click() })
+  expect(saved.fields).toEqual({ ...definition.fields, reference: { ...field, settings: { ...field.settings, archived: false } } })
+  await expect(row).toHaveCount(0)
+  await archive.click()
+  await expect(row).toBeVisible()
+  await expect(page.getByRole('row', { name: /Amount/ })).toBeVisible()
+  await page.reload()
+  await expect(row).toBeVisible()
+})
+
 test('viewing a protected field returns focus to the row after a click outside', async ({ page }) => {
   const item = { key: 'Task', instance: false, open: true, addFields: true, addRelations: true, overrideSource: {},
     fields: [{ key: 'id', open: false, properties: [{ path: '/type', editable: false, value: 'short_text' }] }] }
