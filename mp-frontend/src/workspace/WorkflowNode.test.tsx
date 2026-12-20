@@ -483,3 +483,18 @@ it('publishes a service field with external access off by default and binds it t
   fill('marker', 'ready')
   expect(saved().commands?.[0].values).toEqual({ marker: { literal: 'ready' } })
 })
+
+it('spaces signed HTTP requests only while rate limiting is enabled', async () => {
+  const { saved } = mount({ kind: 'http', destination: record })
+  const limit = screen.getByRole('switch', { name: 'Rate limit' })
+  expect(limit).not.toBeChecked()
+  expect(screen.queryByRole('textbox', { name: 'Requests' })).toBeNull()
+  await userEvent.click(limit)
+  fill('Requests', '8')
+  await click('combobox', 'Period')
+  await click('option', 'Hour')
+  expect(saved().http?.rateLimit).toEqual({ requests: 8, period: 'hour' })
+  await userEvent.click(limit)
+  expect(screen.queryByRole('combobox', { name: 'Period' })).toBeNull()
+  expect(saved().http?.rateLimit).toBeUndefined()
+})

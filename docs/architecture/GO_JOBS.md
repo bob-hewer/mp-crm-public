@@ -88,7 +88,7 @@ The `attachment_placement` maintenance schedule runs every minute in the `bulk` 
 
 ## Reservation cleanup
 
-Every 15 minutes a system schedule runs `reservation_cleanup` in the bulk group. It examines up to 250 expired number reservations per step. The [Redis deadline](../../mp-backend/internal/redis/draft_store.go) controls whether the corresponding form still exists. Checking it never refreshes the form. Failure to establish expiry leaves the number reserved. Confirmed discard allows earlier release. A committed business number is outside this cleanup.
+Every 15 minutes a system schedule runs `reservation_cleanup` in the bulk group. It examines up to 250 expired number reservations per step. The [Redis deadline](../../mp-backend/internal/redis/draft_store.go) controls whether the corresponding form still exists. Checking it never refreshes the form. Failure to establish expiry leaves the number reserved. Confirmed discard allows earlier release. A committed business number is outside this cleanup. The same job also removes up to 250 expired [HTTP address reservations](GO_WEBHOOKS.md#address-rate-limits) per step and skips locked rows.
 
 ## Receipt cleanup and cancellation
 

@@ -170,9 +170,13 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"headers": object(obj{
 			"Accept-Language": binding, "Content-Language": binding, "X-Correlation-ID": binding, "X-Request-ID": binding,
 		}),
+		"rateLimit": object(obj{
+			"requests": obj{"type": "integer", "minimum": 1, "maximum": workflows.MaxRequestsPerPeriod},
+			"period":   enum("second", "minute", "hour"),
+		}, "requests", "period"),
 		"timeoutSeconds": obj{"type": "integer", "minimum": 1, "maximum": workflows.MaxRequestSeconds},
 	})
-	httpOptions["description"] = "Signed subscriptions use POST, headers and at most 8 seconds. Direct requests require an administrator, a permitted origin, method and URL binding. Supply a path or a full URL at the same origin. Optional headerEntries bind each key and value separately. Direct requests allow at most 10 seconds and return status, contentType and body. " +
+	httpOptions["description"] = "Signed subscriptions use POST, headers and at most 8 seconds. Direct requests require an administrator, a permitted origin, method and URL binding. Supply a path or a full URL at the same origin. Optional headerEntries bind each key and value separately. Direct requests allow at most 10 seconds and return status, contentType and body. Set rateLimit to space attempts evenly by destination. HTTP 429 defers delivery, including without a configured limit. " +
 		"Use bodyMode none for no body or raw with rawBody for unwrapped text. Single-record modes record, fields (with bodyFields) and changes (journal triggers only) send event, object, id, timestamp and data. Changes contain data.before and data.after. Omit bodyMode to bind JSON with body, with (signed) or bodyEntries (direct)."
 	position := object(obj{"x": obj{"type": "number"}, "y": obj{"type": "number"}}, "x", "y")
 	selection := shared["RecordQuery"]["properties"].(obj)
