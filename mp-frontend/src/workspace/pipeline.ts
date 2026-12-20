@@ -1,5 +1,6 @@
 export { paint } from '../ui/catalog-colors'
 import { z } from 'zod'
+import { trackWrite } from '../record-writes'
 import { recordRow, request, type RecordValues } from '../records'
 import en from '../../resources/i18n/en/pipelines.json'
 import ru from '../../resources/i18n/ru/pipelines.json'
@@ -30,7 +31,10 @@ export async function previewTransition(path: string, csrfToken: string, body: T
   return command
 }
 
-export async function transitionRecord(path: string, csrfToken: string, body: TransitionRequest, idempotencyKey: string) {
+export async function transitionRecord(target: { object: string; id: string; field: string },
+  csrfToken: string, body: TransitionRequest, idempotencyKey: string) {
+  const path = 'records/' + target.object + '/' + target.id
   const command = await previewTransition(path, csrfToken, body)
-  return recordRow.parse(await request(path + '/transition', { ...command, idempotencyKey }))
+  return trackWrite({ ...target, version: body.version }, [target.field, ...Object.keys(body.values)], async () =>
+    recordRow.parse(await request(path + '/transition', { ...command, idempotencyKey })))
 }

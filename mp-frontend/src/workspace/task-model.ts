@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { beginWrite } from '../record-writes'
 import {
   getRecordFields, issue, queryCardTasks, RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues, type Rebooking,
 } from '../records'
@@ -172,9 +173,17 @@ export function planTaskChange(row: RecordRow, values: RecordValues, branch?: Aw
 
 export async function taskPlan(changes: TaskChange[], csrfToken: string, idempotencyKey?: string) {
   const route = idempotencyKey ? 'tasks/apply' : 'tasks/preview'
-  const result = taskPage.parse(await request(route, { method: 'POST', body: { changes }, csrfToken, idempotencyKey }))
-  if (result.items.length !== changes.length || changes.some((change, i) => change.id !== result.items[i].id)) {
-    throw new RecordRequestError(409)
+  const receipts = idempotencyKey && changes.map(change =>
+    beginWrite('Task', change.id, change.version, Object.keys(change.values)))
+  let saved: RecordRow[] | undefined
+  try {
+    const result = taskPage.parse(await request(route, { method: 'POST', body: { changes }, csrfToken, idempotencyKey }))
+    if (result.items.length !== changes.length || changes.some((change, i) => change.id !== result.items[i].id)) {
+      throw new RecordRequestError(409)
+    }
+    saved = result.items
+    return saved
+  } finally {
+    if (receipts) receipts.forEach((confirm, i) => confirm(saved?.[i]))
   }
-  return result.items
 }

@@ -1,4 +1,4 @@
-import { displayProjection, displayValues, projectionKeys } from './display-path'
+import { displayAttributes, displayProjection, displayValues, projectionKeys } from './display-path'
 import { hashKey, useMutation } from '@tanstack/react-query'
 import { IconLayoutSidebarRight, IconTrash } from '@tabler/icons-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
@@ -440,7 +440,7 @@ function Table(props: Props) {
   const columns = useMemo(() => fields.map(id => {
     const field = schema.fields[id]
     return { id, projection: projectionKeys([id], schema), header: label(id, field), accessorFn: (row: RecordRow) => value(props, row, id),
-      sortAttribute: field.attributes.find(attr => attr.sortable)?.key }
+      attributes: displayAttributes(id, field), sortAttribute: field.attributes.find(attr => attr.sortable)?.key }
   }).sort((a, b) => pinOrder(columnLayout, a.id) - pinOrder(columnLayout, b.id)), [fields, schema, props.display, columnLayout])
   return <TableSurface>
     {error}

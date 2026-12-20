@@ -1,6 +1,6 @@
 import { useLingui } from '@lingui/react'
 import { IconGripVertical, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { ButtonControl, InputControl } from './ActionControls'
 import { SelectControl } from './ChoiceControls'
 import { CatalogIcon, ColorIconField } from './ColorIconField'
@@ -61,6 +61,7 @@ function Appearance({ dark, value, select }: {
 }
 
 type Props = {
+  identityRef?: Ref<HTMLDivElement>
   source: CatalogValue
   dark: boolean
   creating?: boolean
@@ -268,7 +269,7 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
   </>
 }
 
-export function CatalogDialog({ source, dark, creating, system, readOnly, saving, keys, usages,
+export function CatalogDialog({ identityRef, source, dark, creating, system, readOnly, saving, keys, usages,
   multiUse, error, onReload, onDirty, onClose, onSave }: Props) {
   const { i18n } = useLingui()
   const b = (key: string) => i18n._('builder.' + key)
@@ -299,7 +300,7 @@ export function CatalogDialog({ source, dark, creating, system, readOnly, saving
       {onReload && <ButtonControl label={t('reload')} appearance={{ ...action, size: 'md' }} onClick={onReload} />}
       <ButtonControl label={b('saveList')} appearance={primary} disabled={cannotSave} onClick={submit} />
     </>}>
-    <div className={cells}>
+    <div ref={identityRef} className={cells}>
       <CrmField standalone dark={dark} widthUnits="full" label={b('listName')} fieldType="text" required={!system}
         issue={invalidName && (name || source.name) ? b('listNameHint') : undefined}>
         {control => <InputControl {...control} value={name} readOnly={!!system || readOnly}

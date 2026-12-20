@@ -280,8 +280,37 @@ async function editableTable(page: Page, defaults: Record<string, unknown> = {})
   })
   await page.goto('/crm/Order')
   const table = page.getByRole('table')
-  return { table, input: table.getByRole('textbox'), writes, capabilities: () => capabilities, deny: () => { writable = false } }
+  return { table, input: table.getByRole('textbox'), writes,
+    publish(patch: Partial<typeof values>) {
+      Object.assign(values, patch)
+      row.version++
+      push()
+    },
+    capabilities: () => capabilities, deny: () => { writable = false } }
 }
+
+test('a live table highlights only a changed compound column and preserves focus, errors and cell size', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  const { table, input, publish } = await editableTable(page)
+  const marked = table.locator('[data-crm-highlight]')
+  const old = table.getByRole('cell', { name: '124' })
+  await expect(old).toBeVisible()
+  await expect(marked).toHaveCount(0)
+  const size = await old.boundingBox()
+  await table.getByRole('cell', { name: '10.05' }).dblclick()
+  await input.fill('invalid')
+  await input.press('Enter')
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  publish({ unitsValue: 125 })
+  await expect(marked).toHaveText('125')
+  await expect(marked).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
+  expect(await marked.evaluate(node => node.getAnimations().length)).toBe(0)
+  expect(await marked.boundingBox()).toEqual(size)
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('invalid')
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await expect(marked).toHaveCount(0)
+})
 
 test('table mounts one inline input on demand, keeps cell metrics and writes only the edited attribute', async ({ page }) => {
   const { table, input, writes, capabilities, deny } = await editableTable(page)
@@ -312,6 +341,7 @@ test('table mounts one inline input on demand, keeps cell metrics and writes onl
   await input.press('Enter')
   await expect(table.getByRole('cell', { name: 'Updated' })).toBeVisible()
   expect(writes).toEqual([{ version: 1, values: { memo: 'Updated' } }])
+  await expect(table.locator('[data-crm-highlight]')).toHaveCount(0, { timeout: 300 })
   await table.getByRole('cell', { name: '124' }).dblclick()
   await input.fill('not a number')
   await input.press('Enter')
@@ -321,6 +351,7 @@ test('table mounts one inline input on demand, keeps cell metrics and writes onl
   await table.getByRole('cell', { name: 'Updated' }).click()
   await expect(table.getByRole('cell', { name: '123' })).toBeVisible()
   expect(writes[1]).toEqual({ version: 2, values: { unitsValue: 123 } })
+  await expect(table.locator('[data-crm-highlight]')).toHaveCount(0, { timeout: 300 })
   deny()
   await table.getByRole('cell', { name: 'Updated' }).dblclick()
   await expect.poll(capabilities).toBe(4)

@@ -5,6 +5,7 @@ import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import { useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { useLiveRecords } from '../record-live'
+import { useLiveHighlight } from '../ui/live-highlight'
 import { previewRelatedValues, type RelationPreview } from '../relations'
 import {
   draftMembers, recordDraft, recordRow, recordNeedsReload, RecordRequestError, request, taskPage, type RecordRow, type RecordValues,
@@ -134,7 +135,7 @@ function WithTaskHeader({ children, crm, ...props }: Parameters<typeof useTaskHe
     current ? [current.id] : [], false, current?.version)
   const grant = rights.data?.find(entry => entry.id === current?.id && entry.version === current.version)
   const timing = useTaskHeader(current && model.data ? {
-    ...props, schema: model.data, row: { ...current, object: 'Task' }, grants: grant?.actions ?? [],
+    ...props, live: stream, schema: model.data, row: { ...current, object: 'Task' }, grants: grant?.actions ?? [],
     owner: row && { schema, row, draft: props.draft, grants: props.grants },
     pending: props.pending || rights.isFetching, linked: true,
   } : props)
@@ -206,6 +207,8 @@ function CardSession(props: Props & {
     },
   })
   useCardRelations(schema, live)
+  const highlight = useLiveHighlight(editing ? undefined : live, object)
+  const stage = schema.pipelines?.[0]?.field
   useLayoutEffect(() => { if (retry) remount(false) }, [retry])
   const paused = live.status === 'reconnecting'
   const snapshot = paused ? last : live.rows[0]
@@ -367,11 +370,12 @@ function CardSession(props: Props & {
     setEdits(prev => ({ ...prev, ...values }))
   }
   const content = (projected: NonNullable<typeof row>, timing?: Timing) => <CardLayoutContent {...props} source={source} onLayoutChange={setLayoutDirty}
+    fieldRef={snapshot && ((name, attributes) => highlight(snapshot, name, attributes))}
     onRelatedFieldsChange={setRelatedFields}
     onDraftPreview={(key, preview) => setPreviews(previous => ({ ...previous, [key]: preview }))}
     editing={editing} configure={configure} disabled={retiring || paused || blocked || checking} publishing={setPublishing}
     historyEnabled={schema.views?.historyEnabled !== false} focusComments={focusComments} timingFields={timing?.fields}
-    stages={snapshot && !draft && <div inert={pending} className="empty:hidden">
+    stages={snapshot && !draft && <div ref={stage ? highlight(snapshot, stage) : undefined} inert={pending} className="empty:hidden">
       <PipelineStrip {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
     </div>}
     row={{ ...projected, object, values: calculations.display(projected.values) }} version={snapshot?.version} revision={current?.revision}
@@ -457,7 +461,7 @@ function CardSession(props: Props & {
   }
   function render(projected?: NonNullable<typeof row>) {
     if (!projected || object !== 'Task' && !props.tasksEnabled && !schema.schedule && !priorityKey(schema)) return contents(projected)
-    return <WithTaskHeader schema={schema} row={{ ...projected, object }} dark={dark} csrfToken={csrfToken}
+    return <WithTaskHeader schema={schema} live={editing ? undefined : live} row={{ ...projected, object }} dark={dark} csrfToken={csrfToken}
       crm={object !== 'Task' && props.tasksEnabled}
       locale={locale} grants={grants} draft={draft} onChange={change} refresh={refresh}
       disabled={retiring || paused} pending={blocked || rights.isFetching}>
