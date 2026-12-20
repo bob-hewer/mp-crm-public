@@ -12,7 +12,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   const definition = {
     objects: { ownerField: 'createdBy', actions: {
       create: 'none', read: 'all', update: 'own', delete: 'none', assign: 'all', relate: 'all',
-      archive: 'none', restore: 'none', read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
+      read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
     } },
     admin: { metadata: { read: true, update: false }, crm: { read: true }, tasks: { read: true } }, files: { logs: { read: false, delete: false } },
   }
@@ -71,21 +71,28 @@ test('a role card assigns a specific member and publishes a revision-bound resou
     }
   })
   const read = { roleId: id, action: 'read', scope: 'group' }
+  const objects = ['Invoice', 'Delivery', ...Array.from({ length: 10 }, (_, index) => 'Note' + index)]
+  const defaults = { ownerField: 'createdBy', availableScopes: ['all', 'own'], grants: [] }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], fieldTypes: [],
-    objects: [{ key: 'Invoice', open: true, addFields: true, addRelations: true }],
+    objects: objects.map(key => ({ key, open: true, addFields: true, addRelations: true })),
   } }))
   await page.route('**/api/web/admin/acl/roles/report_editor', route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: { revision, definition, roleId: id, policies: {
-      Invoice: { ownerField: 'createdBy', availableScopes: ['all', 'own'], grants: [read] },
+      ...Object.fromEntries(objects.map(key => [key, defaults])),
+      Invoice: { ...defaults, grants: [read] },
+      Delivery: { ...defaults, availableScopes: ['all', 'own', 'group'], groupField: 'team' },
     } } })
     expect(req.method()).toBe('PUT')
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     expect(req.postDataJSON()).toEqual({ revision, definition: { ...definition,
       admin: { ...definition.admin, crm: { read: false }, tasks: { read: false } },
       files: { logs: { read: true, delete: false } } },
-      policies: { Invoice: [read, { roleId: id, action: 'comment', scope: 'own' }] } })
+      policies: {
+        Invoice: [read, { roleId: id, action: 'comment', scope: 'own' }],
+        Delivery: [{ roleId: id, action: 'read', scope: 'group' }, { roleId: id, action: 'create', scope: 'all' }],
+      } })
     published = true
     return route.fulfill({ status: 204 })
   })
@@ -114,11 +121,33 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   for (const tab of ['CRM', 'Tasks']) {
     await dialog.getByRole('tab', { name: tab }).click()
     if (tab === 'CRM') {
-      await expect(dialog.getByRole('combobox', { name: 'Read', exact: true })).toHaveText('Own records')
-      await expect(dialog.getByRole('combobox', { name: 'Assign' })).toHaveCount(0)
-      await dialog.getByRole('combobox', { name: 'Comment' }).click()
-      await expect(page.getByRole('option', { name: 'Own and group records' })).toHaveCount(0)
-      await page.getByRole('option', { name: 'Own records' }).click()
+      const table = dialog.getByRole('table')
+      const header = table.getByRole('columnheader', { name: 'Object' })
+      await expect(header).toBeVisible()
+      const before = await header.boundingBox()
+      await table.evaluate(node => node.parentElement!.scrollTo(500, 120))
+      await expect.poll(() => header.boundingBox()).toEqual(before)
+      const search = dialog.getByRole('textbox', { name: 'Find by name' })
+      await search.fill('invo')
+      await expect(table.getByRole('rowheader')).toHaveText(['Invoice'])
+      await expect(table.getByRole('combobox', { name: 'Read · Invoice' })).toHaveText('Own')
+      await expect(table.getByRole('combobox', { name: /Assign/ })).toHaveCount(0)
+      await table.getByRole('combobox', { name: 'Comments · Invoice' }).click()
+      await expect(page.getByRole('option')).toHaveText(['No', 'Own'])
+      await page.getByRole('option', { name: 'Own' }).click()
+      await search.fill('Delivery')
+      await expect(table.getByRole('combobox')).toHaveCount(1)
+      const readAccess = table.getByRole('combobox', { name: 'Read · Delivery' })
+      const color = () => readAccess.getByText(/No|Group/).evaluate(node => getComputedStyle(node).color)
+      const denied = await color()
+      await readAccess.click()
+      await expect(page.getByRole('option')).toHaveText(['No', 'Own', 'Group', 'All'])
+      await page.getByRole('option', { name: 'Group' }).click()
+      expect(await color()).not.toBe(denied)
+      await expect(table.getByRole('combobox', { name: 'Assign · Delivery' })).toBeVisible()
+      await table.getByRole('combobox', { name: 'Create · Delivery' }).click()
+      await expect(page.getByRole('option')).toHaveText(['No', 'Yes'])
+      await page.getByRole('option', { name: 'Yes' }).click()
     }
     await dialog.getByRole('switch').click()
     await expect(dialog.getByRole('switch')).not.toBeChecked()

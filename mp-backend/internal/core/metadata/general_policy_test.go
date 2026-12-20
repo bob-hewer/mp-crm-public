@@ -177,7 +177,7 @@ func TestRoleMigrationPreservesCustomizedOperationsAndOtherRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := old
-	next.Objects.Actions = map[string]string{"create": "own", "update": "none", "archive": "all", "read": "own"}
+	next.Objects.Actions = map[string]string{"create": "own", "update": "none", ProtectedFieldsAction: "all", "read": "own"}
 	initial := `{"FormatVersion":2,"$ownerField":"createdBy","general":{"read":{"own":{}}},"sales":{"create":{"all":{}},"update":{"all":{}},"read":{"all":{"fields":["name"]}}}}`
 	files := map[string]string{"definition/objects/Proposal.json": `{}`, ObjectACLPath("Proposal"): initial}
 	load := func() *Catalog {
@@ -201,7 +201,7 @@ func TestRoleMigrationPreservesCustomizedOperationsAndOtherRoles(t *testing.T) {
 		switch {
 		case g.RoleID == GeneralRoleID && g.Action == "read" && g.Scope == "own":
 		case g.RoleID == id && g.Action == "create" && g.Scope == "own":
-		case g.RoleID == id && g.Action == "archive" && g.Scope == "all":
+		case g.RoleID == id && g.Action == ProtectedFieldsAction && g.Scope == "all":
 		case g.RoleID == id && g.Action == "read" && g.Scope == "all" && slices.Equal(g.Fields, []string{"name"}):
 		default:
 			t.Fatalf("unexpected migrated grant: %+v", g)

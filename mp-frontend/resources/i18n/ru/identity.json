@@ -45,5 +45,20 @@
   "identity.files": "Файлы",
   "identity.logs": "Журналы",
   "identity.invalid": "Проверьте выбранные права.",
-  "identity.empty": "Нет доступных объектов."
+  "identity.empty": "Нет доступных объектов.",
+  "identity.matrix.read": "Чтение",
+  "identity.matrix.create": "Создание",
+  "identity.matrix.update": "Изменение",
+  "identity.matrix.delete": "Удаление",
+  "identity.matrix.relate": "Связь",
+  "identity.matrix.assign": "Назначение",
+  "identity.matrix.read_feed": "Лента",
+  "identity.matrix.comment": "Комментарии",
+  "identity.matrix.attach": "Вложения",
+  "identity.matrix.protected_fields": "Приватные поля",
+  "identity.matrix.none": "Нет",
+  "identity.matrix.own": "Свои",
+  "identity.matrix.group": "Группа",
+  "identity.matrix.all": "Все",
+  "identity.matrix.yes": "Да"
 }

@@ -12,7 +12,9 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { useSettingsDraft } from './AutosaveNavigation'
-import { RoleGrantFields, canAssign, effectiveScope, roleActions } from './BuilderAccess'
+import { RoleGrantFields } from './BuilderAccess'
+import { AccessMatrix } from './AccessMatrix'
+import { canAssign, effectiveScope, roleActions } from './access-levels'
 import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import { caption, manager, managerCaptions, policy, type Grant, type ObjectSummary } from './builder-model'
 import { quiet, useSubject } from './runtime'
@@ -64,10 +66,11 @@ export function RolePermissions(props: Props) {
   return <RoleEditor {...props} key={generation} title={title} initial={result.data} path={path} reload={reload} />
 }
 
-function RoleEditor({ dark, title, close, initial, readOnly, csrfToken, path, reload }: Props & {
+function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey, csrfToken, path, reload }: Props & {
   initial: Inspection; path: string; reload: () => void
 }) {
   const { t, i18n, b, primary } = useBuilderLabels(dark)
+  const readOnly = delegated || roleKey === 'general'
   const label = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const client = useQueryClient()
   const subject = useSubject()
@@ -78,7 +81,7 @@ function RoleEditor({ dark, title, close, initial, readOnly, csrfToken, path, re
   // Delegated readers only need their authorized projection. Fields for the
   // administrator's rule editor must belong to the same catalog revision.
   const objects = useQuery({
-    ...quiet, enabled: !readOnly && !!Object.keys(snapshot.policies).length, staleTime: Infinity,
+    ...quiet, enabled: !delegated && !!Object.keys(snapshot.policies).length, staleTime: Infinity,
     queryKey: ['crm', 'role-objects', subject, snapshot.revision],
     queryFn: async ({ signal }) => {
       const result = manager.parse(await request('admin/metadata', { method: 'GET' }, signal))
@@ -193,6 +196,16 @@ function RoleObjects({ dark, section, snapshot, policies, change, objects, selec
   const grants = policies[key] ?? current.grants
   const items = new Map(objects?.map(item => [item.key, item]))
   const item = items.get(key)
+  if (section === 'crm') return <AccessMatrix dark={dark} heading={b('object')} rows={keys.map(object => {
+    const item = items.get(object)
+    const policy = snapshot.policies[object]
+    return {
+      key: object, role: snapshot.roleId, object, item, original: policy.grants,
+      name: item ? caption(item) : factoryCaptions(object, i18n.locale)?.label || object,
+      policy: { ...policy, grants: policies[object] ?? policy.grants },
+      change: change && (next => change(object, next)),
+    }
+  })} />
   return <section className="grid min-w-0 gap-3">
     <Choice dark={dark} label={b('object')} items={keys} value={key} change={choose}
       display={name => {
@@ -219,10 +232,6 @@ function GrantDetails({ dark, object, policy }: { dark: boolean; object: string;
     return labels.join(' / ')
   }
   return <div className="grid gap-2 sm:grid-cols-2">
-    <CrmValue fieldType="enum" widthUnits="full" label={b('ownerField')} framed
-      value={policy.ownerField && policy.ownerField !== 'createdBy' ? fieldLabel(policy.ownerField) : b('creator')} />
-    <CrmValue fieldType="enum" widthUnits="full" label={b('groupField')} framed
-      value={policy.groupField ? fieldLabel(policy.groupField) : b('noGroup')} />
     {roleActions.map(name => <CrmValue key={name} fieldType="enum" widthUnits="full" label={b(name)}
       value={name === 'assign' && !canAssign(policy) ? '—' :
         policy.grants.filter(g => g.action === name).map(details).join(' + ') || b('none')} framed />)}

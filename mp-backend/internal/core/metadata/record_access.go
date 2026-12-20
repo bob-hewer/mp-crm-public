@@ -53,6 +53,7 @@ func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attr
 	if d.restricted != nil && d.restricted[field] {
 		return false
 	}
+	action = grantAction(action)
 	for _, g := range d.Grants {
 		if g.Action != action || matched&matchingScopes(g.Scope) == 0 {
 			continue
@@ -79,6 +80,7 @@ func (d RecordAccess) Scopes(action string) RowScopes {
 		return ScopeAll
 	}
 	var scopes RowScopes
+	action = grantAction(action)
 	for _, grant := range d.Grants {
 		if grant.Action == action {
 			scopes |= matchingScopes(grant.Scope)
@@ -94,6 +96,7 @@ func (d RecordAccess) RequiredScopes(action string) RowScopes {
 		return ScopeAll
 	}
 	var scopes RowScopes
+	action = grantAction(action)
 	for _, grant := range d.Grants {
 		if grant.Action == action {
 			scopes |= grant.requiredScopes()
@@ -114,6 +117,9 @@ func (grant RoleGrant) requiredScopes() RowScopes {
 
 // AllowsObject covers the authority required before applying row- and field-specific grants.
 func (d RecordAccess) AllowsObject(object, action string) bool {
+	if action == "assign" && d.AssigneeField() == "" && d.GroupField == "" {
+		return false
+	}
 	if action != "read" {
 		switch object {
 		case "User":
@@ -141,6 +147,30 @@ func (c *Catalog) allowsObjectModule(object string, actor access.Membership) boo
 	return c.AllowsResource("admin", module, "read", actor)
 }
 
+// limitToRead applies the combined read scope to the actor's detached grants.
+// A grant from another membership can supply read. Keep field exceptions
+// attached to their own action even when several grants end up at one level.
+func (d *RecordAccess) limitToRead() {
+	read := d.Scopes("read")
+	if read == 0 {
+		d.Grants = nil
+		return
+	}
+	if read&ScopeAll != 0 {
+		return
+	}
+	for i, grant := range d.Grants {
+		if grant.Action == ProtectedFieldsAction || grant.Action == "read" {
+			continue
+		}
+		if read&ScopeGroup == 0 {
+			d.Grants[i].Scope = "own"
+		} else if grant.Scope == "all" {
+			d.Grants[i].Scope = "group"
+		}
+	}
+}
+
 // RecordPermissions selects just the role grants needed to serve this actor.
 func (c *Catalog) RecordPermissions(object string, actor access.Membership) (RecordAccess, bool) {
 	if !c.HasRecordObject(object) {
@@ -155,6 +185,7 @@ func (c *Catalog) RecordPermissions(object string, actor access.Membership) (Rec
 		return RecordAccess{}, false
 	}
 	d := RecordAccess{Admin: actor.Administrator, Groups: actor.Groups, ObjectACL: policy}
+	d.limitToRead()
 	// Resolve the extra object-wide permission once for all row masks.
 	if protected := c.recordFields[object].protected; protected != nil && d.Scopes(ProtectedFieldsAction)&ScopeAll == 0 {
 		d.restricted = protected
