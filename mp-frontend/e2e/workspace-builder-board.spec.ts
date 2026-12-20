@@ -239,6 +239,11 @@ test('transfer package keeps exact values, matches existing records and maps ext
     return route.fulfill({ json: { ...result, digest: candidate } })
   })
   await page.goto('/crm/settings/transfer')
+  const tabs = page.getByRole('tablist', { name: 'Data transfer' })
+  await expect(tabs.getByRole('tab', { name: 'Import', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await tabs.getByRole('tab', { name: 'Export', exact: true }).click()
+  await expect(page).toHaveURL('/crm/settings/export')
+  await expect(page.getByLabel('Configuration file')).toHaveCount(0)
   const picker = (name: RegExp) => page.getByRole('combobox', { name })
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await picker(/Select records from/).click()
@@ -253,7 +258,8 @@ test('transfer package keeps exact values, matches existing records and maps ext
   await button('Download JSON').click()
   const file = await download
   expect(file.suggestedFilename()).toBe('mpcrm.configuration.json')
-  await button('Import package').click()
+  await tabs.getByRole('tab', { name: 'Import', exact: true }).click()
+  await expect(page).toHaveURL('/crm/settings/transfer')
   await page.getByLabel('Configuration file').setInputFiles(await file.path())
   await button('Preview').click()
   await picker(/Decision.*Contract/).click()
@@ -270,7 +276,8 @@ test('transfer package keeps exact values, matches existing records and maps ext
   expect(applied).toBe(0)
   await button('Apply configuration').click()
   await button('Confirm import').click()
-  await expect(page).toHaveURL('/crm/settings')
+  await expect(page.getByText('Import completed', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL('/crm/settings/transfer')
   expect(applied).toBe(1)
 })
 
@@ -1568,6 +1575,38 @@ test('the field editor exposes one private field switch and keeps technical sett
   expect(saved.fields.code.settings).toEqual({ label: 'Code', ...technical, protected: true })
 })
 
+test('one import picker detects content with misleading names and discards the previous preview on invalid input', async ({ page }) => {
+  const requests: string[] = []
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, objects: [], fieldTypes: [], relationTargets: [],
+  } }))
+  await page.route('**/api/web/admin/configuration/**', route => {
+    requests.push(route.request().url().split('/').at(-1)!)
+    return route.fulfill({ json: { revision, digest: candidate, objects: ['Deal'], records: 0,
+      dependencies: {}, matches: {}, external: {}, conflicts: [] } })
+  })
+  await page.route('**/api/web/admin/imports/legacy/**', route => {
+    requests.push(route.request().url().split('/').at(-1)!)
+    return route.fulfill({ status: 400, json: { error: 'invalid_archive' } })
+  })
+  await page.goto('/crm/settings/transfer')
+  const picker = page.getByLabel('Configuration file')
+  const pack = { format: 'mpcrm.configuration', version: 1, objects: { Deal: {} }, records: [] }
+  await picker.setInputFiles({ name: 'file.zip', mimeType: 'application/zip', buffer: Buffer.from(JSON.stringify(pack)) })
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  const apply = page.getByRole('button', { name: 'Apply configuration' })
+  await expect(apply).toBeVisible()
+  await picker.setInputFiles({ name: 'file.json', mimeType: 'application/json', buffer: Buffer.from('{') })
+  await expect(page.getByRole('alert')).toContainText('valid MP CRM configuration JSON')
+  await expect(apply).toHaveCount(0)
+  await picker.setInputFiles({ name: 'file.json', mimeType: 'application/json', buffer: Buffer.from([80, 75, 3, 4]) })
+  await page.getByRole('button', { name: 'Inspect archive' }).click()
+  await expect(page.getByRole('alert')).toContainText('archive is damaged')
+  await expect(page.getByRole('button', { name: 'Preview import' })).toHaveCount(0)
+  expect(requests).toEqual(['preview', 'sections'])
+})
+
 test('the transfer screen sends a selected ZIP to the archive reader only after inspection is requested', async ({ page }) => {
   const bytes = Buffer.from([80, 75, 3, 4, 33])
   const calls: string[] = []
@@ -1581,7 +1620,7 @@ test('the transfer screen sends a selected ZIP to the archive reader only after 
     return route.fulfill({ json: { selected: ['entity:Invoice'], unsupported: ['permissions'] } })
   })
   await page.goto('/crm/settings/transfer')
-  await page.getByRole('button', { name: 'Import package' }).click()
+  await expect(page.getByRole('tab', { name: 'Import', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.getByLabel('Configuration file').setInputFiles({ name: 'old.zip', mimeType: 'application/zip', buffer: bytes })
   expect(calls).toEqual([])
   await page.getByRole('button', { name: 'Inspect archive' }).click()
@@ -1626,7 +1665,7 @@ test('a full ZIP transfer lists all sections and keeps preview omissions visible
     } })
   })
   await page.goto('/crm/settings/transfer')
-  await page.getByRole('button', { name: 'Import package' }).click()
+  await expect(page.getByRole('tab', { name: 'Import', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.getByLabel('Configuration file').setInputFiles({ name: 'download', mimeType: 'application/octet-stream', buffer: bytes })
   await page.getByRole('button', { name: 'Inspect archive' }).click()
   await expect(page.getByRole('checkbox', { name: 'Transfer the entire system' })).toBeChecked()

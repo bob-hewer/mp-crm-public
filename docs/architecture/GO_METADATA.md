@@ -415,7 +415,7 @@ The following administrative routes share the same catalog and authorization rul
 * `/crm/settings/catalogs` lists [shared choices](FIELD_VALUES_GO.md#contacts-and-shared-choices) and [system tags](FIELD_VALUES_GO.md#system-tags). Search by name, UUID, option key, label or a visible field that uses the list. The use count includes only visible references. Opening a list and returning to the directory both stay in this section.
   The [editor](../../mp-frontend/src/workspace/BuilderOptions.tsx) creates a standalone list with a key and a name. Its UUID disambiguates equal names. Saving publishes additions, translations, appearance changes, reordering and deletions for all consumers. Recreating a removed key restores its display on records that still hold the key.
 * `/crm/settings/localization` edits [installation captions](LOCALIZATION.md#installation-captions) by object.
-* `/crm/settings/transfer` imports and exports selected definitions and records, including [conflict review and confirmation](RECORD_EXCHANGE.md#portable-configuration). The same screen can [migrate a v1 ZIP to a new installation](GO_LEGACY_IMPORT.md#whole-system-migration).
+* [Data transfer](RECORD_EXCHANGE.md#portable-configuration) opens Import at `/crm/settings/transfer` and Export at `/crm/settings/export`.
 * `/crm/settings/metadata` reloads the published revision and lists archived objects and fields. Selecting an entry opens its owner. Reading this screen never applies pending files. Source recovery, offline migration and permanent retirement remain operator commands.
 
 #### Relation authoring in React
