@@ -33,6 +33,23 @@ async function checkWithCleanup(page: Page, name: string, check: () => Promise<v
   await cleanup()
 }
 
+async function checkOutgoingEditor(page: Page) {
+  await page.goto('/crm/webhooks')
+  const title = /^(New webhook|Создать вебхук)$/
+  await page.getByRole('button', { name: title }).click()
+  const dialog = page.getByRole('dialog', { name: title })
+  await expect(dialog.getByRole('textbox', { name: /Webhook name|Название вебхука/ })).toBeEditable()
+  await expect(dialog.getByText(/WORKFLOW_HTTP_ORIGINS/)).toBeVisible()
+  await dialog.getByRole('combobox', { name: /^(Request body|Тело запроса)$/ }).click()
+  for (const name of [/Custom body|Произвольное тело/, /Entire record|Вся запись/, /Selected fields|Выбранные поля/, /Changes only|Только изменения/]) {
+    await expect(page.getByRole('option', { name })).toBeVisible()
+  }
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByRole('button', { name: /^(Save|Сохранить)$/ })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+}
+
 async function checkTaskList(page: Page, name: string) {
   await page.goto('/crm/tasks/all')
   const entry = page.getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
@@ -361,6 +378,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await title.click()
           await expect(page).toHaveURL(path)
           await expect(name).toHaveValue(value)
+          await test.step('Standalone outgoing webhook', () => checkOutgoingEditor(page))
           await test.step('Task list preferences', () => checkTaskList(page, 'list-' + marker))
           await test.step('Workflow publication', () => checkWorkflowPublication(page, marker, row.id))
         }, async () => {

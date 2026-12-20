@@ -84,14 +84,21 @@ func jobAndStorageSchemas() map[string]obj {
 		return object(props, "id", "group", "kind", "state", "attempts", "processed", "createdAt")
 	}
 	return map[string]obj{
-		"StorageProbe":      object(obj{"id": stringType, "reachable": boolean}, "id", "reachable"),
-		"StorageHealth":     object(obj{"id": stringType, "type": adapter, "health": obj{"enum": []string{"healthy", "degraded", "unavailable"}}, "reachable": boolean, "pendingCopies": count}, "id", "type", "health", "reachable", "pendingCopies"),
-		"StorageStatus":     object(obj{"purpose": purpose, "primary": ref("StorageHealth"), "replica": obj{"oneOf": []obj{ref("StorageHealth"), {"type": "null"}}}}, "purpose", "primary", "replica"),
-		"StorageFolderList": folderInput(false), "StorageFolderCreate": folderInput(true),
+		"StorageOAuthProvider": {"type": "string", "enum": []string{"google_drive"}},
+		"StorageOAuthStart":    object(obj{"type": ref("StorageOAuthProvider"), "connectionId": uuid, "name": stringType}, "type"),
+		"StorageOAuthURL":      object(obj{"url": obj{"type": "string", "format": "uri"}}, "url"),
+		"StorageOAuthResume":   object(obj{"returnId": stringType}, "returnId"),
+		"StorageOAuthReturn":   object(obj{"type": ref("StorageOAuthProvider"), "name": stringType, "connectionId": uuid, "result": obj{"enum": []string{"ready", "cancelled", "failed"}}, "draftId": stringType}, "type", "name", "result"),
+		"StorageOAuthSave":     object(obj{"draftId": stringType, "name": stringType, "folder": stringType}, "draftId"),
+		"StorageOAuthCancel":   object(obj{"draftId": stringType}, "draftId"),
+		"StorageProbe":         object(obj{"id": stringType, "reachable": boolean}, "id", "reachable"),
+		"StorageHealth":        object(obj{"id": stringType, "type": adapter, "health": obj{"enum": []string{"healthy", "degraded", "unavailable"}}, "reachable": boolean, "pendingCopies": count}, "id", "type", "health", "reachable", "pendingCopies"),
+		"StorageStatus":        object(obj{"purpose": purpose, "primary": ref("StorageHealth"), "replica": obj{"oneOf": []obj{ref("StorageHealth"), {"type": "null"}}}}, "purpose", "primary", "replica"),
+		"StorageFolderList":    folderInput(false), "StorageFolderCreate": folderInput(true),
 		"StorageFolder":          object(obj{"id": stringType, "name": stringType}, "id", "name"),
-		"StorageFolderPage":      object(obj{"folders": obj{"type": "array", "items": ref("StorageFolder")}, "nextCursor": stringType}, "folders"),
+		"StorageFolderPage":      object(obj{"readOnly": boolean, "folders": obj{"type": "array", "items": ref("StorageFolder")}, "nextCursor": stringType}, "folders"),
 		"StorageConnectionInput": config(true), "StorageCredentials": config(false), "StorageSelection": binding(false), "StorageAssignment": binding(true),
-		"StorageConnection": object(obj{"id": stringType, "name": stringType, "type": adapter}, "id", "name", "type"),
+		"StorageConnection": object(obj{"id": stringType, "name": stringType, "type": adapter, "oauth": boolean}, "id", "name", "type"),
 		"JobGroupSettings":  object(obj{"cron": stringType, "timezone": stringType, "enabled": boolean}, "cron", "enabled"),
 		"JobGroup":          object(obj{"id": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "queues": count, "nextRun": nullableTime}, "id", "cron", "timezone", "enabled", "queues", "nextRun"),
 		"JobQueue":          object(obj{"id": uuid, "group": stringType, "jobId": uuid}, "id", "group"),
@@ -115,6 +122,13 @@ func addJobOrStorageSuccess(r endpoint, success obj) {
 	var schema string
 	var list bool
 	switch r.path {
+	case "/admin/storage/oauth":
+		schema = "StorageOAuthProvider"
+		list = true
+	case "/admin/storage/oauth/start":
+		schema = "StorageOAuthURL"
+	case "/admin/storage/oauth/resume":
+		schema = "StorageOAuthReturn"
 	case "/admin/storage/folders/list":
 		schema = "StorageFolderPage"
 	case "/admin/storage/folders/create":

@@ -74,3 +74,50 @@ func TestUpgradeRegistersLegacyRepairSetAtomically(t *testing.T) {
 		t.Fatalf("migration generated %d queue inserts (largest %d) for %d linked jobs, want one insert for %d", statements, largest, queued, files)
 	}
 }
+
+func TestStorageOAuthUpgradePreservesEarlierConnections(t *testing.T) {
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	key := bytes.Repeat([]byte{8}, 32)
+	if _, err := openTestStore(t, pool, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "ALTER TABLE mpcrm_filestore.connections DROP COLUMN oauth"); err != nil {
+		t.Fatal(err)
+	}
+	rules := storage.NewAdapters(&storageadapter.Local{}, &storageadapter.GoogleDrive{})
+	service := fixtureService(t, pool)
+	if _, err := service.LoadFileStore(ctx, key, rules); !errors.Is(err, postgres.ErrServiceMigrationRequired) {
+		t.Fatalf("load before migration: %v", err)
+	}
+	store, err := service.OpenFileStore(ctx, key, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive := storage.Config{Type: "google_drive", OAuth: true, Options: map[string]string{"root_folder_id": "selected", "refresh_token": "old", "user_id": "user1"}}
+	c, err := store.CreateConnection(ctx, "Studio", drive)
+	if err != nil || !c.OAuth {
+		t.Fatalf("create: %v", err)
+	}
+	store, err = service.LoadFileStore(ctx, key, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := store.ListConnections(ctx)
+	if err != nil || len(list) != 2 || list[0].OAuth || !list[1].OAuth || list[1].Config.Options != nil {
+		t.Fatal("wrong authentication method after restart")
+	}
+	drive.Options["refresh_token"] = "replacement"
+	drive.Options["user_id"] = "user2"
+	if err := store.RotateConnection(ctx, c.ID, drive); !errors.Is(err, storage.ErrConflict) {
+		t.Fatal("changed Drive account")
+	}
+	drive.Options["user_id"] = "user1"
+	if err := store.RotateConnection(ctx, c.ID, drive); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.GetConnection(ctx, c.ID)
+	if err != nil || !saved.OAuth || !saved.Config.OAuth || saved.Config.Options["refresh_token"] != "replacement" {
+		t.Fatal("could not recover replacement on original account")
+	}
+}

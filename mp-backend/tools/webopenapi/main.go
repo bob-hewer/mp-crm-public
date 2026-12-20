@@ -587,6 +587,23 @@ func browserOperation(r endpoint) obj {
 		return obj{"name": name, "in": location, "description": desc, "schema": obj{"type": kind}}
 	}
 	switch r.path {
+	case "/admin/storage/oauth/google_drive/callback":
+		success["headers"] = obj{"Location": obj{"required": true, "schema": obj{"type": "string", "format": "uri-reference"}}}
+		params = append(params, obj{"name": "state", "in": "query", "required": true, "schema": obj{"type": "string"}},
+			parameter("code", "query", "string", "Single-use authorization code."), parameter("error", "query", "string", "Sign-in declined or interrupted."))
+	case "/admin/storage/oauth", "/admin/storage/oauth/start", "/admin/storage/oauth/resume", "/admin/storage/oauth/save", "/admin/storage/oauth/cancel":
+		for _, code := range []string{"400", "401", "403", "503"} {
+			responses[code] = webError(code)
+		}
+		if r.method == "POST" {
+			for _, code := range []string{"413", "415"} {
+				responses[code] = webError(code)
+			}
+		}
+		if r.path == "/admin/storage/oauth/save" {
+			responses["404"] = webError("404")
+			responses["409"] = webError("409")
+		}
 	case "/trash":
 		success["content"] = jsonContent(ref("TrashSummary"))
 		for _, code := range []string{"400", "401", "403", "503"} {

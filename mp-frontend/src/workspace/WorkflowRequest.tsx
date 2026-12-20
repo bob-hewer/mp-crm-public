@@ -1,6 +1,6 @@
 import { IconPlus, IconTrash } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -160,35 +160,43 @@ function RequestBody({ dark, node, edit, definition, kinds }: Props) {
 }
 
 function DirectRequest(props: Props) {
-  const { dark, node, edit } = props
+  const { dark } = props
   const { w, problem } = useWorkflowLabels(dark)
   const subject = useSubject()
   const origins = useQuery({
     ...quiet, queryKey: ['crm', 'workflow-http-origins', subject],
     queryFn: async ({ signal }) => policy.parse(await request('admin/workflows/http-origins', { method: 'GET' }, signal)),
   })
-  const http = node.http!
-  const update = (patch: Options) => edit({ http: { ...http, ...patch } })
-  const allowed = origins.data?.origins ?? []
   const denied = origins.error instanceof RecordRequestError && origins.error.status === 403
   const issue = denied ? w('httpAdminOnly') : origins.error ? problem(origins.error)
-    : origins.isPending ? '' : !allowed.length ? w('httpNoOrigins')
-      : http.origin && !allowed.includes(http.origin) ? w('httpOriginUnavailable') : ''
+    : origins.isPending ? '' : undefined
+  return <DirectRequestFields {...props} allowed={origins.data?.origins ?? []} issue={issue} />
+}
+
+export function DirectRequestFields({ allowed, issue, fixed, ...props }: Props & {
+  allowed: string[]; issue?: string; fixed?: { url: ReactNode; savedURL?: boolean; headers?: ReactNode; body?: ReactNode }
+}) {
+  const { dark, node, edit } = props
+  const { w } = useWorkflowLabels(dark)
+  const http = node.http!
+  const update = (patch: Options) => edit({ http: { ...http, ...patch } })
+  const warning = issue ?? (!allowed.length ? w('httpNoOrigins')
+      : http.origin && !allowed.includes(http.origin) ? w('httpOriginUnavailable') : '')
   return <>
-    {issue && <div className="col-span-full!"><Alert dark={dark} tone="error" title={issue} /></div>}
+    {warning && <div className="col-span-full!"><Alert dark={dark} tone="error" title={warning} /></div>}
     <Choice dark={dark} label={w('httpMethod')} items={httpMethods} value={http.method ?? 'GET'}
       change={key => update({ method: httpMethods.find(m => key === m) })} />
-    <Choice dark={dark} label={w('httpOrigin')} items={allowed} disabled={!allowed.length} value={http.origin ?? ''}
+    <Choice dark={dark} label={w('httpOrigin')} items={allowed} disabled={!allowed.length || fixed?.savedURL} value={http.origin ?? ''}
       change={origin => update({ origin })} />
     <div className="col-span-full!">
-      <BindingField dark={dark} label={w('httpURL')} kind="text" value={http.url} change={url => update({ url })} />
+      {fixed?.url ?? <BindingField dark={dark} label={w('httpURL')} kind="text" value={http.url} change={url => update({ url })} />}
     </div>
     <Entry dark={dark} label={w('httpDirectTimeout')} value={http.timeoutSeconds?.toString() ?? ''} placeholder="10"
       change={text => { if (/^(?:[1-9]|10)?$/.test(text)) update({ timeoutSeconds: text ? Number(text) : undefined }) }} />
-    <RequestBody {...props} />
+    {fixed?.body ?? <RequestBody {...props} />}
     <div className="col-span-full! text-sm text-muted">{w('httpHeaderPolicy')}</div>
-    <RequestEntries dark={dark} headers entries={http.headerEntries ?? []}
-      change={rows => update({ headerEntries: rows.length ? rows : undefined })} />
+    {fixed?.headers ?? <RequestEntries dark={dark} headers entries={http.headerEntries ?? []}
+      change={rows => update({ headerEntries: rows.length ? rows : undefined })} />}
   </>
 }
 

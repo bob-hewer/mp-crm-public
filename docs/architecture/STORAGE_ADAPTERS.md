@@ -6,7 +6,7 @@ To choose a Google Drive or Yandex Disk destination before saving a connection, 
 
 ## Connection input
 
-The administration API accepts `type`, an optional `root` string (default `""`) and an `options` object with string values. Creating a connection also takes a display `name`. See the [administration routes](GO_STORAGE.md#administrator-web-api). The following table lists all allowed adapter options. Omit unused optional values. Each supplied value must be nonempty and at most 16 KiB.
+The administration API accepts `type`, an optional `root` string (default `""`) and an `options` object with string values. Creating a connection also takes a display `name`. See the [administration routes](GO_STORAGE.md#administrator-web-api). The following table lists allowed options for manual setup. [Google sign-in](#google-sign-in) uses the separate [OAuth flow](GO_STORAGE.md#storage-provider-sign-in). Omit unused optional values. Each supplied value must be nonempty and at most 16 KiB.
 
 | Type | Required options | Optional options | Destination |
 | --- | --- | --- | --- |
@@ -48,6 +48,16 @@ The [S3 adapter in rclone](https://rclone.org/s3/) uses explicit credentials and
 The [WebDAV adapter in rclone](https://rclone.org/webdav/) uses the generic vendor setting and username/password authentication. Supply the HTTPS URL of a private WebDAV collection. Its path may contain directory names with the same syntax as the root. Reject URLs containing credentials, query strings, fragments, encoded separators or traversal. The probe requests the [WebDAV resource type](https://www.rfc-editor.org/rfc/rfc4918#section-15.9) for the exact URL and relative root, then lists that collection with rclone. Use its final HTTPS address because the authenticated metadata request does not follow redirects. Collections must permit listing, creating subcollections, uploading and reading. Configure trusted endpoints only. When the deployment needs network isolation, restrict daemon egress to the intended storage services.
 
 ### Google Drive
+
+#### Google sign-in
+
+Enable the Google Drive API, configure consent and create a [Web application OAuth client](https://developers.google.com/identity/protocols/oauth2/web-server). Register the exact trusted browser origin followed by `/api/web/admin/storage/oauth/google_drive/callback`, for example `https://crm.example.com/api/web/admin/storage/oauth/google_drive/callback`. Configure `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` together in [System → Environment variables](../ARCHITECTURE.md#installation-variables). Keep this client for the lifetime of the connections. The client is shared across the installation. Each account grants its own access.
+
+In [Integrations → Storage](GO_STORAGE.md#storage-provider-sign-in), choose **Google Drive → Sign in with Google**. CRM requests only [`drive.file`](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) with offline consent and PKCE. This allows the application to manage files and folders it created or was granted access to. The browser lists those folders under My Drive. It cannot select arbitrary existing folders. Use **Create folder** for the first connection, enter the folder and select **Use this folder**. Matching names show separate IDs. The server checks listing and child creation capabilities before saving. The subsequent read-only check verifies listing only.
+
+CRM stores the refresh token and the [Drive account permission ID](https://developers.google.com/workspace/drive/api/reference/rest/v3/User) inside the encrypted connection. It resolves the current installation client on demand, including after restart. The daemon obtains short-lived bearers and supplies only the current bearer to rclone. Replacing credentials requires consent from the same account and keeps the stored folder ID. After a grant is revoked, choose **Replace credentials**, sign in, save and check again. An account mismatch leaves the current connection intact.
+
+#### Service account
 
 Enable the Drive API for the Google Cloud project, create a service account, and grant it access to a folder on a shared drive. Give it permission to create files there. MP CRM uses Google's [service account OAuth flow](https://developers.google.com/identity/protocols/oauth2/service-account). It signs a request with the private key to obtain a short-lived access token. This setup needs no browser consent, redirect URI or refresh token. Domain-wide delegation and user impersonation are outside this adapter. Google documents why [service accounts cannot own files in personal My Drive storage](https://developers.google.com/workspace/drive/api/guides/handle-errors#storageQuotaExceeded).
 

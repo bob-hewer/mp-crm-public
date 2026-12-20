@@ -187,15 +187,18 @@ test('a key manager opens outgoing subscriptions from Integrations and returns t
   await expect(tabs.getByRole('tab')).toHaveText(['API', 'Outgoing webhooks'])
   await expect(page.getByRole('button', { name: 'Rotate key' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Roles and groups/ })).toHaveCount(0)
-  await tabs.getByRole('tab', { name: 'Outgoing webhooks' }).click()
-  await expect(page).toHaveURL('/crm/webhooks')
-  await expect(menu.getByRole('button')).toHaveAttribute('aria-current', 'page')
   await page.getByRole('article').filter({ hasText: item.name }).getByRole('button', { name: 'Outgoing webhooks' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText(subscription.origin)
   await expect(dialog.getByRole('button', { name: 'Delete webhook' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
+  await page.route('**/api/web/admin/outgoing?*', route => route.fulfill({ json: { items: [], more: false } }))
+  await tabs.getByRole('tab', { name: 'Outgoing webhooks' }).click()
+  await expect(page).toHaveURL('/crm/webhooks')
+  await expect(menu.getByRole('button')).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('button', { name: 'New webhook' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: item.name })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Rotate key|Revoke key/ })).toHaveCount(0)
   await page.goBack()
   await expect(tabs.getByRole('tab', { name: 'API' })).toHaveAttribute('aria-selected', 'true')
@@ -257,6 +260,16 @@ test('integration tabs search all pages by name and retain independent queries',
     const rows = keys.filter(key => key.name.toLowerCase().includes(term))
     return route.fulfill({ json: { items: rows.slice(offset, end), more: rows.length > end } })
   })
+  await page.route('**/api/web/admin/outgoing?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const offset = Number(params.get('offset'))
+    const end = offset + Number(params.get('limit'))
+    const term = params.get('search')?.toLowerCase() ?? ''
+    const rows = keys.filter(key => key.name.toLowerCase().includes(term))
+    return route.fulfill({ json: { items: rows.slice(offset, end).map(row => ({
+      label: row.name, id: row.id, active: true, object: 'Order', revision: 1,
+    })), more: rows.length > end } })
+  })
   await page.goto('/crm/integrations')
   const area = page.getByTestId('work-area')
   const tabs = area.getByRole('tablist', { name: 'Integrations' })
@@ -292,6 +305,7 @@ test('integration tabs search all pages by name and retain independent queries',
 test('a webhook editor can manage a known key’s subscriptions without opening the key directory', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await delegate(page, { outgoing: ['read', 'update'] })
+  await page.route('**/api/web/admin/outgoing?*', route => route.fulfill({ json: { items: [], more: false } }))
   let removed = false
   await page.route('**/api/web/admin/webhooks?keyId=' + item.id, route =>
     route.fulfill({ json: { items: removed ? [] : [subscription] } }))
@@ -307,7 +321,9 @@ test('a webhook editor can manage a known key’s subscriptions without opening 
   await menu.getByRole('button', { name: 'Integrations' }).click()
   await expect(page).toHaveURL('/crm/webhooks')
   await expect(page.getByRole('tablist', { name: 'Integrations' }).getByRole('tab')).toHaveText(['Outgoing webhooks'])
-  await expect(page.getByRole('button', { name: /New integration|Rotate key|Revoke key|^Search$/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /New integration|Rotate key|Revoke key/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeVisible()
+  await page.getByText('Signed subscriptions by key ID').click()
   const open = page.getByRole('button', { name: 'Outgoing webhooks' })
   await expect(open).toBeDisabled()
   await page.getByRole('textbox', { name: 'Key ID' }).fill(item.id)
@@ -319,4 +335,101 @@ test('a webhook editor can manage a known key’s subscriptions without opening 
   await expect(dialog).toContainText('No webhook subscriptions')
   await page.goto('/crm/integrations')
   await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+})
+
+test('an outgoing editor creates, reopens, pauses and removes a rule without an API key', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { outgoing: ['read', 'update'] })
+  const origin = 'https://receiver.example.test'
+  let revision = 0
+  let active = true
+  let label = 'Notify'
+  const id = subscription.id
+  const row = () => ({ id, revision, label, active, object: 'Order' })
+  const http = { method: 'POST', origin, bodyMode: 'fields', bodyFields: ['name'] }
+  const trigger = { events: ['create'] }
+  const detail = () => ({ ...row(), scope: 'record', trigger, keepURL: true,
+    ...revision === 2 ? { http: { origin, method: 'POST' }, keepHeaders: true, keepBody: true } : { http } })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    object: 'Order', revision: 'r', maxHops: 1, titleField: 'name', fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false,
+        attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true }] },
+    },
+  } }))
+  await page.route('**/api/web/admin/outgoing**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id) ? detail()
+      : { items: revision ? [row()] : [], more: false, origins: [origin] } })
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    if (req.method() === 'POST') {
+      expect(req.postDataJSON()).toEqual({ label, active, object: 'Order', scope: 'record', trigger,
+        http: { ...http, url: { literal: '/orders' } } })
+      revision++
+      return route.fulfill({ status: 201, json: detail() })
+    }
+    expect(req.url()).toContain('/outgoing/' + id)
+    if (req.method() === 'PUT') {
+      label = 'Dispatch'
+      const request = revision === 1 ? { http, keepURL: true } : { http: { origin, method: 'POST', url: { literal: '/replacement' } } }
+      expect(req.postDataJSON()).toEqual({ label, active, revision, object: 'Order', scope: 'record', trigger, ...request })
+    } else if (req.method() === 'PATCH') {
+      active = false
+      expect(req.postDataJSON()).toEqual({ revision, active })
+    } else {
+      expect(req.method()).toBe('DELETE')
+      expect(req.postDataJSON()).toEqual({ revision })
+      revision = 0
+      return route.fulfill({ status: 204 })
+    }
+    revision++
+    return route.fulfill({ json: detail() })
+  })
+  await page.goto('/crm/webhooks')
+  const empty = page.getByText('No outgoing webhooks')
+  await expect(empty).toBeVisible()
+  await page.getByRole('button', { name: 'New webhook' }).click()
+  const dialog = page.getByRole('dialog')
+  const name = dialog.getByRole('textbox', { name: /Webhook name/ })
+  await name.fill(label)
+  await expect(dialog.getByRole('combobox', { name: 'Trigger type' })).toContainText('Create record')
+  await dialog.getByRole('textbox', { name: /Path starting/ }).fill('/orders')
+  const body = dialog.getByRole('combobox', { name: 'Request body' })
+  await body.click()
+  await page.getByRole('option', { name: 'Selected fields (JSON)' }).click()
+  await dialog.getByRole('combobox', { name: 'Fields to send' }).click()
+  await page.getByRole('option', { name: /^name$/i }).click()
+  await page.keyboard.press('Escape')
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+  await save.click()
+  await expect(page.getByRole('heading', { name: 'Notify' })).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: 'Edit webhook' }).click()
+  await expect(dialog.getByRole('button', { name: 'Replace URL' })).toBeVisible()
+  await expect(body).toContainText('Selected fields (JSON)')
+  await expect(dialog.getByRole('button', { name: /^Remove name$/i })).toBeVisible()
+  await name.fill('Dispatch')
+  await save.click()
+  await expect(page.getByRole('heading', { name: 'Dispatch' })).toBeVisible()
+  // A private request can be replaced without replaying saved headers or a
+  // custom body to a changed recipient.
+  await page.getByRole('button', { name: 'Edit webhook' }).click()
+  await expect(dialog.getByRole('button', { name: 'Replace headers' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Replace request body' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Replace URL' }).click()
+  await expect(save).toBeDisabled()
+  await expect(body).toContainText('No body')
+  await dialog.getByRole('textbox', { name: /Path starting/ }).fill('/replacement')
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  const toggle = page.getByRole('switch')
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await page.getByRole('button', { name: 'Delete webhook' }).click()
+  expect(revision).toBe(4)
+  await dialog.getByRole('button', { name: 'Delete webhook' }).click()
+  await expect(empty).toBeVisible()
 })

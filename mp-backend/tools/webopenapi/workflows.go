@@ -243,8 +243,39 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	runSummary := object(obj{"id": ref("RecordId"), "process": key, "version": ref("RecordVersion"), "status": enum("pending", "running", "waiting", "completed", "failed", "cancelled"),
 		"processLabel": text, "nodeLabel": text, "nodeKind": text, "actorLabel": text,
 		"node": key, "createdAt": obj{"type": "string", "format": "date-time"}}, "id", "process", "version", "status", "node", "createdAt")
+	// Rules share direct request bindings with the graph editor. Only their
+	// non-sensitive settings and presence flags can make a round trip.
+	direct := maps.Clone(httpOptions["properties"].(obj))
+	delete(direct, "headers")
+	direct["url"] = object(obj{"literal": text}, "literal")
+	safe := maps.Clone(direct)
+	for _, key := range []string{"url", "headerEntries", "bodyEntries", "body", "rawBody"} {
+		delete(safe, key)
+		in := maps.Clone(direct[key].(obj))
+		in["writeOnly"] = true
+		direct[key] = in
+	}
+	event := obj{"events": obj{"type": "array", "minItems": 1, "maxItems": 1, "items": enum("create")}, "filter": selection["filter"]}
+	eventList := object(obj{"conditions": obj{"type": "array", "minItems": 1, "maxItems": workflows.MaxEventConditions, "items": object(event, "events")}}, "conditions")
+	createRule := obj{"label": text, "active": flag, "object": text, "scope": enum("record"), "trigger": obj{"oneOf": []any{object(event, "events"), eventList}},
+		"http": object(direct, "origin", "method", "url")}
+	editRule := maps.Clone(createRule)
+	maps.Copy(editRule, obj{"revision": ref("RecordVersion"), "http": object(direct, "origin", "method"),
+		"keepURL": flag, "keepBody": flag, "keepHeaders": flag})
+	visibleRule := maps.Clone(editRule)
+	visibleRule["id"] = ref("RecordId")
+	visibleRule["http"] = object(safe, "origin", "method")
+	overview := object(obj{"id": ref("RecordId"), "revision": ref("RecordVersion"), "active": flag, "label": text, "object": text}, "id", "revision", "active", "label", "object")
+	delivery := object(obj{"id": ref("RecordId"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled"), "status": obj{"type": "integer"}}, "id", "at", "state")
 	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	return map[string]obj{
+		"OutgoingPage":          object(obj{"items": list(overview), "more": flag, "origins": list(text)}, "items", "more"),
+		"CreateOutgoing":        object(createRule, "label", "object", "scope", "trigger", "active", "http"),
+		"EditOutgoing":          object(editRule, "revision", "label", "object", "scope", "trigger", "active", "http"),
+		"SwitchOutgoing":        object(obj{"revision": ref("RecordVersion"), "active": flag}, "revision", "active"),
+		"DeleteOutgoing":        object(obj{"revision": ref("RecordVersion")}, "revision"),
+		"OutgoingRule":          object(visibleRule, "id", "revision", "label", "object", "scope", "trigger", "active", "http", "keepURL"),
+		"OutgoingHistory":       object(obj{"items": list(delivery)}, "items"),
 		"WorkflowFields":        object(obj{"revision": digest, "add": flag, "fields": obj{"type": "object", "additionalProperties": ref("RecordFieldDescription")}}, "revision", "add", "fields"),
 		"WorkflowFieldRevision": object(obj{"revision": digest}, "revision"),
 		"CreateWorkflowField":   object(obj{"object": text, "label": obj{"type": "string", "maxLength": 120}, "revision": digest, "key": obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,62}$"}, "type": enum(metadata.WorkflowFieldTypes()...), "publishExternal": obj{"type": "boolean", "default": false}}, "object", "revision", "key", "type"),

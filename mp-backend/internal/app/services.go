@@ -137,7 +137,7 @@ func (i installation) launchChecked(ctx context.Context, confirm func() error) (
 		stopSessions()
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
-	store = store.WithWorkflowTransport(hooks).WithWorkflowRequests(integrations.WorkflowRequests{Origins: cfg.WorkflowHTTPOrigins, Send: client.Request})
+	store = store.WithOutgoingRules(hooks).WithWorkflowTransport(hooks).WithWorkflowRequests(integrations.WorkflowRequests{Origins: cfg.WorkflowHTTPOrigins, Send: client.Request})
 	adminJobs, handlers := jobServices(queue, store, catalog.Snapshot, store.FileRepair(files))
 	handlers.Register(integrations.OutboundGroup, integrations.OutboundKind, hooks.Run, nil)
 	handlers.Register(bulk.Group, postgres.UploadCleanupKind, store.UploadCleanup(files), nil)
@@ -160,6 +160,7 @@ func (i installation) launchChecked(ctx context.Context, confirm func() error) (
 		providers.Jobs = adminJobs
 		providers.StorageStatus = files.Status
 		providers.StorageProbe = files.ProbeConnection
+		providers.StorageOAuth = storage.NewOAuthFlows(cfg.HTTPTrustedOrigin, adapters, storageRepo.GetConnection)
 		providers.StorageFolders = adapters
 		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)
 		data.storage = fileAPI(files, store)

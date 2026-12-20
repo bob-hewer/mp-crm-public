@@ -18,14 +18,18 @@ var driveUploads pathLocks
 var folderID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,256}$`)
 var serviceEmail = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.gserviceaccount\.com$`)
 
-// GoogleDrive uses a service account with access to the selected shared folder.
+// GoogleDrive supports service accounts and installation-managed OAuth.
 type GoogleDrive struct {
+	OAuth     func(string) (string, string, bool)
 	transport http.RoundTripper
 	tokens    googleTokens
 }
 
 func (*GoogleDrive) Type() string { return "google_drive" }
 func (p *GoogleDrive) Prepare(_ context.Context, c storage.Config) (storage.Config, error) {
+	if c.OAuth {
+		return storage.Config{}, errConfig
+	}
 	return prepared(c, p.Validate(c))
 }
 
@@ -48,6 +52,12 @@ func (p *GoogleDrive) Probe(ctx context.Context, c storage.Config) error {
 
 func (p *GoogleDrive) Validate(c storage.Config) error {
 	o := c.Options
+	if c.OAuth {
+		if c.Type == p.Type() && c.Root == "" && options(o, []string{"user_id", "refresh_token", "root_folder_id"}, nil) && validGoogleFolderID(o["root_folder_id"]) {
+			return nil
+		}
+		return errConfig
+	}
 	if c.Type == p.Type() && validRoot(c.Root) && options(o, []string{"root_folder_id", "service_account_credentials"}, nil) && validGoogleFolderID(o["root_folder_id"]) && serviceCredentials(o["service_account_credentials"]) {
 		return nil
 	}
@@ -59,10 +69,13 @@ func (p *GoogleDrive) Destination(c storage.Config) string {
 }
 
 func (p *GoogleDrive) SameCredentialTarget(old, next storage.Config) bool {
-	return sameTarget(p, old, next)
+	return sameTarget(p, old, next) && old.OAuth == next.OAuth && old.Options["user_id"] == next.Options["user_id"]
 }
 
-func (*GoogleDrive) remote(_ context.Context, c storage.Config) (remote, error) {
+func (p *GoogleDrive) remote(ctx context.Context, c storage.Config) (remote, error) {
+	if c.OAuth {
+		return p.oauthRemote(ctx, c)
+	}
 	opts := c.Options
 
 	return remote{map[string]string{"type": "drive", "service_account_credentials": opts["service_account_credentials"], "root_folder_id": opts["root_folder_id"], "scope": "drive", "skip_shortcuts": "true"}, c.Root}, nil

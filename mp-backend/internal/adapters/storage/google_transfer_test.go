@@ -125,12 +125,20 @@ func TestGoogleDriveServiceAccountTransfersThroughRclone(t *testing.T) {
 	if err != nil {
 		t.Skip("requires rclone executable")
 	}
-	t.Run("legacy", func(t *testing.T) { checkGoogleRoundTrip(t, binary, objectKey) })
-	t.Run("record", func(t *testing.T) { checkGoogleRoundTrip(t, binary, recordKey) })
-	t.Run("marker", func(t *testing.T) { checkGoogleRoundTrip(t, binary, markerKey) })
+	t.Run("legacy", func(t *testing.T) { checkGoogleRoundTrip(t, binary, objectKey, false) })
+	t.Run("record", func(t *testing.T) { checkGoogleRoundTrip(t, binary, recordKey, false) })
+	t.Run("marker", func(t *testing.T) { checkGoogleRoundTrip(t, binary, markerKey, false) })
 }
 
-func checkGoogleRoundTrip(t *testing.T, binary, key string) {
+func TestGoogleDriveOAuthTransfersThroughRclone(t *testing.T) {
+	binary, err := exec.LookPath("rclone")
+	if err != nil {
+		t.Skip("requires rclone executable")
+	}
+	checkGoogleRoundTrip(t, binary, recordKey, true)
+}
+
+func checkGoogleRoundTrip(t *testing.T, binary, key string, useOAuth bool) {
 	c := storage.Config{Type: "google_drive", Options: googleOptions(t)}
 	content := "Drive fixture\x00"
 	if key == markerKey {
@@ -261,6 +269,22 @@ func checkGoogleRoundTrip(t *testing.T, binary, key string) {
 		}
 	}))
 	driver := GoogleDrive{}
+	if useOAuth {
+		c.OAuth = true
+		delete(c.Options, "service_account_credentials")
+		c.Options["refresh_token"] = "offline"
+		c.Options["user_id"] = "1001"
+		driver.OAuth = func(string) (string, string, bool) { return "client", "secret", true }
+		driver.transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() != googleTokenEndpoint || r.FormValue("refresh_token") != "offline" {
+				t.Fatal("wrong OAuth refresh")
+			}
+			mu.Lock()
+			tokens++
+			mu.Unlock()
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"fixture-token","expires_in":3600,"token_type":"Bearer"}`)), Request: r}, nil
+		})
+	}
 	if key == markerKey {
 		checkRemoteMarker(t, &driver, c)
 		mu.Lock()

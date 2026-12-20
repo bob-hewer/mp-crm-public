@@ -55,6 +55,7 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	if err := queue.EnsureTrashRetention(ctx); err != nil {
 		t.Fatal(err)
 	}
+	recordsRepo, checkOutgoing := withOutgoingReceiver(t, recordsRepo)
 	configured, handlers := jobServices(queue, recordsRepo, catalog.Snapshot, nil)
 	handlers.RegisterRecovery(workflows.Group, workflows.JobKind, recordsRepo.RunWorkflow)
 	providers := webProviders(accounts, sessions, catalog, recordsRepo)
@@ -476,4 +477,5 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 			t.Fatal("global history disclosed owner diagnostics")
 		}
 	}
+	checkOutgoing(admin)
 }
