@@ -218,11 +218,11 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         const client = 'GOOGLE_OAUTH_CLIENT_ID'
         const secret = 'GOOGLE_OAUTH_CLIENT_SECRET'
         const sample = crypto.randomUUID()
-        const saveSettings = async () => {
+        const saveSettings = async (status = 200) => {
           const response = page.waitForResponse(r => r.url().endsWith('/api/web/admin/environment') && r.request().method() === 'PUT')
           await page.getByTestId('work-area').getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
           const result = await response
-          expect(result.status()).toBe(200)
+          expect(result.status()).toBe(status)
           expect((await result.text()).includes(sample)).toBe(false)
         }
         const ready = variables.getByText(/^(OAuth configured|OAuth настроен)$/)
@@ -239,6 +239,31 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         await saveSettings()
         await expect(ready).toHaveCount(0)
         expect(await hasCell(secret, /^(Not configured|Не задан)$/)).toBe(true)
+
+        // A service restart must preserve this session and change the real
+        // workflow destination list. Never send an HTTP request to the origin.
+        const origins = 'WORKFLOW_HTTP_ORIGINS'
+        const approved = 'https://approved.example.org'
+        const originField = variables.getByLabel(origins, { exact: true })
+        await originField.fill('http://invalid.example.org')
+        await saveSettings(400)
+        await expect(originField).toHaveValue('http://invalid.example.org')
+        await expect(originField).toHaveAttribute('aria-invalid', 'true')
+        for (const reset of [false, true]) {
+          if (reset) {
+            const row = variables.getByRole('row').filter({ has: page.getByText(origins, { exact: true }) })
+            await row.getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
+          } else await originField.fill(approved)
+          const navigation = page.waitForEvent('load')
+          await saveSettings(202)
+          await navigation
+          await expect(variables).toBeVisible()
+          await expect(page).toHaveURL('/crm/environment')
+          await expect(page.getByText(/^(Changes applied|Изменения применены)$/)).toBeVisible()
+          const active = await page.request.get('/api/web/admin/workflows/http-origins')
+          expect(active.status()).toBe(200)
+          expect((await active.json()).origins).toEqual(reset ? [] : [approved])
+        }
 
         // The isolated installation probe created this record before restart.
         // Leave manually supplied local accounts and their data untouched.

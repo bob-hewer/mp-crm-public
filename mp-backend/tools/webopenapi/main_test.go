@@ -81,6 +81,10 @@ func TestWebContract(t *testing.T) {
 		if dump(save["security"]) != `[{"csrf":[],"session":[]}]` ||
 			!strings.Contains(dump(save["requestBody"]), "InstallationChanges") ||
 			!strings.Contains(dump(save["responses"]), "409") ||
+			!strings.Contains(dump(save["responses"]), "202") ||
+			!strings.Contains(dump(schemas["InstallationChanges"]), "WORKFLOW_HTTP_ORIGINS") ||
+			!strings.Contains(dump(schemas["InstallationVariable"]), "original") ||
+			!strings.Contains(dump(read["responses"]), "X-Settings-Failure") ||
 			!strings.Contains(dump(read["responses"]), "ETag") ||
 			!strings.Contains(dump(schemas["InstallationVariable"]), "oauthReady") {
 			t.Fatal("missing versioned installation settings update")

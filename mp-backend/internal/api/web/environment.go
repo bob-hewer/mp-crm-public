@@ -13,6 +13,7 @@ import (
 // The router can publish and edit the projection, but cannot read credentials.
 type EnvironmentSettings interface {
 	Environment() (string, []config.Variable)
+	LastRestart() config.Restart
 	Save(string, []config.Change) (string, []config.Variable, error)
 }
 
@@ -73,6 +74,12 @@ func (rt *Router) installationVariables(w http.ResponseWriter, r *http.Request, 
 	var rows []config.Variable
 	if r.Method == http.MethodGet {
 		revision, rows = rt.environment.Environment()
+		if restart := rt.environment.LastRestart(); restart.Revision != "" {
+			w.Header().Set("X-Settings-Restart", restart.Revision)
+			if restart.Failure != "" {
+				w.Header().Set("X-Settings-Failure", restart.Failure)
+			}
+		}
 	} else {
 		var body environmentRequest
 		if !decodeLimitedBody(w, r, &body, "invalid_environment", 32<<10) {
@@ -88,13 +95,17 @@ func (rt *Router) installationVariables(w http.ResponseWriter, r *http.Request, 
 				reject(w, 400, "invalid_environment")
 			case errors.As(err, &invalid):
 				reply(w, 400, map[string]any{"error": "invalid_environment", "issues": []map[string]string{
-					{"field": invalid.Name, "code": "invalid_oauth_credential"},
+					{"field": invalid.Name, "code": invalid.Code},
 				}})
 			default:
 				reject(w, 503, "environment_unavailable")
 			}
 			return
 		}
+	}
+	if rows == nil {
+		reply(w, http.StatusAccepted, map[string]string{"revision": revision})
+		return
 	}
 	// A compressing proxy can rewrite a strong ETag. The browser needs the
 	// exact revision for the subsequent compare-and-save.

@@ -24,6 +24,7 @@ import (
 
 // Installation settings belong to the daemon, never the calling CLI process.
 type installation struct {
+	app      *App
 	cfg      config.Config
 	dir      string
 	settings *config.Settings
