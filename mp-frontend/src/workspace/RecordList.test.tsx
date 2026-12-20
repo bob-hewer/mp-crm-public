@@ -1720,7 +1720,7 @@ it('drops gallery thumbnails after the side card publishes a layout without its 
   const connect = live()
   const { calls, client } = await open(data, withPhoto)
   calls.mockImplementation(async (url, init) => {
-    if (url.endsWith('/comments')) return Response.json({ items: [] })
+    if (url.endsWith('/comments')) return Response.json({ canComment: true, canAttach: true, items: [] })
     if (init.method === 'PUT') return Response.json({ ...JSON.parse(String(init.body)), version: 1 })
     return new Response(null, { status: 404 })
   })

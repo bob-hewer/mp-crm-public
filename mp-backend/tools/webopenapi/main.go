@@ -256,7 +256,7 @@ func secure(op obj, method, path string) {
 
 func verifyMethods(router http.Handler, template string, operations obj) error {
 	const uuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	path := strings.NewReplacer("{id}", uuid, "{targetId}", uuid, "{object}", "Account", "{targetObject}", "User", "{field}", "owner", "{purpose}", "files", "{group}", "bulk", "{key}", "general").Replace(template)
+	path := strings.NewReplacer("{id}", uuid, "{targetId}", uuid, "{commentId}", uuid, "{object}", "Account", "{targetObject}", "User", "{field}", "owner", "{purpose}", "files", "{group}", "bulk", "{key}", "general").Replace(template)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("CHECK", path, nil))
 	if w.Code != 405 {

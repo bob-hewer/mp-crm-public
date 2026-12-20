@@ -344,8 +344,8 @@ test('a dedicated comment column keeps the composer below the thread until the l
   await page.setViewportSize({ width: 2520, height: 900 })
   const items: { id: string; text: string; createdAt: string }[] = []
   await page.route('**/api/web/records/Order/' + id + '/comments', route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: { items } })
-    const message = { ...route.request().postDataJSON(), createdAt: '2026-03-20T08:30:00Z' }
+    if (route.request().method() === 'GET') return route.fulfill({ json: { canComment: true, canAttach: true, items } })
+    const message = { ...route.request().postDataJSON(), version: 1, createdAt: '2026-03-20T08:30:00Z' }
     items.unshift(message)
     return route.fulfill({ status: 201, json: message })
   })
@@ -1397,7 +1397,7 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
   const grants = new Promise<void>(resolve => { sendGrants = resolve })
   await page.route('**/api/web/records/Order/' + second + '/comments', async route => {
     await comments
-    await route.fulfill({ json: { items: [] } })
+    await route.fulfill({ json: { canComment: true, canAttach: true, items: [] } })
   })
   await page.route('**/api/web/records/Order/capabilities', async route => {
     const ids: string[] = route.request().postDataJSON().ids
@@ -3277,7 +3277,7 @@ test('comments retry the same submission and history shows both values in the ca
   }))
   await page.route(path + '/comments', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: {
-      items: submitted.length ? [{ ...submitted[0], authorId: author, createdAt: '2026-03-20T08:30:00Z' }] : [],
+      canComment: true, canAttach: true, items: submitted.length ? [{ ...submitted[0], version: 1, authorId: author, createdAt: '2026-03-20T08:30:00Z' }] : [],
     } })
     submitted.push(route.request().postDataJSON())
     if (submitted.length === 1) return route.abort()
@@ -3359,8 +3359,8 @@ test('shows live discussion viewers and sends only field focus using the open ca
 test('comment downloads are keyboard accessible only for files with readable metadata', async ({ page }) => {
   const allowed = 'ce9100b6-47f4-4d37-b6ee-000000000002'
   const denied = 'ce9100b6-47f4-4d37-b6ee-000000000003'
-  await page.route('**/api/web/records/Order/' + id + '/comments', route => route.fulfill({ json: { items: [
-    { id, text: 'Approved', attachments: [allowed, denied], createdAt: '2026-03-20T08:30:00Z' },
+  await page.route('**/api/web/records/Order/' + id + '/comments', route => route.fulfill({ json: { canComment: true, canAttach: true, items: [
+    { id, version: 1, text: 'Approved', attachments: [allowed, denied], createdAt: '2026-03-20T08:30:00Z' },
   ] } }))
   const url = '**/api/web/attachments/'
   await page.route(url + denied + '/info', route => route.fulfill({ status: 403, json: {} }))
@@ -3409,9 +3409,9 @@ test('opens a discussion link on an older page and sends a reply with a mention 
       return route.fulfill({ status: 201, json: sent[0] })
     }
     if (new URL(request.url()).searchParams.get('before') === 'earlier+/') {
-      return route.fulfill({ json: { items: [{ id: parent, text: 'Original request', createdAt }] } })
+      return route.fulfill({ json: { canComment: true, canAttach: true, items: [{ id: parent, version: 1, text: 'Original request', createdAt }] } })
     }
-    return route.fulfill({ json: { items: [{ id: user, text: 'Recent', createdAt }], nextCursor: 'earlier+/' } })
+    return route.fulfill({ json: { canComment: true, canAttach: true, items: [{ id: user, version: 1, text: 'Recent', createdAt }], nextCursor: 'earlier+/' } })
   })
   await page.goto('/crm/Order/record/' + id + '?comment=' + parent)
   const card = page.getByRole('region', { name: 'Record' })
@@ -6059,4 +6059,107 @@ test('long card description scrolls from fields through text to sticky tabs and 
   await page.mouse.wheel(0, -3000)
   await expect.poll(measure).toEqual(start)
   expect(errors).toEqual([])
+})
+
+// P0: viewers receive a fresh authorized projection through the open card socket.
+test('comment edits and deletion reach a second reader and retain replies after reopening', async ({ page, browser, baseURL, iam }) => {
+  const reader = await browser.newPage({ baseURL })
+  await iam.attach(reader)
+  await workspaceRoutes(reader)
+  const path = '**/api/web/records/Order/' + id + '/comments'
+  const root = 'ce9100b6-47f4-4d37-b6ee-000000000001'
+  const response = 'ce9100b6-47f4-4d37-b6ee-000000000002'
+  const createdAt = '2026-03-20T08:30:00Z'
+  const url = '/crm/Order/record/' + id
+  const subject = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  await reader.route('**/api/web/iam/auth', route => route.fulfill({ json: {
+    state: 'authenticated', subjectId: subject, csrfToken: 'fixture-session-csrf',
+  } }))
+  await reader.route('**/api/web/profile', route => route.fulfill({ json: {
+    ...iam.profile, subjectId: subject, version: 1,
+  } }))
+  let version = 1
+  let remaining = true
+  let invalidate: (() => void) | undefined
+  await reader.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    let cursor = 0
+    ws.onMessage(message => {
+      const body = JSON.parse(String(message))
+      if ('field' in body) return
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++cursor, selection: ++selection,
+        page: { items: [{ id, version: 1, values: { name: 'First', stage: 'new' } }], order: [id], total: 1, nextCursor: '' },
+      }))
+      if (body.id === id) invalidate = () => ws.send(JSON.stringify({ type: 'update', cursor: ++cursor, selection, comments: true }))
+    })
+  })
+  for (const tab of [page, reader]) {
+    const writable = tab === page
+    await tab.route(path, route => route.fulfill({ json: {
+      canComment: writable, canAttach: false, items: remaining ? [
+        { id: response, replyTo: root, createdAt, version: 1, text: 'Answer', canEdit: writable, canDelete: writable },
+        { id: root, createdAt, version, text: version === 1 ? 'Review' : version === 2 ? 'Corrected' : '',
+          format: version < 3 ? [{ from: 0, to: version === 1 ? 6 : 9, bold: true }] : undefined,
+          deleted: version === 3, canEdit: writable && version < 3, canDelete: writable && version < 3 },
+      ] : [],
+    } }))
+  }
+  await page.route(path + '/*', async route => {
+    const req = route.request()
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    if (req.method() === 'PATCH') {
+      expect(req.url()).toContain('/comments/' + root)
+      expect(req.postDataJSON()).toEqual({ version: 1, text: 'Corrected', format: [{ from: 0, to: 9, bold: true }] })
+      version++
+    } else {
+      expect(req.method()).toBe('DELETE')
+      if (version === 2) {
+        expect(req.url()).toContain('/comments/' + root + '?version=2')
+        version++
+      } else {
+        expect(req.url()).toContain('/comments/' + response + '?version=1')
+        remaining = false
+      }
+    }
+    await route.fulfill({ status: 204 })
+    invalidate!()
+  })
+  await Promise.all([reader.goto(url), page.goto(url)])
+  const thread = (tab: Page) => tab.locator('[data-card-block=comments]')
+  const first = (tab: Page) => thread(tab).getByRole('article').first()
+  await expect(first(reader)).toContainText('Review')
+  await expect(thread(reader).getByRole('textbox')).toHaveCount(0)
+  await expect(first(reader).getByRole('button')).toHaveCount(0)
+  await expect.poll(() => !!invalidate).toBeTruthy()
+  await first(page).getByRole('button', { name: 'Edit comment' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit comment' })
+  const editor = dialog.getByRole('textbox')
+  await expect(editor.locator('strong')).toHaveText('Review')
+  await editor.press('Control+a')
+  await editor.pressSequentially('Corrected')
+  await editor.press('Control+a')
+  await dialog.getByRole('button', { name: 'Bold' }).click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  for (const tab of [page, reader]) {
+    await expect(first(tab)).toContainText('Corrected')
+    await expect(first(tab)).toContainText('Edited')
+    await expect(thread(tab).getByRole('article').last()).toContainText('Answer')
+  }
+  async function remove(text: string) {
+    await thread(page).getByRole('article').filter({ hasText: text }).getByRole('button', { name: 'Delete comment' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete comment' }).click()
+  }
+  await remove('Corrected')
+  for (const tab of [page, reader]) {
+    await expect(first(tab)).toContainText('Comment deleted')
+    await expect(thread(tab)).not.toContainText('Corrected')
+    await thread(tab).getByRole('button', { name: 'Reply to message' }).click()
+    await expect(first(tab)).toBeFocused()
+  }
+  await reader.reload()
+  await expect(first(reader)).toContainText('Comment deleted')
+  await expect(thread(reader)).toContainText('Answer')
+  await remove('Answer')
+  for (const tab of [page, reader]) await expect(thread(tab).getByRole('article')).toHaveCount(0)
+  await reader.close()
 })
