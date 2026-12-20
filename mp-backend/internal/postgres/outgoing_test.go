@@ -302,7 +302,9 @@ func TestOutgoingRuleUpgradeAndRollback(t *testing.T) {
 	// Reconciliation creates both once, without replacing lost tables.
 	if _, err := pool.Exec(ctx, `ALTER TABLE `+recordInbox+` DROP COLUMN webhook_id, ALTER COLUMN record_id SET NOT NULL,
     ADD CONSTRAINT inbox_check CHECK(category IN ('favorite','task_assignment','task_reminder','task_digest') OR comment_id IS NOT NULL);
-    DROP TABLE `+outgoingRules+`,`+httpQuotas+`;
+ ALTER TABLE `+workflowActions+` DROP COLUMN outgoing_id,ALTER COLUMN process SET NOT NULL;
+ DROP TABLE `+outgoingRules+`,`+httpQuotas+`,`+outgoingLaunches+`;
+ ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_action_store;
  ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_store,DROP COLUMN http_quota_store`); err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +335,8 @@ func TestOutgoingRuleUpgradeAndRollback(t *testing.T) {
 	if rows, err := repo.List(ctx, admin, "Note", records.ListOptions{Limit: 10}); err != nil || len(rows) != 0 {
 		t.Fatal("record survived failed enqueue", err)
 	}
-	if _, err := pool.Exec(ctx, `DROP TABLE `+outgoingRules+` CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `ALTER TABLE `+recordInbox+` DROP CONSTRAINT inbox_webhook_id_fkey;
+ ALTER TABLE `+workflowActions+` DROP CONSTRAINT workflow_actions_outgoing_id_fkey; DROP TABLE `+outgoingRules); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PublishCatalog(ctx, repo.snapshot(), false); err == nil {

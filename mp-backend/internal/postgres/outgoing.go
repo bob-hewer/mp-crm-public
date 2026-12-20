@@ -85,6 +85,9 @@ func (t *recordTx) validateOutgoing(rule integrations.OutgoingRule, requests int
 	if err := rule.Validate(t.cat, requests); err != nil {
 		return err
 	}
+	if rule.Scope == "global" {
+		return nil
+	}
 	if err := t.allow(rule.Object, "read"); err != nil {
 		return err
 	}

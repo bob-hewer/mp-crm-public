@@ -14,8 +14,8 @@ func workflowEndpoints() []endpoint {
 		{"POST", "/admin/workflow-fields", "Publish a hidden scalar field for workflow steps as an administrator", "200", "CreateWorkflowField"},
 		{"POST", "/records/{object}/{id}/view", "Signal a single card opening for enabled view workflows. Reuse the opening key on retries.", "204", ""},
 		{"GET", "/admin/workflow-actions", "List launch settings without exposing workflow drafts", "200", ""},
-		{"GET", "/admin/workflow-actions/{key}", "Read an action and the active version of its workflow", "200", ""},
-		{"PUT", "/admin/workflow-actions/{key}", "Apply an action at its expected revision without publishing the workflow", "200", "SaveAction"},
+		{"GET", "/admin/workflow-actions/{key}", "Read an action and the active version of its workflow or outgoing webhook", "200", ""},
+		{"PUT", "/admin/workflow-actions/{key}", "Apply an action at its expected revision without changing its target", "200", "SaveAction"},
 		{"GET", "/admin/workflows", "List authorized workflow or manual action summaries in key order", "200", ""},
 		{"GET", "/admin/workflows/http-origins", "List approved direct HTTPS origins for an administrator", "200", ""},
 		{"GET", "/workflow-runs", "List accessible runs, newest first. Administrators can inspect all initiators", "200", ""},
@@ -122,6 +122,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	}
 	shared["WorkflowAction"]["properties"].(obj)["button"] = ref("WorkflowButton")
 	shared["WorkflowAction"]["properties"].(obj)["inline"] = flag
+	shared["WorkflowAction"]["properties"].(obj)["outgoing"] = flag
 	for _, projection := range []string{"WorkflowEntry", "WorkflowRun"} {
 		fields := shared[projection]["properties"].(obj)
 		fields["nodeLabel"], fields["nodeKind"] = text, text
@@ -265,8 +266,13 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	automatic := maps.Clone(triggerProperties)
 	delete(automatic, "webhookKey")
 	ruleTrigger := object(automatic)
-	ruleTrigger["description"] = "Record scope accepts event conditions, date fields and pipeline transitions. Object scope requires a cron or calendar schedule."
-	createRule := obj{"label": text, "active": flag, "object": text, "scope": enum("record", "object"), "trigger": ruleTrigger,
+	ruleTrigger["description"] = "An empty trigger accepts actions only. Record scope also accepts event conditions, date fields and pipeline transitions. Object scope supports schedules."
+	managedAction := object(obj{"outgoingLabel": text, "key": key, "process": key, "outgoingId": ref("RecordId"), "published": revision, "revision": ref("RecordVersion"), "settings": ref("ActionSettings")}, "key", "published", "revision", "settings")
+	saveAction := object(obj{"revision": revision, "process": key, "outgoingId": ref("RecordId"), "settings": ref("ActionSettings")}, "revision", "settings")
+	for _, schema := range []obj{managedAction, saveAction} {
+		schema["oneOf"] = []obj{{"required": []string{"process"}}, {"required": []string{"outgoingId"}}}
+	}
+	createRule := obj{"label": text, "active": flag, "object": text, "scope": enum("record", "object", "global"), "parameters": ref("WorkflowParameters"), "trigger": ruleTrigger,
 		"http": object(direct, "origin", "method", "url"), "primaryDisabled": flag,
 		"additional": object(obj{"active": flag, "origin": text, "url": direct["url"]}, "active", "origin", "url")}
 	editRule := maps.Clone(createRule)
@@ -274,6 +280,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"keepURL": flag, "keepBody": flag, "keepHeaders": flag,
 		"additional": object(obj{"active": flag, "origin": text, "url": direct["url"], "keepURL": flag}, "active", "origin")})
 	preview := maps.Clone(editRule)
+	preview["values"] = obj{"type": "object", "additionalProperties": obj{}}
 	preview["id"], preview["recordId"] = ref("RecordId"), ref("RecordId")
 	test := maps.Clone(preview)
 	test["version"], test["preparedAt"] = ref("RecordVersion"), obj{"type": "string", "format": "date-time"}
@@ -305,9 +312,9 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"WorkflowButton":        button,
 		"WorkflowTask":          task,
 		"ActionSettings":        actionSettings,
-		"ManagedAction":         object(obj{"key": key, "process": key, "published": revision, "revision": ref("RecordVersion"), "settings": ref("ActionSettings")}, "key", "process", "published", "revision", "settings"),
+		"ManagedAction":         managedAction,
 		"ManagedActionPage":     page(ref("ManagedAction"), key),
-		"SaveAction":            object(obj{"revision": revision, "process": key, "settings": ref("ActionSettings")}, "revision", "process", "settings"),
+		"SaveAction":            saveAction,
 		"WorkflowDraftPage":     page(draftSummary, key),
 		"WorkflowRunPage":       page(runSummary, ref("RecordId")),
 		"WorkflowBinding": {"oneOf": []any{

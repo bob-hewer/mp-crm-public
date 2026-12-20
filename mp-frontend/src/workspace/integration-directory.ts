@@ -5,10 +5,15 @@ import { request } from '../records'
 import { ListQueries, useLocalSearch } from './local-search'
 import { quiet, useSubject } from './runtime'
 
-// Only the two public directory projections are shared with workflow settings.
+// Only safe directory projections are shared with workflow settings.
 // The issue and rotation responses stay inside the integration dialogs.
 export const keyPath = 'admin/api-keys'
 export const hookPath = 'admin/webhooks'
+export const outgoingPath = 'admin/outgoing'
+export const outgoingSummary = z.object({
+  id: z.guid(), label: z.string(), object: z.string(), active: z.boolean(), revision: z.int().positive(),
+  primaryDisabled: z.boolean().optional(), additionalActive: z.boolean().optional(),
+})
 export const keyInfo = z.object({
   id: z.guid(), userId: z.guid(), name: z.string(), scopes: z.string().array(),
   createdAt: z.iso.datetime({ offset: true }), revokedAt: z.iso.datetime({ offset: true }).optional(),

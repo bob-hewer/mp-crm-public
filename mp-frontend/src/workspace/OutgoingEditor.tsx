@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -9,15 +9,15 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice } from './BuilderFields'
 import { useIntegrationCatalog, useIntegrationLabels } from './Memberships'
 import { OutgoingExample } from './OutgoingExample'
-import { BindingSources, Entry, inspectorGrid, Toggle, useWorkflowLabels } from './WorkflowFields'
+import { BindingSources, Entry, inspectorGrid, ParameterFields, PendingParameter, Toggle, useWorkflowLabels } from './WorkflowFields'
 import { DirectRequestFields } from './WorkflowRequest'
 import { WorkflowTriggerSettings } from './WorkflowTriggerSettings'
+import { outgoingPath } from './integration-directory'
 import { referenceLabels, workflowIssueLabel } from './workflow-labels'
 import { availableReferences, outgoingSettings, triggerKind, type Definition } from './workflow-model'
 import { quiet, type Screen, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 
-export const outgoingPath = 'admin/outgoing'
 const stored = outgoingSettings.extend({ id: z.guid(), revision: z.int().positive() })
 type Settings = z.infer<typeof outgoingSettings>
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
@@ -36,11 +36,10 @@ export function OutgoingEditor(props: Props) {
   const title = text(id ? 'editRule' : 'newRule')
   const objects = catalog.data?.items.filter(item => item.object !== 'User' && item.actions.includes('read')) ?? []
   const error = catalog.error ?? result.error
-  if (error || catalog.isPending || id && result.isPending || !objects.length) {
+  if (error || catalog.isPending || id && result.isPending) {
     return <SettingsDialog title={title} dark={dark} onClose={close}>
       {error ? <Alert tone="error" dark={dark} title={problem(error)} /> :
-        catalog.isPending || id && result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-          <Alert tone="warning" dark={dark} title={t('denied')} />}
+        <ShellLoading>{t('loading')}</ShellLoading>}
     </SettingsDialog>
   }
   return <RuleForm {...props} objects={objects.map(item => ({ ...item, label: item.label || item.object }))} title={title} savedRule={result.data} />
@@ -59,17 +58,24 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
       return settings
     }
     return {
-      label: '', object: objects[0].object, active: true, scope: 'record', trigger: { events: ['create'] },
+      label: '', object: objects[0]?.object ?? '', active: true, scope: objects.length ? 'record' : 'global',
+      trigger: objects.length ? { events: ['create'] } : {},
       http: { method: 'POST', origin: origins[0], url: { literal: '' }, bodyMode: 'none' },
     }
   })
-  const dirty = useDialogChanges(rule)
+  const [unfinished, count] = useState(0)
+  const register = useCallback(() => {
+    count(n => n + 1)
+    return () => count(n => n - 1)
+  }, [])
+  const dirty = useDialogChanges(rule) || !!unfinished
   const patch = (change: Partial<Settings>) => set(current => ({ ...current, ...change }))
   const { http, label, object, trigger, scope } = rule
-  const definition: Definition = { label, object, trigger, scope, start: '', nodes: {} }
-  const [source, select] = useState(triggerKind(definition))
+  const definition: Definition = { label, object, trigger, scope: scope === 'global' ? 'object' : scope, parameters: rule.parameters, start: '', nodes: {} }
+  const [source, select] = useState(() => triggerKind(definition) === 'subworkflow' ? 'action' : triggerKind(definition))
   const kinds = new Map([['context.actor', 'uuid'], ['context.id', 'uuid'], ['context.version', 'integer'],
     ['context.from', 'text'], ['context.to', 'text']])
+  for (const [name, param] of Object.entries(rule.parameters ?? {})) kinds.set('input.' + name, param.kind)
   const keys = availableReferences(definition, '')
   const labels = referenceLabels(definition, '', keys, w)
   const save = useMutation({
@@ -85,7 +91,10 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
     return !!origin && origins.includes(origin) && (keep || !!path && !/[?#\s\\]/.test(path) &&
       (/^\/(?!\/)/.test(path) || path === origin || path.startsWith(origin + '/')))
   }
-  const valid = label.trim() && objects.some(item => item.object === object) &&
+  const valid = label.trim() && !unfinished && (scope === 'global' ? source === 'action' : objects.some(item => item.object === object)) &&
+    (source === 'action' || triggerKind(definition) !== 'subworkflow') &&
+    (source !== 'action' || http.bodyMode !== 'changes') &&
+    (scope === 'record' || !['record', 'fields', 'changes'].includes(http.bodyMode ?? '')) &&
     validAddress(http.origin, rule.keepURL, url) && (!additional ||
       validAddress(additional.origin, additional.keepURL, additional.url?.literal)) &&
     (http.bodyMode !== 'fields' || !!http.bodyFields?.length) && (http.bodyMode !== 'raw' || !!http.rawBody)
@@ -139,9 +148,15 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
       <h3 className="font-semibold">{w('triggerSettings')}</h3>
       <WorkflowTriggerSettings outgoing dark={dark} csrfToken={csrfToken} items={objects} current="" value={definition}
         canRead={false} editAction={false} source={source} selectSource={select} change={d => patch({
-          label: d.label, object: d.object, scope: d.scope, trigger: d.trigger ?? {},
+          label: d.label, object: d.object, scope: !d.object ? 'global' : d.scope === 'record' ? 'record' : 'object',
+          trigger: d.trigger ?? {}, parameters: !d.trigger || triggerKind(d) === 'subworkflow' ? rule.parameters : undefined,
           ...d.object !== object && http.bodyFields ? { http: { ...http, bodyFields: [] } } : {},
         })} />
+      {source === 'action' && <PendingParameter value={register}>
+        <p className="text-sm text-muted">{w('manualRule')}</p>
+        <h3 className="font-semibold">{w('parameters')}</h3>
+        <ParameterFields dark={dark} objects={objects} value={rule.parameters ?? {}} change={parameters => patch({ parameters })} />
+      </PendingParameter>}
       <h3 className="font-semibold">{w('http')}</h3>
       <BindingSources value={{ keys, labels, kinds }}>
         <div className={inspectorGrid}>

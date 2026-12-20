@@ -214,7 +214,7 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 		}
 		var edit workflows.ActionEdit
 		raw, err := json.Marshal(body)
-		if len(body) != 3 || err != nil || jsonv2.Unmarshal(raw, &edit, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
+		if len(body) != 3 || body["revision"] == nil || body["settings"] == nil || err != nil || jsonv2.Unmarshal(raw, &edit, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
 			return Result{}, records.ErrInvalid
 		}
 		action, err := repo.SaveAction(ctx, p, path.ID, edit)

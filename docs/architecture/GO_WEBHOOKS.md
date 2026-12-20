@@ -4,7 +4,7 @@ The [Outgoing webhooks tab](INTEGRATIONS.md#api-key-lifecycle) lists independent
 
 ## Standalone rules
 
-A human session with [`admin/outgoing`](ACL.md#file-and-administration-permissions) can view the list and delivery history with `read`. The editor and mutations require `update`. Writes require the trusted origin and CSRF token. No API user, key or workflow is created. The [dialog](../../mp-frontend/src/workspace/OutgoingEditor.tsx) combines the automation trigger and HTTP request editors. Pick a readable object other than User, select an [automatic trigger](#automatic-triggers) and choose a [request body](#workflow-request-bodies). The recipient must be on the server's [approved origin list](#direct-workflow-requests). The direct request limits, allowed headers and transport checks apply here too.
+A human session with [`admin/outgoing`](ACL.md#file-and-administration-permissions) can view the list and delivery history with `read`. The editor and mutations require `update`. Writes require the trusted origin and CSRF token. No API user, key or workflow is created. The [dialog](../../mp-frontend/src/workspace/OutgoingEditor.tsx) combines the automation trigger and HTTP request editors. Choose an [automatic trigger](#automatic-triggers) or a [manual action](#named-actions) and a [request body](#workflow-request-bodies). Except for global actions, choose a readable object other than User. The recipient must be on the server's [approved origin list](#direct-workflow-requests). The direct request limits, allowed headers and transport checks apply here too.
 
 | Browser request under `/api/web/admin/outgoing` | Contract |
 | --- | --- |
@@ -40,13 +40,38 @@ A human session with [`admin/outgoing`](ACL.md#file-and-administration-permissio
 }
 ```
 
-The primary address uses `http.origin` and `http.url`. Set `primaryDisabled` to true to pause just that recipient. The optional `additional` address has its own approved origin, URL and explicit `active` switch. Omit it on replacement to remove the address. Both recipients use the same method, timeout, headers, body and [rate setting](#address-rate-limits). The rule's `active` switch governs automatic delivery to both. Directory rows include `primaryDisabled` when set and `additionalActive` when a second address exists.
+The primary address uses `http.origin` and `http.url`. Set `primaryDisabled` to true to pause just that recipient. The optional `additional` address has its own approved origin, URL and explicit `active` switch. Omit it on replacement to remove the address. Both recipients use the same method, timeout, headers, body and [rate setting](#address-rate-limits). The rule's `active` switch governs automatic and manual delivery to both. Directory rows include `primaryDisabled` when set and `additionalActive` when a second address exists.
 
 Use a literal path or a full URL at the chosen origin. The [rule service](../../mp-backend/internal/core/integrations/outgoing.go) encrypts the whole HTTP configuration with the [installation key](#recovery). It binds the ciphertext to the rule ID, revision, publisher and object. Saved settings omit the path, all header entries and custom bodies. On edit, keep the indicated `keepURL`, `keepHeaders` or `keepBody` flags to reuse the corresponding stored values. Omit a flag when supplying a replacement. An additional address has its own `keepURL` flag. Each saved URL stays bound to its slot and origin. Adding or replacing either URL requires supplying any private headers or custom body again, even when the new recipient starts disabled. Stale revisions return 409.
 
+## Named actions
+
+A rule can be the target of several [named actions](GO_WORKFLOWS.md#named-actions). To start only on demand choose **Action** as the trigger and save the rule with an empty `trigger` object. A compatible automatic rule can also receive manual commands. Watched fields and filters apply only to the automatic trigger. A button click never signals a record change.
+
+Choose **Add action** in the webhook list or select **Outgoing webhook** in **Workflow actions**. Saving requires permission to create or update the action and edit the rule. It takes effect immediately and preserves the rule revision, addresses and activation. A disabled rule, a rule without enabled recipients or a later incompatible edit prevents discovery and new launches. Use `outgoingId` in place of `process` on the [action settings API](GO_WORKFLOWS.md#named-actions). For example, submit this to `PUT /api/web/admin/workflow-actions/sendInvoices` for a saved record rule.
+
+```json
+{
+  "revision": 0,
+  "outgoingId": "f65c3888-3750-4b13-b142-022dab91952c",
+  "settings": {
+    "label": "Send invoices",
+    "scope": "selection",
+    "object": "Invoice",
+    "placements": ["button", "api"]
+  }
+}
+```
+
+A record rule accepts a record or an explicit selection on its object. Both supply a single record to each request, including `context.id`, `context.version` and any selected fields. The automatic JSON envelope uses `event: "action"`. **Changes only** requires a journal event and cannot be used here. Object scope supplies no record. For a command independent of any object, set `scope` to `global` and `object` to `""` on both the rule and the action. Global buttons appear in the navigation rail and never inherit an open record.
+
+Action-only rules can declare `parameters`. For instance, declare a required text input named `region` and include `{{input.region}}` in a custom body. A caller supplies `{"values":{"region":"north"}}`. For a manual launch `context.actor` identifies the caller. Before sending, the worker rechecks the publisher's rights and the caller's current access, including the API credential and input references.
+
+The [launch API](GO_WORKFLOWS.md#discover-and-invoke-actions) checks the placement, scopes, inputs and access to the entire selection before queuing any work. The [repository](../../mp-backend/internal/postgres/outgoing_actions.go) records one receipt and enqueues deliveries in selection order, one per record and enabled address, in the same transaction. Each address retains its own queue. Repeating the accepted request returns the same receipt, even after changing the action. The receipt identifies the command. Each individual delivery has its own idempotency key and appears in the rule's history.
+
 ## Preview and test
 
-In the [editor](../../mp-frontend/src/workspace/OutgoingExample.tsx), choose a sample record and select **Preview request**. A schedule has no record. Preview uses unsaved edits. Changing the settings or record clears the example. **Send test request** makes real requests, even when the rule or either address is disabled. Choose recipients that can safely process the example.
+In the [editor](../../mp-frontend/src/workspace/OutgoingExample.tsx), choose a sample record and select **Preview request**. Object and global scope have no sample record. For action-only rules, enter sample inputs in `values`. Preview uses unsaved edits. Changing the settings, inputs or record clears the example. **Send test request** makes real requests, even when the rule or either address is disabled. Choose recipients that can safely process the example.
 
 Both browser commands use the same fields as creation. Include `id` and `revision` together when editing a saved rule, using the same flags for private values as on save. Add `recordId` for record scope. Preview returns `preparedAt`, the selected record’s `version` when applicable, the method, headers, content type, rendered body and `items` with one entry per recipient. The server omits retained paths, headers and custom bodies. It supplies transport headers including a separate `Idempotency-Key` per recipient only when sending.
 
@@ -188,4 +213,4 @@ The timeout defaults to 10 seconds and can be reduced to any whole number of sec
 
 ## Recovery
 
-[`mpcrm migrate`](../../mp-backend/internal/app/installation.go) creates the private webhook key on first installation. Startup and `mpcrm migrate status` read the existing file. Back up `webhooks/key` on the installation state volume together with PostgreSQL, including the journal and queue. Protect that file separately. Schema migration creates the [standalone rule table](../../mp-backend/internal/postgres/outgoing.go) once and records its identity. The migration adds a webhook reference to the personal inbox and registers `mpcrm_records.http_quotas`. It stores only an address digest and the next eligible time. [Scheduled cleanup](GO_JOBS.md#execution-and-recovery) removes expired slots. Existing subscriptions and pending deliveries stay in place. A missing registered table stops reconciliation. The AES-GCM ciphertext in the subscription binds the endpoint and HMAC secret to the subscription, API key, object, event selection and origin. The database retains the HTTPS origin and a URL digest for duplicate detection. Restoring a different installation key prevents decryption. Restore the matching key or replace the affected rules or subscriptions. The service never sends unsigned events as a fallback.
+[`mpcrm migrate`](../../mp-backend/internal/app/installation.go) creates the private webhook key on first installation. Startup and `mpcrm migrate status` read the existing file. Back up `webhooks/key` on the installation state volume together with PostgreSQL, including the journal and queue. Protect that file separately. Schema migration creates the [standalone rule table](../../mp-backend/internal/postgres/outgoing.go) once and records its identity. The migration adds a webhook reference to the personal inbox and registers [outgoing action receipts](../OPERATIONS.md#updating-and-rolling-back) and `mpcrm_records.http_quotas`. The quota table stores only an address digest and the next eligible time. [Scheduled cleanup](GO_JOBS.md#execution-and-recovery) removes expired slots. Existing subscriptions and pending deliveries stay in place. A missing registered table stops reconciliation. The AES-GCM ciphertext in the subscription binds the endpoint and HMAC secret to the subscription, API key, object, event selection and origin. The database retains the HTTPS origin and a URL digest for duplicate detection. Restoring a different installation key prevents decryption. Restore the matching key or replace the affected rules or subscriptions. The service never sends unsigned events as a fallback.

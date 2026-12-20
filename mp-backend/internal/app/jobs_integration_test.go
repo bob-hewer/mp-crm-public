@@ -60,7 +60,7 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	handlers.RegisterRecovery(workflows.Group, workflows.JobKind, recordsRepo.RunWorkflow)
 	providers := webProviders(accounts, sessions, catalog, recordsRepo)
 	providers.Jobs = configured
-	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, providers, recordAPI{repository: recordsRepo, snapshot: catalog.Snapshot})
+	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, providers, recordAPI{repository: recordsRepo, keys: accounts, snapshot: catalog.Snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}

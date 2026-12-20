@@ -19,14 +19,16 @@ type ActionSettings struct {
 }
 
 type ActionEdit struct {
-	Revision int64          `json:"revision"`
-	Process  string         `json:"process"`
-	Settings ActionSettings `json:"settings"`
+	Revision   int64          `json:"revision"`
+	Process    string         `json:"process,omitempty"`
+	OutgoingID string         `json:"outgoingId,omitempty"`
+	Settings   ActionSettings `json:"settings"`
 }
 
 type ManagedAction struct {
-	Key       string `json:"key"`
-	Published int64  `json:"published"`
+	OutgoingLabel string `json:"outgoingLabel,omitempty"`
+	Key           string `json:"key"`
+	Published     int64  `json:"published"`
 	ActionEdit
 }
 

@@ -46,7 +46,7 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   navigation: SettingsItem
   admin: boolean; items: CatalogItem[]; workflowKey?: string; actionsOnly?: boolean
   canRead?: boolean; canCreate?: boolean; canUpdate?: boolean
-  canReadGraph?: boolean; canPublish?: boolean; canWebhook?: boolean; canAddAction?: boolean; canEditAction?: boolean
+  canEditOutgoing?: boolean; canReadGraph?: boolean; canPublish?: boolean; canWebhook?: boolean; canAddAction?: boolean; canEditAction?: boolean
 }
 // Removing a webhook from the draft must not bypass the active version's grant.
 function canPublishWorkflow(props: Props, webhook?: boolean) {
@@ -118,7 +118,8 @@ export function Workflows(props: Props) {
     if (!readable && (sourceKey || actionsOnly && !creatable)) return <Alert tone="error" dark={dark} title={t('denied')} />
     if (!key && !create) return actionSaved && <SaveFeedback dark={dark} tone="success" title={w('actionSaved')} />
     if (actionsOnly) return <WorkflowActionEditor key={key || 'new-action'} dark={dark} csrfToken={props.csrfToken} items={props.items}
-      initial={key} writable={props.admin || !!(key ? props.canUpdate : props.canCreate)} canReadGraph={readsGraph(props)}
+      initial={key} outgoingId={create ? z.guid().safeParse(params.get('outgoingId')).data : undefined}
+      canEditOutgoing={props.admin || !!props.canEditOutgoing} writable={props.admin || !!(key ? props.canUpdate : props.canCreate)} canReadGraph={readsGraph(props)}
       close={() => closeAction()} saved={() => closeAction(true)} />
     if (create && !template && readable && names.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
     if (sourceKey && (draft.isError || !draft.data)) {
@@ -303,7 +304,7 @@ function List(props: Props & { tab: string }) {
   // A failed refetch can retain the previous page after a grant was revoked.
   const denied = list.error instanceof RecordRequestError && [401, 403].includes(list.error.status)
   const rows = denied ? [] : list.data?.pages.flatMap(page => page.items).filter(row => !term ||
-    [title(row), row.key, row.process ?? '', row.button?.label ?? '', object(row), actionsOnly && row.scope ? w(row.scope) : '', status(row)]
+    [title(row), row.key, row.process ?? row.outgoingLabel ?? '', row.button?.label ?? '', object(row), actionsOnly && row.scope ? w(row.scope) : '', status(row)]
       .some(value => value.toLocaleLowerCase(locale).includes(term))) ?? []
   const columns: RecordColumns<Row>[number][] = [
     { id: 'name', header: w(actionsOnly ? 'actionName' : 'label'), cell: ({ row }) => title(row.original) },
@@ -311,13 +312,13 @@ function List(props: Props & { tab: string }) {
   ]
   if (actionsOnly) columns.push(
     { id: 'key', header: w('actionKey'), cell: ({ row }) => row.original.key },
-    { id: 'process', header: w('key'), cell: ({ row }) => row.original.process },
+    { id: 'process', header: w('actionTarget'), cell: ({ row }) => row.original.process || row.original.outgoingLabel || w('outgoing') },
     { id: 'scope', header: w('scope'), cell: ({ row }) => row.original.scope && w(row.original.scope) },
     { id: 'placements', header: w('actionPlacement'), cell: ({ row }) => row.original.placements?.map(w).join(' · ') },
     { id: 'position', header: w('position'), cell: ({ row }) => row.original.placements?.includes('button') ? row.original.button?.position ?? 0 : null },
   )
   else columns.push({ id: 'revision', header: w('revision'), cell: ({ row }) => row.original.revision })
-  columns.push({ id: 'status', header: w(actionsOnly ? 'automation' : 'status'), cell: ({ row }) => status(row.original) })
+  columns.push({ id: 'status', header: w('status'), cell: ({ row }) => status(row.original) })
   if (!actionsOnly && canPublishWorkflow(props)) columns.push(
     { id: 'activity', header: w('activity'), cell: ({ row: { original: row } }) => {
       const webhook = row.published ? row.publishedWebhook : row.previousVersion ? row.previousWebhook : row.webhook

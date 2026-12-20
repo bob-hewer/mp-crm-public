@@ -33,7 +33,7 @@ type Reveal = { value: string; keyId: string } & (
 
 type IntegrationProps = Props & {
   outgoing?: boolean; admin: boolean; canRead: boolean; canCreate: boolean; canManage: boolean
-  canReadHooks?: boolean; canEditHooks?: boolean
+  canReadHooks?: boolean; canEditHooks?: boolean; canAddAction?: boolean
 }
 
 export function Integrations(props: IntegrationProps) {

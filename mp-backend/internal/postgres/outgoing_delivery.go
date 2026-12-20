@@ -13,6 +13,7 @@ import (
 )
 
 type outgoingTicket struct {
+	LaunchID    string `json:"launchId,omitempty"`
 	Destination string `json:"destination"`
 	RuleID      string `json:"ruleId"`
 	Revision    int64  `json:"revision"`
@@ -81,7 +82,7 @@ func (r *RecordRepository) outgoingPayload(t *recordTx, job jobs.Job, ticket out
 	if err := t.validateOutgoing(rule, r.workflowRequests); err != nil {
 		return empty, err
 	}
-	payload, err := t.renderOutgoing(rule, actor, ticket, job.CreatedAt)
+	payload, err := t.renderOutgoing(rule, actor, ticket, job.CreatedAt, nil)
 	if err != nil {
 		return empty, err
 	}

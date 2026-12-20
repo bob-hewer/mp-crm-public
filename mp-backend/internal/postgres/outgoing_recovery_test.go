@@ -365,3 +365,77 @@ func TestOutgoingRecoveryAfterLostResponse(t *testing.T) {
 		t.Fatal("stale acknowledgement accepted", err)
 	}
 }
+
+func TestOutgoingActionRecovery(t *testing.T) {
+	ctx := t.Context()
+	s := pacedRequests(t)
+	rule := s.createRule(`{"label":"Sync","active":true,"scope":"global","object":"","trigger":{},
+ "parameters":{"region":{"kind":"text","required":true}},
+ "additional":{"active":true,"origin":"https://receiver.example.test","url":{"literal":"/backup"}},
+ "http":{"origin":"https://receiver.example.test","method":"POST","url":{"literal":"/regions"},"bodyMode":"raw","rawBody":"Sync {{input.region}}"}}`)
+	edit := workflows.ActionEdit{OutgoingID: rule.ID, Settings: workflows.ActionSettings{
+		Label: "Sync", Scope: "global", Placements: []string{"button", "api"}, Parameters: rule.Parameters,
+	}}
+	if _, err := s.SaveAction(ctx, s.admin, "sync", edit); err != nil {
+		t.Fatal(err)
+	}
+	var main []httpAttempt
+	receiver := s.workflowRequests.Send
+	s.workflowRequests.Send = func(ctx context.Context, id string, p workflows.HTTPPayload) (workflows.HTTPResponse, error) {
+		if string(p.Body) != "Sync north" {
+			t.Fatal("lost original launch input", string(p.Body))
+		}
+		return receiver(ctx, id, p)
+	}
+	s.reply = func(a httpAttempt) (workflows.HTTPResponse, error) {
+		if strings.HasSuffix(a.address, "/regions") {
+			main = append(main, a)
+			switch len(main) {
+			case 1:
+				return workflows.HTTPResponse{Status: 503}, nil
+			case 2:
+				return workflows.HTTPResponse{Status: 429, RetryAfter: "15"}, nil
+			}
+		}
+		return workflows.HTTPResponse{Status: 204}, nil
+	}
+	launch := func() workflows.Receipt {
+		t.Helper()
+		receipt, err := s.StartWorkflow(ctx, s.admin, "sync", "run", workflows.Input{Values: map[string]any{"region": "north"}}, "sync-north")
+		if err != nil || !records.ValidID(receipt.ID) {
+			t.Fatal("launch", receipt, err)
+		}
+		return receipt
+	}
+	receipt := launch()
+	first := s.claimDelivery()
+	var ticket outgoingTicket
+	if json.Unmarshal(first.Payload, &ticket) != nil || ticket.LaunchID != receipt.ID || ticket.Source != "action" || first.ID == receipt.ID {
+		t.Fatal("wrong launch or delivery identity")
+	}
+	if err := s.process(first); err != nil {
+		t.Fatal(err)
+	}
+	s.drainReady()
+	if len(s.attempts) != 2 || len(main) != 1 || s.attempts[1].id == first.ID || !strings.HasSuffix(s.attempts[1].address, "/backup") {
+		t.Fatal("backup address blocked or duplicated", s.attempts)
+	}
+	for _, wait := range []time.Duration{10 * time.Second, 15 * time.Second, time.Hour} {
+		if replay := launch(); replay != receipt {
+			t.Fatal("replay created another launch", replay)
+		}
+		s.advance(wait)
+	}
+	if len(main) != 3 || len(s.attempts) != 4 {
+		t.Fatal("wrong number of attempts", s.attempts)
+	}
+	for i, a := range main {
+		if a.id != first.ID || a.retry == nil || *a.retry != i {
+			t.Fatal("wrong action retry identity", i, a)
+		}
+	}
+	history, err := s.OutgoingHistory(ctx, s.admin, rule.ID)
+	if err != nil || len(history) != 2 || history[0].State != "delivered" || history[1].State != "delivered" {
+		t.Fatal("action recovery history", history, err)
+	}
+}

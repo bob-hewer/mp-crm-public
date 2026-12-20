@@ -23,7 +23,7 @@ import { WorkflowTargets } from './WorkflowTargets'
 
 const receipt = z.object({ version: z.int().positive() })
 export const actionSchema = receipt.extend({
-  key: name, object: z.string(), label: z.string(), scope: z.enum(actionScopes), inline: z.boolean().optional(),
+  key: name, object: z.string(), label: z.string(), scope: z.enum(actionScopes), outgoing: z.boolean().optional(), inline: z.boolean().optional(),
   parameters: parameters.optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
 })
 export const runSchema = z.object({
@@ -129,7 +129,7 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
     run.mutate({ action, id })
   }
   const message = run.error ? run.error instanceof RecordRequestError && run.error.status === 409
-    ? i18n._('flow.changed') : problem(run.error) : i18n._(run.isSuccess ? 'flow.started' : 'flow.pending')
+    ? i18n._('flow.changed') : problem(run.error) : i18n._(run.isSuccess ? run.variables?.action.outgoing ? 'workflows.webhookQueued' : 'flow.started' : 'flow.pending')
   return {
     launch, busy: run.isPending,
     feedback: !run.isIdle && <div className="flex items-center gap-1 text-sm">
@@ -355,6 +355,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
           <p className="text-sm whitespace-pre-wrap wrap-anywhere">{task.task.description}</p>}
         {answered ? <Alert tone="success" dark={dark} title={text('answered')} /> :
           withdrawn ? <Alert tone="info" dark={dark} title={i18n._('tasks.assignmentClosed')} /> :
+          started && action?.outgoing ? <Alert tone="success" dark={dark} title={w('webhookQueued')} /> :
           started ? <>
             <Alert tone="success" dark={dark} title={text('started')} />
             {action?.inline && <InlineForms dark={dark} csrfToken={csrfToken} root={started} close={close} />}
@@ -417,7 +418,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
                 onClick={() => submit.mutate(true)} />}
               {task.task?.decision !== 'approve' && <ButtonControl label={reject} appearance={{ ...input, tone: buttonTone(dark, 'red') }} disabled={pending || paused}
                 onClick={() => submit.mutate(false)} />}
-            </div> : <ButtonControl label={text(task ? 'answer' : validated ? 'start' : 'preview')}
+            </div> : <ButtonControl label={validated && action?.outgoing ? w('sendWebhook') : text(task ? 'answer' : validated ? 'start' : 'preview')}
               disabled={pending || invalidTargets || paused}
               appearance={main} onClick={() => submit.mutate(undefined)} />}
           </>}
