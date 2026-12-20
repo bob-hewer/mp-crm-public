@@ -5,6 +5,7 @@ import "context"
 // Config describes a private provider connection. Only public connection
 // identifiers, names and adapter types may be returned to an administrator.
 type Config struct {
+	OAuth   bool              `json:"oauth,omitempty"`
 	Type    string            `json:"type"`
 	Root    string            `json:"root"`
 	Options map[string]string `json:"options"`

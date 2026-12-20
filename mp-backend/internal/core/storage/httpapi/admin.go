@@ -19,6 +19,8 @@ type AdminProvider interface {
 // Admin keeps storage forms and operations independent from browser sessions,
 // origin checks, JSON decoding limits and the browser's response envelope.
 type Admin struct {
+	OAuth             *storage.OAuthFlows
+	Session           func(*http.Request) [32]byte
 	Probe             func(context.Context, string) (bool, error)
 	Status            func(context.Context, string) ([]storage.PurposeStatus, error)
 	Folders           storage.FolderBrowser
@@ -33,13 +35,14 @@ type Admin struct {
 const storagePrefix = "/admin/storage/"
 
 type connectionView struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Type string `json:"type"`
+	OAuth bool   `json:"oauth,omitempty"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Type  string `json:"type"`
 }
 
 func publicConnection(c storage.Connection) connectionView {
-	return connectionView{c.ID, c.Name, c.Type}
+	return connectionView{c.OAuth, c.ID, c.Name, c.Type}
 }
 
 type storageBinding struct {
@@ -56,6 +59,10 @@ func (a Admin) Match(path string) (string, func(http.ResponseWriter, *http.Reque
 	parts := strings.Split(rest, "/")
 	method := ""
 	switch {
+	case rest == "oauth":
+		method = "GET"
+	case rest == "oauth/start" || rest == "oauth/resume" || rest == "oauth/save" || rest == "oauth/cancel":
+		method = "POST"
 	case rest == "folders/list" || rest == "folders/create":
 		method = "POST"
 	case rest == "connections":
@@ -96,6 +103,8 @@ func (a Admin) serve(w http.ResponseWriter, r *http.Request, p access.Principal,
 		return a.Provider.WithSettingsAccess(ctx, p, action, fn)
 	}
 	switch {
+	case parts[0] == "oauth":
+		a.authorization(w, r, parts[len(parts)-1], authorized)
 	case parts[len(parts)-1] == "status":
 		if r.URL.RawQuery != "" || r.ContentLength != 0 {
 			a.Error(w, 400, "invalid_storage")

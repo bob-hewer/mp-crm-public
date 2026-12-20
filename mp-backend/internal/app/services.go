@@ -160,6 +160,7 @@ func (i installation) launchChecked(ctx context.Context, confirm func() error) (
 		providers.Jobs = adminJobs
 		providers.StorageStatus = files.Status
 		providers.StorageProbe = files.ProbeConnection
+		providers.StorageOAuth = storage.NewOAuthFlows(cfg.HTTPTrustedOrigin, adapters, storageRepo.GetConnection)
 		providers.StorageFolders = adapters
 		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)
 		data.storage = fileAPI(files, store)

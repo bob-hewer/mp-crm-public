@@ -29,7 +29,7 @@ func (p *GoogleDrive) googleFolderAccess(ctx context.Context, c storage.Config) 
 		return storage.ErrUnavailable
 	}
 	drive, _ := doc["driveId"].(string)
-	if doc["id"] != id || drive == "" || !listableDriveFolder(doc) {
+	if doc["id"] != id || drive == "" && !c.OAuth || !listableDriveFolder(doc) {
 		return storage.ErrUnavailable
 	}
 	if c.Root == "" {
