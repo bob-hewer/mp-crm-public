@@ -600,6 +600,10 @@ func TestWebContract(t *testing.T) {
 		t.Fatal("missing card view signal")
 	}
 	delete(editor["properties"].(obj), "observeView")
+	if field, ok := editor["properties"].(obj)["assigneeField"].(obj); !ok || field["type"] != "string" {
+		t.Fatal("missing responsible user field")
+	}
+	delete(editor["properties"].(obj), "assigneeField")
 	if view := op("/records/{object}/{id}/view", "post"); !strings.Contains(dump(view["parameters"]), "Idempotency-Key") || dump(view["security"]) != `[{"csrf":[],"session":[]}]` {
 		t.Fatal(view)
 	}

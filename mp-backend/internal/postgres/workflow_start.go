@@ -112,8 +112,14 @@ func (t *recordTx) requestPipelineWorkflow(key string, ref records.Ref, from, to
 	f.Put("context.id", "uuid", ref.ID)
 	f.Put("context.from", "text", from)
 	f.Put("context.to", "text", to)
-	_, err = t.beginProcess(d, f, launch{Cause: "pipeline:" + t.workflowCause, Depth: t.workflowDepth})
-	return err
+	if _, err = t.beginProcess(d, f, launch{Cause: "pipeline:" + t.workflowCause, Depth: t.workflowDepth}); err != nil {
+		return err
+	}
+	// The transition is also a record update. Keep the hook's from/to
+	// context when a second condition matches the same journal entry.
+	change := t.trackChange(ref)
+	change.pipelineStarts = append(change.pipelineStarts, key)
+	return nil
 }
 
 func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal, key, mode string, input workflows.Input, request string) (out workflows.Receipt, err error) {

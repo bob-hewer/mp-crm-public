@@ -97,6 +97,9 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 			}
 			field.Settings["translations"], _ = json.Marshal(captions)
 		}
+		if t.actor.KeyID == "" && key == t.decisions[object].AssigneeField() && t.relationIdentityVisible(object, key, metadata.AnyScope) {
+			view.AssigneeField = key
+		}
 		if key == t.cat.TagField(object) {
 			view.TagField = key
 		}

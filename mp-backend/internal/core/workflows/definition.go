@@ -148,20 +148,27 @@ type Node struct {
 	Task        Task         `json:"task,omitzero"`
 }
 
+type EventCondition struct {
+	Events       []string        `json:"events,omitempty"`
+	Fields       []string        `json:"fields,omitempty"`
+	FieldMode    string          `json:"fieldMode,omitempty"`
+	Filter       json.RawMessage `json:"filter,omitempty"`
+	BeforeFilter json.RawMessage `json:"beforeFilter,omitempty"`
+	RelationKey  string          `json:"relationKey,omitempty"`
+	TargetKey    string          `json:"targetKey,omitempty"`
+}
+
+// The embedded condition is the original single-condition wire format.
 type Trigger struct {
-	Events          []string        `json:"events,omitempty"`
-	Fields          []string        `json:"fields,omitempty"`
-	FieldMode       string          `json:"fieldMode,omitempty"`
-	Filter          json.RawMessage `json:"filter,omitempty"`
-	RelationKey     string          `json:"relationKey,omitempty"`
-	TargetKey       string          `json:"targetKey,omitempty"`
-	DateField       string          `json:"dateField,omitempty"`
-	OffsetSeconds   int             `json:"offsetSeconds,omitempty"`
-	StartAt         string          `json:"startAt,omitempty"`
-	IntervalSeconds int             `json:"intervalSeconds,omitempty"`
-	Cron            string          `json:"cron,omitempty"`
-	Zone            string          `json:"zone,omitempty"`
-	Pipeline        bool            `json:"pipeline,omitempty"`
+	EventCondition
+	Conditions      []EventCondition `json:"conditions,omitempty"`
+	DateField       string           `json:"dateField,omitempty"`
+	OffsetSeconds   int              `json:"offsetSeconds,omitempty"`
+	StartAt         string           `json:"startAt,omitempty"`
+	IntervalSeconds int              `json:"intervalSeconds,omitempty"`
+	Cron            string           `json:"cron,omitempty"`
+	Zone            string           `json:"zone,omitempty"`
+	Pipeline        bool             `json:"pipeline,omitempty"`
 	// An incoming hook is bound to one API identity across rotations.
 	WebhookKey string `json:"webhookKey,omitempty"`
 }

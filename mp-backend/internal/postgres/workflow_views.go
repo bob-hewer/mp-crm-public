@@ -4,19 +4,23 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 )
 
 // Only the browser's explicit card-open command represents a view. Fetching
 // records for grids, prefetch, refresh and workflow reads has no side effects.
 func (t *recordTx) viewWorkflows(object string) ([]process, error) {
 	rows, err := t.Query(t.ctx, activeProcesses+`
- WHERE v.definition->>'object'=$1 AND (v.definition->'trigger'->'events') ? 'read'
+ WHERE v.definition->>'object'=$1 AND (
+ (v.definition->'trigger'->'events') ? 'read' OR
+ (v.definition->'trigger'->'conditions') @> '[{"events":["read"]}]'::jsonb)
  ORDER BY v.key`, object)
 	if err != nil {
 		return nil, err
@@ -37,13 +41,23 @@ func (t *recordTx) viewWorkflows(object string) ([]process, error) {
 			}
 			return nil, err
 		}
-		if err := t.checkEventTrigger(d.Definition); err != nil {
-			if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) || errors.Is(err, records.ErrInvalid) {
+		var eligible []workflows.EventCondition
+		for _, condition := range d.Trigger.EventConditions() {
+			if !slices.Contains(condition.Events, "read") {
 				continue
 			}
-			return nil, err
+			if err := t.checkEventCondition(object, condition); err != nil {
+				if unavailableEventCondition(err) {
+					continue
+				}
+				return nil, err
+			}
+			eligible = append(eligible, condition)
 		}
-		allowed = append(allowed, d)
+		if len(eligible) > 0 {
+			d.Trigger.Conditions = eligible
+			allowed = append(allowed, d)
+		}
 	}
 	return allowed, nil
 }
@@ -68,8 +82,9 @@ func (r *RecordRepository) ObserveRecord(ctx context.Context, p access.Principal
 		cmd := records.ReplayCommand{Key: request, Action: "read", Object: ref.Object,
 			Fingerprint: sha256.Sum256([]byte("view/" + ref.Object + "/" + ref.ID))}
 		_, err = t.replay(cmd, func(records.Repository, *metadata.Catalog) (records.MutationResponse, error) {
+			opening := &pendingChange{Action: "read", ID: ref.ID, Object: ref.Object}
 			for _, d := range defs {
-				match, err := t.matchesEventFilter(ref, d.Trigger, false)
+				match, err := t.matchesWorkflowEvent(opening, d.Trigger)
 				if err != nil {
 					return records.MutationResponse{}, err
 				}

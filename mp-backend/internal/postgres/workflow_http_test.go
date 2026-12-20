@@ -148,7 +148,10 @@ func TestWorkflowHTTPChangesAfterApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.publish("changed", `{"label":"Notify","object":"Note","scope":"record","trigger":{"events":["update"],"fields":["qty"]},"start":"review","nodes":{
+	f.publish("changed", `{"label":"Notify","object":"Note","scope":"record","trigger":{"conditions":[
+		{"events":["update"],"fields":["qty"]},
+		{"events":["update"],"beforeFilter":{"field":"qty","op":"eq","value":42}}
+	]},"start":"review","nodes":{
 	"review":{"kind":"approval","assignee":{"ref":"context.actor"},"next":"split","else":"done"},
 	"split":{"kind":"parallel","branches":[
 		{"start":"send","nodes":{"send":{"kind":"http","http":{"origin":"https://api.example.org","method":"POST","url":{"literal":"/notes"},"bodyMode":"changes"}}}},

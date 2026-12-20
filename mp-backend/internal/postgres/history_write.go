@@ -22,13 +22,14 @@ type historyValues struct {
 }
 
 type pendingChange struct {
-	projecting   bool
-	Object       string        `json:"object_key"`
-	ID           string        `json:"record_id"`
-	Action       string        `json:"action"`
-	PurgeVersion int64         `json:"purge_version,omitempty"`
-	Before       historyValues `json:"values_before"`
-	After        historyValues `json:"values_after"`
+	pipelineStarts []string
+	projecting     bool
+	Object         string        `json:"object_key"`
+	ID             string        `json:"record_id"`
+	Action         string        `json:"action"`
+	PurgeVersion   int64         `json:"purge_version,omitempty"`
+	Before         historyValues `json:"values_before"`
+	After          historyValues `json:"values_after"`
 }
 
 // Savepoints may extend the baseline of a record already changed by the
@@ -38,6 +39,7 @@ func (t *recordTx) cloneHistory() map[string]*pendingChange {
 	history := maps.Clone(t.history)
 	for id, change := range history {
 		c := *change
+		c.pipelineStarts = slices.Clone(change.pipelineStarts)
 		c.Before.Columns = maps.Clone(change.Before.Columns)
 		c.Before.Links = maps.Clone(change.Before.Links)
 		c.After.Columns = maps.Clone(change.After.Columns)
@@ -320,7 +322,7 @@ func (t *recordTx) flushHistory() error {
 	readFavorites(&reads, ids, actor, &favorites)
 	readWebhookInterest(&reads, keys, kinds, &webhooks)
 	if linksChanged {
-		kinds = append(kinds, "relate", "unrelate")
+		kinds = append(kinds, "relate", "unrelate", "assigned")
 	}
 	defs := t.workflowTriggers(&reads, keys, kinds)
 	if err := t.SendBatch(t.ctx, &reads).Close(); err != nil {
