@@ -2805,3 +2805,96 @@ test('automatic booking waits for the backlog choice before moving a dated task 
   await expect(lane).toContainText('Rehearsal')
   expect(row.version).toBe(5)
 })
+
+test('the branch editor confirms detaching a subtask and moves its whole subtree with one versioned command', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const leaf = '476d662a-0e46-4595-b23b-6225a6f4e9ac'
+  const board = '59907ccb-ade2-4aad-8c72-3f61c68d48ac'
+  const origin = { listId: list, listName: 'Album' }
+  const target = { listId: folder, listName: 'Release' }
+  const branch = [
+    { id: task, version: 4, relationAccess: { list: { canOpen: true }, parentTask: { canOpen: true } },
+      values: { ...origin, name: 'Mix', parentTaskId: previous, parentTaskName: 'Track', boardId: null } },
+    { id: member, version: 3, values: { ...origin, name: 'Vocals', parentTaskId: task, boardId: board, boardName: 'Sessions' } },
+    { id: leaf, version: 2, values: { ...origin, name: 'Harmonies', parentTaskId: member, boardId: null } },
+  ]
+  const moved = branch.map((row, index) => ({ id: row.id, version: row.version + 1, values: {
+    ...row.values, ...target, boardId: null, boardName: null, ...(!index && { parentTaskId: null, parentTaskName: null }),
+  } }))
+  let commits = 0
+  let stale = true
+  const proposals: unknown[] = []
+  await page.route(/\/api\/web\/(records|tasks)(\/.*)?$/, route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname.slice('/api/web/'.length)
+    const send = (json: object) => route.fulfill({ json })
+    switch (path) {
+      case 'records': return send({ revision: 'r', items: [{ object: 'Task', actions, navigation: true }] })
+      case 'records/Task/schema': return send({ ...schema, fields: { ...schema.fields,
+        parentTask: relation('parentTask', 'Task'), board: relation('board', 'TaskBoard'),
+      } })
+      case 'records/TaskList/schema': case 'records/TaskBoard/schema':
+        return send({ ...shared, object: path.split('/')[1], fields: { name: field('name') } })
+      case 'records/TaskList/query': return send({ items: [{ id: folder, version: 1, values: { name: 'Release' } }] })
+      case 'records/Task/query': return send({ items: [branch[0]] })
+      case 'records/Task/capabilities': return send({ revision: 'r', items: branch.map(({ id, version }) => ({ id, version, actions })) })
+      case 'tasks/query': {
+        const query = req.postDataJSON()
+        if (query.scope === 'subtree') {
+          expect(query.id).toBe(task)
+          return send({ items: branch.slice(1) })
+        }
+        return send({ items: commits ? moved : branch })
+      }
+      case 'tasks/preview':
+        proposals.push(req.postDataJSON().changes)
+        return send({ items: moved })
+      case 'tasks/apply':
+        expect(req.headers()['idempotency-key']).toBeTruthy()
+        expect(req.postDataJSON().changes).toEqual(proposals.at(-1))
+        if (stale) {
+          stale = false
+          branch[2].version++
+          moved[2].version++
+          return route.fulfill({ status: 409, json: { error: 'version_conflict' } })
+        }
+        commits++
+        return send({ items: moved })
+      default: return route.fallback()
+    }
+  })
+  await page.goto('/crm/tasks/all')
+  const dialog = page.getByRole('dialog', { name: 'Move branch' })
+  const move = dialog.getByRole('button', { name: 'Detach and move' })
+  for (const cancel of [true, false]) {
+    await page.getByRole('button', { name: 'Task actions · Mix' }).click()
+    await page.getByRole('menuitem', { name: 'Move branch' }).click()
+    await dialog.getByRole('group', { name: 'Task list' }).getByRole('button', { name: 'Clear' }).click()
+    await dialog.getByRole('combobox', { name: 'Task list' }).click()
+    await page.getByRole('option', { name: 'Release' }).click()
+    await dialog.getByRole('button', { name: 'Preview changes' }).click()
+    await expect(dialog).toContainText('Harmonies')
+    await expect(move).toBeVisible()
+    expect(proposals.at(-1)).toEqual([
+      { id: task, version: 4, values: { listId: folder, parentTaskId: null } },
+      { id: member, version: 3, values: { listId: folder, boardId: null } },
+      { id: leaf, version: 2, values: { listId: folder } },
+    ])
+    expect(commits).toBe(0)
+    if (cancel) {
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await page.getByRole('button', { name: 'Leave without saving' }).click()
+    } else {
+      await move.click()
+      await expect(dialog).toContainText('The data has changed')
+      await expect(move).toHaveCount(0)
+      expect(commits).toBe(0)
+      await dialog.getByRole('button', { name: 'Preview changes' }).click()
+      await expect(move).toBeVisible()
+      expect(proposals.at(-1)).toContainEqual({ id: leaf, version: 3, values: { listId: folder } })
+      await move.click()
+    }
+    await expect(dialog).toHaveCount(0)
+  }
+  expect(commits).toBe(1)
+})
