@@ -88,6 +88,8 @@
   "tasks.TaskBoard": "Boards",
   "tasks.TaskType": "Task types",
   "tasks.preview": "Preview changes",
+  "tasks.detachParent": "Moving this branch to another list will detach it from its current parent.",
+  "tasks.detachMove": "Detach and move",
   "tasks.proposal": "Proposed changes",
   "tasks.revise": "Edit",
   "tasks.confirm": "Apply changes",

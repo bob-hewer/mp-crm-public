@@ -128,8 +128,17 @@ type taskScope struct {
 	direct, childrenOf, successorsOf, lists, boards, types []string
 }
 
+// A parent change can change CRM ownership for an entire branch, including
+// rows the editor cannot see. $1 holds direct edits, $2 the changed roots.
+func affectedTaskIDs() string {
+	return `WITH RECURSIVE branch(id) AS (
+		SELECT unnest($2::text[])::uuid
+		UNION SELECT child.id FROM ` + objectTable("Task") + ` child JOIN branch b ON child.` + attr("parentTaskId") + `=b.id)
+		SELECT id FROM branch UNION ALL SELECT unnest($1::text[])::uuid`
+}
+
 func (t *recordTx) validateTaskChanges() error {
-	if err := t.validateTaskGraph(); err != nil {
+	if err := t.validateTaskGraph(false); err != nil {
 		return err
 	}
 	var direct, branches []string
@@ -148,7 +157,7 @@ func (t *recordTx) validateTaskChanges() error {
 
 // Archive restore also validates the graph, before historical accounts and
 // their permissions are installed. It does not make new assignments.
-func (t *recordTx) validateTaskGraph() error {
+func (t *recordTx) validateTaskGraph(restoring bool) error {
 	if err := t.validateTaskStages(); err != nil {
 		return err
 	}
@@ -280,13 +289,19 @@ func (t *recordTx) validateTaskGraph() error {
 		boardScope += " OR (x.board IS DISTINCT FROM l." + attr("boardId") + " AND " + pinnedTaskBoard("x.board") + ")"
 		boardScope = "(" + owner + " IS NOT NULL AND " + owner + " IS DISTINCT FROM x.list) OR (" + owner + " IS NULL AND (" + boardScope + "))"
 	}
+	// A type can require a board even when list membership is optional.
+	// Retain unplaced legacy records during import until a new placement.
+	typeMismatch := "x.board IS DISTINCT FROM y." + attr("boardId")
+	if restoring {
+		typeMismatch = "x.board IS NOT NULL AND " + typeMismatch
+	}
 	check(destination, "task_destination", `SELECT EXISTS(SELECT FROM affected x
  LEFT JOIN `+objectTable("TaskList")+` l ON `+activeKeyPredicate("TaskList", "l")+` l.id=x.list
  LEFT JOIN `+objectTable("TaskBoard")+` b ON `+activeKeyPredicate("TaskBoard", "b")+` b.id=x.board
  LEFT JOIN `+objectTable("TaskType")+` y ON `+activeKeyPredicate("TaskType", "y")+` y.id=x.typ
  WHERE (x.list IS NOT NULL AND l.id IS NULL) OR (x.typ IS NOT NULL AND y.id IS NULL)
  OR (x.board IS NOT NULL AND b.id IS NULL) OR (`+boardScope+`)
- OR (y.`+attr("boardId")+` IS NOT NULL AND x.board<>y.`+attr("boardId")+`))`)
+ OR (y.`+attr("boardId")+` IS NOT NULL AND `+typeMismatch+`))`)
 	check(assignment, "task_assignment", `SELECT EXISTS(SELECT FROM affected x JOIN `+objectTable("TaskList")+` l ON l.id=x.list
  WHERE x.assignee IS NOT NULL AND NOT `+t.taskListAllows("l", "x.assignee")+`)`)
 	check(outcome, "task_outcome", `SELECT EXISTS(SELECT FROM affected x

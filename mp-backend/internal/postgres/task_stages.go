@@ -77,18 +77,28 @@ func (t *recordTx) taskPlacements(input *records.Graph) (*records.Graph, error) 
 			if err := t.planningRead("TaskStage", []string{id}, "boardId", "outcome"); err != nil {
 				return nil, err
 			}
-			var state string
-			err := t.QueryRow(t.ctx, "SELECT coalesce(s."+attr("outcome")+",'open') FROM "+objectTable("TaskStage")+" s WHERE "+activeKeyPredicate("TaskStage", "s")+" s.id=$1 FOR SHARE OF s", id).Scan(&state)
+			var state, previous string
+			err := t.QueryRow(t.ctx, `SELECT coalesce(s.`+attr("outcome")+`,'open'),coalesce(x.`+attr("status")+`,'')
+				FROM `+objectTable("TaskStage")+` s LEFT JOIN `+objectTable("Task")+` x ON x.id=$2
+				WHERE `+activeKeyPredicate("TaskStage", "s")+` s.id=$1 FOR SHARE OF s`, id, rec.Ref().ID).Scan(&state, &previous)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, taskInvalid("task_stage")
 			}
 			if err != nil {
 				return nil, err
 			}
-			if status, supplied := values["status"]; supplied && status != state && !rec.IsDraft() {
+			// Both unfinished states fit an open column. Entering it must
+			// not restart work or take a task out of the board's WIP count.
+			status, supplied := values["status"]
+			if state == "open" && (status == "in_progress" || !supplied && previous == "in_progress") {
+				state = "in_progress"
+			}
+			if supplied && status != state && !rec.IsDraft() {
 				return nil, taskInvalid("task_stage")
 			}
-			patch["status"] = state
+			if rec.IsDraft() || state != previous {
+				patch["status"] = state
+			}
 		} else if !explicit && !rec.IsDraft() {
 			// Internal graph commands need not carry the full original row.
 			var clear bool
@@ -174,7 +184,8 @@ func taskStageValidationSQL(touched, columns, moved []string) (string, []any) {
 		scope = append(scope, "t."+attr("stageId")+"=ANY("+addArg(&args, columns)+"::text[]::uuid[])")
 	}
 	invalid := `(t.` + attr("stageId") + ` IS NOT NULL AND
-    (s.id IS NULL OR t.` + attr("boardId") + ` IS DISTINCT FROM s.board OR t.` + attr("status") + ` IS DISTINCT FROM s.state))`
+    (s.id IS NULL OR t.` + attr("boardId") + ` IS DISTINCT FROM s.board OR
+    CASE WHEN t.` + attr("status") + `='in_progress' THEN 'open' ELSE t.` + attr("status") + ` END IS DISTINCT FROM s.state))`
 	// Board moves and creations are always a subset of touched tasks.
 	if len(moved) > 0 {
 		invalid += ` OR (t.id=ANY(` + addArg(&args, moved) + `::text[]::uuid[]) AND t.` + attr("stageId") + ` IS NULL
