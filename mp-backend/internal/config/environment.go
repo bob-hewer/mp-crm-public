@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,21 +21,76 @@ type Variable struct {
 	Value      *string `json:"value,omitempty"`
 	Configured *bool   `json:"configured,omitempty"`
 	Pending    *string `json:"pending"`
+	OAuthReady *bool   `json:"oauthReady,omitempty"`
+}
+
+type oauthClient struct{ id, secret string }
+
+var oauthProviders = [...]struct{ name, id, secret string }{
+	{"google", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"},
+	{"yandex", "YANDEX_OAUTH_CLIENT_ID", "YANDEX_OAUTH_CLIENT_SECRET"},
+}
+
+var oauthToken = regexp.MustCompile(`^[!-~]+$`)
+
+func (s *startup) oauthClients() (map[string]oauthClient, error) {
+	clients := make(map[string]oauthClient)
+	for _, provider := range oauthProviders {
+		start := len(s.rows)
+		client := oauthClient{s.public(provider.id, ""), s.secret(provider.secret)}
+		for _, setting := range []struct{ name, value string }{{provider.id, client.id}, {provider.secret, client.secret}} {
+			_, replaced := s.overrides[setting.name]
+			if setting.value == "" && !replaced {
+				continue
+			}
+			if len(setting.value) > 1024 || !oauthToken.MatchString(setting.value) {
+				return nil, &InvalidSetting{Name: setting.name}
+			}
+		}
+		clients[provider.name] = client
+		ready := client.id != "" && client.secret != ""
+		for i := start; i < len(s.rows); i++ {
+			s.rows[i].Apply = "live"
+			s.rows[i].OAuthReady = &ready
+		}
+	}
+	return clients, nil
 }
 
 // Each consumer explicitly selects a public or a secret input. Never enumerate
 // the process environment or keep the dotenv document in the serving router.
 type startup struct {
-	file map[string]string
-	rows []Variable
+	file      map[string]string
+	original  map[string]input
+	frozen    bool
+	overrides map[string]string
+	rows      []Variable
+}
+
+type input struct {
+	Value  string `json:"value"`
+	Source string `json:"source"`
 }
 
 func (s *startup) lookup(name, fallback string) (string, string) {
-	if v, ok := os.LookupEnv(name); ok {
-		return v, "process"
+	// Capture only named inputs. A hot save must not accidentally pick up
+	// changes to the original file or process since startup.
+	in := s.original[name]
+	if !s.frozen {
+		if v, ok := os.LookupEnv(name); ok {
+			in = input{v, "process"}
+		} else if v, ok := s.file[name]; ok {
+			in = input{v, "file"}
+		}
+		if s.original != nil {
+			s.original[name] = in
+		}
 	}
-	if v, ok := s.file[name]; ok {
-		return v, "file"
+	if v, ok := s.overrides[name]; ok {
+		return v, "override"
+	}
+	if in.Source != "" {
+		return in.Value, in.Source
 	}
 	return fallback, "default"
 }
@@ -129,7 +185,7 @@ func (s *startup) deployment(path string, postgresPort, redisPort int) {
 
 	// The config file selector, XDG directories and rclone CA paths are read
 	// directly from the process. A native dotenv file cannot override them.
-	process := startup{}
+	process := startup{original: s.original, frozen: s.frozen}
 	if path != "" {
 		s.rows = append(s.rows, Variable{Name: "MPCRM_ENV_FILE", Source: "argument", Value: &path, Default: new(string), Apply: "restart"})
 	} else {

@@ -168,6 +168,31 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         expect(await hasCell('DB_PASSWORD', /^(Configured|Задан)$/)).toBe(true)
         expect(await hasCell('WORKFLOW_HTTP_ORIGINS', /^(Default|По умолчанию)$/)).toBe(true)
 
+        const client = 'GOOGLE_OAUTH_CLIENT_ID'
+        const secret = 'GOOGLE_OAUTH_CLIENT_SECRET'
+        const sample = crypto.randomUUID()
+        const saveSettings = async () => {
+          const response = page.waitForResponse(r => r.url().endsWith('/api/web/admin/environment') && r.request().method() === 'PUT')
+          await page.getByTestId('work-area').getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+          const result = await response
+          expect(result.status()).toBe(200)
+          expect((await result.text()).includes(sample)).toBe(false)
+        }
+        const ready = variables.getByText(/^(OAuth configured|OAuth настроен)$/)
+        await variables.getByLabel(client, { exact: true }).fill('sample-' + marker)
+        await enterCredential(variables.getByLabel(secret, { exact: true }), sample)
+        await saveSettings()
+        await expect(ready).toHaveCount(1)
+        expect(await hasCell(secret, /^(Configured|Задан)$/)).toBe(true)
+        expect((await variables.getByLabel(secret, { exact: true }).inputValue()).length).toBe(0)
+        for (const name of [client, secret]) {
+          const row = variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
+          await row.getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
+        }
+        await saveSettings()
+        await expect(ready).toHaveCount(0)
+        expect(await hasCell(secret, /^(Not configured|Не задан)$/)).toBe(true)
+
         // The isolated installation probe created this record before restart.
         // Leave manually supplied local accounts and their data untouched.
         const catalog = page.waitForResponse('**/api/web/records')

@@ -26,6 +26,7 @@ var browserOperations = []endpoint{
 	{"POST", "/iam/logout", "Revoke the current session", "204", ""},
 	{"POST", "/admin/iam/login-ip/reset", "Clear login restrictions for an IP address", "204", "IPReset"},
 	{"GET", "/admin/environment", "Read installation variables as a human administrator", "200", ""},
+	{"PUT", "/admin/environment", "Apply a validated set of installation changes as a human administrator", "200", "InstallationChanges"},
 	{"GET", "/admin/metadata", "Read metadata manager view and revision", "200", ""},
 	{"POST", "/admin/metadata", "Publish an object batch at the observed revision", "200", "Publication"},
 	{"GET", "/admin/acl/roles/{key}", "Read a role definition and revision", "200", ""},
