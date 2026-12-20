@@ -101,6 +101,14 @@ A successful upload can return the following body.
 
 Errors have the existing v1 JSON envelope, for example `{"error":{"code":"FORBIDDEN","message":"File access is forbidden."}}`. Provider errors, credentials and filesystem paths are withheld. There are no connection-management operations in v1.
 
+## Connection catalog
+
+The [Storage page](../../mp-frontend/src/workspace/Storage.tsx) uses two routes and the same [web API](#administrator-web-api). **Integrations → Storage** (`/crm/storage-connections`) manages shared connections. **System → Storage** (`/crm/storage`) selects destinations for each purpose. Both routes use `admin/storage` independently of API key permissions. Reading the directory and current assignments requires `read`. Creating a connection, replacing credentials and removing an unused connection require `update`. The directory lists saved connections even when their provider has no setup tile. Opening it never contacts the provider or requests sign-in.
+
+Select a [provider tile](../../mp-frontend/src/workspace/ProviderCatalog.tsx) to open a new S3, WebDAV or Google Drive form. Selecting it again starts a separate connection. Use **Add local folder** to register another directory on the installation disk. The Google Drive form reads a [service account JSON file](STORAGE_ADAPTERS.md#google-drive) up to 16 KiB into the dialog. Select a [shared drive or folder](#browse-and-create-cloud-folders) by ID. Replacing the file clears that choice. Existing Yandex Disk connections still support credential replacement for the same destination. Draft credentials stay out of the query cache and browser storage.
+
+Saving refreshes the directory without writing assignments. Failed submissions keep the form open for correction. The list hides removal for the built-in disk and disables it for assigned destinations. Other rows require confirmation. The server also protects earlier files and pending repairs, even after reassignment.
+
 ## Administrator web API
 
 All operations require a human browser session. Administrators have access, and other users need the appropriate `admin/storage` grant for reading or changing settings. Mutations also require the trusted browser origin and the current session's `X-CSRF-Token`. Send `Content-Type: application/json` when a body is required. See the [web session contract](../ARCHITECTURE.md#browser-and-integration-api-contracts). Bearer credentials cannot call these routes.

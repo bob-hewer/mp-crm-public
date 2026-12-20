@@ -1,12 +1,53 @@
 package web
 
 import (
+	"errors"
 	"net/http"
+	"strconv"
 
+	"mpcrm/internal/config"
 	"mpcrm/internal/iam"
+	"mpcrm/internal/utils/jsonutil"
 )
 
-func (rt *Router) readEnvironment(w http.ResponseWriter, r *http.Request, p iam.Principal) {
+// The router can publish and edit the projection, but cannot read credentials.
+type EnvironmentSettings interface {
+	Environment() (string, []config.Variable)
+	Save(string, []config.Change) (string, []config.Variable, error)
+}
+
+type environmentRequest struct {
+	revision string
+	changes  []config.Change
+}
+
+// Require a unique target and exactly one operation, including for secrets.
+func (in *environmentRequest) UnmarshalJSON(raw []byte) error {
+	body, err := jsonutil.ParseObject(raw)
+	revision, _ := body["revision"].(string)
+	changes, _ := body["changes"].([]any)
+	if err != nil || len(body) != 2 || revision == "" || len(changes) == 0 {
+		return config.ErrInvalidChange
+	}
+	in.revision = revision
+	for _, item := range changes {
+		change, _ := item.(map[string]any)
+		name, _ := change["name"].(string)
+		if len(change) != 2 || name == "" {
+			return config.ErrInvalidChange
+		}
+		if value, ok := change["value"].(string); ok {
+			in.changes = append(in.changes, config.Change{Name: name, Value: &value})
+		} else if change["reset"] == true {
+			in.changes = append(in.changes, config.Change{Name: name, Reset: true})
+		} else {
+			return config.ErrInvalidChange
+		}
+	}
+	return nil
+}
+
+func (rt *Router) installationVariables(w http.ResponseWriter, r *http.Request, p iam.Principal) {
 	if rt.isAdministrator == nil {
 		reject(w, 503, "environment_unavailable")
 		return
@@ -24,5 +65,40 @@ func (rt *Router) readEnvironment(w http.ResponseWriter, r *http.Request, p iam.
 		reject(w, 503, "environment_unavailable")
 		return
 	}
-	reply(w, 200, rt.environment)
+	if r.URL.RawQuery != "" {
+		reject(w, 400, "invalid_environment")
+		return
+	}
+	var revision string
+	var rows []config.Variable
+	if r.Method == http.MethodGet {
+		revision, rows = rt.environment.Environment()
+	} else {
+		var body environmentRequest
+		if !decodeLimitedBody(w, r, &body, "invalid_environment", 32<<10) {
+			return
+		}
+		revision, rows, err = rt.environment.Save(body.revision, body.changes)
+		if err != nil {
+			var invalid *config.InvalidSetting
+			switch {
+			case errors.Is(err, config.ErrSettingsConflict):
+				reject(w, 409, "environment_conflict")
+			case errors.Is(err, config.ErrInvalidChange):
+				reject(w, 400, "invalid_environment")
+			case errors.As(err, &invalid):
+				reply(w, 400, map[string]any{"error": "invalid_environment", "issues": []map[string]string{
+					{"field": invalid.Name, "code": "invalid_oauth_credential"},
+				}})
+			default:
+				reject(w, 503, "environment_unavailable")
+			}
+			return
+		}
+	}
+	// A compressing proxy can rewrite a strong ETag. The browser needs the
+	// exact revision for the subsequent compare-and-save.
+	w.Header().Set("Cache-Control", "no-store, no-transform")
+	w.Header().Set("ETag", strconv.Quote(revision))
+	reply(w, 200, rows)
 }

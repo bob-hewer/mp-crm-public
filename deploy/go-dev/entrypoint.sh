@@ -118,7 +118,8 @@ run_server() {
     witness="$XDG_STATE_HOME/mpcrm/sessions"
     install -d -m 0755 "$XDG_STATE_HOME" "$XDG_STATE_HOME/mpcrm"
     install -d -o crm -g crm -m 0700 "$witness" "$XDG_STATE_HOME/mpcrm/metadata" \
-        "$XDG_STATE_HOME/mpcrm/filestore" "$XDG_STATE_HOME/mpcrm/webhooks"
+        "$XDG_STATE_HOME/mpcrm/filestore" "$XDG_STATE_HOME/mpcrm/webhooks" \
+        "$XDG_STATE_HOME/mpcrm/settings" "$XDG_STATE_HOME/mpcrm/settings-key"
     if [ -e "$state/installed" ]; then
         touch "$witness/installed"
     fi

@@ -1,0 +1,184 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestOAuthInvalidBatchCannotPartiallyReplaceSettings(t *testing.T) {
+	cleanEnvironment(t)
+	dir := t.TempDir()
+	writeFile(t, "settings", credentials+"GOOGLE_OAUTH_CLIENT_ID=original\nGOOGLE_OAUTH_CLIENT_SECRET=private\n")
+	s, err := OpenSettings("settings", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, _ := s.Environment()
+	for _, bad := range []Change{
+		{Name: "ARBITRARY", Value: new("private")},
+		{Name: "DB_PASSWORD", Value: new("private")},
+		{Name: "GOOGLE_OAUTH_CLIENT_ID", Reset: true},
+		{Name: "GOOGLE_OAUTH_CLIENT_SECRET", Value: new("invalid private")},
+		{Name: "GOOGLE_OAUTH_CLIENT_SECRET", Value: new("")},
+		{Name: "GOOGLE_OAUTH_CLIENT_SECRET", Value: new("private"), Reset: true},
+		{Name: "GOOGLE_OAUTH_CLIENT_SECRET"},
+	} {
+		_, _, err := s.Save(revision, []Change{{Name: "GOOGLE_OAUTH_CLIENT_ID", Value: new("changed")}, bad})
+		if err == nil || bytes.Contains([]byte(err.Error()), []byte("private")) {
+			t.Fatalf("expected a safe validation failure for %s", bad.Name)
+		}
+		if id, secret, ready := s.OAuth("google"); !ready || id != "original" || secret != "private" {
+			t.Fatal("partially published a rejected batch")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "settings")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("validation mutated installation state")
+	}
+	t.Setenv("GOOGLE_OAUTH_CLIENT_SECRET", "invalid private")
+	if _, err := OpenSettings("settings", dir); err == nil || bytes.Contains([]byte(err.Error()), []byte("private")) {
+		t.Fatal("startup must use the same safe validation")
+	}
+}
+
+func TestOAuthConcurrentSavesPublishOneVersion(t *testing.T) {
+	cleanEnvironment(t)
+	dir := t.TempDir()
+	writeFile(t, "settings", credentials)
+	s, err := OpenSettings("settings", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, _ := s.Environment()
+	results := make(chan error, 2)
+	for _, id := range []string{"first", "second"} {
+		go func() {
+			_, _, err := s.Save(revision, []Change{{Name: "GOOGLE_OAUTH_CLIENT_ID", Value: &id},
+				{Name: "GOOGLE_OAUTH_CLIENT_SECRET", Value: new(id + "-secret")}})
+			results <- err
+		}()
+	}
+	saved, conflicts := 0, 0
+	for range 2 {
+		if err := <-results; err == nil {
+			saved++
+		} else if errors.Is(err, ErrSettingsConflict) {
+			conflicts++
+		} else {
+			t.Fatal(err)
+		}
+	}
+	if saved != 1 || conflicts != 1 {
+		t.Fatal("one concurrent edit must be rejected")
+	}
+	id, secret, ready := s.OAuth("google")
+	if !ready || secret != id+"-secret" {
+		t.Fatal("different versions were mixed")
+	}
+}
+
+func TestOAuthMissingOrChangedKeyCannotOverwriteAcceptedSettings(t *testing.T) {
+	cleanEnvironment(t)
+	dir := t.TempDir()
+	writeFile(t, "settings", credentials)
+	s, err := OpenSettings("settings", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, _ := s.Environment()
+	revision, _, err = s.Save(revision, []Change{{Name: "GOOGLE_OAUTH_CLIENT_ID", Value: new("published")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "settings-key", "key")
+	if err := os.Rename(path, path+".held"); err != nil {
+		t.Fatal(err)
+	}
+	for _, replacement := range []bool{false, true} {
+		if replacement {
+			if err := os.WriteFile(path, bytes.Repeat([]byte("a"), 64), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := OpenSettings("settings", dir); err == nil {
+			t.Fatal("accepted a missing or unrelated key at startup")
+		}
+		if _, _, err := s.Save(revision, []Change{{Name: "GOOGLE_OAUTH_CLIENT_SECRET", Value: new("private")}}); err == nil {
+			t.Fatal("overwrote the accepted version without the original key")
+		}
+		if current, _ := s.Environment(); current != revision {
+			t.Fatal("failed write changed active revision")
+		}
+	}
+	if err := os.Rename(path+".held", path); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := OpenSettings("settings", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current, _ := restored.Environment(); current != revision {
+		t.Fatal("accepted version was lost after failed save")
+	}
+}
+
+func TestOAuthSettingsReplaceAndResetAcrossRestarts(t *testing.T) {
+	cleanEnvironment(t)
+	dir := t.TempDir()
+	writeFile(t, "settings", credentials+"GOOGLE_OAUTH_CLIENT_ID=file-id\nGOOGLE_OAUTH_CLIENT_SECRET=file-secret\n")
+	t.Setenv("GOOGLE_OAUTH_CLIENT_ID", "process-id")
+	open := func() *Settings {
+		t.Helper()
+		s, err := OpenSettings("settings", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	check := func(name, wantID, wantSecret string) {
+		t.Helper()
+		id, secret, ready := s.OAuth(name)
+		if id != wantID || secret != wantSecret || ready != (wantID != "" && wantSecret != "") {
+			t.Fatalf("wrong active credentials or readiness for %s", name)
+		}
+	}
+	check("google", "process-id", "file-secret")
+	check("yandex", "", "")
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal("reading defaults must not initialize installation settings")
+	}
+	save := func(changes ...Change) {
+		t.Helper()
+		revision, _ := s.Environment()
+		next, _, err := s.Save(revision, changes)
+		if err != nil || next == "" || next == revision {
+			t.Fatal("save must publish one new revision", err)
+		}
+	}
+	save(Change{Name: "GOOGLE_OAUTH_CLIENT_SECRET", Value: new("new-secret")},
+		Change{Name: "YANDEX_OAUTH_CLIENT_ID", Value: new("other-id")},
+		Change{Name: "YANDEX_OAUTH_CLIENT_SECRET", Value: new("other-secret")})
+	check("google", "process-id", "new-secret")
+	check("yandex", "other-id", "other-secret")
+	save(Change{Name: "GOOGLE_OAUTH_CLIENT_ID", Value: new("new-id")})
+	check("google", "new-id", "new-secret")
+	accepted, err := os.ReadFile(filepath.Join(dir, "settings", "accepted"))
+	if err != nil || len(accepted) == 0 || bytes.Contains(accepted, []byte("secret")) {
+		t.Fatal("the accepted version must be encrypted")
+	}
+	t.Setenv("GOOGLE_OAUTH_CLIENT_ID", "next-process-id")
+	s = open()
+	check("google", "new-id", "new-secret")
+	check("yandex", "other-id", "other-secret")
+	save(Change{Name: "GOOGLE_OAUTH_CLIENT_ID", Reset: true},
+		Change{Name: "GOOGLE_OAUTH_CLIENT_SECRET", Reset: true},
+		Change{Name: "YANDEX_OAUTH_CLIENT_SECRET", Reset: true})
+	check("google", "next-process-id", "file-secret")
+	check("yandex", "", "")
+	s = open()
+	check("google", "next-process-id", "file-secret")
+	check("yandex", "", "")
+}

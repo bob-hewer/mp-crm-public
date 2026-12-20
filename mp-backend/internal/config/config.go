@@ -24,6 +24,7 @@ import (
 
 type Config struct {
 	environment              []Variable
+	oauth                    map[string]oauthClient
 	LoginLimits              iam.LoginLimits
 	StorageDir               string
 	MaxUploadBytes           int64
@@ -61,7 +62,11 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	loaded := startup{file: file}
+	return validate(path, startup{file: file})
+}
+
+func validate(path string, loaded startup) (Config, error) {
+	var err error
 
 	pg := PostgresConfig{
 		Host: loaded.public("DB_HOST", "db"), User: loaded.public("DB_USER", ""),
@@ -159,6 +164,10 @@ func Load(path string) (Config, error) {
 		if originErr != nil {
 			return Config{}, originErr
 		}
+	}
+	cfg.oauth, err = loaded.oauthClients()
+	if err != nil {
+		return Config{}, err
 	}
 	loaded.deployment(path, pg.Port, redis.Port)
 	cfg.environment = loaded.rows

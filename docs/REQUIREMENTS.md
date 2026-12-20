@@ -72,6 +72,8 @@ A reader can see an authorized [relation label](architecture/RECORDS.md#relation
 
 Only a human administrator can inspect [installation variables](ARCHITECTURE.md#installation-variables) under Administration → System or through the browser API. Include all supported application and deployment settings, even when absent from the installation file. Let the administrator search by exact name and see each purpose, unit, default, source, active value, pending value and application method. Report secret presence only. Keep unrelated host variables private.
 
+Let the administrator set shared Google and Yandex OAuth client IDs and secrets in that same table. These settings are optional. Stage replacements and resets independently. Save the complete validated change in one operation, keep other secrets intact and show provider readiness immediately. Preserve edits on validation failures and require review after a concurrent change. Keep accepted settings across restarts in private installation state outside the database. Encrypt stored secrets with a separate key. Exclude secrets from responses, logs, audit, notifications and configuration exports.
+
 File content and administrative settings must have separate role grants. A role can independently allow viewing the user directory, viewing roles, groups, memberships and permissions, or reading ordinary CRM settings. These grants must respect record visibility and leave administrative changes restricted. The [resource ACL contract](architecture/ACL.md#file-and-administration-permissions) defines the built-in grants, independent storage purposes and administrative operations that may be delegated.
 
 ### Record queries in the Go backend
@@ -229,6 +231,8 @@ Assigned users must be able to open current and previously pending [workflow ass
 An integration must be able to discover [its authorized API](architecture/GO_OPENAPI.md), start published actions, invoke a bound process and receive [signed events](architecture/GO_WEBHOOKS.md) under its current permissions. Administrators must be able to rotate an API credential without replacing the integration user and revoke it without losing attribution. Retries must carry a stable delivery identity.
 
 ### File storage in the Go backend
+
+**Integrations → Storage** must provide a [shared connection catalog](architecture/GO_STORAGE.md#connection-catalog) with three provider tiles per row on wide screens and accessible commands on narrow screens. Users with update access can add multiple destinations per service without changing assignments. Keep all existing connections, including local folders and Yandex Disk. Require explicit confirmation for removal and protect the built-in disk and all destinations still in use. A storage reader can inspect the list and assignments without gaining permission to change them.
 
 Files, backups and logs must each have a primary destination and may have one parallel replica. All three can reuse any configured connection with isolated directories. With two destinations either successful write is sufficient once the missing copy is durably scheduled. Log the first failure and alert the administrator in the log after an unresolved hour. Access to upload and download must be authorized independently for each purpose. During Google Drive and Yandex Disk setup, a storage administrator must be able to browse nested folders, select a destination and create a folder using the provider credentials. See [file storage](architecture/GO_STORAGE.md) for the API, adapter and CLI contracts.
 
