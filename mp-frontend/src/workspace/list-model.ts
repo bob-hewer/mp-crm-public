@@ -1,5 +1,5 @@
 import type { RecordRow } from '../records'
-import { lanes, titleKey } from './board-model'
+import { columnTotal, lanes, quantity, titleKey } from './board-model'
 import type { ViewSettings } from './record-view-settings'
 import { displayKeys, listFields, options, priorityKey, scheduleKey, type Schema } from './schema'
 
@@ -17,7 +17,7 @@ export function listBadgeFields(schema: Schema, fields = listFields(schema)) {
   })
 }
 
-// Lists group only the projected page. They don't need the server filter
+// Lists group the loaded projection. They don't need the server filter
 // operators that a board needs to request each column separately.
 export function listGroupFields(schema: Schema) {
   return listBadgeFields(schema).filter(key => {
@@ -26,13 +26,52 @@ export function listGroupFields(schema: Schema) {
   })
 }
 
-export function listGrouping(schema: Schema, key: ViewSettings['listGroupBy'], empty: string, unavailable: string) {
+export function listSumFields(schema: Schema) {
+  return listFields(schema).filter(key => !key.includes('.') && columnTotal(schema.fields[key])?.operations.includes('sum'))
+}
+
+// Use the table's field policy and number format. A server aggregate covers
+// all matches, so calculate this subtotal over the loaded, deduplicated rows.
+function groupSum(schema: Schema, key: string, locale: string) {
+  if (!listSumFields(schema).includes(key)) return
+  const field = schema.fields[key]
+  const { attr, unit } = columnTotal(field)!
+  const currency = field.attributes.find(item => item.role === 'currency')?.key
+  return (records: readonly RecordRow[]) => {
+    let total = 0n
+    let scale = 0
+    let filled = false
+    for (const row of records) {
+      const raw = row.values[attr.key]
+      if (row.ruleStates?.[key]?.visible === false || raw == null) continue
+      if (currency && row.values[currency] != null && row.values[currency] !== unit) return
+      if (typeof raw !== 'string' && !Number.isSafeInteger(raw)) return
+      const parts = /^(-?\d+)(?:\.(\d+))?$/.exec(String(raw))
+      if (!parts) return
+      // Keep decimal coefficients at the greatest scale seen so far.
+      const [, whole, fraction = ''] = parts
+      if (fraction.length > scale) {
+        total *= 10n ** BigInt(fraction.length - scale)
+        scale = fraction.length
+      }
+      total += BigInt(whole + fraction.padEnd(scale, '0'))
+      filled = true
+    }
+    if (!filled) return
+    const digits = (total < 0n ? -total : total).toString().padStart(scale + 1, '0')
+    const value = scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits
+    return quantity((total < 0n ? '-' : '') + value, unit, locale, '')
+  }
+}
+
+export function listGrouping(schema: Schema, key: ViewSettings['listGroupBy'], empty: string, unavailable: string,
+  sum?: { field: string; locale: string }) {
   if (!key || !listGroupFields(schema).includes(key)) return
   const groups = lanes(schema.fields[key], () => empty)
   const byValue = new Map(groups.map((lane, index) => [lane.value, {
-    id: key + (lane.value === null ? ':empty' : ':option:' + lane.value), index, label: lane.label,
+    id: key + (lane.value === null ? ':empty' : ':option:' + lane.value), index, label: lane.label, color: lane.color,
   }]))
-  const unknown = { id: key + ':unknown', index: groups.length, label: unavailable }
+  const unknown = { id: key + ':unknown', index: groups.length, label: unavailable, color: undefined }
   const group = (row: RecordRow) => {
     const value = row.ruleStates?.[key]?.visible === false ? null : row.values[key]
     return byValue.get(typeof value === 'string' ? value : null) ?? unknown
@@ -41,6 +80,8 @@ export function listGrouping(schema: Schema, key: ViewSettings['listGroupBy'], e
     key: (row: RecordRow) => group(row).id,
     compare: (a: RecordRow, b: RecordRow) => group(a).index - group(b).index,
     heading: (row: RecordRow) => group(row).label,
+    color: (row: RecordRow) => group(row).color,
+    summary: sum && groupSum(schema, sum.field, sum.locale),
   }
 }
 
@@ -79,7 +120,8 @@ export function listProjection(schema: Schema, settings: ViewSettings) {
   const { title, status, endBadge, detail, top, bottom } = listModel(schema, settings.listFields)
   const second = settings.layout === 'singleLine' ? [] : [detail, ...bottom]
   const group = settings.listGroupBy && listGroupFields(schema).includes(settings.listGroupBy) ? settings.listGroupBy : undefined
-  const fields = [title, status, endBadge, ...top, ...second, group].filter((key): key is string => !!key)
+  const sum = group && settings.listGroupSum && listSumFields(schema).includes(settings.listGroupSum) ? settings.listGroupSum : undefined
+  const fields = [title, status, endBadge, ...top, ...second, group, sum].filter((key): key is string => !!key)
   // A list can still open records by ID when the title field is unavailable.
   return fields.length ? [...new Set(fields)] : listFields(schema).slice(0, 1)
 }

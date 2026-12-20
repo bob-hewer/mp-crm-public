@@ -110,8 +110,8 @@ Use Linux or WSL with Python 3.10+, Bash and access to the local Docker Engine a
 Use the standard [production](../deploy/go-production/compose.yaml), development or [Go preview](../scripts/ci/go-production.compose.yaml) layout with dedicated PostgreSQL 19 and Redis 8 services. The tool supports production data directories and older project-owned volumes. The tool rejects external databases and unsupported installation paths. It checks the [daemon’s active selection](architecture/GO_CLI.md#status) before maintenance and again before copying. If either endpoint or the database name differs from the dedicated services, arrange a separate backup of the selected PostgreSQL and Redis data. This also applies to custom aliases. Do not share either data service. Exclude independent writers, filesystem edits and competing operator commands throughout capture. Schedule downtime for application traffic, workers and both database services. Keep the exact server, PostgreSQL and Redis images available locally by image ID for verification and recovery.
 
 ```sh
-python3 -I deploy/go-backup.py create --project my-crm /private/backup-001
-python3 -I deploy/go-backup.py verify /private/backup-001
+python3 -I deploy/go-backup.py create --project my-crm /private/backup-001 --secrets /vault/keys-001
+python3 -I deploy/go-backup.py verify /private/backup-001 --secrets /vault/keys-001
 ```
 
 Choose a **new path** for each backup. The command enters maintenance, stops the two data services, copies their physical files and selected private state, then restarts the services. A source previously in maintenance remains paused. A ready source resumes before the recovery drill. If interrupted, check the source containers and `mpcrm status` before retrying. Start any stopped database service first and resolve startup errors before resuming the source. Never rely on a partial directory or a failed command as evidence of recoverability.
@@ -121,16 +121,24 @@ The private directory contains a versioned manifest, SHA-256 checksums, database
 - PostgreSQL keeps its original object identifiers, installation identity, record and relation data, queues, workflow waits, named actions, accepted launch settings, history, file references and access rules. Restoring a logical dump with new table OIDs is unsupported.
 - Redis keeps its persistent dataset, including draft data and command receipts. The restored database hostname, port and name preserve the [draft namespace](../mp-backend/internal/redis/draft_store.go). Original expiration deadlines continue to apply.
 - The state archive preserves installation and maintenance markers, session identity, credential encryption keys, volume binding and the published installation files. Development installations also include the revision history and a separate archive for `custom/metadata`.
-- The current archive omits [installation variable replacements](ARCHITECTURE.md#installation-variables). During maintenance, preserve `settings/accepted` under the private state directory and protect `settings-key/key` separately. Restore both before starting CRM, preserving daemon ownership and mode `0600`. If the key is missing or does not match, restore the original key. A new key cannot open the accepted file. Installations without replacements need neither file.
-- The manifest records image IDs, catalog revision and CRM service settings, **including passwords**. The backup and restored Compose configuration contain unencrypted secrets. Restrict access and use encrypted storage and transport. SHA-256 detects accidental damage. Restore only trusted copies.
+- For [installation variable replacements](ARCHITECTURE.md#installation-variables), the daemon produces an encrypted `settings/accepted` with the current accepted revision. The archive omits `settings/trial`, restart outcomes and the separate settings key. Wait for any change in progress to finish before starting maintenance.
+- The manifest records image IDs, catalog revision and selected CRM process inputs, including the original workflow origins and OAuth client IDs. Resetting a restored override returns to its original input. Host deployment settings and the original `.env` require independent preservation.
+
+#### Preserve the settings key separately
+
+Use `--secrets` with a **new, separate directory** outside the installation and backup. The CLI requires it when a saved settings file exists, including after a reset, or the server environment supplies a nonempty OAuth secret. It writes the original `settings-key/key` for the encrypted settings and an `environment.json` for the database passwords and any OAuth secrets supplied by the process. Restrict each directory to mode `0700` and each file to `0600`. Keep these files in separate protected storage and retain the pairing with the backup.
+
+For installations without either condition, omitting `--secrets` preserves the original single-directory format **with database passwords in the manifest**. Older backups still use the original commands without this option. A restored Compose file also contains unencrypted process credentials. Protect all directories with encrypted storage and transport. SHA-256 detects accidental damage. Restore only trusted copies.
 
 Both `create` and `verify` check integrity and actually restore to fresh temporary volumes on an isolated internal network with no published ports. The check confirms the saved maintenance pause, PostgreSQL publication revision, authenticated Redis connectivity and `mpcrm migrate status`. No application workers or external file providers are activated. The temporary project and its volumes are removed after the check. Success does not establish that independent provider contents are available or that every business operation will succeed.
 
 ### Recover to a new installation
 
 ```sh
-python3 -I deploy/go-backup.py restore /private/backup-001 /private/recovery-001
+python3 -I deploy/go-backup.py restore /private/backup-001 /private/recovery-001 --secrets /vault/keys-001
 ```
+
+First retrieve the matching [private directory](#preserve-the-settings-key-separately) if one was created. Pass it unchanged to both `verify` and `restore`. Missing, exposed or mismatched files stop recovery before a project is created. Restore the original files or correct their permissions and repeat verification. A new key cannot decrypt the accepted settings. The CLI installs the key under the private state directory with daemon ownership and mode `0600` before starting CRM. The paused daemon authenticates the settings and the CLI checks the accepted revision and absence of a pending restart.
 
 The target directory must not exist. Recovery uses the same checks and images, preserves the successful project and prints its generated name. The new directory contains its own Compose configuration. A backup from a production installation using local directories restores to its own `data/` tree with an empty `storage/` directory. Backups from volume-based installations restore to dedicated volumes. No existing instance is overwritten. On failure the tool attempts to remove the new containers and volumes. Check the reported error before using a new target path.
 
@@ -146,7 +154,7 @@ docker compose exec -T server mpcrm redis status
 docker compose exec -T server mpcrm storage status
 ```
 
-Verify sign-in, permissions, representative records, files, drafts that should still be valid and worker health. Check a controlled write and read it back.
+Verify sign-in, permissions, representative records, files, drafts that should still be valid and worker health. Compare **System → Environment variables** with the expected sources, accepted values and credential presence. Check a controlled write and read it back.
 
 If IAM reports lost or replaced session storage, keep the recovery marker and follow [session storage recovery](../mp-backend/README.md#session-storage-recovery). Restoring the original store after confirmed loss revokes pre-incident sessions. A fresh empty database or a deleted marker cannot recover them.
 

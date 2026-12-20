@@ -32,8 +32,7 @@ import type { galleryImage, ViewSettings } from './record-view-settings'
 import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
 import { listAccessLost, ListViewport } from './ListViewport'
 import { usePageRights } from './page-rights'
-import { ListLine, RecordPriority } from './ListLine'
-import { listGrouping } from './list-model'
+import { ListLine, RecordPriority, useListGrouping } from './ListLine'
 import { useTaskEditor } from './TaskEditor'
 import { TableSurface } from './PendingRecordList'
 import { taskLineCompletion, useTaskToggle } from './task-completion'
@@ -75,6 +74,7 @@ type Source = Screen & Appearance & {
   canUpdate?: boolean
   listFields?: ViewSettings['listFields']
   listGroupBy?: ViewSettings['listGroupBy']
+  listGroupSum?: ViewSettings['listGroupSum']
   rowOrder?: string[]
   reorderRows?: (ids: string[]) => void
   reloadRows: () => void
@@ -260,14 +260,15 @@ function LoadedList({ source, rows, pages }: { source: Props; rows: readonly Rec
       move.mutate({ row, parent, order: next !== data ? next.map(rowId) : undefined })
     } else if (next !== data) reorderRows?.(next.map(rowId))
   }
+  const grouping = useListGrouping(source.dark, schema, source, !!pages.at(-1)?.nextCursor)
   const hierarchy = binding && {
-    parentId, countLabel: t('children'), expandAllLabel: t('expandAll'), collapseAllLabel: t('collapseAll'),
+    parentId, countLabel: t('children'), expandAllLabel: t(grouping ? 'expandBranches' : 'expandAll'),
+    collapseAllLabel: t(grouping ? 'collapseBranches' : 'collapseAll'),
     toggleLabel: (row: RecordRow, expanded: boolean) => t(expanded ? 'collapseBranch' : 'expandBranch') + ' ' + headline(source, row).title,
   }
-  const groups = listGrouping(schema, source.listGroupBy, i18n._('board.emptyValue'), t('listGroupUnavailable'))
   const open = (row: RecordRow) => source.open(row.id)
   const list = { label: source.label, workspace: true, emptyLabel: t('empty'),
-    grouping: groups && { ...groups, expandAllLabel: t('expandGroups'), collapseAllLabel: t('collapseGroups') },
+    grouping,
     data: schema.object === 'Task' && toggle.pending.size ? data.map(toggle.project) : data,
     rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,
     children: (row: RecordRow, branch?: ReactNode) => {

@@ -91,9 +91,35 @@ func writeAccepted(dir, expected string, saved accepted) error {
 	return writeVersion(root, "accepted", settingsFormat, aead, saved)
 }
 
+// Snapshot authenticates the durable version, then seals the current inputs
+// without any restart journal. Only the operator's separate key can open it.
+func (s *Settings) Snapshot() ([]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	current, aead, err := readAccepted(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	if current.Revision != s.persisted {
+		return nil, ErrSettingsConflict
+	}
+	if aead == nil {
+		return nil, nil
+	}
+	return sealVersion(settingsFormat, aead, accepted{Revision: s.revision, Inputs: s.workingSet(s.overrides)})
+}
+
+func sealVersion(format string, aead cipher.AEAD, saved accepted) ([]byte, error) {
+	raw, err := json.Marshal(saved)
+	if err != nil {
+		return nil, err
+	}
+	return aead.Seal(nil, nil, raw, []byte(format)), nil
+}
+
 func writeVersion(root, name, format string, aead cipher.AEAD, saved accepted) error {
 	path := filepath.Join(root, name)
-	raw, err := json.Marshal(saved)
+	data, err := sealVersion(format, aead, saved)
 	if err != nil {
 		return err
 	}
@@ -102,7 +128,7 @@ func writeVersion(root, name, format string, aead cipher.AEAD, saved accepted) e
 		return err
 	}
 	defer os.Remove(f.Name())
-	if _, err = f.Write(aead.Seal(nil, nil, raw, []byte(format))); err == nil {
+	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {

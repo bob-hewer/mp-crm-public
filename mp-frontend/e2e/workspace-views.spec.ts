@@ -1333,6 +1333,128 @@ test('a CRM list groups by a single choice, keeps empty rows and reorders only w
   } } })
 })
 
+test('grouped List aligns nested fields, retains selection and respects grants when a group continues', async ({ page }) => {
+  await page.setViewportSize({ width: 1536, height: 820 })
+  await savedRowViews(page)
+  const listFields = { top: ['due', 'artist'], bottom: ['amount', 'genre'], detail: 'kind', badge: 'rank', endBadge: 'stage' }
+  const view = { mode: 'list', listGroupBy: 'stage', parentField: 'parent', listFields }
+  const snapshot = await columnWorkspace(page, {}, { 'recordViews.Order': { tabs: { [listId]: view } } })
+  const extra = Object.fromEntries(['due', 'artist', 'genre', 'kind'].map(key => [key, {
+    ...fields.name, settings: { label: key }, attributes: [{ ...fields.name.attributes[0], key }],
+  }]))
+  const parent = { ...fields.name, type: 'relation', relation: 'one', targets: ['Order'], attributes: [
+    { key: 'parentId', role: 'id', kind: 'uuid', sortable: false }, { key: 'parentName', role: 'name', kind: 'text', sortable: false },
+  ] }
+  const stage = { ...fields.stage, settings: { label: 'Stage', options: [
+    { key: 'new', label: 'Recording', color: '#8b5cf6' }, { key: 'won', label: 'Released' },
+  ] } }
+  const rank = { ...fields.stage, settings: { label: 'Rank', options: ['High'] },
+    attributes: [{ ...fields.stage.attributes[0], key: 'rank' }] }
+  const amount = { ...fields.name, type: 'currency', settings: { label: 'Budget', currency: 'USD' }, attributes: [
+    { ...fields.name.attributes[0], key: 'amountValue', kind: 'decimal' },
+    { ...fields.name.attributes[0], key: 'amountCurrency', role: 'currency' },
+  ] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, ...extra, parent, stage, rank, amount },
+  } }))
+  const orders = Array.from({ length: 32 }, (_, index) => ({
+    id: String(index).padStart(8, '0') + id.slice(8), version: 1, relationAccess: { parent: { canOpen: true } },
+    values: {
+      name: 'Track ' + index, parentId: [1, 2, 30].includes(index) ? '00000000' + id.slice(8) : null,
+      stage: index === 2 ? 'won' : 'new', rank: 'High', kind: 'Album', artist: 'Quartet', genre: 'Jazz', due: 'July',
+      amountValue: '10.05', amountCurrency: 'USD',
+    },
+  }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      if (!query) return
+      const items = orders.slice(0, 30)
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), nextCursor: 'tail' } }))
+    })
+  })
+  await page.route('**/api/web/records/Order/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ cursor: 'tail', includeRuleStates: true })
+    return route.fulfill({ json: { items: orders.slice(29) } })
+  })
+  await page.route('**/api/web/records/Order/capabilities', route => {
+    const { ids } = route.request().postDataJSON()
+    // The repeated row no longer has a grant on the newer page.
+    const allowed = ids.includes(orders[30].id) ? ids.filter((id: string) => id !== orders[29].id) : ids
+    return route.fulfill({ json: { revision: 'r', items: allowed.map((id: string) => ({
+      id, version: 1, actions: id === orders[30].id ? ['read'] : [...actions, 'relate'],
+    })) } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'List' }).click()
+  const group = page.getByRole('region', { name: 'Recording', exact: true })
+  const rows = group.getByRole('listitem')
+  await expect(rows).toHaveCount(29)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'View settings' })
+  const sum = settings.getByRole('combobox', { name: 'Group sum' })
+  await expect(sum).toHaveText('No total')
+  await sum.click()
+  await page.getByRole('option', { name: 'Budget' }).click()
+  await settings.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': { tabs: {
+    [listId]: { listGroupBy: 'stage', listGroupSum: 'amount' },
+  } } })
+  await page.reload()
+  await expect(group.getByRole('button', { name: 'Recording 29 Loaded rows only 291.45 USD' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Released' }).getByRole('listitem')).toHaveAttribute('aria-level', '1')
+  await page.getByRole('button', { name: 'Select records' }).click()
+  const child = rows.nth(1)
+  await child.getByRole('checkbox').check()
+  await page.setViewportSize({ width: 390, height: 820 })
+  const heading = group.getByRole('button', { name: /Recording 29/ })
+  await expect(heading.getByText('291.45 USD')).toBeInViewport({ ratio: 1 })
+  const fullWidth = (el: Locator) => el.evaluate(node => node.scrollWidth <= node.clientWidth)
+  expect(await fullWidth(heading.getByText('Recording', { exact: true }))).toBe(true)
+  await page.setViewportSize({ width: 1536, height: 820 })
+  await expect(child).toHaveAttribute('aria-level', '2')
+  const x = async (el: Locator) => (await el.boundingBox())!.x
+  expect(await x(child.getByRole('checkbox')) - await x(rows.first().getByRole('checkbox'))).toBe(28)
+  for (const text of ['artist', 'genre', 'due', 'Budget', 'Recording']) {
+    expect(await x(child.getByText(text, { exact: true }))).toBe(await x(rows.first().getByText(text, { exact: true })))
+  }
+  await expect(child).toHaveCSS('border-top-width', '1px')
+  await expect(child).toHaveCSS('border-inline-start-width', '0px')
+  await expect(child).toHaveCSS('border-bottom-width', '0px')
+  const repeated = group.locator('[data-record="' + orders[29].id + '"]')
+  await expect(repeated).toHaveAttribute('tabindex', '0')
+  await rows.first().getByRole('button', { expanded: true }).click()
+  await rows.last().scrollIntoViewIfNeeded()
+  await expect(group.getByRole('button', { name: 'Recording 31 311.55 USD' })).toBeVisible()
+  await expect(rows).toHaveCount(29)
+  await rows.first().getByRole('button', { expanded: false }).click()
+  await expect(rows).toHaveCount(31)
+  await expect(child.getByRole('checkbox')).toBeChecked()
+  await expect(rows.nth(2)).toHaveAttribute('data-parent', orders[0].id)
+  await expect(rows.nth(2)).not.toHaveAttribute('tabindex')
+  await expect(rows.last()).toHaveAttribute('tabindex', '0')
+  await expect(repeated).not.toHaveAttribute('tabindex')
+  await expect(child).toHaveAttribute('tabindex', '0')
+  await child.press('Space')
+  await page.keyboard.press('ArrowDown')
+  await expect(rows.nth(2)).toHaveAttribute('data-record', orders[1].id)
+  await page.keyboard.press('Enter')
+  const expected = orders.map(row => row.id)
+  expected.splice(1, 1)
+  expected.splice(expected.indexOf(orders[30].id) + 1, 0, orders[1].id)
+  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': {
+    rowOrder: { [listId]: expected },
+  } })
+  await expect(rows.nth(2).getByRole('checkbox')).toBeChecked()
+  await page.setViewportSize({ width: 390, height: 820 })
+  await expect(rows.nth(2)).toBeInViewport({ ratio: 1 })
+  expect(await x(rows.nth(2).getByText('artist'))).toBe(await x(rows.first().getByText('artist')))
+  expect(await group.evaluate(node => node.scrollWidth)).toBe(await group.evaluate(node => node.clientWidth))
+})
+
 test('List keeps earlier fields, adds a detail and two badges, and fits a narrow panel after reload', async ({ page }) => {
   await page.setViewportSize({ width: 1536, height: 900 })
   await savedRowViews(page)

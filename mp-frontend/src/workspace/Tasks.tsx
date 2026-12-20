@@ -28,7 +28,7 @@ import { taskBoardViewKey, usePersonalDocument, useRecordImage, useViewSettings,
 import { calendarFields, taskCalendarSource } from './calendar-model'
 import { ListQueries } from './local-search'
 import { listAccessLost, ListViewport } from './ListViewport'
-import { ListLine } from './ListLine'
+import { ListLine, useListGrouping } from './ListLine'
 import { ListSettings } from './ListSettings'
 import { VisibleColumns } from './RecordListDialogs'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
@@ -168,6 +168,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     },
     getNextPageParam: page => page.nextOffset,
   })
+  const grouping = useListGrouping(dark, listSchema, listSettings, result.hasNextPage)
   const data = listAccessLost(result.error) ? undefined : result.data
   const pages = data?.pages ?? []
   // Rows can cross an offset between reads. Render each ID only once and
@@ -260,7 +261,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     parentId: (row: RecordRow) => row.ruleStates?.parentTask?.visible !== false && row.relationAccess?.parentTask?.canOpen !== false &&
       typeof row.values.parentTaskId === 'string' ? row.values.parentTaskId : undefined,
     completed: (row: RecordRow) => row.ruleStates?.status?.visible !== false && row.values.status === 'completed',
-    expandAllLabel: text('expandAll'), collapseAllLabel: text('collapseAll'),
+    expandAllLabel: grouping ? t('expandBranches') : text('expandAll'),
+    collapseAllLabel: grouping ? t('collapseBranches') : text('collapseAll'),
     toggleLabel: (row: RecordRow, expanded: boolean) => text(expanded ? 'collapse' : 'expand') + ' ' + title(row),
   } : undefined
   const drag = useContext(TaskDragContext)
@@ -271,6 +273,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     return canReassignTask(descriptor, row, grant) ||
       ['deadline', 'listId', 'boardId', 'stageId'].some(field => canPlanTaskField(descriptor, row, grant, field))
   }
+  // Keep the same trailing column for rows with and without menu permissions.
+  const reserveMenu = selected === 'list' && rows.some(row => commands(row).length > 0)
   const listProps = rows.some(canMove) ? {
     onPointerDrag: (row: RecordRow, event: PointerEvent, cancelLocal: () => void) => {
       const grant = grants.get(row.id)
@@ -331,7 +335,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
       <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
     </div>}
-    {listOpen && listSchema && <ListSettings dark={dark} schema={listSchema} settings={listSettings} imageAvailable={!!availableImage}
+    {listOpen && listSchema && <ListSettings grouping dark={dark} schema={listSchema} settings={listSettings} imageAvailable={!!availableImage}
       close={() => showListSettings(false)} apply={patch => {
         personal.update(listKey, patch)
         showListSettings(false)
@@ -390,7 +394,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       {loadState ?? <ListViewport scroll={memory?.tasks} criteria={hashKey([memory?.entry, scope, descriptor?.revision, dates, projection])}
         key={'list:' + scope} dark={dark} pages={pages.length} loading={result.isFetching}
         error={result.isFetchNextPageError ? result.error : undefined} more={result.hasNextPage ? more : undefined}>
-        {(!assignments || !!rows.length) && <RecordList {...listProps} workspace compactTree onRowOpen={openTask} label={t('tasks')} emptyLabel={text('empty')}
+        {(!assignments || !!rows.length) && <RecordList {...listProps} grouping={grouping} workspace compactTree onRowOpen={openTask} label={t('tasks')} emptyLabel={text('empty')}
           data={completion.pending.size ? rows.map(completion.project) : rows} rowId={row => row.id}>
           {(row, branch) => {
             const actions = commands(row)
@@ -402,12 +406,13 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
             return <>
               <ListLine row={row} schema={listSchema} dark={dark} layout={layout} fields={listSettings.listFields} image={image}
                 csrfToken={csrfToken} access={access} onTagsSaved={() => void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })}
-                title={title(row)} branch={branch} completion={taskLineCompletion(descriptor, row, grant, {
+                title={title(row)} branch={branch} notice={unseen.has(row.id) ? text('new') : undefined}
+                completion={taskLineCompletion(descriptor, row, grant, {
                   dark, text, busy: plan.busy || editor.busy || pending, toggle: completion.toggle,
                 })} onOpen={() => openTask(row)} />
-              {unseen.has(row.id) && <span className="max-w-1/4 truncate text-xs font-semibold">{text('new')}</span>}
-              {!!actions.length && <ActionMenu label={menu} items={actions} appearance={action}
-                trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending} />} />}
+              {actions.length ? <ActionMenu label={menu} items={actions} appearance={action}
+                trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending} />} /> :
+                reserveMenu && <span aria-hidden className="aspect-[1/2] h-control-sm shrink-0" />}
             </>
           }}
         </RecordList>}

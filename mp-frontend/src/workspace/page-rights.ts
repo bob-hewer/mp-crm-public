@@ -13,6 +13,12 @@ export function usePageRights(schema: Schema | undefined, pages: { items: Record
       queryFn: ({ signal }: { signal: AbortSignal }) => readCapabilities({ schema, csrfToken }, ids, false, signal),
     }
   }) : [] })
-  const grants = new Map(rights.flatMap(page => page.isError ? [] : page.data ?? []).map(row => [row.id, row]))
+  const grants = new Map<string, Awaited<ReturnType<typeof readCapabilities>>[number]>()
+  for (const [index, page] of rights.entries()) {
+    // The last occurrence supplies the displayed row. Its capability request
+    // can still be pending or omit the ID, even when the version is unchanged.
+    for (const row of pages[index].items) grants.delete(row.id)
+    if (!page.isError) for (const grant of page.data ?? []) grants.set(grant.id, grant)
+  }
   return { rights, grants }
 }
