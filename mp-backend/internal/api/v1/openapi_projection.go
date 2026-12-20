@@ -178,6 +178,10 @@ func recordOperation(id string, o integrations.Object, write bool) bool {
 		return true
 	case "findRecordDuplicates":
 		return o.Match
+	case "listRecordComments":
+		return o.ReadFeed
+	case "postRecordComment", "editRecordComment", "deleteRecordComment":
+		return write && o.ReadFeed && o.Comment
 	case "getRecordPipeline":
 		return o.Pipeline != ""
 	case "getTrash", "listTrash":

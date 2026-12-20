@@ -84,6 +84,10 @@ func (r *RecordRepository) WatchChanges(ctx context.Context, wake func(string)) 
 		if err != nil {
 			return err
 		}
+		if n.Channel == "mpcrm_collaboration_changes" && n.Payload == "settings" {
+			wake(records.SettingsSource)
+			continue
+		}
 		if n.Channel != "mpcrm_record_changes" {
 			wake("")
 			continue

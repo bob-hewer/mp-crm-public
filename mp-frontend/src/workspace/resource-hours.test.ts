@@ -21,4 +21,7 @@ it('counts occupied unit hours across a DST Sunday in the resource zone and clip
   expect(result[6]).toMatchObject({ hours: 46, fraction: 0.5 })
   expect(dailyLoad(days, [row], undefined)[6].fraction).toBeUndefined()
   expect(resourceWeek('America/New_York', 1, new Date('2026-03-08T11:00:00Z'))[0]).toEqual(days[7])
+  const sunday = resourceWeek('America/New_York', 0, new Date('2026-03-08T11:00:00Z'), 'sunday')
+  expect(sunday[0]).toEqual(days[6])
+  expect(sunday[1]).toEqual(days[7])
 })

@@ -53,7 +53,7 @@ func (h *Handler) validateOrEdit(w http.ResponseWriter, r *http.Request, p iam.P
 		return Result{}, records.ErrUnavailable
 	}
 	if route.Field == "" {
-		cmd, err := readChange(w, r, false)
+		cmd, err := readChange(w, r, route)
 		if err != nil {
 			return Result{}, err
 		}
@@ -87,7 +87,12 @@ func (h *Handler) validateOrEdit(w http.ResponseWriter, r *http.Request, p iam.P
 	if err != nil {
 		return Result{}, err
 	}
-	return h.executeReplay(ctx, p, records.ReplayCommand{Key: keys[0], Object: ref.Object, Action: "update", ReadRequired: true, Fingerprint: sha256.Sum256(raw)}, run)
+	object := ref.Object
+	if owner := records.UserMembershipOwner(route.Field); object == "User" && owner != "" {
+		// Check replay rights on the physical endpoint. User stays read-only.
+		object = owner
+	}
+	return h.executeReplay(ctx, p, records.ReplayCommand{Key: keys[0], Object: object, Action: "update", ReadRequired: true, Fingerprint: sha256.Sum256(raw)}, run)
 }
 
 func decodeMembership(ref records.Ref, field string, m map[string]any) (int64, []records.MembershipEdit, error) {

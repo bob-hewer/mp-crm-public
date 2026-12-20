@@ -49,6 +49,9 @@ func TestResourceHTTP(t *testing.T) {
 	request("availability", strings.Replace(available, "quantity", "Quantity", 1), "", 400)
 	request("availability", strings.Replace(available, "00Z", "00", 1), "", 400)
 	create := `{` + window + `,"name":"Visit","allocations":[{"resourceId":"` + id + `","quantity":1,"resourceVersion":1}]}`
+	ordinary := fCreate(t, repo, p, "Task", map[string]any{"name": "Ordinary", "assigneeId": p.SubjectID})
+	taskBooking := `{"taskId":"` + ordinary.ID + `","taskVersion":1,` + create[1:]
+	request("reservations/create", taskBooking, "ordinary", 409)
 	request("reservations/create", create, "", 400)
 	request("reservations/create", strings.Replace(create, `"resourceVersion":1`, `"resourceVersion":null`, 1), "bad", 400)
 	request("reservations/create", strings.Replace(create, `"quantity":1`, `"quantity":1,"extra":false`, 1), "bad", 400)

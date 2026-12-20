@@ -54,7 +54,7 @@ export function reservation(name: string, range: Interval, rows: Allocation[], t
     })),
     ...(task ? { taskId: task.id, taskVersion: task.version } : {}),
     ...(task && taskStatus ? { taskStatus } : {}),
-    ...(performerId ? { performerId } : {}),
+    ...(performerId ? { performerId } : task && current?.values.performerId ? { keepAssignee: true } : {}),
     ...(current ? { id: current.id, version: current.version } : {}),
   }
 }

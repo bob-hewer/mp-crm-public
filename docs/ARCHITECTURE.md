@@ -2,6 +2,8 @@
 
 MP CRM is a metadata-driven application. Factory and custom objects share record, relation, access and presentation mechanisms. Factory features such as identity, tasks and resource planning add domain rules to those mechanisms. [Product requirements](REQUIREMENTS.md) and the [roadmap](ROADMAP.md) describe the intended behavior and direction. See the [backend overview](../mp-backend/README.md) for a runnable entry point and the [implementation map](#data-model-and-configuration) for individual contracts.
 
+The [glossary](../GLOSSARY.md) defines the shared language of the product. The chapters below describe current mechanisms and contracts. [Architecture decision records](adr/) explain consequential choices and the trade-offs behind them.
+
 ## Runtime Boundaries
 
 ### Go and React development stack
@@ -34,7 +36,7 @@ The [React client runtime](architecture/CLIENT_RUNTIME.md#react-development-clie
 
 ### Browser and integration API contracts
 
-[App](../mp-backend/internal/app/http.go) injects two independently constructed handlers into [one listener](../mp-backend/internal/api/server.go). A literal path prefix selects the handler before credential parsing. Each child owns its route table, allowed methods, HTTP types and errors. There is no common command catalog or automatic publication of service methods. Two operations may have the same relative name. Adding a screen or changing its DTO does not add or change an integration endpoint.
+[App](../mp-backend/internal/app/http.go) injects two independently constructed handlers into [one listener](../mp-backend/internal/api/server.go). A literal path prefix selects the handler before credential parsing. Each child owns its route table, allowed methods, HTTP types and errors. There is no common command catalog or automatic publication of service methods. Two operations may have the same relative name. See [ADR 0001](adr/0001-separate-http-contracts.md) for why the contracts evolve separately.
 
 | Boundary | Credentials and response contract |
 | --- | --- |

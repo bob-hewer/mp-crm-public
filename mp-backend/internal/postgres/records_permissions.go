@@ -45,17 +45,35 @@ func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes meta
 			}
 		}
 	}
+	if object == "TaskList" {
+		personal := "o." + attr("private") + " IS TRUE AND " + t.taskListOwner("o")
+		subject := addArg(args, t.actor.SubjectID) + "::uuid"
+		guest := personal + " IS DISTINCT FROM " + subject
+		if scopes&metadata.ScopePersonalList != 0 {
+			parts = append(parts, fmt.Sprintf("CASE WHEN %s = %s THEN %d ELSE 0 END", personal, subject, metadata.ScopePersonalList))
+		}
+		parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", guest, metadata.ScopeListGuest))
+	}
 	expr := "(" + strings.Join(parts, " + ") + ")"
-	if taskPrivateObject(object) && !d.Admin {
+	if reservationObject(object) {
+		return "(CASE WHEN " + t.bookingRestricted(object, args) + " THEN 0 ELSE " + expr + " END)"
+	}
+	if taskPrivateObject(object) {
 		return "(CASE WHEN " + t.taskVisibility(object, d, args) + " THEN " + expr + " ELSE 0 END)"
 	}
 	return expr
 }
 func (t *recordTx) scopeFilter(object string, d metadata.RecordAccess, action string, args *[]any) string {
-	if d.Scopes(action)&metadata.ScopeAll != 0 && !taskPrivateObject(object) {
+	if d.Scopes(action)&metadata.ScopeAll != 0 && !taskPrivateObject(object) && !reservationObject(object) {
 		return "TRUE"
 	}
-	return fmt.Sprintf("(%s & %d) <> 0", t.scopeExpr(object, d, d.Scopes(action), args), d.Scopes(action))
+	mask := t.scopeExpr(object, d, d.Scopes(action), args)
+	if object == "TaskList" && action != "read" && action != "read_feed" {
+		// Lifecycle commands filter the selection in SQL without a per-row
+		// Permits call. A guest must never delete or restore the owner's list.
+		return fmt.Sprintf("(%s & %d) <> 0 AND (%s & %d) = 0", mask, d.Scopes(action), mask, metadata.ScopeListGuest)
+	}
+	return fmt.Sprintf("(%s & %d) <> 0", mask, d.Scopes(action))
 }
 
 // Cache row masks only for the current phase of a graph mutation. Every
@@ -85,7 +103,7 @@ func (g *recordGraph) loadRelationScopes(refs map[records.Ref]bool, before bool)
 			return err
 		}
 		needed := d.RequiredScopes("update") | d.RequiredScopes("assign") | d.RequiredScopes("relate") | d.RequiredScopes("create")
-		if needed&(metadata.ScopeOwn|metadata.ScopeGroup) == 0 {
+		if !taskPrivateObject(object) && !reservationObject(object) && needed&(metadata.ScopeOwn|metadata.ScopeGroup) == 0 {
 			continue
 		}
 		args := []any{ids}
@@ -125,13 +143,19 @@ func fieldScopes(object string, d metadata.RecordAccess, action string) metadata
 }
 
 func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action string, fields []string) error {
+	// The standard role is immutable. Assigning it to users and groups
+	// remains a normal administrative relationship edit.
+	if ref.Object == "Role" && ref.ID == metadata.GeneralRoleID && action == "update" {
+		for _, field := range fields {
+			if field != "users" && field != "groups" {
+				return records.ErrForbidden
+			}
+		}
+	}
 	if err := t.allow(ref.Object, action); err != nil {
 		return err
 	}
 	d := t.decisions[ref.Object]
-	if d.Admin {
-		return nil
-	}
 	matched := metadata.ScopeAll
 	needed := d.Scopes(action)
 	if len(fields) != 0 {
@@ -139,7 +163,7 @@ func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action
 	}
 	if mask, ok := batch[ref]; ok {
 		matched = mask
-	} else if taskPrivateObject(ref.Object) || needed&(metadata.ScopeOwn|metadata.ScopeGroup) != 0 {
+	} else if taskPrivateObject(ref.Object) || reservationObject(ref.Object) || needed&(metadata.ScopeOwn|metadata.ScopeGroup) != 0 {
 		args := []any{ref.ID}
 		expr := t.scopeExpr(ref.Object, d, needed, &args)
 		if err := t.QueryRow(t.ctx, "SELECT "+expr+" FROM "+objectTable(ref.Object)+" o WHERE o.id=$1", args...).Scan(&matched); err != nil {
@@ -152,7 +176,7 @@ func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action
 	return t.checkFields(ref.Object, d, action, matched, fields)
 }
 func (t *recordTx) checkFields(object string, d metadata.RecordAccess, action string, matched metadata.RowScopes, fields []string) error {
-	if d.Admin {
+	if d.Admin && matched&metadata.ScopeListGuest == 0 {
 		return nil
 	}
 	for _, f := range fields {
@@ -356,7 +380,9 @@ func (g *recordGraph) authorizeResult() error {
 	changedMembership := false
 	for _, node := range g.nodes {
 		if node.ref.Object == "TaskList" && !node.create {
-			if _, changed := node.data.Columns["private"]; changed {
+			_, category := node.data.Columns["private"]
+			_, sharing := node.data.Columns["sharingEnabled"]
+			if category || sharing {
 				invalidate = true
 			}
 		}
@@ -372,7 +398,7 @@ func (g *recordGraph) authorizeResult() error {
 		d := g.t.decisions[ep.anchor.Object]
 		membership := ep.anchor.Object == "Role" && ep.field == "users" || ep.anchor.Object == "Group" && (ep.field == "users" || ep.field == "roles")
 		changedMembership = changedMembership || membership
-		if membership || !g.isNew(ep.anchor) && (ep.field == d.OwnerField || ep.field == d.GroupField || ep.anchor.Object == "Task" && ep.field == "list" || ep.anchor.Object == "TaskList" && ep.field == "members") {
+		if membership || !g.isNew(ep.anchor) && (ep.field == d.OwnerField || ep.field == d.GroupField || ep.anchor.Object == "Task" && (ep.field == "list" || ep.field == "parentTask") || ep.anchor.Object == "TaskList" && ep.field == "members") {
 			invalidate = true
 		}
 	}

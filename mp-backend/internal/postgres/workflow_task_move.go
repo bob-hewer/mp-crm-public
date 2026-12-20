@@ -140,7 +140,7 @@ func (s *continuation) prepareTaskMove(t *recordTx, cmd workflows.Command, field
 	if err := authorizePrincipal(t.ctx, t.Tx, access.Principal{SubjectID: user}, ""); err != nil {
 		return err
 	}
-	if field == "destination" || field == "stageId" {
+	if field == "destination" || field == "stageId" || field == "resourceId" {
 		values, err := cmd.Values.Values(s.frame, cmd.Kinds(t.cat))
 		if err != nil {
 			return err
@@ -166,7 +166,7 @@ func (s *continuation) prepareTaskMove(t *recordTx, cmd workflows.Command, field
 			if !available {
 				return records.ErrConflict
 			}
-		} else {
+		} else if field == "destination" {
 			// A destination may conflict with both a pinned list and a task
 			// type. Resolve one at a time against the last accepted answers.
 			field, err = t.incompatibleTaskField(row, values, board)
@@ -309,7 +309,11 @@ func (s *continuation) checkAnswer(t *recordTx, prefix string) error {
 		if err != nil {
 			return err
 		}
-		if resource.Values["kind"] != "person" {
+		allowed, err := t.workflowBoardPerson(s.TaskMove.BoardID, value)
+		if err != nil {
+			return err
+		}
+		if !allowed || resource.Values["kind"] != "person" {
 			return &workflows.Issue{Node: s.Node, Input: field}
 		}
 		s.frame.Put("_move.resourceVersion", "integer", resource.Version)

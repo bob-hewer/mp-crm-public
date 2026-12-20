@@ -67,6 +67,8 @@ async function accountChoices(csrfToken: string, edit: ThemeEdit, cancelled: () 
   return snapshot
 }
 
+type ThemeOperation = 'explicit' | 'autosave' | 'refresh'
+
 export function useEntryPreferences(session?: Session, preview = false) {
   const { i18n } = useLingui()
   const key = preview ? browserKey + '.preview' : browserKey
@@ -80,10 +82,10 @@ export function useEntryPreferences(session?: Session, preview = false) {
   const [initialLocale] = useState<InterfaceLocale>(i18n.locale === 'ru' ? 'ru' : 'en')
   const pending = useRef<Choice | null>(null)
   const signingIn = useRef(false)
-  const updateAccount = useRef<(edit: ThemeEdit, automatic?: boolean) => Promise<ThemeSnapshot | undefined>>(undefined)
+  const updateAccount = useRef<(edit: ThemeEdit, operation?: ThemeOperation) => Promise<ThemeSnapshot | undefined>>(undefined)
   const { subjectId, csrfToken } = session ?? {}
   async function save(patch: ThemePatch, base?: ThemeSnapshot) {
-    const result = await updateAccount.current?.({ layer: 'personal', base, patch }, true)
+    const result = await updateAccount.current?.({ layer: 'personal', base, patch }, 'autosave')
     if (!result) throw new ThemeRequestError(401)
     return result
   }
@@ -129,19 +131,25 @@ export function useEntryPreferences(session?: Session, preview = false) {
     // queue as automatic edits. Ignore responses for a replaced session.
     let queued = Promise.resolve()
     let latest = 0
-    function update(edit: ThemeEdit, automatic = false) {
-      const current = ++latest
-      setSaving(true)
+    function update(edit: ThemeEdit, operation: ThemeOperation = 'explicit') {
+      const current = operation === 'refresh' ? undefined : ++latest
+      if (current) setSaving(true)
+      function feedback(error?: unknown) {
+        if (operation === 'autosave') return
+        // A passive read cannot resolve a rejected explicit edit.
+        setIssue(previous => operation === 'refresh' && previous && Object.keys(previous.edit.patch).length
+          ? previous : error ? { edit, error } : undefined)
+      }
       const request = queued.then(async () => {
         if (cancelled || !csrfToken) return
         const value = await accountChoices(csrfToken, edit, () => cancelled)
         if (cancelled || !value) return
         setConfirmed(value)
-        if (!automatic) setIssue(undefined)
+        feedback()
         return value
       }).catch((error: unknown) => {
-        if (automatic && !cancelled) throw error
-        if (!cancelled) setIssue({ edit, error })
+        if (operation === 'autosave' && !cancelled) throw error
+        if (!cancelled) feedback(error)
         return undefined
       }).finally(() => {
         if (!cancelled && current === latest) setSaving(false)
@@ -182,7 +190,7 @@ export function useEntryPreferences(session?: Session, preview = false) {
     admin: snapshot?.canManage ?? false, locale, mode, failed: Boolean(issue),
     dark: shellPreview?.dark ?? (mode === 'system' ? systemDark : mode === 'dark'),
     overrides, snapshot, issue: unavailable ? undefined : issue, autosave: status, saving, preview: shellPreview, setPreview,
-    refresh: () => updateAccount.current?.({ layer: 'personal', patch: {} }),
+    refresh: () => updateAccount.current?.({ layer: 'personal', patch: {} }, 'refresh'),
     apply: async (edit: ThemeEdit) => !!await updateAccount.current?.(edit),
     reset: (name?: keyof Choice) => change(name ? { [name]: undefined } : { mode: undefined, locale: undefined }),
     signedIn: () => { signingIn.current = true },

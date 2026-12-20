@@ -57,7 +57,7 @@ function useResourceRows({ combined, catalog, csrfToken }: Props, range?: Interv
     getNextPageParam: page => page.nextCursor || undefined,
   })
   const pages = resources.isEnabled && resources.isSuccess ? resources.data.pages : undefined
-  const rows = useMemo(() => uniqueRows(pages), [pages])
+  const rows = useMemo(() => uniqueRows(pages).filter(row => !row.bookingRestricted), [pages])
   const sections = useResourceSections(csrfToken, rows.some(sectionIdOf))
   const loading = sections.isEnabled && sections.isPending
   const ids = useMemo(() => loading ? [] : rows.filter(row => !isWipOnly(row, sections.data)).map(row => row.id),

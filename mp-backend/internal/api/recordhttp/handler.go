@@ -35,7 +35,7 @@ type Route struct {
 	returnRepresentation             bool
 	workflow                         bool
 	presentation                     bool
-	operation                        string
+	operation, commentID             string
 	Object, ID, Field, Methods       string
 	Target                           records.Ref
 	draft, saveDraft                 bool
@@ -357,7 +357,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	}
 	var cmd records.Change
 	if r.Method == "POST" || r.Method == "PATCH" || r.Method == "PUT" && route.Target.ID == "" {
-		cmd, err = readChange(w, r, r.Method == "POST")
+		cmd, err = readChange(w, r, route)
 		if err != nil {
 			return Result{}, err
 		}

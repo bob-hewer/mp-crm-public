@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import type { CardSettings } from '../src/workspace/schema'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 
 export async function expectListFit(bar: Locator, ...entries: Locator[]) {
@@ -36,6 +37,29 @@ export function setupWorkspace() {
     iam.canManageTheme = true
     await workspaceRoutes(page)
   })
+}
+
+export async function orderCardModes(page: Page, settings: CardSettings) {
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object: 'Order', navigation: true, label: 'Orders', actions, ...settings }],
+  } }))
+}
+
+export async function watchWorkspace(page: Page, record?: (socket: WebSocketRoute, body: { id?: string }) => void) {
+  const sessions: WebSocketRoute[] = []
+  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(message => {
+    const body = JSON.parse(String(message))
+    if (body.object || body.query || 'field' in body) return record?.(socket, body)
+    expect(body).toEqual({ csrfToken: 'fixture-session-csrf' })
+    sessions.push(socket)
+    socket.send(JSON.stringify({ type: 'ready', personal: true, presence: [], cursor: 0 }))
+  }))
+  return {
+    sessions,
+    notify(...settings: string[]) {
+      sessions.at(-1)!.send(JSON.stringify({ type: 'update', settings, cursor: 0, presence: [] }))
+    },
+  }
 }
 
 export async function workspaceRoutes(page: Page) {

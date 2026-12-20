@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo } from 'react'
+import { highlight } from '../ui/highlight'
 
 export const SettingLocation = createContext<{ hash: string; key: string } | undefined>(undefined)
 
@@ -18,7 +19,16 @@ export function useSettingRequest() {
 export function useSettingTarget() {
   const location = useContext(SettingLocation)
   const reveal = useMemo(() => (node: HTMLElement | null) => {
-    node?.scrollIntoView({ block: 'center', inline: 'nearest' })
+    if (!node) return
+    let clear: (() => void) | undefined
+    const frame = requestAnimationFrame(() => {
+      node.scrollIntoView({ block: 'center', inline: 'nearest' })
+      clear = highlight(node)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      clear?.()
+    }
   }, [location])
   return (key: string) => location?.hash === settingHash(key) ? reveal : undefined
 }

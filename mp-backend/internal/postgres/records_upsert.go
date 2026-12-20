@@ -190,7 +190,7 @@ func (t *recordTx) saveUpsert(ref records.Ref, version int64, values map[string]
 			}
 		}
 		var err error
-		row, err = child.saveChange(ref, records.Change{Values: values, Version: version})
+		row, err = child.newGraph(ref).saveChange(records.Change{Values: values, Version: version})
 		return err
 	})
 	// Publish the in-memory effects only after RELEASE SAVEPOINT succeeds.

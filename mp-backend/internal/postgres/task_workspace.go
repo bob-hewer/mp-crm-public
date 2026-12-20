@@ -36,9 +36,13 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		plan.skipHints = true
 		var required []string
 		switch q.Scope {
-		case "inbox", "digest", "mine":
+		case "inbox", "digest", "mine", "unassigned":
 			required = []string{"assigneeId"}
-			plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID)
+			if q.Scope == "unassigned" {
+				plan.from += " AND o." + attr("assigneeId") + " IS NULL"
+			} else {
+				plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID)
+			}
 			if q.Scope != "mine" {
 				required = append(required, "status")
 				plan.from += " AND o." + attr("status") + " NOT IN ('cancelled','completed')"
@@ -119,6 +123,18 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 				match += " OR (o." + attr("deadline") + ">=" + first + " AND o." + attr("deadline") + "<" + last + ")"
 			}
 			plan.from += " AND (" + match + ")"
+		}
+		if q.DeadlineWeek {
+			first, last, err := q.DeadlineWindow(t.evaluationTime)
+			if err != nil {
+				return err
+			}
+			// Intersect with the original list before counting and paging.
+			// The read guard applies to NULL too, including backlog entries.
+			required = append(required, "deadline")
+			due := "o." + attr("deadline")
+			plan.from += " AND (" + due + " IS NULL OR (" + due + ">=" + addArg(&plan.args, first) +
+				" AND " + due + "<" + addArg(&plan.args, last) + "))"
 		}
 		for _, a := range t.cat.Attributes("Task") {
 			if slices.Contains(required, a.Key) {
@@ -209,14 +225,31 @@ func (r *RecordRepository) TaskPlan(ctx context.Context, p access.Principal, edi
 		if _, err = plan.persistGraph(graph); err != nil {
 			return err
 		}
+		for _, edit := range edits {
+			if edit.Rebook != nil {
+				if edit.Values["assigneeId"] == nil || edit.BookingBacklog {
+					return records.ErrInvalid
+				}
+				t.trackChange(records.Ref{Object: "Task", ID: edit.ID}).rebook = edit.Rebook
+			}
+			if edit.BookingBacklog {
+				t.trackChange(records.Ref{Object: "Task", ID: edit.ID}).bookingBacklog = true
+			}
+		}
 		if preview {
+			if err := t.syncBookingAssignees(); err != nil {
+				return err
+			}
+			if err := t.autoBookTasks(); err != nil {
+				return err
+			}
 			if err := t.validateTaskChanges(); err != nil {
 				return err
 			}
 			if err := t.scheduleTasks(true); err != nil {
 				return err
 			}
-			if err := t.validateResourceTasks(); err != nil {
+			if err := t.validateResourceTasks(false); err != nil {
 				return err
 			}
 		}
@@ -268,7 +301,8 @@ func (r *RecordRepository) TaskSeen(ctx context.Context, p access.Principal, id 
 		if tag.RowsAffected() != 1 {
 			return records.ErrConflict
 		}
-		return nil
+		// A read receipt does not advance the record version.
+		return t.advancePresentation("live.tasks", p.SubjectID)
 	})
 }
 
@@ -318,12 +352,14 @@ func (t *recordTx) scopeCRMTasks(plan *selection, object string) error {
 	// Older imports can place a task directly in a workspace, with no
 	// record link. An explicitly linked, trashed owner is not a placement.
 	permitted := t.scopeFilter(object, t.decisions[object], "read", &plan.args)
-	placement := "o." + attr("importedLocationObject") + "=" + addArg(&plan.args, object)
-	links := "SELECT tc.task_id FROM " + taskContexts + " tc JOIN " + objectTable(object) + " o ON o.id=tc.context_id"
-	active := links + " JOIN " + lifecycle + " l ON l.id=o.id WHERE l.deleted_at IS NULL AND " + permitted
-	tree := t.inTaskTree(plan, active+" AND tc.crm_root")
-	plan.from += " AND ((" + placement + " AND (o.id NOT IN (" + links + ") OR o.id IN (" + active + ")))" +
-		" OR ((" + placement + " OR o." + attr("importedLocation") + " IS NULL) AND " + tree + "))"
+	source := addArg(&plan.args, object)
+	roots := "SELECT p.task_id FROM (" + t.taskCRMPlacements() + ") p WHERE p.object_key=" + source +
+		" AND (p.context_id IS NULL OR EXISTS (SELECT FROM " + objectTable(object) + " o JOIN " + lifecycle +
+		" l ON l.id=o.id WHERE o.id=p.context_id AND l.deleted_at IS NULL AND " + permitted + "))"
+	plan.from += " AND " + t.inTaskTree(plan, roots)
+	if _, _, exists := t.cat.RecordField("Task", "importedLocationObject"); exists {
+		plan.from += " AND (o." + attr("importedLocation") + " IS NULL OR o." + attr("importedLocationObject") + "=" + source + ")"
+	}
 	return nil
 }
 
@@ -382,7 +418,17 @@ func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, 
 		if remove {
 			stmt = "DELETE FROM " + taskContexts + " WHERE task_id=$1 AND context_id=$2 AND NOT crm_root"
 		}
-		_, err = t.Exec(ctx, stmt, id, target.ID)
-		return err
+		tag, err := t.Exec(ctx, stmt, id, target.ID)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		if link.imported == "" {
+			// Ordinary links change both projections without a record edit.
+			return t.advancePresentation("live.tasks", "")
+		}
+		if err = t.checkTaskAssignments(nil, []string{id}); err != nil {
+			return err
+		}
+		return bumpRecordACLRevision(ctx, t.Tx)
 	})
 }

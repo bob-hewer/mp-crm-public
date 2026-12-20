@@ -81,7 +81,7 @@ func (t *recordTx) authorizeBatch(object string, b records.BatchCommand) error {
 		if !ok || !records.WritableField(t.cat, t.actor, object, field, false) {
 			return records.ErrInvalid
 		}
-		if err := t.checkFields(object, t.decisions[object], "update", metadata.AnyScope, []string{field}); err != nil {
+		if err := t.checkFields(object, t.decisions[object], "update", metadata.PotentialScopes, []string{field}); err != nil {
 			return err
 		}
 	}

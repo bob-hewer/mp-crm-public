@@ -1,6 +1,6 @@
 import resourceTimeGrid from '@fullcalendar/react-scheduler/resource-timegrid'
 import resourceTimeline from '@fullcalendar/react-scheduler/resource-timeline'
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { parseISO } from 'date-fns'
 import { useContext, useState } from 'react'
 import { z } from 'zod'
@@ -11,13 +11,16 @@ import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { ShellCalendar, type CalendarSetup } from '../ui/shell/ShellCalendar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { BookingDialog } from './BookingDialog'
+import { BookingBacklog, canReadBookingBacklog, useBookingBacklog } from './BookingBacklog'
+import { BookingDialog, type BookingNotice } from './BookingDialog'
+import { TaskReservation } from './TaskResources'
 import { usePlanningResources, type ResourceScope } from './usePlanningResources'
 import { categoryOf, resourceName } from './useResourceSections'
-import { resourcePage } from './calendar-model'
+import { projectedRange } from './booking-model'
+import { resourcePage, type Interval } from './calendar-model'
 import { useCalendarPosition, usePlanningLabels } from './planning-labels'
 import { PreferencesContext } from './preferences'
-import { quiet, type Screen } from './runtime'
+import { catalogQuery, quiet, type Screen, useSubject } from './runtime'
 import { useWorkspaceState } from './workspace-state'
 
 const resourceSelection = z.guid().array().max(100).nullable()
@@ -65,8 +68,8 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
   const [local, setLocal] = useWorkspaceState('calendar.resources.' + (calendarKey ?? 'planning') +
     '.' + (scope?.resources[0]?.id ?? ''), resourceSelection, null)
   const [overLimit, warn] = useState(false)
-  const [dialog, show] = useState<'new' | RecordRow>()
-  const [notice, setNotice] = useState<'releaseDone' | 'saved' | 'missing'>()
+  const [dialog, show] = useState<{ bookingId?: string } | { task: RecordRow; proposed?: Interval; resourceIds: string[] }>()
+  const [notice, setNotice] = useState<BookingNotice | 'missing'>()
   const selection = pickResources ? restored : local ?? undefined
   const { resources, additional, loading, selected, ids, byId, pendingReview, sections, reload } =
     usePlanningResources(csrfToken, selection, scope)
@@ -82,6 +85,18 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
     getNextPageParam: page => page.nextCursor || undefined,
     refetchInterval: 15000,
   })
+  const catalog = useQuery({ ...catalogQuery(useSubject(), context.locale), enabled: false })
+  const canPlanTasks = !loading && !pendingReview && catalog.isSuccess && canReadBookingBacklog(catalog.data.items)
+  const backlog = useBookingBacklog(csrfToken, canPlanTasks)
+  const drop: CalendarSetup['options']['drop'] = ({ draggedEl, resource, date }) => {
+    const task = backlog.isSuccess && backlog.data.pages.flatMap(page => page.items).find(row => row.id === draggedEl.dataset.bookingTask)
+    const target = resource && byId.get(resource.id)
+    if (!task || !target) return
+    const planned = projectedRange(task)
+    const duration = planned ? +planned.end - +planned.start : 3600000
+    setNotice(undefined)
+    show({ task, resourceIds: [target.id], proposed: { start: date, end: new Date(+date + duration) } })
+  }
   const items = bookings.isError ? [] : bookings.data?.pages.flatMap(page => page.items) ?? []
   const events = items.flatMap(row => {
     const { start, end, resourceId, quantity } = row.values
@@ -93,7 +108,18 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
   })
   const refresh = () => {
     reload()
+    void client.invalidateQueries({ queryKey: ['crm', 'planning', 'backlog'] })
     if (range && valid) void bookings.refetch()
+  }
+  const initial = scope && !selection && selected.length > 1 ? [] : selected
+  const dialogProps = {
+    dark, csrfToken, refresh, close: () => show(undefined),
+    done(result: BookingNotice) {
+      setNotice(result)
+      show(undefined)
+      refresh()
+      void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })
+    },
   }
   const error = scope ? bookings.error : resources.error ?? additional.error ?? bookings.error
   return <>
@@ -106,7 +132,7 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
       {!scope && resources.hasNextPage && <ButtonControl label={t('loadResources')} appearance={input}
         disabled={resources.isFetching} onClick={() => void resources.fetchNextPage()} />}
       <ButtonControl label={t('booking')} appearance={primary} disabled={!valid || !range}
-        onClick={() => { setNotice(undefined); show('new') }} />
+        onClick={() => { setNotice(undefined); show({}) }} />
       <ButtonControl label={t('refresh')} appearance={input} onClick={refresh} />
       {bookings.hasNextPage && <ButtonControl label={t('loadEvents')} appearance={input}
         disabled={bookings.isFetching} onClick={() => void bookings.fetchNextPage()} />}
@@ -119,26 +145,30 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
     </div>}
     {notice && <Alert tone={notice === 'missing' ? 'warning' : 'success'} title={t(notice)} dark={dark} />}
     {events.length < items.length && <Alert tone="warning" title={t('unseen')} dark={dark} />}
-    {loading ? <ShellLoading>{t('loading')}</ShellLoading> : !valid
-      ? <p role="status">{t(ids.length > 100 ? 'limit' : byId.size ? 'choose' : 'none')}</p>
-      : <ShellCalendar key={view.initialView} today={today} context={context} records={events}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto md:flex-row">
+      {canPlanTasks && <BookingBacklog dark={dark} backlog={backlog} open={task => {
+        setNotice(undefined)
+        show({ task, resourceIds: initial.map(row => row.id) })
+      }} />}
+      {loading ? <ShellLoading>{t('loading')}</ShellLoading> : !valid
+        ? <p role="status">{t(ids.length > 100 ? 'limit' : byId.size ? 'choose' : 'none')}</p>
+        : <ShellCalendar key={view.initialView} today={today} context={context} records={events}
           setup={{ ...view, initialView, options: { ...view.options, ...rangeOptions, timeZone,
+            droppable: canPlanTasks, dropAccept: '[data-booking-task]', drop,
             resources: selected.map(row => ({ id: row.id, title: resourceName(row, sections) })) } }}
           open={({ row }) => {
             if (row.relationAccess?.booking?.canOpen && row.values.bookingId) {
               setNotice(undefined)
-              show(row)
+              show({ bookingId: String(row.values.bookingId) })
             } else setNotice('missing')
           }} />}
-    {dialog && range && <BookingDialog dark={dark} csrfToken={csrfToken}
-      resources={scope && !selection && selected.length > 1 ? [] : selected} day={range.start}
-      choices={[...byId.values()]} sections={sections} refresh={refresh}
-      bookingId={dialog === 'new' ? undefined : String(dialog.values.bookingId)} close={() => show(undefined)}
-      done={result => {
-        setNotice(result)
-        show(undefined)
-        refresh()
-        void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })
-      }} />}
+    </div>
+    {dialog && 'task' in dialog && canPlanTasks && backlog.isSuccess &&
+      backlog.data.pages.some(page => page.items.some(row => row.id === dialog.task.id)) &&
+      <TaskReservation {...dialogProps} refresh={() => { show(undefined); refresh() }}
+        dialog={{ task: { ...dialog.task, object: 'Task' } }} day={range?.start ?? today}
+        proposed={dialog.proposed} resourceIds={dialog.resourceIds} />}
+    {dialog && !('task' in dialog) && range && <BookingDialog {...dialogProps}
+      day={range.start} bookingId={dialog.bookingId} resources={initial} choices={[...byId.values()]} sections={sections} />}
   </>
 }

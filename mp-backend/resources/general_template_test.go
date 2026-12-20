@@ -20,7 +20,12 @@ func TestFactoryIncludesCompleteGeneralRoleTemplate(t *testing.T) {
 	if err = json.Unmarshal(raw, &spec); err != nil {
 		t.Fatal(err)
 	}
-	if spec.Objects.Actions["delete"] != "own" || spec.Objects.Actions["restore"] != "none" || !spec.Files["files"]["read"] || spec.Files["logs"]["read"] || spec.Admin["metadata"]["update"] {
+	for _, legacy := range []string{"archive", "restore"} {
+		if _, present := spec.Objects.Actions[legacy]; present {
+			t.Fatal("template still contains independent", legacy, "permission")
+		}
+	}
+	if spec.Objects.Actions["delete"] != "own" || !spec.Files["files"]["read"] || spec.Files["logs"]["read"] || spec.Admin["metadata"]["update"] {
 		t.Fatal(spec)
 	}
 }

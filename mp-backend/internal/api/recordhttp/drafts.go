@@ -20,7 +20,7 @@ type DraftService interface {
 	Patch(context.Context, iam.Principal, records.Ref, int64, records.DraftPatch, ...string) (records.DraftView, error)
 	Discard(context.Context, iam.Principal, records.Ref, int64) error
 	Save(context.Context, iam.Principal, records.Ref, int64) (records.Row, error)
-	SaveTask(context.Context, iam.Principal, records.Ref, int64, records.Ref) (records.Row, error)
+	SaveTask(context.Context, iam.Principal, records.Ref, int64, records.TaskDraftSave) (records.Row, error)
 }
 
 func (h *Handler) executeDraft(w http.ResponseWriter, r *http.Request, p iam.Principal, route Route, q url.Values) (Result, error) {
@@ -63,6 +63,16 @@ func (h *Handler) executeDraft(w http.ResponseWriter, r *http.Request, p iam.Pri
 			return Result{}, err
 		}
 		if route.saveDraft {
+			var options records.TaskDraftSave
+			if _, present := m["bookingBacklog"]; present {
+				if ref.Object != "Task" || p.KeyID != "" {
+					return Result{}, records.ErrInvalid
+				}
+				options.BookingBacklog, err = takeBookingBacklog(m)
+				if err != nil {
+					return Result{}, err
+				}
+			}
 			if raw, present := m["taskContext"]; present {
 				target, ok := raw.(map[string]any)
 				var link records.Ref
@@ -71,11 +81,15 @@ func (h *Handler) executeDraft(w http.ResponseWriter, r *http.Request, p iam.Pri
 					!viewText(target, "id", &link.ID) || !records.ValidID(link.ID) || len(target) != 0 {
 					return Result{}, records.ErrInvalid
 				}
-				row, err := h.Drafts.SaveTask(ctx, p, ref, rev, link)
-				return Result{http.StatusCreated, row}, err
+				options.Context = link
+				delete(m, "taskContext")
 			}
 			if len(m) != 0 {
 				return Result{}, records.ErrInvalid
+			}
+			if options != (records.TaskDraftSave{}) {
+				row, err := h.Drafts.SaveTask(ctx, p, ref, rev, options)
+				return Result{http.StatusCreated, row}, err
 			}
 			row, err := h.Drafts.Save(ctx, p, ref, rev)
 			return Result{http.StatusCreated, row}, err

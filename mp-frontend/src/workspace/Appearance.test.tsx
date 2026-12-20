@@ -39,6 +39,7 @@ function Page({ general }: { general: boolean }) {
   const mode = appearance.dark ? 'dark' : 'light'
   return <>
     <output>{[mode, shell.roles[mode].primary, shell.sizes.menu].join('/')}</output>
+    <button onClick={() => void appearance.refresh()}>Background refresh</button>
     <Appearance general={general} appearance={appearance} />
   </>
 }
@@ -101,6 +102,19 @@ it('retains a reset across a conflict and reapplies it to fresh documents on exp
   expect(JSON.parse(String(init.body))).toEqual({
     revision: 8, themeRevision: 4, values: { locale: 'en', 'new.key': 10, 'light.colors.surface': { role: 'neutral', shade: '100' } },
   })
+})
+
+it('keeps a rejected edit available when a later background refresh succeeds', async () => {
+  const calls = mount(false, Response.json(initial), new Response(null, { status: 409 }), Response.json(initial))
+  await click('Customize appearance')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Menu' }))
+  await click('Reset · Sidebar width')
+  await click('Save appearance')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/changed/)
+  await click('Background refresh')
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  expect(screen.getByRole('alert')).toHaveTextContent(/changed/)
+  expect(screen.getByRole('button', { name: 'Apply to latest version' })).toBeEnabled()
 })
 
 it('does not expose instance edits to a regular account', async () => {

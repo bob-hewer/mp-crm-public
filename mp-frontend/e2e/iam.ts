@@ -140,7 +140,7 @@ export const test = base.extend<{ iam: BrowserIAM }>({
         default:
           if (/^GET \/api\/web\/records\/[A-Za-z][A-Za-z0-9_]*\/[a-f0-9-]{36}\/comments$/.test(key)) {
             expect(iam.state).toBe('authenticated')
-            await route.fulfill({ json: { items: [] } })
+            await route.fulfill({ json: { canComment: true, canAttach: true, items: [] } })
             break
           }
           if (/^GET \/api\/web\/records\/[A-Za-z][A-Za-z0-9_]*\/[a-f0-9-]{36}\/history$/.test(key) && !new URL(req.url()).search) {

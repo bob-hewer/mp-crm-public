@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import { IconFlagFilled } from '@tabler/icons-react'
 import { CatalogIcon } from '../CatalogIcon'
 import { SelectControl } from '../ChoiceControls'
@@ -28,7 +29,7 @@ export function PriorityTag({ locale, dark, value, label, color, icon }: Appeara
     appearance={{ dark, border: defaultAppearance.border, variant: 'subtle', tone: 'accent' }} />
 }
 
-type Props = Appearance & ({
+type Props = Appearance & { ref?: Ref<HTMLButtonElement> } & ({
   value: Priority
   onChange: (next: Priority) => void
 } | {
@@ -54,7 +55,7 @@ export function CardPriority(props: Props) {
     return <PriorityTag dark={dark} locale={locale} value={key} label={item?.label} color={item?.color} icon={item?.icon} />
   }
   return (
-    <SelectControl label={label} showValueHint={false} appearance={{
+    <SelectControl ref={props.ref} label={label} showValueHint={false} appearance={{
       ...defaultAppearance, dark, variant: 'none', size: 'sm', fontSize: 'sm', radius: 'rounded-full',
     }} arrow="none" triggerClassName={`w-fit! max-w-full px-0! h-auto! [&_.tag-frame]:cursor-pointer ${
       'options' in props && props.pending ? 'data-disabled:opacity-100!' : ''}`}

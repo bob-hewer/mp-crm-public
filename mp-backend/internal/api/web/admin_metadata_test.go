@@ -107,6 +107,9 @@ func TestAdminMetadataGETAndSingleExplicitSave(t *testing.T) {
 	service := new(metadataSpy)
 	var grants int
 	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(_ context.Context, p iam.Principal, namespace, resource, action string) (bool, error) {
+		if resource == "catalogs" || resource == "localization" {
+			return action == "read", nil
+		}
 		grants++
 		if p.SubjectID != "account" || p.KeyID != "" || namespace != "admin" || resource != "metadata" || (grants == 1 && action != "read") || (grants == 2 && action != "update") {
 			t.Fatal("wrong principal", p)
@@ -319,7 +322,7 @@ func TestIndependentCatalogSave(t *testing.T) {
 	service := new(optionCatalogSpy)
 	allowed := true
 	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(_ context.Context, p iam.Principal, namespace, resource, action string) (bool, error) {
-		return allowed && p.SubjectID == "account" && namespace == "admin" && resource == "metadata" && action == "update", nil
+		return allowed && p.SubjectID == "account" && namespace == "admin" && resource == "catalogs" && action == "update", nil
 	}})
 	const id = "0e12881a-f3c5-4982-9bbc-a3502c2ae46b"
 	save := func(token, body string) int {
@@ -332,7 +335,7 @@ func TestIndependentCatalogSave(t *testing.T) {
 	}
 	allowed = false
 	if save(token, input) != 403 || service.id != "" {
-		t.Fatal("missing metadata.update grant")
+		t.Fatal("missing catalogs.update grant")
 	}
 	allowed = true
 	if save(token, input) != 200 || service.expected != previousRevision || service.id != id || string(service.data) != `{"key":"regions","name":"Region","options":[]}` || service.submits != 0 {

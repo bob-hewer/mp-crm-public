@@ -343,6 +343,10 @@
           "revision": {
             "$ref": "#/components/schemas/DraftRevision"
           },
+          "bookingBacklog": {
+            "type": "boolean",
+            "description": "Only for a Task draft. Keep the desired interval without creating an automatic booking."
+          },
           "taskContext": {
             "type": "object",
             "description": "Only for a Task draft created from a CRM card. Attach the task to that card in the same transaction.",

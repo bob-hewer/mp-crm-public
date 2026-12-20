@@ -1,9 +1,0 @@
-{
-  "fields": {
-    "description": "Описание",
-    "disabled": "Отключена",
-    "name": "Название"
-  },
-  "plural": "Группы",
-  "singular": "Группа"
-}

@@ -59,11 +59,16 @@ func validateValueLimits(f Field, t FieldType) error {
 				fmt.Errorf("%w: %s exceeds %s", ambiguousSource, pair[0], pair[1]))
 		}
 	}
-	if f.Type == "currency" && f.Settings["currency"] != nil {
-		var cur string
-		_ = json.Unmarshal(f.Settings["currency"], &cur)
-		if !fieldtypes.ValidCurrency(cur) {
-			return AtSourcePath("/currency", InvalidSetting("invalid_currency", nil, fmt.Errorf("currency must be a three-letter uppercase code")))
+	if f.Type == "currency" {
+		for _, key := range []string{"currency", "defaultCurrency"} {
+			if f.Settings[key] == nil {
+				continue
+			}
+			var cur string
+			_ = json.Unmarshal(f.Settings[key], &cur)
+			if !fieldtypes.ValidCurrency(cur) {
+				return AtSourcePath("/"+key, InvalidSetting("invalid_currency", nil, fmt.Errorf("currency must be a three-letter uppercase code")))
+			}
 		}
 	}
 	return nil

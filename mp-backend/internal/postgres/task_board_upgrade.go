@@ -74,3 +74,19 @@ func reconcileTaskBoards(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) er
 		objects, defaultTaskBoardName, iam.SystemUserID, names, outcomes)
 	return err
 }
+
+// Before the board had a mode, every configured resource was required.
+// Promote only those boards once, including archived boards. A null flag
+// in a later catalog is a manual board and must stay that way.
+func upgradeBoardBooking(ctx context.Context, tx pgx.Tx, prior *metadata.Catalog, board metadata.Object) error {
+	if prior == nil {
+		return nil
+	}
+	if _, _, exists := prior.RecordField("TaskBoard", "autoBooking"); exists ||
+		board.Fields["autoBooking"].Type != "boolean" || board.Fields["resources"].Type != "relation_many" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, "UPDATE "+objectTable("TaskBoard")+" b SET "+attr("autoBooking")+"=true WHERE EXISTS (SELECT FROM "+
+		edgeTable("TaskBoard", "resources")+" req WHERE req.source_id=b.id)")
+	return err
+}

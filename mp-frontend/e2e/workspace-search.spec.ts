@@ -1,6 +1,6 @@
 import { expect, test } from './iam'
 import { savedDealEntry } from './object-save'
-import { actions, fields, id, workspaceRoutes } from './workspace-fixture'
+import { actions, fields, id, orderCardModes, workspaceRoutes } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
 
@@ -239,6 +239,7 @@ test('sidebar search in settings resolves a translated tag to its exact key and 
 test('a draft stays editable after cancelling navigation from either a suggestion or all results', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await workspaceRoutes(page)
+  await orderCardModes(page, { createCard: 'panel' })
   await page.route('**/api/web/search', route => route.fulfill({ json: {
     items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }],
   } }))
@@ -254,9 +255,9 @@ test('a draft stays editable after cancelling navigation from either a suggestio
     await search.getByRole('combobox', { name: 'Search' }).fill('Fir')
     if (all) {
       await search.getByRole('option', { name: /All results/ }).click()
-      await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'First' }).click()
+      await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'First', exact: true }).click()
     } else {
-      await search.getByRole('option', { name: /First/ }).click()
+      await search.getByRole('option', { name: 'First Orders' }).click()
     }
     await leave.getByRole('button', { name: 'Cancel' }).click()
     await expect(page).toHaveURL('/crm/Order/draft/' + id)
@@ -318,7 +319,7 @@ test('return from a global result restores the scrolled view, local query and sa
   await page.getByRole('button', { name: 'Global search' }).click()
   const dialog = page.getByRole('dialog', { name: 'Global search' })
   await dialog.getByRole('combobox', { name: 'Search' }).fill('First')
-  await dialog.getByRole('option', { name: /First/ }).click()
+  await dialog.getByRole('option', { name: 'First Orders', exact: true }).click()
   const card = page.getByRole('region', { name: 'Record' })
   await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue('First')
   await card.getByRole('button', { name: 'Close', exact: true }).click()
@@ -358,7 +359,7 @@ test('administration tables keep local queries per object while global search st
   const objects = ['User', 'Group', 'Role']
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { users: ['read'], roles: ['read'] },
+    canManage: false, adminActions: { users: ['read'], roles: ['read'], groups: ['read'] },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision: 'r', items: objects.map(object => ({ object, navigation: false, actions: ['read'] })),
@@ -479,7 +480,7 @@ test('opening a global result waits through an independent metadata conflict and
   await page.getByRole('button', { name: 'Global search' }).click()
   const dialog = page.getByRole('dialog', { name: 'Global search' })
   await dialog.getByRole('combobox', { name: 'Search' }).fill('First')
-  await dialog.getByRole('option', { name: /First/ }).click()
+  await dialog.getByRole('option', { name: 'First Orders', exact: true }).click()
   await expect(page).toHaveURL('/crm/settings/Deal')
   release()
   const card = page.getByRole('region', { name: 'Record' })
@@ -498,7 +499,7 @@ test('settings suggestions and all results follow the only delegated tab and rej
   let allowed = true
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: allowed ? { apiKeys: ['update'] } : {},
+    canManage: false, adminActions: allowed ? { outgoing: ['read'] } : {},
   } }))
   await page.route('**/api/web/admin/api-keys?*', route => route.fulfill({ json: { items: [], more: false } }))
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
@@ -532,6 +533,7 @@ test('settings suggestions and all results follow the only delegated tab and rej
   allowed = false
   await page.reload()
   await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+  await expect(page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })).toHaveCount(0)
   await start.click()
   await search.fill('webhooks')
   await expect(dialog).toContainText('No matches')
@@ -576,6 +578,7 @@ test('search distinguishes personal and CRM time zones alongside record matches 
 test('choosing a work preference from either result list protects an unsaved draft', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await workspaceRoutes(page)
+  await orderCardModes(page, { createCard: 'panel' })
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
@@ -617,7 +620,12 @@ test('parameter links reveal the requested profile, subscription and appearance 
     await match.click()
   }
   await find('password', /Change password.*Profile/)
-  await expect(page.getByRole('button', { name: 'Change password' })).toBeInViewport()
+  const password = page.getByRole('button', { name: 'Change password' })
+  await expect(password).toBeInViewport()
+  await expect(password).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
+  await expect(password).not.toHaveAttribute('data-crm-highlight')
+  await find('password', /Change password.*Profile/)
+  await expect(password).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
   await find('summaries', /Web Push.*Task summaries.*Notifications/)
   await expect(page.getByRole('switch', { name: 'Web Push · Task summaries' })).toBeInViewport()
   await find('language', /Interface language.*CRM settings.*General/)
@@ -691,6 +699,11 @@ test('search opens nested appearance tabs and scrolls to the chosen size without
   await expect(page.getByRole('tab', { name: 'Sizes, px', selected: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Menu', selected: true })).toBeVisible()
   await expect(page.getByRole('slider', { name: 'Menu item spacing' })).toBeInViewport()
+  const highlighted = page.locator('[data-crm-highlight]')
+  await expect(highlighted).toHaveCount(1)
+  await expect(highlighted.getByRole('slider')).toHaveAccessibleName('Menu item spacing')
+  await expect(highlighted).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
+  await expect(highlighted).toHaveCount(0)
   await page.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByRole('button', { name: 'Customize appearance' })).toBeVisible()
   expect(iam.requests.filter(request => request.method() === 'PUT')).toHaveLength(0)
@@ -700,9 +713,9 @@ test('an authorized settings reader opens the object archive and tag catalog dir
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { metadata: ['read'] },
+    canManage: false, adminActions: { metadata: ['read'], catalogs: ['read'] },
   } }))
-  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+  await page.route('**/api/web/admin/metadata**', route => route.fulfill({ json: {
     revision: 'a'.repeat(64), relationTargets: [], fieldTypes: [],
     objects: [savedDealEntry({ settings: { label: 'Contract', archived: true } })],
   } }))
@@ -720,10 +733,12 @@ test('an authorized settings reader opens the object archive and tag catalog dir
   await archive.click()
   await expect(page.getByRole('tab', { name: 'Archived', selected: true })).toBeVisible()
   await expect(page.getByRole('row', { name: /Contract/ })).toBeVisible()
+  await expect(page.locator('[data-crm-highlight]').getByRole('tab', { selected: true })).toHaveAccessibleName('Archived')
   await start.click()
   await dialog.getByRole('combobox').fill('Tags')
   await dialog.getByRole('option', { name: /Tags.*Catalogs/ }).click()
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Value', exact: true })).toHaveAttribute('readonly')
+  await expect(page.getByRole('dialog').locator('[data-crm-highlight]')).toContainText('List name')
 })
 
 test('local settings remain searchable during a slow or failed record lookup and retry restores both groups', async ({ page, iam }) => {

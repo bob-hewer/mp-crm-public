@@ -68,3 +68,18 @@ func TestWorkspaceRoleUpgrade(t *testing.T) {
 		}
 	}
 }
+
+func TestNewSettingsSubsectionInherits(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := c.EmptyRoleDefinition()
+	role.Settings["schema"] = metadata.SectionAccess{Read: true, Update: true, DenyUpdate: []string{"metadata"}}
+	role.Admin["metadata"]["read"] = true
+	delete(role.Admin, "catalogs")
+	next := upgradeDelegatedRole(c, role, role)
+	if !next.Admin["catalogs"]["read"] || !next.Admin["catalogs"]["update"] || next.Admin["metadata"]["update"] {
+		t.Fatal("new subsection failed to inherit or altered a sibling", next.Admin)
+	}
+}

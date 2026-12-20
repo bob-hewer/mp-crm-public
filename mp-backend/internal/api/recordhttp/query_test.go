@@ -396,6 +396,10 @@ func TestTaskBoardPlacementQuery(t *testing.T) {
 		t.Fatal("lost placement changes", patch)
 	}
 	query("", "TaskBoard", "Task", "board", ctx, `,"draftRevision":3`, nil)
+	query("", "User", "Task", "assignee", changes, "", nil)
+	query("", "User", "Task", "assignee", ctx, `,"draftRevision":3`, nil)
+	query("key", "User", "Task", "assignee", changes, "", records.ErrInvalid)
+	query("", "User", "Task", "createdBy", changes, "", records.ErrInvalid)
 	query("", "TaskBoard", "Task", "board", changes, `,"draftRevision":2`, records.ErrVersionConflict)
 	query("key", "TaskBoard", "Task", "board", changes, "", records.ErrInvalid)
 	query("", "TaskList", "Task", "board", changes, "", records.ErrInvalid)
@@ -405,7 +409,7 @@ func TestTaskBoardPlacementQuery(t *testing.T) {
 		query("", "TaskBoard", "Task", "board", patch, "", records.ErrInvalid)
 	}
 	query("", "TaskBoard", "Task", "board", `{"listId":null,`+ctx[1:], `,"draftRevision":3`, records.ErrInvalid)
-	if store.calls != 2 {
+	if store.calls != 4 {
 		t.Fatal("invalid source reached the repository", store.calls)
 	}
 }

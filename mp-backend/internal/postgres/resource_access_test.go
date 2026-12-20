@@ -94,7 +94,8 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 			files["acl/files/"+name+".json"] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{%q:{%q:{}}}`, roleKey, op))}
 		}
 		for name, grants := range map[string]string{
-			"jobs": `"read":{},"create":{}`, "metadata": `"update":{}`, "storage": `"read":{},"update":{}`, "apiKeys": `"update":{}`,
+			"jobs": `"read":{},"create":{},"update":{}`, "metadata": `"update":{}`, "storage": `"read":{},"update":{}`, "apiKeys": `"update":{}`,
+			"outgoing": `"read":{}`, "groups": `"read":{}`, "localization": `"read":{}`, "catalogs": `"read":{}`,
 			"audit": `"read":{}`, "automations": `"read":{},"create":{},"update":{}`, "triggers": `"update":{}`, "webhooks": `"update":{}`,
 			"users": `"read":{}`, "roles": `"read":{}`, "sharedFilters": `"update":{}`,
 		} {
@@ -129,7 +130,7 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 		t.Fatal("administrator should use canManage", snapshot, err)
 	}
 	expected := map[string][]string{}
-	for _, resource := range []string{"jobs", "metadata", "storage", "apiKeys", "crm", "tasks", "actions", "audit", "automations", "triggers", "webhooks", "users", "roles", "sharedFilters"} {
+	for _, resource := range []string{"jobs", "metadata", "storage", "apiKeys", "crm", "tasks", "actions", "audit", "automations", "triggers", "webhooks", "users", "roles", "sharedFilters", "groups", "outgoing", "catalogs", "localization"} {
 		for _, action := range []string{"read", "create", "update"} {
 			allowed, err := repo.CanAccessResource(ctx, human, "admin", resource, action)
 			if err != nil {
@@ -140,7 +141,10 @@ func TestResourceGrantsUseLiveHumanAndPublishedMemberships(t *testing.T) {
 			}
 		}
 	}
-	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || snapshot.CanManage || len(expected) != 13 || !reflect.DeepEqual(expected, snapshot.AdminActions) {
+	if expected["metadata"] != nil || expected["apiKeys"] != nil {
+		t.Fatal("incomplete grant offered edit without view", expected)
+	}
+	if snapshot, err := reader.ReadPreferences(ctx, human, preferences.Workspace); err != nil || snapshot.CanManage || len(expected) != 15 || !reflect.DeepEqual(expected, snapshot.AdminActions) {
 		t.Fatal("workspace delegation differs from resource grants", expected, snapshot, err)
 	}
 	if _, err := repo.Audit(ctx, human, records.Ref{}, records.HistoryQuery{}); err != nil {
