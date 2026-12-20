@@ -53,7 +53,39 @@ async function checkTaskList(page: Page, name: string) {
   await expect(badges).toHaveCount(2)
 }
 
-async function checkWorkflowPublication(page: Page) {
+async function checkSelectionButton(page: Page, process: string, key: string, marker: string, created: string) {
+  await page.goto('/crm/ContainerSave')
+  const table = page.getByRole('table')
+  const original = table.getByRole('link', { name: marker, exact: true })
+  const href = await original.getAttribute('href')
+  expect(href).toMatch(/^\/crm\/ContainerSave\/record\/[0-9a-f-]+$/)
+  const launch = page.getByRole('button', { name: 'Review selected', exact: true })
+  await expect(launch).toHaveCount(0)
+  await table.getByRole('checkbox', { name: marker, exact: true }).check()
+  await table.getByRole('checkbox', { name: 'browser-' + marker, exact: true }).check()
+  await launch.click()
+  const dialog = page.getByRole('dialog', { name: 'Review selected' })
+  await expect(dialog).toContainText(/(Selected records|Выбранные записи) · 2/)
+  const checked = page.waitForResponse('**/api/web/actions/' + key + '/preview')
+  await dialog.getByRole('button', { name: /^(Check inputs|Проверить данные)$/ }).click()
+  const preview = await checked
+  expect(preview.status()).toBe(200)
+  const input = { ids: [href!.split('/').at(-1), created] }
+  expect(preview.request().postDataJSON()).toEqual(input)
+  const accepted = page.waitForResponse('**/api/web/actions/' + key + '/run')
+  await dialog.getByRole('button', { name: /^(Run process|Запустить процесс)$/ }).click()
+  const receipt = await accepted
+  expect(receipt.status()).toBe(202)
+  expect(receipt.request().postDataJSON()).toEqual(input)
+  expect(receipt.request().headers()['idempotency-key']).toBeTruthy()
+  await expect(dialog).toContainText(/Process started|Процесс запущен/)
+  const { id, version } = await receipt.json()
+  const run = await page.request.get('/api/web/workflow-runs/' + id)
+  expect(run.status()).toBe(200)
+  expect(await run.json()).toMatchObject({ id, process, version })
+}
+
+async function checkWorkflowPublication(page: Page, marker: string, created: string) {
   const button = (name: RegExp) => page.getByRole('button', { name })
   const save = button(/^(Save|Сохранить)$/)
   const publish = button(/^(Publish|Опубликовать)$/)
@@ -71,6 +103,8 @@ async function checkWorkflowPublication(page: Page) {
   }
   await page.goto('/crm/workflows?new=1')
   await name.fill('Review order')
+  await page.getByRole('combobox', { name: /^(Object|Объект)$/ }).click()
+  await page.getByRole('option', { name: 'ContainerSave', exact: true }).click()
   await palette.getByRole('button', { name: /^(Wait|Ожидание)$/ }).click()
   await seconds.fill('65')
   expect(await saveDraft()).toMatchObject({ published: 0, definition: { nodes: { wait: { seconds: 65 } } } })
@@ -100,16 +134,24 @@ async function checkWorkflowPublication(page: Page) {
   await dialog.getByRole('textbox', { name: /^(Key|Ключ)$/ }).fill(alias)
   await dialog.getByRole('combobox', { name: /^(Automation|Автоматизация)$/ }).click()
   await page.getByRole('option', { name: 'Review order · ' + key, exact: true }).click()
+  await dialog.getByRole('combobox', { name: /^(Run for|Область запуска)$/ }).click()
+  await page.getByRole('option', { name: /^(Selected records|Выбранные записи)$/ }).click()
+  await dialog.getByRole('textbox', { name: /^(Button text|Текст кнопки)$/ }).fill('Review selected')
+  await dialog.getByRole('button', { name: /^(Choose icon|Выбрать иконку)$/ }).click()
+  await page.getByRole('option', { name: /^(Check|Галочка)$/ }).click()
   const write = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/workflow-actions/' + alias))
   await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
   const action = await write
   expect(action.status()).toBe(200)
   const applied = await action.json()
-  expect(applied).toMatchObject({ process: key, key: alias, revision: 1 })
+  expect(applied).toMatchObject({ process: key, key: alias, revision: 1, settings: {
+    object: 'ContainerSave', scope: 'selection', placements: ['button'], button: { label: 'Review selected', icon: 'check' },
+  } })
   expect(applied.published).toBeGreaterThan(0)
   await expect(dialog).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('link', { name: 'Second review', exact: true })).toBeVisible()
+  await test.step('Run action for selected records', () => checkSelectionButton(page, key, alias, marker, created))
   await page.goto('/crm/workflows/' + key)
   await expect(seconds).toHaveValue('65')
   await expect(launch).toBeEnabled()
@@ -320,7 +362,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await expect(page).toHaveURL(path)
           await expect(name).toHaveValue(value)
           await test.step('Task list preferences', () => checkTaskList(page, 'list-' + marker))
-          await test.step('Workflow publication', () => checkWorkflowPublication(page))
+          await test.step('Workflow publication', () => checkWorkflowPublication(page, marker, row.id))
         }, async () => {
           await page.goto('/')
           await expectWorkspace(displayName)

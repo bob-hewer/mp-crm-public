@@ -40,7 +40,7 @@ Published sections describe their respective releases. For current installation 
 - Restore archived objects from **Objects** and fields from the object editor. Search catalogs and translations in their own tabs.
 - **Automation** lists draft, inactive and published workflows together. Filter run history by process.
 - The [Publish button](docs/architecture/GO_WORKFLOWS.md#publish-a-process) shows whether a workflow has pending changes, is current or failed validation. A rejected graph stays saved with its unfinished steps.
-- Create and edit [workflow actions](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) in a dialog over the list. Existing links open the same dialog. Saving preserves your list filters.
+- Create and edit [workflow actions](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) in a dialog over the list. Existing links open the same dialog. Saving preserves your list filters. Preview a button’s caption, icon, color, style and position before saving. A button prompts for workflow inputs only, even when the same action requires extra API parameters.
 - [Sidebar search](docs/architecture/QUERY_API_GO.md#global-search) finds records and accessible tasks across the workspace. Search beside the tabs filters only the current table.
 - The **Import** tab in **Data transfer** recognizes JSON packages and legacy ZIP archives. Choose objects and records for a JSON package on the **Export** tab.
 
