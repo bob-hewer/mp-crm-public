@@ -4,14 +4,15 @@ import {
   IconCalendarMonth, IconChartBar, IconChecks, IconFilter, IconLayoutKanban, IconList, IconPhoto,
   IconPencil, IconPlus, IconTable, IconX,
 } from '@tabler/icons-react'
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { z } from 'zod'
 import type { LiveQuery, LiveRecords } from '../record-live'
 import { RecordRequestError, request, type RecordValues } from '../records'
 import { initialCardLayout, panelInset } from '../ui/card/card-layout'
 import { ButtonControl } from '../ui/ActionControls'
 import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
-import { CalendarToolbarContext, nextViewName, useViewRename, viewAfterRemoval, ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { CalendarToolbarContext, nextViewName, useViewRename, viewAfterRemoval, ViewTab, ViewTabList, ViewTabMenu } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../ui/SortableViewTab'
 import { LocalSearch } from '../ui/shell/ShellSearch'
 import { searchLabels, searchTerm } from '../ui/shell/search-data'
@@ -41,6 +42,7 @@ import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
 import { SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
+import { DirectoryToolbar } from './SettingsTabs'
 import { useLocalSearch } from './local-search'
 import { PendingRecordList, useViewBarHeight, ViewQueryActions } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
@@ -153,6 +155,10 @@ function RecordViews(props: Props & {
   const labels = useShellLabels(locale)
   const primitive = usePrimitiveLabels(locale)
   const barRef = useViewBarHeight()
+  const directory = useContext(DirectoryToolbar)
+  const queries = directory?.queries
+  const previous = queries?.get(schema.object)
+  const restored = previous?.revision === schema.revision ? previous : undefined
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const { preferences, canCreatePersonal, canCreateShared } = list
   const { favorites, defaultId } = preferences
@@ -161,8 +167,8 @@ function RecordViews(props: Props & {
   const [dialog, show] = useState<Dialog>()
   // The funnel follows the object. Sorting, search and selected rows belong
   // to a page. A favorite activated only on one tab must stay on that tab.
-  const [global, setGlobal] = useState<Filters>({})
-  const [tabTags, setTabTags] = useState<Record<string, Preset[]>>({})
+  const [global, setGlobal] = useState<Filters>(restored?.filters ?? {})
+  const [tabTags, setTabTags] = useState<Record<string, Preset[]>>(restored?.tags ?? {})
   const [remove, confirmRemove] = useState<Saved>()
   const [limit, setLimit] = useState<{ field: string; stage?: string; editStage?: boolean }>()
   const [status, setStatus] = useState<LiveRecords['status']>('connecting')
@@ -201,7 +207,7 @@ function RecordViews(props: Props & {
       const initial = savedMode('table')
       return [...automatic].find(([, tab]) => tab.mode === initial)?.[0] ?? 'table'
     })
-  const active = currentTab(remembered)
+  const active = directory ? 'table' : currentTab(remembered)
   const selected = saved.get(active)
   const builtin = automatic.get(active)
   const unavailable = !selected && !builtin
@@ -237,7 +243,12 @@ function RecordViews(props: Props & {
   const referenced = reference ? list.items.find(view => view.id === reference && view.filter) : undefined
   const baseFilter = selected?.filter ?? referenced?.filter
   const key = selectionKey(active, selected ?? referenced)
-  const [draft, setDraft] = useState<Selection>()
+  const [draft, setDraft] = useState<Selection | undefined>(restored?.sort)
+  // Restore the query, never a bulk selection from a previous live window.
+  useLayoutEffect(() => {
+    queries?.set(schema.object, { revision: schema.revision, filters: global, tags: tabTags,
+      sort: draft && { key: draft.key, order: draft.order } })
+  }, [queries, schema.object, schema.revision, global, tabTags, draft])
   const defaults = personal.tabs?.table
   const personalView = selected?.scope === 'personal'
   const visibleFields = personalView ? personal.own?.[active]?.visibleFields : personal.defaults?.[active]?.visibleFields
@@ -669,7 +680,7 @@ function RecordViews(props: Props & {
     if (editable) removeCommands.push({ id: 'delete', label: t('deleteView'), disabled: busy, onClick: () => confirmRemove(selected) })
   }
   if (props.admin && props.onConfigure) adminCommands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
-  const commands = commandGroups<ActionMenuEntry>(
+  const commands = directory ? commandGroups<ActionMenuEntry>(displayCommands, dataCommands, defaultsCommands) : commandGroups<ActionMenuEntry>(
     canCreate ? [{ id: 'add', content: <ActionSubmenu label={primitive('add')} dark={dark} icon={<IconPlus />}
       disabled={saveDisabled} items={addItems} /> }] : [],
     tabCommands, displayCommands, modeCommands, dataCommands, defaultsCommands, adminCommands, removeCommands)
@@ -715,22 +726,16 @@ function RecordViews(props: Props & {
           {...input} schema={displaySchema} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
           canUpdate={item.actions.includes('update')} rowOrder={options.listOrder === 'automatic' ? undefined : personal.rowOrder?.[active]} reloadRows={reloadRows}
           reorderRows={(!props.preferences || workspace) && !personal.failure ? ids => personal.reorderRows(active, ids) : undefined}
+          directory={directory ? { admin: !!props.admin, canReadRoles: workspace?.adminActions?.roles?.includes('read') } : undefined}
           rowCommands={workflows.rowCommands} canDelete={item.actions.includes('delete')}
           applyColumns={applyColumns}
           order={order} sort={order => change({ order })} mode={rows}
           label={item.label || item.object} status={setStatus} checked={checked} check={checked =>
             change({ checked: rows === 'table' && !checked.all && !checked.items.size ? undefined : checked })} />}
     </>
-  return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-    <SortableViewTabs moveTab={moveTab}>
-      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
-        calendarRef={presentation === 'calendar' ? setToolbar : undefined} dark={dark}
-        overflow={overflow} menu={commands.length ? { label: t('viewOptions'), items: commands, finalFocus: rename.finalFocus } : undefined}>
-        {visible.map((tab, index) => <SortableViewTab key={tab.value} {...tab}
-          index={index} moveTab={moveTab} active={active === tab.value} editor={rename.editor} />)}
-        {unavailable && <ViewTab value={active} active name={t('missingView')} />}
-      </ViewTabList>
-    </SortableViewTabs>
+  const panel = <CalendarToolbarContext value={presentation === 'calendar' ? toolbar : undefined}>{content}</CalendarToolbarContext>
+  const panelStyle = 'shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col outline-none'
+  const body = <>
     {invalidSearch === key && <Alert tone="warning" dark={dark} title={searchLabels(locale)('limit')}
       dismiss={{ label: t('close'), onClick: () => setInvalidSearch(undefined) }} />}
     {canQuery && <FilterTags dark={dark} schema={schema} active={quick} value={global.filter}
@@ -753,10 +758,8 @@ function RecordViews(props: Props & {
     {!dialog && save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
     {/* Keep one live page when switching between List and Gallery. A different
         preset still remounts RecordListRows through its selection key. */}
-    <Tabs.Panel key={rows === 'list' || rows === 'gallery' ? 'page' : active} value={active}
-      className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col outline-none">
-      <CalendarToolbarContext value={presentation === 'calendar' ? toolbar : undefined}>{content}</CalendarToolbarContext>
-    </Tabs.Panel>
+    {directory ? <div className={panelStyle}>{panel}</div> :
+      <Tabs.Panel key={rows === 'list' || rows === 'gallery' ? 'page' : active} value={active} className={panelStyle}>{panel}</Tabs.Panel>}
     {!unavailable && <>
       {dialog === 'colors' && (group || presentation === 'table') && <RecordColors {...props} views={list.items}
         settings={options} groupBy={group} close={close} apply={updateSettings} />}
@@ -802,5 +805,23 @@ function RecordViews(props: Props & {
         schema={schema} modes={modes} groups={boardGroups} group={group}
         presentation={modes.includes(presentation) ? presentation : 'table'} save={value => save.mutate(value)} />}
     </>}
+  </>
+  const menu = commands.length ? { label: t('viewOptions'), items: commands, finalFocus: rename.finalFocus } : undefined
+  if (directory) return <>
+    {directory.menu && menu && createPortal(<ViewTabMenu menu={menu} dark={dark} />, directory.menu)}
+    {directory.actions && createPortal(<>{workflows.buttons}{viewActions}</>, directory.actions)}
+    {body}
+  </>
+  return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+    <SortableViewTabs moveTab={moveTab}>
+      <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
+        calendarRef={presentation === 'calendar' ? setToolbar : undefined} dark={dark}
+        overflow={overflow} menu={menu}>
+        {visible.map((tab, index) => <SortableViewTab key={tab.value} {...tab}
+          index={index} moveTab={moveTab} active={active === tab.value} editor={rename.editor} />)}
+        {unavailable && <ViewTab value={active} active name={t('missingView')} />}
+      </ViewTabList>
+    </SortableViewTabs>
+    {body}
   </Tabs.Root>
 }
