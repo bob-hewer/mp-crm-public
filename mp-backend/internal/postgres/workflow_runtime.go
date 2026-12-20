@@ -19,6 +19,7 @@ import (
 type continuation struct {
 	workflows.Run
 	actor                     access.Principal
+	createdAt                 time.Time
 	d                         process
 	frame                     workflows.Frame
 	iteration, depth, attempt int
@@ -39,7 +40,7 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 		return nil, records.ErrInvalid
 	}
 	sql := `SELECT key,version,actor::text,credential,status,node,iteration,coalesce(parent::text,''),cause,depth,
- coalesce(assignee::text,''),wake_at,frame,attempt,acl_revision,model FROM ` + workflowRuns + " WHERE id=$1"
+ coalesce(assignee::text,''),wake_at,frame,attempt,acl_revision,model,created_at FROM ` + workflowRuns + " WHERE id=$1"
 	if lock {
 		sql += " FOR UPDATE"
 	}
@@ -47,7 +48,7 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 	s.ID = id
 	var actor, key string
 	var raw []byte
-	err := t.QueryRow(t.ctx, sql, id).Scan(&s.Process, &s.Version, &actor, &key, &s.Status, &s.Node, &s.iteration, &s.Parent, &s.Cause, &s.depth, &s.Assignee, &s.WakeAt, &raw, &s.attempt, &s.revision, &s.model)
+	err := t.QueryRow(t.ctx, sql, id).Scan(&s.Process, &s.Version, &actor, &key, &s.Status, &s.Node, &s.iteration, &s.Parent, &s.Cause, &s.depth, &s.Assignee, &s.WakeAt, &raw, &s.attempt, &s.revision, &s.model, &s.createdAt)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +169,14 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			}
 			t.workflowDepth, t.workflowCause, t.suppressWorkflows = s.depth+1, s.ID, s.d.SuppressTriggers
 			if n := s.d.Nodes[s.Node]; n.Kind == "http" {
-				payload, err := n.HTTPPayload(s.frame)
+				var record *workflows.HTTPRecord
+				if n.NeedsHTTPRecord() {
+					record, err = s.httpRecord(t, n.HTTP)
+					if err != nil {
+						return err
+					}
+				}
+				payload, err := n.HTTPPayload(s.frame, record)
 				if err != nil {
 					return err
 				}

@@ -1192,6 +1192,125 @@ test('parallel branches keep their own steps, join on the canvas and survive rel
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
+test('an automation template creates a separate inactive draft only on save', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const definition = { label: 'Review order', object, scope: 'object', start: 'check',
+    parameters: { urgent: { kind: 'boolean' } },
+    nodes: {
+      check: { kind: 'condition', condition: { left: { ref: 'input.urgent' }, operator: 'eq', right: { literal: true } },
+        next: 'end', else: 'later' },
+      later: { kind: 'wait', label: 'Defer', seconds: 60, next: 'end' }, end: { kind: 'end' },
+    } }
+  const original = { key: 'review', object, label: definition.label, revision: 6, published: 4 }
+  let copy: { key: string; definition: typeof definition } | undefined
+  const writes: unknown[] = []
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: {
+    items: [original, ...copy ? [{ key: copy.key, object, label: copy.definition.label, revision: 1, published: 0 }] : []],
+  } }))
+  await page.route('**/api/web/admin/workflows/**', route => {
+    const request = route.request()
+    const key = request.url().split('/').at(-1)!
+    if (request.method() !== 'GET') {
+      writes.push({ method: request.method(), key, body: request.postDataJSON() })
+      copy = { key, definition: request.postDataJSON().definition }
+    }
+    if (key === 'review') return route.fulfill({ json: { definition, revision: 6, published: 4 } })
+    if (key === copy?.key) return route.fulfill({ json: { definition: copy.definition, revision: 1, published: 0 } })
+    return route.fulfill({ status: 404 })
+  })
+  await page.goto('/crm/workflows')
+  const row = page.getByRole('row', { name: /Review order/ })
+  const menu = row.getByRole('button', { name: 'Actions · Review order' })
+  const create = page.getByRole('menuitem', { name: 'Create from template' })
+  const back = page.getByRole('button', { name: 'Back', exact: true })
+  const name = page.getByLabel('Process name')
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(menu).toBeInViewport()
+  await menu.click()
+  await expect(create).toBeInViewport()
+  await create.click()
+  await expect(name).toHaveValue('Copy of Review order')
+  await expect(page.getByRole('button', { name: 'Run history' })).toHaveCount(0)
+  await expect(save).toBeEnabled()
+  await name.fill('Discard this change')
+  await back.click()
+  await page.getByRole('button', { name: 'Leave without saving' }).click()
+  await expect(row.getByRole('switch')).toBeChecked()
+  expect(writes).toEqual([])
+  await page.setViewportSize({ width: 1680, height: 960 })
+  await menu.press('Enter')
+  await create.click()
+  await expect(name).toHaveValue('Copy of Review order')
+  await name.fill('Delayed review')
+  await page.locator('.react-flow__node').filter({ hasText: 'Defer' }).click()
+  await page.getByLabel('Seconds', { exact: true }).fill('80')
+  await save.click()
+  await expect(page).toHaveURL(/\/crm\/workflows\/wf[a-z0-9]+$/)
+  expect(writes).toEqual([{ method: 'PUT', key: expect.stringMatching(/^wf[a-z0-9]+$/), body: {
+    revision: 0, definition: { ...definition, label: 'Delayed review', nodes: {
+      ...definition.nodes, later: { ...definition.nodes.later, seconds: 80 },
+    } },
+  } }])
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Delayed review' })).toBeVisible()
+  await back.click()
+  await expect(page.getByRole('row', { name: /Delayed review/ }).getByRole('switch')).not.toBeChecked()
+  await expect(row.getByRole('switch')).toBeChecked()
+  await row.getByRole('link').click()
+  await page.locator('.react-flow__node').filter({ hasText: 'Defer' }).click()
+  await expect(page.getByLabel('Seconds', { exact: true })).toHaveValue('60')
+})
+
+test('a template identifies missing integration settings before publication and after reopening', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const origin = 'https://receiver.example.org'
+  const source = { label: 'Send order', object, scope: 'object', placements: ['button'], trigger: { webhookKey: run },
+    start: 'send', nodes: {
+      send: { kind: 'http', label: 'Dispatch', next: 'end', http: {
+        method: 'POST', origin, url: { literal: '/private' }, body: { literal: { note: 'private' } },
+      } },
+      end: { kind: 'end' },
+    } }
+  let draft: unknown
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows/http-origins', route => route.fulfill({ json: { origins: [origin] } }))
+  await page.route('**/api/web/admin/workflows/ship', route => route.fulfill({ json: {
+    definition: source, revision: 1, published: 1, publishedWebhook: true,
+  } }))
+  await page.route('**/api/web/admin/workflows/dispatch', route => {
+    if (route.request().method() === 'PUT') draft = route.request().postDataJSON().definition
+    return route.fulfill({ json: { definition: draft, revision: 1, published: 0 } })
+  })
+  await page.goto('/crm/workflows?new=1&template=ship')
+  const trigger = page.getByRole('combobox', { name: 'Trigger type' })
+  const webhook = page.getByRole('button', { name: 'Trigger · Choose incoming webhook' })
+  const request = page.getByRole('button', { name: /Dispatch · Approved origin.*URL.*Request body/ })
+  await expect(webhook).toBeVisible()
+  await expect(request).toBeVisible()
+  await expect(trigger).toContainText('Multiple launch methods')
+  await page.getByText('For integrations').click()
+  await page.getByLabel('Process key').fill('dispatch')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page).toHaveURL('/crm/workflows/dispatch')
+  expect(draft).toMatchObject({ placements: ['button'], draftTrigger: 'webhook' })
+  expect(JSON.stringify(draft)).not.toMatch(/private|receiver|webhookKey/)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled()
+  await webhook.click()
+  await expect(trigger).toContainText('Multiple launch methods')
+  await trigger.click()
+  await page.getByRole('option', { name: 'Action', exact: true }).click()
+  await expect(webhook).toHaveCount(0)
+  await request.click()
+  await expect(page.getByRole('combobox', { name: 'HTTP method' })).toContainText('POST')
+  await expect(page.getByRole('textbox', { name: 'Path starting with / or full URL on the selected server' })).toHaveValue('')
+})
+
 test('the automation list keeps its local filter when returning from the editor', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
@@ -1428,7 +1547,10 @@ test('a direct HTTPS step saves only the request for the approved origin', async
   await page.getByRole('button', { name: 'Add HTTP header' }).click()
   await input('HTTP header').fill('X-Workflow-Trace')
   await input('Header value').fill('review')
-  await choose('Request body', 'JSON properties')
+  await page.getByRole('combobox', { name: 'Request body' }).click()
+  await expect(page.getByRole('option')).toHaveText(['No body', 'Custom body'])
+  await page.getByRole('option', { name: 'Custom body' }).click()
+  await choose('Body format', 'JSON properties')
   await input('JSON key').fill('state')
   await input('Property value').fill('ready')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -1443,6 +1565,54 @@ test('a direct HTTPS step saves only the request for the approved origin', async
   await expect(url).toHaveValue('/orders')
   await expect(input('Property value')).toHaveValue('ready')
   await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('HTTP steps retain selected fields, changes and raw substitutions across reloads', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1760, height: 980 })
+  await configureOrders(page)
+  const origin = 'https://receiver.example.org'
+  const http = { method: 'POST', origin, url: { literal: '/orders' } }
+  let revision = 1
+  let definition = { label: 'Send order', object, scope: 'record', trigger: { events: ['update'] },
+    start: 'send', nodes: { send: { kind: 'http', http, next: 'end' }, end: { kind: 'end' } } }
+  await page.route('**/api/web/admin/workflows/http-origins', route => route.fulfill({ json: { origins: [origin] } }))
+  await page.route('**/api/web/admin/workflows/ship', route => {
+    if (route.request().method() === 'PUT') {
+      definition = route.request().postDataJSON().definition
+      revision++
+    }
+    return route.fulfill({ json: { definition, revision, published: 0 } })
+  })
+  await page.goto('/crm/workflows/ship')
+  const body = page.getByRole('combobox', { name: 'Request body' })
+  async function choose(mode: string) {
+    await body.click()
+    await page.getByRole('option', { name: mode, exact: true }).click()
+  }
+  async function reopen(mode: string, options: object) {
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    expect(definition.nodes.send.http).toEqual({ ...http, ...options })
+    await page.reload()
+    await expect(body).toContainText(mode)
+  }
+  await choose('Selected fields (JSON)')
+  await page.getByRole('combobox', { name: 'Fields to send' }).click()
+  await page.getByRole('option', { name: /^name$/i }).click()
+  await page.keyboard.press('Escape')
+  await reopen('Selected fields (JSON)', { bodyMode: 'fields', bodyFields: ['name'] })
+  await expect(page.getByRole('button', { name: /^Remove name$/i })).toBeVisible()
+  await choose('Changes only (JSON)')
+  await reopen('Changes only (JSON)', { bodyMode: 'changes' })
+  await choose('Custom body')
+  const insert = page.getByRole('button', { name: 'Insert into body' })
+  await expect(insert).toBeEnabled({ timeout: 15_000 })
+  await insert.click()
+  await page.getByRole('menuitem', { name: 'Record ID', exact: true }).click()
+  await reopen('Custom body', { bodyMode: 'raw', rawBody: '{{context.id}}' })
+  await expect(page.getByText('Record ID', { exact: true })).toBeVisible()
 })
 
 test('a parallel split with independent exits needs no join and confirms removing its steps', async ({ page, iam }) => {
