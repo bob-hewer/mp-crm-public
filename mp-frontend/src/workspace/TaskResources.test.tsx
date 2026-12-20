@@ -12,6 +12,7 @@ import { usePlanningResources } from './usePlanningResources'
 const task = '280648f2-e41b-4275-9531-0098db8e50f1'
 const studio = 'df2f17b8-74a1-40c5-b035-a7bcf7184ab6'
 const role = '280648f2-e41b-4275-9531-0098db8e50f2'
+const backlogObjects = ['Task', 'TaskBoard'].map(object => ({ object, navigation: false, actions: ['read', 'update'] }))
 const hidden = '280648f2-e41b-4275-9531-0098db8e50f3'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -212,7 +213,7 @@ it('pages the general backlog separately from enabled CRM and list sources', asy
   const bodies: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (url === '/api/web/records') return Response.json({ revision: 'r', items: [
-      { object: 'TaskList', actions: ['read'], navigation: true },
+      ...backlogObjects, { object: 'TaskList', actions: ['read'], navigation: true },
       { object: 'Deal', actions: ['read'], navigation: true, bookingEnabled: true, pluralLabel: 'Deals' },
       { object: 'Order', actions: ['read'], navigation: true, tasksEnabled: true },
     ] })
@@ -249,7 +250,7 @@ it('limits task bookings to board resources even after selecting other resources
   const technician = { id: hidden, version: 1, values: { name: 'Technician' } }
   const engineer = { id: role, version: 1, values: { name: 'Engineer' } }
   vi.stubGlobal('fetch', async (url: string) => {
-    if (url === '/api/web/records') return Response.json({ revision: 'r', items: [] })
+    if (url === '/api/web/records') return Response.json({ revision: 'r', items: backlogObjects })
     if (url.endsWith('/planning/backlog')) return Response.json({ items: [
       { id: task, version: 1, values: { name: 'Recording', boardId: board }, relationAccess: { board: { canOpen: true } } },
     ] })
@@ -262,7 +263,7 @@ it('limits task bookings to board resources even after selecting other resources
     <BookingDialog dark={false} csrfToken="csrf" resources={[technician]} choices={[engineer, technician]}
       day={new Date()} close={vi.fn()} done={vi.fn()} />
   </QueryClientProvider></I18nProvider>)
-  await userEvent.click(await screen.findByRole('combobox', { name: 'Unscheduled task' }))
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Task awaiting booking' }))
   await userEvent.click(await screen.findByRole('option', { name: 'Recording' }))
   await waitFor(() => expect(screen.queryByRole('group', { name: 'Technician' })).toBeNull())
   expect(screen.getByRole('button', { name: 'Check availability' })).toBeDisabled()

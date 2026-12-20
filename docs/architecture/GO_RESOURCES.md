@@ -70,13 +70,15 @@ Send JSON with the session cookie and CSRF header to `POST /api/web/planning/` f
 | --- | --- | --- |
 | `availability` | `start`, `end`, positive `durationSeconds`, `requirements` with `resourceId` and `quantity` | Array of maximal shared free intervals at least as long as requested, in UTC |
 | `calendar` | `start`, `end`, `resourceIds` | Page of readable `Occupancy` rows overlapping the range, ordered by start |
-| `backlog` | Optional pagination and either `sourceObject` or `listId` | Page of accessible open or in-progress tasks missing either schedule endpoint |
+| `backlog` | Optional pagination and either `sourceObject` or `listId` | Page of accessible open or in-progress tasks without an active booking |
 | `assignments` | `taskId` | Page containing the accessible `Booking` for the task, or an empty page |
 | `reservations/create` | New reservation | 201 with the saved `Booking` record |
 | `reservations/change` | Complete replacement including booking `id` and `version` | 200 with the new `Booking` record |
 | `reservations/release` | Booking `id`, `version` and, for a linked task, `taskVersion` | 204 after release |
 
-With or without a source selector, the [backlog query](../../mp-backend/internal/postgres/resource_queries.go) requires a visible task board with configured resources. Source switches control which additional filters the user can select. A CRM source must be readable, accept task contexts and enable both `tasksEnabled` and `bookingEnabled`. The object catalog exposes eligible sources. The filter uses the same workspace placement and visible context rules as the CRM task list. A list source must be readable with `TaskList.bookingEnabled` set to true. Cursors are specific to the source. Selecting a source does not change any resource permissions.
+With or without a source selector, the [backlog query](../../mp-backend/internal/postgres/resource_queries.go) requires a visible task board with configured resources. It checks for an active booking before pagination, including bookings the caller cannot read. Released bookings do not count. Requested dates remain visible under normal field permissions and do not affect availability. A role limited to ongoing work cannot make a board eligible.
+
+Source switches control which additional filters the user can select. A CRM source must be readable, accept task contexts and enable both `tasksEnabled` and `bookingEnabled`. The object catalog exposes eligible sources. The filter uses the same workspace placement and visible context rules as the CRM task list. A list source must be readable with `TaskList.bookingEnabled` set to true. Cursors are specific to the source. Selecting a source does not change any resource permissions.
 
 For example, to reserve two seats, send this body to `reservations/create` with a fresh `Idempotency-Key`.
 

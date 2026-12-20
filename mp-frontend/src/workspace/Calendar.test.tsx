@@ -215,6 +215,60 @@ it('keeps an unavailable saved resource out of the calendar and requires an expl
   expect(pickResources).toHaveBeenCalledWith([id])
 })
 
+it('keeps a requested slot in the resource queue after a conflict and books it only after confirmation', async () => {
+  const board = 'ce9100b6-47f4-4d37-b6ee-000000000002'
+  const dates = { start: '2026-06-02T10:00:00.000Z', end: '2026-06-02T11:30:00.000Z' }
+  const task = { id: taskId, version: 4, values: { boardId: board, name: 'Rehearsal', status: 'open', ...dates },
+    relationAccess: { board: { canOpen: true } } }
+  const category = { id: 'ce9100b6-47f4-4d37-b6ee-000000000003', version: 1, values: { name: 'Rooms' } }
+  const mic = { id: 'ce9100b6-47f4-4d37-b6ee-000000000004', version: 1, values: { name: 'Microphone' } }
+  const room = { ...booking.resources[0], values: { name: 'Room', sectionId: category.id }, relationAccess: { section: { canOpen: true } } }
+  const client = new QueryClient()
+  client.setQueryData(['crm', 'catalog', undefined], { revision: 'r', items: ['Task', 'TaskBoard', 'PlanningResource', 'Booking', 'Occupancy']
+    .map(object => ({ object, navigation: false, actions: ['read', 'update'] })) })
+  let attempts = 0
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (url.endsWith('ResourceSection/query')) return Response.json({ items: [category] })
+    if (url.endsWith('PlanningResource/query')) return Response.json({ items: [room, mic] })
+    if (url.endsWith('TaskBoard/query')) return Response.json({ items: [{ id: board, version: 1,
+      values: { resources: [{ id, canOpen: true }, { id: mic.id, canOpen: true }], autoBooking: false } }] })
+    if (url.endsWith('/planning/calendar')) return Response.json({ items: [] })
+    if (url.endsWith('/planning/backlog')) return Response.json({ items: attempts > 1 ? [] : [task] })
+    if (url.endsWith('/planning/availability')) {
+      expect(body).toMatchObject({ start: dates.start, durationSeconds: 5400, requirements: [{ resourceId: id, quantity: 1 }] })
+      return Response.json([{ start: body.start, end: body.end }])
+    }
+    expect(url).toBe('/api/web/planning/reservations/create')
+    expect(body).toMatchObject({ ...dates, name: 'Practice', taskId, taskVersion: 4,
+      allocations: [{ resourceId: id, resourceVersion: 3, quantity: 1 }] })
+    if (++attempts === 1) return Response.json({ error: 'conflict' }, { status: 409 })
+    return Response.json({ id, version: 1, values: {} }, { status: 201 })
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <FieldSet locale="en" usage="admin"><Planning {...props} scope={{ category, resources: [room] }} /></FieldSet>
+  </QueryClientProvider></I18nProvider>)
+  const queue = within(await screen.findByRole('complementary', { name: 'Booking backlog' }))
+  for (const previous of [0, 1]) {
+    await userEvent.click(await queue.findByRole('button', { name: 'Rehearsal' }))
+    const form = within(await screen.findByRole('dialog'))
+    await userEvent.click(form.getByRole('combobox', { name: 'Resources' }))
+    expect(await screen.findByRole('option', { name: 'Microphone' })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    fireEvent.change(form.getByRole('textbox', { name: 'Booking name' }), { target: { value: 'Practice' } })
+    const check = form.getByRole('button', { name: 'Check availability' })
+    await waitFor(() => expect(check).toBeEnabled())
+    await userEvent.click(check)
+    const submit = form.getByRole('button', { name: 'Reserve' })
+    await waitFor(() => expect(submit).toBeEnabled())
+    expect(attempts).toBe(previous)
+    await userEvent.click(submit)
+    if (!previous) await userEvent.click(await form.findByRole('button', { name: 'Keep in backlog' }))
+  }
+  await waitFor(() => expect(queue.queryByText('Rehearsal')).toBeNull())
+  expect(attempts).toBe(2)
+})
+
 it('requires a new availability check after changing units and reports invalid quantities', async () => {
   const request = vi.fn(async (url: string, init: RequestInit) => {
     if (url.endsWith('/records')) return Response.json({ revision: 'r', items: [] })
@@ -239,6 +293,7 @@ it('requires a new availability check after changing units and reports invalid q
   expect(check).toBeEnabled()
   fireEvent.change(units, { target: { value: '0' } })
   expect(check).toBeDisabled()
+  expect(request.mock.calls.some(([path]) => path.endsWith('/planning/backlog'))).toBe(false)
   expect(units).toHaveAttribute('aria-invalid', 'true')
 })
 
