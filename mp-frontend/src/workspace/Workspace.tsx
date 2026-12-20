@@ -11,6 +11,7 @@ import type { useEntryPreferences } from '../entry-preferences'
 import type { BrowserSession } from '../iam'
 import { request, recordDraft, recordRow, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { CalendarLocaleContext } from '../ui/calendar-values'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
@@ -452,7 +453,8 @@ function WorkspaceContent({ session, appearance }: Props) {
     if (menu === shellSettings.sizes.menu) return
     appearance.autosave.edit({ 'sizes.menu': menu })
   }
-  return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
+  return <PreferencesContext.Provider value={preferences.values}><CalendarLocaleContext value={preferences.values}>
+    <FieldSet usage="admin" locale={locale}>
     <WorkspaceLayouts csrfToken={csrfToken} admin={admin} avatar={accountAvatar} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
     <SettingLocation value={location}>
@@ -554,7 +556,8 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'tasks' && tasks ? <>
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={id => open('Task', id)}
-                weekStart={taskNavigation.weekStart} boardRequested={taskNavigation.boardTarget === taskScope}
+                weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
+                boardRequested={taskNavigation.boardTarget === taskScope}
                 onBoardOpened={taskNavigation.clearTarget} catalog={items} preferences={preferences} />
             </> : inInbox ? <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
               {assigned ?? (assignments.query.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
@@ -616,7 +619,8 @@ function WorkspaceContent({ session, appearance }: Props) {
     </SettingLocation>
     </CardSectionsProvider>
     </WorkspaceLayouts>
-  </FieldSet></PreferencesContext.Provider>
+    </FieldSet>
+  </CalendarLocaleContext></PreferencesContext.Provider>
 }
 
 type CardTarget = { id: string; opening: ReturnType<typeof recordOpening> }

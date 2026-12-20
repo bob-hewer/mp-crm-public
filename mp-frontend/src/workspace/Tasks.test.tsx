@@ -400,11 +400,13 @@ function loadTasks(other: (path: string, body: Record<string, unknown>, init: Re
 }
 const click = async (name: string, role = 'button') => userEvent.click(await screen.findByRole(role, { name }))
 
-it('keeps the list, assignee and board tabs fixed and groups the same list without selecting a board', async () => {
+it('keeps the list, assignee, week and board tabs fixed and groups the same list without selecting a board', async () => {
   const { wrapper, fetch } = setup()
   const reads: unknown[] = []
   fetch.mockImplementation(async (url, init) => {
-    if (url.endsWith('records/Task/schema')) return Response.json(descriptor)
+    if (url.endsWith('records/Task/schema')) return Response.json({ ...descriptor, fields: {
+      ...descriptor.fields, deadline: field('deadline', 'datetime'),
+    } })
     if (url.endsWith('tasks/query')) {
       reads.push(JSON.parse(String(init.body)))
       return Response.json({ items: [
@@ -417,7 +419,7 @@ it('keeps the list, assignee and board tabs fixed and groups the same list witho
   const catalog = [{ object: 'Task', navigation: false, actions: ['read'] }]
   render(<Tasks {...props} catalog={catalog} scope={list} open={vi.fn()} />, { wrapper })
   await screen.findByText('Prepare notes')
-  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['List', 'By assignee', 'Boards'])
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['List', 'By assignee', 'Week', 'Boards'])
   await click('By assignee', 'tab')
   const people = await screen.findByRole('region', { name: 'Alex' })
   expect(within(people).getByText('Prepare notes')).toBeVisible()
@@ -432,6 +434,24 @@ it('keeps the list, assignee and board tabs fixed and groups the same list witho
     expect(query).not.toHaveProperty('boardId')
   }
   expect(fetch).toHaveBeenCalledTimes(3)
+  await userEvent.keyboard('{Escape}')
+  await click('Week', 'tab')
+  await screen.findByRole('region', { name: 'No deadline' })
+  expect(reads.at(-1)).toMatchObject({ scope: 'list', id: list, fields: expect.arrayContaining(['deadline']),
+    deadlineWeek: true, weekStart: 'monday', timeZone: expect.any(String) })
+  expect(screen.queryByText('Write draft')).toBeNull()
+  await click('View options')
+  expect(screen.queryByRole('menuitem', { name: 'Remove' })).toBeNull()
+})
+
+it('keeps the week tab without requesting a deadline filter when the entire field is unavailable', async () => {
+  const fetch = loadTasks(() => failures(), 'all', descriptor)
+  await screen.findByText('Prepare notes')
+  const reads = () => fetch.mock.calls.filter(([url]) => url.endsWith('tasks/query')).length
+  expect(reads()).toBe(1)
+  await click('Week', 'tab')
+  await screen.findByText('Deadline unavailable')
+  expect(reads()).toBe(1)
 })
 
 it('shows a localized status even when the column options omit the current task state', async () => {

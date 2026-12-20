@@ -6,7 +6,7 @@ import type { useEntryPreferences } from '../entry-preferences'
 import { editThemeValues } from '../theme'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
-import { calendarFormats } from '../ui/calendar-values'
+import { calendarFormats, firstDaysOfWeek } from '../ui/calendar-values'
 import { CalendarControl } from '../ui/CalendarControl'
 import { ComboboxControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
@@ -49,7 +49,18 @@ function TimeZoneField({ dark, title, value, fallback, change }: {
   </CrmField>
 }
 
-type SharedDefaults = PhoneDefaults & CurrencyDefaults & { timeZone?: string }
+function FirstDayField({ dark, value, change }: {
+  dark: boolean; value: PersonalSettings['firstDayOfWeek']; change: (day: PersonalSettings['firstDayOfWeek']) => void
+}) {
+  const { i18n } = useBuilderLabels(dark)
+  return <Choice dark={dark} label={i18n._('settings.firstDayOfWeek')} items={firstDaysOfWeek} value={value}
+    display={key => i18n._('settings.' + key)} change={key => {
+      const day = firstDaysOfWeek.find(value => value === key)
+      if (day) change(day)
+    }} />
+}
+
+type SharedDefaults = PhoneDefaults & CurrencyDefaults & Pick<PersonalSettings, 'firstDayOfWeek'> & { timeZone?: string }
 
 function WorkspaceDefaults({ base, appearance, pending, save }: {
   base: SharedDefaults; appearance: Props['appearance']; pending: boolean; save: (patch: Partial<SharedDefaults>) => void
@@ -75,6 +86,8 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
   return <section className="grid gap-3" inert={pending}>
     <div ref={target('crmZone')}><TimeZoneField dark={dark} title={label('crmZone')} value={draft.timeZone}
       fallback={label('browserDefault') + ' · ' + systemZone} change={zone => change('timeZone', zone)} /></div>
+    <div ref={target('firstDayOfWeek')}><FirstDayField dark={dark} value={draft.firstDayOfWeek}
+      change={day => change('firstDayOfWeek', day)} /></div>
     <h2 ref={target('currencies')} className="font-semibold">{label('currencies')}</h2>
     <div ref={target('availableCurrencies')}><LocaleAvailability dark={dark} label={label('availableCurrencies')}
       items={currencyCodes} labels={currencies} fallback={label('allCurrencies')} value={draft.availableCurrencies}
@@ -108,7 +121,7 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
   </section>
 }
 
-const interfaceKeys = ['interfaceMode', 'accentColor', 'kanbanColumnWidth', 'taskDayStart', 'timeZone'] as const
+const interfaceKeys = ['interfaceMode', 'accentColor', 'kanbanColumnWidth', 'taskDayStart', 'timeZone', 'firstDayOfWeek'] as const
 export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const target = useSettingTarget()
   const general = page === 'general'
@@ -159,7 +172,8 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const resetTheme = (key: 'mode' | 'locale', title: string) =>
     <ButtonControl iconOnly leading={<IconRestore />} appearance={action} label={label('reset') + ' · ' + title}
       disabled={appearance.overrides[key] === undefined} onClick={() => appearance.reset(key)} />
-  const defaults = resolvePreferences({ ...data, personal: { revision: 0, values: {} } })
+  const defaults = resolvePreferences({ ...data, personal: { revision: 0, values: {} },
+    workspace: general ? { ...data.workspace, values: overrides } : data.workspace })
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-xl gap-4">
       <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave}
@@ -178,6 +192,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
             value={values.notifications} change={notifications => edit({ notifications })} />) : general ? <>
           {data.canManage && <WorkspaceDefaults appearance={appearance} pending={workspace.pending} save={edit}
             base={{ defaultCurrency: values.defaultCurrency, availableCurrencies: values.availableCurrencies,
+              firstDayOfWeek: defaults.firstDayOfWeek,
               availableCountries: values.availableCountries, defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
               timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />}
         </> : <>
@@ -190,6 +205,8 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
           {setting('timeZone', label('zone'), <TimeZoneField dark={dark} title={label('zone')}
             value={Object.hasOwn(overrides, 'timeZone') ? values.timeZone : undefined}
             fallback={label('inheritZone') + ' · ' + defaults.timeZone} change={timeZone => edit({ timeZone })} />)}
+          {setting('firstDayOfWeek', label('firstDayOfWeek'), <FirstDayField dark={dark} value={values.firstDayOfWeek}
+            change={firstDayOfWeek => edit({ firstDayOfWeek })} />)}
           <h2 ref={target('work')} className="font-semibold">{label('work')}</h2>
           {setting('kanbanColumnWidth', label('kanbanWidth'), <Choice dark={dark} label={label('kanbanWidth')}
             items={widths.map(String)} value={String(values.kanbanColumnWidth)}
