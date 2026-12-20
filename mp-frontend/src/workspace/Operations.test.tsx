@@ -487,3 +487,29 @@ it('keeps rejected origins in the form and can disable direct requests over a no
   expect(await screen.findByRole('alert')).toHaveTextContent('Check the installation files')
   expect(changes).toEqual([[{ name, value: 'http://invalid.example.org' }], [{ name, value: '' }]])
 })
+
+it('edits individual connection fields and keeps a rejected password private for correction', async () => {
+  const writes: unknown[] = []
+  const names = ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'REDIS_HOST', 'REDIS_PORT', 'REDIS_PASSWORD']
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return Response.json(names.map(name => ({
+      name, apply: 'restart', pending: null, source: 'process',
+      ...name.endsWith('_PASSWORD') ? { configured: true } : { value: 'original', default: '' },
+    })), { headers: { ETag: '"first"' } })
+    writes.push(JSON.parse(String(init.body)))
+    return Response.json({ error: 'invalid_environment',
+      issues: [{ field: 'DB_PASSWORD', code: 'postgres_unavailable' }] }, { status: 400 })
+  })
+  const password = await screen.findByLabelText('DB_PASSWORD')
+  for (const name of names) {
+    const input = screen.getByLabelText(name)
+    expect(input).toHaveValue('')
+    expect(input).toHaveAttribute('type', name.endsWith('_PASSWORD') ? 'password' : 'text')
+  }
+  fireEvent.change(password, { target: { value: 'replacement' } })
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('DB_PASSWORD · Cannot connect to PostgreSQL.')
+  expect(password).toHaveValue('replacement')
+  expect(password).toHaveAttribute('aria-invalid', 'true')
+  expect(writes).toEqual([{ revision: 'first', changes: [{ name: 'DB_PASSWORD', value: 'replacement' }] }])
+})

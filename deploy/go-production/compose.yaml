@@ -97,10 +97,16 @@ services:
     init: true
     read_only: true
     depends_on:
+      prepare:
+        condition: service_completed_successfully
+      # Give bundled services time to initialize. The daemon checks the
+      # selected endpoints, which can differ from these local services.
       db:
         condition: service_healthy
+        required: false
       redis:
         condition: service_healthy
+        required: false
     env_file: ./.env
     environment:
       DB_HOST: db

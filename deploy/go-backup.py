@@ -263,7 +263,14 @@ def inspect_source(project, ids, directory):
 
 def application_state(server):
     output = docker("exec", server, "mpcrm", "--output", "ndjson", "status")
-    return json.loads(output.splitlines()[-1])["data"]["applicationState"]
+    status = json.loads(output.splitlines()[-1])["data"]
+    # Old daemons without installation settings use only the container
+    # environment already checked by inspect_source. Newer daemons must
+    # confirm their own selection before maintenance and again while paused.
+    require(status.get("bundledDataServices", "settingsRevision" not in status) is True,
+            "External PostgreSQL or Redis sources are unsupported. "
+            "Back up the selected services separately. No local database will be copied.")
+    return status["applicationState"]
 
 
 def wait_for(check, expected, message):

@@ -182,7 +182,7 @@ sys.stdout.buffer.write((base / file).read_bytes())
   assert.equal(prepare.image, selected);
   assert.equal(prepare.restart, 'no');
   assert.equal(prepare.network_mode, 'none');
-  for (const service of [db, redis])
+  for (const service of [db, redis, server])
     assert.equal(
       service.depends_on.prepare.condition,
       'service_completed_successfully',
@@ -204,6 +204,10 @@ sys.stdout.buffer.write((base / file).read_bytes())
   assert.equal(install.image, selected);
   assert.equal(install.restart, 'no');
   assert.equal(install.network_mode, 'none');
+  for (const service of ['db', 'redis']) {
+    assert.equal(server.depends_on[service].condition, 'service_healthy');
+    assert.equal(server.depends_on[service].required, false);
+  }
   assert.equal(install.depends_on.server.condition, 'service_started');
   assert.equal(
     proxy.depends_on.install.condition,

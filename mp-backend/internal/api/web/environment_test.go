@@ -12,6 +12,12 @@ import (
 	"mpcrm/internal/iam"
 )
 
+type liveEnvironment struct{ *config.Settings }
+
+func (e liveEnvironment) Save(revision string, changes []config.Change, _ EnvironmentAdmin) (string, []config.Variable, error) {
+	return e.Settings.Save(revision, changes)
+}
+
 func TestEnvironmentRequiresCurrentBrowserAdministrator(t *testing.T) {
 	const path = "/admin/environment"
 	h := NewRouter(origin, Providers{
@@ -53,7 +59,7 @@ func TestAdministratorAppliesOnlyValidatedOAuthChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := NewRouter(origin, Providers{
-		Sessions: new(testIAM), Environment: settings,
+		Sessions: new(testIAM), Environment: liveEnvironment{settings},
 		IsAdministrator: func(context.Context, iam.Principal) (bool, error) { return true, nil },
 	})
 	const endpoint = "/admin/environment"
@@ -135,7 +141,7 @@ func TestAdministratorReadsOnlySupportedStartupValues(t *testing.T) {
 	}
 	t.Setenv("DB_USER", "subsequent-user")
 	h := NewRouter(origin, Providers{
-		Sessions: new(testIAM), Environment: cfg,
+		Sessions: new(testIAM), Environment: liveEnvironment{cfg},
 		IsAdministrator: func(context.Context, iam.Principal) (bool, error) { return true, nil },
 	})
 	w := call(h, "GET", "/admin/environment", "", "Cookie", h.cookie(sessionCookie, "signed-in").String())

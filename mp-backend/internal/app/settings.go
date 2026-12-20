@@ -5,8 +5,10 @@ import (
 	"errors"
 	"log"
 	"net"
+	"strings"
 	"time"
 
+	"mpcrm/internal/api/web"
 	"mpcrm/internal/config"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
@@ -18,7 +20,7 @@ type systemSettings struct {
 	installation installation
 }
 
-func (s systemSettings) Save(revision string, changes []config.Change) (string, []config.Variable, error) {
+func (s systemSettings) Save(revision string, changes []config.Change, admin web.EnvironmentAdmin) (string, []config.Variable, error) {
 	a := s.installation.app
 	if a == nil {
 		return s.Settings.Save(revision, changes)
@@ -48,7 +50,7 @@ func (s systemSettings) Save(revision string, changes []config.Change) (string, 
 	candidate.cfg = next.Current()
 	// Keep the existing internal listener. The installation controls the public port.
 	candidate.cfg.HTTPAddress = s.installation.cfg.HTTPAddress
-	if err := candidate.checkSettings(a.ordinary, changes[0].Name); err != nil {
+	if err := candidate.checkSettings(a.ordinary, changes, admin); err != nil {
 		return "", nil, err
 	}
 	if !restart {
@@ -63,23 +65,33 @@ func (s systemSettings) Save(revision string, changes []config.Change) (string, 
 	id, _ := next.Environment()
 	a.setState("applying_settings", nil)
 	background = true
-	go a.restartSettings(candidate)
+	go a.restartSettings(candidate, admin)
 	return id, nil, nil
 }
 
 // Do not bind a port, reconcile sessions, initialize a volume, migrate, run
 // workers or contact workflow destinations while the current app is serving.
-func (i installation) checkSettings(parent context.Context, field string) error {
+func (i installation) checkSettings(parent context.Context, changes []config.Change, admin web.EnvironmentAdmin) error {
+	// A connection failure only identifies the service. Point to the edited
+	// input for a single-field change without echoing driver diagnostics.
+	field := func(prefix string) string {
+		for _, change := range changes {
+			if strings.HasPrefix(change.Name, prefix) {
+				return change.Name
+			}
+		}
+		return prefix + "HOST"
+	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	db, err := postgres.Open(ctx, i.cfg.Postgres)
 	if err != nil {
-		return &config.InvalidSetting{Name: "DB_HOST", Code: "postgres_unavailable"}
+		return &config.InvalidSetting{Name: field("DB_"), Code: "postgres_unavailable"}
 	}
 	defer db.Close()
 	cache, err := redis.Open(ctx, i.cfg.Redis)
 	if err != nil {
-		return &config.InvalidSetting{Name: "REDIS_HOST", Code: "redis_unavailable"}
+		return &config.InvalidSetting{Name: field("REDIS_"), Code: "redis_unavailable"}
 	}
 	defer cache.Close()
 	loaded, err := i.prepare(ctx, db, false)
@@ -87,19 +99,35 @@ func (i installation) checkSettings(parent context.Context, field string) error 
 		if requiresMigration(err) {
 			return &config.InvalidSetting{Name: "METADATA_DIR", Code: "migration_required"}
 		}
-		return &config.InvalidSetting{Name: field, Code: "installation_unavailable"}
+		return &config.InvalidSetting{Name: changes[0].Name, Code: "installation_unavailable"}
 	}
-	id, err := db.SessionRepository().Identity(ctx)
-	if err != nil || id != loaded.identity {
-		return &config.InvalidSetting{Name: "DB_NAME", Code: "sessions_unavailable"}
-	}
-	if err := checkLogin(ctx, db); err != nil {
-		return &config.InvalidSetting{Name: "DB_NAME", Code: "login_unavailable"}
+	if err := checkSession(ctx, db, loaded.identity, admin); err != nil {
+		return &config.InvalidSetting{Name: "DB_NAME", Code: settingsFailure(err)}
 	}
 	return nil
 }
 
 var errLogin = errors.New("login unavailable")
+var errSessions = errors.New("session storage unavailable")
+
+// Check the installation guard and notification hooks without repairing them
+// or invoking the live loss handler. A stale copy must not strand the caller.
+func checkSession(ctx context.Context, db *postgres.Service, identity string, admin web.EnvironmentAdmin) error {
+	repo := db.SessionRepository()
+	repo.ExpectIdentity(identity)
+	if err := repo.Check(ctx); err != nil {
+		return errSessions
+	}
+	record, err := repo.Find(ctx, admin.SessionDigest)
+	if err != nil || record.SubjectID != admin.Principal.SubjectID {
+		return errLogin
+	}
+	allowed, err := db.Accounts().IsAdministrator(ctx, admin.Principal)
+	if err != nil || !allowed {
+		return errLogin
+	}
+	return checkLogin(ctx, db)
+}
 
 func checkLogin(ctx context.Context, db *postgres.Service) error {
 	// The same read as an anonymous GET /api/web/iam/auth. A fresh installation
@@ -118,7 +146,7 @@ func (a *App) useInstallation(i installation) {
 	a.settings = i.settings
 }
 
-func (a *App) restartSettings(next installation) {
+func (a *App) restartSettings(next installation, admin web.EnvironmentAdmin) {
 	defer a.admin.Unlock()
 	a.mu.Lock()
 	old, idle := a.services, a.drained
@@ -133,7 +161,7 @@ func (a *App) restartSettings(next installation) {
 		a.setState(drainFailed, operatorError("MAINTENANCE_FAILED", "Settings drain incomplete. Restart the daemon and check mpcrm status.", err))
 		return
 	}
-	runtime, err := next.launchChecked(a.ordinary, next.settings.Confirm)
+	runtime, err := next.launchChecked(a.ordinary, &admin)
 	if err != nil {
 		id, _ := next.settings.Environment()
 		if a.ordinary.Err() != nil {
@@ -161,6 +189,8 @@ func settingsFailure(err error) string {
 		return "postgres_unavailable"
 	case errors.Is(err, redis.ErrUnavailable):
 		return "redis_unavailable"
+	case errors.Is(err, errSessions):
+		return "sessions_unavailable"
 	case errors.Is(err, errLogin):
 		return "login_unavailable"
 	case errors.Is(err, config.ErrSettingsConflict):

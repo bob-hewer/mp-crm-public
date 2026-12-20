@@ -11,6 +11,7 @@ import (
 
 	"mpcrm/internal/adapters/outbound"
 	"mpcrm/internal/api"
+	"mpcrm/internal/api/web"
 	"mpcrm/internal/cli"
 	"mpcrm/internal/cli/metadatacmd"
 	"mpcrm/internal/config"
@@ -91,13 +92,10 @@ func (i installation) open(ctx context.Context) (*App, error) {
 }
 
 func (i installation) launch(ctx context.Context) (*services, error) {
-	if i.settings != nil && i.settings.LastRestart().Failure != "" {
-		return i.launchChecked(ctx, func() error { return nil })
-	}
 	return i.launchChecked(ctx, nil)
 }
 
-func (i installation) launchChecked(ctx context.Context, confirm func() error) (*services, error) {
+func (i installation) launchChecked(ctx context.Context, admin *web.EnvironmentAdmin) (*services, error) {
 	cfg, stateDir := i.cfg, i.dir
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -112,6 +110,11 @@ func (i installation) launchChecked(ctx context.Context, confirm func() error) (
 	check, stop := context.WithTimeout(ctx, 90*time.Second)
 	defer stop()
 	loaded, err := i.prepare(check, db, false)
+	// The target may have changed during drain. Reject it before starting
+	// session recovery, which can mark an incident in shared installation state.
+	if err == nil && admin != nil {
+		err = checkSession(check, db, loaded.identity, *admin)
+	}
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
@@ -165,12 +168,18 @@ func (i installation) launchChecked(ctx context.Context, confirm func() error) (
 		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)
 		data.storage = fileAPI(files, store)
 		var verify func() error
-		if confirm != nil {
+		if admin != nil || i.settings != nil && i.settings.LastRestart().Failure != "" {
 			verify = func() error {
-				if !sessions.Ready() || checkLogin(check, db) != nil {
+				if !sessions.Ready() {
 					return errLogin
 				}
-				return confirm()
+				if admin == nil {
+					return checkLogin(check, db)
+				}
+				if err := checkSession(check, db, loaded.identity, *admin); err != nil {
+					return err
+				}
+				return i.settings.Confirm()
 			}
 		}
 		web, err = openCheckedHTTP(cfg, sessions, providers, data, verify)
