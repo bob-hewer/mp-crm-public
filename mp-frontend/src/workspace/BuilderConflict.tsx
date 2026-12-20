@@ -5,7 +5,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { SaveFeedback } from '../ui/feedback/Feedback'
 import { useBuilderLabels } from './BuilderFields'
 import { manager, sourceFor, type Publication } from './builder-model'
-import { mergeSettings } from './merge-settings'
+import { mergeSettings, type SettingConflict } from './merge-settings'
 import { quiet, useSubject } from './runtime'
 
 type Props = {
@@ -20,7 +20,7 @@ type Props = {
 }
 
 export function BuilderConflict({ dark, csrfToken, base, proposal, auto, onReview, retry, reload }: Props) {
-  const { action, t, b, problem } = useBuilderLabels(dark)
+  const { problem } = useBuilderLabels(dark)
   const subject = useSubject()
   const objects = Object.keys(proposal.objects)
   const catalogs = Object.keys(proposal.catalogOptions ?? {})
@@ -64,14 +64,22 @@ export function BuilderConflict({ dark, csrfToken, base, proposal, auto, onRevie
     return () => onReview(false)
   }, [reviewing, onReview])
   if (!reviewing) return null
+  return <BuilderReview dark={dark} error={latest.error ? problem(latest.error) : undefined}
+    conflicts={merged?.conflicts} reload={reload} retry={() => merged ? retry(merged.value) : void latest.refetch()} />
+}
+
+export function BuilderReview({ dark, error, conflicts, reload, retry }: {
+  dark: boolean; error?: string; conflicts?: SettingConflict[]; reload: () => void; retry: () => void
+}) {
+  const { action, t, b } = useBuilderLabels(dark)
   const format = (value: unknown) => value === undefined ? '—' : JSON.stringify(value)
-  return <SaveFeedback dark={dark} tone="error" title={latest.error ? problem(latest.error) : b('reviewConflict')}
-    description={merged?.conflicts.map(({ path, local, remote }) => <div key={JSON.stringify(path)}>
+  return <SaveFeedback dark={dark} tone="error" title={error ?? b('reviewConflict')}
+    description={conflicts?.map(({ path, local, remote }) => <div key={JSON.stringify(path)}>
       <strong>{path.join(' · ')}</strong>
       <p>{b('serverValue')} · {format(remote)}</p>
       <p>{b('draftValue')} · {format(local)}</p>
     </div>)}>
-    <ButtonControl appearance={action} label={t('retry')} onClick={() => merged ? retry(merged.value) : void latest.refetch()} />
+    <ButtonControl appearance={action} label={t('retry')} onClick={retry} />
     <ButtonControl appearance={action} label={t('reload')} onClick={reload} />
   </SaveFeedback>
 }

@@ -20,8 +20,8 @@ import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Permissions } from './BuilderAccess'
 import { BuilderCatalog, canArchive, canDelete, useBuilderSearch } from './BuilderCatalog'
 import { BuilderLocalization, TranslationDirectory } from './BuilderLocalization'
-import { BuilderConflict } from './BuilderConflict'
-import { mergeSettings } from './merge-settings'
+import { BuilderConflict, BuilderReview } from './BuilderConflict'
+import { mergeSettings, type SettingConflict } from './merge-settings'
 import { BuilderSettings, scheduleFields } from './BuilderSettings'
 import { BuilderOverview } from './BuilderOverview'
 import { BuilderIndexes } from './BuilderIndexes'
@@ -406,6 +406,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const lastWrite = useRef<typeof published>(undefined)
   const [reconciling, setReconciling] = useState(false)
   const [review, setReview] = useState(false)
+  const [queuedReview, setQueuedReview] = useState<{ snapshot: typeof snapshot; conflicts: SettingConflict[] }>()
   const [dialogs, setDialogs] = useState(0)
   const register = useCallback(() => {
     setDialogs(count => count + 1)
@@ -451,17 +452,18 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const migration = publish.error instanceof RecordRequestError && publish.error.status === 400 &&
     publish.error.code === 'invalid_metadata_change' && retype.safeParse(publish.error.issues[0]).data
   const approved = submitted?.retypes ?? []
-  const confirm = migration && migration.object === key && submitted?.objects[key]?.fields?.[migration.field] &&
+  const [dismissed, dismiss] = useState<unknown>()
+  const confirm = dismissed !== publish.error && migration && migration.object === key && submitted?.objects[key]?.fields?.[migration.field] &&
     !approved.some(item => item.field === migration.field)
   const busy = publish.isPending || plan.start.isPending || tablesPublication.isPending
   const conflict = publish.error instanceof RecordRequestError && publish.error.status === 409
-  const canRetry = publish.isError && (!(publish.error instanceof RecordRequestError) || publish.error.status >= 500)
+  const canRetry = publish.isError && (dismissed === publish.error || !(publish.error instanceof RecordRequestError) || publish.error.status >= 500)
   const [prepare, setPrepare] = useState(false)
   const waiting = !!item && dirty && !busy && !editingField && !dialogs && !paused && !plan.id &&
     !tablesPublication.isError && !conflict && !confirm
   const { attempted, isCurrent, sending } = useAutosave(snapshot, waiting, () => submit(prepare && !!background))
   const invalid = !!keyIssue || !!titleIssue || !name.trim() || problems.some(Boolean)
-  const needsInput = invalid || !!editingField || dialogs > 0 || paused ||
+  const needsInput = !!queuedReview || invalid || !!editingField || dialogs > 0 || paused ||
     publish.isError && (!conflict || review) || tablesPublication.isError || plan.start.isError
   usePageAutosave(!!item && !plan.id && (dirty || sending || busy), needsInput)
   useLayoutEffect(() => {
@@ -658,12 +660,15 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   function pending(local: Publication) {
     // While a refresh is in flight the form may still show the pre-merge
     // draft. Carry forward independent changes from the accepted write.
-    if (!published || published.draft === published.body) return local
-    return mergeSettings(published.draft, local, published.body).value
+    if (!published || published.draft === published.body) return { value: local, conflicts: [] }
+    // Only the user-editable values participate in the comparison. The
+    // accepted revision already supersedes both versions of the last write.
+    const { revision } = local
+    return mergeSettings({ ...published.draft, revision }, local, { ...published.body, revision })
   }
   function compare() {
     const local = publication()
-    const proposal = pending(local)
+    const { value: proposal } = pending(local)
     return <BuilderConflict dark={dark} csrfToken={csrfToken} base={baseline(proposal)} proposal={proposal}
       auto={!reconciling} onReview={setReview} reload={reload} retry={body => {
         attempted.current = snapshot
@@ -672,13 +677,18 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
         publish.mutate(body)
       }} />
   }
-  function submit(inBackground = false) {
+  function submit(inBackground = false, reviewed = false) {
     check(true)
     if (busy || invalid) return
     attempted.current = snapshot
     if (!definitionDirty && placements.size) return tablesPublication.mutateAsync(revision.current)
     const local = publication()
-    const body = pending(local)
+    const { value: body, conflicts } = pending(local)
+    if (conflicts.length && !reviewed) {
+      setQueuedReview({ snapshot, conflicts })
+      return
+    }
+    setQueuedReview(undefined)
     lastWrite.current = { draft: local, body }
     setReconciling(false)
     if (inBackground) {
@@ -754,9 +764,11 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     </>}
     {checked && (tab !== 'settings' && (!!keyIssue || !!titleIssue || !name.trim()) || problems.some(Boolean)) &&
       <Alert dark={dark} tone="error" title={b('checkFields')} />}
-    {confirm && migration && submitted ? <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmType')}
+    {queuedReview?.snapshot === snapshot ? <BuilderReview dark={dark} conflicts={queuedReview.conflicts}
+      reload={reload} retry={() => submit(prepare && !!background, true)?.catch(() => {})} /> :
+      confirm && migration && submitted ? <MessageDialog open dark={dark} tone="warning" size="md" title={b('confirmType')}
       description={key + '.' + migration.field + ' · ' + migration.params.from + ' → ' + migration.params.to + '. ' + b('typeWarning')}
-      cancelLabel={t('cancel')} onClose={() => publish.reset()}
+      cancelLabel={t('cancel')} onClose={() => dismiss(publish.error)}
       confirm={{ label: b('confirmPublish'), onClick: () => publish.mutate({ ...submitted,
         retypes: [...approved, { object: key, field: migration.field, ...migration.params }] }) }} /> :
       conflict && item && !editingField && !dialogs && name.trim() && !problems.some(Boolean) ? compare() :
