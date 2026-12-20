@@ -552,12 +552,14 @@ export function normalizeViewBindings({ settings, fields }: Definition) {
   }
 }
 
-const levels = z.record(z.string(), z.enum(['all', 'own', 'group', 'none']))
+export const accessLevel = z.enum(['none', 'own', 'group', 'all'])
+const grantScope = accessLevel.exclude(['none'])
+const levels = z.record(z.string(), accessLevel)
 export const policy = z.looseObject({
-  revision, defaultRoleId: z.guid(), availableScopes: z.array(z.string()),
+  revision, defaultRoleId: z.guid(), availableScopes: grantScope.array(),
   ownerField: z.string().optional(), groupField: z.string().optional(),
   grants: z.array(z.looseObject({
-    roleId: z.guid(), action: z.string(), scope: z.string(), fields: z.string().array().optional(),
+    roleId: z.guid(), action: z.string(), scope: grantScope, fields: z.string().array().optional(),
     fieldAccess: levels.optional(), attributeAccess: levels.optional(),
   })),
 })

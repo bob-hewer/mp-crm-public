@@ -12,8 +12,17 @@ import { changeDecision, parsePackage } from './builder-transfer'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
 import { catalog, layoutFields, recordSchema, translateCatalog, translateSchema, type Layout } from './schema'
 import {
-  catalogLabels, compileFields, fieldProblem, ImpreciseSource, newField, sourceFor, taskScopeProblem, withTaskFieldScope,
+  catalogLabels, compileFields, fieldProblem, ImpreciseSource, newField, policy, sourceFor, taskScopeProblem, withTaskFieldScope,
 } from './builder-model'
+
+it('rejects unknown access levels before displaying a role or object policy', () => {
+  const id = 'aa5372ce-facc-4257-a5c2-4702b0ad002e'
+  const grant = { roleId: id, action: 'read', scope: 'group', fieldAccess: { notes: 'own' } }
+  const loaded = { revision: '1'.repeat(64), defaultRoleId: id, availableScopes: ['all', 'own'], grants: [grant] }
+  expect(policy.parse(loaded)).toEqual(loaded)
+  expect(policy.safeParse({ ...loaded, grants: [{ ...grant, scope: 'unexpected' }] }).success).toBe(false)
+  expect(policy.safeParse({ ...loaded, availableScopes: ['unexpected'] }).success).toBe(false)
+})
 
 // JSDOM cannot measure Monaco. Chromium exercises the real editor, caret and insertion menu.
 vi.mock('../ui/MonacoEditor', () => ({

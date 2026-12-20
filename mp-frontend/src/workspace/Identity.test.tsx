@@ -506,7 +506,7 @@ async function openInvoiceMatrix(grants: Grant[], fields: FieldSummary[] = [amou
 }
 
 it('finds a field in the role field matrix and offers only narrower levels', async () => {
-  const grants = ['read', 'create', 'update'].map(action => ({ roleId: id, action, scope: 'all' }))
+  const grants: Grant[] = ['read', 'create', 'update'].map(action => ({ roleId: id, action, scope: 'all' }))
   const save = await openInvoiceMatrix(grants, [
     { key: 'name', open: true, grantActions: fieldActions },
     { key: 'cost', open: true, grantActions: fieldActions, properties: [{ path: '/settings/label', editable: true, value: 'Invoice amount' }] },
@@ -537,7 +537,7 @@ it('finds a field in the role field matrix and offers only narrower levels', asy
 
 it('keeps field matrix edits through changing and temporarily removing the object grant', async () => {
   const read: Grant = { roleId: id, action: 'read', scope: 'all', attributeAccess: { amountCurrency: 'none' } }
-  const update = { roleId: id, action: 'update', scope: 'all' }
+  const update: Grant = { roleId: id, action: 'update', scope: 'all' }
   const save = await openInvoiceMatrix([read, update])
   await click('Invoice')
   const select = async (name: string, value: string) => {
@@ -563,8 +563,8 @@ it('keeps field matrix edits through changing and temporarily removing the objec
 it('restores inheritance in the field matrix without losing an attribute restriction from a narrower grant', async () => {
   const read = { roleId: id, action: 'read' }
   const currency = { amountCurrency: 'none' } as const
-  const broad = { ...read, scope: 'all', fields: ['name'] }
-  const own = { ...read, scope: 'own', fields: ['amount'], attributeAccess: currency }
+  const broad: Grant = { ...read, scope: 'all', fields: ['name'] }
+  const own: Grant = { ...read, scope: 'own', fields: ['amount'], attributeAccess: currency }
   const save = await openInvoiceMatrix([broad, own])
   await click('Invoice')
   const amount = screen.getByRole('combobox', { name: 'Read · Invoice · amount' })
@@ -578,7 +578,7 @@ it('restores inheritance in the field matrix without losing an attribute restric
 })
 
 it('gates private fields in the field matrix and skips operations unavailable on computed and create-only fields', async () => {
-  const grants = ['read', 'create', 'update', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))
+  const grants: Grant[] = ['read', 'create', 'update', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))
   const property = (path: string, value: string | boolean) => ({ path, value, editable: false })
   await openInvoiceMatrix(grants, [
     { key: 'memo', open: true, grantActions: fieldActions, properties: [property('/settings/protected', true)] },

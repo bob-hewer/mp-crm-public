@@ -7,7 +7,7 @@ import {
   canAssign, changeField, changeOperation, effectiveScope, fieldOperation, operation, roleActions,
   type AccessDraft, type GrantPolicy,
 } from './access-levels'
-import { caption, setting, type FieldSummary, type Grant, type ObjectSummary } from './builder-model'
+import { accessLevel, caption, setting, type FieldSummary, type Grant, type ObjectSummary } from './builder-model'
 import { factoryFieldCaption } from './schema'
 import { identityObjects } from './settings-navigation'
 
@@ -30,8 +30,12 @@ function AccessLevel({ row, action, dark, field }: { row: AccessRow; action: str
   return <AccessChoice dark={dark} label={label} {...level} field={!!field}
     change={row.change && level.enabled ? next => {
       const { policy, role, baseline, item } = row
-      row.change?.(field ? changeField({ grants: policy.grants, baseline }, role, action, field, next)
-        : { grants: changeOperation(policy, baseline, role, action, next, item), baseline })
+      if (field) {
+        const value = next === 'inherit' ? next : accessLevel.parse(next)
+        row.change?.(changeField({ grants: policy.grants, baseline }, role, action, field, value))
+      } else {
+        row.change?.({ grants: changeOperation(policy, baseline, role, action, accessLevel.parse(next), item), baseline })
+      }
     } : undefined} />
 }
 
