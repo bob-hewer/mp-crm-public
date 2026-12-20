@@ -19,7 +19,8 @@ import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import { caption, manager, managerCaptions, policy, type Grant, type ObjectSummary } from './builder-model'
 import { quiet, useSubject } from './runtime'
 import { identityObjects } from './settings-navigation'
-import { taskManagement } from './task-management'
+import { BookingExceptions } from './BookingExceptions'
+import { bookingDependencies, taskManagement } from './task-management'
 import { taskModuleObjects } from './task-model'
 import { factoryCaptions, factoryFieldCaption, objectKey } from './schema'
 
@@ -30,7 +31,7 @@ const roleView = z.object({
   revision: z.string().min(1),
   definition: z.strictObject({
     objects: z.strictObject({ ownerField: z.string(), actions: z.record(z.string(), z.enum(['none', 'own', 'all'])) }),
-    admin: resource, files: resource,
+    admin: resource, files: resource, deniedBookingResources: z.guid().array().optional(),
   }),
 }).refine(view => roleActions.every(name => name in view.definition.objects.actions) &&
   modules.every(name => typeof view.definition.admin[name]?.read === 'boolean'))
@@ -97,6 +98,7 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
   const policies = Object.fromEntries(Object.entries(drafts)
     .filter(([key, draft]) => JSON.stringify(draft.grants) !== JSON.stringify(snapshot.policies[key].grants))
     .map(([key, draft]) => [key, draft.grants]))
+  bookingDependencies(snapshot.roleId, snapshot.policies, policies)
   const edited = Object.keys(policies).length > 0
   const dirty = edited || JSON.stringify(definition) !== JSON.stringify(snapshot.definition)
   function change(object: string, draft: AccessDraft) {
@@ -133,6 +135,8 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
           objects.isLoading ? <ShellLoading>{t('loading')}</ShellLoading> :
           <RoleObjects dark={dark} section={name} snapshot={snapshot} drafts={drafts} objects={objects.data}
             selected={selected[name] ?? ''} choose={key => choose({ ...selected, [name]: key })}
+            csrfToken={csrfToken} denied={definition.deniedBookingResources ?? []}
+            changeDenied={locked ? undefined : ids => set({ ...definition, deniedBookingResources: ids.length ? ids : undefined })}
             change={locked ? undefined : change} />)}
       </Tabs.Panel>)}
     </Tabs.Root>
@@ -184,7 +188,8 @@ function RoleResources({ dark, definition, change }: {
   </section>)}</>
 }
 
-function RoleObjects({ dark, section, snapshot, drafts, change, objects, selected, choose }: {
+function RoleObjects({ dark, section, snapshot, drafts, change, objects, selected, choose, csrfToken, denied, changeDenied }: {
+  csrfToken: string; denied: string[]; changeDenied?: (ids: string[]) => void
   dark: boolean; section: typeof sections[number]; snapshot: Inspection; drafts: Record<string, AccessDraft>
   change?: (object: string, draft: AccessDraft) => void; objects?: ObjectSummary[]
   selected: string; choose: (key: string) => void
@@ -196,8 +201,11 @@ function RoleObjects({ dark, section, snapshot, drafts, change, objects, selecte
   const items = new Map(objects?.map(item => [item.key, item]))
   if (section !== 'settings') {
     const management = section === 'tasks' ? taskManagement(snapshot.roleId, snapshot.policies, drafts, name =>
-      name === 'TaskList' || name === 'TaskFolder' ? i18n._('identity.matrix.' + name) :
-        factoryCaptions(name, i18n.locale)?.pluralLabel || name, change) : undefined
+      name === 'TaskList' || name === 'TaskFolder' || name === 'Booking' ? i18n._('identity.matrix.' + name) :
+        factoryCaptions(name, i18n.locale)?.pluralLabel || name, change).map(row => ({
+      ...row, details: row.key === 'Booking' && <BookingExceptions dark={dark} csrfToken={csrfToken} enabled={row.enabled}
+        denied={denied} change={changeDenied} />,
+    })) : undefined
     const records = section === 'tasks' ? keys.filter(key => key === 'Task') : keys
     return <AccessMatrix dark={dark} heading={b('object')} management={management} rows={records.map(object => {
       const item = items.get(object)

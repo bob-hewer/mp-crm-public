@@ -26,6 +26,9 @@ type reservationPlan struct {
 // The booking version fences the complete allocation set. Children are
 // command-owned, so an allocation change always writes its parent as well.
 func (t *recordTx) planReservation(id string, version int64, allocations []planning.Allocation) (*reservationPlan, error) {
+	if err := t.allowBooking(); err != nil {
+		return nil, err
+	}
 	plan := &reservationPlan{id: id, prior: map[string]savedAllocation{}}
 	resources := map[string]bool{}
 	for _, a := range allocations {
@@ -82,7 +85,14 @@ func (t *recordTx) planReservation(id string, version int64, allocations []plann
 	if len(states) != len(ids) {
 		return nil, records.ErrNotFound
 	}
-	if err := t.checkReservationGrants(plan, ids); err != nil {
+	action := "create"
+	if id != "" {
+		action = "update"
+		if len(allocations) == 0 {
+			action = "delete"
+		}
+	}
+	if err := t.checkReservationGrants(plan, ids, action); err != nil {
 		return nil, err
 	}
 	for _, a := range allocations {

@@ -204,6 +204,8 @@ Each task list and each CRM workspace with tasks enabled must have at least one 
 
 [Resource reservations](architecture/GO_RESOURCES.md) must respect working windows, time zones, occupancy and capacity. The resource calendar must keep private occupancy details confidential. Updating a reservation and its linked task is atomic. Two concurrent requests cannot both claim the last available place.
 
+Resource configuration and booking must be independent role permissions. A resource inherits the role’s booking permission or explicitly denies it. When booking is disabled, hide booking tools, availability and reservation details. If a reservation includes any restricted resource, users must still be able to open the task under its own permissions, but cannot change its schedule or deadline. Apply this to cards, boards, Week, calendars, coordinated edits and the API. Preserve the existing resource restrictions during upgrades.
+
 Each board determines which resources a task can book. Without a board or with an empty selection, a task has no resources tab and cannot be selected for a booking. An assignee or a linked record alone reserves no time. Manual bookings can use a subset of the allowed resources. Automatic bookings must include the full set for the entire interval. Upgrades preserve existing bookings and schedules. Board moves and changes to booking rules must reject incompatible bookings without releasing them.
 
 When a scheduled task repeats on a board with automatic booking, reserve the board’s resources for the next interval. If the required capacity is unavailable, create the occurrence in the planning backlog without an assigned interval.

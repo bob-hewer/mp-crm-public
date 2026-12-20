@@ -129,7 +129,7 @@ func (t *recordTx) validateTaskChanges() error {
 	if err := t.validateTaskStages(); err != nil {
 		return err
 	}
-	var hierarchy, dependencies []string
+	var hierarchy, dependencies, schedules []string
 	var schedule, parent, predecessor, destination, assignment, outcome taskScope
 	var wipTasks, wipBoards []string
 	var needed bool
@@ -142,6 +142,9 @@ func (t *recordTx) validateTaskChanges() error {
 		}
 		switch c.Object {
 		case "Task":
+			if c.Action == "update" && c.affects(bookingSchedule...) {
+				schedules = append(schedules, id)
+			}
 			include(&hierarchy, "parentTask")
 			include(&dependencies, "predecessors")
 			include(&schedule.direct, "start", "end", "deadline", "milestone", "duration")
@@ -169,6 +172,11 @@ func (t *recordTx) validateTaskChanges() error {
 		case "TaskType":
 			include(&destination.types, "board")
 			include(&outcome.types, "requireOutcome")
+		}
+	}
+	if len(schedules) > 0 {
+		if err := t.checkBookingSchedules(schedules); err != nil {
+			return err
 		}
 	}
 	if !needed {

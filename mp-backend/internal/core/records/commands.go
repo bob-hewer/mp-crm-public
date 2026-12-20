@@ -32,15 +32,16 @@ type RelationAccess struct {
 }
 
 type Row struct {
-	RelatedValues  map[string]any            `json:"relatedValues,omitempty"`
-	Avatar         *fieldtypes.ImageVariant  `json:"avatar,omitempty"`
-	Cover          *fieldtypes.ImageVariant  `json:"cover,omitempty"`
-	RelationAccess map[string]RelationAccess `json:"relationAccess,omitempty"`
-	RuleStates     map[string]RuleState      `json:"ruleStates,omitempty"`
-	Warnings       []FieldError              `json:"warnings,omitempty"`
-	ID             string                    `json:"id"`
-	Version        int64                     `json:"version"`
-	Values         map[string]any            `json:"values"`
+	BookingRestricted bool                      `json:"bookingRestricted,omitempty"`
+	RelatedValues     map[string]any            `json:"relatedValues,omitempty"`
+	Avatar            *fieldtypes.ImageVariant  `json:"avatar,omitempty"`
+	Cover             *fieldtypes.ImageVariant  `json:"cover,omitempty"`
+	RelationAccess    map[string]RelationAccess `json:"relationAccess,omitempty"`
+	RuleStates        map[string]RuleState      `json:"ruleStates,omitempty"`
+	Warnings          []FieldError              `json:"warnings,omitempty"`
+	ID                string                    `json:"id"`
+	Version           int64                     `json:"version"`
+	Values            map[string]any            `json:"values"`
 }
 type Node struct {
 	Version int64          `json:"version,omitempty"`

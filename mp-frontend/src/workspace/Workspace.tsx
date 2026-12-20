@@ -44,6 +44,7 @@ import { Card } from './Card'
 import { cardSections, CardSectionsContext } from './card-layout-model'
 import { LayoutSettings, LayoutToolbar, WorkspaceLayouts } from './layout-commands'
 import { categoryName, useResourceSections } from './useResourceSections'
+import { bookingAccess } from './useBookingAccess'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
 import { Tasks } from './Tasks'
@@ -239,7 +240,10 @@ function WorkspaceContent({ session, appearance }: Props) {
     items.some(item => item.object === 'TaskList'), items, taskNavigation.crm, inTasks)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
-  const categoryItem = items.find(item => item.object === 'ResourceSection' && (item.navigation || item.serviceOnly))
+  const showResources = bookingAccess(items) || items.some(item =>
+    ['PlanningResource', 'ResourceSection', 'ResourceWorkingHours'].includes(item.object) &&
+    item.actions.some(action => ['create', 'update', 'delete', 'relate', 'assign'].includes(action)))
+  const categoryItem = showResources ? items.find(item => item.object === 'ResourceSection' && (item.navigation || item.serviceOnly)) : undefined
   const resourceItem = items.find(item => item.object === 'PlanningResource')
   const categories = useResourceSections(csrfToken, inTasks && !!categoryItem && !!resourceItem)
   const categoryRoute = object === 'ResourceSection' && section === 'category' && !!routeKey && !!resourceItem && !!categoryItem

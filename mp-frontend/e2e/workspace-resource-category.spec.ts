@@ -129,7 +129,7 @@ for (const wip of [false, true]) test('category list, timeline and calendar stay
     id, version: 1, values: { sectionId, name, kind, capacity: 1, taskWipLimit: 2 },
     relationAccess: { section: { canOpen: true } },
   })
-  const objects = ['ResourceSection', 'PlanningResource', 'Task']
+  const objects = ['ResourceSection', 'PlanningResource', 'Task', ...(wip ? [] : ['Booking', 'Occupancy'])]
   const requests: string[] = []
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   await page.route(/\/api\/web\/records(\/.*)?$/, async route => {

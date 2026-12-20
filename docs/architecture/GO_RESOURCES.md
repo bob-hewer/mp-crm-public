@@ -41,6 +41,12 @@ In the combined Gantt view, each role of a person with multiple roles has its ow
 
 ### Per-resource booking permissions
 
+The [role matrix](ACL.md) grants booking independently of resource administration. For each operation a direct or group role can supply the right unless that role excludes the resource. A role that only contributes read access cannot grant a reservation write. The [PostgreSQL adapter](../../mp-backend/internal/postgres/booking_access.go) combines these grants with the existing resource lists. The same checks cover people, places and equipment. They leave ongoing-work limits independent of reservation capacity.
+
+A readable `PlanningResource` may have `bookingRestricted: true`. Configuration remains governed by the resource ACL. Booking controls exclude that row from new and restored selections. The task resource picker and writes check new requests without clearing pre-existing links. The calendar and availability operations reject a request containing a restricted resource. The backlog requires at least one eligible resource on a manual board and the full set on an automatic board. Booking and occupancy queries filter out the whole reservation if one active allocation is unavailable.
+
+A restricted reservation leaves the task visible under the normal task ACL. Its projected schedule fields carry `ruleStates.editable=false`. Before applying a schedule or deadline change the task validator checks all active allocations in the transaction, including coordinated previews and edits. Unauthorized changes fail atomically. Other task edits keep their normal permissions.
+
 The standard `PlanningResource` card supports two independent lists of users. Both apply **in addition to** the [record ACL](ACL.md) for all objects involved.
 
 | Resource setting | Effect |

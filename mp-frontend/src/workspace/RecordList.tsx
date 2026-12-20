@@ -35,6 +35,7 @@ import { useListActions } from './Actions'
 import type { BoardRequest } from './AddBoardDialog'
 import { Board, BoardVisibleFields, Analytics } from './Boards'
 import { boardFields, boardSort, dimensions } from './board-model'
+import { useBookingAccess } from './useBookingAccess'
 import { calendarFields } from './calendar-model'
 import { useExchange } from './Exchange'
 import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, type RowMode } from './RecordListRows'
@@ -188,10 +189,14 @@ function RecordViews(props: Props & {
   // Named tabs can also contain just a filter. Keep every unflagged tab.
   const saved = new Map(list.items.filter(view => !view.smartFilter).map(view => [view.id, view]))
   const ordered = [...favorites.filter(key => saved.has(key)), ...Array.from(saved.keys()).filter(key => !favorites.includes(key))]
+  const canBook = useBookingAccess()
   const { boardGroups, automatic, hasDates } = useMemo(() => {
     const boardGroups = boardFields(schema)
-    return { boardGroups, automatic: automaticTabs(schema, boardGroups, personal.tabs.board), hasDates: calendarFields(schema).length > 0 }
-  }, [schema, personal.tabs.board])
+    const automatic = automaticTabs(schema, boardGroups, personal.tabs.board)
+    const hasDates = calendarFields(schema).length > 0
+    if (!hasDates && !canBook) automatic.delete('calendar')
+    return { boardGroups, automatic, hasDates }
+  }, [schema, personal.tabs.board, canBook])
   const modes: ViewKind[] = [...rowModes]
   if (boardGroups.length) modes.push('board')
   if (automatic.has('calendar') && hasDates) modes.push('calendar')

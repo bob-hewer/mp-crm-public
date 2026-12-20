@@ -99,7 +99,8 @@ export default function TaskResources({ dark, csrfToken, task, writable, pending
     assignments.isSuccess ? assignments.data : undefined, assignments.isPending)
   if (catalog.error) return <Alert dark={dark} tone="error" title={problem(catalog.error)} />
   if (!read('Booking')) return null
-  const canBook = writable && read('Occupancy') && read('PlanningResource')
+  const canBook = writable && task.ruleStates?.start?.editable !== false && task.ruleStates?.end?.editable !== false &&
+    read('Occupancy') && read('PlanningResource')
   const closed = isClosedTask(task)
   // Booking.task is unique. An incomplete or failed read cannot establish
   // whether the user should be offered creation or the existing reservation.

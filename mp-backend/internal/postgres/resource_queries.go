@@ -57,7 +57,13 @@ func (r *RecordRepository) Availability(ctx context.Context, p access.Principal,
 	}
 	result := []planning.Interval{}
 	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allowBooking(); err != nil {
+			return err
+		}
 		if err := t.planningRead("PlanningResource", ids, "timeZone", "capacity", "wipLimit"); err != nil {
+			return err
+		}
+		if err := t.requireBookable(ids, "read"); err != nil {
 			return err
 		}
 		states, err := t.resourceStates(ids, false)
@@ -145,6 +151,9 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 	}
 	var page records.QueryPage
 	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allowBooking(); err != nil {
+			return err
+		}
 		if err := t.allow("Task", "read"); err != nil {
 			return err
 		}
@@ -212,9 +221,18 @@ func (t *recordTx) scopeBookingBoards(plan *selection) error {
 		return err
 	}
 	read := t.scopeFilter("TaskBoard", t.decisions["TaskBoard"], "read", &plan.args)
+	// A manual booking can use a subset. An automatic board requires
+	// every resource, even those which cannot appear in the picker.
+	allowed := t.bookableResources(&plan.args, "create")
+	required := edgeTable("TaskBoard", "resources")
+	eligible := "req.target_id IN (" + allowed + ")"
+	complete := "NOT EXISTS(SELECT FROM " + required + " rest WHERE rest.source_id=o.id AND rest.target_id NOT IN (" + allowed + "))"
+	if _, configured := t.defs.Objects["TaskBoard"].Fields["autoBooking"]; configured {
+		complete = "(o." + attr("autoBooking") + " IS NOT TRUE OR " + complete + ")"
+	}
 	plan.from += " AND (" + board + ") AND o." + attr("boardId") + " IN (SELECT o.id FROM " + objectTable("TaskBoard") + " o JOIN " +
-		edgeTable("TaskBoard", "resources") + " req ON req.source_id=o.id WHERE " + activeKeyPredicate("TaskBoard", "o") +
-		"(" + read + ") AND (" + resources + "))"
+		required + " req ON req.source_id=o.id WHERE " + activeKeyPredicate("TaskBoard", "o") +
+		"(" + read + ") AND (" + resources + ") AND " + eligible + " AND " + complete + ")"
 	return nil
 }
 
@@ -236,7 +254,7 @@ func (r *RecordRepository) planningTargets(ctx context.Context, p access.Princip
 	}
 	var page records.QueryPage
 	err := r.run(ctx, p, func(t *recordTx) error {
-		if err := t.allow(object, "read"); err != nil {
+		if err := t.allowBooking(); err != nil {
 			return err
 		}
 		link, err := t.cat.QueryLink(object, field)
@@ -246,6 +264,11 @@ func (r *RecordRepository) planningTargets(ctx context.Context, p access.Princip
 		}
 		if err = t.planningRead(binding.TargetObject, ids); err != nil {
 			return err
+		}
+		if binding.TargetObject == "PlanningResource" {
+			if err := t.requireBookable(ids, "read"); err != nil {
+				return err
+			}
 		}
 		plan, err := t.querySelection(object, &q)
 		if err != nil {
