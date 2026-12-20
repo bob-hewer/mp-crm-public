@@ -1,7 +1,7 @@
 import { IconCalendarDue, IconCalendarWeek, IconClockExclamation, IconCheck, IconInbox, IconList, IconListCheck, IconUserCheck, IconUserMinus } from '@tabler/icons-react'
 import { hashKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
-import { getRecordFields, recordRow, request, type RecordValues } from '../records'
+import { getRecordFields, RecordRequestError, recordRow, request, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { ActionMenu, commandGroups, type Command } from '../ui/ActionMenu'
 import { catalogGlyph } from '../ui/CatalogIcon'
@@ -14,10 +14,12 @@ import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import type { ShellMenuGroup } from '../ui/shell/ShellSidebar'
+import type { RelationRecord } from '../ui/RelationControl'
 import { RecordInput } from './RecordInput'
+import { RecordPicker } from './RecordPicker'
 import { Lifecycle } from './Trash'
-import { taskField } from './TaskPlanReview'
-import type { TaskChange } from './task-model'
+import { taskField, taskIssueText } from './TaskPlanReview'
+import { listAssignees, type TaskChange } from './task-model'
 import { usePersonalDocument, type WorkspacePreferences } from './record-view-settings'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
@@ -181,24 +183,40 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
   const sharing = !personal || (get('sharingEnabled') ?? (Array.isArray(members) && members.length > 0)) === true
   // A background refresh must not silently rebase a pending membership replacement.
   const [accessVersion, setAccessVersion] = useState<number>()
+  const [review, setReview] = useState<{ revision: string; count: number; replacement: RelationRecord | null }>()
   function editAccess(values: RecordValues) {
+    setReview(undefined)
+    save.reset()
     setAccessVersion(version => version ?? row?.version)
     change(old => ({ ...old, ...values }))
   }
   const key = useRef<{ hash: string; id: string }>(undefined)
   const save = useMutation({
     ...quiet,
-    mutationFn: async () => {
+    mutationFn: async (assigneeId: string | null | undefined) => {
       const values = { ...patch, ...('name' in patch && { name: name.trim() }),
         ...(create && can('private') && { private: command === 'createPersonal' }) }
-      const body = row ? { version: accessVersion ?? row.version, values } : { values }
+      const body = row ? { version: accessVersion ?? row.version, values,
+        ...(review && { assignmentResolution: { revision: review.revision, assigneeId } }),
+      } : { values }
       const hash = hashKey([body])
       if (key.current?.hash !== hash) key.current = { hash, id: crypto.randomUUID() }
-      return recordRow.parse(await request('records/TaskList' + (row ? '/' + row.id : ''), {
-        method: row ? 'PATCH' : 'POST', csrfToken, body, idempotencyKey: key.current.id,
-      }))
+      try {
+        return recordRow.parse(await request('records/TaskList' + (row ? '/' + row.id : ''), {
+          method: row ? 'PATCH' : 'POST', csrfToken, body, idempotencyKey: key.current.id,
+        }))
+      } catch (error) {
+        if (access && error instanceof RecordRequestError) {
+          const params = error.issues.find(issue => issue.code === 'task_list_assignments')?.params
+          if (typeof params?.revision === 'string' && typeof params.count === 'number' && params.count > 0) {
+            return { revision: params.revision, count: params.count, replacement: null }
+          }
+        }
+        throw error
+      }
     },
     onSuccess: row => {
+      if ('revision' in row) return setReview(row)
       const lostAccess = access && !personal && !Object.keys(row.values).length
       done(create ? row.id : lostAccess ? 'all' : undefined)
     },
@@ -221,12 +239,13 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
   return <Modal title={title} open onClose={() => { if (!save.isPending) close() }}>
     <form className="grid w-md max-w-full gap-3 p-3" onSubmit={event => {
       event.preventDefault()
-      if (disabled) return
+      if (disabled || review && !review.replacement) return
       if (crm) alias({ ...entry, label: name.trim(), icon, color })
-      else save.mutate()
+      else save.mutate(review?.replacement?.id)
     }}>
       <h2 className="font-semibold">{title}</h2>
-      {!!error && <Alert dark={dark} tone="error" title={problem(error)} />}
+      {!!error && <Alert dark={dark} tone="error" title={error instanceof RecordRequestError && error.issues.length
+        ? taskIssueText(error.issues, i18n) : problem(error)} />}
       {!ready ? !error && <ShellLoading>{t('loading')}</ShellLoading> : !editable ?
         <Alert dark={dark} tone="warning" title={t('denied')} /> : basic ? <>
           <CrmField label={text('field.name')} fieldType="short_text" widthUnits="full" dark={dark} required>
@@ -249,15 +268,24 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
               onChange={values => editAccess({ ...(personal && { sharingEnabled: true }), ...values })} />
             <p className="text-sm text-muted">{text(personal ? 'personalSharingHint' : 'sharedSharingHint')}</p>
           </div>
+          {review && <div className="grid gap-2 border-t border-divider pt-2">
+            <p role="status" className="text-sm font-semibold">{text('affectedTasks')} ({review.count})</p>
+            <p className="text-sm text-muted">{text('assignmentHint')}</p>
+            <RecordPicker dark={dark} csrfToken={csrfToken} label={text('newAssignee')} object="User" titleField="name"
+              candidateIds={listAssignees({ ...row, values: { ...row.values, ...patch } }, subject)}
+              value={review.replacement} change={replacement => { save.reset(); setReview({ ...review, replacement }) }} />
+          </div>}
         </div> : row && fields && section.filter(can).map(key =>
           <RecordInput key={key} dark={dark} csrfToken={csrfToken} name={key} mode="admin"
             row={{ ...row, values: { ...row.values, ...patch } }} field={taskField(key, fields[key], text)}
             onInvalid={(name, issue) => report(old => ({ ...old, [name]: issue }))}
             onChange={values => change(old => ({ ...old, ...values }))} />)}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={save.isPending} onClick={close} />
+        {review && ready && editable && <ButtonControl label={text('unassignTasks')} appearance={dialogSecondary(dark)}
+          disabled={disabled} onClick={() => save.mutate(null)} />}
         {ready && editable && <ButtonControl type="submit" label={text(create ? 'create' : 'save')} appearance={{ ...primary, size: 'md' }}
-          disabled={disabled} />}
+          disabled={disabled || !!review && !review.replacement} />}
       </div>
     </form>
   </Modal>

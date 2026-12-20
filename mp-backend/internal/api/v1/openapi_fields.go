@@ -188,6 +188,17 @@ func addRecordSchemas(schemas apiMap, o integrations.Object) {
 		valuesName := schemaName + "Values" + suffix
 		schemas[valuesName] = apiMap{"type": "object", "properties": recordProperties(o, action), "additionalProperties": false}
 		props["values"] = schemaRef(valuesName)
+		if action == "update" && o.Object == "TaskList" &&
+			(o.Fields["members"].Update || o.Fields["sharingEnabled"].Update || o.Fields["private"].Update) {
+			props["assignmentResolution"] = apiMap{
+				"type": "object", "additionalProperties": false, "required": []string{"revision", "assigneeId"},
+				"description": "Repeat a list access update after task_list_assignments with the returned revision. Choose an eligible user or null to unassign the affected tasks atomically.",
+				"properties": apiMap{
+					"revision":   apiMap{"type": "string", "pattern": "^[0-9a-f]{64}$"},
+					"assigneeId": nullable(schemaRef("RecordId")),
+				},
+			}
+		}
 		if action == "read" {
 			schema["x-mpcrm-actions"] = o.Actions
 			if o.Label != "" {

@@ -545,20 +545,34 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		web.T, public.T = t, t
 		var list, task records.Row
 		web.call("POST", web.recordsPath("TaskList"), objectMap{"values": objectMap{"name": "Team", "private": false}}, 201, &list)
-		web.call("POST", web.recordsPath("Task"), objectMap{"values": objectMap{"name": "Review", "listId": list.ID}}, 201, &task)
+		web.call("POST", web.recordsPath("Task"), objectMap{"values": objectMap{"name": "Review", "listId": list.ID, "assigneeId": list.Values["createdById"]}}, 201, &task)
 		path := web.recordsPath("TaskList") + "/" + list.ID
 		members := []objectMap{{"id": key.UserID}}
 		web.call("PATCH", path, objectMap{"version": list.Version + 1, "values": objectMap{"members": members}}, 409, nil)
 		web.call("PATCH", path, objectMap{"version": list.Version, "values": objectMap{"members": members, "name": "Other"}}, 404, nil)
+		var review struct{ Issues []records.FieldError }
+		patch := objectMap{"version": list.Version, "values": objectMap{"members": members}}
+		web.call("PATCH", path, patch, 400, &review)
+		if len(review.Issues) != 1 || review.Issues[0].Code != "task_list_assignments" || review.Issues[0].Params["count"] != float64(1) {
+			t.Fatal("missing assignment review", review)
+		}
+		if current := web.get("Task", task.ID); current.Version != task.Version || current.Values["assigneeId"] != list.Values["createdById"] {
+			t.Fatal("review altered the task", current)
+		}
+		patch["assignmentResolution"] = objectMap{"revision": review.Issues[0].Params["revision"], "assigneeId": nil}
 		var saved records.Row
-		web.call("PATCH", path, objectMap{"version": list.Version, "values": objectMap{"members": members}}, 200, &saved)
+		web.call("PATCH", path, patch, 200, &saved)
 		if saved.ID != list.ID || saved.Version != list.Version+1 || saved.Values == nil || len(saved.Values) != 0 {
 			t.Fatal("unexpected projection after revocation", saved)
 		}
 		web.call("GET", path, nil, 404, nil)
 		web.call("GET", web.recordsPath("Task")+"/"+task.ID, nil, 404, nil)
 		web.call("PATCH", path, objectMap{"version": list.Version, "values": objectMap{"members": []any{}}}, 404, nil)
-		public.call("GET", public.recordsPath("Task")+"/"+task.ID, nil, 200, nil)
+		if current := public.get("Task", task.ID); current.Version != task.Version+1 || current.Values["assigneeId"] != nil {
+			t.Fatal("atomic list and assignment update", current)
+		} else {
+			task = current
+		}
 		restricted := public.get("TaskList", list.ID)
 		if restricted.Values["name"] != "Team" || restricted.Values["createdById"] != list.Values["createdById"] || restricted.Values["private"] != false {
 			t.Fatal("selection changed the owner or category", restricted.Values)

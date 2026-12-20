@@ -49,11 +49,20 @@ type Node struct {
 	ID      string         `json:"id"`
 	Values  map[string]any `json:"values"`
 }
+
+// AssignmentResolution confirms the exact tasks affected by a list access
+// change. An empty AssigneeID represents an explicit request to unassign.
+type AssignmentResolution struct {
+	Revision   string
+	AssigneeID string
+}
+
 type Change struct {
-	ID      string
-	Version int64
-	Values  map[string]any
-	Related []Node
+	AssignmentResolution *AssignmentResolution `json:",omitempty"`
+	ID                   string
+	Version              int64
+	Values               map[string]any
+	Related              []Node
 }
 type Repository interface {
 	ChangeLink(context.Context, access.Principal, string, string, string, Ref, bool, int64) (Row, error)

@@ -202,4 +202,19 @@ func TestBookingAccess(t *testing.T) {
 	if _, err := repo.Get(ctx, employee, "Booking", booking.ID); err != nil {
 		t.Fatal("removed exception still applied", err)
 	}
+	task, err = repo.Get(ctx, admin, "Task", task.ID)
+	if err != nil || task.Values["assigneeId"] != employee.SubjectID {
+		t.Fatal("booking policy changed the assignee", err)
+	}
+	publish(studio.ID)
+	if current, err := repo.Get(ctx, admin, "Task", task.ID); err != nil || current.Version != task.Version || current.Values["assigneeId"] != employee.SubjectID {
+		t.Fatal("a single resource exception changed the task", err)
+	}
+	grant("Task")
+	if current, err := repo.Get(ctx, admin, "Task", task.ID); err != nil || current.Values["assigneeId"] != nil {
+		t.Fatal("the last task grant did not release the assignment", err)
+	}
+	if current, err := repo.Get(ctx, admin, "Booking", booking.ID); err != nil || current.Version != booking.Version {
+		t.Fatal("task access revocation changed the room reservation", err)
+	}
 }
