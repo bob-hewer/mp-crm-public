@@ -40,7 +40,7 @@ func (s *Service) SubmitImport(ctx context.Context, p access.Principal, expected
 		if next.Digest() == base {
 			return metadata.ErrRevisionConflict
 		}
-		importErr = s.db.PublishImport(ctx, next, base, p, pages, check)
+		importErr = s.db.PublishImport(ctx, next, base, p, pages, check, transfer.Totals{Objects: len(in.Objects), Catalogs: len(in.Catalogs)})
 		return importErr
 	})
 	if err == nil && importErr != nil {

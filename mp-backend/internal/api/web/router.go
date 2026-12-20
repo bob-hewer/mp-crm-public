@@ -146,6 +146,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "POST", rt.resetLoginIP
 	case "/admin/imports/legacy/sections", "/admin/imports/legacy/preview", "/admin/imports/legacy/apply":
 		method, action = "POST", rt.sessionAction(rt.legacyImport)
+	case "/admin/configuration/history":
+		method, action = "GET", rt.sessionAction(rt.transferHistory)
 	case "/admin/configuration/export", "/admin/configuration/preview", "/admin/configuration/apply":
 		method, action = "POST", rt.sessionAction(rt.nativeTransfer)
 	case "/admin/metadata/catalogs":

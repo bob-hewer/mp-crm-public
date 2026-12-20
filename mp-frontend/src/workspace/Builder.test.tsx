@@ -601,6 +601,7 @@ it('preserves authored settings and rejects stale publication without silently r
   expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
     [path, 'GET'], ['/api/web/admin/configuration/export', 'POST'], [path, 'POST'], [path, 'GET'],
   ])
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({ objects: ['Order'], sourceOnly: true })
   expect(JSON.parse(String(calls.mock.calls[2][1].body)).objects.Order).toEqual({
     ...original, settings: { ...original.settings, label: 'Orders 2' },
   })
@@ -2535,7 +2536,7 @@ it('shows published pipeline transitions using the shared catalog without reques
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path])
 })
 
-it.each(['new', 'transfer', 'export'])('rejects direct read-only entry to %s even with an empty catalog', async object => {
+it.each(['new', 'transfer', 'export', 'transfer-history'])('rejects direct read-only entry to %s even with an empty catalog', async object => {
   const { calls } = mount(() => Response.json(metadata), object, { admin: false, canManage: false })
   await screen.findByRole('alert')
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()

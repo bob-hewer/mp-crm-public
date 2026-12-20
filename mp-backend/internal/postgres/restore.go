@@ -140,7 +140,9 @@ func (s *Service) PublishRestore(ctx context.Context, c *metadata.Catalog, base 
 		if !apply || len(files.bindings) > 0 && files.uploads == nil {
 			return rollbackPreview
 		}
-		return nil
+		return finishTransfer(ctx, tx, p, transfer.Totals{
+			Objects: len(plan.Objects), Catalogs: len(plan.Catalogs), Records: plan.Count, Warnings: len(plan.Warnings),
+		}, "")
 	}
 	publish := func() error {
 		return s.publishCatalog(ctx, c, false, base, catalogOperation{importRows: finish}, authorize)

@@ -180,7 +180,7 @@ test('metadata editing alone cannot open data transfer through new or legacy lin
   page.on('request', request => {
     if (request.url().includes('/api/web/admin/')) requests.push(request.url())
   })
-  for (const path of ['/crm/backup', '/crm/settings/transfer', '/crm/settings/export']) {
+  for (const path of ['/crm/backup', '/crm/settings/transfer', '/crm/settings/export', '/crm/settings/transfer-history']) {
     await page.goto(path)
     await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Data transfer', exact: true })).toHaveCount(0)
@@ -188,4 +188,29 @@ test('metadata editing alone cannot open data transfer through new or legacy lin
     await expect(page.getByLabel('Configuration file')).toHaveCount(0)
   }
   expect(requests).toEqual([])
+})
+
+test('a running ZIP transfer becomes a readable error and stays in history after reopening', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const operation = {
+    id: '1c575f49-85c3-493f-9539-f04e01f3cbaf', kind: 'legacy', startedAt: '2026-01-07T19:25:32Z',
+    objects: 0, catalogs: 0, records: 0, warnings: 0,
+  }
+  let failed = false
+  await page.route('**/api/web/admin/configuration/history*', route => route.fulfill({ json: [failed
+    ? { ...operation, state: 'failed', finishedAt: '2026-01-07T19:25:35Z', error: 'import_conflict' }
+    : { ...operation, state: 'running' },
+  ] }))
+  await page.goto('/crm/settings/transfer-history')
+  const row = page.getByRole('row', { name: /ZIP import/ })
+  await expect(row).toContainText('Running')
+  await expect(row).not.toContainText('Records')
+  failed = true
+  await expect(row).toContainText('Failed')
+  await expect(row).toContainText('Preview again before applying.')
+  await page.getByRole('tab', { name: 'Import', exact: true }).click()
+  await expect(page.getByLabel('Configuration file')).toBeVisible()
+  await page.getByRole('tab', { name: 'Operation history' }).click()
+  await expect(row).toContainText('Preview again before applying.')
 })
