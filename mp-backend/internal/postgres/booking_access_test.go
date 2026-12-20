@@ -48,6 +48,11 @@ func TestBookingAccess(t *testing.T) {
 	grant("PlanningResource", "read")
 	grant("Task", "read", "update", "relate")
 	grant("TaskBoard", "read")
+	unbooked := fCreate(t, repo, admin, "Task", values{"name": "Ordinary task"})
+	request := records.Ref{Object: "PlanningResource", ID: room.ID}
+	if _, err := repo.ChangeLink(ctx, employee, "Task", unbooked.ID, "requestedResources", request, true, unbooked.Version); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("resource request without booking permission", err)
+	}
 	for _, object := range []string{"Booking", "Occupancy"} {
 		grant(object, "read", "create", "update", "delete", "relate")
 	}

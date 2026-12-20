@@ -51,17 +51,17 @@ func (t *recordTx) requireBookable(ids []string, action string) error {
 // and task permissions. Keep configuration reads independent of booking.
 func (t *recordTx) bookableResources(args *[]any, action string) string {
 	if t.membership == nil {
-		return "SELECT NULL::uuid WHERE FALSE"
+		return "SELECT NULL::uuid AS id WHERE FALSE"
 	}
 	for _, object := range []string{"Booking", "Occupancy"} {
 		d, ok := t.cat.RecordPermissions(object, *t.membership)
 		if !ok || !d.AllowsObject(object, "read") {
-			return "SELECT NULL::uuid WHERE FALSE"
+			return "SELECT NULL::uuid AS id WHERE FALSE"
 		}
 	}
 	d, ok := t.cat.RecordPermissions("PlanningResource", *t.membership)
 	if !ok || !d.AllowsObject("PlanningResource", "read") {
-		return "SELECT NULL::uuid WHERE FALSE"
+		return "SELECT NULL::uuid AS id WHERE FALSE"
 	}
 	read := t.scopeFilter("PlanningResource", d, "read", args)
 	allowed, _ := t.bookingGrants(args, action)
