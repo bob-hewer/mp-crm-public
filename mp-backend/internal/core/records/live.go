@@ -71,6 +71,8 @@ const SettingsSource = "@settings"
 type LiveSettings struct {
 	Theme, Workspace, Views [2]int64
 	Layout, Tags, Profile   int64
+	TaskLists               int64
+	Tasks                   [3]int64 // Record journal, shared CRM links and the subscriber's read receipts.
 }
 
 type LiveState struct {

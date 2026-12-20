@@ -34,6 +34,23 @@ export async function orderCardModes(page: Page, settings: CardSettings) {
   } }))
 }
 
+export async function watchWorkspace(page: Page, record?: (socket: WebSocketRoute, body: { id?: string }) => void) {
+  const sessions: WebSocketRoute[] = []
+  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(message => {
+    const body = JSON.parse(String(message))
+    if (body.object || body.query || 'field' in body) return record?.(socket, body)
+    expect(body).toEqual({ csrfToken: 'fixture-session-csrf' })
+    sessions.push(socket)
+    socket.send(JSON.stringify({ type: 'ready', personal: true, presence: [], cursor: 0 }))
+  }))
+  return {
+    sessions,
+    notify(...settings: string[]) {
+      sessions.at(-1)!.send(JSON.stringify({ type: 'update', settings, cursor: 0, presence: [] }))
+    },
+  }
+}
+
 export async function workspaceRoutes(page: Page) {
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   let preview: unknown

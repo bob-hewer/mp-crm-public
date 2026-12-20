@@ -6,6 +6,7 @@ import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetUpdates } from './DatasetSubscriptions'
 import type { LiveRecords } from '../record-live'
 import { useCardRelations } from './useCardRelations'
+import { useWorkspaceUpdates } from './workspace-updates'
 
 class Socket {
   constructor() { current.push(this) }
@@ -141,4 +142,30 @@ it('limits connections, catches up after transport failures and rereads all sour
   unmount()
   act(() => vi.advanceTimersByTime(15000))
   expect(refresh).toHaveBeenCalledTimes(2)
+})
+
+it('replaces pending task counts on the personal stream without restarting unrelated reads', async () => {
+  vi.stubGlobal('WebSocket', Socket)
+  const client = new QueryClient()
+  let resolve!: (value: number) => void
+  const old = new Promise<number>(complete => { resolve = complete })
+  const tasks = vi.fn().mockReturnValueOnce(old).mockResolvedValue(0)
+  const unrelated = vi.fn(async () => 'unrelated')
+  const { result, unmount } = renderHook(() => {
+    useWorkspaceUpdates({ state: 'authenticated', subjectId: 'user', csrfToken: 'token' }, true, vi.fn())
+    return {
+      count: useQuery({ queryKey: ['crm', 'tasks', 'Order', 'id'], queryFn: tasks }),
+      booking: useQuery({ queryKey: ['crm', 'planning', 'booking', 'id'], queryFn: unrelated }),
+      board: useQuery({ queryKey: ['crm', 'kanban', 'Order', 'r'], queryFn: unrelated }),
+      calendar: useQuery({ queryKey: ['crm', 'calendar', 'Order', 'r'], queryFn: unrelated }),
+    }
+  }, { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client, children }) })
+  expect(current).toHaveLength(1)
+  await act(async () => current[0].receive({ type: 'update', settings: ['tasks'] }))
+  await waitFor(() => expect(result.current.count.data).toBe(0))
+  await act(async () => resolve(2))
+  expect(result.current.count.data).toBe(0)
+  expect(unrelated).toHaveBeenCalledTimes(3)
+  unmount()
+  client.clear()
 })
