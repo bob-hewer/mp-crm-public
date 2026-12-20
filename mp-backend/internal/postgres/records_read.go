@@ -142,6 +142,12 @@ func (t *recordTx) readLinkLabels(grouped map[string]map[string]bool, plan *sele
 			dest = append(dest, &variant)
 		}
 		condition := t.taskVisibility(obj, decision, &args)
+		if reservationObject(obj) {
+			if !readable {
+				continue
+			}
+			condition = "NOT (" + t.bookingRestricted(obj, &args) + ")"
+		}
 		rows, err := t.Query(t.ctx, stmt+" FROM "+objectTable(obj)+" o WHERE o.id IN (SELECT unnest($1::text[])::uuid) AND "+condition, args...)
 		if err != nil {
 			return nil, err
@@ -542,6 +548,13 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			expr = append(expr, col.sql)
 		}
 	}
+	bookingColumn := -1
+	if (object == "Task" || object == "PlanningResource") && plan.deletedAt == nil {
+		if restricted := t.bookingRestricted(object, &plan.args); restricted != "FALSE" {
+			bookingColumn = len(expr)
+			expr = append(expr, restricted)
+		}
+	}
 	// Attachment reads require an active owner. A trash page can still
 	// display images fetched directly from its active linked records.
 	var picture recordPicture
@@ -578,6 +591,9 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	}
 	scanned, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (recordPageRow, error) {
 		var out recordPageRow
+		if bookingColumn >= 0 {
+			dest[bookingColumn] = &out.row.BookingRestricted
+		}
 		dest[0], dest[1], dest[2] = &out.row.ID, &out.row.Version, &out.scopes
 		for i := range outcome {
 			dest[outcomeOffset+i] = &out.outcome[i]
@@ -770,6 +786,14 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 				state := row.RuleStates["name"]
 				state.Editable = new(false)
 				row.RuleStates["name"] = state
+			}
+		}
+	}
+	if object == "Task" && bookingColumn >= 0 {
+		for i := range out {
+			if out[i].BookingRestricted {
+				lockBookingSchedule(&out[i])
+				out[i].BookingRestricted = false
 			}
 		}
 	}

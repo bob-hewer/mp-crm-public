@@ -47,6 +47,8 @@
   "identity.invalid": "Проверьте выбранные права.",
   "identity.empty": "Нет доступных объектов.",
   "identity.matrix.manage": "Управление",
+  "identity.matrix.Booking": "Бронирование",
+  "identity.matrix.inheritSection": "Как у раздела",
   "identity.matrix.TaskList": "Общие списки",
   "identity.matrix.TaskFolder": "Общие папки",
   "identity.matrix.read": "Чтение",

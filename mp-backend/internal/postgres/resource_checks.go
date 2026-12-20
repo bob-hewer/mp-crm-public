@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/metadata"
@@ -33,6 +34,7 @@ func (t *recordTx) validateResourceTasks(restoring bool) error {
 	var tasks, moved, boards, bookings, performers, hours []string
 	var requests, kinds, limits, types, sections []string
 	resources := map[string]bool{}
+	requested := map[string]bool{}
 	for id, c := range t.history {
 		if c.Action == "purge" {
 			continue
@@ -69,6 +71,16 @@ func (t *recordTx) validateResourceTasks(restoring bool) error {
 				performers = append(performers, id)
 			}
 		case "Task":
+			// Preserve existing requests when an actor loses booking access.
+			if !restoring {
+				for _, field := range []string{"requestedPerformers", "requestedResources"} {
+					for _, ref := range c.After.Links[field] {
+						if !slices.Contains(c.Before.Links[field], ref) {
+							requested[ref.ID] = true
+						}
+					}
+				}
+			}
 			if c.Action == "update" && c.affects("board") {
 				moved = append(moved, id)
 			}
@@ -108,6 +120,11 @@ func (t *recordTx) validateResourceTasks(restoring bool) error {
 	}
 	if len(resources) > 0 {
 		if err := t.validateCalendars(sortedKeys(resources), nil); err != nil {
+			return err
+		}
+	}
+	if len(requested) > 0 {
+		if err := t.requireBookable(sortedKeys(requested), "create"); err != nil {
 			return err
 		}
 	}

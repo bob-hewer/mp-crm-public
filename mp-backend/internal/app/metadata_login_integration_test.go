@@ -498,6 +498,43 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			}
 			return view
 		}
+		// A resource restriction is part of the role publication for both
+		// transports. Toggling booking keeps the exception in the role.
+		var studio records.Row
+		admin.call("POST", "/api/web/records/PlanningResource", operator.CSRFToken, []byte(`{"values":{"name":"Studio","capacity":1,"kind":"place","timeZone":"UTC"}}`), 201, &studio)
+		grantBooking := func(enabled bool, denied []string) {
+			t.Helper()
+			view := read()
+			view.Definition.Admin["tasks"]["read"] = true
+			view.Definition.DeniedBookingResources = denied
+			bookings := []metadata.RoleGrant{}
+			if enabled {
+				for _, action := range []string{"read", "create", "update", "delete", "relate"} {
+					bookings = append(bookings, metadata.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
+				}
+			}
+			admin.call("PUT", endpoint, operator.CSRFToken, marshal(map[string]any{"revision": view.Revision, "definition": view.Definition,
+				"policies": map[string][]metadata.RoleGrant{
+					"PlanningResource": {{RoleID: role.ID, Action: "read", Scope: "all"}}, "Booking": bookings, "Occupancy": bookings,
+				}}), 204, nil)
+			if !slices.Equal(read().Definition.DeniedBookingResources, denied) {
+				t.Fatal("lost booking exception")
+			}
+			for _, viaAPI := range []bool{false, true} {
+				var row records.Row
+				if viaAPI {
+					public.call("GET", public.recordsPath("PlanningResource")+"/"+studio.ID, nil, 200, &row)
+				} else {
+					member.call("GET", "/api/web/records/PlanningResource/"+studio.ID, "", nil, 200, &row)
+				}
+				if row.BookingRestricted != (!enabled || len(denied) > 0) {
+					t.Fatal("wrong resource eligibility", enabled, viaAPI, row)
+				}
+			}
+		}
+		grantBooking(true, []string{studio.ID})
+		grantBooking(false, []string{studio.ID})
+		grantBooking(true, nil)
 		// Neither transport can write a closed object. With own read, both
 		// principals can create their first record but cannot see each other's.
 		const collection = "/api/web/records/ProjectSite"

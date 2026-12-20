@@ -65,33 +65,24 @@ func (g *recordGraph) initializeBookingGrants(touched map[endpoint]bool) error {
 // Resource-specific limits are additional to the graph ACL. Inspect the
 // actor's membership on the locked union, including allocations being removed.
 // No identities or individual permission lists enter the calendar response.
-func (t *recordTx) checkReservationGrants(plan *reservationPlan, ids []string) error {
+func (t *recordTx) checkReservationGrants(plan *reservationPlan, ids []string, action string) error {
 	if t.decisions["PlanningResource"].Admin {
 		return nil
 	}
-	// With no configuration at all, existing installations retain ordinary
-	// record permissions. The v1 adapter always sets both flags explicitly.
-	stmt := fmt.Sprintf(`SELECT r.id::text,
- r.%[1]s IS TRUE OR EXISTS(SELECT FROM %[3]s WHERE source_id=r.id AND target_id=$2),
- r.%[2]s IS TRUE OR r.%[5]s IS NOT DISTINCT FROM $2::uuid
- OR EXISTS(SELECT FROM %[4]s WHERE source_id=r.id AND target_id=$2)
- OR (r.%[1]s IS NULL AND r.%[2]s IS NULL
-     AND NOT EXISTS(SELECT FROM %[3]s WHERE source_id=r.id)
-     AND NOT EXISTS(SELECT FROM %[4]s WHERE source_id=r.id))
- FROM %[6]s r WHERE r.id=ANY($1::text[]::uuid[])`,
-		attr("allBookingUsers"), attr("allManagers"), edgeTable("PlanningResource", "bookingUsers"),
-		edgeTable("PlanningResource", "managers"), attr("createdById"), objectTable("PlanningResource"))
-	rows, err := t.Query(t.ctx, stmt, ids, t.actor.SubjectID)
+	args := []any{ids}
+	bookSQL, manageSQL := t.bookingGrants(&args, action)
+	stmt := "SELECT r.id::text," + bookSQL + "," + manageSQL + " FROM " + objectTable("PlanningResource") + " r WHERE r.id=ANY($1::text[]::uuid[])"
+	rows, err := t.Query(t.ctx, stmt, args...)
 	if err != nil {
 		return err
 	}
 	var id string
 	var book, manage bool
 	tag, err := pgx.ForEachRow(rows, []any{&id, &book, &manage}, func() error {
+		if !book {
+			return records.ErrForbidden
+		}
 		if !manage {
-			if !book {
-				return records.ErrForbidden
-			}
 			if _, existing := plan.prior[id]; existing {
 				plan.requireOwner = true
 			}

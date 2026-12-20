@@ -246,7 +246,7 @@ it('edits task management separately from task fields, restores legacy restricti
   const table = within(await screen.findByRole('table', { name: 'Management' }))
   expect(table.getAllByRole('columnheader').map(th => th.textContent)).toEqual(['Object', 'Management'])
   expect(table.getAllByRole('rowheader').map(th => th.textContent)).toEqual([
-    'Shared lists', 'Shared folders', 'Boards', 'Board columns', 'Task types', 'Resources',
+    'Shared lists', 'Shared folders', 'Boards', 'Board columns', 'Task types', 'Resources', 'Booking',
   ])
   async function choose(item: string, value: string) {
     const selector = table.getByRole('combobox', { name: 'Management · ' + item })
@@ -268,6 +268,42 @@ it('edits task management separately from task fields, restores legacy restricti
   expect(JSON.parse(String(writes[0][1].body))).toEqual({ revision, definition, policies: {
     TaskStage: [read], PlanningResource: managed, ResourceSection: managed, ResourceWorkingHours: managed,
   } })
+})
+
+it('saves booking exceptions independently of resource management and restores them after a temporary ban', async () => {
+  const empty = { availableScopes: ['all', 'own'], grants: [] }
+  const policies = { Booking: empty, Occupancy: empty, PlanningResource: empty, ResourceSection: empty }
+  const calls = mount('Role', (url, init) => {
+    if (url.endsWith('/metadata')) return Response.json({ revision, objects: [], relationTargets: [], fieldTypes: [] })
+    if (url.endsWith('/PlanningResource/query')) return Response.json({ items: [
+      { id: userId, version: 1, values: { name: 'Studio' } }, { id: roleId, version: 2, values: { name: 'Office' } },
+    ] })
+    return init.method === 'GET' ? Response.json({ revision, definition, roleId: id, policies }) :
+      new Response(null, { status: 204 })
+  })
+  await click('Role permissions')
+  await userEvent.click(await screen.findByRole('tab', { name: 'Tasks' }))
+  await click('Booking')
+  const choose = async (name: string, option: string) => {
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Management · ' + name }))
+    await userEvent.click(await screen.findByRole('option', { name: option }))
+  }
+  await screen.findByText('Studio')
+  expect(screen.queryByRole('combobox', { name: 'Management · Studio' })).toBeNull()
+  await choose('Booking', 'Yes')
+  await choose('Studio', 'No')
+  await choose('Booking', 'No')
+  await choose('Booking', 'Yes')
+  expect(screen.getByRole('combobox', { name: 'Management · Studio' })).toHaveTextContent('No')
+  expect(screen.getByRole('combobox', { name: 'Management · Office' })).toHaveTextContent('Same as section')
+  expect(screen.getByRole('combobox', { name: 'Management · Resources' })).toHaveTextContent('No')
+  await click('Save')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const writes = calls.mock.calls.filter(([, init]) => init.method === 'PUT')
+  const read = { roleId: id, action: 'read', scope: 'all' }
+  const book = [read, ...['create', 'update', 'delete', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))]
+  expect(JSON.parse(String(writes[0][1].body))).toEqual({ revision, definition: { ...definition, deniedBookingResources: [userId] },
+    policies: { Booking: book, Occupancy: book, PlanningResource: [read], ResourceSection: [read] } })
 })
 
 it('keeps both field sets and attribute denials when two read scopes become one', async () => {

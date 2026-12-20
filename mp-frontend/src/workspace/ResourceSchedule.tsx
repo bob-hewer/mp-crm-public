@@ -11,6 +11,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { useBookingAccess } from './useBookingAccess'
 import { BookingDialog } from './BookingDialog'
 import { Lifecycle } from './Trash'
 import { relatedRows } from './booking-model'
@@ -36,7 +37,7 @@ export function ResourceSchedule(props: Props) {
   const subject = useSubject()
   const catalog = useQueryClient().getQueryData<{ items: CatalogItem[] }>(['crm', 'catalog', subject])
   const hours = catalog?.items.find(item => item.object === hoursObject && item.actions.includes('read'))
-  const capacity = catalog?.items.some(item => item.object === 'Occupancy' && item.actions.includes('read'))
+  const capacity = useBookingAccess() && !props.row.bookingRestricted
   const linked = !!(hours || capacity) && !!sectionIdOf(props.row)
   const sections = useResourceSections(props.csrfToken, linked)
   const [open, show] = useState(false)

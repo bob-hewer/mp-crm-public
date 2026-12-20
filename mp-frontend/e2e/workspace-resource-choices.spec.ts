@@ -8,6 +8,7 @@ test('task picker distinguishes roles of one performer and keeps the selected ro
   const arranger = 'ce9100b6-47f4-4d37-b6ee-000000000002'
   const engineer = 'ce9100b6-47f4-4d37-b6ee-000000000003'
   const room = 'ce9100b6-47f4-4d37-b6ee-000000000004'
+  const board = 'ce9100b6-47f4-4d37-b6ee-000000000005'
   const sections = ['Arranger', 'Engineer', 'Rehearsal rooms'].map((name, i) => ({
     id: 'ce9100b6-47f4-4d37-b6ee-00000000001' + i, version: 1, values: { name },
   }))
@@ -25,7 +26,7 @@ test('task picker distinguishes roles of one performer and keeps the selected ro
       { key: key + 'Names', role: 'name', kind: 'json', sortable: false },
     ] })
   let version = 1
-  const snapshot = () => ({ id: task, version, values: { name: 'Session', requestedResources: [],
+  const snapshot = () => ({ id: task, version, relationAccess: { board: { canOpen: true } }, values: { boardId: board, name: 'Session', requestedResources: [],
     requestedPerformers: version === 1 ? [] : [{ name: 'Vasya', id: engineer, canOpen: true }] } })
   const subscriptions = new Set<() => void>()
   let categoryReads = 0
@@ -44,6 +45,7 @@ test('task picker distinguishes roles of one performer and keeps the selected ro
     })
     ws.onClose(() => subscriptions.delete(send))
   })
+  await page.route('**/api/web/planning/assignments', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/tasks/contexts', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/presentation/analytics', route => {
@@ -58,9 +60,12 @@ test('task picker distinguishes roles of one performer and keeps the selected ro
     const request = route.request()
     const send = (json: object) => route.fulfill({ json })
     switch (new URL(request.url()).pathname.slice('/api/web/records'.length)) {
-      case '': return send({ revision: 'r', items: ['Task', 'PlanningResource', 'ResourceSection'].map(object => ({
+      case '': return send({ revision: 'r', items: ['Task', 'PlanningResource', 'ResourceSection', 'Booking', 'Occupancy'].map(object => ({
         object, actions: object === 'Task' ? actions : ['read'], navigation: object === 'Task',
       })) })
+      case '/TaskBoard/query': return send({ items: [{ id: board, version: 1, values: {
+        resources: rows.map(row => ({ id: row.id, canOpen: true })), autoBooking: false,
+      } }] })
       case '/Task/schema': return send({ ...schema, object: 'Task', fields: { name,
         requestedPerformers: many('requestedPerformers'), requestedResources: many('requestedResources') } })
       case '/Task/views': return send({ items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false })

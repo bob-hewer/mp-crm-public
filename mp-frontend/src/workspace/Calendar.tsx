@@ -19,6 +19,7 @@ import {
   loadCalendarStreams, planningObjects, taskCalendarSource, workspaceEntries, type Source, type EventPage, type CalendarSource, type GlobalCalendar,
 } from './calendar-model'
 import { CalendarSettings } from './CalendarSettings'
+import { useBookingAccess } from './useBookingAccess'
 import { Planning } from './Planning'
 import { useCalendarPosition, usePlanningLabels } from './planning-labels'
 import { usePresentationUpdates } from './presentation'
@@ -183,7 +184,7 @@ export function Calendar(props: Props) {
   const extra = columns && displayKeys(schema, props.options?.extra ?? []).filter(key => key !== mapping?.titleField && columns.has(key))
   const extraFields = extra && displayProjection(extra, schema).fields
   const order = props.membersOf && props.order && calendarTerms(schema, props.order)
-  const canPlan = !taskScope && !props.membersOf && planningObjects.has(schema.object) && !props.criteria?.filter && !props.criteria?.search
+  const canPlan = useBookingAccess() && !taskScope && !props.membersOf && planningObjects.has(schema.object) && !props.criteria?.filter && !props.criteria?.search
   const member = props.membersOf
   const calendarKey = props.calendarKey ?? (member ? ['relation', member.object, member.id, member.field, schema.object].join('.') : schema.object)
   const [planning, setPlanning] = useWorkspaceState('calendar.planning.' + calendarKey, z.boolean(),
