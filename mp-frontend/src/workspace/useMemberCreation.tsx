@@ -6,6 +6,8 @@ import {
   type DraftNode, type MemberBinding, type MemberLink, type RecordProjection, type RecordValues,
 } from '../records'
 import { readRelation, readRelationMembers, relationBinding } from '../relations'
+import { NestedPanel } from '../ui/card/CardFrame'
+import { cardEntry, recordOpening } from './card-navigation'
 import { DraftFields, useRecordEditor } from '../ui/field-edit'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useDraftGuard } from '../unsaved'
@@ -75,6 +77,7 @@ type Draft = {
   target: Schema
   child: RecordProjection
   existing: boolean
+  modal: boolean
   initialName?: string
 }
 
@@ -163,7 +166,9 @@ export function useMemberCreation(props: Props) {
     return { pending, open(initialName?: string) {
       if (pending) return
       save.reset()
-      setDraft({ field, ...links, target, existing: !!child, initialName,
+      const item = catalogData?.items.find(item => item.object === target.object)
+      const modal = recordOpening(item, cardEntry('relation'), true).mode === 'dialog'
+      setDraft({ field, ...links, target, modal, existing: !!child, initialName,
         child: child ?? { object: target.object, id: crypto.randomUUID(), values: {} } })
     } }
   }
@@ -177,9 +182,9 @@ export function useMemberCreation(props: Props) {
   const stale = !current || !props.member && draft.version !== current.version || recordNeedsReload(save.error) ||
     hashKey([current.binding]) !== hashKey([draft.binding])
   const title = t(existing ? 'edit' : onPatchMember ? 'addToDraft' : 'create')
-  const dialog = <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+  const card = <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
     <DraftFields>
-      <MemberCard key={child.id} schema={target} dark={dark} csrfToken={csrfToken} title={title}
+      <MemberCard key={child.id} schema={target} modal={draft.modal} dark={dark} csrfToken={csrfToken} title={title}
         submitLabel={existing ? t('apply') : title} initialName={draft.initialName} child={child}
         owner={props.row} ownerSchema={schema} ownerDraft={!!onPatchMember} inverse={schema.fields[draft.field]?.inverseField}
         inputs={props.relatedInputs} projections={relatedDrafts} issues={props.issues}
@@ -187,5 +192,5 @@ export function useMemberCreation(props: Props) {
         close={() => { if (!save.isPending) setDraft(undefined) }} submit={save.mutate} />
     </DraftFields>
   </Suspense>
-  return { command, dialog }
+  return { command, card: draft.modal ? card : <NestedPanel>{card}</NestedPanel> }
 }

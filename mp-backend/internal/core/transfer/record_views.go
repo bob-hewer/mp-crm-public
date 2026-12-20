@@ -44,8 +44,10 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 			}
 			d.globalCalendar[object] = enabled
 		}
-		if source, ok := ui["recordOpening"]; ok {
-			b.recordOpening(d, object, source)
+		if _, ok := ui["recordOpening"]; ok {
+			// Imported per-source preferences must never override the target
+			// object's opening settings, including after the upgrade ran.
+			b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: "recordOpening"})
 		}
 		if nav := property(ui, "navigation"); nav != nil && nav["visible"] != false {
 			var entry originalMenuItem
@@ -121,60 +123,6 @@ func (b *presentationBuilder) objectViews(sections map[string][]byte, d *display
 		items = append(items, byGroup[group]...)
 	}
 	return b.menu(entityJSON(items), d, nil)
-}
-
-// Only publish combinations that have a matching entry point and host.
-// In particular an expanded panel stays under the workspace header, whereas
-// a fullscreen dialog would cover the entire shell.
-func (b *presentationBuilder) recordOpening(d *display, object string, raw any) {
-	var contexts map[string]map[string]string
-	if json.Unmarshal(entityJSON(raw), &contexts) != nil || contexts == nil {
-		b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: "recordOpening"})
-		return
-	}
-	modes := map[string]string{"standard_drawer": "panel", "full_drawer": "expanded", "standard_modal": "dialog"}
-	policy := map[string]map[string]string{}
-	for source, rules := range contexts {
-		context := source
-		canCreate := false
-		switch source {
-		case "table", "calendar", "direct":
-			canCreate = true
-		case "kanban":
-			context, canCreate = "board", true
-		case "taskList":
-			// The v1 editor offered this option on every object, but only
-			// the tasks workspace read it, always from the Task definition.
-			if object != "Task" {
-				continue
-			}
-			canCreate = true
-		case "relation", "search", "notification":
-		default:
-			b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: source})
-			continue
-		}
-		converted := map[string]string{}
-		for operation, rawMode := range rules {
-			mode := modes[rawMode]
-			if mode == "" || operation != "view" && !(canCreate && operation == "create") {
-				b.WarnAt("legacy_record_opening", WarningLocation{Object: object, Section: "settings", Setting: source + "." + operation})
-				continue
-			}
-			converted[operation] = mode
-		}
-		// In v1 create inherited view only when no explicit create mode
-		// was set. An unsupported explicit mode keeps the native default.
-		if _, explicit := rules["create"]; canCreate && !explicit && converted["view"] != "" {
-			converted["create"] = converted["view"]
-		}
-		if len(converted) > 0 {
-			policy[context] = converted
-		}
-	}
-	if len(policy) > 0 {
-		d.workspace["recordOpening."+object] = entityJSON(policy)
-	}
 }
 
 func (b *presentationBuilder) boardView(d *display, object string, src map[string]any) error {

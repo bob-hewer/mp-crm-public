@@ -140,9 +140,9 @@ The [preference adapter](../../mp-backend/internal/core/transfer/preferences.go)
 
 ### Views and dashboards
 
-The view adapter also restores supported field-based colors, calendar bindings and opening modes. A list layout's explicit `tableColoring` takes precedence over the earlier object-level rule, including a null override that clears the rule. Only the effective rule participates in conversion and warnings.
+The view adapter restores supported field-based colors and calendar bindings. It skips per-source `recordOpening` rules and reports `legacy_record_opening` for the affected object. The [target object's card settings](RECORD_CARDS.md#panel-and-navigation) control opening and creation after import. A list layout's explicit `tableColoring` takes precedence over the earlier object-level rule, including a null override that clears the rule. Only the effective rule participates in conversion and warnings.
 
-Calendar sources retain compatible start, end, duration in seconds, all-day flag and color bindings under the [calendar contract](GO_PRESENTATION.md#object-and-global-calendars). The task priority supplies its original four colors. The calendar display keeps the all-day row height when valid. The old record pane width was superseded by the shell's card widths. Only the active widths determine the new display. The adapter ignores the unused task-list opening context on other objects.
+Calendar sources retain compatible start, end, duration in seconds, all-day flag and color bindings under the [calendar contract](GO_PRESENTATION.md#object-and-global-calendars). The task priority supplies its original four colors. The calendar display keeps the all-day row height when valid. The old record pane width was superseded by the shell's card widths. Only the active widths determine the new display.
 
 The [object adapter](../../mp-backend/internal/core/transfer/schedule.go) restores the task and booking switches, the separate deadline field and compatible schedule roles for [CRM root tasks](GO_TASKS.md#synchronizing-a-crm-record-and-its-root-task). An unavailable or incompatible driver rejects the schedule as a unit and raises `legacy_object_schedule`. Calendar presentation settings and a valid deadline can still be transferred separately.
 

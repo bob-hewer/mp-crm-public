@@ -103,13 +103,18 @@ func (t *recordTx) objectCatalog(write bool) (records.ObjectCatalog, error) {
 			continue
 		}
 		item := records.ObjectActions{
+			OpenCard: "panel", CreateCard: "dialog", OpenRelatedCard: "dialog", CreateRelatedCard: "dialog",
 			Object: object, TasksEnabled: t.cat.TasksEnabled(object),
 			Navigation: use.Navigation, ServiceOnly: use.ServiceOnly,
 			Actions: actions(d, records.Ref{Object: object}, metadata.AnyScope, write, false),
 		}
 		item.BookingEnabled = use.ManualRelationTarget && t.cat.BookingEnabled(object)
 		settings := t.defs.Objects[object].Settings
-		for key, dst := range map[string]*string{"label": &item.Label, "pluralLabel": &item.PluralLabel, "icon": &item.Icon, "color": &item.Color} {
+		for key, dst := range map[string]*string{
+			"label": &item.Label, "pluralLabel": &item.PluralLabel, "icon": &item.Icon, "color": &item.Color,
+			"openCard": &item.OpenCard, "createCard": &item.CreateCard,
+			"openRelatedCard": &item.OpenRelatedCard, "createRelatedCard": &item.CreateRelatedCard,
+		} {
 			if raw := settings[key]; raw != nil && t.cat.ObjectSetting(object, "/settings/"+key).Visible {
 				_ = json.Unmarshal(raw, dst)
 			}

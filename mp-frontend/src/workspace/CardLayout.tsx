@@ -782,6 +782,6 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     </DragDropProvider>
     {editing && dialog && <SectionDialog dark={dark} csrfToken={csrfToken} schema={schema} layout={layout} tab={index}
       kind={dialog} close={() => openDialog(undefined)} add={finishSection} />}
-    {creation.dialog}
+    {creation.card}
   </div>
 }

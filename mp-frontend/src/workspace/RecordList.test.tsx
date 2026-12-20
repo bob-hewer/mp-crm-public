@@ -14,7 +14,8 @@ import { CardLayout } from './CardLayout'
 import { RecordList } from './RecordList'
 import { listGroupFields, listGrouping, listModel, listProjection } from './list-model'
 import { ListLine } from './ListLine'
-import { cardEntry, recordOpening, useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
+import { cardEntry, recordOpening } from './card-navigation'
+import { useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
 import { automaticTabs, columnTotal, galleryImage, mergeVisibleOrder, parentFields, publishedViewSettings, shareableSettings, tabOrder, tableMeasures,
   resolvePrimaryBoard, taskBoardViewKey, usePersonalDocument, useViewSettings } from './record-view-settings'
 import { WorkspaceStorageContext, workspaceStorage } from './workspace-state'
@@ -34,27 +35,19 @@ const data = { canCreatePersonal: true, canCreateShared: false, items: [personal
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('resolves published card hosts by source and operation while retaining the default link behavior', () => {
-  const settings: WorkspaceSnapshot = {
-    workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': {
-      table: { view: 'expanded', create: 'dialog' }, calendar: { view: 'dialog' }, board: { view: 'panel' },
-      direct: { view: 'dialog' }, relation: { view: 'panel' }, search: { view: 'expanded' }, notification: { view: 'dialog' },
-    } } },
-    personal: { revision: 0, values: { 'recordOpening.Order': { table: { view: 'panel' } } } }, canManage: false,
+it('uses the target object policy for every direct entry and for linked records', () => {
+  const target = { openCard: 'dialog', createCard: 'panel', openRelatedCard: 'panel', createRelatedCard: 'dialog' } as const
+  for (const source of ['table', 'other', 'board', 'calendar', 'taskList', 'search', 'notification', 'direct'] as const) {
+    expect(recordOpening(target, cardEntry(source), false)).toMatchObject({ mode: 'dialog', back: true })
+    expect(recordOpening(target, cardEntry(source), true)).toMatchObject({ mode: 'panel', back: false })
   }
-  const open = (state: unknown, draft = false) => recordOpening(settings, 'Order', state, draft)
-  expect(open(cardEntry('table')).mode).toBe('expanded')
-  expect(open(cardEntry('table'), true)).toMatchObject({ mode: 'dialog', back: true })
-  expect(open(cardEntry('calendar', false))).toMatchObject({ mode: 'dialog', back: false })
-  expect(open(cardEntry('board')).mode).toBe('panel')
-  expect(open(cardEntry('relation'))).toMatchObject({ mode: 'panel', back: true })
-  expect(open(cardEntry('search')).mode).toBe('expanded')
-  expect(open(cardEntry('notification')).mode).toBe('dialog')
-  expect(open(cardEntry('other')).mode).toBe('panel')
-  expect(open(null)).toMatchObject({ mode: 'dialog', back: false })
-  expect(recordOpening(settings, 'Invoice', cardEntry('relation'), false)).toMatchObject({ mode: 'dialog', back: true })
-  settings.workspace.values['recordOpening.Order'] = { table: { view: 'unavailable' } }
-  expect(open(cardEntry('table')).mode).toBe('panel')
+  expect(recordOpening(target, null, false)).toMatchObject({ mode: 'dialog', back: false })
+  expect(recordOpening(target, cardEntry('relation'), false)).toMatchObject({ mode: 'panel', back: true })
+  expect(recordOpening(target, cardEntry('relation'), true)).toMatchObject({ mode: 'dialog', back: true })
+  expect(recordOpening(undefined, null, false).mode).toBe('panel')
+  expect(recordOpening(undefined, null, true).mode).toBe('dialog')
+  expect(recordOpening(undefined, cardEntry('relation'), false).mode).toBe('dialog')
+  expect(recordOpening(undefined, cardEntry('relation'), true).mode).toBe('dialog')
 })
 
 it('offers only scalar totals permitted by the current schema and preserves the logical column key', () => {

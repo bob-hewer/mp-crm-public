@@ -307,6 +307,22 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		"scheduleAllDay":{"type":"boolean"},"scheduleDuration":{"type":"duration"},
 		"scheduleDeadline":{"type":"datetime"}}}`
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", order), 200, &saved)
+	checkOpening := func(object, open, create, related, add string) {
+		t.Helper()
+		var result records.ObjectCatalog
+		call("GET", "/api/web/records", "", nil, 200, &result)
+		for _, item := range result.Items {
+			if item.Object == object {
+				if item.OpenCard != open || item.CreateCard != create || item.OpenRelatedCard != related || item.CreateRelatedCard != add {
+					t.Fatalf("card modes for %s: %+v", object, item)
+				}
+				return
+			}
+		}
+		t.Fatalf("missing object %s", object)
+	}
+	checkOpening("Order", "panel", "dialog", "dialog", "dialog")
+	checkOpening("Group", "panel", "dialog", "dialog", "dialog")
 	// Adding the first Kanban grouping field to a populated object must
 	// keep all schedule roles and expose a usable set of columns.
 	call("POST", "/api/web/records/Order", session.CSRFToken, []byte(`{"values":{"name":"Sample"}}`), 201, nil)
@@ -314,11 +330,20 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if err := json.Unmarshal([]byte(order), &extended); err != nil {
 		t.Fatal(err)
 	}
+	extended["settings"]["openCard"] = marshal("expanded")
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", string(marshal(extended))), 400, &problem)
+	if len(problem.Issues) != 1 || problem.Issues[0].Path != "/settings/openCard" || problem.Issues[0].Code != "invalid_choice" {
+		t.Fatalf("unexpected opening mode rejection: %+v", problem)
+	}
+	for name, value := range map[string]string{"openCard": "dialog", "createCard": "panel", "openRelatedCard": "panel", "createRelatedCard": "panel"} {
+		extended["settings"][name] = marshal(value)
+	}
 	extended["fields"]["status"] = json.RawMessage(`{"type":"enum","settings":{"label":"Progress",
 		"options":[{"key":"column1","label":"New"},{"key":"column2","label":"Done"}]}}`)
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", string(marshal(extended))), 200, &saved)
 	checkOrderPresentation := func() {
 		t.Helper()
+		checkOpening("Order", "dialog", "panel", "panel", "panel")
 		var got records.RecordSchema
 		call("GET", "/api/web/records/Order/schema", "", nil, 200, &got)
 		status := got.Fields["status"]

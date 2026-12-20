@@ -12,7 +12,6 @@ import { buttonPalettes } from '../ui/order-theme'
 import { categories } from './personal-data'
 import type { NavigationEntry } from './navigation-model'
 import { quiet } from './runtime'
-import { identityObjects } from './settings-navigation'
 
 export const phoneFormats = ['national', 'international', 'compact', 'spaced', 'parentheses'] as const
 export const widths = Array.from({ length: 13 }, (_, index) => 240 + index * 20)
@@ -44,32 +43,6 @@ export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshot>
 export function canEditMetadata(snapshot?: WorkspaceSnapshot) {
   const permissions = snapshot?.adminActions?.metadata
   return snapshot?.canManage === true || !!permissions?.includes('read') && permissions.includes('update')
-}
-
-const cardSource = z.enum(['table', 'board', 'calendar', 'taskList', 'search', 'notification', 'relation', 'direct'])
-const cardMode = z.enum(['panel', 'expanded', 'dialog'])
-const openingPolicy = z.partialRecord(cardSource, z.strictObject({ view: cardMode.optional(), create: cardMode.optional() }))
-export type ViewSource = 'table' | 'board' | 'calendar' | 'other'
-
-// Keep the source in router history. A direct URL never implies that closing
-// a dialog can go back to a previous page inside this application.
-export function cardEntry(source: z.infer<typeof cardSource> | 'other', pushed = true) {
-  return { cardSource: source, cardBack: pushed }
-}
-const cardState = z.object({ cardSource: cardSource.or(z.literal('other')), cardBack: z.boolean() })
-
-export function recordOpening(snapshot: WorkspaceSnapshot | undefined, object: string, state: unknown, draft: boolean) {
-  const entry = cardState.safeParse(state).data
-  const origin = entry?.cardSource ?? 'direct'
-  // Directory rows and their direct links share one docked host even when
-  // a previous installation configured a modal for ordinary table views.
-  if (!draft && identityObjects.has(object) && (origin === 'table' || origin === 'direct')) {
-    return { origin, mode: 'panel' as const, back: false }
-  }
-  const policy = openingPolicy.safeParse(snapshot?.workspace.values['recordOpening.' + object]).data
-  const settings = origin === 'other' ? undefined : policy?.[origin]
-  const mode = settings?.[draft ? 'create' : 'view'] ?? (origin === 'relation' ? 'dialog' : 'panel')
-  return { origin, mode, back: !!entry?.cardBack && (origin === 'relation' || mode === 'dialog') }
 }
 
 const channel = z.object({ popup: z.boolean().catch(true), push: z.boolean().catch(true) })
