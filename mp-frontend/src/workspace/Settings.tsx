@@ -18,10 +18,12 @@ import { resetShell } from './appearance-model'
 import { Choice, useBuilderLabels } from './BuilderFields'
 import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
+import { PreferenceFeedback } from './PreferenceFeedback'
+import { usePreferenceAutosave } from './usePreferenceAutosave'
 import { useInputLabels } from './input-labels'
 import {
   dayStart, phoneFormats, resolvePreferences, systemZone, widths, zones,
-  type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
+  type WorkspaceSnapshot, type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
 } from './preferences'
 
 type Props = {
@@ -43,7 +45,7 @@ function PhoneSettings({ preferences, appearance }: Omit<Props, 'page' | 'csrfTo
   })).sort((a, b) => a.label.localeCompare(b.label, locale))
   const dirty = values.defaultCountry !== draft.defaultCountry || values.displayFormat !== draft.displayFormat
   useDraftGuard(dirty)
-  return <section className="grid gap-3">
+  return <section className="grid gap-3" inert={(save.isPending || save.isError) && save.variables.layer === 'workspace'}>
     <h2 className="font-semibold">{label('phones')}</h2>
     <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={label('region')}>
       {control => <ComboboxControl {...control} width="full" emptyLabel={label('noRegion')}
@@ -77,20 +79,30 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const [reset, confirm] = useState(false)
   const [time, setTime] = useState<string>()
   const unsavedTheme = !!appearance.issue && Object.keys(appearance.issue.edit.patch).length > 0
-  useDraftGuard(time !== undefined || save.isPending || save.isError || unsavedTheme)
-  const data = read.data
+  const workspace = usePreferenceAutosave<WorkspaceSnapshot, Partial<PersonalSettings>>(read.data, {
+    write: (base, patch) => save.mutateAsync({ layer: 'personal', patch, base }),
+    read: async () => {
+      const fresh = await read.refetch({ throwOnError: true })
+      if (!fresh.data) throw fresh.error
+      return fresh.data
+    },
+    // Two first-time subscribers may start with no overrides. Compare each
+    // channel to the actual default instead of treating it as a new value.
+    values: (data, patch) => patch.notifications ?
+      { ...data.personal.values, notifications: resolvePreferences(data).notifications } : data.personal.values,
+  })
+  const explicitFailure = save.isError && save.variables.layer === 'workspace'
+  useDraftGuard(time !== undefined || workspace.pending || explicitFailure || save.isPending || unsavedTheme)
+  const { data, edit } = workspace
   if (!data) return read.isError ? <div className="grid justify-items-start gap-2 p-4">
     <Alert dark={dark} tone="error" title={label('unknownFormat')} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void read.refetch()} />
   </div> : <ShellLoading>{t('loading')}</ShellLoading>
   // Keep the proposed value through the request and a rejected revision.
   // A deleted override must fall through to the current workspace default.
-  const pending = (save.isPending || save.isError) && save.variables.layer === 'personal' ? save.variables.patch : {}
-  const values = resolvePreferences({ ...data, personal: { ...data.personal, values: editThemeValues(data.personal.values, pending) } })
+  const overrides = editThemeValues(data.personal.values, workspace.draft?.patch ?? {})
+  const values = resolvePreferences({ ...data, personal: { ...data.personal, values: overrides } })
   const busy = save.isPending || read.isFetching
-  const edit = (patch: Partial<PersonalSettings>) => {
-    if (!busy) save.mutate({ layer: 'personal', patch, base: data })
-  }
   async function reload(reapply: boolean) {
     const previous = save.variables
     const fresh = await read.refetch()
@@ -103,7 +115,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
     return <div className="flex items-end gap-1">
       <div className="min-w-0 flex-1">{field}</div>
       <ButtonControl iconOnly leading={<IconRestore />} appearance={action} label={label('reset') + ' · ' + title}
-        disabled={!Object.hasOwn(data?.personal.values ?? {}, key)} onClick={() => {
+        disabled={!Object.hasOwn(overrides, key)} onClick={() => {
           if (key === 'taskDayStart') setTime(undefined)
           edit({ [key]: undefined })
         }} />
@@ -115,11 +127,13 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const system = label('system') + ' · ' + systemZone
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-xl gap-4">
-      {(read.isError || save.isError) && <Alert dark={dark} tone="error" dismiss={false}
+      <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave}
+        workspace={{ ...workspace, discard: () => { workspace.discard(); save.reset() } }} />
+      {(read.isError && !workspace.pending || explicitFailure) && <Alert dark={dark} tone="error" dismiss={false}
         title={conflict && !read.isError ? label('workspaceConflict') : problem(read.error ?? save.error)}
         description={<span className="flex flex-wrap gap-1">
           <ButtonControl label={label('discard')} appearance={action} disabled={busy} onClick={() => void reload(false)} />
-          {save.isError && <ButtonControl label={conflict ? label('retry') : t('retry')} appearance={action}
+          {explicitFailure && <ButtonControl label={conflict ? label('retry') : t('retry')} appearance={action}
             disabled={busy} onClick={() => void reload(true)} />}
         </span>} />}
       {page === 'preferences' && <>
@@ -128,7 +142,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
       </>}
       {page !== 'notifications' && <Appearance general={general} appearance={appearance}
         accent={general ? resolvePreferences({ ...data, personal: { revision: 0, values: {} } }).accentColor : preferences.values.accentColor} />}
-      <div className="grid gap-4" inert={busy || save.isError || !!appearance.preview || unsavedTheme || appearance.saving}>
+      <div className="grid gap-4" inert={!!appearance.preview}>
         {page === 'notifications' ?
           setting('notifications', notifications.t('notifications'), <NotificationSettings dark={dark} csrfToken={csrfToken}
             value={values.notifications} change={notifications => edit({ notifications })} />) : general ? <>
@@ -165,16 +179,16 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
                 edit({ taskDayStart: value })
               }} />}
           </CrmField>)}
-          <ButtonControl label={label('resetAll')} className="max-w-full justify-self-start whitespace-normal! h-auto! min-h-control-md" appearance={action}
+          <ButtonControl label={label('resetAll')} disabled={!appearance.snapshot} className="max-w-full justify-self-start whitespace-normal! h-auto! min-h-control-md" appearance={action}
             onClick={() => confirm(true)} />
           <MessageDialog open={reset} dark={dark} size="md" tone="warning" title={label('resetConfirm')} cancelLabel={t('cancel')}
             onClose={() => confirm(false)} confirm={{ label: label('reset'), onClick: () => {
               confirm(false)
               setTime(undefined)
               edit(Object.fromEntries(interfaceKeys.map(key => [key, undefined])))
-              void appearance.apply({ layer: 'personal', base: appearance.snapshot, patch: {
+              appearance.autosave.edit({
                 ...resetShell(appearance.snapshot?.personal.values ?? {}), mode: undefined, locale: undefined,
-              } })
+              })
             } }} />
         </>}
       </div>
