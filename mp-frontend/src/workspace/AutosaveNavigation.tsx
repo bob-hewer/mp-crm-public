@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import { useBlocker } from 'react-router'
 import type { useEntryPreferences } from '../entry-preferences'
+import { SettingsDialogGuard } from '../ui/SettingsDialog'
 import { MessageDialog } from '../ui/feedback/Feedback'
 import { useLabels } from './runtime'
 import { useDraftGuard } from '../unsaved'
@@ -61,6 +62,11 @@ export function AutosaveNavigation({ theme, dark = false, children }: {
   const [forms, update] = useReducer((current: Forms, change: Forms) => ({
     dirty: current.dirty + change.dirty, saving: current.saving + change.saving,
   }), { dirty: 0, saving: 0 })
+  const dialogs = useRef(0)
+  const registerDialog = useCallback(() => {
+    dialogs.current++
+    return () => { dialogs.current-- }
+  }, [])
   const [page, report] = useState<Status>('idle')
   // Some actions (the Permissions tab, sign-out) replace the editor
   // without changing the URL. Keep only the last requested destination.
@@ -76,8 +82,12 @@ export function AutosaveNavigation({ theme, dark = false, children }: {
   const route = useRef<{ key: string; cancelled: boolean }>(undefined)
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     // A setting anchor on this same form does not unmount its inputs.
-    const blocked = waiting || forms.dirty > 0 && currentLocation.pathname !== nextLocation.pathname
-    route.current = blocked ? { key: nextLocation.key, cancelled: failed } : undefined
+    // An explicit action editor can close its own URL only after the
+    // server acknowledged it or the user confirmed the discard.
+    const protectedDialog = dialogs.current > 0 && !discarded
+    const blocked = protectedDialog || waiting || forms.dirty > 0 &&
+      (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search)
+    route.current = blocked ? { key: nextLocation.key, cancelled: failed || protectedDialog } : undefined
     setAction(undefined)
     return blocked
   })
@@ -110,8 +120,10 @@ export function AutosaveNavigation({ theme, dark = false, children }: {
   }
   return <PageAutosave value={report}>
     <FormStatus value={update}>
-      <AfterAutosave value={pending ? { page, defer } : undefined}>{children}</AfterAutosave>
-      {!failed && !waiting && forms.dirty > 0 && (action || blocker.state === 'blocked') &&
+      <SettingsDialogGuard value={registerDialog}>
+        <AfterAutosave value={pending ? { page, defer } : undefined}>{children}</AfterAutosave>
+      </SettingsDialogGuard>
+      {!failed && !waiting && forms.dirty > 0 && (action || blocker.state === 'blocked' && !route.current?.cancelled) &&
         <ConfirmLeave dark={dark} decide={decide} />}
     </FormStatus>
   </PageAutosave>

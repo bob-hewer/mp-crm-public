@@ -61,6 +61,39 @@ test('an administrator issues an integration and can return to it without redisp
   await expect(entry.getByRole('button', { name: 'Rotate key' })).toHaveCount(0)
 })
 
+test('browser history cannot dismiss integration input, an in-flight request or its one-time result', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { apiKeys: ['create'] })
+  let finish!: () => void
+  const issued = new Promise<void>(resolve => { finish = resolve })
+  await page.route('**/api/web/admin/api-keys', async route => {
+    await issued
+    return route.fulfill({ status: 201, json: { ...item, token: 'fixture-only' } })
+  })
+  await page.goto('/crm/profile')
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Integrations' }).click()
+  await page.getByRole('button', { name: 'New integration' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New integration' })
+  const name = dialog.getByRole('textbox', { name: /Integration name/ })
+  await name.fill(item.name)
+  await page.goBack()
+  await expect(name).toHaveValue(item.name)
+  await dialog.getByRole('button', { name: 'Issue API key' }).click()
+  await expect(name).toBeDisabled()
+  await page.goBack()
+  await expect(name).toHaveValue(item.name)
+  finish()
+  const value = dialog.getByRole('textbox', { name: 'API key' })
+  await expect(value).toHaveValue('fixture-only')
+  await page.goBack()
+  await expect(value).toHaveValue('fixture-only')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/integrations')
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/profile')
+})
+
 test('a delegated API key creator can reopen Integrations without access to other administration screens', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await delegate(page, { apiKeys: ['create'] })

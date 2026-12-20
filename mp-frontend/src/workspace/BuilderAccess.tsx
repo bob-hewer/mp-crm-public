@@ -26,7 +26,8 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
   const { roles, names } = useRoleOptions(csrfToken, !fixedRole)
   const [selection, choose] = useState(base.defaultRoleId)
   const role = fixedRole ?? selection
-  const [draft, setDraft] = useState(base)
+  const [changes, setDraft] = useState<Policy>()
+  const draft = changes ?? base
   const [editing, edit] = useState<string>()
   const choices = new Set([base.defaultRoleId, ...Object.keys(names), ...base.grants.map(g => g.roleId)])
   const labels = Object.fromEntries((item.fields ?? []).map(f => [f.key, caption(f)]))
@@ -39,7 +40,10 @@ export function Permissions({ dark, csrfToken, item, onPublished, base, reload, 
     ...quiet,
     onMutate: () => onSaving?.(true),
     mutationFn: () => request('admin/acl/' + item.key, { method: 'PUT', csrfToken, body: draft }),
-    onSuccess: () => onPublished(item.key),
+    onSuccess: async () => {
+      await onPublished(item.key)
+      setDraft(undefined)
+    },
     onSettled: () => onSaving?.(false),
   })
   const groups = item.fields?.filter(f => f.scopeTarget === 'Group') ?? []

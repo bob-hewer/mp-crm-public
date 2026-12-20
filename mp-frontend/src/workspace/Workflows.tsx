@@ -8,7 +8,6 @@ import { z } from 'zod'
 import { SettingsTabs } from './SettingsTabs'
 import { workflowTab, type SettingsItem } from './settings-navigation'
 import { RecordRequestError, request } from '../records'
-import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { SwitchControl } from '../ui/ValueControls'
 import { Alert, MessageDialog, SaveFeedback } from '../ui/feedback/Feedback'
@@ -20,7 +19,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { LocalSearch } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { useLocalSearch } from './local-search'
-import { useAfterAutosave, usePageAutosave } from './AutosaveNavigation'
+import { useAfterAutosave, usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
 import { publishedActions, runSchema, usePublishedActions, WorkflowDialog, workflowNodeTitle } from './Actions'
 import { Choice } from './BuilderFields'
 import { describeStep, Entry, PendingParameter, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
@@ -355,7 +354,7 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
   const editAction = admin || !!actionsOnly || !!(base.revision && base.definition.placements?.length ? props.canEditAction : props.canAddAction)
   // An empty schedule, date or webhook has no wire representation yet.
   const [launchSource, selectSource] = useState(() => source.definition.draftTrigger ?? triggerKind(source.definition))
-  const [dialog, show] = useState<'history' | 'run' | 'leave' | 'stop' | 'reload' | 'deleteGroup'>()
+  const [dialog, show] = useState<'history' | 'run' | 'stop' | 'reload' | 'deleteGroup'>()
   const [selected, select] = useState(definition.start || triggerId)
   const [branch, choose] = useState<Branch>('next')
   const [invalid, report] = useState<ReturnType<typeof graphProblem>>()
@@ -380,8 +379,7 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
     count(previous => previous + 1)
     return () => count(previous => previous - 1)
   }, [])
-  const changed = base.definition !== definition || !initial && !!customKey || unfinished > 0
-  useDraftGuard(!actionsOnly && changed)
+  const changed = base.definition !== definition || !base.revision && !!customKey || unfinished > 0
   const validKey = workflowKey.safeParse(key).success
   const ready = validKey && !unfinished && (!actionsOnly || admin || !!definition.placements?.length)
   const incompleteTrigger = !actionsOnly && launchSource !== 'combined' && triggerKind(definition) !== launchSource
@@ -435,9 +433,12 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
       withdraw.reset()
       remember(next, operation !== 'save')
       if (actionsOnly && (operation === 'save' || operation === 'publish')) return props.closeAction(operation)
-      if (!initial) return navigate(admin || canRead ? workflows + '/' + key : workflows, { replace: true })
-      report(undefined)
       set(next.definition)
+      if (!initial) {
+        void navigate(admin || canRead ? workflows + '/' + key : workflows, { replace: true })
+        return
+      }
+      report(undefined)
       selectSource(next.definition.draftTrigger ?? triggerKind(next.definition))
       if (!atTrigger && !stepLocations(next.definition).has(selected)) focusStep(next.definition.start)
     },
@@ -531,6 +532,7 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
   const busy = execute.isPending || launch.isPending || !initial && execute.isSuccess
   // Back/Forward also change the dialog URL. An explicit form needs user
   // input before leaving, even when no request is currently in flight.
+  useSettingsDraft(!actionsOnly && changed, !actionsOnly && (execute.isPending || withdraw.isPending))
   usePageAutosave(!!actionsOnly && (changed || busy || withdraw.isPending), true)
   // Delegate pointer activation to the palette without turning the whole
   // region into a drag handle. Each button keeps its keyboard click behavior.
@@ -592,14 +594,13 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
     {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} processLabel={definition.label} close={close} />}
     {dialog === 'run' && launch.data && <WorkflowDialog allowExpressions dark={dark} csrfToken={csrfToken}
       picked={{ action: launch.data, title: launch.data.label }} close={close} />}
-    {(dialog === 'leave' || dialog === 'stop' || dialog === 'reload' || dialog === 'deleteGroup') &&
+    {(dialog === 'stop' || dialog === 'reload' || dialog === 'deleteGroup') &&
       <MessageDialog open dark={dark} size="md" tone="warning" onClose={close}
         title={dialog === 'deleteGroup' ? w(node?.branches ? 'clearBranches' : 'clearLoop') : dialog === 'stop' ? w('confirmStop') : t('unsaved')}
         cancelLabel={t('cancel')}
         confirm={{ label: t('confirm'), onClick: () => {
           close()
           if (dialog === 'deleteGroup') removeSelected()
-          else if (dialog === 'leave') leave()
           else execute.mutate(dialog === 'stop' ? 'deactivate' : dialog)
         } }} />}
   </>
@@ -617,7 +618,7 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
   return <WorkflowIntegrations items={items} labels={source.integrationLabels}><div className="flex h-full min-h-[26rem] min-w-0 flex-col gap-2">
     <header className="flex flex-wrap items-center gap-2">
       <ButtonControl label={t('back')} leading={<IconArrowLeft />} iconOnly appearance={action} disabled={busy}
-        onClick={() => dirty ? show('leave') : leave()} />
+        onClick={leave} />
       <h1 className="me-auto truncate text-lg font-semibold">{definition.label || w('new')}</h1>
       {commands}
     </header>

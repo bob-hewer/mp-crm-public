@@ -1,7 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { useLingui } from '@lingui/react'
 import { IconX } from '@tabler/icons-react'
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useDraftGuard } from '../unsaved'
 import { MessageDialog } from './feedback/Feedback'
@@ -16,6 +16,10 @@ export function useDialogChanges(...values: unknown[]) {
   const [initial] = useState(values)
   return values.some((value, index) => !Object.is(value, initial[index]))
 }
+
+// Nested editors can have independent drafts. Route changes must respect
+// the same dismissal policy as Escape until the owning editor closes them.
+export const SettingsDialogGuard = createContext<(() => () => void) | undefined>(undefined)
 
 const Footer = createContext<HTMLElement | null | undefined>(undefined)
 
@@ -47,7 +51,10 @@ export function SettingsDialog({ dark, title, onClose, wide, dirty = false, busy
   const { i18n } = useLingui()
   const [confirm, ask] = useState(false)
   const [footer, setFooter] = useState<HTMLElement | null>(null)
-  useDraftGuard(dirty || busy)
+  const register = useContext(SettingsDialogGuard)
+  const protectedDialog = dirty || busy || !!explicit
+  useDraftGuard(protectedDialog)
+  useLayoutEffect(() => protectedDialog ? register?.() : undefined, [protectedDialog, register])
   function cancel() {
     if (busy) return
     if (dirty) ask(true)
@@ -72,7 +79,7 @@ export function SettingsDialog({ dark, title, onClose, wide, dirty = false, busy
       {actions}
     </footer>
   </>
-  return <Modal title={null} open onClose={cancel} initialFocus="dialog" dismissal={dirty || busy || explicit ? 'explicit' : 'outside'}>
+  return <Modal title={null} open onClose={cancel} initialFocus="dialog" dismissal={protectedDialog ? 'explicit' : 'outside'}>
     <FieldSet usage="admin" locale={i18n.locale}>
       <ControlDisabledContext.Provider value={busy}>
         {onSubmit ? <form className={panel} autoComplete="off" noValidate onSubmit={event => {

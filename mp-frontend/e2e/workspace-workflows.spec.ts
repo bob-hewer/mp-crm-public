@@ -785,6 +785,46 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
   await expect(publish).toBeDisabled()
 })
 
+test('workflow graph edits survive search and Back until saved or explicitly discarded', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  let definition = { label: 'Reminder', object, scope: 'record', trigger: { events: ['create'] },
+    start: 'later', nodes: { later: { kind: 'wait', seconds: 60 } } }
+  let revision = 1
+  await page.route('**/api/web/admin/workflows/reminder', route => {
+    if (route.request().method() === 'PUT') {
+      definition = route.request().postDataJSON().definition
+      revision++
+    }
+    return route.fulfill({ json: { definition, revision, published: 0 } })
+  })
+  await page.goto('/crm/workflows/reminder')
+  const seconds = page.getByLabel('Seconds', { exact: true })
+  await seconds.fill('77')
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const search = page.getByRole('dialog', { name: 'Global search' })
+  await search.getByRole('combobox').fill('Profile')
+  await search.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
+  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  await expect(leave).toBeVisible()
+  await leave.getByRole('button', { name: 'Cancel' }).click()
+  await expect(seconds).toHaveValue('77')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
+  await expect(page).toHaveURL('/crm/profile')
+  await page.goBack()
+  await expect(seconds).toHaveValue('77')
+  await seconds.fill('88')
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await leave.getByRole('button', { name: 'Leave without saving' }).click()
+  await expect(page).toHaveURL('/crm/workflows')
+  expect(definition.nodes.later.seconds).toBe(77)
+})
+
 test('a process started from a pipeline saves its selected trigger without a synthetic step', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true

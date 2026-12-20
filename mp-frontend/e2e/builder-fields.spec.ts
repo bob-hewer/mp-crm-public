@@ -623,6 +623,32 @@ test('saved date and rich text defaults use the administrative calendar and docu
   expect(fields.notes.settings.defaultValue).toEqual(paragraph('Draft content'))
 })
 
+async function searchProfile(page: Page) {
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox').fill('Profile')
+  await dialog.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
+}
+
+test('search keeps a new object draft until cancellation or successful creation', async ({ page }) => {
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], objects: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }],
+  } }))
+  await page.goto('/crm/settings/new')
+  const name = page.getByRole('textbox', { name: 'Singular name' })
+  await name.fill('Deal')
+  await page.getByRole('textbox', { name: 'Object key' }).fill('Deal')
+  await searchProfile(page)
+  await page.getByRole('dialog', { name: 'Leave without saving changes?' }).getByRole('button', { name: 'Cancel' }).click()
+  await expect(name).toHaveValue('Deal')
+  const { settings } = await saveDeal(page)
+  expect(settings.label).toBe('Deal')
+  await searchProfile(page)
+  await expect(page).toHaveURL('/crm/profile')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
 test('creates the record description only through object settings', async ({ page }) => {
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], objects: [], fieldTypes: [{ key: 'rich_text', instanceOpen: true,
@@ -1307,6 +1333,44 @@ test('a failed departure keeps both object edits for retry without replaying the
     await expect(toggle(name)).toBeVisible()
     await expect(toggle(name)).not.toBeChecked()
   }
+})
+
+test('object permissions survive a cancelled search and release navigation once saved', async ({ page }) => {
+  const roleId = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const grant = { action: 'read', scope: 'all', roleId }
+  const save = gate()
+  let saved = false
+  await page.route('**/admin/acl/Deal', async route => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().postDataJSON().grants).toEqual([grant])
+      await save.promise
+      saved = true
+      return route.fulfill({ status: 204 })
+    }
+    return route.fulfill({ json: {
+      revision: saved ? 'e'.repeat(64) : revision, grants: saved ? [grant] : [], availableScopes: ['all'], defaultRoleId: roleId,
+    } })
+  })
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [] } }))
+  await editDeal(page)
+  await page.getByRole('tab', { name: 'Permissions' }).click()
+  const read = page.getByRole('combobox', { name: 'Read', exact: true })
+  await read.click()
+  await page.getByRole('option', { name: 'All records' }).click()
+  await searchProfile(page)
+  const cancel = page.getByRole('dialog', { name: 'Leave without saving changes?' }).getByRole('button', { name: 'Cancel' })
+  await expect(cancel).toBeVisible()
+  await cancel.click()
+  await expect(read).toContainText('All records')
+  await page.getByRole('button', { name: 'Save permissions' }).click()
+  await searchProfile(page)
+  await expect(read).toBeVisible()
+  save.resolve()
+  await expect(page).toHaveURL('/crm/profile')
+  expect(saved).toBe(true)
+  await page.goBack()
+  await expect(read).toContainText('All records')
+  await expect(page.getByRole('button', { name: 'Save permissions' })).toBeDisabled()
 })
 
 test('switching to permissions or returning to the object manager waits for publication without a discard prompt', async ({ page }) => {

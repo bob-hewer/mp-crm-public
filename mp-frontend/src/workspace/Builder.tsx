@@ -50,7 +50,7 @@ import type { CatalogOption } from '../ui/catalog-model'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { objectKey } from './schema'
 import { useTagCatalog } from './tag-catalog'
-import { useAfterAutosave, usePageAutosave } from './AutosaveNavigation'
+import { useAfterAutosave, usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
 import { useAutosave } from './useAutosave'
 import { useBuilderCatalog, useObjectSource, usePublication } from './builder-publication'
 
@@ -119,20 +119,23 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
   const [addingCatalog, setAddingCatalog] = useState(false)
   const [generation, reset] = useState(0)
   const [dirty, setDirty] = useState(false)
+  const [permissionsDirty, setPermissionsDirty] = useState(false)
+  const [permissionsSaving, setPermissionsSaving] = useState(false)
   const notify = useNotification()
   async function saved(key: string, notifySuccess = true) {
     setDirty(false)
+    setPermissionsDirty(false)
     if (notifySuccess) notify({ tone: 'success', title: b('saved') })
     await props.onPublished(key)
     if (creating && key) props.onCreated?.(key)
   }
   const [pending, prompt] = useState<() => void>()
   function leave(next: () => void) {
-    if (dirty) prompt(() => next)
+    if (dirty || permissionsDirty) prompt(() => next)
     else next()
   }
   useDraftGuard(dirty)
-  const leaveEditor = useAfterAutosave(leave) ?? leave
+  const leaveEditor = useAfterAutosave(permissionsSaving ? undefined : leave) ?? leave
   const reload = () => leave(() => reset(value => value + 1))
   const result = useBuilderCatalog({
     locale: i18n.locale, admin, canManage, generation, enabled: !dirty || !!selected && selected !== 'new',
@@ -162,6 +165,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
     pick(undefined)
   }
   const creating = canManage && (selected === 'new' || !selected && !data?.objects.length)
+  useSettingsDraft(creating && dirty || permissionsDirty, permissionsSaving)
   const denied = selected === 'new' && !canManage
   const listing = !creating && !selected || directory || selected === 'localization' && !languageObject
   const transfer = data && !selected && canTransfer && <ButtonControl label={b('transfer')} appearance={action}
@@ -197,7 +201,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
               reload={() => leave(() => { closeCatalog(); void result.refetch() })} />}
           </> :
           !current ? <Alert dark={dark} tone="error" title={t('denied')} /> :
-            <Existing {...props} paused={!!pending} onPublished={saved} onAutosaved={key => saved(key, false)}
+            <Existing {...props} onPermissionsDirty={setPermissionsDirty} onPermissionsSaving={setPermissionsSaving} paused={!!pending} onPublished={saved} onAutosaved={key => saved(key, false)}
               onReopen={async key => { await saved(key); reset(value => value + 1) }} leave={leaveEditor} onDirty={setDirty}
               key={[selected, generation, admin, canManage].join(':')} data={data} item={current}
               localization={Boolean(languageObject)} reload={reload} />}
@@ -208,6 +212,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
           confirm={{ label: b('discard'), onClick: () => {
             prompt(undefined)
             setDirty(false)
+            setPermissionsDirty(false)
             pending()
           } }} />}
       </div>
@@ -257,7 +262,10 @@ function ObjectActionDialog({ item, revision, dark, csrfToken, close, reload, on
   </SettingsDialog>
 }
 
-function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () => void) => void }) {
+function Existing(props: EditorProps & {
+  item: ObjectSummary; leave: (next: () => void) => void
+  onPermissionsDirty: (dirty: boolean) => void; onPermissionsSaving: (saving: boolean) => void
+}) {
   const { dark, item, data, csrfToken, reload, admin, canManage } = props
   const { b, t, i18n, action } = useBuilderLabels(dark)
   const [selectedTab, select] = useWorkspaceState('settings.object.' + item.key, z.string(), 'settings')
@@ -322,7 +330,7 @@ function Existing(props: EditorProps & { item: ObjectSummary; leave: (next: () =
     </Tabs.Panel></PipelineToolbar>
     {admin && <Tabs.Panel value="permissions">
       {acl.isError ? <Failure error={acl.error} dark={dark} reload={reload} /> :
-        acl.data ? <Permissions {...props} base={acl.data} /> :
+        acl.data ? <Permissions {...props} base={acl.data} onDirty={props.onPermissionsDirty} onSaving={props.onPermissionsSaving} /> :
           access && <ShellLoading>{t('loading')}</ShellLoading>}
     </Tabs.Panel>}
   </Tabs.Root>
@@ -465,6 +473,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const invalid = !!keyIssue || !!titleIssue || !name.trim() || problems.some(Boolean)
   const needsInput = !!queuedReview || invalid || !!editingField || dialogs > 0 || paused ||
     publish.isError && (!conflict || review) || tablesPublication.isError || plan.start.isError
+  useSettingsDraft(false, !item && busy)
   usePageAutosave(!!item && !plan.id && (dirty || sending || busy), needsInput)
   useLayoutEffect(() => {
     if (!item || busy || sending || dialogs || dirty || incoming.revision === data.revision ||
