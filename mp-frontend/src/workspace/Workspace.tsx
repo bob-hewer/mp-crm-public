@@ -482,11 +482,11 @@ function WorkspaceContent({ session, appearance }: Props) {
           <div className="h-full w-1/4 rounded-full bg-accent" />
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <SettingsTabs section={sectionTabs} current={currentPage} go={go} dark={dark}
+        <SettingsTabs section={sectionTabs} directory={sectionTabs?.id === 'access'} current={currentPage} go={go} dark={dark}
           endActions={currentPage && sectionTabs && (currentPage === 'transfer-history' ||
             sectionTabs.id === 'integrations' && allowed('apiKeys', 'read'))
             ? <SettingsSearch key={currentPage} scope={currentPage} dark={dark} locale={locale} />
-            : sectionTabs?.id === 'access' && admin && <Accounts {...screen} />}>
+            : sectionTabs?.id === 'access' && admin && (currentPage === 'User' || !canVisit('User')) && <Accounts {...screen} />}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
             <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
@@ -533,10 +533,14 @@ function WorkspaceContent({ session, appearance }: Props) {
                 <Navigate replace to={'/crm/preferences' + search + hash} /> :
             object === 'general' || object === 'preferences' || object === 'notifications' ?
               <Settings key={object} csrfToken={csrfToken} page={object} appearance={appearance} preferences={preferences} /> :
-            object === 'settings' && canVisit(currentPage ?? 'settings') ? <div className="flex-1 overflow-auto p-3">
-              <Builder {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
-                onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
-                onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} /></div> :
+            object === 'settings' && section === 'metadata' && canVisit('settings') ?
+              <Navigate replace to={'/crm/settings' + search + hash} /> :
+            object === 'settings' && canVisit(currentPage ?? 'settings') ?
+              <div className={sectionTabs ? 'flex-1 overflow-auto p-3' : 'flex min-h-0 flex-1 flex-col'}>
+                <Builder {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
+                  onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
+                  onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} />
+              </div> :
             object === 'tasks' && tasks ? <>
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={id => open('Task', id)}

@@ -133,8 +133,16 @@ export function ViewTab({ ref, value, name, active, icon: Leading, badge, descri
   )
 }
 
+type TabMenu = { label: string; items: readonly ActionMenuEntry[]; finalFocus?: ComponentProps<typeof ActionMenu>['finalFocus'] }
+
+export function ViewTabMenu({ menu, dark }: { menu: TabMenu; dark: boolean }) {
+  return <ActionMenu {...menu} placement={{ side: 'bottom', align: 'start' }}
+    appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'sm' }}
+    trigger={<MoreButton aria-label={menu.label} iconClassName={viewTabIcon} className="h-full w-[23px]" />} />
+}
+
 export function ViewTabList({
-  ref, barRef, calendarRef, label, add, menu, overflow, reveal, tools, endActions, children,
+  ref, barRef, calendarRef, label, add, menu, menuRef, overflow, reveal, tools, endActions, children,
   variant = 'underline', tone = variant === 'subtle-pill' ? 'neutral' : 'primary', dark = false, ...attributes
 }: {
   ref?: Ref<HTMLDivElement>
@@ -145,7 +153,8 @@ export function ViewTabList({
   tone?: 'primary' | 'neutral'
   dark?: boolean
   add?: { label: string; disabled?: boolean } & ({ onClick: () => void } | { items: readonly Command[] })
-  menu?: { label: string; items: readonly ActionMenuEntry[]; finalFocus?: ComponentProps<typeof ActionMenu>['finalFocus'] }
+  menu?: TabMenu
+  menuRef?: Ref<HTMLDivElement>
   overflow?: { label: string; items: readonly Command[] }
   tools?: ReactNode
   endActions?: ReactNode
@@ -242,9 +251,8 @@ export function ViewTabList({
                 hover:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100">
               <IconChevronDown aria-hidden stroke={1.75} className={viewTabIcon} />
             </Button>} />}
-          {menu && <ActionMenu {...menu} placement={{ side: 'bottom', align: 'start' }}
-            appearance={{ ...defaultAppearance, dark, variant: 'ghost', size: 'sm' }}
-            trigger={<MoreButton aria-label={menu.label} iconClassName={viewTabIcon} className="h-full w-[23px]" />} />}
+          {menu && <ViewTabMenu menu={menu} dark={dark} />}
+          {menuRef && <div className="contents" ref={menuRef} />}
         </div>
       ) : tabs}
       {add && addButton && ('items' in add

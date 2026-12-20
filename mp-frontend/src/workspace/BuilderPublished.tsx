@@ -24,6 +24,8 @@ import {
 
 type Props = {
   dark: boolean
+  archived: boolean
+  query: string
   csrfToken: string
   item: ObjectSummary
   objects: ObjectSummary[]
@@ -59,8 +61,6 @@ export function PublishedFields(props: Props) {
   const relations = !!props.renderRelation
   const { item, draft, dark } = props
   const { t, i18n, b, action } = useBuilderLabels(dark)
-  const [query, search] = useState('')
-  const [archived, showArchived] = useState(false)
   const [selected, select] = useState<FieldSummary>()
   const [removing, confirm] = useState<FieldSummary>()
   const entries = (item.fields ?? []).filter(f => relations === relationType(typeOf(f))).map(f => visibleValues(f, draft))
@@ -102,13 +102,9 @@ export function PublishedFields(props: Props) {
           onClick={() => confirm(field)} />} />}
     </div>
   }
-  const rows = filterCatalog(entries, query, archived, i18n.locale)
+  const rows = filterCatalog(entries, props.query, props.archived, i18n.locale, caption, item)
   const heading = b(relations ? 'relations' : 'fields')
   return <section className="grid min-w-0 gap-3">
-    <div className="grid gap-2">
-      <TextEntry dark={dark} label={b('findField')} value={query} change={search} required={false} />
-      <Toggle dark={dark} label={b('archivedFields')} checked={archived} change={showArchived} />
-    </div>
     <RecordTable<FieldSummary> label={heading} emptyLabel={t('empty')} data={rows} rowId={row => row.key}
       onRowOpen={select} columns={[
         { id: 'label', header: b('fieldName'), accessorFn: row => caption(row) },
