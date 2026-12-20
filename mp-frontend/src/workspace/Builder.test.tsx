@@ -1828,6 +1828,19 @@ it('keeps the field access draft on conflict and never grants more than object a
   })
 })
 
+it('shows a new publication in a clean editor after a background refresh', async () => {
+  let label = 'Orders'
+  const { calls, client } = mount(() => Response.json({ ...metadata, revision: label === 'Orders' ? revision : candidate,
+    objects: [{ ...entry, instance: false, properties: [{ ...entry.properties[0], value: label }],
+      overrideSource: { settings: { label } } }],
+  }), 'Order')
+  expect(await screen.findByDisplayValue(label)).toBeVisible()
+  label = 'Shipments'
+  await act(async () => { await client.invalidateQueries() })
+  expect(await screen.findByDisplayValue(label)).toBeVisible()
+  expect(calls.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true)
+})
+
 it('retains an edited field on a background refresh that withdraws its record operations', async () => {
   const roleId = 'c52340d6-9558-457b-bd10-3a4abd2ee00a'
   let archived = false

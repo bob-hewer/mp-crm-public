@@ -90,7 +90,7 @@ export function Profile({ dark, account, session }: Props) {
   const { csrfToken, subjectId } = session
   const client = useQueryClient()
   const { data, isFetching, refetch } = account.profile
-  const [edit, setEdit] = useState<{ name: string; version: number }>()
+  const [edit, setEdit] = useState<{ name: string; original: string }>()
   const [change, setChange] = useState(false)
   const [passwordEntered, markPassword] = useState(false)
   const [confirm, setConfirm] = useState(false)
@@ -101,7 +101,8 @@ export function Profile({ dark, account, session }: Props) {
     ...quiet,
     mutationFn: ({ name, version }: { name: string; version: number }) => renameProfile(csrfToken, subjectId, version, name),
     onSuccess: value => {
-      client.setQueryData(['web', 'profile', subjectId], value)
+      client.setQueryData<typeof value>(['web', 'profile', subjectId], current =>
+        current && current.version > value.version ? current : value)
       setEdit(undefined)
     },
     onError: error => {
@@ -141,21 +142,22 @@ export function Profile({ dark, account, session }: Props) {
   </div>
   if (!data) return <ShellLoading>{t('loading')}</ShellLoading>
   const problem = edit && nameProblem(edit.name)
-  const conflict = update.error instanceof IAMError && update.error.status === 409
+  const conflict = update.error instanceof IAMError && update.error.status === 409 ||
+    !update.isPending && edit && edit.original !== data.name && edit.name !== data.name
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-xl gap-5">
       <div ref={target('avatar')}><ProfileAvatar dark={dark} session={session} /></div>
       <form ref={target('name')} className="grid gap-2" onSubmit={event => {
         event.preventDefault()
-        if (edit && !problem && !update.isPending && !conflict) update.mutate(edit)
+        if (edit && !problem && !update.isPending && !conflict) update.mutate({ name: edit.name, version: data.version })
       }}>
         <TextEntry dark={dark} label={i18n._('auth.name')} value={edit?.name ?? data.name}
           disabled={update.isPending || conflict} issue={problem && i18n._(problem)}
-          change={name => { setEdit({ name, version: edit?.version ?? data.version }); update.reset() }} />
+          change={name => { setEdit(name === data.name ? undefined : { name, original: edit?.original ?? data.name }); update.reset() }} />
         <div ref={target('login')}><CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={data.login} /></div>
         {data.email && <div ref={target('email')}><CrmValue widthUnits="full" fieldType="email" label={i18n._('auth.email')} value={data.email} /></div>}
-        {update.isSuccess && <Alert dark={dark} tone="success" title={label('saved')} />}
-        {update.isError && <Alert dark={dark} tone="error" title={t(conflict ? 'conflict' : 'error')} />}
+        {update.isSuccess && update.data.version === data.version && <Alert dark={dark} tone="success" title={label('saved')} />}
+        {(update.isError || conflict) && <Alert dark={dark} tone="error" title={t(conflict ? 'conflict' : 'error')} />}
         <div className="flex justify-end gap-2">
           {conflict && <ButtonControl label={t('reload')} appearance={button} disabled={isFetching}
             onClick={async () => { if ((await refetch()).isSuccess) { setEdit(undefined); update.reset() } }} />}

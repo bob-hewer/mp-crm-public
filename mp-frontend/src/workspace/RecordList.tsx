@@ -39,6 +39,7 @@ import { boardFields, boardSort, dimensions } from './board-model'
 import { useBookingAccess } from './useBookingAccess'
 import { calendarFields } from './calendar-model'
 import { useExchange } from './Exchange'
+import { useIdentityActions } from './Identity'
 import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, type RowMode } from './RecordListRows'
 import { ListSettings } from './ListSettings'
 import { listProjection } from './list-model'
@@ -116,11 +117,19 @@ export function RecordList({ catalogRevision, ...props }: Omit<Props, 'schema'> 
   const { item, dark, schema } = props
   const { t, action, problem } = useLabels(dark)
   const result = useSavedViews(item.object)
+  // Rebinding the table must not discard an open role or membership editor.
+  const directory = useContext(DirectoryToolbar)
+  const identity = useIdentityActions(props, directory ? {
+    admin: !!props.admin, canReadRoles: props.preferences?.read.data?.adminActions?.roles?.includes('read'),
+  } : undefined)
   if (result.isError) return <><Alert tone="error" dark={dark} title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} /></>
   if (!schema || result.isPending || props.preferences?.read.isPending) return <PendingRecordList item={item} schema={schema} admin={props.admin} createAction={props.createAction} dark={dark} />
-  return <RecordViews key={catalogRevision ?? item.object} {...props} schema={schema}
-    createdBoard={createdBoard} consume={consume} published={published} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
+  return <>
+    <RecordViews key={catalogRevision ?? item.object} {...props} schema={schema} directoryCommands={identity.commands}
+      createdBoard={createdBoard} consume={consume} published={published} list={result.data} loading={result.isFetching} reload={() => result.refetch()} />
+    {identity.dialog}
+  </>
 }
 
 // Hidden columns remain part of a preset. Changing visibility or moving a
@@ -148,6 +157,7 @@ function savedColumns(selected: Saved | undefined, fields: string[], available: 
 }
 
 function RecordViews(props: Props & {
+  directoryCommands: ReturnType<typeof useIdentityActions>['commands']
   list: Views; loading: boolean; reload: () => Promise<unknown>
   createdBoard?: BoardRequest; consume: () => boolean; published: (board: BoardRequest) => Promise<void>
 }) {
@@ -728,14 +738,14 @@ function RecordViews(props: Props & {
       </div>}
       {related.loading && !pageFields.length ? <ShellLoading>{t('loading')}</ShellLoading> :
         !pageFields.length || pageFields.some(name => !Object.hasOwn(displaySchema.fields, name))
-        ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation}
+        ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation + ':' + workspace?.aclRevision}
           listPane={props.listPane} listGroupBy={options.listGroupBy} openRecordId={props.openRecordId}
           galleryPanel={{ open: !!props.panelOpen, width: (props.preferences?.values.cardWidth ?? initialCardLayout.width) + panelInset }}
           viewKey={key} scroll={scroll} pageKey={!search && !quick.length && !global.filter ? key : undefined}
           {...input} schema={displaySchema} {...appearance} fields={pageFields} columnLayout={styles} parentField={parent} decoration={decoration}
           canUpdate={item.actions.includes('update')} rowOrder={options.listOrder === 'automatic' ? undefined : personal.rowOrder?.[active]} reloadRows={reloadRows}
           reorderRows={(!props.preferences || workspace) && !personal.failure ? ids => personal.reorderRows(active, ids) : undefined}
-          directory={directory ? { admin: !!props.admin, canReadRoles: workspace?.adminActions?.roles?.includes('read') } : undefined}
+          directory={directory ? props.directoryCommands : undefined}
           rowCommands={workflows.rowCommands} canDelete={item.actions.includes('delete')}
           applyColumns={applyColumns}
           order={order} sort={order => change({ order })} mode={rows}

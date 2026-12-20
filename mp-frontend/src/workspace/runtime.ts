@@ -11,9 +11,14 @@ const authKey = ['web', 'iam', 'auth'] as const
 
 export function useAccount(session: BrowserSession) {
   const client = useQueryClient()
+  const queryKey = ['web', 'profile', session.subjectId]
   const profile = useQuery({
-    ...quiet, queryKey: ['web', 'profile', session.subjectId],
-    queryFn: ({ signal }) => readProfile(signal),
+    ...quiet, queryKey,
+    queryFn: async ({ signal }) => {
+      const result = await readProfile(signal)
+      const current = client.getQueryData<typeof result>(queryKey)
+      return current?.subjectId === result.subjectId && current.version > result.version ? current : result
+    },
     refetchOnWindowFocus: false,
   })
   // Another tab can replace the cookie between reading auth and the profile.

@@ -31,13 +31,17 @@ export async function publishLayout(client: QueryClient, schema: Schema, csrfTok
   const content = parseLayout(edit.layout, fields, schema)
   if (!content) throw new Error('Invalid layout')
   await client.cancelQueries({ queryKey })
+  const baseline = client.getQueryData(queryKey)
   const result = publication.parse(await request(path, {
     method: 'PUT', csrfToken, body: { fields, revision, version, content },
   }))
   const layout = parseLayout(result.content, result.fields, schema)
   if (!layout || result.revision !== revision) throw new RecordRequestError(409)
   const data = { version: result.version, layout, template }
-  client.setQueryData(queryKey, data)
+  // A replacement or deletion can arrive through the live channel first.
+  // Version zero is also valid for the inherited layout after a deletion.
+  if (client.getQueryData(queryKey) === baseline && !client.isFetching({ queryKey })) client.setQueryData(queryKey, data)
+  else await client.invalidateQueries({ queryKey })
 }
 
 type Document = { edit: Edit; schema: Schema; initial?: Edit['layout']; stale?: boolean }

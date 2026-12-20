@@ -477,8 +477,8 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   useSettingsDraft(false, !item && busy)
   usePageAutosave(!!item && !plan.id && (dirty || sending || busy), needsInput)
   useLayoutEffect(() => {
-    if (!item || busy || sending || dialogs || dirty || incoming.revision === data.revision ||
-      incoming.revision !== revision.current) return
+    if (!item || busy || sending || dialogs || dirty || incoming.revision === data.revision) return
+    revision.current = incoming.revision
     setBase({ data: incoming, source: definition, item: current })
     setDraft(definition)
     setName(undefined)

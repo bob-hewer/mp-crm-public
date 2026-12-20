@@ -26,7 +26,9 @@ func testBrowserProfiles(t *testing.T, admin, member browserIAMClient) {
 	member.call("PUT", profile, "", body, 403, nil)
 	member.call("PUT", profile, ordinary.CSRFToken, []byte(`{"name":"Oops","login":"changedaccount","version":1}`), 400, nil)
 	var updated iam.Profile
+	tab := watchWorkspace(t, member)
 	member.call("PUT", profile, ordinary.CSRFToken, body, 200, &updated)
+	tab("update", "profile")
 	if updated.Name != "Author" || updated.Login != self.Login || updated.Version != self.Version+1 {
 		t.Fatal("profile was not updated")
 	}

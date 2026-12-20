@@ -20,11 +20,11 @@ type Target =
 
 // A table may project fewer fields than a card. Only offer commands whose
 // target can be identified from the authorized projection in this context.
-export function useIdentityActions({ schema, dark, csrfToken }: Screen, access?: IdentityAccess) {
+export function useIdentityActions({ schema, dark, csrfToken }: Omit<Screen, 'schema'> & { schema?: Screen['schema'] }, access?: IdentityAccess) {
   const { i18n, t } = useLabels(dark)
   const [target, show] = useState<Target>()
   const subject = useSubject()
-  const { object } = schema
+  const object = schema?.object
   const admin = access?.admin === true
   const canInspect = admin || access?.canReadRoles
   function commands({ id, values }: RecordRow): Command[] {
@@ -48,7 +48,7 @@ export function useIdentityActions({ schema, dark, csrfToken }: Screen, access?:
     return items
   }
   const props = { dark, csrfToken, close: () => show(undefined) }
-  const dialog = canInspect && target && <>
+  const dialog = canInspect && schema && target && <>
     {target.type === 'members' && <Memberships {...props} id={target.id} owner={target.owner} readOnly={!admin} />}
     {target.type === 'account' && admin && target.id !== subject && <AccountDialog {...props} selectedAccount={target} />}
     {target.type === 'copy' && admin && <RoleCopyDialog {...props} source={target} revision={schema.revision}
@@ -60,11 +60,11 @@ export function useIdentityActions({ schema, dark, csrfToken }: Screen, access?:
   return { commands, dialog }
 }
 
-export function IdentityActions(props: Screen & IdentityAccess & { row: RecordRow; disabled: boolean }) {
+export function IdentityActions(props: Screen & IdentityAccess & { row?: RecordRow; disabled: boolean }) {
   const { action } = useLabels(props.dark)
   const { commands, dialog } = useIdentityActions(props, props)
   return <>
-    {commands(props.row).map(({ id, label, icon, onClick }) => <ButtonControl key={id} iconOnly
+    {props.row && commands(props.row).map(({ id, label, icon, onClick }) => <ButtonControl key={id} iconOnly
       disabled={props.disabled} appearance={{ ...action, size: 'md' }} label={label} leading={icon} onClick={onClick} />)}
     {dialog}
   </>
