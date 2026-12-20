@@ -423,10 +423,13 @@ export function withTaskFieldScope(settings: Settings, key: string, scope?: stri
   return withSetting(settings, 'taskFieldScopes', Object.keys(scopes).length ? scopes : undefined)
 }
 
-const ownershipKeys = new Set(['assignee', 'assigneeId', 'assigneeName', 'group', 'groupId', 'groupName', 'groupIds', 'groupNames'])
+const standardFieldKeys = new Set([
+  'assignee', 'assigneeId', 'assigneeName', 'group', 'groupId', 'groupName', 'groupIds', 'groupNames',
+  'scheduleStart', 'scheduleEnd', 'scheduleAllDay', 'scheduleDuration', 'scheduleDeadline',
+])
 
 export function reservedFieldKey(key: string) {
-  return ownershipKeys.has(key)
+  return standardFieldKeys.has(key)
 }
 
 export function fieldProblem(field: DraftField, fields: DraftField[], existing: Set<string>, conditions: Map<string, string>) {
@@ -509,13 +512,6 @@ export function compileFields(source: Definition, label: string | undefined, add
   return { ...source, settings, fields, ...(Object.keys(relations).length && { relations }) }
 }
 
-export function scheduleFieldMatches(binding: string, type: string, start?: string) {
-  if (binding === 'scheduleEndField') return type === start && (type === 'date' || type === 'datetime')
-  if (binding === 'scheduleAllDayField') return start === 'datetime' && type === 'boolean'
-  if (binding === 'scheduleDurationField') return start === 'datetime' && (type === 'integer' || type === 'duration')
-  return type === 'date' || type === 'datetime'
-}
-
 function boardFieldAvailable({ settings }: FieldDefinition) {
   return !settings?.deleted && !settings?.archived && objectValue(settings?.query).filter !== false &&
     objectValue(settings?.presentation).list !== false
@@ -540,17 +536,6 @@ function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
 // bindings unless a field edit would now prevent publishing the object.
 export function normalizeViewBindings({ settings, fields }: Definition) {
   if (!settings || !fields) return
-  if (settings.calendarEnabled === false && !settings.tasksEnabled) {
-    let start: string | undefined
-    for (const binding of ['scheduleStartField', 'scheduleEndField', 'scheduleDurationField', 'scheduleAllDayField', 'taskDeadlineField']) {
-      const key = settings[binding]
-      if (typeof key !== 'string') continue
-      const field = fields[key]
-      if (!field || field.settings?.deleted || field.settings?.archived || !scheduleFieldMatches(binding, field.type, start)) {
-        delete settings[binding]
-      } else if (binding === 'scheduleStartField') start = field.type
-    }
-  }
   // Existing object defaults are preserved independently of the pipeline.
   // New boards store their grouping and creation choices on the tab.
   const group = typeof settings.kanbanField === 'string' ? fields[settings.kanbanField] : undefined

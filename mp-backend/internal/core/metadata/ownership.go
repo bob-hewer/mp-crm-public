@@ -15,10 +15,21 @@ var ownershipRelations = [...]ownershipRelation{
 	{"groupEnabled", "group", "Group", "relation_many", "Group", "Группа"},
 }
 
-func reservedOwnershipKey(key string) bool {
+func (c *Catalog) reservedFieldKey(key string) bool {
 	switch key {
 	case "assignee", "assigneeId", "assigneeName", "group", "groupId", "groupName", "groupIds", "groupNames":
 		return true
+	}
+	var schedule RecordSchedule
+	for _, b := range schedule.bindings() {
+		if key == b.key {
+			return true
+		}
+		for _, a := range c.definitions.FieldTypes[b.typ].Attributes {
+			if a.Suffix != "" && key == b.key+a.Suffix {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -71,20 +82,32 @@ func checkedChildDocument(parent document, key string) (document, error) {
 	return child, nil
 }
 
-func (r ownershipRelation) create(doc, settings document) error {
+func (c *Catalog) createStandardField(name string, doc, settings document, field, typ, label, russian string) error {
 	fields, err := checkedChildDocument(doc, "fields")
 	if err != nil {
 		return err
 	}
-	relations, err := checkedChildDocument(doc, "relations")
-	if err != nil {
-		return err
+	relations, _ := doc["relations"].(document)
+	keys := []string{field}
+	for _, a := range c.definitions.FieldTypes[typ].Attributes {
+		if a.Suffix != "" {
+			keys = append(keys, field+a.Suffix)
+		}
 	}
-	if _, supplied := relations[r.key]; supplied {
-		return reservedFieldError(r.key)
+	for _, key := range keys {
+		_, supplied := fields[key]
+		_, relation := relations[key]
+		_, used := c.definitions.Objects[name].Fields[key]
+		_, attr := c.attribute(name, key)
+		if supplied || relation || used || attr {
+			return reservedFieldError(key)
+		}
 	}
-	fields[r.key] = document{"type": r.fieldType, "settings": document{"label": r.label}}
-	relations[r.key] = document{"targets": []string{r.target}}
+	values := document{"label": label}
+	if typ == "boolean" {
+		values["defaultValue"] = false
+	}
+	fields[field] = document{"type": typ, "settings": values}
 	labels := settings
 	for _, key := range []string{"translations", "ru", "fields"} {
 		labels, err = checkedChildDocument(labels, key)
@@ -92,18 +115,14 @@ func (r ownershipRelation) create(doc, settings document) error {
 			return err
 		}
 	}
-	labels[r.key] = r.russian
+	labels[field] = russian
 	return nil
 }
 
 // A follow-up autosave can run before the client receives the generated
 // fields. Keep their accepted definitions, including any customized labels.
-func (c *Catalog) retainRelationField(object, field string, doc, settings document) (document, error) {
+func (c *Catalog) retainStandardField(object, field string, doc, settings document) (document, error) {
 	fields, err := checkedChildDocument(doc, "fields")
-	if err != nil {
-		return nil, err
-	}
-	relations, err := checkedChildDocument(doc, "relations")
 	if err != nil {
 		return nil, err
 	}
@@ -135,8 +154,14 @@ func (c *Catalog) retainRelationField(object, field string, doc, settings docume
 			}
 		}
 	}
-	if _, ok := relations[field]; !ok {
-		relations[field] = prior.Relations[field]
+	if binding, exists := prior.Relations[field]; exists {
+		relations, err := checkedChildDocument(doc, "relations")
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := relations[field]; !ok {
+			relations[field] = binding
+		}
 	}
 	body, ok := fields[field].(document)
 	if !ok {
@@ -170,20 +195,17 @@ func (c *Catalog) applyOwnershipSwitch(name string, doc document, r ownershipRel
 			delete(settings, r.setting)
 			return true, nil
 		}
-		keys := []string{r.key}
-		for _, a := range c.definitions.FieldTypes[r.fieldType].Attributes {
-			keys = append(keys, r.key+a.Suffix)
+		if err := c.createStandardField(name, doc, settings, r.key, r.fieldType, r.label, r.russian); err != nil {
+			return false, err
 		}
-		for _, key := range keys {
-			_, used := prior.Fields[key]
-			_, attr := c.attribute(name, key)
-			if used || attr {
-				return false, reservedFieldError(key)
-			}
+		relations, err := checkedChildDocument(doc, "relations")
+		if err != nil {
+			return false, err
 		}
-		return true, r.create(doc, settings)
+		relations[r.key] = document{"targets": []string{r.target}}
+		return true, nil
 	}
-	values, err := c.retainRelationField(name, field, doc, settings)
+	values, err := c.retainStandardField(name, field, doc, settings)
 	if err != nil {
 		return false, err
 	}
@@ -214,9 +236,9 @@ func (c *Catalog) applyOwnershipSwitch(name string, doc document, r ownershipRel
 	return true, nil
 }
 
-// ApplyGeneratedRelations preserves generated inverses and expands ownership
+// ApplyGeneratedFields preserves generated inverses and expands feature
 // switches before preview and save, including queued autosaves.
-func (c *Catalog) ApplyGeneratedRelations(objects map[string]json.RawMessage, hasValues func(object, field string) (bool, error)) error {
+func (c *Catalog) ApplyGeneratedFields(objects map[string]json.RawMessage, hasValues func(object, field string) (bool, error)) error {
 	for _, name := range slices.Sorted(maps.Keys(objects)) {
 		doc, err := parseSourceDocument(objects[name])
 		if err != nil {
@@ -225,8 +247,18 @@ func (c *Catalog) ApplyGeneratedRelations(objects map[string]json.RawMessage, ha
 		fields, _ := doc["fields"].(document)
 		prior := c.definitions.Objects[name]
 		for _, key := range slices.Sorted(maps.Keys(fields)) {
-			if _, existing := prior.Fields[key]; !existing && reservedOwnershipKey(key) {
+			body, _ := fields[key].(document)
+			typ, _ := body["type"].(string)
+			if old, existing := prior.Fields[key]; existing && (typ == "" || old.Type == typ) {
+				continue
+			}
+			if c.reservedFieldKey(key) {
 				return AtObjectSource(name, reservedFieldError(key))
+			}
+			for _, a := range c.definitions.FieldTypes[typ].Attributes {
+				if a.Suffix != "" && c.reservedFieldKey(key+a.Suffix) {
+					return AtObjectSource(name, reservedFieldError(key+a.Suffix))
+				}
 			}
 		}
 		changed, err := c.retainPolymorphicInverses(name, doc)
@@ -240,7 +272,11 @@ func (c *Catalog) ApplyGeneratedRelations(objects map[string]json.RawMessage, ha
 			}
 			changed = changed || update
 		}
-		if changed {
+		calendar, err := c.applyCalendarSwitch(name, doc, hasValues)
+		if err != nil {
+			return AtObjectSource(name, err)
+		}
+		if changed || calendar {
 			objects[name], err = json.Marshal(doc)
 			if err != nil {
 				return err

@@ -234,7 +234,7 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 	if authoring {
 		objects, err = s.Snapshot().PreserveWorkflowFields(objects)
 		if err == nil {
-			err = s.Snapshot().ApplyGeneratedRelations(objects, func(object, field string) (bool, error) {
+			err = s.Snapshot().ApplyGeneratedFields(objects, func(object, field string) (bool, error) {
 				if s.db.FieldHasValues == nil {
 					return false, records.ErrUnavailable
 				}

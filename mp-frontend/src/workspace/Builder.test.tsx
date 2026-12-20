@@ -564,7 +564,7 @@ it('creates an object and its fields in one authenticated save', async () => {
   } } })
 })
 
-it('creates one required title with its Russian caption, an English fallback and translated schedule fields', async () => {
+it('creates one translated title and requests the standard calendar when tasks are enabled', async () => {
   const { calls } = mount((url, init) => init.method === 'GET' ? Response.json({ ...metadata,
     fieldTypes: ['short_text', 'datetime', 'duration', 'boolean'].map(key => ({ key, instanceOpen: true })) }) :
     Response.json({ revision: candidate }), undefined, {}, 'ru')
@@ -584,10 +584,10 @@ it('creates one required title with its Russian caption, an English fallback and
   expect(doc.settings.implicitName).toBe(false)
   expect(doc.fields).not.toHaveProperty('name')
   expect(doc.fields.orderNumber).toEqual({ type: 'short_text', settings: { label: 'Order number', required: true } })
-  expect(doc.settings.translations.ru.fields).toMatchObject({
-    orderNumber: 'Номер заказа', scheduleStart: 'Начало', scheduleDeadline: 'Срок',
-  })
-  expect(doc.fields.scheduleStart.settings.label).toBe('Start')
+  expect(doc.settings.translations.ru.fields).toEqual({ orderNumber: 'Номер заказа' })
+  expect(doc.settings).toMatchObject({ calendarEnabled: true, tasksEnabled: true })
+  expect(doc.settings).not.toHaveProperty('scheduleStartField')
+  expect(Object.keys(doc.fields)).toEqual(['orderNumber'])
 })
 
 it('coalesces settings and sends an edit made during publication against the acknowledged revision', async () => {
