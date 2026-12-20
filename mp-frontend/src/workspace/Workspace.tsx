@@ -496,7 +496,7 @@ function WorkspaceContent({ session, appearance }: Props) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <SettingsTabs section={sectionTabs} directory={sectionTabs?.id === 'access'} current={currentPage} go={go} dark={dark}
           endActions={currentPage && sectionTabs && (currentPage === 'transfer-history' || currentPage === 'environment' ||
-            sectionTabs.id === 'integrations' && allowed('apiKeys', 'read'))
+            (currentPage === 'integrations' || currentPage === 'webhooks') && allowed('apiKeys', 'read'))
             ? <SettingsSearch key={currentPage} scope={currentPage} dark={dark} locale={locale} />
             : sectionTabs?.id === 'access' && admin && (currentPage === 'User' || !canVisit('User')) && <Accounts {...screen} />}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
@@ -530,8 +530,9 @@ function WorkspaceContent({ session, appearance }: Props) {
               <Integrations {...screen} key={object} outgoing={object === 'webhooks'} admin={admin}
                 canCreate={object === 'integrations' && allowed('apiKeys', 'create')}
                 canRead={allowed('apiKeys', 'read')} canManage={allowed('apiKeys', 'update')} /> :
-            object === 'storage' && canVisit(object) ?
-              <Storage {...screen} canRead={allowed('storage', 'read')} canManage={allowed('storage', 'update')} /> :
+            (object === 'storage' || object === 'storage-connections') && canVisit(object) ?
+              <Storage {...screen} key={object} go={go} catalog={object === 'storage-connections'}
+                canRead={allowed('storage', 'read')} canManage={allowed('storage', 'update')} /> :
             object === 'environment' && canVisit(object) ? <Environment dark={dark} /> :
             object === 'audit' && canVisit(object) ? <Audit {...screen} /> :
             object === 'jobs' && canVisit(object) ?

@@ -228,6 +228,8 @@ An integration must be able to discover [its authorized API](architecture/GO_OPE
 
 ### File storage in the Go backend
 
+**Integrations → Storage** must provide a [shared connection catalog](architecture/GO_STORAGE.md#connection-catalog) with three provider tiles per row on wide screens and accessible commands on narrow screens. Users with update access can add multiple destinations per service without changing assignments. Keep all existing connections, including local folders and Yandex Disk. Require explicit confirmation for removal and protect the built-in disk and all destinations still in use. A storage reader can inspect the list and assignments without gaining permission to change them.
+
 Files, backups and logs must each have a primary destination and may have one parallel replica. All three can reuse any configured connection with isolated directories. With two destinations either successful write is sufficient once the missing copy is durably scheduled. Log the first failure and alert the administrator in the log after an unresolved hour. Access to upload and download must be authorized independently for each purpose. During Google Drive and Yandex Disk setup, a storage administrator must be able to browse nested folders, select a destination and create a folder using the provider credentials. See [file storage](architecture/GO_STORAGE.md) for the API, adapter and CLI contracts.
 
 Both record APIs must support [file and image fields](architecture/GO_ATTACHMENTS.md). The browser must also support draft uploads, discussion files and personal avatars. Saving the owning resource binds its files atomically. An abandoned upload must expire without removing a saved file or a live draft attachment.
