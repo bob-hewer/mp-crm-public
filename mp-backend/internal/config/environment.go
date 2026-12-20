@@ -99,10 +99,6 @@ func (s *startup) public(name, fallback string) string {
 	value, source := s.lookup(name, fallback)
 	row := Variable{Name: name, Source: source, Value: &value, Default: &fallback, Apply: "restart"}
 	switch name {
-	case "COMPOSE_PROJECT_NAME", "COMPOSE_FILE", "MP_CRM_IMAGE_REPOSITORY", "MP_CRM_IMAGE_TAG", "POSTGRES_PORT", "REDIS_PUBLISH_PORT":
-		row.Apply = "deployment"
-	case "MP_CRM_HOST", "HTTP_PORT", "HTTP_TRUSTED_ORIGIN":
-		row.Apply = "address"
 	case "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES":
 		row.Unit = "minutes"
 	case "MAX_UPLOAD_SIZE_MIB":
@@ -111,7 +107,7 @@ func (s *startup) public(name, fallback string) string {
 		row.Unit = "attempts"
 	}
 	switch name {
-	case "HTTP_TRUSTED_ORIGIN", "METADATA_DIR", "STORAGE_DIR", "POSTGRES_PORT", "REDIS_PUBLISH_PORT":
+	case "HTTP_TRUSTED_ORIGIN", "METADATA_DIR", "STORAGE_DIR":
 		if value == "" {
 			row.Source = "default"
 			row.Value = row.Default
@@ -131,6 +127,10 @@ func (s *startup) secret(name string) string {
 // Environment describes the running process, even if its inputs change later.
 func (c Config) Environment(stateDir string) []Variable {
 	rows := slices.Clone(c.environment)
+	// A supplied origin wins even when its value equals the computed one.
+	derivedOrigin := slices.ContainsFunc(rows, func(row Variable) bool {
+		return row.Name == "HTTP_TRUSTED_ORIGIN" && row.Source == "default"
+	})
 	for i := range rows {
 		r := &rows[i]
 		if r.Configured != nil {
@@ -146,6 +146,11 @@ func (c Config) Environment(stateDir string) []Variable {
 		switch r.Name {
 		case "HTTP_TRUSTED_ORIGIN":
 			r.Value = new(c.HTTPTrustedOrigin)
+			r.Apply = "address"
+		case "MP_CRM_HOST", "HTTP_PORT":
+			if derivedOrigin {
+				r.Apply = "address"
+			}
 		case "XDG_STATE_HOME":
 			if !filepath.IsAbs(*r.Value) {
 				r.Source = "default"
@@ -173,16 +178,7 @@ func (c Config) Environment(stateDir string) []Variable {
 	return rows
 }
 
-// Compose imports the installation file into the server process. These are
-// the supported inputs to the shipped service manifests and source installer.
-func (s *startup) deployment(path string, postgresPort, redisPort int) {
-	s.public("COMPOSE_PROJECT_NAME", "")
-	s.public("COMPOSE_FILE", "")
-	s.public("MP_CRM_IMAGE_REPOSITORY", "")
-	s.public("MP_CRM_IMAGE_TAG", "")
-	s.public("POSTGRES_PORT", strconv.Itoa(postgresPort))
-	s.public("REDIS_PUBLISH_PORT", strconv.Itoa(redisPort))
-
+func (s *startup) processPaths(path string) {
 	// The config file selector, XDG directories and rclone CA paths are read
 	// directly from the process. A native dotenv file cannot override them.
 	process := startup{original: s.original, frozen: s.frozen}

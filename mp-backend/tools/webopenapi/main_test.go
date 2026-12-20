@@ -73,6 +73,10 @@ func TestWebContract(t *testing.T) {
 			dump(read["security"]) != `[{"session":[]}]` || !strings.Contains(dump(schemas["InstallationVariable"]), "configured") {
 			t.Fatal("missing administrator-only browser schema or secret state")
 		}
+		apply := schemas["InstallationVariable"]["properties"].(obj)["apply"].(obj)["enum"].([]string)
+		if slices.Contains(apply, "deployment") || !slices.Contains(apply, "address") {
+			t.Fatal("expected a trusted origin change without external deployment controls")
+		}
 		save := op("/admin/environment", "put")
 		if dump(save["security"]) != `[{"csrf":[],"session":[]}]` ||
 			!strings.Contains(dump(save["requestBody"]), "InstallationChanges") ||

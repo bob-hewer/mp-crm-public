@@ -78,7 +78,9 @@ func TestAdministratorAppliesOnlyValidatedOAuthChanges(t *testing.T) {
 	request("PUT", "wrong", batch, 403)
 	request("PUT", "session-csrf", strings.Replace(batch, `"name":"GOOGLE_OAUTH_CLIENT_SECRET"`, `"name":"YANDEX_OAUTH_CLIENT_SECRET","name":"GOOGLE_OAUTH_CLIENT_SECRET"`, 1), 400)
 	request("PUT", "session-csrf", strings.Replace(batch, `"value":"updated"`, `"value":"updated","reset":false`, 1), 400)
-	request("PUT", "session-csrf", strings.Replace(batch, "GOOGLE_OAUTH_CLIENT_ID", "HTTP_PORT", 1), 400)
+	for _, name := range []string{"HTTP_PORT", "COMPOSE_FILE", "POSTGRES_PORT"} {
+		request("PUT", "session-csrf", strings.Replace(batch, "GOOGLE_OAUTH_CLIENT_ID", name, 1), 400)
+	}
 	_, problem := request("PUT", "session-csrf", strings.Replace(batch, "new-private", "invalid private", 1), 400)
 	if !strings.Contains(problem, "GOOGLE_OAUTH_CLIENT_SECRET") {
 		t.Fatal("missing safe field diagnostic")
@@ -106,7 +108,7 @@ func TestAdministratorReadsOnlySupportedStartupValues(t *testing.T) {
 	for key, value := range map[string]string{
 		"DB_USER": "startup-user", "REDIS_PASSWORD": "redis-secret",
 		"HTTP_ENABLED": "true", "HTTP_TRUSTED_ORIGIN": "https://CRM.example.com:443",
-		"UNRELATED": "private-value",
+		"UNRELATED": "private-value", "COMPOSE_PROJECT_NAME": "host-project", "REDIS_PUBLISH_PORT": "15379",
 	} {
 		t.Setenv(key, value)
 	}
@@ -129,7 +131,8 @@ func TestAdministratorReadsOnlySupportedStartupValues(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store, no-transform" {
 		t.Fatalf("expected non-cacheable configuration, status %d", w.Code)
 	}
-	for _, hidden := range []string{"file-secret", "redis-secret", "OTHER", "UNRELATED", "file-private", "private-value", "subsequent-user", "file-user"} {
+	for _, hidden := range []string{"file-secret", "redis-secret", "OTHER", "UNRELATED", "file-private", "private-value", "subsequent-user", "file-user",
+		"COMPOSE_PROJECT_NAME", "host-project", "REDIS_PUBLISH_PORT"} {
 		if strings.Contains(w.Body.String(), hidden) {
 			t.Fatal("exposed a private or inactive setting")
 		}
