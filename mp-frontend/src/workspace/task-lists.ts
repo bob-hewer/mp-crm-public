@@ -8,7 +8,7 @@ import type { CatalogItem, Schema } from './schema'
 import { editableTaskField, taskName, taskScopes, type TaskChange } from './task-model'
 import { personalLayout } from './task-folders'
 import { taskOrder } from './task-order'
-import { useTaskRights } from './task-rights'
+import { usePageRights } from './page-rights'
 
 export const weekPeriods = ['today', 'calendar'] as const
 export type WeekPeriod = typeof weekPeriods[number]
@@ -99,7 +99,7 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
   const editable = available && editableTaskField(available, 'position', false) ? available : undefined
   const pages = []
   if (available) for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
-  const { grants } = useTaskRights(available, pages, csrfToken)
+  const { grants } = usePageRights(available, pages, csrfToken)
   const shared = new Map<string | null, RecordRow[]>()
   const lists = rows.map(row => {
     const entry = listEntry(row)

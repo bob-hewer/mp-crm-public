@@ -56,6 +56,9 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 	if err != nil {
 		return records.QueryPage{}, err
 	}
+	if q.LiveList {
+		t.enableLiveRules(object, &plan)
+	}
 	return t.pageFromSelection(object, q, plan)
 }
 

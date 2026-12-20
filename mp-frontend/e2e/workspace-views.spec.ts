@@ -1096,6 +1096,144 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await expect(page.getByRole('article')).toContainText('First')
 })
 
+test('CRM List keeps the selection, order and position across short pages and adjacent cards', async ({ page }) => {
+  await page.setViewportSize({ width: 1850, height: 820 })
+  await savedRowViews(page)
+  const orders = Array.from({ length: 215 }, (_, index) => ({
+    id: String(index).padStart(8, '0') + id.slice(8), version: 1, values: { name: 'Order ' + index },
+  }))
+  const cursors: string[] = []
+  await page.route('**/api/web/records/Order/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Order/capabilities', route => {
+    const { ids } = route.request().postDataJSON()
+    expect(ids.length).toBeLessThanOrEqual(200)
+    return route.fulfill({ json: { revision: 'r', items: orders.filter(row => ids.includes(row.id)).map(({ id, version }) => ({ id, version, actions })) } })
+  })
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let record: string | undefined
+    let selection = 0
+    socket.onMessage(message => {
+      const body = JSON.parse(String(message))
+      if (!body.query) return
+      record ??= body.id
+      const items = record ? orders.filter(order => order.id === record) : orders.slice(0, 36)
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), nextCursor: record ? '' : 'after36' } }))
+    })
+  })
+  await page.route('**/api/web/records/Order/query', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ includeRuleStates: true, limit: 50 })
+    expect(body).not.toHaveProperty('offset')
+    cursors.push(body.cursor)
+    const start = Number(body.cursor.slice(5))
+    const end = start + (start === 86 ? 28 : 50)
+    return route.fulfill({ json: { items: orders.slice(start, end), nextCursor: end < orders.length ? 'after' + end : undefined } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'List' }).click()
+  const list = page.getByRole('tabpanel', { name: 'List' })
+  const rows = list.locator('li[data-record]')
+  await expect(rows).toHaveCount(36)
+  await page.getByRole('button', { name: 'Select records' }).click()
+  await rows.first().getByRole('checkbox').check()
+  for (const count of [86, 114, 164, 214, 215]) {
+    await rows.last().scrollIntoViewIfNeeded()
+    await expect(rows).toHaveCount(count)
+  }
+  expect(await rows.evaluateAll(items => items.map(row => row.getAttribute('data-record')))).toEqual(orders.map(order => order.id))
+  const row = rows.nth(163)
+  await row.scrollIntoViewIfNeeded()
+  await row.getByRole('checkbox').check()
+  const position = () => row.evaluate(element => element.getBoundingClientRect().top)
+  const top = await position()
+  await row.getByRole('button', { name: 'Order 163' }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  const title = card.locator('[data-card-title]').getByRole('textbox')
+  await expect(title).toHaveValue('Order 163')
+  await card.getByRole('button', { name: 'Next record' }).click()
+  await expect(title).toHaveValue('Order 164')
+  await page.goBack()
+  await expect(card).toHaveCount(0)
+  await expect.poll(position).toBe(top)
+  await expect(row.getByRole('checkbox')).toBeChecked()
+  await expect(rows.first().getByRole('checkbox')).toBeChecked()
+  expect(cursors).toEqual(['after36', 'after86', 'after114', 'after164', 'after214'])
+  // A settings route unmounts the list. Back must use fresh authorized pages
+  // to restore the position, without reviving the former bulk selection.
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox', { name: 'Search' }).fill('time zone')
+  await dialog.getByRole('option', { name: /Time zone.*Personal settings/ }).click()
+  await expect(page.getByRole('combobox', { name: 'Time zone' })).toBeInViewport()
+  await page.goBack()
+  await expect(row).toBeInViewport()
+  await expect.poll(position).toBe(top)
+  await expect(rows.first().getByRole('checkbox')).toHaveCount(0)
+})
+
+test('CRM List changes search, filters and sort without admitting an old continuation', async ({ page }) => {
+  await savedRowViews(page)
+  const quick = { id: galleryId, name: 'Named', smartFilter: true, filter: { field: 'stage', op: 'eq', value: 'new' } }
+  await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
+    items: [{ id: listId, name: 'List' }, quick].map(view => ({ ...view, scope: 'personal', version: 1, editable: true })),
+    preferences: { version: 0, defaultId: listId, favorites: [quick.id] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  const orders = Array.from({ length: 32 }, (_, index) => ({
+    id: String(index).padStart(8, '0') + id.slice(8), version: 1, values: { name: 'Order ' + index },
+  }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      if (!query) return
+      expect(query.offset).toBe(0)
+      expect(query.cursor).toBeUndefined()
+      const active = query.sort?.length ? 'sorted' : query.filter ? 'filtered' : query.search ? 'found' : 'initial'
+      const items = orders.map(row => ({ ...row, values: { name: row.values.name + ' ' + active } }))
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), nextCursor: active } }))
+    })
+  })
+  const requests: string[] = []
+  let finish!: () => void
+  const hold = new Promise<void>(resolve => { finish = resolve })
+  await page.route('**/api/web/records/Order/query', async route => {
+    const { cursor, search, sort, filter } = route.request().postDataJSON()
+    requests.push(cursor)
+    if (cursor !== 'initial') expect(search).toBe('Order')
+    if (cursor === 'initial') await hold
+    if (cursor === 'filtered' || cursor === 'sorted') expect(filter).toEqual(quick.filter)
+    if (cursor === 'sorted') expect(sort).toEqual([{ field: 'name' }])
+    return route.fulfill({ json: { items: [{ id, version: 1, values: { name: 'Tail ' + cursor } }] } })
+  })
+  await page.goto('/crm/Order')
+  const list = page.getByRole('tabpanel', { name: 'List' })
+  const rows = list.locator('li[data-record]')
+  const tail = async (key: string) => {
+    await expect(rows.first()).toHaveText('Order 0 ' + key)
+    await expect(rows.first()).toBeInViewport()
+    await expect(rows).toHaveCount(32)
+    await rows.last().scrollIntoViewIfNeeded()
+    await expect.poll(() => requests.at(-1)).toBe(key)
+    if (key !== 'initial') await expect(rows.last()).toHaveText('Tail ' + key)
+  }
+  await tail('initial')
+  await filterView(page, 'Order')
+  await tail('found')
+  finish()
+  await page.getByRole('group', { name: 'Quick filters' }).getByRole('button', { name: 'Named' }).click()
+  await tail('filtered')
+  await page.getByRole('button', { name: 'Sort order' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Add field' }).click()
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await tail('sorted')
+  await expect(rows).toHaveCount(33)
+  expect(requests).toEqual(['initial', 'found', 'filtered', 'sorted'])
+})
+
 test('a CRM list groups by a single choice, keeps empty rows and reorders only within a group', async ({ page }) => {
   const snapshot = await savedRowViews(page)
   const stage = { ...fields.stage, settings: { label: 'Order stage', options: [

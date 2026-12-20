@@ -18,7 +18,7 @@ type ListQuery = {
 }
 type DirectoryPosition = { search: string; offset: number; top: number }
 export const ListQueries = createContext<{
-  entry: string; queries: Map<string, ListQuery>; directories: Map<string, DirectoryPosition>
+  entry: string; tasks: ListPosition; queries: Map<string, ListQuery>; directories: Map<string, DirectoryPosition>
 } | undefined>(undefined)
 
 function useTerms() {
@@ -30,9 +30,10 @@ const LocalSearchContext = createContext<ReturnType<typeof useTerms> | null>(nul
 // Settings tabs can switch objects, unmounting their tables. Keep search text
 // in this workspace only, outside history, persisted views and session storage.
 export function LocalSearchProvider({ children, entry = '' }: { children: ReactNode; entry?: string }) {
+  const [tasks] = useState<ListPosition>({})
   const [queries] = useState(() => new Map<string, ListQuery>())
   const [directories] = useState(() => new Map<string, DirectoryPosition>())
-  return <ListQueries value={{ entry, queries, directories }}>
+  return <ListQueries value={{ entry, tasks, queries, directories }}>
     <LocalSearchContext value={useTerms()}>{children}</LocalSearchContext>
   </ListQueries>
 }

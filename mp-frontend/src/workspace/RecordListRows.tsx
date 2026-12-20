@@ -1,12 +1,12 @@
 import { displayAttributes, displayProjection, displayValues, projectionKeys } from './display-path'
-import { hashKey, useMutation } from '@tanstack/react-query'
+import { hashKey, useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { IconLayoutSidebarRight, IconTrash } from '@tabler/icons-react'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { recordAvatar } from '../record-images'
 import { useLiveRecords, type LiveQuery, type LiveRecords } from '../record-live'
-import { createRecordPatcher, RecordRequestError, type RecordRow } from '../records'
+import { createRecordPatcher, page as recordPage, RecordRequestError, request, type RecordRow } from '../records'
 import { relationBinding } from '../relations'
 import { moveVisibleRecord } from '../ui/records/SortableRecords'
 import { ButtonControl } from '../ui/ActionControls'
@@ -30,6 +30,8 @@ import { useTableCell } from './useTableCell'
 import { useTableTotals } from './useTableTotals'
 import type { galleryImage, ViewSettings } from './record-view-settings'
 import { quiet, useCapabilities, useLabels, type Screen } from './runtime'
+import { listAccessLost, ListViewport } from './ListViewport'
+import { usePageRights } from './page-rights'
 import { ListLine, RecordPriority } from './ListLine'
 import { listGrouping } from './list-model'
 import { useTaskEditor } from './TaskEditor'
@@ -155,7 +157,57 @@ function selectAll({ checked, check, dark }: Props, label: string, rows: RecordR
 
 const rowId = (row: RecordRow) => row.id
 
-function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] }) {
+type ListPart = z.infer<typeof recordPage>
+
+function ContinuousList({ source, live, query }: { source: Props; live: LiveRecords; query: LiveQuery }) {
+  const { schema, csrfToken } = source
+  const first = useMemo<ListPart>(() => ({ items: live.rows, nextCursor: live.nextCursor }), [live])
+  // The socket supplies the first page. On a live update rebuild the loaded
+  // chain from that snapshot and commit it together, even if its boundary moved.
+  const instance = useId()
+  const result = useInfiniteQuery({
+    ...quiet, queryKey: ['crm', 'list', schema.object, instance, query], initialPageParam: '',
+    initialData: { pages: [first], pageParams: [''] }, refetchOnMount: false,
+    queryFn: async ({ pageParam: cursor, signal }): Promise<ListPart> => {
+      if (!cursor) return first
+      const body = { ...query, cursor, includeRuleStates: true }
+      const page = recordPage.parse(await request('records/' + schema.object + '/query', { method: 'POST', body, csrfToken }, signal))
+      if (page.nextCursor === cursor) throw new RecordRequestError(409)
+      return page
+    },
+    getNextPageParam: (page, _, _cursor, cursors) =>
+      page.nextCursor && !cursors.includes(page.nextCursor) ? page.nextCursor : undefined,
+  })
+  const denied = listAccessLost(result.error)
+  const previous = useRef(live)
+  useEffect(() => {
+    if (denied) {
+      source.status('revoked')
+      source.onVisibleOrder?.([])
+      return
+    }
+    if (previous.current === live) return
+    previous.current = live
+    void result.refetch()
+  }, [live, result.refetch, denied, source.status, source.onVisibleOrder])
+  // Apply a standalone live page synchronously, including visibility changes.
+  const pages = useMemo(() => result.data.pages.length > 1 && first.nextCursor ? result.data.pages : [first],
+    [result.data.pages, first])
+  const rows = useMemo(() => {
+    const byId = new Map<string, RecordRow>()
+    for (const page of pages) for (const row of page.items) byId.set(row.id, row)
+    return [...byId.values()]
+  }, [pages])
+  if (denied) return null
+  const more = result.isRefetchError ? () => void result.refetch()
+    : result.hasNextPage ? () => void result.fetchNextPage({ cancelRefetch: false }) : undefined
+  return <ListViewport dark={source.dark} pages={pages.length} loading={result.isFetching} more={more} error={result.error}
+    scroll={source.scroll} criteria={hashKey(['list', query])}>
+    <LoadedList source={source} rows={rows} pages={pages} />
+  </ListViewport>
+}
+
+function LoadedList({ source, rows, pages }: { source: Props; rows: readonly RecordRow[]; pages: ListPart[] }) {
   const { action, t, problem, i18n } = useLabels(source.dark)
   const editor = useTaskEditor(source)
   const { schema, parentField: key, rowOrder, reorderRows, csrfToken } = source
@@ -171,9 +223,11 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
   const tags = schema.tagField
   const tagEdit = source.layout === 'twoLines' && tags && source.fields.includes(tags) && schema.fields[tags]?.update
   const needGrants = check || source.canUpdate && (schema.object === 'Task' || tagEdit)
-  const grants = useCapabilities(source, needGrants ? rows.map(rowId) : [], false, rows.map(row => row.version))
+  const { rights, grants } = usePageRights(needGrants ? schema : undefined, pages, csrfToken)
+  const failed = rights.find(page => page.isError)
+  const pending = rights.some(page => page.isFetching)
   const toggle = useTaskToggle({ schema, csrfToken, show: editor.show, conflict: source.reloadRows,
-    current: id => ({ row: rows.find(row => row.id === id), grant: grants.data?.find(entry => entry.id === id) }) })
+    current: id => ({ row: rows.find(row => row.id === id), grant: grants.get(id) }) })
   const move = useMutation({
     ...quiet,
     mutationFn: async ({ row, parent }: { row: RecordRow; parent?: RecordRow; order?: string[] }) => {
@@ -191,12 +245,13 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
     return typeof value === 'string' ? value : undefined
   }
   function canMove(row: RecordRow) {
-    if (!binding?.id || !key || !check || move.isPending || grants.isError) return false
+    if (!binding?.id || !key || !check || move.isPending || failed) return false
     const rule = row.ruleStates?.[key]
-    // Never detach an inaccessible or off-page parent by treating it as a root.
+    // Never detach an inaccessible or unloaded parent by treating it as a root.
     if (rule?.visible === false || rule?.editable === false || !Object.hasOwn(row.values, binding.id) ||
       row.values[binding.id] != null && !rows.some(item => item.id === parentId(row))) return false
-    return !!grants.data?.some(item => item.id === row.id && item.version === row.version && item.actions.includes('update') && item.actions.includes('relate'))
+    const grant = grants.get(row.id)
+    return grant?.version === row.version && grant.actions.includes('update') && grant.actions.includes('relate')
   }
   function reorder(row: RecordRow, visible: readonly RecordRow[], index: number, parent?: RecordRow) {
     const next = moveVisibleRecord(data, row.id, visible.map(rowId), index, rowId)
@@ -217,9 +272,9 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
     rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,
     children: (row: RecordRow, branch?: ReactNode) => {
       const title = headline(source, row).title
-      const grant = grants.data?.find(item => item.id === row.id && item.version === row.version)
-      const checking = grants.isFetching || schema.object === 'Task' && toggle.pending.has(row.id)
-      const access = checking ? 'checking' : !grants.isError && grant?.actions.includes('update') ? 'granted' : 'denied'
+      const grant = grants.get(row.id)?.version === row.version ? grants.get(row.id) : undefined
+      const checking = !grant && pending || schema.object === 'Task' && toggle.pending.has(row.id)
+      const access = checking ? 'checking' : grant?.actions.includes('update') ? 'granted' : 'denied'
       const completion = schema.object === 'Task' ? taskLineCompletion(schema, row, grant, {
         dark: source.dark, toggle: toggle.toggle, busy: editor.busy || checking, text: key => i18n._('tasks.' + key),
       }) : undefined
@@ -228,13 +283,13 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
         selection={selection(source, row, title)} completion={completion} branch={branch} onOpen={() => open(row)} />
     },
   }
-  const error = move.error ?? grants.error
+  const error = move.error ?? failed?.error
   return <>
     {!!error && <div className="flex items-center gap-2">
       <Alert dark={source.dark} tone="error" title={problem(error)} />
       <ButtonControl label={t('reload')} appearance={action} onClick={() => {
         if (move.isError) source.reloadRows()
-        else void grants.refetch()
+        else for (const page of rights) if (page.isError) void page.refetch()
       }} />
     </div>}
     {editor.content}
@@ -266,7 +321,8 @@ function usePageMemory(props: Props) {
   const temporary = temporaryPages(props)
   const storage = useWorkspaceStorage()
   const name = 'pages.' + schema.object + '.' + mode + '.' + pageKey
-  const initialPages = useMemo(() => pageKey ? storage.read(name, pageStarts) : undefined, [storage, name, pageKey])
+  const initialPages = useMemo(() => mode === 'gallery' && pageKey ? storage.read(name, pageStarts) : undefined,
+    [mode, storage, name, pageKey])
   function onPagesChange(starts: number[]) {
     temporary.remember(starts)
     if (pageKey) storage.write(name, starts.length > 1 ? starts : undefined)
@@ -286,21 +342,25 @@ function Page(props: Props) {
   const { initialPages, onPagesChange } = usePageMemory(props)
   // Keep the list subscription until the gallery's image projection is known.
   // A fresh tab waits for the layout before opening its first live window.
-  const [history, setHistory] = useState({ key: imagePending ? null : query, offsets: initialPages ?? [0] })
+  const [history, setHistory] = useState({ key: imagePending ? null : query, watch: mode === 'list',
+    offsets: mode === 'gallery' ? initialPages ?? [0] : [0] })
   const key = imagePending ? history.key : query
   const signature = hashKey([key])
   const changed = signature !== hashKey([history.key])
-  const offsets = history.key && changed ? [0] : history.offsets
-  if (changed) setHistory({ key, offsets })
+  // Gallery can reuse an identical first page, including its subscription.
+  // Its offset navigation is independent from List's cursor chain.
+  const watch = mode === 'list' || !changed && history.watch
+  const offsets = history.key && changed || mode === 'list' && history.offsets.length > 1 ? [0] : history.offsets
+  if (changed || watch !== history.watch || offsets !== history.offsets) setHistory({ key, offsets, watch })
   const offset = offsets.at(-1)!
-  const request = key && { ...key, offset }
+  const request: LiveQuery | null = key && { ...key, offset, watchContinuation: watch && !offset || undefined }
   const live = useLiveRecords(request && { object: schema.object, csrfToken, query: request,
     onReset: reason => { if (reason !== 'invalid') refresh() } })
   // A new query can leave the old live snapshot available until its replacement arrives.
   const current = imagePending || live.status === 'ready' && hashKey([live.query]) !== hashKey([request]) ? 'connecting' : live.status
   useLayoutEffect(() => {
-    if (current !== 'ready') return
-    if (offset && !live.rows.length) setHistory({ key, offsets: [0] })
+    if (current !== 'ready' || mode === 'list') return
+    if (offset && !live.rows.length) setHistory({ key, watch: false, offsets: [0] })
     else onPagesChange(offsets)
   }, [signature, current, offsets, live.rows.length, props.pageKey])
   useEffect(() => { status(current) }, [current, status, mode])
@@ -309,10 +369,11 @@ function Page(props: Props) {
     else if (mode === 'gallery') props.onVisibleOrder?.(live.rows.map(row => row.id))
   }, [current, mode, props.onVisibleOrder, live.rows])
   if (current !== 'ready') return current === 'connecting' ? <ShellLoading>{t('loading')}</ShellLoading> : null
+  if (mode === 'list') return <ContinuousList key={signature} source={props} live={live} query={query} />
   return <>
     <div key={offset} className="min-h-0 flex-1 overflow-auto">
       {!live.rows.length ? <p role="status" className="py-6 text-center text-muted">{t('empty')}</p> :
-        mode === 'list' ? <ListPage source={props} rows={live.rows} /> : <RecordGrid label={props.label} panel={props.galleryPanel}>
+        <RecordGrid label={props.label} panel={props.galleryPanel}>
           {live.rows.map(row => {
             const { key, title } = headline(props, row)
             const avatar = image && row.ruleStates?.[image.field]?.visible !== false
@@ -333,9 +394,9 @@ function Page(props: Props) {
     </div>
     {(offset > 0 || live.nextCursor) && <div className="flex items-center justify-between gap-2">
       <ButtonControl label={t('back')} appearance={action} disabled={!offset}
-        onClick={() => setHistory({ key, offsets: offsets.slice(0, -1) })} />
+        onClick={() => setHistory({ key, watch: false, offsets: offsets.slice(0, -1) })} />
       <ButtonControl label={t('forward')} appearance={action} disabled={!live.nextCursor || !live.rows.length}
-        onClick={() => setHistory({ key, offsets: [...offsets, offset + live.rows.length] })} />
+        onClick={() => setHistory({ key, watch: false, offsets: [...offsets, offset + live.rows.length] })} />
     </div>}
   </>
 }

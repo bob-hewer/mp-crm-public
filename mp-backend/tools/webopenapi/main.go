@@ -178,6 +178,9 @@ func generate(origin string, raw []byte) (obj, error) {
 				out["description"] = "Use search for a title substring or tag for an exact system tag key. Only tag results support continuation and include readable records from dedicated workspaces such as Tasks."
 				out["requestBody"] = obj{"required": true, "content": jsonContent(obj{"oneOf": []any{ref("RecordSearch"), ref("TagSearch")}})}
 			}
+			if path == "/api/v1/records/{object}/query" && method == "post" {
+				out["requestBody"] = obj{"required": true, "content": jsonContent(obj{"oneOf": []any{ref("RecordQuery"), ref("ListContinuation")}})}
+			}
 			if path == "/api/v1/records/{object}/bulk" && method == "post" {
 				out["requestBody"] = obj{"required": true, "content": jsonContent(ref("BrowserBatchCommand"))}
 			}
