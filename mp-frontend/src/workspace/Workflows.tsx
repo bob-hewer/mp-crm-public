@@ -25,7 +25,7 @@ import { useAfterAutosave, useSettingsDraft } from './AutosaveNavigation'
 import { publishedActions, runSchema, usePublishedActions, WorkflowDialog, workflowNodeTitle } from './Actions'
 import { Choice } from './BuilderFields'
 import { WorkflowTriggerSettings } from './WorkflowTriggerSettings'
-import { describeStep, Entry, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
+import { describeStep, Entry, useWorkflowCatalog, useWorkflowLabels, workflowObjectLabel } from './WorkflowFields'
 import { WorkflowIntegrations } from './WorkflowIntegration'
 import { WorkflowHistory } from './WorkflowHistory'
 import { WorkflowBlockIcon } from './WorkflowBlock'
@@ -294,7 +294,7 @@ function List(props: Props & { tab: string }) {
   const inUse = change.error instanceof RecordRequestError && change.error.code === 'record_in_use'
   const busy = change.isPending || list.isFetching
   const title = (row: Row) => row.label || w('noLabel')
-  const object = (row: Row) => items.find(item => item.object === row.object)?.label || w('unavailableObject')
+  const object = (row: Row) => workflowObjectLabel(items, row.object, w)
   const status = (row: Row) => {
     if (actionsOnly) return w(row.published ? 'published' : 'inactive')
     return row.published ? w('published') + ' · ' + row.published : w(row.previousVersion ? 'inactive' : 'draft')
@@ -314,7 +314,7 @@ function List(props: Props & { tab: string }) {
     { id: 'process', header: w('key'), cell: ({ row }) => row.original.process },
     { id: 'scope', header: w('scope'), cell: ({ row }) => row.original.scope && w(row.original.scope) },
     { id: 'placements', header: w('actionPlacement'), cell: ({ row }) => row.original.placements?.map(w).join(' · ') },
-    { id: 'position', header: w('position'), cell: ({ row }) => row.original.button?.position ?? 0 },
+    { id: 'position', header: w('position'), cell: ({ row }) => row.original.placements?.includes('button') ? row.original.button?.position ?? 0 : null },
   )
   else columns.push({ id: 'revision', header: w('revision'), cell: ({ row }) => row.original.revision })
   columns.push({ id: 'status', header: w(actionsOnly ? 'automation' : 'status'), cell: ({ row }) => status(row.original) })

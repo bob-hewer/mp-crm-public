@@ -55,18 +55,22 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
     count(previous => previous + 1)
     return () => count(previous => previous - 1)
   }, [])
+  const button = settings.placements?.includes('button')
+  const api = settings.placements?.includes('api')
   const pick = !source && canReadGraph
   const list = useWorkflowCatalog(pick)
   const targets = !pick || list.isError ? [] : list.data?.pages.flatMap(page => page.items) ?? []
   const row = targets.find(item => item.key === process)
   // Take input defaults only when choosing a process. Editing an existing
   // action must never read or submit the graph, including an unfinished one.
+  const needDefaults = !!api && pick && !!row?.hasPublishedInputs
   const inputs = useQuery({
-    ...quiet, queryKey: ['crm', 'workflow', subject, process, true], enabled: pick && !!row?.hasPublishedInputs,
+    ...quiet, queryKey: ['crm', 'workflow', subject, process, true], enabled: needDefaults,
     queryFn: async ({ signal }) => draftSchema.parse(await request('admin/workflows/' + workflowKey.parse(process), { method: 'GET' }, signal)),
   })
-  const defaults = pick && row?.hasPublishedInputs && inputs.data ? (inputs.data.publishedInputs ?? inputs.data.definition).parameters : undefined
-  const values = { ...settings, parameters: settings.parameters ?? defaults }
+  const defaults = needDefaults && inputs.data ? (inputs.data.publishedInputs ?? inputs.data.definition).parameters : undefined
+  const values = { ...settings, button: button ? settings.button : undefined, parameters: api ? settings.parameters ?? defaults : undefined }
+  const inputError = needDefaults && inputs.error
   const validKey = workflowKey.safeParse(key).success
   const validProcess = workflowKey.safeParse(process).success
   const dirty = settings !== original || !source && (!!key || !!process)
@@ -83,7 +87,7 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
   })
   const edit = (patch: Partial<Settings>) => { save.reset(); set(previous => ({ ...previous, ...patch })) }
   const ready = validKey && validProcess && (!pick || !!row) && !!settings.label.trim() && !!settings.object && !!settings.scope &&
-    !!settings.placements?.length && !unfinished && (!pick || !inputs.isFetching && !inputs.isError)
+    !!settings.placements?.length && !unfinished && (!needDefaults || !inputs.isFetching && !inputError)
   const issue = save.error instanceof RecordRequestError && save.error.workflowIssue
   const changed = dirty || unfinished > 0
   usePageAutosave(changed || save.isPending, true)
@@ -96,9 +100,11 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
     {save.error && <Alert inline tone="error" dark={dark} title={issue ? w('invalid') : problem(save.error)}
       description={issue ? workflowIssueLabel(issue.input, w) : undefined} />}
     <fieldset disabled={!writable || save.isPending} className="grid min-w-0 gap-2">
-      <Entry dark={dark} label={w('actionName')} required value={settings.label} change={label => edit({ label })} />
-      <Entry dark={dark} label={w('actionKey')} required value={key} disabled={!!source}
-        change={value => { save.reset(); setKey(value) }} issue={key && !validKey ? w('keyRules') : undefined} />
+      <div className="grid min-w-0 grid-cols-2 gap-2.5">
+        <Entry dark={dark} label={w('actionName')} required value={settings.label} change={label => edit({ label })} />
+        <Entry dark={dark} label={w('actionKey')} required value={key} disabled={!!source}
+          change={value => { save.reset(); setKey(value) }} issue={key && !validKey ? w('keyRules') : undefined} />
+      </div>
       {pick ? <>
         <Choice dark={dark} label={w('automation')} value={process} items={targets.map(item => item.key)}
           display={value => {
@@ -108,24 +114,26 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
             const target = targets.find(item => item.key === value)
             if (!target) return
             select(value)
-            edit({ object: target.publishedObject || target.object, scope: target.publishedScope || target.scope || 'object' })
+            edit({ parameters: undefined, object: target.publishedObject || target.object, scope: target.publishedScope || target.scope || 'object' })
           }} />
-        {(list.error || inputs.error) && <Alert inline tone="error" dark={dark} title={problem(list.error || inputs.error)} />}
-        {(list.hasNextPage || list.error || inputs.error) && <ButtonControl appearance={action} disabled={list.isFetching || inputs.isFetching}
-          label={list.error || inputs.error ? t('retry') : w('more')}
-          onClick={() => inputs.error ? void inputs.refetch() : list.error ? void list.refetch() : void list.fetchNextPage()} />}
+        {(list.error || inputError) && <Alert inline tone="error" dark={dark} title={problem(list.error || inputError)} />}
+        {(list.hasNextPage || list.error || inputError) && <ButtonControl appearance={action} disabled={list.isFetching || inputs.isFetching}
+          label={list.error || inputError ? t('retry') : w('more')}
+          onClick={() => inputError ? void inputs.refetch() : list.error ? void list.refetch() : void list.fetchNextPage()} />}
       </> : <Entry dark={dark} required label={w('key')} value={process} disabled={!!source}
         change={value => { save.reset(); select(value) }} issue={process && !validProcess ? w('keyRules') : undefined} />}
-      <fieldset className="contents" disabled={pick}>
-        <ObjectChoice dark={dark} items={items} value={settings.object} change={object => edit({ object })} />
-      </fieldset>
-      <Choice dark={dark} label={w('scope')} items={scopes} value={settings.scope} display={w}
-        change={scope => edit({ scope: scopes.find(item => item === scope) })} />
+      <div className="grid min-w-0 gap-2.5 @min-[420px]:grid-cols-2">
+        <fieldset className="contents" disabled={pick}>
+          <ObjectChoice dark={dark} items={items} value={settings.object} change={object => edit({ object })} />
+        </fieldset>
+        <Choice dark={dark} label={w('scope')} items={scopes} value={settings.scope} display={w}
+          change={scope => edit({ scope: scopes.find(item => item === scope) })} />
+      </div>
       <Multiple dark={dark} label={w('actionPlacement')} items={['button', 'api']} value={settings.placements ?? []}
         change={placements => edit({ placements })} display={w} />
-      {settings.placements?.includes('button') && <ButtonSettings dark={dark} value={settings.button ?? {}} expanded
+      {button && <ButtonSettings dark={dark} value={settings.button ?? {}} expanded
         fallback={settings.label || w('launch')} change={button => edit({ button })} />}
-      {settings.placements?.includes('api') && <PendingParameter value={registerParameter}>
+      {api && <PendingParameter value={registerParameter}>
         <h3 className="text-sm font-semibold">{w('apiParameters')}</h3>
         <ParameterFields dark={dark} objects={items} value={values.parameters ?? {}} change={parameters => edit({ parameters })} />
       </PendingParameter>}
