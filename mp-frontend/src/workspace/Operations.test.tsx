@@ -76,6 +76,8 @@ it('reads active installation values, units and secret presence without edit com
   const fetch = mount(Environment, path => {
     expect(path).toBe('GET admin/environment')
     return Response.json([
+      { name: 'HTTP_PORT', default: '3200', value: '8080', source: 'file', pending: null, apply: 'address' },
+      { name: 'MP_CRM_HOST', default: 'localhost', value: 'crm.test', source: 'file', pending: null, apply: 'address' },
       { name: 'SESSION_TTL_MINUTES', default: '1440', value: '90', unit: 'minutes', source: 'file', pending: null, apply: 'restart' },
       { name: 'DB_PASSWORD', configured: true, source: 'process', pending: null, apply: 'restart' },
       { name: 'SSL_CERT_FILE', default: '', value: '', source: 'default', pending: null, apply: 'restart' },
@@ -83,6 +85,11 @@ it('reads active installation values, units and secret presence without edit com
     ])
   })
   const table = await screen.findByRole('table', { name: 'Environment variables' })
+  for (const name of [/HTTP_PORT/, /MP_CRM_HOST/]) {
+    const row = within(table).getByRole('row', { name })
+    expect(row).toHaveTextContent('default browser origin')
+    expect(row).toHaveTextContent('sign in at the prepared address')
+  }
   const session = within(table).getByRole('row', { name: /SESSION_TTL_MINUTES/ })
   expect(session).toHaveTextContent('90 min')
   expect(session).toHaveTextContent('1440 min')

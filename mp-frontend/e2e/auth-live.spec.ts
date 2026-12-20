@@ -164,6 +164,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           const row = variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
           return row.getByRole('cell', { name: value }).isVisible()
         }
+        await expect(variables.getByText(/^(COMPOSE_|MP_CRM_IMAGE_|POSTGRES_PORT|REDIS_PUBLISH_PORT)/)).toHaveCount(0)
         expect(await hasCell('DB_USER', /^mpcrm$/)).toBe(true)
         expect(await hasCell('DB_PASSWORD', /^(Configured|Задан)$/)).toBe(true)
         expect(await hasCell('WORKFLOW_HTTP_ORIGINS', /^(Default|По умолчанию)$/)).toBe(true)

@@ -387,9 +387,9 @@ func TestTrustedLoginProxySetting(t *testing.T) {
 	}
 }
 
-func TestInstallationVariablesIncludeOptionalAndDeploymentInputs(t *testing.T) {
+func TestInstallationVariablesIncludeOnlyApplicationInputs(t *testing.T) {
 	cleanEnvironment(t)
-	writeFile(t, "settings", credentials+"DB_PORT=5436\nHTTP_ENABLED=1\nMP_CRM_HOST=crm.test\nHTTP_PORT=8080\nHTTP_TRUSTED_ORIGIN=\nSSL_CERT_FILE=/unused\n")
+	writeFile(t, "settings", credentials+"DB_PORT=5436\nHTTP_ENABLED=1\nMP_CRM_HOST=crm.test\nHTTP_PORT=8080\nHTTP_TRUSTED_ORIGIN=\nSSL_CERT_FILE=/unused\nCOMPOSE_FILE=host.yaml\nPOSTGRES_PORT=15432\n")
 	t.Setenv("MPCRM_ENV_FILE", "settings")
 	t.Setenv("COMPOSE_PROJECT_NAME", "sample")
 	t.Setenv("MP_CRM_IMAGE_TAG", "sample-tag")
@@ -410,16 +410,21 @@ func TestInstallationVariablesIncludeOptionalAndDeploymentInputs(t *testing.T) {
 		SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
 		LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS WORKFLOW_HTTP_ORIGINS
 		GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET YANDEX_OAUTH_CLIENT_ID YANDEX_OAUTH_CLIENT_SECRET
-		MPCRM_ENV_FILE XDG_STATE_HOME XDG_RUNTIME_DIR SSL_CERT_FILE SSL_CERT_DIR
-		COMPOSE_PROJECT_NAME COMPOSE_FILE MP_CRM_IMAGE_REPOSITORY MP_CRM_IMAGE_TAG
-		POSTGRES_PORT REDIS_PUBLISH_PORT`) {
+		MPCRM_ENV_FILE XDG_STATE_HOME XDG_RUNTIME_DIR SSL_CERT_FILE SSL_CERT_DIR`) {
 		if rows[name].Apply == "" {
 			t.Errorf("missing installation setting or apply method for %s", name)
 		}
 	}
+	for _, name := range strings.Fields(`
+		COMPOSE_PROJECT_NAME COMPOSE_FILE MP_CRM_IMAGE_REPOSITORY MP_CRM_IMAGE_TAG
+		POSTGRES_PORT REDIS_PUBLISH_PORT`) {
+		if _, displayed := rows[name]; displayed {
+			t.Errorf("deployment-only variable %s reached the application catalog", name)
+		}
+	}
 	for k, want := range map[string]string{
-		"MPCRM_ENV_FILE": "settings", "SSL_CERT_FILE": "/certs/trusted.pem", "COMPOSE_PROJECT_NAME": "sample",
-		"MP_CRM_IMAGE_TAG": "sample-tag", "POSTGRES_PORT": "5436", "REDIS_PUBLISH_PORT": "0",
+		"MPCRM_ENV_FILE": "settings", "SSL_CERT_FILE": "/certs/trusted.pem",
+		"MP_CRM_HOST": "crm.test", "HTTP_PORT": "8080",
 		"HTTP_TRUSTED_ORIGIN": "http://crm.test:8080", "HTTP_ENABLED": "true", "STORAGE_DIR": "/var/lib/mpcrm/storage-data",
 		"MAX_UPLOAD_SIZE_MIB": "200", "SESSION_TTL_MINUTES": "1440", "LOGIN_ACCOUNT_ATTEMPTS": "10",
 	} {
@@ -429,8 +434,8 @@ func TestInstallationVariablesIncludeOptionalAndDeploymentInputs(t *testing.T) {
 	}
 	if rows["HTTP_TRUSTED_ORIGIN"].Source != "default" || rows["MAX_UPLOAD_SIZE_MIB"].Unit != "MiB" ||
 		rows["SESSION_IDLE_MINUTES"].Unit != "minutes" || rows["LOGIN_IP_INITIAL_ATTEMPTS"].Unit != "attempts" ||
-		rows["REDIS_PUBLISH_PORT"].Apply != "deployment" {
-		t.Fatal("missing units, source or deployment semantics")
+		rows["HTTP_PORT"].Apply != "address" || rows["MP_CRM_HOST"].Apply != "address" || rows["HTTP_TRUSTED_ORIGIN"].Apply != "address" {
+		t.Fatal("missing units, source or browser origin semantics")
 	}
 }
 
@@ -472,7 +477,15 @@ func TestInstallationVariablesDistinguishDerivedDefaultsFromOverrides(t *testing
 		var fallback, active string
 		switch row.Name {
 		case "HTTP_TRUSTED_ORIGIN":
+			if row.Apply != "address" {
+				t.Error("explicit trusted origin requires a sign-in on the prepared address")
+			}
 			fallback, active = "http://crm.test", "https://crm.test"
+		case "MP_CRM_HOST", "HTTP_PORT":
+			if row.Apply != "restart" {
+				t.Errorf("%s cannot change an explicit trusted origin", row.Name)
+			}
+			continue
 		case "SESSION_TTL_MINUTES":
 			fallback, active = "1440", "90"
 		case "STORAGE_DIR":

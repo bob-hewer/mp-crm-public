@@ -91,9 +91,9 @@ A native daemon started in the checkout root or `mp-backend` discovers the root 
 
 #### Environment variables
 
-Administrators can search [Environment variables](../docs/ARCHITECTURE.md#installation-variables) in **Administration → System**. It shows active settings, including defaults for optional inputs. Compose supplies the installation file as process environment. The server cannot observe separate host-only overrides or the port Docker selects when given `0`.
+Administrators can search [Environment variables](../docs/ARCHITECTURE.md#installation-variables) in **Administration → System**. The table shows the application settings below, including defaults for optional inputs. Compose supplies the installation file as process environment. The operator manages [Compose settings](#compose-settings) separately.
 
-For OAuth, enter only the values you want to change and select **Save**. A blank input keeps the current setting. Choose **Use original source** to stage a reset. Saving updates the active client immediately. The status reports whether both credentials are present. The form never displays a stored secret.
+For OAuth, enter only the values you want to change and select **Save**. A blank input keeps the current setting. Choose **Use original source** to stage a reset. Saving updates the active client immediately. A replacement takes precedence over the process and file values. Reset restores their normal precedence. Neither operation edits `.env`. The status reports whether both credentials are present. The form never displays a stored secret.
 
 The three session settings are optional. A root `.env` copied from the template leaves them unset. To override a setting in Compose, add it to the root `.env` and recreate the server container. Its existing `env_file` passes the value to Go. For a native process, export the variable or set it in the root `.env`. A supplied empty string is invalid.
 
@@ -103,16 +103,12 @@ The three session settings are optional. A root `.env` copied from the template 
 | `XDG_STATE_HOME` | Absolute base directory for private [installation state](../docs/architecture/GO_STORAGE.md#installation-and-backup). Defaults to `~/.local/state`. |
 | `XDG_RUNTIME_DIR` | Absolute base for the [operator socket](../docs/architecture/GO_CLI.md). Without an explicit runtime directory or this variable, use a private per-user directory under the system temporary directory. |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | CA bundle path and colon-separated CA directories passed to [storage adapters](../docs/architecture/STORAGE_ADAPTERS.md). System trust applies by default. |
-| `COMPOSE_PROJECT_NAME` | Required by the shipped stacks. Choose a unique project name per installation. |
-| `COMPOSE_FILE` | Compose manifest path. Source installations select `compose.yaml`. Otherwise Compose uses its normal discovery rules. |
-| `MP_CRM_IMAGE_REPOSITORY`, `MP_CRM_IMAGE_TAG` | Production image repository and tag. Both come from the release or source installer. No fallback. |
 | `DB_HOST`, `DB_PORT` | PostgreSQL endpoint, defaults to `db:5432` |
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Required database and login |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis endpoint defaults to `redis:6379`. The password is required |
-| `MP_CRM_HOST` | Hostname accepted by Caddy, defaults to `localhost`. Supply only the host, without scheme, port or path |
-| `HTTP_PORT` | Caddy host port on loopback and default browser origin port, normally `3200`. With Docker-assigned port `0`, set an explicit `HTTP_TRUSTED_ORIGIN` before browser mutations. |
+| `MP_CRM_HOST` | Hostname for the default trusted browser origin. Defaults to `localhost`. Supply only the host, without scheme, port or path. An explicit `HTTP_TRUSTED_ORIGIN` takes precedence. |
+| `HTTP_PORT` | Port for the default trusted browser origin, normally `3200`. An explicit `HTTP_TRUSTED_ORIGIN` takes precedence and is required for browser mutations if the port is `0`. |
 | `HTTP_HOST` | Go HTTP bind address. Native default `127.0.0.1`, development container `0.0.0.0`. Go listens on port `3200` independently of `HTTP_PORT`. |
-| `POSTGRES_PORT`, `REDIS_PUBLISH_PORT` | Optional host port overrides for development. They leave the internal service ports unchanged. |
 | `STORAGE_DIR` | Absolute [local storage path](../docs/architecture/GO_STORAGE.md#installation-and-backup). Compose uses `/data/mpcrm/storage`. |
 | `MAX_UPLOAD_SIZE_MIB` | Optional [file upload limit](../docs/architecture/GO_STORAGE.md#integration-api) in whole MiB, default `200`. Applies to new files only. |
 | `METADATA_DIR` | Optional instance metadata directory. Set an explicit existing path to override discovery. Compose uses `/data/mpcrm/custom/metadata`, a native checkout uses `mpcrm-data/custom/metadata` and a standalone process uses a private custom metadata directory under its installation state. |
@@ -128,6 +124,17 @@ The three session settings are optional. A root `.env` copied from the template 
 | `LOGIN_ACCOUNT_ATTEMPTS`, `LOGIN_IP_INITIAL_ATTEMPTS`, `LOGIN_IP_AFTER_HOUR_ATTEMPTS`, `LOGIN_IP_AFTER_DAY_ATTEMPTS` | Optional thresholds for consecutive failed sign-ins. See [defaults, escalation and reset](../docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go). |
 
 For example, adding just `SESSION_SLIDING_EXPIRATION=false` uses the default one-day lifetime measured from sign-in. Existing sessions keep the policy under which they were issued. See [session storage and renewal](../docs/ARCHITECTURE.md#durable-browser-sessions) for minute rounding and cache recovery.
+
+#### Compose settings
+
+The following inputs are used only by Compose and the installer. CRM omits them from application settings and saved replacements. The shipped proxy also uses `MP_CRM_HOST` and `HTTP_PORT` from the operator configuration. Changing the trusted origin in CRM does not publish a port or reconfigure the proxy.
+
+| Setting | Meaning |
+| --- | --- |
+| `COMPOSE_PROJECT_NAME` | Required by the shipped stacks. Choose a unique project name per installation. |
+| `COMPOSE_FILE` | Compose manifest path. Source installations select `compose.yaml`. Otherwise Compose uses its normal discovery rules. |
+| `MP_CRM_IMAGE_REPOSITORY`, `MP_CRM_IMAGE_TAG` | Production image repository and tag. Both come from the release or source installer. No fallback. |
+| `POSTGRES_PORT`, `REDIS_PUBLISH_PORT` | Optional host port overrides for development. They leave the internal service ports unchanged. |
 
 The default Compose endpoint is `http://localhost:3200`. Use the [web IAM contract](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts) for first registration and login. The System user has no login and leaves the first administrator slot open. Anonymous `GET /api/web/iam/auth` changes from `setup_required` to `login_required` after registration.
 

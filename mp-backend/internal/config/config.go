@@ -137,8 +137,8 @@ func validate(path string, loaded startup) (Config, error) {
 	if err != nil {
 		return Config{}, errors.New("HTTP_ENABLED must be a boolean")
 	}
-	// These public settings also configure the proxy when Go has an explicit
-	// trusted origin. Keep their startup values even in that case.
+	// Keep the inputs for the default browser origin visible even when
+	// an explicit trusted origin takes precedence.
 	host := loaded.public("HTTP_HOST", "127.0.0.1")
 	proxy := loaded.public("HTTP_TRUSTED_PROXY", "")
 	publicHost := loaded.public("MP_CRM_HOST", "localhost")
@@ -155,8 +155,7 @@ func validate(path string, loaded startup) (Config, error) {
 		}
 		// The listener address is independent of the origin presented by the proxy.
 		cfg.HTTPAddress = net.JoinHostPort(host, "3200")
-		// An explicit browser origin remains valid even when the proxy
-		// cannot supply a default (for example with a dynamic port).
+		// An explicit origin takes precedence even when no default can be derived.
 		cfg.HTTPTrustedOrigin = defaultOrigin
 		if rawOrigin != defaultOrigin {
 			cfg.HTTPTrustedOrigin, originErr = trustedOrigin(rawOrigin)
@@ -169,7 +168,7 @@ func validate(path string, loaded startup) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	loaded.deployment(path, pg.Port, redis.Port)
+	loaded.processPaths(path)
 	cfg.environment = loaded.rows
 	return cfg, nil
 }
@@ -214,8 +213,7 @@ func defaultTrustedOrigin(host, rawPort string) (string, error) {
 		return "", errors.New("MP_CRM_HOST must be a hostname or an IP address")
 	}
 	if rawPort == "0" {
-		// Docker chooses the actual host port. No browser origin is trusted until
-		// the operator supplies its exact public origin.
+		// Port zero provides no browser origin. Require an explicit one for writes.
 		return "", nil
 	}
 	port, err := parsePort("HTTP_PORT", rawPort)
