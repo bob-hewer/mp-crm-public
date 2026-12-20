@@ -274,7 +274,7 @@ test('return from a global result restores the scrolled view, local query and sa
   const quick = { id: '657f9716-cea3-49f6-80c9-08cd9a8200ef', name: 'Named', smartFilter: true, editable: true,
     scope: 'personal', version: 1, filter: { field: 'name', op: 'ne', value: 'Draft' } }
   let narrowed = false
-  const rows = Array.from({ length: 40 }, (_, i) => ({
+  const rows = Array.from({ length: 90 }, (_, i) => ({
     id: '439d64f1-2432-4453-a3ba-' + String(i + 1).padStart(12, '0'),
     version: 1, values: { name: 'Order ' + (i + 1), stage: 'new' },
   }))
@@ -295,9 +295,12 @@ test('return from a global result restores the scrolled view, local query and sa
         expect(query.filter).toEqual(narrowed ? { op: 'and', args: [filter, quick.filter] } : filter)
         if (query.search) searches.push(query.search)
       }
-      const items = query && !record ? query.search ? rows : [...rows, match] : [match]
+      const result = query && !record ? query.search ? rows : [...rows, match] : [match]
+      const offset = query?.offset ?? 0
+      const end = offset + (query?.limit ?? result.length)
+      const items = result.slice(offset, end)
       ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
-        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+        page: { items, order: items.map(row => row.id), total: result.length, nextCursor: end < result.length ? 'next' : '' } }))
     })
   })
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [{ object: 'Order', row: match }] } }))
@@ -330,6 +333,10 @@ test('return from a global result restores the scrolled view, local query and sa
   const favorite = area.getByRole('group', { name: 'Quick filters' }).getByRole('button', { name: 'Named' })
   await favorite.click()
   await expect.poll(position).toBe(0)
+  const second = page.getByRole('button', { name: 'Page 2', exact: true })
+  await second.click()
+  await expect(viewport.getByRole('link', { name: 'Order 51', exact: true })).toBeInViewport()
+  await expect(second).toHaveAttribute('aria-current', 'page')
   await viewport.evaluate(element => { element.scrollTop = 350 })
   await page.getByRole('button', { name: 'Global search' }).click()
   await dialog.getByRole('combobox', { name: 'Search' }).fill('time zone')
@@ -339,8 +346,10 @@ test('return from a global result restores the scrolled view, local query and sa
   await expect(area.getByRole('tab', { selected: true })).toHaveAccessibleName('New orders')
   await expect(local).toHaveValue('Order')
   await expect(favorite).toHaveAttribute('aria-pressed', 'true')
+  await expect(second).toHaveAttribute('aria-current', 'page')
   await expect.poll(position).toBe(350)
   await area.getByRole('button', { name: 'Clear search' }).click()
+  await expect(viewport.getByRole('link', { name: 'Order 1', exact: true })).toBeInViewport()
   await expect.poll(position).toBe(0)
 })
 

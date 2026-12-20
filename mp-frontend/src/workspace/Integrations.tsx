@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { IconCopy, IconPlus, IconRefresh } from '@tabler/icons-react'
-import { useContext, useState } from 'react'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -14,7 +14,7 @@ import { CheckboxControl, TextareaControl } from '../ui/ValueControls'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
 import { hook, hookPath, invalidName, keyInfo, keyPageSize, keyPath, useIntegrationDirectory, useSubscriptions } from './integration-directory'
-import { useLocalSearch } from './local-search'
+import { ListQueries, useLocalSearch } from './local-search'
 import { Memberships, useIntegrationCatalog, useIntegrationLabels } from './Memberships'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen } from './runtime'
@@ -37,14 +37,28 @@ export function Integrations(props: Props & {
   const { dark, outgoing, admin, canRead, canCreate, canManage } = props
   const { text, i18n, t, action, primary, problem } = useIntegrationLabels(dark)
   const [dialog, show] = useState<Dialog>()
-  const [term, type] = useLocalSearch(outgoing ? 'webhooks' : 'integrations')
-  const { select, search, offset, invalid, result } = useIntegrationDirectory(term, canRead)
+  const scope = outgoing ? 'webhooks' : 'integrations'
+  const [term, type] = useLocalSearch(scope)
+  const memory = useContext(ListQueries)?.directories
+  const { select, search, offset, invalid, result } = useIntegrationDirectory(term, canRead, memory?.get(scope))
+  const viewport = useRef<HTMLElement>(null)
+  const ready = canRead && result.isSuccess && !invalid && term.trim() === search
+  useLayoutEffect(() => {
+    const element = viewport.current
+    if (!ready || !memory || !element) return
+    const previous = memory.get(scope)
+    element.scrollTop = previous?.search === search && previous.offset === offset ? previous.top : 0
+    const remember = () => memory.set(scope, { search, offset, top: element.scrollTop })
+    remember()
+    element.addEventListener('scroll', remember)
+    return () => element.removeEventListener('scroll', remember)
+  }, [ready, memory, scope, search, offset])
   const { timeZone } = useContext(PreferencesContext)
   const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'short' })
   const close = () => show(undefined)
   const title = text(outgoing ? 'webhooks' : 'title')
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className="min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)" aria-label={title}>
+    <section ref={viewport} className="min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)" aria-label={title}>
       <div className="mx-auto grid max-w-5xl min-w-0 grid-cols-1 gap-3">
         {outgoing && !canRead && canManage && <KnownKeyWebhooks {...props} />}
         {(canRead || canCreate) && <header className="flex flex-wrap items-center justify-end gap-2">

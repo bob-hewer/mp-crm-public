@@ -23,7 +23,8 @@ import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { maxPageOffset, tablePageSize, tablePageSizes } from '../ui/records/TablePagination'
 import { RecordTitleLink, type RowActions } from '../ui/records/RecordTable'
-import type { ColumnLayout, TableScroll } from '../ui/records/table-window'
+import type { ColumnLayout } from '../ui/records/table-window'
+import type { ListPosition } from './local-search'
 import { type Criteria, titleKey } from './board-model'
 import { useTableCell } from './useTableCell'
 import { useTableTotals } from './useTableTotals'
@@ -56,7 +57,7 @@ export const initialAppearance: Appearance = { layout: 'twoLines', format: 'port
 
 type Source = Screen & Appearance & {
   viewKey: string
-  scroll?: TableScroll
+  scroll?: ListPosition
   galleryPanel?: { open: boolean; width: number }
   openRecordId?: string
   listPane?: RefObject<HTMLElement | null>
@@ -247,14 +248,29 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
 const pageStarts = z.array(z.int().nonnegative().max(maxPageOffset)).min(1)
   .refine(starts => starts.every((n, i) => i ? n > starts[i - 1] : n === 0))
 
-function usePageMemory({ mode, schema, pageKey }: Props) {
+// A temporary result can end before the requested page size. Keep its
+// actual boundaries beside the viewport in memory, never in storage.
+function temporaryPages({ mode, criteria, order, scroll, pageKey }: Props, size?: number) {
+  const signature = hashKey([mode, criteria, order, size])
+  return {
+    initial: !pageKey && scroll?.pages?.criteria === signature ? scroll.pages.starts : undefined,
+    remember(starts: number[]) {
+      if (scroll) scroll.pages = !pageKey && starts.length > 1 ? { criteria: signature, starts } : undefined
+    },
+  }
+}
+
+function usePageMemory(props: Props) {
+  const { mode, schema, pageKey } = props
+  const temporary = temporaryPages(props)
   const storage = useWorkspaceStorage()
   const name = 'pages.' + schema.object + '.' + mode + '.' + pageKey
   const initialPages = useMemo(() => pageKey ? storage.read(name, pageStarts) : undefined, [storage, name, pageKey])
   function onPagesChange(starts: number[]) {
+    temporary.remember(starts)
     if (pageKey) storage.write(name, starts.length > 1 ? starts : undefined)
   }
-  return { initialPages, onPagesChange }
+  return { initialPages: temporary.initial ?? initialPages, onPagesChange }
 }
 
 function Page(props: Props) {
@@ -392,9 +408,11 @@ function Table(props: Props) {
   const [position, savePosition] = useWorkspaceState('table.' + schema.object + '.' + props.viewKey, tablePosition,
     () => ({ size: tablePageSize, starts: [0], order: sortKey }))
   const [size, setSize] = useState(position.size)
+  const temporary = temporaryPages(props, size)
   // Only persist confirmed pages. Temporary searches and filters share the
   // chosen size, but their offsets are meaningless in the unfiltered view.
   function remember(starts: number[]) {
+    temporary.remember(starts)
     if (!props.pageKey) {
       if (size !== position.size) savePosition({ size, starts: [0], order: sortKey })
       return
@@ -437,7 +455,7 @@ function Table(props: Props) {
           const option = pageSize.safeParse(value)
           if (option.success) setSize(option.data)
         }}
-        initialPages={props.pageKey && position.order === sortKey && size === position.size ? position.starts : undefined}
+        initialPages={props.pageKey && position.order === sortKey && size === position.size ? position.starts : temporary.initial}
         onPagesChange={remember}
         editCell={props.canUpdate ? (row, id) => id !== title && id !== priority ? cell.activate(row, id) : undefined : undefined}
         renderCell={(row, id, content) => row.ruleStates?.[id]?.visible === false ? content :

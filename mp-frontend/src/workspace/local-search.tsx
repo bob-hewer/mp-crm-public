@@ -5,6 +5,8 @@ import type { Preset } from './filter-model'
 import type { InterfaceLocale } from '../ui/InterfaceSettings'
 import { LocalSearch } from '../ui/shell/ShellSearch'
 
+export type ListPosition = TableScroll & { pages?: { criteria: string; starts: number[] } }
+
 type ListQuery = {
   entry: string
   revision: string
@@ -12,9 +14,12 @@ type ListQuery = {
   tags: Record<string, Preset[]>
   sort?: { key: string; order?: LiveQuery['sort'] }
   view: string
-  scroll: TableScroll
+  scroll: ListPosition
 }
-export const ListQueries = createContext<{ entry: string; queries: Map<string, ListQuery> } | undefined>(undefined)
+type DirectoryPosition = { search: string; offset: number; top: number }
+export const ListQueries = createContext<{
+  entry: string; queries: Map<string, ListQuery>; directories: Map<string, DirectoryPosition>
+} | undefined>(undefined)
 
 function useTerms() {
   return useState<Record<string, string>>({})
@@ -26,7 +31,8 @@ const LocalSearchContext = createContext<ReturnType<typeof useTerms> | null>(nul
 // in this workspace only, outside history, persisted views and session storage.
 export function LocalSearchProvider({ children, entry = '' }: { children: ReactNode; entry?: string }) {
   const [queries] = useState(() => new Map<string, ListQuery>())
-  return <ListQueries value={{ entry, queries }}>
+  const [directories] = useState(() => new Map<string, DirectoryPosition>())
+  return <ListQueries value={{ entry, queries, directories }}>
     <LocalSearchContext value={useTerms()}>{children}</LocalSearchContext>
   </ListQueries>
 }

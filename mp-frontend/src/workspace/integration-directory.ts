@@ -18,10 +18,12 @@ const subscriptions = z.object({ items: hook.array() })
 export const invalidName = (text: string) => Array.from(text).length > 160 || /\p{Cc}/u.test(text)
 export const keyPageSize = 50
 
-export function useIntegrationDirectory(term: string, enabled = true) {
+export function useIntegrationDirectory(term: string, enabled = true, initial?: { search: string; offset: number }) {
   const subject = useSubject()
   const invalid = invalidName(term.trim())
-  const [selection, select] = useState({ search: invalid ? '' : term.trim(), offset: 0 })
+  const [selection, select] = useState(() => ({
+    search: invalid ? '' : term.trim(), offset: !invalid && initial?.search === term.trim() ? initial.offset : 0,
+  }))
   const { search, offset } = selection
   useEffect(() => {
     if (invalid || term.trim() === search) return

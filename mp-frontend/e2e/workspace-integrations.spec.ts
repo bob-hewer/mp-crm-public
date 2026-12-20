@@ -201,6 +201,44 @@ test('a key manager opens outgoing subscriptions from Integrations and returns t
   await expect(tabs.getByRole('tab', { name: 'Outgoing webhooks' })).toHaveAttribute('aria-selected', 'true')
 })
 
+test('Back from a searched setting restores the filtered API key page and scroll position', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { apiKeys: ['read'] })
+  const keys = Array.from({ length: 70 }, (_, index) => ({
+    ...item, id: crypto.randomUUID(), name: 'Shop ' + index,
+  }))
+  await page.route('**/api/web/admin/api-keys?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const offset = Number(params.get('offset'))
+    const end = offset + Number(params.get('limit'))
+    return route.fulfill({ json: { items: keys.slice(offset, end), more: keys.length > end } })
+  })
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/crm/integrations')
+  const area = page.getByTestId('work-area')
+  await area.getByRole('button', { name: 'Search', exact: true }).click()
+  const input = area.getByRole('textbox', { name: 'Search', exact: true })
+  await input.fill('Shop')
+  await area.getByRole('button', { name: 'Next', exact: true }).click()
+  const second = area.getByRole('heading', { name: 'Shop 50' })
+  await expect(second).toBeVisible()
+  const list = page.getByRole('region', { name: 'Integrations' }).filter({ has: page.getByRole('button', { name: 'Next', exact: true }) })
+  await list.evaluate(element => { element.scrollTop = 320 })
+  await page.getByRole('button', { name: 'Global search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Global search' })
+  await dialog.getByRole('combobox').fill('Profile')
+  await dialog.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
+  await expect(page).toHaveURL('/crm/profile')
+  await expect(page.getByRole('textbox', { name: 'Full Name' })).toBeVisible()
+  await page.goBack()
+  await expect(input).toHaveValue('Shop')
+  await expect(second).toBeVisible()
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(320)
+  await area.getByRole('button', { name: 'Clear search' }).click()
+  await expect(area.getByRole('heading', { name: 'Shop 0' })).toBeVisible()
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(0)
+})
+
 test('integration tabs search all pages by name and retain independent queries', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
