@@ -1,7 +1,0 @@
-{
-  "formatVersion": 2,
-  "key": "Performer",
-  "titleField": "name",
-  "serviceManaged": true,
-  "persistence": "physical"
-}
