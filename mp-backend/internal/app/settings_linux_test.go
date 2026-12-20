@@ -635,3 +635,58 @@ func TestInstallationAddressUnchangedKeepsSession(t *testing.T) {
 		t.Fatal("lost the original login at the same address")
 	}
 }
+
+func (f *settingsFixture) reset(names ...string) {
+	f.browser.t.Helper()
+	items := make([]map[string]any, len(names))
+	for index, name := range names {
+		items[index] = map[string]any{"name": name, "reset": true}
+	}
+	data, err := json.Marshal(map[string]any{"revision": json.RawMessage(f.revision), "changes": items})
+	if err != nil {
+		f.browser.t.Fatal(err)
+	}
+	f.browser.call("PUT", settingsURL, f.csrf, data, 202, nil)
+	f.waitForState("ready")
+}
+
+func TestInstallationApplicationProxyAndLoginLimits(t *testing.T) {
+	// The original proxy is prepared on another path. Direct sign-ins are
+	// still supported and a reset must not require using that path.
+	t.Setenv("HTTP_TRUSTED_PROXY", "192.0.2.20")
+	f := settingsServer(t)
+	const key = "HTTP_TRUSTED_PROXY"
+	const challenge = "/api/web/iam/login/challenge"
+	for _, bad := range []struct{ proxy, address, code string }{
+		{"https://example.org", "", "invalid_host"},
+		{"127.0.0.2", "192.0.2.1", "proxy_mismatch"},
+		{"127.0.0.1", "", "invalid_forwarded_address"},
+		{"127.0.0.1", "192.0.2.1, 192.0.2.2", "invalid_forwarded_address"},
+	} {
+		f.browser.address = bad.address
+		var problem struct {
+			Issues []struct{ Field, Code string }
+		}
+		f.change(map[string]string{key: bad.proxy, "LOGIN_IP_INITIAL_ATTEMPTS": "1"}, 400, &problem)
+		if len(problem.Issues) != 1 || problem.Issues[0].Field != key || problem.Issues[0].Code != bad.code {
+			t.Fatalf("expected proxy diagnostic %s, got %+v", bad.code, problem)
+		}
+	}
+	f.browser.address = "192.0.2.1"
+	f.change(map[string]string{key: "127.0.0.1", "LOGIN_IP_INITIAL_ATTEMPTS": "1"}, 202, nil)
+	f.waitForState("ready")
+	var token struct{ CSRFToken string }
+	f.browser.call("POST", challenge, "", nil, 200, &token)
+	f.browser.call("POST", "/api/web/iam/login", token.CSRFToken, []byte(`{"login":"unknown@example.org","password":"wrong"}`), 429, nil)
+	f.browser.call("POST", challenge, "", nil, 429, nil)
+	f.browser.address = "192.0.2.2"
+	f.browser.call("POST", challenge, "", nil, 200, nil)
+	f.browser.address = "192.0.2.1"
+	f.revision = f.browser.call("GET", settingsURL, "", nil, 200, nil).Get("ETag")
+	f.change(map[string]string{key: ""}, 202, nil)
+	f.waitForState("ready")
+	f.browser.call("POST", challenge, "", nil, 200, nil)
+	f.revision = f.browser.call("GET", settingsURL, "", nil, 200, nil).Get("ETag")
+	f.reset(key, "LOGIN_IP_INITIAL_ATTEMPTS")
+	f.browser.call("POST", challenge, "", nil, 200, nil)
+}

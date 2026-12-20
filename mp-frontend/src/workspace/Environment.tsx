@@ -13,14 +13,11 @@ import { useLocalSearch } from './local-search'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
 
 const origins = 'WORKFLOW_HTTP_ORIGINS'
-const restartFields = new Set([
-  origins, 'HTTP_TRUSTED_ORIGIN', 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD',
-  'REDIS_HOST', 'REDIS_PORT', 'REDIS_PASSWORD',
-])
+const proxy = 'HTTP_TRUSTED_PROXY'
 const source = z.enum(['default', 'file', 'process', 'argument'])
 const variable = z.strictObject({
   name: z.string(), source: source.or(z.literal('override')),
-  apply: z.enum(['restart', 'address', 'live']), pending: z.null(),
+  apply: z.enum(['restart', 'address', 'live']), editable: z.boolean(), pending: z.null(),
   oauthReady: z.boolean().optional(),
   unit: z.enum(['minutes', 'attempts', 'MiB']).optional(),
 })
@@ -71,7 +68,11 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
   const dirty = Object.keys(edits).length > 0
   useSettingsDraft(dirty && !loginOrigin, busy && !loginOrigin)
   const restarting = useContext(InstallationRestart)
-  const needsRestart = Object.keys(edits).some(name => restartFields.has(name))
+  const query = useQuery({
+    ...quiet, queryKey, enabled: !dirty && !restart, staleTime: Infinity,
+    queryFn: async ({ signal }) => readSnapshot(await requestRaw(endpoint, { method: 'GET' }, signal)),
+  })
+  const needsRestart = query.data?.rows.some(row => row.apply !== 'live' && edits[row.name] !== undefined)
   const applying = !!restart || checking === 'save' && needsRestart
   useLayoutEffect(() => {
     if (!restarting || !applying) return
@@ -136,10 +137,6 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
   useEffect(() => {
     if (reload && !dirty && !busy) window.location.reload()
   }, [reload, dirty, busy])
-  const query = useQuery({
-    ...quiet, queryKey, enabled: !dirty && !restart, staleTime: Infinity,
-    queryFn: async ({ signal }) => readSnapshot(await requestRaw(endpoint, { method: 'GET' }, signal)),
-  })
   if (query.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
   if (query.isError) return <div className="shell-page grid content-start justify-items-start gap-2">
     <Alert dark={dark} tone="error" title={problem(query.error)} />
@@ -194,13 +191,13 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
     const secret = 'configured' in item
     const draft = edits[item.name]
     return <div className="grid min-w-48 gap-1 justify-items-start">
-      {draft === null || draft === '' ? <span>{label(draft === null ? 'restoring' : 'disabled')}</span> :
+      {draft === null || draft === '' ? <span>{label(draft === null ? 'restoring' : emptyValues[item.name])}</span> :
         <InputControl label={item.name} appearance={{ ...input, size: 'sm' }}
           type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'}
           spellCheck={false} disabled={busy} value={draft ?? ''} placeholder={label('replace')}
           aria-invalid={invalid?.field === item.name} onValueChange={next => edit(item.name, next || undefined)} />}
-      {item.name === origins && !secret && item.value !== '' && draft === undefined &&
-        <ButtonControl label={label('disableDirect')} appearance={action} disabled={busy} onClick={() => edit(item.name, '')} />}
+      {(item.name === origins || item.name === proxy) && !secret && item.value !== '' && draft === undefined &&
+        <ButtonControl label={label(item.name === proxy ? 'useDirectPeer' : 'disableDirect')} appearance={action} disabled={busy} onClick={() => edit(item.name, '')} />}
       {draft !== undefined ? <ButtonControl label={label('undo')} appearance={action} disabled={busy}
         onClick={() => edit(item.name, undefined)} /> : item.source === 'override' &&
         <ButtonControl label={label('reset')} appearance={action} disabled={busy} onClick={() => edit(item.name, null)} />}
@@ -224,7 +221,7 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
       <span>{label(item.source)}</span>
       <div className="mt-1 text-muted">{label('original')} · <span>{label(from.source)}</span></div>
       <span>{'configured' in from ? label(from.configured ? 'configured' : 'absent') :
-        from.value || label(emptyValues[item.name] ?? 'none')}</span>
+        from.value ? from.value + (item.unit ? ' ' + label(item.unit) : '') : label(emptyValues[item.name] ?? 'none')}</span>
     </div>
   }
 
@@ -232,7 +229,7 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
   const rows = active.filter(row => row.name.toLowerCase().includes(term) || label(row.name).toLowerCase().includes(term))
   return <div className="shell-page flex flex-col">
     <RecordTable label={i18n._('settings.environment')} emptyLabel={label('empty')} data={rows} rowId={row => row.name}
-      renderCell={(item, column, content) => revision && (item.apply === 'live' || restartFields.has(item.name)) && column === 'pending' ? editor(item) : content}
+      renderCell={(item, column, content) => revision && item.editable && column === 'pending' ? editor(item) : content}
       columns={[
         { id: 'name', header: label('name'), cell: ({ row }) => <div className="min-w-56 max-w-80 whitespace-normal wrap-anywhere">
           <code className="text-xs font-semibold">{row.original.name}</code>
@@ -245,7 +242,10 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
         { id: 'default', header: label('default'), cell: ({ row }) => value(row.original, 'default') },
         { id: 'pending', header: label('pending'), cell: ({ row }) => row.original.pending ?? label('none') },
         { id: 'apply', header: label('apply'), cell: ({ row }) =>
-          <span className="block min-w-28 max-w-44 whitespace-normal">{label(row.original.apply)}</span> },
+          <span className="block min-w-28 max-w-44 whitespace-normal">
+            {!row.original.editable && <span className="block font-semibold">{label('operator')}</span>}
+            {label(row.original.apply)}
+          </span> },
       ]} />
     {failure !== undefined && <Alert inline dark={dark} tone="error"
       title={invalid ? invalid.field + ' · ' + label(invalid.code) : problem(failure)} />}

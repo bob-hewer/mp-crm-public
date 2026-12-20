@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"mpcrm/internal/api/web"
+	"mpcrm/internal/clientip"
 	"mpcrm/internal/config"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
@@ -84,6 +85,9 @@ func (i installation) checkSettings(parent context.Context, changes []config.Cha
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
+	if err := i.checkProxy(ctx, admin); err != nil {
+		return err
+	}
 	db, err := postgres.Open(ctx, i.cfg.Postgres)
 	if err != nil {
 		return &config.InvalidSetting{Name: field("DB_"), Code: "postgres_unavailable"}
@@ -103,6 +107,21 @@ func (i installation) checkSettings(parent context.Context, changes []config.Cha
 	}
 	if err := checkSession(ctx, db, loaded.identity, admin); err != nil {
 		return &config.InvalidSetting{Name: "DB_NAME", Code: settingsFailure(err)}
+	}
+	return nil
+}
+
+// Use the login resolver for the actual Save request. A reset may restore
+// another prepared route, which accepts direct clients by design.
+func (i installation) checkProxy(ctx context.Context, admin web.EnvironmentAdmin) error {
+	_, trusted, err := clientip.New(i.cfg.HTTPTrustedProxy).Resolve(ctx, admin.Source)
+	switch {
+	case err != nil && trusted:
+		return &config.InvalidSetting{Name: "HTTP_TRUSTED_PROXY", Code: "invalid_forwarded_address"}
+	case err != nil:
+		return &config.InvalidSetting{Name: "HTTP_TRUSTED_PROXY", Code: "proxy_unavailable"}
+	case admin.ReplacingProxy && !trusted:
+		return &config.InvalidSetting{Name: "HTTP_TRUSTED_PROXY", Code: "proxy_mismatch"}
 	}
 	return nil
 }
@@ -184,7 +203,10 @@ func (a *App) restartSettings(next installation, admin web.EnvironmentAdmin) {
 
 func settingsFailure(err error) string {
 	var listen *net.OpError
+	var setting *config.InvalidSetting
 	switch {
+	case errors.As(err, &setting):
+		return setting.Code
 	case errors.Is(err, postgres.ErrUnavailable):
 		return "postgres_unavailable"
 	case errors.Is(err, redis.ErrUnavailable):

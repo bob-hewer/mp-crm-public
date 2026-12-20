@@ -39,7 +39,7 @@ it('keeps a failed OAuth batch for correction and clears the secret after a sing
   const id = 'GOOGLE_OAUTH_CLIENT_ID'
   const secret = 'GOOGLE_OAUTH_CLIENT_SECRET'
   const state = (saved: boolean) => {
-    const common = { source: saved ? 'override' : 'default', apply: 'live', pending: null, oauthReady: saved }
+    const common = { source: saved ? 'override' : 'default', editable: true, apply: 'live', pending: null, oauthReady: saved }
     return Response.json([
       { ...common, name: id, default: '', value: saved ? 'example' : '' },
       { ...common, name: secret, configured: saved },
@@ -77,12 +77,12 @@ it('reads active installation values, units and secret presence without edit com
   const fetch = mount(Environment, path => {
     expect(path).toBe('GET admin/environment')
     return Response.json([
-      { name: 'HTTP_PORT', default: '3200', value: '8080', source: 'file', pending: null, apply: 'address' },
-      { name: 'MP_CRM_HOST', default: 'localhost', value: 'crm.test', source: 'file', pending: null, apply: 'address' },
-      { name: 'SESSION_TTL_MINUTES', default: '1440', value: '90', unit: 'minutes', source: 'file', pending: null, apply: 'restart' },
-      { name: 'DB_PASSWORD', configured: true, source: 'process', pending: null, apply: 'restart' },
-      { name: 'SSL_CERT_FILE', default: '', value: '', source: 'default', pending: null, apply: 'restart' },
-      { name: 'WORKFLOW_HTTP_ORIGINS', default: '', value: '', source: 'default', pending: null, apply: 'restart' },
+      { name: 'HTTP_PORT', default: '3200', value: '8080', source: 'file', pending: null, editable: false, apply: 'address' },
+      { name: 'MP_CRM_HOST', default: 'localhost', value: 'crm.test', source: 'file', pending: null, editable: false, apply: 'address' },
+      { name: 'SESSION_TTL_MINUTES', default: '1440', value: '90', unit: 'minutes', source: 'file', pending: null, editable: true, apply: 'restart' },
+      { name: 'DB_PASSWORD', configured: true, source: 'process', pending: null, editable: true, apply: 'restart' },
+      { name: 'SSL_CERT_FILE', default: '', value: '', source: 'default', pending: null, editable: false, apply: 'restart' },
+      { name: 'WORKFLOW_HTTP_ORIGINS', default: '', value: '', source: 'default', pending: null, editable: true, apply: 'restart' },
     ])
   })
   const table = await screen.findByRole('table', { name: 'Environment variables' })
@@ -485,7 +485,7 @@ it('keeps rejected origins in the form and can disable direct requests over a no
   const changes: unknown[] = []
   mount(Environment, (path, init) => {
     if (path === 'GET admin/environment') return Response.json([
-      { name, source: 'process', value: 'https://original.example.org', default: '', apply: 'restart', pending: null },
+      { name, source: 'process', value: 'https://original.example.org', default: '', editable: true, apply: 'restart', pending: null },
     ], { headers: { ETag: '"current"' } })
     changes.push(JSON.parse(String(init.body)).changes)
     return Response.json({ error: 'invalid_environment', issues: [{ code: changes.length === 1
@@ -509,7 +509,7 @@ it('edits individual connection fields and keeps a rejected password private for
   const names = ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'REDIS_HOST', 'REDIS_PORT', 'REDIS_PASSWORD']
   mount(Environment, (path, init) => {
     if (path === 'GET admin/environment') return Response.json(names.map(name => ({
-      name, apply: 'restart', pending: null, source: 'process',
+      name, editable: true, apply: 'restart', pending: null, source: 'process',
       ...name.endsWith('_PASSWORD') ? { configured: true } : { value: 'original', default: '' },
     })), { headers: { ETag: '"first"' } })
     writes.push(JSON.parse(String(init.body)))
@@ -536,9 +536,9 @@ it('keeps deployment controls read-only and uses the checked origin for administ
   const address = 'HTTP_TRUSTED_ORIGIN'
   mount(Environment, (path, init) => {
     if (path === 'GET admin/environment') return Response.json([
-      { name: address, value: 'http://localhost:3200', source: 'default', default: 'http://localhost:3200', apply: 'address', pending: null },
-      { name: 'HTTP_PORT', value: '3200', source: 'process', default: '3200', apply: 'address', pending: null },
-      { name: 'MP_CRM_HOST', value: 'localhost', source: 'process', default: 'localhost', apply: 'address', pending: null },
+      { name: address, value: 'http://localhost:3200', source: 'default', default: 'http://localhost:3200', editable: true, apply: 'address', pending: null },
+      { name: 'HTTP_PORT', value: '3200', source: 'process', default: '3200', editable: false, apply: 'address', pending: null },
+      { name: 'MP_CRM_HOST', value: 'localhost', source: 'process', default: 'localhost', editable: false, apply: 'address', pending: null },
     ], { headers: writes === 2
       ? { ETag: '"current"', 'X-Settings-Restart': 'trial', 'X-Settings-Login-Origin': origin } : { ETag: '"current"' } })
     writes++
@@ -560,4 +560,36 @@ it('keeps deployment controls read-only and uses the checked origin for administ
   expect(screen.getByRole('status')).toHaveTextContent('Sign in as an administrator')
   expect(screen.queryByText('Changes applied')).toBeNull()
   expect(writes).toBe(2)
+})
+
+it('stages limits and direct client attribution while keeping operator paths read-only', async () => {
+  const size = 'MAX_UPLOAD_SIZE_MIB'
+  const proxy = 'HTTP_TRUSTED_PROXY'
+  const session = 'SESSION_TTL_MINUTES'
+  const writes: unknown[] = []
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return Response.json([
+      { name: 'STORAGE_DIR', value: '/data', source: 'process', default: '/local', pending: null, apply: 'restart', editable: false },
+      { name: proxy, value: 'proxy', source: 'process', default: '', pending: null, apply: 'restart', editable: true },
+      { name: size, value: '2', source: 'file', default: '200', unit: 'MiB', pending: null, apply: 'restart', editable: true },
+      { name: session, value: '13', source: 'override', original: { source: 'process', value: '37' },
+        default: '1440', unit: 'minutes', pending: null, apply: 'restart', editable: true },
+    ], { headers: { ETag: '"current"' } })
+    writes.push(JSON.parse(String(init.body)))
+    return Response.json({ error: 'invalid_environment', issues: [{ code: 'invalid_upload_limit', field: size }] }, { status: 400 })
+  })
+  const field = await screen.findByLabelText(size)
+  expect(screen.queryByLabelText('STORAGE_DIR')).toBeNull()
+  expect(screen.getByRole('row', { name: /STORAGE_DIR/ })).toHaveTextContent('Installation operator')
+  expect(screen.getByRole('row', { name: /SESSION_TTL_MINUTES/ })).toHaveTextContent('37 min')
+  fill(size, '0')
+  await click('Use direct peer')
+  await click('Use original source')
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('MAX_UPLOAD_SIZE_MIB · Enter a whole number from 1 to 8589934591 MiB')
+  expect(field).toHaveValue('0')
+  expect(field).toHaveAttribute('aria-invalid', 'true')
+  expect(writes).toEqual([{ revision: 'current', changes: [
+    { name: size, value: '0' }, { name: proxy, value: '' }, { name: session, reset: true },
+  ] }])
 })

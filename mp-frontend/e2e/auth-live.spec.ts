@@ -446,21 +446,32 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         // workflow destination list. Never send an HTTP request to the origin.
         const origins = 'WORKFLOW_HTTP_ORIGINS'
         const approved = 'https://approved.example.org'
+        const uploadLimit = 'MAX_UPLOAD_SIZE_MIB'
+        const sessionTTL = 'SESSION_TTL_MINUTES'
+        const resetButton = /^(Use original source|Вернуть исходное значение)$/
         const originField = variables.getByLabel(origins, { exact: true })
         await originField.fill('http://invalid.example.org')
         await saveSettings(400)
         await expect(originField).toHaveValue('http://invalid.example.org')
         await expect(originField).toHaveAttribute('aria-invalid', 'true')
         for (const reset of [false, true]) {
-          await test.step(reset ? 'Reset workflow origins' : 'Apply workflow origins', async () => {
+          await test.step(reset ? 'Reset workflow origins and limits' : 'Apply workflow origins and limits', async () => {
             if (reset) {
-              const row = variables.getByRole('row').filter({ has: page.getByText(origins, { exact: true }) })
-              await row.getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
-            } else await originField.fill(approved)
+              for (const name of [origins, uploadLimit, sessionTTL]) {
+                const row = variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
+                await row.getByRole('button', { name: resetButton }).click()
+              }
+            } else {
+              await originField.fill(approved)
+              await variables.getByLabel(uploadLimit, { exact: true }).fill('1')
+              await variables.getByLabel(sessionTTL, { exact: true }).fill('13')
+            }
             await Promise.all([page.waitForEvent('load'), saveSettings(202)])
             await expect(variables).toBeVisible()
             await expect(page).toHaveURL('/crm/environment')
             await expect(page.getByText(/^(Changes applied|Изменения применены)$/)).toBeVisible()
+            expect(await hasCell(uploadLimit, /^1 (MiB|МиБ)$/)).toBe(!reset)
+            expect(await hasCell(sessionTTL, /^13 (min|мин)$/)).toBe(!reset)
             const active = await page.request.get('/api/web/admin/workflows/http-origins')
             expect(active.status()).toBe(200)
             expect((await active.json()).origins).toEqual(reset ? [] : [approved])

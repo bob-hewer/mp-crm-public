@@ -177,6 +177,22 @@ func TestAdministratorReadsOnlySupportedStartupValues(t *testing.T) {
 			t.Errorf("wrong effective source or value for %s", name)
 		}
 	}
+	for _, name := range []string{
+		"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_SLIDING_EXPIRATION",
+		"LOGIN_ACCOUNT_ATTEMPTS", "LOGIN_IP_INITIAL_ATTEMPTS", "LOGIN_IP_AFTER_HOUR_ATTEMPTS", "LOGIN_IP_AFTER_DAY_ATTEMPTS",
+	} {
+		if rows[name]["editable"] != true || rows[name]["apply"] != "restart" {
+			t.Errorf("%s should be editable through a checked CRM restart", name)
+		}
+	}
+	for _, name := range []string{
+		"HTTP_PORT", "MP_CRM_HOST", "HTTP_HOST", "HTTP_ENABLED", "XDG_RUNTIME_DIR", "XDG_STATE_HOME",
+		"MPCRM_ENV_FILE", "SSL_CERT_FILE", "SSL_CERT_DIR", "STORAGE_DIR", "METADATA_DIR",
+	} {
+		if rows[name]["editable"] != false {
+			t.Errorf("%s requires operator preparation", name)
+		}
+	}
 	for _, name := range []string{"DB_PASSWORD", "REDIS_PASSWORD"} {
 		if row := rows[name]; row["configured"] != true || row["value"] != nil || row["default"] != nil {
 			t.Errorf("expected only secret presence for %s", name)

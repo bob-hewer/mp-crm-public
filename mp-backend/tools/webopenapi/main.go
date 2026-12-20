@@ -339,6 +339,12 @@ func browserSchemas() map[string]obj {
 			"source": obj{"enum": []string{"process", "file", "default", "argument"}}, key: value,
 		}}
 	}
+	whenSetting := func(name string, value obj) obj {
+		return obj{
+			"if":   obj{"properties": obj{"name": obj{"const": name}}},
+			"then": obj{"properties": obj{"value": value}},
+		}
+	}
 	editable := config.EditableSettings()
 	return map[string]obj{
 		"InstallationChanges": {
@@ -353,12 +359,19 @@ func browserSchemas() map[string]obj {
 						"reset": obj{"const": true},
 					},
 					"oneOf": []obj{{"required": []string{"value"}}, {"required": []string{"reset"}}},
-					"if":    obj{"properties": obj{"name": obj{"const": "WORKFLOW_HTTP_ORIGINS"}}},
-					"then":  obj{"properties": obj{"value": obj{"description": "Comma-separated public HTTPS origins. Empty disables direct workflow requests."}}},
-					"else": obj{
-						"if":   obj{"properties": obj{"name": obj{"pattern": "_OAUTH_"}}},
-						"then": obj{"properties": obj{"value": obj{"pattern": `^[!-~]{1,1024}$`}}},
-						"else": obj{"properties": obj{"value": obj{"minLength": 1, "description": "CRM connection setting. Use a prepared service. CRM does not move data or change service credentials."}}},
+					"allOf": []obj{
+						whenSetting("WORKFLOW_HTTP_ORIGINS", obj{"description": "Comma-separated public HTTPS origins. Empty disables direct workflow requests."}),
+						whenSetting("HTTP_TRUSTED_PROXY", obj{"description": "Immediate login proxy hostname or IP. Send the request through that proxy. Empty selects the direct peer."}),
+						whenSetting("SESSION_SLIDING_EXPIRATION", obj{"enum": []string{"true", "false"}}),
+						whenSetting("SESSION_TTL_MINUTES", obj{"pattern": "^[0-9]+$", "description": "1 to 153722867 minutes for new sessions."}),
+						whenSetting("SESSION_IDLE_MINUTES", obj{"pattern": "^[0-9]+$", "description": "0 to 153722867 minutes. Reserved, no idle lock."}),
+						whenSetting("MAX_UPLOAD_SIZE_MIB", obj{"pattern": "^[0-9]+$", "description": "1 to 8589934591 whole MiB per new file."}),
+						{"if": obj{"properties": obj{"name": obj{"pattern": "^LOGIN_"}}},
+							"then": obj{"properties": obj{"value": obj{"pattern": "^[0-9]+$", "description": "1 to 2147483647 failed attempts."}}}},
+						{"if": obj{"properties": obj{"name": obj{"pattern": "_OAUTH_"}}},
+							"then": obj{"properties": obj{"value": obj{"pattern": `^[!-~]{1,1024}$`}}}},
+						{"if": obj{"properties": obj{"name": obj{"pattern": "^(DB_|REDIS_|HTTP_TRUSTED_ORIGIN$)"}}},
+							"then": obj{"properties": obj{"value": obj{"minLength": 1, "description": "Use a prepared service or browser origin. CRM does not move data or change service credentials."}}}},
 					},
 				}},
 			},
@@ -366,10 +379,11 @@ func browserSchemas() map[string]obj {
 		"InstallationVariable": {
 			"type": "object", "additionalProperties": false,
 			"description": "Active settings. A secret only reports presence. The browser stages changes locally.",
-			"required":    []string{"name", "source", "apply", "pending"},
+			"required":    []string{"name", "source", "apply", "editable", "pending"},
 			"properties": obj{
 				"name": str, "source": obj{"enum": []string{"default", "file", "process", "argument", "override"}},
 				"apply":      obj{"enum": []string{"restart", "address", "live"}},
+				"editable":   obj{"type": "boolean", "description": "Accepts a replacement or reset in this CRM. Other inputs require the installation operator."},
 				"original":   obj{"description": "Source and value restored by reset. Secret settings report presence only."},
 				"oauthReady": obj{"type": "boolean", "description": "The installation has both a client ID and a secret for the provider."},
 				"unit":       obj{"enum": []string{"minutes", "attempts", "MiB"}},

@@ -93,13 +93,15 @@ A native daemon started in the checkout root or `mp-backend` discovers the root 
 
 Administrators can search [Environment variables](../docs/ARCHITECTURE.md#installation-variables) in **Administration → System**. The table shows the application settings below, including defaults for optional inputs. Compose supplies the installation file as process environment. The operator manages [Compose settings](#compose-settings) separately.
 
-For OAuth, enter only the values you want to change and select **Save**. A blank input keeps the current setting. Choose **Use original source** to stage a reset. Saving updates the active client immediately. A replacement takes precedence over the process and file values. Reset restores their normal precedence. Neither operation edits `.env`. The status reports whether both credentials are present. The form never displays a stored secret.
+For OAuth, enter only the values you want to change and select **Save**. A blank input keeps the current setting. Choose **Use original source** to stage a reset. An OAuth-only save updates the active client immediately. When other edits require a restart, the OAuth settings take effect with them. A replacement takes precedence over the process and file values. Reset restores their normal precedence. Neither operation edits `.env`. The status reports whether both credentials are present. The form never displays a stored secret.
 
 For [PostgreSQL and Redis](../docs/OPERATIONS.md#changing-data-connections), enter any combination of connection settings, including a single password. **Save** checks the proposal before restarting CRM. **Use original source** resets a single setting. These changes affect CRM clients only. Prepare the target and its credentials separately.
 
 For direct workflow requests, enter the allowed HTTPS origins in `WORKFLOW_HTTP_ORIGINS` or select **Disable direct requests**. **Use original source** removes an override. Save checks the full batch and restarts CRM services. Leave the page open for the result. If CRM cannot start, check [installation diagnostics](../docs/OPERATIONS.md#installation-diagnostics).
 
-The three session settings are optional. A root `.env` copied from the template leaves them unset. To override a setting in Compose, add it to the root `.env` and recreate the server container. Its existing `env_file` passes the value to Go. For a native process, export the variable or set it in the root `.env`. A supplied empty string is invalid.
+Set or reset the optional upload, session and sign-in limits in the same table. **Save** checks all edits and restarts CRM services when required. The reserved idle threshold alone needs no restart. The new limits apply to new uploads, new sessions and subsequent sign-in failures. Existing files, sessions and active restrictions keep their original policies. Empty limit values in the process or file are invalid. For `HTTP_TRUSTED_PROXY`, [prepare the forwarding route](../docs/architecture/AUTHENTICATION.md#client-address-behind-a-proxy) first.
+
+Rows marked **Installation operator only** are read-only. Select the environment file, private state, control socket, certificate paths, local storage, metadata, HTTP listener and default public route at startup. Prepare compatible files, volumes and permissions before moving any directory. Use `HTTP_TRUSTED_ORIGIN` in CRM to change the effective browser origin without changing the deployed route.
 
 | Setting | Meaning |
 | --- | --- |
@@ -114,10 +116,10 @@ The three session settings are optional. A root `.env` copied from the template 
 | `HTTP_PORT` | Port for the default trusted browser origin, normally `3200`. An explicit `HTTP_TRUSTED_ORIGIN` takes precedence and is required for browser mutations if the port is `0`. |
 | `HTTP_HOST` | Go HTTP bind address. Native default `127.0.0.1`, development container `0.0.0.0`. Go listens on port `3200` independently of `HTTP_PORT`. |
 | `STORAGE_DIR` | Absolute [local storage path](../docs/architecture/GO_STORAGE.md#installation-and-backup). Compose uses `/data/mpcrm/storage`. |
-| `MAX_UPLOAD_SIZE_MIB` | Optional [file upload limit](../docs/architecture/GO_STORAGE.md#integration-api) in whole MiB, default `200`. Applies to new files only. |
+| `MAX_UPLOAD_SIZE_MIB` | Optional [file upload limit](../docs/architecture/GO_STORAGE.md#integration-api) in whole MiB (1–8589934591), default `200`. Applies to new files only. |
 | `METADATA_DIR` | Optional instance metadata directory. Set an explicit existing path to override discovery. Compose uses `/data/mpcrm/custom/metadata`, a native checkout uses `mpcrm-data/custom/metadata` and a standalone process uses a private custom metadata directory under its installation state. |
-| `SESSION_TTL_MINUTES` | Positive whole number of minutes, default `1440`. Determines the lifetime of newly issued sessions. |
-| `SESSION_IDLE_MINUTES` | Nonnegative whole number of minutes, default `60`. Reserved for a future PIN prompt. It does not expire or lock sessions today. |
+| `SESSION_TTL_MINUTES` | Whole minutes (1–153722867), default `1440`. Determines the lifetime of newly issued sessions. |
+| `SESSION_IDLE_MINUTES` | Whole minutes (0–153722867), default `60`. Reserved for future use. It does not expire or lock sessions today. |
 | `SESSION_SLIDING_EXPIRATION` | `true` (default) or `false`. A sliding session renews from its latest activity. A fixed session expires relative to issuance. |
 | `HTTP_ENABLED` | Native Go daemon HTTP switch, defaults to false. The Compose server sets it to true |
 | `HTTP_TRUSTED_ORIGIN` | Optional exact public origin for browser mutations, for example `https://crm.example.com` behind TLS termination. Defaults to HTTP with `MP_CRM_HOST` and `HTTP_PORT`. Replacing or resetting this value in CRM requires [administrator sign-in](../docs/OPERATIONS.md#browser-access-and-proxies) when the effective origin changes. |
@@ -125,7 +127,7 @@ The three session settings are optional. A root `.env` copied from the template 
 | `WORKFLOW_HTTP_ORIGINS` | Optional comma-separated list of exact HTTPS origins for [direct workflow requests](../docs/architecture/GO_WEBHOOKS.md#direct-workflow-requests) and [standalone outgoing webhooks](../docs/architecture/GO_WEBHOOKS.md#standalone-rules). Use lowercase DNS names without a port, path, credentials or trailing slash. Empty or unset disables direct requests. Invalid entries prevent startup. |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Optional [Google Drive sign-in](../docs/architecture/STORAGE_ADAPTERS.md#google-sign-in) application identifier and secret. Each accepts 1–1024 printable ASCII characters without spaces. Both default to empty. An empty or missing value disables the shared OAuth client. |
 | `YANDEX_OAUTH_CLIENT_ID`, `YANDEX_OAUTH_CLIENT_SECRET` | Optional Yandex OAuth application identifier and secret. Each accepts 1–1024 printable ASCII characters without spaces. Both default to empty. An empty or missing value disables the shared OAuth client. |
-| `LOGIN_ACCOUNT_ATTEMPTS`, `LOGIN_IP_INITIAL_ATTEMPTS`, `LOGIN_IP_AFTER_HOUR_ATTEMPTS`, `LOGIN_IP_AFTER_DAY_ATTEMPTS` | Optional thresholds for consecutive failed sign-ins. See [defaults, escalation and reset](../docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go). |
+| `LOGIN_ACCOUNT_ATTEMPTS`, `LOGIN_IP_INITIAL_ATTEMPTS`, `LOGIN_IP_AFTER_HOUR_ATTEMPTS`, `LOGIN_IP_AFTER_DAY_ATTEMPTS` | Optional thresholds in consecutive failed sign-ins (1–2147483647 each). See [defaults, escalation and reset](../docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go). |
 
 For example, adding just `SESSION_SLIDING_EXPIRATION=false` uses the default one-day lifetime measured from sign-in. Existing sessions keep the policy under which they were issued. See [session storage and renewal](../docs/ARCHITECTURE.md#durable-browser-sessions) for minute rounding and cache recovery.
 
