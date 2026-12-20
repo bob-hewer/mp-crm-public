@@ -272,4 +272,12 @@ func TestTaskCRMAssigneeCandidates(t *testing.T) {
 	}
 	check(leaf.ID, nil, false)
 	check(ordinary.ID, nil, true)
+	for _, owner := range []string{"createdBy", "assignee"} {
+		acl := records.ObjectACL{OwnerField: owner, Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "own"}}}
+		if err := r.publishACL(ctx, admin, "Task", acl); err != nil {
+			t.Fatal(err)
+		}
+		check(ordinary.ID, nil, owner == "assignee")
+		check("", nil, owner == "assignee")
+	}
 }

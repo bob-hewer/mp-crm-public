@@ -126,7 +126,7 @@ func (t *recordTx) scopeTaskCandidates(plan *selection, source *queryInputs, pla
 		return refs, err
 	}
 	if field == "assignee" {
-		return t.scopeTaskAssignees(plan, task, links, placement.Context)
+		return t.scopeTaskAssignees(plan, inputs.graph, links, placement.Context)
 	}
 	types, err := links("taskType")
 	if err != nil {

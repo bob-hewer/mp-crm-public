@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -35,10 +36,37 @@ func (t *recordTx) assigneeContexts(id string, parents []records.Ref, context re
 	return targets, err
 }
 
+// A candidate becomes the assignee, but custom task ownership may still
+// require that candidate to be the creator, another owner or a group member.
+// Resolve the common owner and group links once for all candidate roles.
+func (t *recordTx) assigneeOwnership(graph *records.Graph) (owners, groups []records.Ref, err error) {
+	task := graph.Root()
+	d := t.decisions["Task"]
+	if field := d.AssigneeField(); field != "assignee" {
+		owners = []records.Ref{{Object: "User", ID: t.actor.SubjectID}}
+		if !task.IsDraft() {
+			if owners, err = t.members(task.Ref(), "createdBy"); err != nil {
+				return nil, nil, err
+			}
+		}
+		if field != "" {
+			other, err := t.proposedLinks(graph, task.Ref(), task.IsDraft(), field)
+			if err != nil {
+				return nil, nil, err
+			}
+			owners = append(owners, other...)
+		}
+	}
+	if d.GroupField != "" {
+		groups, err = t.proposedLinks(graph, task.Ref(), task.IsDraft(), d.GroupField)
+	}
+	return owners, groups, err
+}
+
 // Resolve active memberships together, before applying the caller's User
 // filters, cursor or count. A task assignee is an owner on the factory ACL.
 // Narrow CRM grants still have to cover the particular owning record.
-func (t *recordTx) scopeTaskAssignees(plan *selection, task *records.Record, links func(string) ([]records.Ref, error), context records.Ref) error {
+func (t *recordTx) scopeTaskAssignees(plan *selection, graph *records.Graph, links func(string) ([]records.Ref, error), context records.Ref) error {
 	lists, err := links("list")
 	if err != nil {
 		return err
@@ -47,7 +75,11 @@ func (t *recordTx) scopeTaskAssignees(plan *selection, task *records.Record, lin
 	if err != nil {
 		return err
 	}
-	targets, err := t.assigneeContexts(task.Ref().ID, parents, context)
+	owners, groups, err := t.assigneeOwnership(graph)
+	if err != nil {
+		return err
+	}
+	targets, err := t.assigneeContexts(graph.Root().Ref().ID, parents, context)
 	if err != nil {
 		return err
 	}
@@ -76,7 +108,16 @@ func (t *recordTx) scopeTaskAssignees(plan *selection, task *records.Record, lin
 	_, err = pgx.ForEachRow(rows, []any{&subject, &member.Administrator, &member.Groups, &roles}, func() error {
 		member.Roles = assignedRoles(roles)
 		d, ok := t.cat.RecordPermissions("Task", member)
-		if !ok || !d.AllowsObject("Task", "read") || len(targets) != 0 && !t.cat.AllowsResource("admin", "crm", "read", member) {
+		mask := metadata.ScopeAll
+		if d.AssigneeField() == "assignee" || slices.Contains(owners, records.Ref{Object: "User", ID: subject}) {
+			mask |= metadata.ScopeOwn
+		}
+		if slices.ContainsFunc(groups, func(group records.Ref) bool {
+			return group.Object == "Group" && slices.Contains(member.Groups, group.ID)
+		}) {
+			mask |= metadata.ScopeGroup
+		}
+		if !ok || !d.Permits("read", mask, "") || len(targets) != 0 && !t.cat.AllowsResource("admin", "crm", "read", member) {
 			return nil
 		}
 		reader := recordTx{recordModel: t.recordModel, actor: iam.Principal{SubjectID: subject}}
