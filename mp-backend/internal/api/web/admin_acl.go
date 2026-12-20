@@ -13,9 +13,10 @@ import (
 	"mpcrm/internal/utils/jsonutil"
 )
 
-// GET reads the active object policy. A PUT also checks the administrator and
-// role references in the transaction accepting its metadata publication.
+// Writes verify the administrator and role references in the transaction
+// accepting the metadata publication.
 type RecordACL interface {
+	CopyRole(context.Context, iam.Principal, string, metadata.RoleCopy) (string, error)
 	RoleDefinition(context.Context, string) (metadata.RoleInspection, error)
 	SubmitRoleDefinition(context.Context, iam.Principal, string, string, json.RawMessage, map[string][]metadata.RoleGrant) error
 	ObjectACL(context.Context, string) (metadata.ACLView, error)
@@ -35,7 +36,7 @@ func (rt *Router) adminACL(w http.ResponseWriter, r *http.Request) {
 		iamError(w, err)
 		return
 	}
-	if r.Method == http.MethodPut && !csrfOK(r, session.CSRFToken) {
+	if r.Method != http.MethodGet && !csrfOK(r, session.CSRFToken) {
 		reject(w, 403, "invalid_csrf")
 		return
 	}
@@ -69,6 +70,19 @@ func (rt *Router) adminACL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if key, ok := strings.CutPrefix(r.URL.Path, roleACLPrefix); ok {
+		if source, copyRole := strings.CutSuffix(key, "/copy"); copyRole {
+			var command metadata.RoleCopy
+			if !decodeBody(w, r, &command, "invalid_acl") {
+				return
+			}
+			id, err := rt.acl.CopyRole(r.Context(), session.Principal, source, command)
+			if err != nil {
+				aclError(w, err)
+				return
+			}
+			reply(w, http.StatusCreated, map[string]string{"id": id})
+			return
+		}
 		rt.roleDefinition(w, r, session.Principal, key)
 		return
 	}
@@ -291,6 +305,8 @@ func aclError(w http.ResponseWriter, err error) {
 		reject(w, 404, "not_found")
 	case errors.Is(err, records.ErrInvalid), errors.Is(err, metadata.ErrInvalidChange):
 		reject(w, 400, "invalid_acl")
+	case errors.Is(err, metadata.ErrRoleKeyTaken):
+		reject(w, 409, "role_key_taken")
 	case errors.Is(err, records.ErrConflict), errors.Is(err, metadata.ErrRevisionConflict):
 		reject(w, 409, "acl_conflict")
 	default:

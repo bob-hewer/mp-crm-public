@@ -140,6 +140,23 @@ func grantsForRole(policy records.ObjectACL, role string) []records.RoleGrant {
 	return matches
 }
 
+func (f recordHTTPFixture) grantRole(key string, configure func(*core.RoleTemplate), grants map[string][]string) {
+	f.Helper()
+	path := "/api/web/admin/acl/roles/" + key
+	var view core.RoleInspection
+	f.call("GET", path, nil, 200, &view)
+	if configure != nil {
+		configure(&view.Definition)
+	}
+	policies := map[string][]records.RoleGrant{}
+	for object, actions := range grants {
+		for _, action := range actions {
+			policies[object] = append(policies[object], records.RoleGrant{RoleID: view.RoleID, Action: action, Scope: "all"})
+		}
+	}
+	f.call("PUT", path, map[string]any{"revision": view.Revision, "definition": view.Definition, "policies": policies}, 204, nil)
+}
+
 // A read-only and a write-only key receive the same role. This isolates the
 // scope check from the ACL and proves that POST is a read on these routes.
 func checkQueryTransports(t *testing.T, web recordHTTPFixture, expected records.Row) {
@@ -824,7 +841,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		testmetadata.AssertObjectACL(t, raw, 2, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
+		testmetadata.AssertObjectACL(t, raw, 2, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": map[string]any{}})
 	}
 
 	if role.Values["key"] != "graphOperator" || general.Values["key"] != "general" {
@@ -836,6 +853,11 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatalf("forbidden PATCH changed role: %#v", saved)
 	}
 	web.call("PATCH", web.recordsPath("Role")+"/"+role.ID, objectMap{"version": role.Version, "values": objectMap{"name": "Graph manager"}}, 200, nil)
+	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
+	web.grantRole("graphOperator", func(def *core.RoleTemplate) {
+		def.Admin["crm"]["read"] = true
+		def.Admin["tasks"]["read"] = true
+	}, map[string][]string{"Task": {"read"}})
 	graphActions := []string{"create", "read", "update", "delete", "relate", "assign"}
 	graphPolicy := map[string]any{}
 	for _, action := range graphActions {
@@ -888,7 +910,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testmetadata.AssertObjectACL(t, rawUser, 4, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
+	testmetadata.AssertObjectACL(t, rawUser, 4, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": map[string]any{}})
 	// Graph operator can read the record but has no read_feed or comment grant.
 	public.get("Tag", otherTag.ID)
 	commentsPath := public.recordsPath("Tag") + "/" + otherTag.ID + "/comments"
@@ -1189,7 +1211,8 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		testmetadata.AssertObjectACL(t, def, 1, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
+		testmetadata.AssertObjectACL(t, def, 1, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": map[string]any{}})
+		web.grantRole("graphOperator", nil, map[string][]string{"RoleEnvelope": graphActions})
 		roleID := records.NewID()
 		change := objectMap{"revision": 1, "values": objectMap{"name": "With new role", "roleId": roleID}, "related": []objectMap{{"object": "Role", "id": roleID, "values": objectMap{"name": "Nested Role", "key": "nestedRole"}}}}
 		public.call("POST", public.recordsPath("RoleEnvelope"), objectMap{"values": change["values"], "related": change["related"]}, 403, nil)
@@ -1210,7 +1233,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		testmetadata.AssertObjectACL(t, raw, 2, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants(), "nestedRole": testmetadata.InitialGeneralGrants()})
+		testmetadata.AssertObjectACL(t, raw, 3, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": graphPolicy, "nestedRole": map[string]any{}})
 	})
 
 	t.Run("human administrator can inspect but cannot edit General", func(t *testing.T) {
@@ -1265,11 +1288,9 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			t.Fatalf("restarted server returned a different role: %s", child.ID)
 		}
 		web.idempotencyKey = ""
-		var copy struct{ Definition core.RoleTemplate }
-		web.call("GET", "/api/web/admin/acl/roles/pendingSalesRole", nil, 200, &copy)
-		if !reflect.DeepEqual(view.Definition, copy.Definition) {
-			t.Fatalf("new role did not copy accepted definition: %#v", copy.Definition)
-		}
+		var pendingRole core.RoleInspection
+		web.call("GET", "/api/web/admin/acl/roles/pendingSalesRole", nil, 200, &pendingRole)
+		assertEmptyRole(t, pendingRole)
 		var old struct{ Definition core.RoleTemplate }
 		web.call("GET", "/api/web/admin/acl/roles/graphOperator", nil, 200, &old)
 		if !old.Definition.Admin["crm"]["read"] {
@@ -1339,6 +1360,7 @@ func checkProtectedAPI(t *testing.T, web, public recordHTTPFixture, roleID strin
 		web.call("POST", admin, doc{"revision": catalog.Revision, "objects": doc{object: definition}}, 200, nil)
 	}
 	publish(false)
+	web.grantRole("graphOperator", nil, map[string][]string{object: {"read", "create", "update"}})
 	path := public.recordsPath(object)
 	keyed := public
 	keyed.idempotencyKey = "protected-prior-create"

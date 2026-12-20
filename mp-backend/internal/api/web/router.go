@@ -207,8 +207,13 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !matched {
-			if key, ok := strings.CutPrefix(r.URL.Path, roleACLPrefix); ok && key != "" && !strings.Contains(key, "/") {
-				method, action, matched = "GET, PUT", rt.adminACL, true
+			if path, ok := strings.CutPrefix(r.URL.Path, roleACLPrefix); ok {
+				if key, copyRole := strings.CutSuffix(path, "/copy"); key != "" && !strings.Contains(key, "/") {
+					method, action, matched = "GET, PUT", rt.adminACL, true
+					if copyRole {
+						method = "POST"
+					}
+				}
 			} else if object, ok := strings.CutPrefix(r.URL.Path, aclPrefix); ok && object != "" && !strings.Contains(object, "/") {
 				method, action, matched = "GET, PUT", rt.adminACL, true
 			}

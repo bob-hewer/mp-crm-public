@@ -163,6 +163,10 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	web.call("POST", web.recordsPath("Role"), map[string]any{"values": map[string]any{
 		"key": "imageReader", "name": "Image reader", "users": []map[string]string{{"id": key.UserID}},
 	}}, 201, &images)
+	web.grantRole("imageReader", func(def *core.RoleTemplate) {
+		def.Admin["crm"]["read"] = true
+		def.Files["files"]["read"] = true
+	}, nil)
 	checkBoundUploads(t, web, receipt.ID, images.ID, transfer, forms != nil, pool)
 	web.call("DELETE", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), images.ID, key.UserID, images.Version), nil, 204, nil)
 	general = web.get("Role", core.GeneralRoleID)

@@ -37,7 +37,7 @@ func TestDelegatedRoleInspectionCannotUseEditablePolicies(t *testing.T) {
 		"X-CSRF-Token", "session-csrf", "Content-Type", "application/json"}
 	const path = "/admin/acl/roles/general"
 	for _, request := range []struct{ method, path string }{
-		{"GET", "/admin/acl/Task"}, {"PUT", "/admin/acl/Task"}, {"PUT", path},
+		{"GET", "/admin/acl/Task"}, {"PUT", "/admin/acl/Task"}, {"PUT", path}, {"POST", path + "/copy"},
 	} {
 		if w := call(h, request.method, request.path, "{}", headers...); w.Code != 403 {
 			t.Errorf("%s %s: %d", request.method, request.path, w.Code)
