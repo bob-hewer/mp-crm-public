@@ -21,6 +21,18 @@ async function enterCredential(field: Locator, value: string) {
   }, value)
 }
 
+async function checkWithCleanup(page: Page, name: string, check: () => Promise<void>, cleanup: () => Promise<void>) {
+  try {
+    await test.step(name, check)
+  } catch (failure) {
+    // A timeout can close the page. Cleanup on a still-open page is best
+    // effort after a failure, so the original step and assertion survive.
+    if (!page.isClosed()) await cleanup().catch(() => {})
+    throw failure
+  }
+  await cleanup()
+}
+
 async function checkTaskList(page: Page, name: string) {
   await page.goto('/crm/tasks/all')
   const entry = page.getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
@@ -175,7 +187,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
     const profile = page.waitForResponse('**/api/web/profile')
     await signIn.click()
     expect((await access).status()).toBe(200)
-    try {
+    await checkWithCleanup(page, rememberMe ? 'Remembered session' : 'Browser session', async () => {
       const response = await profile
       expect(response.status()).toBe(200)
       const account = await response.json()
@@ -193,12 +205,10 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         const about = page.getByRole('button', { name: /^(About|О программе)$/ })
         await about.click()
         const dialog = page.getByRole('dialog', { name: /^(About|О программе)$/ })
-        try {
+        await checkWithCleanup(page, 'Installed version', async () => {
           await expect(dialog.getByText(product.version, { exact: true })).toBeVisible()
           await expect(dialog).not.toContainText(/Local build|Локальная сборка/)
-        } finally {
-          await page.keyboard.press('Escape')
-        }
+        }, () => page.keyboard.press('Escape'))
         await expect(about).toBeFocused()
 
         // Only the disposable lifecycle fixture has known configuration.
@@ -250,26 +260,26 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         await expect(originField).toHaveValue('http://invalid.example.org')
         await expect(originField).toHaveAttribute('aria-invalid', 'true')
         for (const reset of [false, true]) {
-          if (reset) {
-            const row = variables.getByRole('row').filter({ has: page.getByText(origins, { exact: true }) })
-            await row.getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
-          } else await originField.fill(approved)
-          const navigation = page.waitForEvent('load')
-          await saveSettings(202)
-          await navigation
-          await expect(variables).toBeVisible()
-          await expect(page).toHaveURL('/crm/environment')
-          await expect(page.getByText(/^(Changes applied|Изменения применены)$/)).toBeVisible()
-          const active = await page.request.get('/api/web/admin/workflows/http-origins')
-          expect(active.status()).toBe(200)
-          expect((await active.json()).origins).toEqual(reset ? [] : [approved])
+          await test.step(reset ? 'Reset workflow origins' : 'Apply workflow origins', async () => {
+            if (reset) {
+              const row = variables.getByRole('row').filter({ has: page.getByText(origins, { exact: true }) })
+              await row.getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
+            } else await originField.fill(approved)
+            await Promise.all([page.waitForEvent('load'), saveSettings(202)])
+            await expect(variables).toBeVisible()
+            await expect(page).toHaveURL('/crm/environment')
+            await expect(page.getByText(/^(Changes applied|Изменения применены)$/)).toBeVisible()
+            const active = await page.request.get('/api/web/admin/workflows/http-origins')
+            expect(active.status()).toBe(200)
+            expect((await active.json()).origins).toEqual(reset ? [] : [approved])
+          })
         }
 
         // The isolated installation probe created this record before restart.
         // Leave manually supplied local accounts and their data untouched.
         const catalog = page.waitForResponse('**/api/web/records')
         await page.goto('/crm/ContainerSave')
-        try {
+        await checkWithCleanup(page, 'Installed workspace', async () => {
           expect((await catalog).status()).toBe(200)
           await page.getByRole('table').getByRole('link', { name: marker, exact: true }).click()
           const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
@@ -309,19 +319,21 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await title.click()
           await expect(page).toHaveURL(path)
           await expect(name).toHaveValue(value)
-          await checkTaskList(page, 'list-' + marker)
-          await checkWorkflowPublication(page)
-        } finally {
+          await test.step('Task list preferences', () => checkTaskList(page, 'list-' + marker))
+          await test.step('Workflow publication', () => checkWorkflowPublication(page))
+        }, async () => {
           await page.goto('/')
           await expectWorkspace(displayName)
-        }
+        })
       }
-    } finally {
+    }, async () => {
       const menu = await openUserMenu(page)
-      const logout = page.waitForResponse('**/api/web/iam/logout')
-      await menu.getByRole('button', { name: /^(Sign out|Выйти)$/ }).click()
-      expect((await logout).status()).toBe(204)
-    }
+      const [logout] = await Promise.all([
+        page.waitForResponse('**/api/web/iam/logout'),
+        menu.getByRole('button', { name: /^(Sign out|Выйти)$/ }).click(),
+      ])
+      expect(logout.status()).toBe(204)
+    })
     await expect(page).toHaveURL(new URL('/login', baseURL).href)
     await expect(signIn).toBeVisible()
     expect(await sessionExpiries()).toHaveLength(0)
