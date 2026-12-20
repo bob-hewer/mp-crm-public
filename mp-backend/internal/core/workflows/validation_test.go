@@ -119,3 +119,27 @@ func TestWorkflowPublicationRequiresCompatibleHTTPBody(t *testing.T) {
 		})
 	}
 }
+
+func TestNamedActionHTTPBodyRequiresChangeEvent(t *testing.T) {
+	request := &workflows.HTTPOptions{BodyMode: "changes"}
+	d := workflows.Definition{
+		Object: "Note", Scope: "record", Trigger: workflows.Trigger{Events: []string{"update"}},
+		Nodes: map[string]workflows.Node{
+			"split": {Kind: "parallel", Branches: []workflows.Graph{{Nodes: map[string]workflows.Node{
+				"notify": {Kind: "http", HTTP: request},
+			}}}},
+		},
+	}
+	for _, placement := range []string{"button", "api"} {
+		a := workflows.ActionSettings{Object: "Note", Scope: "record", Placements: []string{placement}}
+		var issue *workflows.Issue
+		if err := a.CheckTarget(d); !errors.As(err, &issue) || issue.Input != "http.bodyMode" {
+			t.Fatal("manual start accepted an event-only HTTP body", placement, err)
+		}
+	}
+	request.BodyMode = "record"
+	a := workflows.ActionSettings{Object: "Note", Scope: "record", Placements: []string{"button", "api"}}
+	if err := a.CheckTarget(d); err != nil {
+		t.Fatal("rejected a current-record payload", err)
+	}
+}

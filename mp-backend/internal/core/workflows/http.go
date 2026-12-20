@@ -58,7 +58,7 @@ func (o HTTPOptions) renderBody(f Frame) (string, error) {
 	return f.renderText(o.RawBody, nil, 0)
 }
 
-func (o HTTPOptions) recordIssue(c *metadata.Catalog, d Definition) string {
+func (o HTTPOptions) recordSourceIssue(d Definition) string {
 	tr := d.Trigger
 	if d.Scope != "record" || tr.HasEvent("purge") {
 		return "http.bodyMode"
@@ -68,6 +68,13 @@ func (o HTTPOptions) recordIssue(c *metadata.Catalog, d Definition) string {
 	if o.BodyMode == "changes" && (len(d.Placements) > 0 || len(tr.EventConditions()) == 0 || tr.HasEvent("read") ||
 		tr.WebhookKey != "" || tr.DateField != "" || tr.Pipeline) {
 		return "http.bodyMode"
+	}
+	return ""
+}
+
+func (o HTTPOptions) recordIssue(c *metadata.Catalog, d Definition) string {
+	if issue := o.recordSourceIssue(d); issue != "" {
+		return issue
 	}
 	if o.BodyMode == "fields" && len(o.BodyFields) == 0 {
 		return "http.bodyFields"
