@@ -4714,11 +4714,16 @@ for (const [view, source, target] of [
       { object: 'Person', navigation: false, actions: ['read'], openCard: other, openRelatedCard: target },
     ] } }))
     await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+    const group = { title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields', rows: [['stage']] }
+    const sections = Array.from({ length: 11 }, (_, i) => ({ title: 'Section ' + i, columns: 1 }))
     await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
-      schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
-        title: 'Details', groups: [{ title: '', style: 'linear', labelWidth: 160, width: 'full',
-          widget: view === 'table' ? 'relations' : 'fields', rows: [['people']],
-          settings: single ? {} : { people: { relationView: view, tables: { Person: { columns: ['name'] } } } } }],
+      schema: owner, layout: { revision: 'r', version: 1, fields: ['stage', 'people'], content: [{
+        title: 'Overview', groups: [group],
+      }, {
+        title: 'Details', sections, groups: [...sections.slice(1).map((_, section) => ({ ...group, section })),
+          { ...group, section: sections.length - 1,
+            widget: view === 'table' ? 'relations' : 'fields', rows: [['people']],
+            settings: single ? {} : { people: { relationView: view, tables: { Person: { columns: ['name'] } } } } }],
       }] },
     } }))
     await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
@@ -4743,13 +4748,37 @@ for (const [view, source, target] of [
     await page.goto('/crm/Order/record/' + id)
     const card = (mode: string) => page.getByRole(mode === 'dialog' ? 'dialog' : 'region', { name: 'Record', exact: true })
     const parent = card(source)
+    const details = parent.getByRole('tab', { name: 'Details' })
+    await expect(details).toBeVisible()
+    await details.click()
     const link = parent.getByRole('link', { name: 'Anna' })
     await expect(link).toBeVisible()
+    await expect(parent.getByRole('button', { name: 'Previous record' })).toBeVisible()
+    await expect(parent.getByRole('button', { name: 'Next record' })).toBeVisible()
     await expect(parent.getByRole('link', { name: 'Restricted' })).toHaveCount(0)
     await expect(parent.getByRole('button', { name: 'Create record' })).toHaveCount(0)
+    const comment = parent.getByRole('textbox', { name: 'Record comment' })
+    await comment.fill('Unsent comment')
+    await comment.blur()
+    await link.scrollIntoViewIfNeeded()
+    await link.hover()
+    const position = () => parent.locator('[data-card-scroll]').evaluate(element => element.scrollTop)
+    const offset = await position()
+    expect(offset).toBeGreaterThan(0)
     await link.click()
     await expect(page).toHaveURL('/crm/Person/record/' + person.id)
     await expect(card(target).locator('[data-card-title]')).toContainText('Anna')
+    await expect(card(target).getByRole('button', { name: /^(Previous|Next) record$/ })).toHaveCount(0)
+    const back = card(target).getByRole('button', { name: 'Back', exact: true })
+    if (target === 'dialog') {
+      await expect(back).toHaveCount(0)
+      await card(target).getByRole('button', { name: 'Close', exact: true }).click()
+    } else await back.click()
+    await expect(page).toHaveURL('/crm/Order/record/' + id)
+    await expect(link).toBeVisible()
+    await expect(details).toHaveAttribute('aria-selected', 'true')
+    await expect(comment).toHaveText('Unsent comment')
+    await expect.poll(position).toBe(offset)
   })
 }
 
@@ -4840,6 +4869,8 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
     }
     const child = page.getByRole(docked ? 'region' : 'dialog', { name: submit })
     await expect(child).toBeVisible()
+    await expect(child.getByRole('button', { name: /^(Previous|Next) record$/ })).toHaveCount(0)
+    await expect(child.getByRole('button', { name: 'Back', exact: true })).toHaveCount(docked ? 1 : 0)
     if (docked) {
       await expect(page.getByRole('dialog', { name: 'Record', exact: true })).toHaveCount(0)
       await expect(page.getByRole('region', { name: 'Record', exact: true })).toHaveCount(0)
@@ -4870,12 +4901,12 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
   })
 }
 
-async function memberForm(page: Page, draft: boolean) {
+async function memberForm(page: Page, draft: boolean, companyMode?: 'panel' | 'dialog') {
   await memberCardRoutes(page)
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
-    { object: 'Company', navigation: false, actions },
+    { object: 'Company', navigation: false, actions, openRelatedCard: companyMode, createRelatedCard: companyMode },
   ] } }))
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
   await page.route('**/api/web/records/Order/layouts/' + (draft ? 'create' : 'compact'), route => route.fulfill({ json: {
@@ -4893,8 +4924,8 @@ async function memberForm(page: Page, draft: boolean) {
     create: card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }) }
 }
 
-test('nested creation keeps both new records local until the source links them', async ({ page }) => {
-  const { create } = await memberForm(page, false)
+for (const mode of ['panel', 'dialog'] as const) test('nested creation keeps both new records local until the source links them via ' + mode, async ({ page }) => {
+  const { create, card } = await memberForm(page, false, mode)
   await memberCardRoutes(page, {}, 'Company')
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
     ...schema, object: 'Person', fields: { name: fields.name, company: {
@@ -4911,9 +4942,17 @@ test('nested creation keeps both new records local until the source links them',
   await page.route('**/api/web/records/Company/query', route => route.fulfill({ json: { items: [] } }))
   await liveCard(page, () => ({ id, version: 1, values: { name: 'Source', people: [] } }))
   let committed = false
+  let rejected: string[] | undefined
   await page.route('**/api/web/records/Order/' + id, route => {
     const body = route.request().postDataJSON()
     const [person, company] = body.related
+    if (mode === 'panel' && !rejected) {
+      rejected = [person.id, company.id]
+      return route.fulfill({ status: 400, json: { error: 'invalid_record', issues: [
+        { object: 'Person', id: person.id, field: 'name', code: 'invalid_value', severity: 'error' },
+      ] } })
+    }
+    if (rejected) expect([person.id, company.id]).toEqual(rejected)
     expect(body).toEqual({ version: 1, values: { people: [{ id: person.id }] }, related: [
       { id: person.id, object: 'Person', values: { name: 'New person', companyId: company.id } },
       { id: company.id, object: 'Company', values: { name: 'New company' } },
@@ -4925,14 +4964,31 @@ test('nested creation keeps both new records local until the source links them',
   await create.click()
   const person = page.getByRole('dialog', { name: 'Create record' })
   await person.getByRole('textbox', { name: 'Subject' }).fill('New person')
-  await person.getByRole('combobox', { name: 'Company' }).fill('New company')
-  await page.getByRole('option', { name: 'Create', exact: true }).click()
-  const company = page.getByRole('dialog', { name: 'Add to draft' })
+  const startCompany = async () => {
+    await person.getByRole('combobox', { name: 'Company' }).fill('New company')
+    await page.getByRole('option', { name: 'Create', exact: true }).click()
+  }
+  await startCompany()
+  const company = page.getByRole(mode === 'panel' ? 'region' : 'dialog', { name: 'Add to draft' })
   await expect(company.getByRole('textbox', { name: 'Subject' })).toHaveValue('New company')
+  if (mode === 'panel') {
+    await expect(card).toHaveCount(0)
+    await expect(person).toHaveCount(0)
+    await company.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(person.getByRole('textbox', { name: 'Subject' })).toHaveValue('New person')
+    await expect(person.getByRole('button', { name: 'New company', exact: true })).toHaveCount(0)
+    await startCompany()
+  }
   await company.getByRole('button', { name: 'Add to draft' }).click()
   await expect(person.getByRole('button', { name: 'New company', exact: true })).toBeVisible()
   expect(committed).toBe(false)
   await person.getByRole('button', { name: 'Create record' }).click()
+  if (mode === 'panel') {
+    await expect(page.getByRole('alert').first()).toBeVisible()
+    await expect(person.getByRole('textbox', { name: 'Subject' })).toHaveValue('New person')
+    await expect(person.getByRole('button', { name: 'New company', exact: true })).toBeVisible()
+    await person.getByRole('button', { name: 'Create record' }).click()
+  }
   await expect.poll(() => committed).toBe(true)
 })
 
@@ -5038,6 +5094,52 @@ async function memberCandidates(page: Page) {
     return route.fulfill({ json: { id: file, name: 'sample.txt' } })
   })
   return { company, file, values, disposed: () => discarded }
+}
+
+for (const mode of ['panel', 'dialog'] as const) {
+  test('returns from a saved ' + mode + ' to the same child draft and cancels only that child', async ({ page }) => {
+    const { card, create } = await memberForm(page, true, mode)
+    const { company, disposed } = await memberCandidates(page)
+    await page.route('**/api/web/records/Company/layouts/compact', route => route.fulfill({ status: 404 }))
+    await page.route('**/api/web/records/Company/' + company + '/pipeline', route => route.fulfill({ status: 404 }))
+    await page.route('**/api/web/records/Company/capabilities', route => route.fulfill({ json: {
+      revision: 'r', items: [{ id: company, version: 1, actions: ['read'] }],
+    } }))
+    await page.routeWebSocket('**/api/web/live', socket => {
+      let cursor = 0
+      socket.onMessage(message => {
+        const request = JSON.parse(String(message))
+        if (!request.query) return
+        const row = request.object === 'Company' ? { id: company, version: 1, values: { name: 'Big Company' } }
+          : { id, version: 1, values: { name: 'First' } }
+        socket.send(JSON.stringify({ type: cursor ? 'update' : 'ready', cursor: ++cursor, selection: cursor,
+          page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
+      })
+    })
+    await page.goto('/crm/Order/draft/' + id)
+    const subject = card.getByRole('textbox', { name: 'Subject' })
+    await subject.fill('Unsaved order')
+    await create.click()
+    const member = page.getByRole('dialog', { name: 'Add to draft' })
+    const title = member.getByRole('textbox', { name: 'Subject' })
+    await title.fill('Unsaved person')
+    await member.getByRole('combobox', { name: /Company/ }).click()
+    await page.getByRole('option', { name: 'Big Company' }).click()
+    for (let visit = 0; visit < 2; visit++) {
+      await member.getByRole('link', { name: 'Big Company' }).click()
+      await expect(page).toHaveURL('/crm/Company/record/' + company)
+      const saved = page.getByRole(mode === 'panel' ? 'region' : 'dialog', { name: 'Record', exact: true })
+      await expect(saved.locator('[data-card-title]')).toContainText('Big Company')
+      await saved.getByRole('button', { name: mode === 'panel' ? 'Back' : 'Close', exact: true }).click()
+      await expect(page).toHaveURL('/crm/Order/draft/' + id)
+      await expect(title).toHaveValue('Unsaved person')
+      expect(disposed()).toBe(false)
+    }
+    await member.getByRole('button', { name: 'Cancel' }).click()
+    await expect(subject).toHaveValue('Unsaved order')
+    await expect(card.getByText('Unsaved person')).toHaveCount(0)
+    await expect.poll(disposed).toBe(true)
+  })
 }
 
 test('creating a linked member on a saved card stages files and uses an owned draft for required candidates', async ({ page }) => {

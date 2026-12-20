@@ -15,6 +15,7 @@ import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { CardLayoutContent, useCardLayoutSource } from './CardLayout'
 import { PreferencesContext } from './preferences'
+import type { RecordInputProps } from './RecordInput'
 import { useFieldDisplay } from './field-display'
 import { LayoutCommandHost } from './layout-commands'
 import { LayoutDraftsContext } from './layout-session'
@@ -42,6 +43,7 @@ type Props = Screen & {
   issues: RecordRequestError['issues']
   close: () => void
   submit: (edits: Edits) => void
+  onOpen?: RecordInputProps['onOpen']
 }
 
 type Draft = z.infer<typeof recordDraft>
@@ -212,7 +214,7 @@ export default function MemberCard(props: Props) {
   return <RecordCard label={props.title} resizeLabel={labels('resizeCard')} layout={layout} size={size}
     close={() => { if (!busy) close() }}>
     <FieldSet usage="card" locale={locale}>
-      <CardHeader layout={layout} dark={dark} locale={locale} t={labels} task={timing.task}
+      <CardHeader nested layout={layout} dark={dark} locale={locale} t={labels} task={timing.task}
         close={busy ? undefined : close} closeLabel={t('close')} disableZoom={busy}
         zoomLabels={{ expand: t('expand'), collapse: t('collapse') }}
         actions={<>
@@ -235,7 +237,7 @@ export default function MemberCard(props: Props) {
                 pending: accepted?.edits !== edits || !!failure, owner, inverse: link?.key }}
               relatedInputs={inputs} relatedDrafts={[...related.values()]}
               onPatchMember={async patch => change(patch.values, patch)}
-              onRelatedFieldsChange={setFields} onChange={change}
+              onRelatedFieldsChange={setFields} onChange={change} onOpen={props.onOpen}
               onInvalid={(key, message) => setInvalid(previous => ({ ...previous, [key]: message }))}
               admin={false} editing={false} configure={() => {}} writable={false} disabled={busy || stale} publishing={setPublishing} />
           </LayoutDraftsContext.Provider>
