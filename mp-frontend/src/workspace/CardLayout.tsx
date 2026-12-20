@@ -46,6 +46,7 @@ import { LayoutFieldContent, LayoutFieldDrag, useFieldHover } from './LayoutFiel
 import { Activity, useActivityCounts } from './Activity'
 import { CardActionWidget } from './CardActionWidget'
 import { taskFieldSchema } from './task-fields'
+import { useBookingAccess } from './useBookingAccess'
 import { bookingBoard, useBoardResources } from './useBoardResources'
 import { useTaskContexts } from './task-context-model'
 import { useCardDisplay } from './useCardRelations'
@@ -171,8 +172,9 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   const selection = selectedPaths.join(',')
   useLayoutEffect(() => onRelatedFieldsChange?.(selection), [onRelatedFieldsChange, selection])
   const editing = !!copy
-  const booking = useBoardResources(local.object === 'Task' && version && !editing ? bookingBoard(row) : undefined, csrfToken)
-  const showResources = editing || booking.ids.size > 0
+  const canBook = useBookingAccess()
+  const booking = useBoardResources(local.object === 'Task' && version && canBook && !editing ? bookingBoard(row) : undefined, csrfToken)
+  const showResources = editing || canBook && booking.ids.size > 0
   useLayoutEffect(() => {
     if (!editing) setDragging(undefined)
   }, [editing, path])
@@ -195,7 +197,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     row.ruleStates?.[selector]?.visible !== false
   const chosenPipeline = schema.pipelines?.find(item => selector && item.key === row.values[selector]) ?? primary
   function visible(name: string) {
-    if (name === selector || name === primary?.field) return false
+    if (name === selector || name === primary?.field || local.object === 'Task' && !showResources && taskRequests.includes(name)) return false
     const field = schema.fields[name]
     return field && !field.componentOnly && !field.schedule && row.ruleStates?.[name.split('.', 1)[0]]?.visible !== false && fieldVisible(field, variant)
   }

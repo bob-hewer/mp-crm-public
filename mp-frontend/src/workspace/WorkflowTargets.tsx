@@ -90,7 +90,7 @@ export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, c
     change(values.flatMap(value => value.id ? [value.id] : []), rows.find(row => row.id === values[0]?.id)?.version)
   }
   function entry(control: FieldControl) {
-    const props = { ...control, records: candidateIds ? records.filter(row => candidateIds.has(row.id)) : records,
+    const props = { ...control, records: candidateIds ? records.filter((row, index) => candidateIds.has(row.id) && !rows[index]?.bookingRestricted) : records,
       onSearch: trash ? undefined : search,
       recordHref: () => undefined,
       labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),

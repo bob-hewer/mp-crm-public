@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+
+	"mpcrm/internal/core/records/identity"
 )
 
 const RoleDefinitionDirectory = "acl/roles"
@@ -16,7 +18,10 @@ func RoleDefinitionPath(key string) string { return RoleDefinitionDirectory + "/
 // RoleTemplate describes the initial object, administration and file permissions
 // stored for a role or supplied by the factory.
 type RoleTemplate struct {
-	Objects struct {
+	// An exception can remove a resource from this role's booking grants.
+	// It grants nothing itself, even if all booking grants are later removed.
+	DeniedBookingResources []string `json:"deniedBookingResources,omitempty"`
+	Objects                struct {
 		OwnerField string            `json:"ownerField"`
 		Actions    map[string]string `json:"actions"`
 	} `json:"objects"`
@@ -64,6 +69,13 @@ func decodeRoleTemplate(doc document) (RoleTemplate, error) {
 	var t RoleTemplate
 	if err := decodeSource(doc, &t); err != nil {
 		return t, err
+	}
+	seen := map[string]bool{}
+	for _, id := range t.DeniedBookingResources {
+		if !identity.Valid(id) || seen[id] {
+			return t, AtSourcePath("/deniedBookingResources", fmt.Errorf("invalid or duplicate resource ID"))
+		}
+		seen[id] = true
 	}
 	if _, ok := doc["objects"]; !ok {
 		return t, AtSourcePath("/objects", fmt.Errorf("missing role object settings"))
@@ -224,6 +236,7 @@ func (c *Catalog) RoleDefinition(key string) (RoleTemplate, bool) {
 }
 
 func (d RoleTemplate) clone() RoleTemplate {
+	d.DeniedBookingResources = slices.Clone(d.DeniedBookingResources)
 	d.Objects.Actions = maps.Clone(d.Objects.Actions)
 	clone := func(m map[string]map[string]bool) map[string]map[string]bool {
 		n := maps.Clone(m)

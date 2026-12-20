@@ -203,7 +203,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
     ? [...board.ids].map(id => ({ id, quantity: selection.find(item => item.id === id)?.quantity ?? '1' }))
     : selection.filter(item => !task || board.ids.has(item.id))
   const availableResources = new Map([...(choices ?? []), ...resources, ...(existing?.rows.map(row => row.resource) ?? [])]
-    .filter(row => !task || board.ids.has(row.id)).map(row => [row.id, row]))
+    .filter(row => !row.bookingRestricted && (!task || board.ids.has(row.id))).map(row => [row.id, row]))
   const extraSections = useResourceSections(csrfToken, !props.sections && !!existing?.rows.some(row => sectionIdOf(row.resource)))
   const titles = Object.fromEntries([...availableResources].map(([id, row]) => [id, resourceName(row, props.sections ?? extraSections.data)]))
   const range = parsed(date, timeZone, existing?.range)

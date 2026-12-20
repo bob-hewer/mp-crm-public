@@ -4,13 +4,14 @@ import {
   IconBriefcase2, IconBuilding, IconCalendarEvent, IconFolderOpen, IconHome, IconInbox, IconListCheck,
   IconTable, IconUser, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
-import { Activity, lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
+import { lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
 import type { BrowserSession } from '../iam'
 import { request, recordDraft, recordRow, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { CardVisibility } from '../ui/card/CardFrame'
 import { CalendarLocaleContext } from '../ui/calendar-values'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
@@ -44,6 +45,7 @@ import { Card } from './Card'
 import { cardSections, CardSectionsContext } from './card-layout-model'
 import { LayoutSettings, LayoutToolbar, WorkspaceLayouts } from './layout-commands'
 import { categoryName, useResourceSections } from './useResourceSections'
+import { bookingAccess } from './useBookingAccess'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
 import { Tasks } from './Tasks'
@@ -240,7 +242,10 @@ function WorkspaceContent({ session, appearance }: Props) {
   const taskScopeAllowed = !taskScope.startsWith('crm-') || lists.lists.some(list => list.id === taskScope)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
-  const categoryItem = items.find(item => item.object === 'ResourceSection' && (item.navigation || item.serviceOnly))
+  const showResources = bookingAccess(items) || items.some(item =>
+    ['PlanningResource', 'ResourceSection', 'ResourceWorkingHours'].includes(item.object) &&
+    item.actions.some(action => ['create', 'update', 'delete', 'relate', 'assign'].includes(action)))
+  const categoryItem = showResources ? items.find(item => item.object === 'ResourceSection' && (item.navigation || item.serviceOnly)) : undefined
   const resourceItem = items.find(item => item.object === 'PlanningResource')
   const categories = useResourceSections(csrfToken, inTasks && !!categoryItem && !!resourceItem)
   const categoryRoute = object === 'ResourceSection' && section === 'category' && !!routeKey && !!resourceItem && !!categoryItem
@@ -604,13 +609,11 @@ function WorkspaceContent({ session, appearance }: Props) {
             <Alert dark={dark} tone="warning" title={t('denied')} />
             <ButtonControl label={t('close')} appearance={action} onClick={close} />
           </div>
-          return <Activity key={index + ':' + item.object} mode={covered && index !== panelIndex ? 'hidden' : 'visible'}>
-            <ObjectPage {...screen} item={item} catalogRevision={result.data.revision}
-              tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
-              address={address} covered={covered} close={close} showList={false} viewSource={viewSource}
-              requestLeave={covered ? backgroundLeave : requestLeave}
-              preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
-          </Activity>
+          return <ObjectPage key={index + ':' + item.object} {...screen} item={item} catalogRevision={result.data.revision}
+            tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
+            address={address} covered={covered} keepPanel={index === panelIndex} close={close} showList={false} viewSource={viewSource}
+            requestLeave={covered ? backgroundLeave : requestLeave}
+            preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
         })}</AnimatePresence>}
       </div>
     </ShellLayout>
@@ -728,7 +731,10 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
       canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={policy}
       refresh={refresh} onClose={close ?? (() => void navigate(showList ? path : '/crm', { replace: true }))} />
   }
-  if (!showList) return editor()
+  const outlet = <CardVisibility value={!covered ? 'foreground' : keepPanel ? 'background' : 'hidden'}>
+    {showList ? <CardOutlet start={startCard}>{editor}</CardOutlet> : editor()}
+  </CardVisibility>
+  if (!showList) return outlet
   return <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
     {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
     {showList && <div ref={listPane} className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
@@ -740,8 +746,6 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
           onVisibleOrder={visibleOrder} open={open} />
       </Suspense>
     </div>}
-    <Activity mode={covered && !(keepPanel && opening?.mode !== 'dialog') ? 'hidden' : 'visible'}>
-      <CardOutlet start={startCard}>{editor}</CardOutlet>
-    </Activity>
+    {outlet}
   </div>
 }

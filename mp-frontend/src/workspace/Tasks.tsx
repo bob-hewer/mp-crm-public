@@ -35,6 +35,7 @@ import { TaskCatalog } from './TaskCatalog'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { taskCompletion, taskLineCompletion, useTaskToggle } from './task-completion'
 import { taskIssueText } from './TaskPlanReview'
+import { bookingAccess } from './useBookingAccess'
 import { editableTaskField, subtaskInitial, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
 import { taskOrder } from './task-order'
 import { useTaskRights } from './task-rights'
@@ -108,7 +109,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const choices = [
     { id: 'calendar', enabled: calendar, label: text('calendar'), icon: IconCalendar },
     { id: 'gantt', enabled: gantt, label: text('gantt'), icon: IconChartGantt },
-    { id: 'planning', enabled: gantt, label: text('planning'), icon: IconUsers },
+    { id: 'planning', enabled: gantt && bookingAccess(catalog), label: text('planning'), icon: IconUsers },
   ] as const
   type ExtraView = typeof choices[number]['id']
   // Older preferences stored Boards among the optional tabs.
@@ -204,10 +205,9 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     if (canCreate && descriptor && editableTaskField(descriptor, 'parentTask', true) &&
       (!row.values.listId || editableTaskField(descriptor, 'list', true))) add('subtask', () => setParentId(row.id))
     if (update && descriptor) {
-      const writable = (name: string) => editableTaskField(descriptor, name, false)
+      const writable = (name: string) => editableTaskField(descriptor, name, false) && row.ruleStates?.[name]?.editable !== false
       const completion = taskCompletion(descriptor, row)
-      if (completion?.available && writable('status') && row.ruleStates?.status?.editable !== false &&
-        typeof row.values.status === 'string') edit(completion.mode)
+      if (completion?.available && writable('status') && typeof row.values.status === 'string') edit(completion.mode)
       if (writable('name') || writable('assignee') || writable('priority') || descriptor.tagField && writable(descriptor.tagField)) edit('organize')
       if (writable('start') || writable('deadline') || writable('allDay')) edit('schedule')
       if (relate && writable('predecessors')) edit('dependencies')

@@ -55,13 +55,16 @@ func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes meta
 		parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", guest, metadata.ScopeListGuest))
 	}
 	expr := "(" + strings.Join(parts, " + ") + ")"
+	if reservationObject(object) {
+		return "(CASE WHEN " + t.bookingRestricted(object, args) + " THEN 0 ELSE " + expr + " END)"
+	}
 	if taskPrivateObject(object) {
 		return "(CASE WHEN " + t.taskVisibility(object, d, args) + " THEN " + expr + " ELSE 0 END)"
 	}
 	return expr
 }
 func (t *recordTx) scopeFilter(object string, d metadata.RecordAccess, action string, args *[]any) string {
-	if d.Scopes(action)&metadata.ScopeAll != 0 && !taskPrivateObject(object) {
+	if d.Scopes(action)&metadata.ScopeAll != 0 && !taskPrivateObject(object) && !reservationObject(object) {
 		return "TRUE"
 	}
 	mask := t.scopeExpr(object, d, d.Scopes(action), args)
@@ -100,7 +103,7 @@ func (g *recordGraph) loadRelationScopes(refs map[records.Ref]bool, before bool)
 			return err
 		}
 		needed := d.RequiredScopes("update") | d.RequiredScopes("assign") | d.RequiredScopes("relate") | d.RequiredScopes("create")
-		if !taskPrivateObject(object) && needed&(metadata.ScopeOwn|metadata.ScopeGroup) == 0 {
+		if !taskPrivateObject(object) && !reservationObject(object) && needed&(metadata.ScopeOwn|metadata.ScopeGroup) == 0 {
 			continue
 		}
 		args := []any{ids}
@@ -160,7 +163,7 @@ func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action
 	}
 	if mask, ok := batch[ref]; ok {
 		matched = mask
-	} else if taskPrivateObject(ref.Object) || needed&(metadata.ScopeOwn|metadata.ScopeGroup) != 0 {
+	} else if taskPrivateObject(ref.Object) || reservationObject(ref.Object) || needed&(metadata.ScopeOwn|metadata.ScopeGroup) != 0 {
 		args := []any{ref.ID}
 		expr := t.scopeExpr(ref.Object, d, needed, &args)
 		if err := t.QueryRow(t.ctx, "SELECT "+expr+" FROM "+objectTable(ref.Object)+" o WHERE o.id=$1", args...).Scan(&matched); err != nil {

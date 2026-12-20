@@ -288,7 +288,7 @@ function CardSession(props: Props & {
   useEffect(() => {
     if (props.covered || !unsaved && !blocked) return
     const guard = (event: MouseEvent) => {
-      if (!(event.target instanceof Element) || panel.current?.contains(event.target) ||
+      if (!(event.target instanceof Element) || event.target.closest('[data-card-canvas]') ||
         event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return
       const link = event.target.closest<HTMLAnchorElement>('a[href]')
       if (!link || link === confirmedLink.current || link.target === '_blank' || link.hasAttribute('download')) return
@@ -374,7 +374,10 @@ function CardSession(props: Props & {
     relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
     onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
     writable={grants.includes('update')} canRelate={grants.includes('relate')} issues={inputIssues}
-    onOpen={(target, key) => requestLeave(() => void navigate('/crm/' + target + '/record/' + key, { state: relation }))}
+    onOpen={(target, key) => {
+      // Following a relation pushes a level without leaving this edit session.
+      if (!blocked) void navigate('/crm/' + target + '/record/' + key, { state: relation })
+    }}
     onChange={change}
     onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />
   function neighbor(target?: string) {
@@ -421,7 +424,7 @@ function CardSession(props: Props & {
     return <>
       <CardHeader layout={layout} t={card} dark={dark} locale={locale}
         zoomLabels={{ expand: t('expand'), collapse: t('collapse') }} closeLabel={t('close')}
-        previous={neighbor(props.previous)} next={neighbor(props.next)}
+        nested={props.opening.origin === 'relation'} previous={neighbor(props.previous)} next={neighbor(props.next)}
         pending={!draft && (blocked || timing?.busy)}
         disableZoom={draft && blocked}
         close={draft && blocked ? undefined : close} task={timing?.task} actions={actions} />

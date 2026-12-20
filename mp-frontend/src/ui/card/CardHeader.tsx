@@ -28,6 +28,7 @@ export type CardHeaderProps = {
   dark: boolean
   pending?: boolean
   disableZoom?: boolean
+  nested?: boolean
   previous?: () => void
   next?: () => void
   close?: () => void

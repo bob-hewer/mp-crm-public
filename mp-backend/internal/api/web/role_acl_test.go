@@ -62,6 +62,8 @@ func TestDelegatedRoleInspectionCannotUseEditablePolicies(t *testing.T) {
 
 func TestRoleEditorAcceptsOnlyCurrentDefinition(t *testing.T) {
 	for _, raw := range []string{
+		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{},"deniedBookingResources":null}}`,
+		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{},"deniedBookingResources":{"room":true}}}`,
 		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{},"FormatVersion":1}}`,
 		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{},"RevisionVersion":1}}`,
 		`{"revision":"r","definition":{"objects":{},"admin":{},"files":{},"$factoryBase":{}}}`,

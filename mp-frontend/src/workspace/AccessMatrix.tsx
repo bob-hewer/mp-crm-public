@@ -1,5 +1,5 @@
 import { IconChevronDown, IconChevronRight, IconSearch } from '@tabler/icons-react'
-import { Fragment, useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { SelectControl } from '../ui/ChoiceControls'
 import { useBuilderLabels } from './BuilderFields'
@@ -31,12 +31,12 @@ function AccessLevel({ row, action, dark, field }: { row: AccessRow; action: str
     } : undefined} />
 }
 
-function AccessChoice({ dark, label, value, binary, options, inherited, field, change }: {
-  dark: boolean; label: string; value: string; binary: boolean; options: string[]; inherited?: string; field?: boolean
+export function AccessChoice({ dark, label, value, binary, options, inherited, section, field, change }: {
+  dark: boolean; label: string; value: string; binary: boolean; options: string[]; inherited?: string; section?: boolean; field?: boolean
   change?: (next: string) => void
 }) {
   const { i18n, input } = useBuilderLabels(dark)
-  const text = (key: string) => i18n._('identity.matrix.' + (binary && key === 'all' ? 'yes' : key))
+  const text = (key: string) => i18n._('identity.matrix.' + (binary && key === 'all' ? 'yes' : section && key === 'inherit' ? 'inheritSection' : key))
   function display(key: string) {
     const effective = key === 'inherit' ? inherited : key
     const color = effective === 'none' ? 'text-danger' : effective === 'all'
@@ -75,7 +75,7 @@ function Exceptions({ row, dark }: { row: AccessRow; dark: boolean }) {
   </details> : null
 }
 
-type ManagementRow = { key: string; name: string; enabled: boolean; change?: (next: boolean) => void }
+type ManagementRow = { key: string; name: string; enabled: boolean; details?: ReactNode; change?: (next: boolean) => void }
 
 export function AccessMatrix({ rows, dark, heading, management = [] }: {
   rows: AccessRow[]; dark: boolean; heading: string; management?: ManagementRow[]
@@ -143,13 +143,20 @@ export function AccessMatrix({ rows, dark, heading, management = [] }: {
           <th scope="col" className={`${columnHeading} left-0 z-10 border-r`}>{heading}</th>
           <th scope="col" className={`${columnHeading} z-1 w-40 min-w-28`}>{manage}</th>
         </tr></thead>
-        <tbody>{services.map(row => <tr className="group" key={row.key}>
-          <th scope="row" className={`${rowHeading} font-medium`}>{row.name}</th>
+        <tbody>{services.map(row => <Fragment key={row.key}><tr className="group">
+          <th scope="row" className={`${rowHeading} font-medium`}>
+            <div className="flex items-center gap-1">
+              {row.details && <ButtonControl iconOnly appearance={{ ...action, variant: 'ghost', size: 'sm' }}
+                leading={expanded[row.key] ? <IconChevronDown /> : <IconChevronRight />} label={row.name}
+                aria-expanded={!!expanded[row.key]} onClick={() => expand({ ...expanded, [row.key]: !expanded[row.key] })} />}
+              {row.name}
+            </div>
+          </th>
           <td className="border-b border-divider p-1 group-hover:bg-elevated">
             <AccessChoice dark={dark} binary label={manage + ' · ' + row.name} options={['none', 'all']}
               value={row.enabled ? 'all' : 'none'} change={row.change && (next => row.change?.(next === 'all'))} />
           </td>
-        </tr>)}</tbody>
+        </tr>{expanded[row.key] && row.details}</Fragment>)}</tbody>
       </table>
     </div>}
   </section>

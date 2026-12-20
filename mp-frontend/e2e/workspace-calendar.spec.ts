@@ -23,7 +23,10 @@ test.beforeEach(async ({ iam, page }) => {
     const path = new URL(route.request().url()).pathname.slice('/api/web/records'.length)
     const send = (json: object) => route.fulfill({ json })
     switch (path) {
-      case '': return send({ revision: 'r', items: [{ object: 'Task', navigation: true, label: 'Tasks', actions }] })
+      case '': return send({ revision: 'r', items: [
+        { object: 'Task', navigation: true, label: 'Tasks', actions },
+        ...['Booking', 'PlanningResource', 'Occupancy'].map(object => ({ object, navigation: false, actions: ['read'] })),
+      ] })
       case '/Task/schema': return send(schema)
       case '/Task/views': return send({ items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false })
       case '/Task/capabilities': return send({ revision: 'r', items: [{ id, version: 3, actions }] })
@@ -60,6 +63,24 @@ test('loads the visible month, uses a source continuation and starts a fresh ran
   await bar.getByRole('button', { name: 'Next month' }).click()
   await expect.poll(() => calls.at(-1)?.from).not.toBe(calls[0].from)
   await expect(page.getByText('Continuation', { exact: true })).toHaveCount(0)
+})
+
+test('calendar without booking permission keeps tasks and hides resource planning', async ({ page }) => {
+  let categories = 0
+  await page.route('**/api/web/records/ResourceSection/query', route => {
+    categories++
+    return route.fulfill({ json: { items: [] } })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object: 'Task', navigation: true, actions },
+      ...['PlanningResource', 'ResourceSection'].map(object => ({ object, navigation: false, serviceOnly: true, actions: ['read'] }))],
+  } }))
+  await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: { scope, items: [], sources: [{}] } }))
+  await page.goto('/crm/Task')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Today', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Planning', exact: true })).toHaveCount(0)
+  expect(categories).toBe(0)
 })
 
 test('checks resource availability and submits a versioned booking', async ({ page }) => {
