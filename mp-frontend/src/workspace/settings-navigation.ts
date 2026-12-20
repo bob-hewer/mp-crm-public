@@ -11,7 +11,7 @@ type Access = { admin: boolean; allowed: Grant; items: CatalogItem[] }
 export type SettingsTab = { id: string; label: string; path: string }
 export type SettingsItem = { id: string; label: string; icon: Icon; tabs: SettingsTab[] }
 
-export const workflowTab = z.enum(['actions', 'inbox', 'history'])
+export const workflowTab = z.enum(['actions', 'history'])
 export const identityObjects = new Set(['User', 'Group', 'Role'])
 
 export const nestedSettings = ['catalogs', 'transfer', 'localization']
@@ -29,7 +29,7 @@ export function automationNavigation(design: boolean, configureActions: boolean,
   const tabs: SettingsTab[] = []
   if (design) tabs.push(tab('workflows', text('workflows.title')))
   if (configureActions) tabs.push(tab('workflow-actions', text('settings.actions')))
-  // Personal tasks and manual launches stay available independently of design rights.
+  // Manual launches remain available independently of design rights.
   for (const id of workflowTab.options) {
     tabs.push(tab(id, text('workflows.' + id), '/workflows?tab=' + id))
   }

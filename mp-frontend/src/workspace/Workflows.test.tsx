@@ -482,76 +482,6 @@ it('launches an object action after a successful preview without requesting the 
   ])
 })
 
-it('answers an assignment without a linked record and refreshes the inbox for an administrator', async () => {
-  let answered = false
-  mount(true, (path, init) => {
-    if (path === 'GET admin/workflows') return Response.json({ items: [] })
-    if (path === 'GET workflow-inbox') return Response.json({ items: answered ? [] : [
-      { ...run, status: 'waiting', task: { title: 'Send report', description: 'Report the final decision' },
-        form: { comment: { kind: 'text', label: 'Decision', required: true } } },
-    ] })
-    expect(path).toBe('POST workflow-runs/' + id + '/answer')
-    expect(JSON.parse(String(init.body))).toEqual({ node: 'later', values: { comment: 'Ready' } })
-    answered = true
-    return new Response(null, { status: 204 })
-  })
-  await click('Inbox', 'tab')
-  await screen.findByText('Send report')
-  await screen.findByText('Report the final decision')
-  await click('Open task')
-  expect(await screen.findByRole('dialog')).toHaveTextContent('Report the final decision')
-  await click('Send answer')
-  expect(answered).toBe(false)
-  fill('Decision', 'Ready')
-  await click('Close')
-  await click('Cancel')
-  expect(screen.getByDisplayValue('Ready')).toBeVisible()
-  expect(answered).toBe(false)
-  await click('Send answer')
-  await screen.findByText('Answer sent')
-  await click('Close')
-  await screen.findByText('No assigned tasks.')
-  expect(answered).toBe(true)
-})
-
-it('retains the complete assignment draft after a rejected answer and retries with the corrected field', async () => {
-  let attempts = 0
-  mount(false, (path, init) => {
-    if (path === 'GET actions') return Response.json({ items: [] })
-    if (path === 'GET workflow-inbox') return Response.json({ items: [
-      { ...run, status: 'waiting', form: {
-        count: { kind: 'integer', label: 'Count', required: true },
-        price: { kind: 'decimal', label: 'Price' },
-        notes: { kind: 'text[]', label: 'Notes' },
-      } },
-    ] })
-    expect(path).toBe('POST workflow-runs/' + id + '/answer')
-    attempts++
-    expect(JSON.parse(String(init.body))).toEqual({
-      node: 'later', values: { count: attempts === 1 ? 2 : 3, price: '9.40', notes: ['Deliver', 'Today'] },
-    })
-    if (attempts === 1) return Response.json({ error: 'invalid_record', issue: { node: 'later', input: 'count' } }, { status: 400 })
-    return new Response(null, { status: 204 })
-  })
-  await click('Inbox', 'tab')
-  await click('Open task')
-  fill('Count', '2')
-  fill('Price', '9.40')
-  fill('Notes', 'Deliver')
-  await click('Add · Notes')
-  fill('Notes', 'Today')
-  await click('Send answer')
-  await screen.findByText('Could not complete the request')
-  expect(screen.getByText('Check this value.', { selector: '[role="alert"]' })).toBeInTheDocument()
-  expect(screen.getByDisplayValue('9.40')).toBeVisible()
-  expect(screen.getByDisplayValue('Deliver')).toBeVisible()
-  expect(screen.getByDisplayValue('Today')).toBeVisible()
-  fill('Count', '3')
-  await click('Send answer')
-  await screen.findByText('Answer sent')
-  expect(attempts).toBe(2)
-})
-
 it('edits typed workflow collections and distinguishes missing inputs from an explicit empty collection', async () => {
   const fetch = mount(false, (path, init) => {
     if (path === 'GET actions') return Response.json({ items: [{ ...action, parameters: {
@@ -791,28 +721,6 @@ it('cancels the root run only after confirmation and preserves the history of co
   expect(screen.queryByText(/^Review 0 ·/)).toBeNull()
   await click('Earlier steps')
   expect(screen.getByText(/^Review 0 ·/)).toBeVisible()
-})
-
-it('keeps form booleans named approved separate from an approval decision', async () => {
-  mount(false, (path, init) => {
-    if (path === 'GET actions') return Response.json({ items: [] })
-    if (path === 'GET workflow-inbox') return Response.json({ items: [
-      { ...run, status: 'waiting', processLabel: 'Release album', nodeLabel: 'Review changes', recordId: record,
-        recordLabel: 'Spring release', form: { approved: { kind: 'boolean', label: 'Reviewed', required: true } } },
-    ] })
-    expect(path).toBe('POST workflow-runs/' + id + '/answer')
-    expect(JSON.parse(String(init.body))).toEqual({ node: run.node, values: { approved: false } })
-    return new Response(null, { status: 204 })
-  })
-  await click('Inbox', 'tab')
-  await screen.findByRole('heading', { name: 'Release album · Review changes' })
-  expect(screen.getByRole('link', { name: 'Spring release' })).toHaveAttribute('href', '/crm/Album/record/' + record)
-  await click('Open task')
-  expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull()
-  await click('Reviewed', 'combobox')
-  await click('No', 'option')
-  await click('Send answer')
-  await screen.findByText('Answer sent')
 })
 
 it('preserves the history on a refused cancellation and waits for refresh before offering controls again', async () => {

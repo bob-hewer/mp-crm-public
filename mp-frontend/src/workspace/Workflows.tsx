@@ -16,12 +16,12 @@ import { FieldSet } from '../ui/field-presentation'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { publishedActions, usePublishedActions, useWorkflowInbox, WorkflowDialog, workflowTaskTitle, type WorkflowSelection } from './Actions'
+import { publishedActions, usePublishedActions, WorkflowDialog, type WorkflowSelection } from './Actions'
 import { Choice } from './BuilderFields'
 import { LaunchButton } from './WorkflowButton'
 import { describeStep, Entry, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
 import { WorkflowIntegrations } from './WorkflowIntegration'
-import { WorkflowHistory, WorkflowRecordLink } from './WorkflowHistory'
+import { WorkflowHistory } from './WorkflowHistory'
 import { WorkflowBlockIcon } from './WorkflowBlock'
 import { WorkflowNode } from './WorkflowNode'
 import { spliceStep } from './workflow-splice'
@@ -105,40 +105,29 @@ function Library(props: Props) {
   return <SettingsTabs current={tab} section={navigation} dark={dark} go={path => void navigate('/crm' + path)}>
     <div className="mx-auto grid w-full max-w-6xl gap-3">
       {tab === 'history' ? <WorkflowHistory dark={dark} csrfToken={props.csrfToken} /> :
-        tab === 'inbox' || tab === 'actions' ? <Available {...props} tasks={tab === 'inbox'} /> : <List {...props} />}
+        tab === 'actions' ? <Available {...props} /> : <List {...props} />}
     </div>
   </SettingsTabs>
 }
 
-function Available({ dark, csrfToken, items, tasks }: Props & { tasks: boolean }) {
+function Available({ dark, csrfToken, items }: Props) {
   const { w, t, action, problem } = useWorkflowLabels(dark)
-  const actions = usePublishedActions(!tasks)
-  const inbox = useWorkflowInbox(tasks)
-  const current = tasks ? inbox : actions
+  const current = usePublishedActions(true)
   const [picked, pick] = useState<WorkflowSelection>()
-  const rows: WorkflowSelection[] = tasks ? (inbox.data ?? []).filter(task => task.status === 'waiting')
-    .map(task => ({ title: workflowTaskTitle(task, w), task })) :
-    (actions.data ?? []).map(action => ({ title: action.label || w('noLabel'), action }))
   return <div className="grid gap-2">
     <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
       disabled={current.isFetching} onClick={() => void current.refetch()} />
     {current.isError ? <Alert dark={dark} tone="error" title={problem(current.error)} /> :
-      current.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !rows.length ? <p>{w(tasks ? 'noTasks' : 'noActions')}</p> :
-      rows.map(row => {
-        const subject = 'task' in row ? row.task : row.action
-        const object = items.find(item => item.object === subject.object)?.label || w('unavailableObject')
-        return <div key={'task' in row ? row.task.id : row.action.key}
-          className="flex flex-wrap items-center gap-2 border-b border-divider py-2">
+      current.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !current.data.length ? <p>{w('noActions')}</p> :
+      current.data.map(item => {
+        const object = items.find(entry => entry.object === item.object)?.label || w('unavailableObject')
+        const title = item.label || w('noLabel')
+        return <div key={item.key} className="flex flex-wrap items-center gap-2 border-b border-divider py-2">
           <div className="me-auto min-w-0">
-            <h2 className="font-semibold wrap-anywhere">{row.title}</h2>
-            {'task' in row && row.task.task?.description &&
-              <p className="line-clamp-3 text-sm whitespace-pre-wrap wrap-anywhere">{row.task.task.description}</p>}
-            <p className="text-sm text-muted">{object}
-              {'task' in row ? <WorkflowRecordLink run={row.task} />
-                : ' · ' + w(row.action.scope) + ' · ' + w('version') + ' ' + row.action.version}</p>
+            <h2 className="font-semibold wrap-anywhere">{title}</h2>
+            <p className="text-sm text-muted">{object} · {w(item.scope)} · {w('version')} {item.version}</p>
           </div>
-          {'task' in row ? <ButtonControl label={w('openTask')} appearance={action} onClick={() => pick(row)} /> :
-            <LaunchButton dark={dark} label={w('launch')} button={row.action.button} onClick={() => pick(row)} />}
+          <LaunchButton dark={dark} label={w('launch')} button={item.button} onClick={() => pick({ action: item, title })} />
         </div>
       })}
     {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} picked={picked}

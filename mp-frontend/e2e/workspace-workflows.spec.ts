@@ -204,7 +204,7 @@ test('adds capacity to a chosen group and loads a one-off change by record name'
   await expect(edit.getByRole('button', { name: 'Load record' })).toHaveCount(0)
 })
 
-test('a delegated monitor can find jobs and answer a personal automation task through settings', async ({ page, iam }) => {
+test('a delegated monitor finds jobs and follows the old automation inbox link to Tasks', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
@@ -217,8 +217,8 @@ test('a delegated monitor can find jobs and answer a personal automation task th
     })
   }
   let answered = false
-  await page.route('**/api/web/workflow-inbox', route => route.fulfill({ json: { items: answered ? [] : [{
-    id: run, object, node: 'accept', process: 'review', status: 'waiting',
+  await page.route('**/api/web/workflow-inbox?*', route => route.fulfill({ json: { items: answered ? [] : [{
+    id: run, object, node: 'accept', waitRevision: 1, process: 'review', status: 'waiting',
     approval: true, form: { approved: { kind: 'boolean', required: true } },
     task: { title: 'Review price', approve: 'Accept', reject: 'Return' },
   }] } }))
@@ -226,7 +226,7 @@ test('a delegated monitor can find jobs and answer a personal automation task th
     const request = route.request()
     expect(request.method()).toBe('POST')
     expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
-    expect(request.postDataJSON()).toEqual({ node: 'accept', values: { approved: true } })
+    expect(request.postDataJSON()).toEqual({ node: 'accept', waitRevision: 1, values: { approved: true } })
     answered = true
     return route.fulfill({ status: 204 })
   })
@@ -240,14 +240,18 @@ test('a delegated monitor can find jobs and answer a personal automation task th
   await menu.getByRole('button', { name: 'Automation', exact: true }).click()
   await expect(page.getByRole('tab', { name: 'Workflow actions' })).toHaveCount(0)
   await expect(page.getByRole('tab', { name: 'Automations', exact: true })).toHaveCount(0)
-  await page.getByRole('tab', { name: 'Inbox' }).click()
-  await page.getByRole('button', { name: 'Open task' }).click()
+  await expect(page.getByRole('tab', { name: 'Run history' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Inbox' })).toHaveCount(0)
+  await page.goto('/crm/workflows?tab=inbox')
+  await expect(page).toHaveURL('/crm/tasks/inbox')
+  await page.getByRole('listitem').filter({ hasText: 'Review price' }).click()
+  await page.getByRole('button', { name: 'Review decision' }).click()
   const dialog = page.getByRole('dialog', { name: 'Review price' })
   await expect(dialog.getByRole('button', { name: 'Return' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Cancel process' })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Accept' }).click()
-  await expect(dialog).toContainText('Answer sent')
-  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('Answer sent', { exact: true })).toBeVisible()
   await expect(page.getByText('No assigned tasks.')).toBeVisible()
   expect(answered).toBe(true)
 })
@@ -261,8 +265,8 @@ test('a task move asks for a compatible type, an outcome or a person to book', a
   const type = { id: '36a79714-db3e-454d-bbee-f10713421297', version: 1, values: { name: 'Delivery' } }
   const person = { ...type, id: '7cd8a443-f597-458d-8af7-2e0499efb2e2', values: { name: 'Olga' } }
   const answers: unknown[] = []
-  await page.route('**/api/web/workflow-inbox', route => route.fulfill({ json: { items: answers.length === 3 ? [] : [{
-    id: run, object: 'Task', node: 'move', process: 'dispatch', status: 'waiting',
+  await page.route('**/api/web/workflow-inbox?*', route => route.fulfill({ json: { items: answers.length === 3 ? [] : [{
+    id: run, object: 'Task', node: 'move', waitRevision: 1 + answers.length * 2, process: 'dispatch', status: 'waiting',
     ...(answers.length === 0 ? {
       taskMove: { field: 'taskTypeId', boardId }, form: { taskTypeId: { kind: 'uuid', target: 'TaskType', required: true } },
     } : answers.length === 1 ? {
@@ -287,32 +291,31 @@ test('a task move asks for a compatible type, an outcome or a person to book', a
     answers.push(route.request().postDataJSON())
     return route.fulfill({ status: 204 })
   })
-  await page.goto('/crm/workflows')
-  await page.getByRole('tab', { name: 'Inbox' }).click()
-  const open = page.getByRole('button', { name: 'Open task' })
+  await page.goto('/crm/tasks/inbox/' + run)
+  const open = page.getByRole('button', { name: 'Fill in form' })
   await open.click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('combobox', { name: 'Task type' }).click()
   await page.getByRole('option', { name: 'Delivery' }).click()
   await dialog.getByRole('button', { name: 'Send answer' }).click()
-  await expect(dialog).toContainText('Answer sent')
-  await dialog.getByRole('button', { name: 'Close' }).click()
-  await expect(page.getByText('Enter the task outcome')).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Enter the task outcome' })).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Enter the task outcome' })).toBeVisible()
   await open.click()
   await dialog.getByRole('textbox', { name: 'Outcome' }).fill('Done')
   await dialog.getByRole('button', { name: 'Send answer' }).click()
-  await expect(dialog).toContainText('Answer sent')
-  await dialog.getByRole('button', { name: 'Close' }).click()
-  await expect(page.getByText('Reserve time for the task')).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Reserve time for the task' })).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Reserve time for the task' })).toBeVisible()
   await open.click()
   await dialog.getByRole('combobox', { name: 'Person' }).click()
   await page.getByRole('option', { name: 'Olga' }).click()
   await dialog.getByRole('button', { name: 'Send answer' }).click()
-  await expect(dialog).toContainText('Answer sent')
-  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByText('Answer sent')).toBeVisible()
+  await expect(open).toHaveCount(0)
   await expect(page.getByText('No assigned tasks.')).toBeVisible()
-  expect(answers).toEqual([{ node: 'move', values: { taskTypeId: type.id } }, { node: 'move', values: { outcome: 'Done' } },
-    { node: 'move', values: { resourceId: person.id } }])
+  expect(answers).toEqual([{ node: 'move', waitRevision: 1, values: { taskTypeId: type.id } }, { node: 'move', waitRevision: 3, values: { outcome: 'Done' } },
+    { node: 'move', waitRevision: 5, values: { resourceId: person.id } }])
 })
 
 async function configureOrders(page: Page, ids: string[] = []) {

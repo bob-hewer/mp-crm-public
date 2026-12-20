@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconRoute } from '@tabler/icons-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { z } from 'zod'
 import { RecordRequestError } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -14,6 +14,7 @@ import { RecordList } from '../ui/records/RecordList'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { type runSchema, WorkflowDialog, workflowInboxPage, workflowTaskTitle } from './Actions'
 import { quiet, useLabels, useSubject } from './runtime'
+import { WorkflowRecordLink } from './WorkflowRecordLink'
 
 type Assignment = z.infer<typeof runSchema>
 
@@ -87,9 +88,19 @@ export function WorkflowAssignmentCard({ id, dark, csrfToken, close }: {
     },
     refetchInterval: 5000,
   })
+  // The open card sees another tab's answer or a cancellation before the list's next poll.
+  const previous = useRef(detail.data)
+  useEffect(() => {
+    const last = previous.current
+    previous.current = detail.data
+    if (last === undefined || last === detail.data) return
+    if (detail.data) accept(false)
+    void client.invalidateQueries({ queryKey: ['crm', 'workflowAssignments', subject, 'list'] }, { cancelRefetch: false })
+  }, [client, subject, detail.data])
   const w = (key: string) => i18n._('workflows.' + key)
   const task = detail.isSuccess && detail.data
   const title = task ? workflowTaskTitle(task, w) : i18n._('tasks.TaskLabel')
+  const required = i18n._(task && task.approval ? 'tasks.approvalRequired' : 'tasks.formRequired')
   const layout = initialCardLayout
   return <RecordCard label={title} resizeLabel={labels('resizeCard')} layout={layout} size={size} close={close} slideIn>
     <CardHeader layout={layout} t={labels} dark={dark} locale={locale} actions={null}
@@ -100,9 +111,12 @@ export function WorkflowAssignmentCard({ id, dark, csrfToken, close }: {
         {detail.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : detail.error ? <>
           <Alert tone="error" dark={dark} title={problem(detail.error)} />
           <ButtonControl appearance={action} label={t('retry')} onClick={() => void detail.refetch()} />
-        </> : task ? <div className="grid justify-items-start gap-3 px-3 pb-2">
-          <p className="wrap-anywhere">{[task.processLabel || task.process, task.nodeLabel, task.recordLabel].filter(Boolean).join(' · ')}</p>
-          <ButtonControl leading={<IconRoute />} appearance={{ ...primary, size: 'md' }}
+        </> : task ? <div role="group" aria-label={required}
+          className="mx-3 mb-2 grid grid-cols-1 justify-items-start gap-2 rounded-lg border border-accent/30 bg-accent/5 p-3">
+          <div className="flex items-center gap-2 font-semibold"><IconRoute aria-hidden className="size-icon-sm shrink-0 text-accent" />{required}</div>
+          <p className="text-sm wrap-anywhere text-muted">{[task.processLabel || task.process, task.nodeLabel].filter(Boolean).join(' · ')}</p>
+          <WorkflowRecordLink run={task} />
+          <ButtonControl appearance={{ ...primary, size: 'md' }}
             label={i18n._(task.approval ? 'tasks.reviewDecision' : 'tasks.fillForm')} onClick={() => pick(task)} />
           {task.task?.description && <p className="whitespace-pre-wrap wrap-anywhere">{task.task.description}</p>}
         </div> : <Alert dark={dark} tone={answered ? 'success' : 'info'}
@@ -110,11 +124,13 @@ export function WorkflowAssignmentCard({ id, dark, csrfToken, close }: {
       </CardMain>
     </div>
     {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} picked={{ task: picked, title: workflowTaskTitle(picked, w) }}
+      paused={detail.isError}
+      withdrawn={detail.isSuccess && (!task || task.node !== picked.node || task.waitRevision !== picked.waitRevision)}
       close={() => pick(undefined)} onAnswer={() => {
         pick(undefined)
         accept(true)
+        previous.current = null
         client.setQueryData(['crm', 'workflowAssignments', subject, id], null)
-        void client.invalidateQueries({ queryKey: ['crm', 'workflowAssignments', subject] })
       }} />}
   </RecordCard>
 }
