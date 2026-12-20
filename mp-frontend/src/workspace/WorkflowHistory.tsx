@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { ConfirmWorkflowCancel, controlDenied, runSchema, WorkflowDialog, workflowNodeTitle, workflowTaskTitle } from './Actions'
 import { PreferencesContext } from './preferences'
@@ -92,14 +92,15 @@ export function WorkflowHistory({ process, processLabel, close, ...props }: Prop
   const date = (value: string) => new Date(value).toLocaleString(i18n.locale, { timeZone })
   const status = (state: string) => ['pending', 'running', 'waiting', 'completed', 'failed', 'cancelled'].includes(state)
     ? i18n._('flow.' + state) : w(state)
+  const title = w('history') + (!picked && processLabel ? ' · ' + processLabel : '')
+  const reload = <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
+    disabled={busy} onClick={() => { control.reset(); refresh() }} />
   const content = <>
-    <div className={close ? 'flex max-h-[85dvh] w-[min(48rem,94vw)] flex-col gap-3 p-3' : 'grid gap-3'}>
-      <header className="flex flex-wrap items-center gap-2">
-        <h2 className="me-auto font-semibold wrap-anywhere">{w('history')}{!picked && processLabel && ' · ' + processLabel}</h2>
-        <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
-          disabled={busy} onClick={() => { control.reset(); refresh() }} />
-        {close && <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} disabled={control.isPending} onClick={close} />}
-      </header>
+    <div className="grid min-w-0 gap-3">
+      {!close && <header className="flex flex-wrap items-center gap-2">
+        <h2 className="me-auto font-semibold wrap-anywhere">{title}</h2>
+        {reload}
+      </header>}
       {error && <Alert dark={dark} tone="error" title={problem(error)} />}
       <div className="grid min-h-0 gap-2 overflow-auto text-sm">
         {picked ? <>
@@ -157,5 +158,7 @@ export function WorkflowHistory({ process, processLabel, close, ...props }: Prop
     {answer && <WorkflowDialog {...props} picked={{ task: answer, title: workflowTaskTitle(answer, w) }}
       close={() => { respond(undefined); refresh() }} />}
   </>
-  return close ? <Modal open onClose={() => { if (!control.isPending) close() }} title={w('history')}>{content}</Modal> : content
+  return close ? <SettingsDialog dark={dark} title={title} wide onClose={close} busy={control.isPending} actions={reload}>
+    {content}
+  </SettingsDialog> : content
 }

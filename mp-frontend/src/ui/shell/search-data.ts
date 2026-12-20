@@ -9,6 +9,11 @@ const catalogs = {
   en: setupI18n({ locale: 'en', messages }),
 }
 
+export function searchTerm(value: string) {
+  const text = value.trim()
+  return text.includes('\0') || Array.from(text).length > 256 ? undefined : text
+}
+
 export function searchLabels(locale: InterfaceLocale) {
   return (key: keyof typeof en) => catalogs[locale]._(key)
 }

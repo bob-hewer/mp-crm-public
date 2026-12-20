@@ -1,12 +1,12 @@
 import { useLingui } from '@lingui/react'
-import { IconGripVertical, IconPlus, IconRefresh, IconTrash, IconX } from '@tabler/icons-react'
+import { IconGripVertical, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ButtonControl, dialogSecondary, InputControl } from './ActionControls'
+import { ButtonControl, InputControl } from './ActionControls'
 import { SelectControl } from './ChoiceControls'
 import { CatalogIcon, ColorIconField } from './ColorIconField'
 import { CrmField } from './CrmField'
 import { Hint } from './Hint'
-import { Modal } from './Modal'
+import { SettingsDialog } from './SettingsDialog'
 import { Tag } from './Tag'
 import {
   catalogKey, cleanOption, legacyPriority, optionIssues, optionLabel, tagLabel,
@@ -15,7 +15,6 @@ import {
 import { chromatic } from './catalog-colors'
 import { defaultAppearance } from './control-appearance'
 import { Alert, MessageDialog } from './feedback/Feedback'
-import { FieldSet } from './field-presentation'
 import { RecordList, rowContent } from './records/RecordList'
 
 export type { CatalogValue } from './catalog-model'
@@ -282,7 +281,7 @@ export function CatalogDialog({ source, dark, creating, system, readOnly, saving
   const title = system ? source.name : b(creating ? 'addCatalog' : 'editList')
   const input = { ...defaultAppearance, dark }
   const action = { ...input, variant: 'ghost', tone: 'content' } as const
-  const primary = { ...input, variant: 'solid', tone: 'accent' } as const
+  const primary = { ...input, variant: 'solid', tone: 'accent', size: 'md' } as const
   const invalidName = !name.trim() || Array.from(name.trim()).length > 128 || name.includes('\0')
   const keyRequired = creating || Boolean(source.key)
   const keyIssue = system ? undefined : ((keyRequired || key.trim()) && !catalogKey.test(key.trim()) ? b('listKeyHint')
@@ -295,39 +294,26 @@ export function CatalogDialog({ source, dark, creating, system, readOnly, saving
     onSave({ key: key.trim(), name: name.trim(), options })
   }
   const cells = 'grid min-w-0 grid-cols-1 gap-2.5 @min-[26rem]:grid-cols-2'
-  return <Modal open onClose={() => { if (!saving) onClose() }} title={title} initialFocus="dialog">
-    <FieldSet usage="admin" locale={i18n.locale}>
-      {/* Modal provides 5px insets on both sides. The outside width is two 320px field units. */}
-      <div className="@container flex max-h-[calc(100dvh-20px)] w-[630px] max-w-full flex-col gap-2.5 p-1.25">
-        <header className="flex items-center justify-between gap-2">
-          <h2 className="truncate px-1 font-semibold">{title}</h2>
-          <ButtonControl appearance={action} iconOnly leading={<IconX />} label={t('close')} disabled={saving} onClick={onClose} />
-        </header>
-        <fieldset disabled={saving} className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-y-auto overscroll-contain [&>*]:shrink-0">
-          <div className={cells}>
-            <CrmField standalone dark={dark} widthUnits="full" label={b('listName')} fieldType="text" required={!system}
-              issue={invalidName && (name || source.name) ? b('listNameHint') : undefined}>
-              {control => <InputControl {...control} value={name} readOnly={!!system || readOnly}
-                onValueChange={value => { rename(value); dirty() }} />}
-            </CrmField>
-            <CrmField standalone dark={dark} widthUnits="full" label={b('listKey')} fieldType="text" required={keyRequired && !system}
-              issue={key || source.key ? keyIssue : undefined}>
-              {control => <InputControl {...control} value={key} readOnly={!!system || readOnly}
-                onValueChange={value => { setKey(value); dirty() }} />}
-            </CrmField>
-          </div>
-          <CatalogChoices options={source.options} dark={dark} system={system} readOnly={readOnly} saving={saving}
-            usages={usages} multiUse={multiUse} onDirty={onDirty} onBlocked={setBlocked}
-            onChange={next => { setOptions(next); dirty() }} />
-        </fieldset>
-        {error && <Alert dark={dark} tone="error" title={error} />}
-        {!readOnly && <footer className="flex flex-wrap items-center justify-end gap-2">
-          {onReload && <ButtonControl label={t('reload')} appearance={action} onClick={onReload} />}
-          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={saving} onClick={onClose} />
-          <ButtonControl label={b('saveList')} appearance={primary} disabled={cannotSave}
-            onClick={submit} />
-        </footer>}
-      </div>
-    </FieldSet>
-  </Modal>
+  return <SettingsDialog dark={dark} title={title} dirty={!readOnly && (edited || blocked)} busy={saving} onClose={onClose}
+    cancelLabel={readOnly ? undefined : t('cancel')} actions={!readOnly && <>
+      {onReload && <ButtonControl label={t('reload')} appearance={{ ...action, size: 'md' }} onClick={onReload} />}
+      <ButtonControl label={b('saveList')} appearance={primary} disabled={cannotSave} onClick={submit} />
+    </>}>
+    <div className={cells}>
+      <CrmField standalone dark={dark} widthUnits="full" label={b('listName')} fieldType="text" required={!system}
+        issue={invalidName && (name || source.name) ? b('listNameHint') : undefined}>
+        {control => <InputControl {...control} value={name} readOnly={!!system || readOnly}
+          onValueChange={value => { rename(value); dirty() }} />}
+      </CrmField>
+      <CrmField standalone dark={dark} widthUnits="full" label={b('listKey')} fieldType="text" required={keyRequired && !system}
+        issue={key || source.key ? keyIssue : undefined}>
+        {control => <InputControl {...control} value={key} readOnly={!!system || readOnly}
+          onValueChange={value => { setKey(value); dirty() }} />}
+      </CrmField>
+    </div>
+    <CatalogChoices options={source.options} dark={dark} system={system} readOnly={readOnly} saving={saving}
+      usages={usages} multiUse={multiUse} onDirty={onDirty} onBlocked={setBlocked}
+      onChange={next => { setOptions(next); dirty() }} />
+    {error && <Alert dark={dark} tone="error" title={error} />}
+  </SettingsDialog>
 }
