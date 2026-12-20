@@ -19,7 +19,8 @@ import {
   CardSectionsContext, blank, cardSections, dropInRow, moveSection, placeField, removePlacement, removeSection, setPlacement,
   swapFields, transferWidget,
 } from './card-layout-model'
-import { recordOpening, useWorkspacePreferences } from './preferences'
+import { recordOpening } from './card-navigation'
+import { useWorkspacePreferences } from './preferences'
 import { usePersonalDocument } from './record-view-settings'
 import { describeLayout, layoutDependencies, layoutFields, parseLayout, translateSchema, type Layout, type LayoutGroup, type Schema } from './schema'
 import { detachedMembers } from './useMemberCreation'
@@ -143,7 +144,7 @@ it.each(['ready', 'revoked'])('never opens a superseded record while loading its
   })
   const card = (id: string) => <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}><MemoryRouter>
     <Card schema={schema} id={id} admin draft={false} dark={false} csrfToken="csrf"
-      opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+      opening={recordOpening(undefined, undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
   </MemoryRouter></QueryClientProvider></I18nProvider>
   try {
     const { rerender, container } = render(card(row.id))
@@ -202,7 +203,7 @@ it.each([false, true])('requests linked card placements and keeps their compound
   try {
     render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}><MemoryRouter>
       <Card schema={linked} id={row.id} admin draft={draft} dark={false} csrfToken="csrf"
-        opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+        opening={recordOpening(undefined, undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
     </MemoryRouter></QueryClientProvider></I18nProvider>)
     expect(await screen.findAllByText('London')).toHaveLength(2)
     expect(screen.getAllByText('Artist.City')).toHaveLength(2)
@@ -1100,7 +1101,7 @@ it('saves a configured priority from a non-task header without duplicating it in
   try {
     render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}><MemoryRouter>
       <Card schema={model} id={row.id} admin draft={false} dark={false} csrfToken="csrf"
-        opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+        opening={recordOpening(undefined, undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
     </MemoryRouter></QueryClientProvider></I18nProvider>)
     await screen.findByRole('textbox', { name: 'author' })
     const priority = screen.getByRole('combobox', { name: 'Urgency' })
@@ -1343,7 +1344,7 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
   const i18n = createI18n(['en'])
   const card = () => <I18nProvider i18n={i18n}><QueryClientProvider client={client}><MemoryRouter>
     <Card schema={model} id={row.id} admin draft={false} dark={false} csrfToken="csrf"
-      opening={recordOpening(undefined, 'Album', undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
+      opening={recordOpening(undefined, undefined, false)} requestLeave={null} refresh={async () => {}} onClose={vi.fn()} />
   </MemoryRouter></QueryClientProvider></I18nProvider>
   const { rerender } = render(card())
   try {

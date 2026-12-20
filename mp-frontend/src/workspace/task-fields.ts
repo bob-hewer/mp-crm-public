@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { RecordValues, TaskPlacement } from '../records'
 import type { Schema } from './schema'
 
-// Only local changes affect the board picker. The server still owns the
+// Only local changes affect the task pickers. The server still owns the
 // source record, its permissions, and any values already in the draft.
 export function proposedTaskPlacement(edits: RecordValues, original: RecordValues, taskContext?: TaskPlacement['taskContext']) {
   const placement: TaskPlacement = {}

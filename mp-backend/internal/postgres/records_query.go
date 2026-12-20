@@ -62,7 +62,7 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 // The table, board, calendar, metrics and activity share projection checks,
 // active rows, SQL permissions, the filter compiler and title search.
 func (t *recordTx) querySelection(object string, q *records.Query) (selection, error) {
-	placement, err := q.BoardPlacement(object, t.actor.KeyID == "")
+	placement, err := q.TaskPlacement(object, t.actor.KeyID == "")
 	if err != nil {
 		return selection{}, err
 	}

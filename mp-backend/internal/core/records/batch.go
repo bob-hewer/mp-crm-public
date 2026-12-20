@@ -21,6 +21,10 @@ type ObjectActions struct {
 	PluralLabel       string                   `json:"pluralLabel,omitempty"`
 	Icon              string                   `json:"icon,omitempty"`
 	Color             string                   `json:"color,omitempty"`
+	OpenCard          string                   `json:"openCard,omitempty"`
+	CreateCard        string                   `json:"createCard,omitempty"`
+	OpenRelatedCard   string                   `json:"openRelatedCard,omitempty"`
+	CreateRelatedCard string                   `json:"createRelatedCard,omitempty"`
 	TasksEnabled      bool                     `json:"tasksEnabled,omitempty"`
 	BookingEnabled    bool                     `json:"bookingEnabled,omitempty"`
 	PersonalListsOnly bool                     `json:"personalListsOnly,omitempty"`

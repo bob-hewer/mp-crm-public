@@ -398,7 +398,7 @@ func (g *recordGraph) authorizeResult() error {
 		d := g.t.decisions[ep.anchor.Object]
 		membership := ep.anchor.Object == "Role" && ep.field == "users" || ep.anchor.Object == "Group" && (ep.field == "users" || ep.field == "roles")
 		changedMembership = changedMembership || membership
-		if membership || !g.isNew(ep.anchor) && (ep.field == d.OwnerField || ep.field == d.GroupField || ep.anchor.Object == "Task" && ep.field == "list" || ep.anchor.Object == "TaskList" && ep.field == "members") {
+		if membership || !g.isNew(ep.anchor) && (ep.field == d.OwnerField || ep.field == d.GroupField || ep.anchor.Object == "Task" && (ep.field == "list" || ep.field == "parentTask") || ep.anchor.Object == "TaskList" && ep.field == "members") {
 			invalidate = true
 		}
 	}

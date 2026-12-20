@@ -47,12 +47,16 @@ func bumpRecordACLRevision(ctx context.Context, tx pgx.Tx) error {
 
 // The workspace projects delegated actions in its existing SQL snapshot.
 // Both readers must include group grants and exclude roles awaiting publication.
-var membershipCTE = `WITH groups AS (
- SELECT e.source_id AS id FROM ` + edgeTable("Group", "users") + ` e JOIN ` + lifecycle + ` l ON l.id=e.source_id AND l.deleted_at IS NULL WHERE e.target_id=$1
+var membershipCTE = membershipFor("$1")
+
+func membershipFor(subject string) string {
+	return `WITH groups AS (
+ SELECT e.source_id AS id FROM ` + edgeTable("Group", "users") + ` e JOIN ` + lifecycle + ` l ON l.id=e.source_id AND l.deleted_at IS NULL WHERE e.target_id=` + subject + `
  ), roles AS (
- SELECT source_id AS id FROM ` + edgeTable("Role", "users") + ` WHERE target_id=$1
+ SELECT source_id AS id FROM ` + edgeTable("Role", "users") + ` WHERE target_id=` + subject + `
  UNION SELECT e.target_id FROM groups m JOIN ` + edgeTable("Group", "roles") + ` e ON e.source_id=m.id
  )`
+}
 
 var membershipRoles = `ARRAY(SELECT r.id::text FROM roles r JOIN ` + lifecycle + ` l ON l.id=r.id AND l.deleted_at IS NULL WHERE NOT EXISTS(SELECT FROM ` + pendingRoleACL + ` p WHERE p.role_id=r.id))`
 

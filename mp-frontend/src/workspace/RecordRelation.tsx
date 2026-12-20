@@ -71,7 +71,7 @@ function useCandidates({ row, revision, csrfToken, name, field, editable, candid
   const version = mode === 'saved' && saved?.object === row.object && saved.id === row.id ? saved.version : undefined
   const source = candidateSource ?? {
     object: row.object, id: row.id, draftRevision: revision,
-    taskPlacement: row.object === 'Task' && name === 'board' ? taskPlacement : undefined,
+    taskPlacement: row.object === 'Task' && (name === 'board' || name === 'assignee') ? taskPlacement : undefined,
   }
   const targets = pending || !editable || mode === 'createMember' && !candidateSource || !search ? [] :
     field.targets?.filter(target => !search.object || search.object === target) ?? []

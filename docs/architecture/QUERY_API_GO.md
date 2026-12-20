@@ -364,7 +364,7 @@ Selection reserves nothing. On save the server checks the proposed graph again, 
 
 ### Choosing a board before saving a task
 
-The browser can preview [board eligibility](GO_TASKS.md) after changing a task's list, parent or type. Only `POST /api/web/records/TaskBoard/query` with `candidateField: "board"` and a Task source accepts `source.taskPlacement`. For example, a user moving a saved task to another list can clear the parent and keep the existing task type.
+The browser can preview [board and assignee eligibility](GO_TASKS.md#visibility-and-assignments) after changing a task's list, parent or type. With a Task source, `source.taskPlacement` is accepted by `POST /api/web/records/TaskBoard/query` for `candidateField: "board"` and `POST /api/web/records/User/query` for `candidateField: "assignee"`. An integration can query candidates for a saved task using its stored placement. For example, a user moving a saved task to another list can clear the parent and keep the existing task type.
 
 ```json
 {
@@ -382,7 +382,7 @@ The browser can preview [board eligibility](GO_TASKS.md) after changing a task's
 
 Send changed links only. Each of `listId`, `parentTaskId` and `taskTypeId` accepts a UUID or `null` to clear the link. Omit the placement entirely if nothing changed. Include `source.draftRevision` for a draft. When creating a task from a CRM record, the draft may use `taskPlacement.taskContext` with the record's `object` and `id` instead of `listId` and `parentTaskId`. The server checks access to the record and resolves its existing root without creating one.
 
-The server checks permission to change proposed links and read their targets. The proposal only scopes board candidates. The saved row, private draft and `$source` values remain unchanged. Restart pagination after a placement change. Saving the task rechecks its destination.
+The server checks permission to change proposed links and read their targets. The proposal only scopes board or assignee candidates. The saved row, private draft and `$source` values remain unchanged. Restart pagination after a placement change. Saving the task rechecks its destination and assignment.
 
 ## Filter candidates using the open card
 

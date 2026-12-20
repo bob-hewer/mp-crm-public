@@ -12,6 +12,10 @@ import (
 // Common object settings are available before the first field exists. Other
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
+	"openCard":              {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"createCard":            {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"openRelatedCard":       {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"createRelatedCard":     {Kind: "text", Choices: []string{"panel", "dialog"}},
 	"assigneeEnabled":       {Kind: "boolean"},
 	"groupEnabled":          {Kind: "boolean"},
 	"tasksEnabled":          {Kind: "boolean"},

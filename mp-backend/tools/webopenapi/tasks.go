@@ -28,7 +28,7 @@ func taskSchemas() map[string]obj {
 	return map[string]obj{
 		"TaskBoardPlacement": {
 			"type": "object", "additionalProperties": false, "minProperties": 1,
-			"description": "Local choices for the Task.board picker on a TaskBoard query. Omit unchanged links and send null to clear a selection. Only a new task draft can supply taskContext, without listId or parentTaskId.",
+			"description": "Local choices for the Task.board picker on TaskBoard queries and the Task.assignee picker on User queries. Omit unchanged links and send null to clear a selection. Only a new task draft can supply taskContext, without listId or parentTaskId.",
 			"properties": obj{
 				"listId": link, "parentTaskId": link, "taskTypeId": link,
 				"taskContext": object(obj{"object": text, "id": id}, "object", "id"),

@@ -168,7 +168,7 @@
   "tasks.task_parent": "Check the parent list, dates and open subtasks.",
   "tasks.task_dependency": "Check predecessor dates and completion.",
   "tasks.task_destination": "The list, board and task type must be compatible.",
-  "tasks.task_assignment": "Choose someone who has access to this list.",
+  "tasks.task_assignment": "The assignee cannot access this task. Choose someone else or clear the assignment.",
   "tasks.task_outcome": "Enter a result before completing the task.",
   "tasks.field.personMode": "Performer workload",
   "tasks.none": "No performer",

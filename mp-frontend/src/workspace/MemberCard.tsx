@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { z } from 'zod'
 import { draftMembers, recordDraft, recordNeedsReload, RecordRequestError, request,
   type DraftNode, type RecordProjection, type RecordValues } from '../records'
@@ -14,6 +14,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { CardLayoutContent, useCardLayoutSource } from './CardLayout'
+import { PreferencesContext } from './preferences'
 import { useFieldDisplay } from './field-display'
 import { LayoutCommandHost } from './layout-commands'
 import { LayoutDraftsContext } from './layout-session'
@@ -25,6 +26,7 @@ import { useTaskHeader } from './useTaskHeader'
 type Edits = Omit<MemberPatch, 'revision'>
 type Props = Screen & {
   child: RecordProjection
+  modal: boolean
   owner: RecordProjection
   ownerSchema: Schema
   ownerDraft: boolean
@@ -127,7 +129,9 @@ export default function MemberCard(props: Props) {
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const labels = frameLabels[locale]
   const size = useCardSize()
-  const layout = { ...initialCardLayout, modal: true }
+  const { cardWidth } = useContext(PreferencesContext)
+  const width = props.modal ? initialCardLayout.width : cardWidth ?? initialCardLayout.width
+  const layout = { ...initialCardLayout, modal: props.modal, width }
   const source = useCardLayoutSource({ schema, csrfToken, id: child.id, draft: true, editing: false })
   const display = useFieldDisplay()
   const title = ownerSchema.titleField

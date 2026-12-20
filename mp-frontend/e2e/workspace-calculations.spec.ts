@@ -59,7 +59,7 @@ for (const mode of ['record', 'draft']) test('previews text and numeric inputs b
     return route.fallback()
   })
   await page.goto('/crm/Order/' + mode + '/' + id)
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole(draft ? 'dialog' : 'region', { name: 'Record' })
   const qty = card.getByRole('textbox', { name: 'qty' })
   const title = card.getByRole('textbox', { name: 'title' })
   const caption = card.locator('[data-placement=caption]')

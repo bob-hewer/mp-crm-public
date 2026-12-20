@@ -29,14 +29,14 @@ import { calendarSourceKey, defaultCalendarSource, taskCalendarSource, type Cale
 import { useCalendarFilters } from './useCalendarFilters'
 import { WorkspaceStorageContext, useWorkspaceStorage, workspaceStorage } from './workspace-state'
 import { destination, sectionPath, type Area } from './section-destinations'
-import { cardRoutes, linkedCard, type WorkspaceAddress } from './card-navigation'
+import { cardEntry, cardRoutes, linkedCard, recordOpening, type ViewSource, type WorkspaceAddress } from './card-navigation'
 import { usePersonalDocument } from './record-view-settings'
 import type { CatalogItem } from './schema'
 import { catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
 import { catalogGlyph } from '../ui/CatalogIcon'
 import { colorAccent } from '../ui/catalog-colors'
 import { AccountDialog, Accounts } from './Accounts'
-import { cardEntry, PreferencesContext, recordOpening, useWorkspacePreferences, type ViewSource } from './preferences'
+import { PreferencesContext, useWorkspacePreferences } from './preferences'
 import { ListDimensionsProvider, PendingRecordList } from './PendingRecordList'
 import { Profile, useProfileAvatar } from './Profile'
 import { NotificationBell } from './Personal'
@@ -203,7 +203,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   // would resize the source list and make it reflow on every relation click.
   const panelIndex = cards.reduce((panel, address, index) => {
     const entry = index === cards.length - 1 ? state : address
-    const opening = recordOpening(preferences.read.data, address.object, entry, address.section === 'draft')
+    const opening = recordOpening(items.find(item => item.object === address.object), entry, address.section === 'draft')
     return opening.mode === 'dialog' ? panel : index
   }, -1)
   // Specialized task and resource screens still need the authorized catalog.
@@ -238,6 +238,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const taskNavigation = useTaskMenu({ dark, csrfToken, preferences, catalog: items, go })
   const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken,
     items.some(item => item.object === 'TaskList'), items, taskNavigation.crm, inTasks)
+  const taskScopeAllowed = !taskScope.startsWith('crm-') || lists.lists.some(list => list.id === taskScope)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
   const showResources = bookingAccess(items) || items.some(item =>
@@ -316,7 +317,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     else if (target) go('/' + target)
   }
   function open(name: string, id: string) {
-    go('/' + name + '/record/' + id, linkedCard(category ? 'relation' : calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other', location))
+    go('/' + name + '/record/' + id, linkedCard(calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other', location))
   }
 
   const groups: ShellMenuGroup[] = []
@@ -383,7 +384,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   async function create(values?: RecordValues) {
     if (!createItem || opening) return
     const name = createItem.object
-    const origin = category ? 'relation' : object === 'tasks' ? 'taskList' : viewSource.current
+    const origin = category ? 'other' : object === 'tasks' ? 'taskList' : viewSource.current
     setFailed(false)
     setOpening(true)
     try {
@@ -557,7 +558,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                   onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
                   onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} />
               </div> :
-            object === 'tasks' && tasks ? <>
+            object === 'tasks' && tasks && taskScopeAllowed ? <>
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={id => open('Task', id)}
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
@@ -695,13 +696,13 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
   // Opening a card from a loaded list keeps that list mounted.
   if (card && (!data.data || preferences.read.isPending)) return <ShellLoading>{t('loading')}</ShellLoading>
   const draft = section === 'draft'
-  const opening = card ? recordOpening(preferences.read.data, object, state, draft) : undefined
+  const opening = card ? recordOpening(item, state, draft) : undefined
   function open(id: string) {
     if (section === 'record' && id === key) return
     const entry = cardEntry(viewSource.current, !card)
     const show = () => startTransition(() => {
       if (!card && !covered && versions?.[order.indexOf(id)] !== undefined) {
-        const opening = recordOpening(preferences.read.data, object, entry, false)
+        const opening = recordOpening(item, entry, false)
         if (opening.mode === 'panel') startCard.current?.({ id, opening })
       }
       void navigate(path + '/record/' + id, { replace: card || covered, state: entry })
@@ -719,7 +720,7 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
     const index = draft ? -1 : order.indexOf(id)
     return <Card tasksEnabled={tasksEnabled} covered={covered}
       defaultSize={{
-        expanded: typeof cardExpanded === 'boolean' ? cardExpanded : policy.mode === 'expanded',
+        expanded: cardExpanded === true,
         change: base && !save.isPending ? expanded => save.mutate({
           base, layer: 'personal', patch: { cardExpanded: expanded },
         }, { onError: () => { void read.refetch() } }) : undefined,
