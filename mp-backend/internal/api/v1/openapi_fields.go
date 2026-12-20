@@ -188,27 +188,16 @@ func addRecordSchemas(schemas apiMap, o integrations.Object) {
 		valuesName := schemaName + "Values" + suffix
 		schemas[valuesName] = apiMap{"type": "object", "properties": recordProperties(o, action), "additionalProperties": false}
 		props["values"] = schemaRef(valuesName)
-		if o.Object == "Task" && action != "read" {
-			props["bookingBacklog"] = apiMap{
-				"type":        "boolean",
-				"description": "After task_booking_busy, resubmit with true to save the desired interval without an automatic reservation. Existing bookings cannot be replaced this way.",
-			}
+		// The shared route templates describe every record type. Keep only
+		// confirmations available on this object and through the current key.
+		if o.Object != "Task" {
+			delete(props, "bookingBacklog")
 		}
-		if action == "update" && o.Object == "Task" && o.Fields["assignee"].Update {
-			props["rebook"] = apiMap{"type": "object", "additionalProperties": false, "required": []string{"booking", "performer"},
-				"description": "Confirm a synchronized assignee change after task_rebook. Supply the current reservation and the new person's role.",
-				"properties":  apiMap{"booking": schemaRef("VersionedID"), "performer": schemaRef("VersionedID")}}
+		if o.Object != "Task" || !o.Fields["assignee"].Update {
+			delete(props, "rebook")
 		}
-		if action == "update" && o.Object == "TaskList" &&
-			(o.Fields["members"].Update || o.Fields["sharingEnabled"].Update || o.Fields["private"].Update) {
-			props["assignmentResolution"] = apiMap{
-				"type": "object", "additionalProperties": false, "required": []string{"revision", "assigneeId"},
-				"description": "Repeat a list access update after task_list_assignments with the returned revision. Choose an eligible user or null to unassign the affected tasks atomically.",
-				"properties": apiMap{
-					"revision":   apiMap{"type": "string", "pattern": "^[0-9a-f]{64}$"},
-					"assigneeId": nullable(schemaRef("RecordId")),
-				},
-			}
+		if o.Object != "TaskList" || !(o.Fields["members"].Update || o.Fields["sharingEnabled"].Update || o.Fields["private"].Update) {
+			delete(props, "assignmentResolution")
 		}
 		if action == "read" {
 			schema["x-mpcrm-actions"] = o.Actions

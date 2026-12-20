@@ -108,12 +108,6 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range workflowSchemas(shared.Components["schemas"]) {
 		shared.Components["schemas"][name] = schema
 	}
-	for _, name := range []string{"CreateRecord", "UpdateRecord"} {
-		shared.Components["schemas"][name]["properties"].(obj)["bookingBacklog"] = obj{
-			"type": "boolean", "description": "Only for Task. Keep the requested interval in the backlog without creating an automatic booking.",
-		}
-	}
-	shared.Components["schemas"]["UpdateRecord"]["properties"].(obj)["rebook"] = ref("TaskRebooking")
 	for name, schema := range taskSchemas() {
 		shared.Components["schemas"][name] = schema
 	}
@@ -407,6 +401,8 @@ func browserSchemas() map[string]obj {
 			"admin":                  obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 			"files":                  obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 		})}),
+		"RoleCopy": obj{"type": "object", "additionalProperties": false, "required": []string{"revision", "key", "name"},
+			"properties": obj{"revision": str, "key": str, "name": str}},
 		"RoleChange": obj{"allOf": []any{ref("RoleDefinition"), obj{
 			"type": "object",
 			"properties": obj{"policies": obj{
@@ -469,6 +465,9 @@ func browserOperation(r endpoint) obj {
 	if r.path == "/admin/acl/roles/{key}" && r.method == "GET" {
 		success["content"] = jsonContent(ref("RoleInspection"))
 	}
+	if r.path == "/admin/acl/roles/{key}/copy" {
+		success["content"] = jsonContent(obj{"type": "object", "required": []string{"id"}, "additionalProperties": false, "properties": obj{"id": ref("RecordId")}})
+	}
 	addJobOrStorageSuccess(r, success)
 	if strings.HasPrefix(r.path, "/profile/avatar") && r.method == "GET" {
 		success["content"] = jsonContent(obj{"type": "object", "required": []string{"value"}, "additionalProperties": false, "properties": obj{"value": obj{"oneOf": []any{ref("ProfileAvatar"), obj{"type": "null"}}}}})
@@ -504,7 +503,7 @@ func browserOperation(r endpoint) obj {
 		}
 	}
 
-	if (r.path == "/admin/acl/{object}" || r.path == "/admin/metadata" || r.path == "/admin/metadata/catalogs" || r.path == "/admin/acl/roles/{key}") && r.method != "GET" {
+	if (r.path == "/admin/acl/{object}" || r.path == "/admin/metadata" || r.path == "/admin/metadata/catalogs" || strings.HasPrefix(r.path, "/admin/acl/roles/")) && r.method != "GET" {
 		responses["409"] = webError("409")
 	}
 	if r.path == "/admin/metadata" && r.method == http.MethodPost {
