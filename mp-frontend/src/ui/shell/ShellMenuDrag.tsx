@@ -42,7 +42,7 @@ function destination(view: HTMLElement, rows: Row[], source: Row, point: Point) 
   const mark = (row: Row, side: Mark['side']) => ({ key: rowKey(row), side })
   if (source.group.move && source.item) {
     const { group, item } = source
-    if (!item.draggable || group !== target.group || !target.item) return
+    if (!item.draggable || group !== target.group || !target.item || item.parentId !== target.item.parentId) return
     const to = group.items.indexOf(target.item)
     return { mark: mark(target, to < group.items.indexOf(item) ? 'top' : 'bottom'),
       apply: () => group.move?.(item.id, to) }

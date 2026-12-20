@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/planning"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/core/transfer"
 	"mpcrm/internal/iam"
 	testmetadata "mpcrm/internal/testutil/metadata"
@@ -23,11 +25,21 @@ func TestTaskResourceBacklogSources(t *testing.T) {
 	type obj = map[string]any
 	l := fCreate(t, r, p, "TaskList", obj{"name": "Bookings", "bookingEnabled": true})
 	other := fCreate(t, r, p, "TaskList", obj{"name": "Other", "bookingEnabled": false})
+	room := fCreate(t, r, p, "PlanningResource", obj{"name": "Studio", "kind": "place", "capacity": 1, "timeZone": "UTC"})
+	links := []any{obj{"id": room.ID}}
+	board := fCreate(t, r, p, "TaskBoard", obj{"name": "Visits", "listId": l.ID, "resources": links})
+	crmBoard := fCreate(t, r, p, "TaskBoard", obj{"name": "Recordings", "crmObject": "Deal", "resources": links})
 	fCreate(t, r, p, "Task", obj{"name": "Outside"})
+	fCreate(t, r, p, "Task", obj{"name": "No board", "listId": l.ID})
 	for _, name := range []string{"First", "Second"} {
-		fCreate(t, r, p, "Task", obj{"name": name, "listId": l.ID})
+		fCreate(t, r, p, "Task", obj{"name": name, "listId": l.ID, "boardId": board.ID})
 	}
-	fCreate(t, r, p, "Deal", obj{"name": "Session"})
+	deal := fCreate(t, r, p, "Deal", obj{"name": "Project"})
+	roots, err := r.TaskWorkspace(ctx, p, tasks.Query{Scope: "root", Object: "Deal", ID: deal.ID})
+	if err != nil || len(roots.Items) != 1 {
+		t.Fatal(roots, err)
+	}
+	fCreate(t, r, p, "Task", obj{"name": "Session", "parentTaskId": roots.Items[0].ID, "boardId": crmBoard.ID})
 	catalog, err := r.ObjectCatalog(ctx, p)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +54,7 @@ func TestTaskResourceBacklogSources(t *testing.T) {
 		t.Fatal("enabled source missing")
 	}
 	all, err := r.ResourceBacklog(ctx, p, planning.Backlog{})
-	if err != nil || len(all.Items) != 4 {
+	if err != nil || len(all.Items) != 3 {
 		t.Fatal("global selection", all, err)
 	}
 	crm, err := r.ResourceBacklog(ctx, p, planning.Backlog{SourceObject: "Deal"})
@@ -121,8 +133,8 @@ func TestRestoreArchiveBookingSources(t *testing.T) {
 		t.Fatal("expected an ordinary reference to the order", contexts, err)
 	}
 	page, err := f.repo.ResourceBacklog(ctx, f.actor, planning.Backlog{SourceObject: "Order"})
-	if err != nil || len(page.Items) != 1 || page.Items[0].ID != root {
-		t.Fatal(page, err)
+	if err != nil || len(page.Items) != 0 {
+		t.Fatal("an enabled source alone cannot make the root bookable", page, err)
 	}
 	if _, err := f.repo.ResourceBacklog(ctx, f.actor, planning.Backlog{SourceObject: "Invoice"}); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("disabled CRM source", err)
@@ -138,6 +150,8 @@ func priorTaskFixture(t *testing.T) (*Service, *metadata.Catalog, *aclFixture, i
 		t.Fatal(err)
 	}
 	defs := next.Definitions()
+	delete(defs.Objects["TaskBoard"].Fields, "autoBooking")
+	delete(defs.Protection["objects/TaskBoard"].Fields, "autoBooking")
 	defs.Objects["PlanningResource"].Settings["indexes"] = []byte(`{"fields":[{"field":"contact","unique":true}]}`)
 	for _, field := range []string{"kind", "requiresPresence", "wipLimit"} {
 		delete(defs.Objects["ResourceSection"].Fields, field)
@@ -316,7 +330,8 @@ func TestTaskResourceRequestsUpgrade(t *testing.T) {
 	}
 	engineer := fCreate(t, r, admin, "PlanningResource", obj{"name": "Engineer", "capacity": 1, "wipLimit": 2, "kind": "person", "contactId": user, "timeZone": "UTC"})
 	for i, role := range []records.Row{engineer, person} {
-		job := fCreate(t, r, admin, "Task", obj{"name": "Session"})
+		board := fCreate(t, r, admin, "TaskBoard", obj{"name": "Session", "resources": []any{obj{"id": role.ID}}})
+		job := fCreate(t, r, admin, "Task", obj{"name": "Session", "boardId": board.ID})
 		cmd := reservationFixture(role)
 		cmd.Start = cmd.Start.Add(time.Duration(i) * time.Hour)
 		cmd.End = cmd.End.Add(time.Duration(i) * time.Hour)
@@ -433,7 +448,11 @@ func TestTaskResourceDurationOnlySection(t *testing.T) {
 		"contactId": p.SubjectID, "timeZone": "UTC", "sectionId": long.ID})
 	engineer := fCreate(t, r, p, "PlanningResource", obj{"name": "Engineer", "capacity": 1, "kind": "person",
 		"contactId": p.SubjectID, "timeZone": "UTC", "sectionId": live.ID})
-	fCreate(t, r, p, "Task", obj{"name": "Project", "status": "in_progress", "requestedPerformers": []any{obj{"id": arranger.ID}}})
+	board := fCreate(t, r, p, "TaskBoard", obj{"name": "Projects", "resources": []any{obj{"id": arranger.ID}}})
+	fCreate(t, r, p, "Task", obj{"name": "Project", "boardId": board.ID, "status": "in_progress", "requestedPerformers": []any{obj{"id": arranger.ID}}})
+	if page, err := r.ResourceBacklog(ctx, p, planning.Backlog{}); err != nil || len(page.Items) != 0 {
+		t.Fatal("a duration-only board has nothing to reserve", page, err)
+	}
 	unavailable := reservationFixture(arranger)
 	query := planning.Availability{Interval: unavailable.Interval, DurationSeconds: 300, Requirements: []planning.Requirement{{ResourceID: arranger.ID, Quantity: 1}}}
 	if spans, err := r.Availability(ctx, p, query); err != nil || len(spans) != 0 {
@@ -562,5 +581,283 @@ func TestRestoreArchiveTaskResources(t *testing.T) {
 	page, err := f.repo.TaskAssignments(ctx, f.actor, task)
 	if err != nil || len(page.Items) != 0 {
 		t.Fatal("request must not reserve", page, err)
+	}
+}
+
+func TestTaskBoardReservationScope(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, pipelineFiles(scheduledDeal))
+	type data = map[string]any
+	add := func(object string, values data) records.Row {
+		return fCreate(t, r, p, object, values)
+	}
+	room := add("PlanningResource", data{"name": "Studio", "kind": "place", "capacity": 1, "timeZone": "UTC"})
+	person := add("PlanningResource", data{"name": "Arranger", "kind": "person", "capacity": 1, "timeZone": "UTC", "contactId": p.SubjectID})
+	mic := add("PlanningResource", data{"name": "Microphone", "kind": "equipment", "capacity": 1, "timeZone": "UTC"})
+	studio := add("TaskBoard", data{"name": "Recording", "crmObject": "Deal", "resources": []any{data{"id": room.ID}, data{"id": mic.ID}}})
+	arrangements := add("TaskBoard", data{"name": "Arrangement", "crmObject": "Deal", "resources": []any{data{"id": person.ID}}})
+	deal := add("Deal", data{"name": "Album"})
+	roots, err := r.TaskWorkspace(ctx, p, tasks.Query{Scope: "root", Object: "Deal", ID: deal.ID})
+	if err != nil || len(roots.Items) != 1 {
+		t.Fatal(roots, err)
+	}
+	task := add("Task", data{"name": "Vocals", "parentTaskId": roots.Items[0].ID, "boardId": studio.ID})
+	cmd := reservationFixture(room)
+	cmd.TaskID, cmd.TaskVersion = task.ID, task.Version
+	mixed := cmd
+	mixed.Allocations = append(mixed.Allocations, reservationFixture(person).Allocations...)
+	if _, err = r.Reserve(ctx, p, mixed); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("resource of another board", err)
+	}
+	session, err := r.Reserve(ctx, p, cmd)
+	if err != nil {
+		t.Fatal("manual subset", err)
+	}
+	current, err := r.Get(ctx, p, "Task", task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Update(ctx, p, "Task", task.ID, records.Change{Version: current.Version, Values: data{"boardId": arrangements.ID}})
+	if !errors.Is(err, records.ErrConflict) {
+		t.Fatal("moved incompatible booking", err)
+	}
+	_, err = r.Update(ctx, p, "TaskBoard", studio.ID, records.Change{Version: studio.Version, Values: data{"autoBooking": true}})
+	if !errors.Is(err, records.ErrConflict) {
+		t.Fatal("made a missing allocation mandatory", err)
+	}
+	_, err = r.Update(ctx, p, "TaskBoard", studio.ID, records.Change{Version: studio.Version, Values: data{"resources": []any{}}})
+	if !errors.Is(err, records.ErrConflict) {
+		t.Fatal("disabled booked resources", err)
+	}
+	if err = r.Delete(ctx, p, "TaskBoard", studio.ID, studio.Version); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("deleted board with an active booking", err)
+	}
+	kept, err := r.Get(ctx, p, "Task", task.ID)
+	if err != nil || kept.Version != current.Version || kept.Values["boardId"] != studio.ID || kept.Values["start"] != current.Values["start"] {
+		t.Fatal(kept, err)
+	}
+	bookings, err := r.TaskAssignments(ctx, p, task.ID)
+	if err != nil || len(bookings.Items) != 1 || bookings.Items[0].ID != session.ID || bookings.Items[0].Version != session.Version {
+		t.Fatal(bookings, err)
+	}
+}
+
+func TestTaskBoardBookingUpgrade(t *testing.T) {
+	ctx := t.Context()
+	db, next, prior, admin := priorTaskFixture(t)
+	type data = map[string]any
+	room := fCreate(t, prior, admin, "PlanningResource", data{"name": "Studio", "kind": "place", "capacity": 2, "timeZone": "UTC"})
+	board := fCreate(t, prior, admin, "TaskBoard", data{"name": "Sessions", "resources": []any{data{"id": room.ID}}})
+	legacy := fCreate(t, prior, admin, "Task", data{"name": "Existing"})
+	cmd := reservationFixture(room)
+	cmd.TaskID, cmd.TaskVersion = legacy.ID, legacy.Version
+	session, err := prior.Reserve(ctx, admin, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishCatalog(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	db.PrepareRecordModel(next)
+	r := newACLFixture(db, next, nil)
+	current, err := r.Get(ctx, admin, "TaskBoard", board.ID)
+	if err != nil || current.Values["autoBooking"] != true || current.Version != board.Version {
+		t.Fatal("lost automatic board settings", current, err)
+	}
+	scheduled, err := r.Get(ctx, admin, "Task", legacy.ID)
+	if err != nil || scheduled.Values["start"] != cmd.Start.Format(time.RFC3339) || scheduled.Values["end"] != cmd.End.Format(time.RFC3339) || scheduled.Values["boardId"] != nil {
+		t.Fatal(scheduled, err)
+	}
+	changed, err := r.Update(ctx, admin, "Task", legacy.ID, records.Change{Version: scheduled.Version, Values: data{"status": "in_progress"}})
+	if err != nil {
+		t.Fatal("old booking blocked an unrelated task edit", err)
+	}
+	bookings, err := r.TaskAssignments(ctx, admin, legacy.ID)
+	if err != nil || len(bookings.Items) != 1 || bookings.Items[0].ID != session.ID || bookings.Items[0].Version != session.Version {
+		t.Fatal(bookings, err)
+	}
+	available, err := r.ResourceCalendar(ctx, admin, planning.Calendar{Interval: cmd.Interval, ResourceIDs: []string{room.ID}})
+	if err != nil || len(available.Items) != 1 || available.Items[0].Values["bookingId"] != session.ID {
+		t.Fatal(available, err)
+	}
+	if err = r.Release(ctx, admin, planning.Release{ID: session.ID, Version: session.Version, TaskVersion: changed.Version}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTaskAutomaticBooking(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	type data = map[string]any
+	room := fCreate(t, r, p, "PlanningResource", data{"name": "Studio", "kind": "place", "capacity": 1, "timeZone": "UTC"})
+	mic := fCreate(t, r, p, "PlanningResource", data{"name": "Mic", "kind": "equipment", "capacity": 1, "timeZone": "UTC"})
+	board := fCreate(t, r, p, "TaskBoard", data{"name": "Sessions", "autoBooking": true, "resources": []any{data{"id": room.ID}, data{"id": mic.ID}}})
+	const start, end = "2026-03-02T10:00:00Z", "2026-03-02T11:00:00Z"
+	task := fCreate(t, r, p, "Task", data{"name": "Private recording", "boardId": board.ID, "start": start, "end": end})
+	booking, err := r.TaskAssignments(ctx, p, task.ID)
+	if err != nil || len(booking.Items) != 1 || booking.Items[0].Values["name"] != "Sessions" {
+		t.Fatal(booking, err)
+	}
+	for _, resource := range []string{room.ID, mic.ID} {
+		slots, err := r.ResourceCalendar(ctx, p, planning.Calendar{Interval: reservationFixture(room).Interval, ResourceIDs: []string{resource}})
+		if err != nil || len(slots.Items) != 1 || slots.Items[0].Values["bookingId"] != booking.Items[0].ID ||
+			slots.Items[0].Values["start"] != start || slots.Items[0].Values["end"] != end {
+			t.Fatal(slots, err)
+		}
+	}
+	if _, err := r.Update(ctx, p, "Task", task.ID, records.Change{Version: task.Version, Values: data{"name": "Updated"}}); err != nil {
+		t.Fatal("save returned a stale task version", err)
+	}
+}
+
+func TestTaskAutomaticBookingConflict(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	type data = map[string]any
+	room := fCreate(t, r, p, "PlanningResource", data{"name": "Studio", "kind": "place", "capacity": 1, "timeZone": "UTC"})
+	mic := fCreate(t, r, p, "PlanningResource", data{"name": "Mic", "kind": "equipment", "capacity": 1, "timeZone": "UTC"})
+	board := fCreate(t, r, p, "TaskBoard", data{"name": "Sessions", "autoBooking": true, "resources": []any{data{"id": room.ID}, data{"id": mic.ID}}})
+	wanted := reservationFixture(mic)
+	if _, err := r.Reserve(ctx, p, wanted); err != nil {
+		t.Fatal(err)
+	}
+	waiting := fCreate(t, r, p, "Task", data{"name": "Waiting", "boardId": board.ID})
+	period := data{"start": "2026-03-02T10:00:00Z", "end": "2026-03-02T11:00:00Z"}
+	edits := []tasks.Edit{{ID: waiting.ID, Version: waiting.Version, Values: period}}
+	for _, preview := range []bool{true, false} {
+		_, err := r.TaskPlan(ctx, p, edits, preview)
+		issues := records.ValidationIssues(err)
+		if len(issues) != 1 || issues[0].ID != waiting.ID || issues[0].Code != "task_booking_busy" {
+			t.Fatal("missing time conflict", preview, issues, err)
+		}
+	}
+	if row, err := r.Get(ctx, p, "Task", waiting.ID); err != nil || row.Version != waiting.Version || row.Values["start"] != nil {
+		t.Fatal("unconfirmed change", row, err)
+	}
+	slots, err := r.ResourceCalendar(ctx, p, planning.Calendar{Interval: wanted.Interval, ResourceIDs: []string{room.ID}})
+	if err != nil || len(slots.Items) != 0 {
+		t.Fatal("partial booking", slots, err)
+	}
+
+	h := replayHTTP{recordhttp.Handler{Repository: r, Snapshot: r.snapshot}, p}
+	body := `{"changes":[{"id":"` + waiting.ID + `","version":1,"bookingBacklog":true,"values":{"start":"2026-03-02T10:00:00Z","end":"2026-03-02T11:00:00Z"}}]}`
+	for range 2 {
+		if status, _, err := h.execute(t, "POST", "/tasks/apply", body, "waiting"); err != nil || status != 200 {
+			t.Fatal("confirm or replay", status, err)
+		}
+	}
+	backlog, err := r.ResourceBacklog(ctx, p, planning.Backlog{})
+	if err != nil || len(backlog.Items) != 1 || backlog.Items[0].ID != waiting.ID || backlog.Items[0].Version != 2 ||
+		backlog.Items[0].Values["start"] != period["start"] || backlog.Items[0].Values["end"] != period["end"] {
+		t.Fatal("desired interval", backlog, err)
+	}
+	if _, err := r.Update(ctx, p, "Task", waiting.ID, records.Change{Version: 2, Values: data{"status": "in_progress", "start": period["start"], "boardId": board.ID}}); err != nil {
+		t.Fatal("unrelated edit retried a deferred booking", err)
+	}
+	changed := data{"start": "2026-03-02T11:00:00Z", "end": "2026-03-02T12:00:00Z"}
+	saved, err := r.Update(ctx, p, "Task", waiting.ID, records.Change{Version: 3, Values: changed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	booked, err := r.TaskAssignments(ctx, p, waiting.ID)
+	if err != nil || len(booked.Items) != 1 || booked.Items[0].Values["start"] != changed["start"] {
+		t.Fatal(booked, err)
+	}
+	if _, err = r.Update(ctx, p, "Task", waiting.ID, records.Change{Version: saved.Version, Values: period}); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("changed active reservation", err)
+	}
+	kept, err := r.TaskAssignments(ctx, p, waiting.ID)
+	if err != nil || len(kept.Items) != 1 || kept.Items[0].ID != booked.Items[0].ID || kept.Items[0].Version != booked.Items[0].Version || kept.Items[0].Values["start"] != changed["start"] {
+		t.Fatal("lost old reservation", kept, err)
+	}
+}
+
+func TestTaskAutomaticBookingRecordAPI(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	type data = map[string]any
+	room := fCreate(t, r, p, "PlanningResource", data{"name": "Studio", "kind": "place", "capacity": 1, "timeZone": "UTC"})
+	board := fCreate(t, r, p, "TaskBoard", data{"name": "Sessions", "autoBooking": true, "resources": []any{data{"id": room.ID}}})
+	h := replayHTTP{recordhttp.Handler{Repository: r, Snapshot: r.snapshot}, p}
+	body := `{"values":{"name":"Visit","boardId":"` + board.ID + `","start":"2026-03-02T10:00:00Z","end":"2026-03-02T11:00:00Z"}}`
+	for range 2 {
+		if status, _, err := h.execute(t, "POST", "/records/Task", body, "visit"); err != nil || status != 201 {
+			t.Fatal(status, err)
+		}
+	}
+	if _, _, err := h.execute(t, "POST", "/records/Task", body, "other"); len(records.ValidationIssues(err)) != 1 {
+		t.Fatal(err)
+	}
+	backlogBody := `{"bookingBacklog":true,` + body[1:]
+	if _, _, err := h.execute(t, "POST", "/records/Task", backlogBody, "visit"); !errors.Is(err, records.ErrReplayKeyConflict) {
+		t.Fatal("different decision with a committed key", err)
+	}
+	if status, _, err := h.execute(t, "POST", "/records/Task", backlogBody, "waiting"); err != nil || status != 201 {
+		t.Fatal(status, err)
+	}
+	waiting, err := r.ResourceBacklog(ctx, p, planning.Backlog{})
+	if err != nil || len(waiting.Items) != 1 || waiting.Items[0].Values["end"] != "2026-03-02T11:00:00Z" {
+		t.Fatal(waiting, err)
+	}
+	slots, err := r.ResourceCalendar(ctx, p, planning.Calendar{Interval: reservationFixture(room).Interval, ResourceIDs: []string{room.ID}})
+	if err != nil || len(slots.Items) != 1 {
+		t.Fatal(slots, err)
+	}
+}
+
+func TestTaskAutomaticBookingPlan(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	type data = map[string]any
+	room := fCreate(t, r, p, "PlanningResource", data{"name": "Studio", "kind": "place", "capacity": 1, "timeZone": "UTC"})
+	board := fCreate(t, r, p, "TaskBoard", data{"name": "Sessions", "autoBooking": true, "resources": []any{data{"id": room.ID}}})
+	first := fCreate(t, r, p, "Task", data{"name": "Morning", "start": "2026-03-02T10:00:00Z", "end": "2026-03-02T11:00:00Z"})
+	second := fCreate(t, r, p, "Task", data{"name": "Afternoon", "start": "2026-03-02T11:00:00Z", "end": "2026-03-02T12:00:00Z"})
+	changes := []tasks.Edit{
+		{ID: first.ID, Version: first.Version, Values: data{"boardId": board.ID}},
+		{ID: second.ID, Version: second.Version, Values: data{"boardId": board.ID}},
+	}
+	for _, preview := range []bool{true, false} {
+		if _, err := r.TaskPlan(ctx, p, changes, preview); err != nil {
+			t.Fatal("move to automatic board", preview, err)
+		}
+		for _, task := range []records.Row{first, second} {
+			bookings, err := r.TaskAssignments(ctx, p, task.ID)
+			if err != nil || preview && len(bookings.Items) != 0 || !preview && (len(bookings.Items) != 1 || bookings.Items[0].Values["start"] != task.Values["start"]) {
+				t.Fatal("bookings after move", preview, task.ID, bookings, err)
+			}
+		}
+	}
+}
+
+func TestTaskAutomaticBookingBacklogChoice(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	type data = map[string]any
+	room := fCreate(t, r, p, "PlanningResource", data{"name": "Studio", "kind": "place", "capacity": 1, "timeZone": "UTC"})
+	board := fCreate(t, r, p, "TaskBoard", data{"name": "Sessions", "resources": []any{data{"id": room.ID}}})
+	for _, automatic := range []bool{false, true} {
+		task := fCreate(t, r, p, "Task", data{"name": "Waiting", "boardId": board.ID})
+		if automatic {
+			if _, err := r.Update(ctx, p, "TaskBoard", board.ID, records.Change{Version: board.Version, Values: data{"autoBooking": true}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		change := tasks.Edit{ID: task.ID, Version: task.Version, BookingBacklog: true, Values: data{
+			"start": "2026-03-02T10:00:00Z", "end": "2026-03-02T11:00:00Z",
+		}}
+		if _, err := r.TaskPlan(ctx, p, []tasks.Edit{change}, false); err != nil {
+			t.Fatal("backlog confirmation", automatic, err)
+		}
+		if page, err := r.ResourceBacklog(ctx, p, planning.Backlog{}); err != nil || len(page.Items) != 1 || page.Items[0].ID != task.ID {
+			t.Fatal("confirmation unexpectedly reserved resources", automatic, page, err)
+		}
+		current, err := r.Get(ctx, p, "Task", task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Update(ctx, p, "Task", task.ID, records.Change{Version: current.Version, Values: data{"status": "cancelled"}}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

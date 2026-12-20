@@ -152,3 +152,39 @@ func TestPreferenceCacheUsesLiveRevisionsAndGrants(t *testing.T) {
 	reader = reader.WithPreferenceCache(redis.NewPreferenceCache(nil, namespace))
 	check(1, 1, 2, false)
 }
+
+func TestUpgradeLegacyCardOpeningOnce(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, p := recordFixture(t, nil)
+	service := &Service{sessionPool: pool}
+	accounts := service.Accounts()
+	before, err := accounts.SaveDefaults(ctx, p, preferences.Workspace, preferences.Defaults{
+		FormatVersion: 1, Values: preferences.Values{
+			"recordOpening.Task":  json.RawMessage(`{"table":{"view":"dialog"},"relation":{"view":"panel"}}`),
+			"recordOpening.User":  json.RawMessage(`{"direct":{"view":"expanded"}}`),
+			"recordOpening.Order": json.RawMessage(`{"search":{"view":"dialog"}}`),
+			"recordViews.Order":   json.RawMessage(`{"tabs":{"table":{}}}`),
+			"cardWidth":           json.RawMessage(`640`),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "ALTER TABLE "+accountRegistration+" DROP COLUMN IF EXISTS card_opening_migrated"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = service.PublishCatalog(ctx, repo.snapshot(), false); err != nil {
+			t.Fatal(err)
+		}
+		view, err := accounts.ReadPreferences(ctx, p, preferences.Workspace)
+		values := view.Defaults.Values
+		if err != nil || view.Defaults.Revision != before.Defaults.Revision+1 || len(values) != 2 ||
+			string(values["recordViews.Order"]) != `{"tabs":{"table":{}}}` || string(values["cardWidth"]) != "640" {
+			t.Fatal("unexpected migrated workspace", view.Defaults, err)
+		}
+		if err = service.VerifyCatalog(ctx, repo.snapshot()); err != nil {
+			t.Fatal("read-only verification after migration", err)
+		}
+	}
+}

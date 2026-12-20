@@ -231,7 +231,7 @@
   "backup.warning.legacy_object_tasks": "The task switch has an unknown format. Check the object settings.",
   "backup.warning.legacy_object_booking": "The booking source switch has an unknown format. Check the object settings.",
   "backup.warning.legacy_object_schedule": "The schedule or deadline binding between the record and its task was omitted. Calendar fields and existing task dates are migrated separately.",
-  "backup.warning.legacy_record_opening": "An unsupported card opening mode was skipped. Check how cards open for viewing and creation.",
+  "backup.warning.legacy_record_opening": "Legacy card opening rules were skipped. Check the opening and creation modes in object settings.",
   "backup.warning.legacy_view_options": "Some view options were skipped. Check the default view, columns and display settings.",
   "backup.warning.legacy_view_sort": "A record sort order in the main view was omitted.",
   "backup.warning.legacy_view_color": "Some color rules were skipped. Highlighting may differ.",

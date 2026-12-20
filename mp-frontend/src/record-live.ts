@@ -26,6 +26,9 @@ export type LiveDiscussion = {
   personal: number
   report: (field: string) => void
 }
+// Compare only versions of authorized rows already loaded for a visible
+// related table. The socket itself reports just the affected field names.
+export type MemberVersions = ReadonlyMap<string, { before?: number; after: number }>
 export type LiveRecords = RecordPage & {
   status: 'idle' | 'connecting' | 'ready' | 'reconnecting' | Reset
   // Keep the accepted selection and rows together until the next window is complete.

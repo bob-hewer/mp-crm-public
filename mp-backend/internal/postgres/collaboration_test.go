@@ -374,7 +374,7 @@ func TestCollaborationBoundAttachments(t *testing.T) {
 	}
 	// Simulate the original store with an existing file-only comment. Startup
 	// must request migration and a replay must recognize its original binding.
-	if _, err := pool.Exec(ctx, "ALTER TABLE "+recordComments+" DROP COLUMN body_format"); err != nil {
+	if _, err := pool.Exec(ctx, "ALTER TABLE "+recordComments+" DROP COLUMN body_format, DROP COLUMN version, DROP COLUMN status"); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.service.VerifyCatalog(ctx, repo.catalog); !errors.Is(err, publication.ErrMigrationRequired) {
@@ -387,7 +387,7 @@ func TestCollaborationBoundAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Format = []records.CommentSpan{}
-	if c, err := repo.PostComment(ctx, admin, ref, in); err != nil || c.Format != nil || !slices.Equal(c.Attachments, in.Attachments) {
+	if c, err := repo.PostComment(ctx, admin, ref, in); err != nil || c.Version != 1 || c.Deleted || c.Format != nil || !slices.Equal(c.Attachments, in.Attachments) {
 		t.Fatal("plain comment changed during migration", c, err)
 	}
 	in.ID = records.NewID()
@@ -406,5 +406,168 @@ func TestCollaborationBoundAttachments(t *testing.T) {
 	}
 	if _, err := repo.PostComment(ctx, client, ref, in); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("binding a comment upload via API key", err)
+	}
+	page, err := repo.Comments(ctx, admin, ref, "", 10)
+	if err != nil || len(page.Items) != 1 || !page.CanAttach || !page.Items[0].CanDelete {
+		t.Fatal("missing attachment permission", page, err)
+	}
+	if err := repo.DeleteComment(ctx, admin, ref, page.Items[0].ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{a, b} {
+		if _, _, err := repo.Attachment(ctx, admin, id); !errors.Is(err, records.ErrNotFound) {
+			t.Fatal("deleted comment file still available", err)
+		}
+	}
+}
+
+// P0 integration: discussion rights are independent of record editing and User visibility.
+func TestCollaborationCommentEditing(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	author := discussionMember(t, repo, admin, "comment_author")
+	peer := discussionMember(t, repo, admin, "comment_reader")
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Discussion", "key": "discussion", "users": []any{
+			map[string]any{"id": author.SubjectID}, map[string]any{"id": peer.SubjectID},
+		},
+	})
+	publish := func(actions ...string) {
+		t.Helper()
+		var policy records.ObjectACL
+		for _, action := range actions {
+			policy.Grants = append(policy.Grants, records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
+		}
+		if err := repo.publishACL(ctx, admin, "Note", policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish("read", "read_feed", "comment")
+	ref := records.Ref{Object: "Note", ID: fCreate(t, repo, admin, "Note", map[string]any{"name": "Review"}).ID}
+	root, err := repo.PostComment(ctx, author, ref, records.CommentInput{ID: records.NewID(), Text: "Review"})
+	if err != nil || root.Version != 1 {
+		t.Fatal(root, err)
+	}
+	read := func(actor iam.Principal) records.CommentPage {
+		t.Helper()
+		page, err := repo.Comments(ctx, actor, ref, "", 10)
+		if err != nil || len(page.Items) != 1 {
+			t.Fatal(page, err)
+		}
+		return page
+	}
+	if own := read(author); !own.CanComment || !own.Items[0].CanEdit || own.Items[0].AuthorID != "" {
+		t.Fatal("own comment with hidden User", own)
+	}
+	if other := read(peer); !other.CanComment || other.Items[0].CanEdit {
+		t.Fatal("peer can reply but cannot edit", other)
+	}
+	change := records.CommentEdit{Version: 1, Text: "Corrected", Format: []records.CommentSpan{{From: 0, To: 9, Bold: true}}}
+	edit := func(actor iam.Principal, want error) {
+		t.Helper()
+		if got := repo.EditComment(ctx, actor, ref, root.ID, change); !errors.Is(got, want) {
+			t.Fatalf("edit: got %v, want %v", got, want)
+		}
+	}
+	edit(peer, records.ErrForbidden)
+	publish("read", "read_feed")
+	if page := read(author); page.CanComment || page.Items[0].CanEdit {
+		t.Fatal("read only", page)
+	}
+	edit(author, records.ErrForbidden)
+	publish("read", "comment")
+	edit(author, records.ErrForbidden)
+	publish("read", "read_feed", "comment")
+	edit(author, nil)
+	token, _, err := repo.CollaborationCursors(ctx, peer, ref)
+	if err != nil || token == "" || token == root.ID {
+		t.Fatal("missing live edit", token, err)
+	}
+	if got := read(peer).Items[0]; got.Version != 2 || got.Text != change.Text || !slices.Equal(got.Format, change.Format) || !got.CreatedAt.Equal(root.CreatedAt) {
+		t.Fatal("edited comment", got)
+	}
+	edit(admin, records.ErrConflict)
+	change = records.CommentEdit{Version: 2, Text: "Moderated"}
+	edit(admin, nil)
+	if got := read(admin).Items[0]; got.AuthorID != author.SubjectID || got.Text != change.Text || got.Version != 3 || !got.CanEdit {
+		t.Fatal("moderation changed attribution", got)
+	}
+	if next, _, err := repo.CollaborationCursors(ctx, peer, ref); err != nil || next == token {
+		t.Fatal("missing subsequent edit", next, err)
+	}
+}
+
+// P0 integration: deletion preserves live replies and never resurrects a reused ID.
+func TestCollaborationDeleteThread(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	member := discussionMember(t, repo, admin, "discussion_author")
+	fCreate(t, repo, admin, "Group", map[string]any{
+		"name": "Readers", "roles": []any{map[string]any{"id": metadata.GeneralRoleID}}, "users": []any{map[string]any{"id": member.SubjectID}},
+	})
+	ref := records.Ref{Object: "Note", ID: fCreate(t, repo, admin, "Note", map[string]any{"name": "Review"}).ID}
+	post := func(actor iam.Principal, parent, text string) records.Comment {
+		t.Helper()
+		got, err := repo.PostComment(ctx, actor, ref, records.CommentInput{ID: records.NewID(), Text: text, ReplyTo: parent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	root := post(member, "", "Root")
+	reply := post(admin, root.ID, "First")
+	last := post(member, reply.ID, "Second")
+	read := func(n int) []records.Comment {
+		t.Helper()
+		page, err := repo.Comments(ctx, member, ref, "", 10)
+		if err != nil || len(page.Items) != n {
+			t.Fatal(page, err)
+		}
+		return page.Items
+	}
+	if items := read(3); !items[2].CanDelete || items[1].CanDelete {
+		t.Fatal("wrong delete rights", items)
+	}
+	if err := repo.DeleteComment(ctx, member, ref, reply.ID, 1); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("deleted someone else's comment", err)
+	}
+	if err := repo.DeleteComment(ctx, member, ref, root.ID, 2); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("ignored stale version", err)
+	}
+	if err := repo.DeleteComment(ctx, member, ref, root.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	items := read(3)
+	if c := items[2]; !c.Deleted || c.Text != "" || c.CanDelete || c.CanEdit || items[1].ReplyTo != c.ID || items[1].Text != reply.Text {
+		t.Fatalf("lost thread or leaked content: %+v", items)
+	}
+	if _, err := repo.PostComment(ctx, member, ref, root.CommentInput); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("replayed deleted post", err)
+	}
+	if _, err := repo.PostComment(ctx, member, ref, records.CommentInput{ID: records.NewID(), Text: "Late reply", ReplyTo: root.ID}); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("replied to deleted post", err)
+	}
+	if err := repo.DeleteComment(ctx, admin, ref, reply.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if items := read(3); !items[1].Deleted || items[0].ReplyTo != reply.ID || items[0].Text != last.Text {
+		t.Fatal(items)
+	}
+	before, _, err := repo.CollaborationCursors(ctx, member, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteComment(ctx, admin, ref, last.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if token, _, err := repo.CollaborationCursors(ctx, member, ref); err != nil || token == before {
+		t.Fatal("missing live deletion", token, err)
+	}
+	read(0)
+	if _, err := repo.PostComment(ctx, member, ref, last.CommentInput); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("replayed deleted leaf", err)
+	}
+	if inbox, err := repo.Notifications(ctx, admin, "", "", 10); err != nil || len(inbox.Items) != 0 {
+		t.Fatal("dangling notification", inbox, err)
 	}
 }

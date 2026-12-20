@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 5,
+  "RevisionVersion": 7,
   "objects": {
     "ownerField": "createdBy",
     "actions": {
@@ -13,9 +13,7 @@
       "read_feed": "all",
       "comment": "all",
       "attach": "all",
-      "protected_fields": "none",
-      "archive": "none",
-      "restore": "none"
+      "protected_fields": "none"
     }
   },
   "admin": {
@@ -68,6 +66,21 @@
       "update": false
     },
     "storage": {
+      "read": false,
+      "update": false
+    },
+    "groups": {
+      "read": false
+    },
+    "outgoing": {
+      "read": false,
+      "update": false
+    },
+    "catalogs": {
+      "read": false,
+      "update": false
+    },
+    "localization": {
       "read": false,
       "update": false
     }

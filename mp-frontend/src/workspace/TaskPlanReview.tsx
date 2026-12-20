@@ -1,6 +1,8 @@
 import { useLingui } from '@lingui/react'
 import type { RecordRequestError, RecordRow, RecordValues } from '../records'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
+import { Alert } from '../ui/feedback/Feedback'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { RecordDetails } from '../ui/records/RecordCard'
 import { useFieldDisplay } from './field-display'
 import { label, options, type FieldInfo, type Schema } from './schema'
@@ -9,7 +11,7 @@ import { taskName, type TaskChange } from './task-model'
 
 export type TaskPreview = { changes: TaskChange[]; rows: RecordRow[]; key: string }
 const taskIssues = ['task_schedule', 'task_cycle', 'task_parent', 'task_dependency', 'task_destination',
-  'task_assignment', 'task_outcome', 'task_wip', 'task_performer_wip', 'task_recurrence', 'task_stage']
+  'task_assignment', 'task_outcome', 'task_wip', 'task_performer_wip', 'task_recurrence', 'task_stage', 'task_booking_busy', 'task_rebook']
 
 export function taskIssueText(issues: RecordRequestError['issues'], i18n: ReturnType<typeof useLingui>['i18n']) {
   const feedback = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
@@ -22,6 +24,15 @@ export function taskField(name: string, field: FieldInfo, text: (key: string) =>
   if (labels.length) Object.assign(settings, { options: labels.map(option =>
     ({ ...option, label: option.key === option.label ? text(option.key) : option.label })) })
   return { ...field, settings }
+}
+
+export function TaskBookingConflict({ dark, disabled, keep, inline }: {
+  dark: boolean; disabled: boolean; keep: () => void; inline?: boolean
+}) {
+  const { i18n } = useLingui()
+  return <Alert inline={inline} dark={dark} tone="warning" title={i18n._('tasks.task_booking_busy')}
+    description={<ButtonControl appearance={dialogSecondary(dark)} label={i18n._('tasks.keepBookingBacklog')}
+      disabled={disabled} onClick={keep} />} />
 }
 
 export function TaskPlanReview({ schema, preview, source }: {
@@ -48,6 +59,7 @@ export function TaskPlanReview({ schema, preview, source }: {
       })
       return <section key={row.id} className="grid gap-1">
         <strong>{taskName(row)}</strong>
+        {preview.changes[i].bookingBacklog && <span>{text('withoutBooking')}</span>}
         <RecordDetails fields={fields} />
       </section>
     })}

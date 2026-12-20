@@ -89,7 +89,7 @@ test('resource section cards create a person category and edit work mode without
   })
   await page.goto('/crm/ResourceSection')
   await page.getByRole('button', { name: 'New record' }).click()
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole('dialog', { name: 'Record' }).or(page.getByRole('region', { name: 'Record' }))
   const title = card.locator('[data-card-title]').getByRole('textbox')
   await title.fill('Editors')
   const mode = card.getByRole('combobox', { name: 'Work mode' })
@@ -129,7 +129,7 @@ for (const wip of [false, true]) test('category list, timeline and calendar stay
     id, version: 1, values: { sectionId, name, kind, capacity: 1, taskWipLimit: 2 },
     relationAccess: { section: { canOpen: true } },
   })
-  const objects = ['ResourceSection', 'PlanningResource', 'Task']
+  const objects = ['ResourceSection', 'PlanningResource', 'Task', ...(wip ? [] : ['Booking', 'Occupancy'])]
   const requests: string[] = []
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   await page.route(/\/api\/web\/records(\/.*)?$/, async route => {
@@ -244,6 +244,7 @@ test('creating a resource in a category preselects the type and the category wit
   await page.locator('[data-card-title]').getByRole('textbox').fill('Studio A')
   await page.getByRole('button', { name: 'Create record' }).click()
   await expect(page).toHaveURL('/crm/PlanningResource/record/' + member)
+  await expect(page.getByRole('region', { name: 'Record', exact: true })).toBeVisible()
   await page.goBack()
   await expect(page.getByRole('button', { name: 'Studio A', exact: true })).toBeVisible()
   await expect(page.getByText('Concurrent bookings · 3')).toBeVisible()

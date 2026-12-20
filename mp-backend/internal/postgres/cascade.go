@@ -73,18 +73,30 @@ func (t *recordTx) planLifecycle(object, action string, roots map[string]int64) 
 			for _, id := range next[obj] {
 				versions[id] = p.all[id]
 			}
-			if _, err := t.lockLifecycle(obj, action, versions); err != nil {
+			if err := t.lockCascadeChildren(p, obj, action, versions); err != nil {
 				return nil, err
-			}
-			if action != "restore" {
-				if err := t.checkReadableTargets(obj, next[obj]); err != nil {
-					return nil, err
-				}
 			}
 		}
 		frontier = next
 	}
 	return p, nil
+}
+
+func (t *recordTx) lockCascadeChildren(p *lifecyclePlan, object, action string, versions map[string]int64) error {
+	if object == "TaskBoard" || object == "TaskStage" {
+		release, err := t.taskStructureCascade(p, object, action, versions)
+		if err != nil {
+			return err
+		}
+		if release != nil {
+			defer release()
+		}
+	}
+	ids, err := t.lockLifecycle(object, action, versions)
+	if err != nil || action == "restore" {
+		return err
+	}
+	return t.checkReadableTargets(object, ids)
 }
 
 // Only follow the original cause of removal. Unrelated tombstones and

@@ -11,11 +11,12 @@ export const ModalActivity = createContext<(() => () => void) | null>(null)
 
 type ModalProps = {
   open: boolean
+  keepMounted?: boolean
   onClose: () => void
   // Pass null when the content renders its own visible Dialog.Title.
   title: string | null
   anchor?: RefObject<HTMLElement | null>
-  variant?: 'default' | 'card'
+  variant?: 'default' | 'card' | 'fullscreen'
   initialFocus?: 'dialog' | 'first'
   dismissal?: 'outside' | 'escape' | 'explicit'
   children: ReactNode
@@ -59,11 +60,12 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
   }, [anchor])
 
   return (
-    <Dialog.Viewport ref={viewport} className={`fixed z-30 flex items-center justify-center ${variant === 'card' ? 'inset-0' : 'inset-1'}`}>
+    <Dialog.Viewport ref={viewport} className={`fixed z-30 flex items-center justify-center ${variant === 'card' || variant === 'fullscreen' ? 'inset-0' : 'inset-1'}`}>
       <Dialog.Popup ref={popup} initialFocus={initialFocus === 'dialog' ? popup : undefined} finalFocus={anchor}
         style={variant === 'card' ? { paddingInline: workspaceSideInset } : undefined}
-        className={`absolute top-(--modal-top) left-(--modal-left) flex max-h-full w-max max-w-full flex-col
-          overflow-auto rounded-lg p-1.25 text-content shadow-lg ring ring-popup-border outline-none ${variant === 'card' ? 'bg-page' : 'bg-surface'}`}>
+        className={`absolute top-(--modal-top) left-(--modal-left) flex max-h-full max-w-full flex-col
+          overflow-auto p-1.25 text-content outline-none ${variant === 'fullscreen' ? 'h-full w-full bg-page' :
+            'w-max rounded-lg shadow-lg ring ring-popup-border ' + (variant === 'card' ? 'bg-page' : 'bg-surface')}`}>
         {title !== null && <Dialog.Title className="sr-only">{title}</Dialog.Title>}
         <ControlPortalContext.Provider value={viewport}>
           <GroupSegment.Provider value={null}>
@@ -75,7 +77,7 @@ function ModalViewport({ anchor, title, initialFocus, variant, children }: Pick<
   )
 }
 
-export function Modal({ open, onClose, title, anchor, initialFocus, variant, dismissal = 'escape', children }: ModalProps) {
+export function Modal({ open, keepMounted, onClose, title, anchor, initialFocus, variant, dismissal = 'escape', children }: ModalProps) {
   const portal = useContext(ControlPortalContext)
   const register = useContext(ModalActivity)
   useLayoutEffect(() => open ? register?.() : undefined, [open, register])
@@ -85,7 +87,7 @@ export function Modal({ open, onClose, title, anchor, initialFocus, variant, dis
       if (details.reason === 'escape-key' && (details.event.defaultPrevented || dismissal === 'explicit')) return details.cancel()
       if (!next) onClose()
     }}>
-      <Dialog.Portal container={portal}>
+      <Dialog.Portal container={portal} keepMounted={keepMounted}>
         <Dialog.Backdrop className="fixed inset-0 z-30 bg-elevation/(--opacity-elevation)" />
         <ModalViewport variant={variant} title={title} anchor={anchor} initialFocus={initialFocus}>{children}</ModalViewport>
       </Dialog.Portal>

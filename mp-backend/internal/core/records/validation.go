@@ -17,7 +17,8 @@ type IssueCause struct {
 }
 
 // FieldError is safe for an authorized record. Params hold published limits,
-// never submitted values, SQL diagnostics, lookup results or authored rules.
+// authorized counts or opaque revisions, never submitted values, SQL
+// diagnostics, record identities or authored rules.
 type FieldError struct {
 	CausedBy  []IssueCause   `json:"causedBy,omitempty"`
 	Object    string         `json:"object,omitempty"`

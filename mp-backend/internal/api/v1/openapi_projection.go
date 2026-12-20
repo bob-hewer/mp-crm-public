@@ -180,7 +180,7 @@ func recordOperation(id string, o integrations.Object, write bool) bool {
 		return o.Match
 	case "listRecordComments":
 		return o.ReadFeed
-	case "postRecordComment":
+	case "postRecordComment", "editRecordComment", "deleteRecordComment":
 		return write && o.ReadFeed && o.Comment
 	case "getRecordPipeline":
 		return o.Pipeline != ""

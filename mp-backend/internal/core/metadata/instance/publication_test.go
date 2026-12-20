@@ -37,7 +37,9 @@ func TestObjectACLPublicationReusesOnlyVerifiedInputs(t *testing.T) {
 	commit := func(c *core.Catalog) {
 		accepted, files = c.Digest(), c.SourceFiles()
 	}
+	roles := core.RoleKeys{"sales": "c2cdde57-9346-4375-bb8b-4aba605b3ce2"}
 	db := publication.Acceptance{
+		RoleKeys:    func(context.Context) (map[string]string, error) { return roles, nil },
 		Verify:      func(context.Context, *core.Catalog) error { return nil },
 		Current:     func(context.Context) (string, error) { return accepted, nil },
 		SourceFiles: func(context.Context) (string, map[string][]byte, error) { return accepted, files, nil },
@@ -58,8 +60,9 @@ func TestObjectACLPublicationReusesOnlyVerifiedInputs(t *testing.T) {
 	original := s.Snapshot()
 	before, _ := original.ObjectACL("Lead")
 	previous := maps.Clone(files)
-	denied := records.ObjectACL{Grants: []records.RoleGrant{}}
-	for _, policy := range []records.ObjectACL{denied, before} {
+	edited := before
+	edited.Grants = append(edited.Grants, records.RoleGrant{RoleID: roles["sales"], Action: "read", Scope: "own"})
+	for _, policy := range []records.ObjectACL{edited, before} {
 		src.reads = 0
 		if err := s.SubmitACL(ctx, iam.Principal{}, "Lead", accepted, policy); err != nil {
 			t.Fatal(err)
@@ -69,7 +72,7 @@ func TestObjectACLPublicationReusesOnlyVerifiedInputs(t *testing.T) {
 		if src.reads != 2 {
 			t.Errorf("source passes = %d, want the initial read and journal check", src.reads)
 		}
-		fresh, err := core.Load(resources.Factory(), os.DirFS(dir))
+		fresh, err := core.LoadWithRoleKeys(resources.Factory(), os.DirFS(dir), roles)
 		if err != nil || fresh.Digest() != accepted || s.Snapshot().Digest() != accepted {
 			t.Fatal("restart would change the published permissions", err)
 		}
@@ -92,7 +95,7 @@ func TestObjectACLPublicationReusesOnlyVerifiedInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 		factory.FS = os.DirFS(t.TempDir())
-		if err := other.SubmitACL(ctx, iam.Principal{}, "Lead", accepted, denied); err == nil || accepted != original.Digest() {
+		if err := other.SubmitACL(ctx, iam.Principal{}, "Lead", accepted, edited); err == nil || accepted != original.Digest() {
 			t.Fatal("factory change was ignored", err)
 		}
 	})
@@ -106,7 +109,7 @@ func TestObjectACLPublicationReusesOnlyVerifiedInputs(t *testing.T) {
 			} else if err := os.WriteFile(name, []byte(`{"fields":{"extra":{"type":"email"}}}`), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.SubmitACL(ctx, iam.Principal{}, "Lead", accepted, denied); err == nil || accepted != original.Digest() {
+			if err := s.SubmitACL(ctx, iam.Principal{}, "Lead", accepted, edited); err == nil || accepted != original.Digest() {
 				t.Fatal("unpublished source drift was accepted", err)
 			}
 			if err := os.Remove(name); err != nil {

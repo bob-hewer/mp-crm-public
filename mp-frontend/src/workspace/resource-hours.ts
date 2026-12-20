@@ -1,5 +1,6 @@
 import { Temporal } from 'temporal-polyfill'
 import type { RecordRow } from '../records'
+import { startOfCalendarWeek, type FirstDayOfWeek } from '../ui/calendar-values'
 import { dayStart } from './preferences'
 
 export function minuteText(minute: number) {
@@ -14,10 +15,10 @@ export function hourRange(start: string, end: string) {
   if (startMinute < endMinute) return { startMinute, endMinute }
 }
 
-export function resourceWeek(timeZone: string, offset: number, anchor = new Date()) {
+export function resourceWeek(timeZone: string, offset: number, anchor = new Date(), firstDay: FirstDayOfWeek = 'monday') {
   const date = Temporal.Instant.fromEpochMilliseconds(+anchor).toZonedDateTimeISO(timeZone).toPlainDate()
-  const monday = date.add({ days: 1 - date.dayOfWeek + offset * 7 })
-  return Array.from({ length: 8 }, (_, days) => new Date(monday.add({ days }).toZonedDateTime(timeZone).epochMilliseconds))
+  const start = startOfCalendarWeek(date, firstDay).add({ weeks: offset })
+  return Array.from({ length: 8 }, (_, days) => new Date(start.add({ days }).toZonedDateTime(timeZone).epochMilliseconds))
 }
 
 export function loadInterval(row: RecordRow) {

@@ -1,6 +1,7 @@
 import { hashKey } from '@tanstack/react-query'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLiveRecords, type LiveQuery, type LiveRecords, type LiveRecordsOptions } from '../../record-live'
+import { useLiveHighlight } from '../live-highlight'
 import type { RecordRow } from '../../records'
 import { RecordTable, type EditColumns, type RecordColumns, type RowActions, type TableFooter, type TableWindow, type VirtualTable } from './RecordTable'
 import { maxPageOffset } from './TablePagination'
@@ -31,7 +32,7 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   // Column IDs are logical field names or related display paths. Values can
   // contain several wire attributes and are decoded by the column accessor.
   // Supply an attribute marked sortable by the schema, e.g. priceValue for price.
-  columns: (RecordColumns<RecordRow>[number] & { id: string; projection?: string[]; sortAttribute?: string })[]
+  columns: (RecordColumns<RecordRow>[number] & { id: string; projection?: string[]; attributes?: string[]; sortAttribute?: string })[]
   viewport: Pick<VirtualTable, 'height' | 'rowHeight' | 'columnWidth' | 'columnLayout' | 'columnPane' | 'scroll'>
   query?: Pick<LiveQuery, 'search' | 'filter' | 'filterText' | 'includeAvatar' | 'includeCover'>
 }
@@ -100,6 +101,8 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
     includeTotal: true, offset, limit,
   }
   const live = useLiveRecords(selection ? { object, csrfToken, query: selection, onReset } : null)
+  const highlight = useLiveHighlight(live, object)
+  const attributes = useMemo(() => new Map(columns.map(col => [col.id, col.attributes])), [columns])
   // The stream keeps the previous page visible until the new query arrives.
   // Selection and totals must refer to the same set of matching records.
   const current = filters === hashKey([live.query?.search, live.query?.filter, live.query?.filterText]) &&
@@ -187,6 +190,7 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
     selectRow={selectRow && (row => selectRow(row, pending))}
     selectAll={selectAll && ((rows, total) => selectAll(rows, total, pending))}
     editColumns={editColumns} rowColor={fits ? decoration?.color : undefined}
+    cellRef={(row, field) => highlight(row, field, attributes.get(field))}
     rowActions={rowActions} renderCell={renderCell} editCell={editCell}
     footer={status === 'ready' ? footer : undefined} pagination={pagination}
     sort={sort?.flatMap(entry => {

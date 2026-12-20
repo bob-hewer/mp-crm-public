@@ -14,7 +14,9 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/jobs/bulk"
+	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 )
 
 // Count statements inside SendBatch as well as direct calls. Sending
@@ -90,6 +92,56 @@ func TestBulkImportBatchesIndependentRows(t *testing.T) {
 		if n > 10 && calls > pageCalls {
 			t.Errorf("statement count grew with independent rows: %d vs %d", calls, pageCalls)
 		}
+	}
+}
+
+func TestLocaleChoicesDoNotRestrictImportsOrWorkflowWrites(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, actor := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{
+		"fields":{"cost":{"type":"currency","settings":{"defaultCurrency":"USD"}},"mobile":{"type":"phone","settings":{"defaultCountry":"RU"}}}
+	}`)}})
+	db := &Service{sessionPool: pool}
+	_, err := db.Accounts().SaveDefaults(ctx, actor, preferences.Workspace, preferences.Defaults{
+		FormatVersion: 1, Values: preferences.Values{
+			"availableCountries": json.RawMessage(`["RU"]`), "defaultCountry": json.RawMessage(`"RU"`),
+			"availableCurrencies": json.RawMessage(`["USD","EUR"]`), "defaultCurrency": json.RawMessage(`"EUR"`),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue, err := db.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = queue.Enqueue(ctx, jobs.Request{Group: bulk.Group, Kind: bulk.ImportKind, SubjectID: actor.SubjectID,
+		Payload: json.RawMessage(`{"object":"Note","rows":[{"values":{"name":"Imported","costValue":"8.25","costCurrency":"KZT","mobile":"+77771234567"}}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runImportStep(t, queue, bulk.New(repo))
+	f := workflowFixture{t, repo, pool, actor, queue}
+	rows := f.rows()
+	if len(rows) != 1 || rows[0].Values["costCurrency"] != "KZT" || rows[0].Values["costValue"] != "8.25" {
+		t.Fatal("import did not preserve the amount and code", rows)
+	}
+	if rows[0].Values["mobile"] != "+77771234567" {
+		t.Fatal("import did not preserve the international phone number", rows)
+	}
+	f.publish("adjust", `{"label":"Adjust","object":"Note","scope":"record","placements":["button"],"start":"change",
+		"nodes":{"change":{"kind":"command","commands":[{"op":"update","object":"Note","id":{"ref":"context.id"},
+		"version":{"ref":"context.version"},"values":{"costValue":{"literal":"9.75"},"costCurrency":{"literal":"RUB"},"mobile":{"literal":"+33123456789"}}}]}}}`)
+	run, err := f.StartWorkflow(ctx, actor, "adjust", "run", workflows.Input{ID: rows[0].ID}, "currency-adjust")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	rows = f.rows()
+	if f.run(run.ID).Status != "completed" || len(rows) != 1 || rows[0].Values["costCurrency"] != "RUB" || rows[0].Values["costValue"] != "9.75" {
+		t.Fatal("workflow did not set a new amount and code", f.run(run.ID), rows)
+	}
+	if rows[0].Values["mobile"] != "+33123456789" {
+		t.Fatal("workflow did not set a new international phone number", rows)
 	}
 }
 

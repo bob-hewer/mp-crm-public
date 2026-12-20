@@ -41,6 +41,8 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 		route.operation = "empty"
 	case len(parts) == 3 && parts[1] == "trash" && records.ValidID(parts[2]):
 		route.operation, route.Methods, route.ID = "trashed", "GET", parts[2]
+	case len(parts) == 4 && records.ValidID(parts[1]) && parts[2] == "comments" && records.ValidID(parts[3]):
+		route.operation, route.Methods, route.ID, route.commentID = "comments", "PATCH, DELETE", parts[1], parts[3]
 	case len(parts) == 4 && parts[1] == "conflicts" && records.ValidID(parts[2]) && parts[3] == "resolve":
 		route.operation, route.ID = "resolve", parts[2]
 	case len(parts) == 4 && parts[1] == "trash" && records.ValidID(parts[2]) && (parts[3] == "restore" || parts[3] == "purge"):

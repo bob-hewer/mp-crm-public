@@ -16,7 +16,7 @@ import (
 
 func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"teams":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"}},"relations":{"owner":{"targets":["User"]},"teams":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"teams":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"memo":{"type":"short_text"}},"relations":{"owner":{"targets":["User"]},"teams":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	invite, err := accounts.IssueInvitation(ctx, admin, "sarah@example.com", time.Now().Add(time.Hour))
 	if err != nil {
@@ -57,8 +57,8 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	policy := records.ObjectACL{OwnerField: "owner", GroupField: "teams", Grants: []records.RoleGrant{
 		{RoleID: own.ID, Action: "read", Scope: "own", AttributeAccess: map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessNone, "peersIds": metadata.AccessNone}},
 		{RoleID: own.ID, Action: "update", Scope: "own", AttributeAccess: map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessNone}},
-		{RoleID: groupRole.ID, Action: "read", Scope: "group", Fields: []string{"peers", "amount"}, AttributeAccess: map[string]metadata.AccessLevel{"amountValue": metadata.AccessNone, "peersIds": metadata.AccessNone}},
-		{RoleID: groupRole.ID, Action: "update", Scope: "group", Fields: []string{"name"}},
+		{RoleID: groupRole.ID, Action: "read", Scope: "group", Fields: []string{"peers", "amount", "memo"}, AttributeAccess: map[string]metadata.AccessLevel{"amountValue": metadata.AccessNone, "peersIds": metadata.AccessNone}},
+		{RoleID: groupRole.ID, Action: "update", Scope: "group", Fields: []string{"name", "memo"}},
 	}}
 	put("Deal", policy)
 	// Fixed IDs put the denied row before the first accessible row.
@@ -132,9 +132,12 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	if _, err := repo.Update(ctx, actor, "Deal", private.ID, records.Change{Version: private.Version, Values: map[string]any{"peers": []any{}}}); err == nil {
 		t.Fatal("silently removed invisible target")
 	}
+	if _, err := repo.Update(ctx, actor, "Deal", shared.ID, records.Change{Version: shared.Version, Values: map[string]any{"name": "denied"}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("update grant permitted a write to an unreadable title", err)
+	}
 	// A stored relationship whose identity is masked must not authorize implicit
 	// connectivity between two otherwise readable, editable rows.
-	_, err = repo.Update(ctx, actor, "Deal", private.ID, records.Change{Version: private.Version, Related: []records.Node{{Object: "Deal", ID: shared.ID, Version: shared.Version, Values: map[string]any{"name": "implicit hidden link"}}}})
+	_, err = repo.Update(ctx, actor, "Deal", private.ID, records.Change{Version: private.Version, Related: []records.Node{{Object: "Deal", ID: shared.ID, Version: shared.Version, Values: map[string]any{"memo": "implicit hidden link"}}}})
 	if !errors.Is(err, records.ErrInvalid) || len(records.ValidationIssues(err)) > 0 {
 		t.Fatal("hidden relationship exposed by graph save", err)
 	}
@@ -444,5 +447,147 @@ func TestRelationDisplayAndNavigation(t *testing.T) {
 	}
 	if _, shown := redacted.Values["customerName"]; shown || redacted.Values["customerId"] != nil || len(redacted.Values["customers"].([]any)) != 0 {
 		t.Fatal(redacted)
+	}
+}
+
+func relationGrants(t *testing.T, r *aclFixture, admin iam.Principal, roleID string) func(string, ...string) {
+	ctx := t.Context()
+	return func(object string, actions ...string) {
+		t.Helper()
+		var acl records.ObjectACL
+		for _, action := range actions {
+			acl.Grants = append(acl.Grants, records.RoleGrant{RoleID: roleID, Action: action, Scope: "all"})
+		}
+		if err := r.publishACL(ctx, admin, object, acl); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPolymorphicCreationRechecksAccessBeforeSave(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Order.json":   {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
+		"definition/objects/Project.json": {Data: []byte(`{"fields":{"lines":{"type":"relation_many"}},"relations":{"lines":{"targets":["Item"],"inverseOf":"owner"}}}`)},
+		"definition/objects/Item.json":    {Data: []byte(`{"fields":{"owner":{"type":"parent"}},"relations":{"owner":{"targets":["Order","Project"]}}}`)},
+	})
+	type values = map[string]any
+	actor := discussionMember(t, r, admin, "itemeditor")
+	role := fCreate(t, r, admin, "Role", values{"name": "Item editor", "key": "item_editor", "users": []any{values{"id": actor.SubjectID}}})
+	grant := relationGrants(t, r, admin, role.ID)
+	grant("Order", "read", "create")
+	grant("Project", "read", "create")
+	grant("Item", "read", "update", "relate")
+	source := fCreate(t, r, admin, "Item", values{"name": "Line"})
+	id := records.NewID()
+	change := records.Change{Version: source.Version, Values: values{"ownerId": id, "ownerParentType": "Project"},
+		Related: []records.Node{{Object: "Project", ID: id, Values: values{"name": "Design"}}}}
+	check := func(read, create []string) {
+		t.Helper()
+		view, err := r.RecordSchema(ctx, actor, "Item")
+		field := view.Fields["owner"]
+		if err != nil || !reflect.DeepEqual(field.Targets, read) || !reflect.DeepEqual(field.CreateTargets, create) {
+			t.Fatalf("expected readable %v and creatable %v, got %+v: %v", read, create, field, err)
+		}
+	}
+	reject := func() {
+		t.Helper()
+		if _, err := r.Update(ctx, actor, "Item", source.ID, change); !errors.Is(err, records.ErrForbidden) {
+			t.Fatalf("expected denied linked create: %v", err)
+		}
+		if _, err := r.Get(ctx, admin, "Project", id); !errors.Is(err, records.ErrNotFound) {
+			t.Fatal("committed unauthorized parent", err)
+		}
+		if row, err := r.Get(ctx, admin, "Item", source.ID); err != nil || row.Version != source.Version || row.Values["ownerId"] != nil {
+			t.Fatal("changed the source after denied creation", row, err)
+		}
+	}
+	both := []string{"Order", "Project"}
+	check(both, both)
+	grant("Project", "read")
+	check(both, []string{"Order"})
+	reject()
+	grant("Project", "create")
+	check([]string{"Order"}, []string{"Order"})
+	reject()
+	grant("Project", "read", "create")
+	grant("Item", "read", "update")
+	check(both, []string{})
+	reject()
+	grant("Item", "read", "update", "relate")
+	row, err := r.Update(ctx, actor, "Item", source.ID, change)
+	if err != nil || row.Values["ownerParentType"] != "Project" || row.Values["ownerId"] != id {
+		t.Fatal(row, err)
+	}
+	project, err := r.Get(ctx, actor, "Project", id)
+	if err != nil || !reflect.DeepEqual(project.Values["lines"], []any{values{"id": source.ID, "name": "Line", "canOpen": true}}) {
+		t.Fatal("missing reverse membership", project, err)
+	}
+}
+
+func TestInverseCreationChecksBothFields(t *testing.T) {
+	for _, kind := range []string{"relation", "parent", "parent_many"} {
+		t.Run(kind, func(t *testing.T) { checkInverseCreation(t, kind) })
+	}
+}
+
+func checkInverseCreation(t *testing.T, kind string) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Box.json":  {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"box"}}}`)},
+		"definition/objects/Item.json": {Data: []byte(`{"fields":{"box":{"type":"` + kind + `"}},"relations":{"box":{"targets":["Box"]}}}`)},
+	})
+	type values = map[string]any
+	actor := discussionMember(t, r, admin, "boxeditor")
+	role := fCreate(t, r, admin, "Role", values{"name": "Box editor", "key": "box_editor", "users": []any{values{"id": actor.SubjectID}}})
+	grant := relationGrants(t, r, admin, role.ID)
+	box := fCreate(t, r, admin, "Box", values{"name": "Box"})
+	id := records.NewID()
+	change := records.Change{Version: box.Version, Values: values{"items": []any{values{"id": id}}},
+		Related: []records.Node{{Object: "Item", ID: id, Values: values{"name": "Item"}}}}
+	grant("Box", "read", "update", "relate")
+	for _, actions := range [][]string{{"read", "relate"}, {"read", "create"}, {"read", "create", "relate"}} {
+		grant("Item", actions...)
+		view, err := r.RecordSchema(ctx, actor, "Box")
+		if err != nil {
+			t.Fatal(err)
+		}
+		field := view.Fields["items"]
+		if !reflect.DeepEqual(field.Targets, []string{"Item"}) {
+			t.Fatalf("lost candidates for %v: %+v", actions, field)
+		}
+		if field.EditCreation {
+			t.Fatal("offered metadata changes to an ordinary user")
+		}
+		if len(actions) < 3 {
+			if !reflect.DeepEqual(field.CreateTargets, []string{}) {
+				t.Errorf("offered creation without all grants %v: %+v", actions, field)
+			}
+			if _, err = r.Update(ctx, actor, "Box", box.ID, change); !errors.Is(err, records.ErrForbidden) {
+				t.Fatalf("expected denied linked create with %v: %v", actions, err)
+			}
+			if _, err = r.Get(ctx, admin, "Item", id); !errors.Is(err, records.ErrNotFound) {
+				t.Fatal("committed unauthorized child", err)
+			}
+			continue
+		}
+		if !reflect.DeepEqual(field.CreateTargets, []string{"Item"}) {
+			t.Errorf("missing allowed target: %+v", field)
+		}
+		if _, err = r.Update(ctx, actor, "Box", box.ID, change); err != nil {
+			t.Fatal(err)
+		}
+		linked, err := r.Get(ctx, actor, "Item", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == "parent_many" {
+			members, _ := linked.Values["box"].([]any)
+			if len(members) != 1 || members[0].(values)["id"] != box.ID || members[0].(values)["parentType"] != "Box" {
+				t.Fatal(linked)
+			}
+		} else if linked.Values["boxId"] != box.ID || kind == "parent" && linked.Values["boxParentType"] != "Box" {
+			t.Fatal(linked, err)
+		}
 	}
 }

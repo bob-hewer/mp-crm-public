@@ -4,13 +4,15 @@ import {
   IconBriefcase2, IconBuilding, IconCalendarEvent, IconFolderOpen, IconHome, IconInbox, IconListCheck,
   IconTable, IconUser, IconUsers, IconUsersGroup, type Icon,
 } from '@tabler/icons-react'
-import { Activity, lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
+import { lazy, startTransition, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useOptimistic, useRef, useState, useTransition, type ReactNode, type RefObject } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
 import type { useEntryPreferences } from '../entry-preferences'
 import type { BrowserSession } from '../iam'
 import { request, recordDraft, recordRow, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { CardVisibility } from '../ui/card/CardFrame'
+import { CalendarLocaleContext } from '../ui/calendar-values'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
@@ -28,14 +30,14 @@ import { calendarSourceKey, defaultCalendarSource, taskCalendarSource, type Cale
 import { useCalendarFilters } from './useCalendarFilters'
 import { WorkspaceStorageContext, useWorkspaceStorage, workspaceStorage } from './workspace-state'
 import { destination, sectionPath, type Area } from './section-destinations'
-import { cardRoutes, linkedCard, type WorkspaceAddress } from './card-navigation'
+import { cardEntry, cardRoutes, linkedCard, recordOpening, type ViewSource, type WorkspaceAddress } from './card-navigation'
 import { usePersonalDocument } from './record-view-settings'
 import type { CatalogItem } from './schema'
 import { catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
 import { catalogGlyph } from '../ui/CatalogIcon'
 import { colorAccent } from '../ui/catalog-colors'
 import { AccountDialog, Accounts } from './Accounts'
-import { cardEntry, PreferencesContext, recordOpening, useWorkspacePreferences, type ViewSource } from './preferences'
+import { PreferencesContext, useWorkspacePreferences } from './preferences'
 import { ListDimensionsProvider, PendingRecordList } from './PendingRecordList'
 import { Profile, useProfileAvatar } from './Profile'
 import { NotificationBell } from './Personal'
@@ -43,13 +45,15 @@ import { Card } from './Card'
 import { cardSections, CardSectionsContext } from './card-layout-model'
 import { LayoutSettings, LayoutToolbar, WorkspaceLayouts } from './layout-commands'
 import { categoryName, useResourceSections } from './useResourceSections'
+import { bookingAccess } from './useBookingAccess'
 import { usePlanningLabels } from './planning-labels'
 import { NewResourceCategory } from './NewResourceCategory'
 import { Tasks } from './Tasks'
+import { TaskDragContext, useTaskDrag } from './task-drag'
 import { useAssignmentList, WorkflowAssignmentCard, WorkflowAssignments } from './WorkflowAssignments'
 import { useTaskLists } from './task-lists'
 import { useTaskMenu } from './TaskListMenu'
-import { taskObjects as taskCatalogs } from './task-model'
+import { taskModuleObjects } from './task-model'
 import { Trash } from './Trash'
 import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
@@ -58,6 +62,7 @@ import { SettingLocation } from './setting-target'
 import { identityObjects, settingId, settingsNavigation } from './settings-navigation'
 import { LocalSearchProvider, SettingsSearch } from './local-search'
 import { TagSearchContext, useWorkspaceSearch } from './WorkspaceSearch'
+import { useWorkspaceUpdates } from './workspace-updates'
 import { useCatalogUpdates } from './catalog-updates'
 import { TagCatalogAdmin } from './tag-catalog'
 
@@ -75,8 +80,6 @@ const WorkflowActions = lazy(async () => ({ default: (await import('./Workflows'
 const Workflows = lazy(async () => ({ default: (await import('./Workflows')).Workflows }))
 type Props = { session: BrowserSession; appearance: ReturnType<typeof useEntryPreferences> }
 
-const taskObjects = new Set<string>(['Task', ...taskCatalogs])
-const planningObjects = new Set(['PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy'])
 const defaultIcons = new Map<string, Icon>([
   ['Deal', IconBriefcase2], ['Contact', IconUsers], ['Company', IconBuilding], ['Project', IconFolderOpen],
   ['Task', IconListCheck], ['TaskList', IconUsersGroup], ['TaskFolder', IconFolderOpen],
@@ -149,8 +152,10 @@ function WorkspaceContent({ session, appearance }: Props) {
   const { i18n, t, action, problem } = useLabels(dark)
   const labels = useShellLabels(locale)
   const preferences = useWorkspacePreferences(subjectId, csrfToken)
-  // The workspace can arrive before the independently loaded theme.
-  const admin = preferences.read.data?.canManage === true || appearance.admin
+  const versioned = preferences.read.data?.aclRevision !== undefined
+  useWorkspaceUpdates(session, versioned, appearance.refresh)
+  // A delayed theme response cannot restore revoked workspace access.
+  const admin = preferences.read.data?.canManage === true || !versioned && appearance.admin
   const { interfaceMode, accentColor, kanbanColumnWidth } = preferences.values
   const menu = useShellMenu(interfaceMode, preferences.values.sidebarCollapsed)
   const pendingWidth = !appearance.snapshot && appearance.autosave.draft?.patch['sizes.menu']
@@ -187,14 +192,15 @@ function WorkspaceContent({ session, appearance }: Props) {
     admin || grants?.[resource]?.includes(action) === true
   // The server also filters the object catalog. Older workspace snapshots have
   // no module hints, so use only modules represented in the returned catalog.
-  const crmEnabled = allowed('crm', 'read') || !grants && !!result.data?.items.some(item =>
-    !taskObjects.has(item.object) && !planningObjects.has(item.object) && !identityObjects.has(item.object))
-  const tasksEnabled = allowed('tasks', 'read') || !grants && !!result.data?.items.some(item =>
-    taskObjects.has(item.object) || planningObjects.has(item.object))
+  const legacy = preferences.read.isSuccess && !grants
+  const crmEnabled = allowed('crm', 'read') || legacy && !!result.data?.items.some(item =>
+    !taskModuleObjects.has(item.object) && !identityObjects.has(item.object))
+  const tasksEnabled = allowed('tasks', 'read') || legacy && !!result.data?.items.some(item =>
+    taskModuleObjects.has(item.object))
   const items = useMemo(() => (result.data?.items ?? []).filter(({ object }) =>
-    identityObjects.has(object) || (taskObjects.has(object) || planningObjects.has(object) ? tasksEnabled : crmEnabled)),
+    identityObjects.has(object) || (taskModuleObjects.has(object) ? tasksEnabled : crmEnabled)),
   [result.data, crmEnabled, tasksEnabled])
-  const taskMenu = (key: string) => taskObjects.has(key) || planningObjects.has(key)
+  const taskMenu = (key: string) => taskModuleObjects.has(key)
   const service = (object: string) => items.some(item => item.object === object && item.serviceOnly)
   const { page, cards } = cardRoutes(route, state, service, items.some(item => item.object === 'Task'))
   const { object, section, key: routeKey } = page
@@ -202,7 +208,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   // would resize the source list and make it reflow on every relation click.
   const panelIndex = cards.reduce((panel, address, index) => {
     const entry = index === cards.length - 1 ? state : address
-    const opening = recordOpening(preferences.read.data, address.object, entry, address.section === 'draft')
+    const opening = recordOpening(items.find(item => item.object === address.object), entry, address.section === 'draft')
     return opening.mode === 'dialog' ? panel : index
   }, -1)
   // Specialized task and resource screens still need the authorized catalog.
@@ -217,13 +223,14 @@ function WorkspaceContent({ session, appearance }: Props) {
   const current = trash ? trashItems.find(item => item.object === section) : items.find(item => item.object === object)
   const tasks = items.find(item => item.object === 'Task')
   const taskScope = section === 'digest' ? 'inbox' : section ?? 'inbox'
-  const inInbox = object === 'tasks' && taskScope === 'inbox'
+  // A direct assignment link remains available to its recipient even when
+  // the task workspace is disabled. It never opens the workspace itself.
+  const inInbox = object === 'tasks' && taskScope === 'inbox' && (tasksEnabled || !!section)
   const assignmentID = inInbox && z.guid().safeParse(routeKey).data
-  // Assignment access follows the workflow. It does not grant list, calendar or Task record access.
   const assignments = useAssignmentList(result.isSuccess && (inInbox || !tasks && preferences.read.isSuccess), !inInbox)
   const hasAssignments = !!assignments.rows.length || assignments.query.hasNextPage
   const taskDirectory = visible.find(item => taskMenu(item.object))?.object
-  const taskHome = tasks || hasAssignments ? 'tasks' : taskDirectory
+  const taskHome = tasks ? 'tasks' : hasAssignments ? 'tasks/inbox' : taskDirectory
   const available: Section[] = []
   if (crmEnabled) available.push('crm')
   if (taskHome) available.push('tasks')
@@ -233,12 +240,21 @@ function WorkspaceContent({ session, appearance }: Props) {
   const settings = isSetting(object ?? '')
   const inTasks = object === 'tasks' || !!object && taskMenu(object)
   const selected: Section = calendar ? 'calendar' : inTasks ? 'tasks' : 'crm'
+  const taskDrag = useTaskDrag(object === 'tasks' && tasks ? taskScope : undefined, dark, csrfToken)
   const taskNavigation = useTaskMenu({ dark, csrfToken, preferences, catalog: items, go })
-  const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken,
-    items.some(item => item.object === 'TaskList'), items, taskNavigation.crm, inTasks)
+  const listsVisible = items.some(item => item.object === 'TaskList')
+  const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken, listsVisible, items, taskNavigation.crm, inTasks)
+  // The complete directory can lose an invitation before the task page
+  // returns. Retire the whole list, including its quick entry and actions.
+  const listed = (versioned || listsVisible) && z.guid().safeParse(taskScope).success
+  const taskScopeAllowed = !taskScope.startsWith('crm-') && (!listed || lists.isLoading || lists.isError) ||
+    lists.lists.some(list => list.id === taskScope)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
-  const categoryItem = items.find(item => item.object === 'ResourceSection' && (item.navigation || item.serviceOnly))
+  const showResources = bookingAccess(items) || items.some(item =>
+    ['PlanningResource', 'ResourceSection', 'ResourceWorkingHours'].includes(item.object) &&
+    item.actions.some(action => ['create', 'update', 'delete', 'relate', 'assign'].includes(action)))
+  const categoryItem = showResources ? items.find(item => item.object === 'ResourceSection' && (item.navigation || item.serviceOnly)) : undefined
   const resourceItem = items.find(item => item.object === 'PlanningResource')
   const categories = useResourceSections(csrfToken, inTasks && !!categoryItem && !!resourceItem)
   const categoryRoute = object === 'ResourceSection' && section === 'category' && !!routeKey && !!resourceItem && !!categoryItem
@@ -260,7 +276,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'),
     enabled: crmEnabled && !inTasks && !settings && !calendar && !trash, dark })
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
-  const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome
+  const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome ?? (grants && !tasksEnabled ? 'profile' : undefined)
 
   function leaveCard(proceed: () => void) {
     if (requestLeave.current) requestLeave.current(proceed)
@@ -311,7 +327,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     else if (target) go('/' + target)
   }
   function open(name: string, id: string) {
-    go('/' + name + '/record/' + id, linkedCard(category ? 'relation' : calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other', location))
+    go('/' + name + '/record/' + id, linkedCard(calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other', location))
   }
 
   const groups: ShellMenuGroup[] = []
@@ -347,8 +363,8 @@ function WorkspaceContent({ session, appearance }: Props) {
       })
     }
   } else {
-    if (inTasks && tasks) groups.push(...taskNavigation.groups(lists))
-    else if (inInbox || inTasks && hasAssignments) groups.push({
+    if (inTasks && tasks) groups.push(...taskNavigation.groups(lists, taskDrag.list))
+    else if (inTasks && (hasAssignments || tasksEnabled && inInbox)) groups.push({
       id: 'task-filters', label: i18n._('tasks.Task'),
       items: [{ id: 'inbox', label: i18n._('tasks.inbox'), icon: IconInbox, select: () => go('/tasks/inbox') }],
     })
@@ -378,7 +394,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   async function create(values?: RecordValues) {
     if (!createItem || opening) return
     const name = createItem.object
-    const origin = category ? 'relation' : object === 'tasks' ? 'taskList' : viewSource.current
+    const origin = category ? 'other' : object === 'tasks' ? 'taskList' : viewSource.current
     setFailed(false)
     setOpening(true)
     try {
@@ -452,7 +468,8 @@ function WorkspaceContent({ session, appearance }: Props) {
     if (menu === shellSettings.sizes.menu) return
     appearance.autosave.edit({ 'sizes.menu': menu })
   }
-  return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
+  return <PreferencesContext.Provider value={preferences.values}><CalendarLocaleContext value={preferences.values}>
+    <FieldSet usage="admin" locale={locale}>
     <WorkspaceLayouts csrfToken={csrfToken} admin={admin} avatar={accountAvatar} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
     <SettingLocation value={location}>
@@ -527,7 +544,8 @@ function WorkspaceContent({ session, appearance }: Props) {
             (object === 'integrations' || object === 'webhooks') && canVisit(object) ?
               <Integrations {...screen} key={object} outgoing={object === 'webhooks'} admin={admin}
                 canCreate={object === 'integrations' && allowed('apiKeys', 'create')}
-                canRead={allowed('apiKeys', 'read')} canManage={allowed('apiKeys', 'update')} /> :
+                canRead={allowed('apiKeys', 'read')} canManage={allowed('apiKeys', 'update')}
+                canReadHooks={allowed('outgoing', 'read')} canEditHooks={allowed('outgoing', 'update')} /> :
             object === 'storage' && canVisit(object) ?
               <Storage {...screen} canRead={allowed('storage', 'read')} canManage={allowed('storage', 'update')} /> :
             object === 'audit' && canVisit(object) ? <Audit {...screen} /> :
@@ -547,16 +565,19 @@ function WorkspaceContent({ session, appearance }: Props) {
               <Navigate replace to={'/crm/settings' + search + hash} /> :
             object === 'settings' && canVisit(currentPage ?? 'settings') ?
               <div className={sectionTabs ? 'flex-1 overflow-auto p-3' : 'flex min-h-0 flex-1 flex-col'}>
-                <Builder {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
+                <Builder {...screen} onRestored={onRestored} admin={admin} canLocalize={allowed('localization', 'update')}
+                  canManage={allowed(section === 'catalogs' || section === 'localization' ? section : 'metadata', 'update')} object={section} onSelect={selectObject}
                   onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
                   onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} />
               </div> :
-            object === 'tasks' && tasks ? <>
+            object === 'tasks' && tasks && taskScopeAllowed ? <TaskDragContext value={taskDrag}>
+              {taskDrag.content}
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={id => open('Task', id)}
-                weekStart={taskNavigation.weekStart} boardRequested={taskNavigation.boardTarget === taskScope}
+                weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
+                boardRequested={taskNavigation.boardTarget === taskScope}
                 onBoardOpened={taskNavigation.clearTarget} catalog={items} preferences={preferences} />
-            </> : inInbox ? <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
+            </TaskDragContext> : inInbox ? <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
               {assigned ?? (assignments.query.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
                 <p role="status" className="py-6 text-center text-muted">{i18n._('workflows.noTasks')}</p>)}
             </div> : calendar ? <>
@@ -600,13 +621,11 @@ function WorkspaceContent({ session, appearance }: Props) {
             <Alert dark={dark} tone="warning" title={t('denied')} />
             <ButtonControl label={t('close')} appearance={action} onClick={close} />
           </div>
-          return <Activity key={index + ':' + item.object} mode={covered && index !== panelIndex ? 'hidden' : 'visible'}>
-            <ObjectPage {...screen} item={item} catalogRevision={result.data.revision}
-              tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
-              address={address} covered={covered} close={close} showList={false} viewSource={viewSource}
-              requestLeave={covered ? backgroundLeave : requestLeave}
-              preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
-          </Activity>
+          return <ObjectPage key={index + ':' + item.object} {...screen} item={item} catalogRevision={result.data.revision}
+            tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
+            address={address} covered={covered} keepPanel={index === panelIndex} close={close} showList={false} viewSource={viewSource}
+            requestLeave={covered ? backgroundLeave : requestLeave}
+            preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
         })}</AnimatePresence>}
       </div>
     </ShellLayout>
@@ -616,7 +635,8 @@ function WorkspaceContent({ session, appearance }: Props) {
     </SettingLocation>
     </CardSectionsProvider>
     </WorkspaceLayouts>
-  </FieldSet></PreferencesContext.Provider>
+    </FieldSet>
+  </CalendarLocaleContext></PreferencesContext.Provider>
 }
 
 type CardTarget = { id: string; opening: ReturnType<typeof recordOpening> }
@@ -687,13 +707,13 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
   // Opening a card from a loaded list keeps that list mounted.
   if (card && (!data.data || preferences.read.isPending)) return <ShellLoading>{t('loading')}</ShellLoading>
   const draft = section === 'draft'
-  const opening = card ? recordOpening(preferences.read.data, object, state, draft) : undefined
+  const opening = card ? recordOpening(item, state, draft) : undefined
   function open(id: string) {
     if (section === 'record' && id === key) return
     const entry = cardEntry(viewSource.current, !card)
     const show = () => startTransition(() => {
       if (!card && !covered && versions?.[order.indexOf(id)] !== undefined) {
-        const opening = recordOpening(preferences.read.data, object, entry, false)
+        const opening = recordOpening(item, entry, false)
         if (opening.mode === 'panel') startCard.current?.({ id, opening })
       }
       void navigate(path + '/record/' + id, { replace: card || covered, state: entry })
@@ -711,7 +731,7 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
     const index = draft ? -1 : order.indexOf(id)
     return <Card tasksEnabled={tasksEnabled} covered={covered}
       defaultSize={{
-        expanded: typeof cardExpanded === 'boolean' ? cardExpanded : policy.mode === 'expanded',
+        expanded: cardExpanded === true,
         change: base && !save.isPending ? expanded => save.mutate({
           base, layer: 'personal', patch: { cardExpanded: expanded },
         }, { onError: () => { void read.refetch() } }) : undefined,
@@ -723,7 +743,10 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
       canReadRoles={!!preferences.read.data?.adminActions?.roles?.includes('read')} opening={policy}
       refresh={refresh} onClose={close ?? (() => void navigate(showList ? path : '/crm', { replace: true }))} />
   }
-  if (!showList) return editor()
+  const outlet = <CardVisibility value={!covered ? 'foreground' : keepPanel ? 'background' : 'hidden'}>
+    {showList ? <CardOutlet start={startCard}>{editor}</CardOutlet> : editor()}
+  </CardVisibility>
+  if (!showList) return outlet
   return <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
     {/* Preserve the live window for card navigation but exclude a zero-width view from the tab order. */}
     {showList && <div ref={listPane} className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @max-[1px]/pane:*:invisible">
@@ -735,8 +758,6 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
           onVisibleOrder={visibleOrder} open={open} />
       </Suspense>
     </div>}
-    <Activity mode={covered && !(keepPanel && opening?.mode !== 'dialog') ? 'hidden' : 'visible'}>
-      <CardOutlet start={startCard}>{editor}</CardOutlet>
-    </Activity>
+    {outlet}
   </div>
 }

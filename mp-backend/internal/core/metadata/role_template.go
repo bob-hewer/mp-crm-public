@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+
+	"mpcrm/internal/core/records/identity"
 )
 
 const RoleDefinitionDirectory = "acl/roles"
@@ -16,12 +18,16 @@ func RoleDefinitionPath(key string) string { return RoleDefinitionDirectory + "/
 // RoleTemplate describes the initial object, administration and file permissions
 // stored for a role or supplied by the factory.
 type RoleTemplate struct {
-	Objects struct {
+	// An exception can remove a resource from this role's booking grants.
+	// It grants nothing itself, even if all booking grants are later removed.
+	DeniedBookingResources []string `json:"deniedBookingResources,omitempty"`
+	Objects                struct {
 		OwnerField string            `json:"ownerField"`
 		Actions    map[string]string `json:"actions"`
 	} `json:"objects"`
-	Admin map[string]map[string]bool `json:"admin"`
-	Files map[string]map[string]bool `json:"files"`
+	Settings map[string]SectionAccess   `json:"settings,omitempty"`
+	Admin    map[string]map[string]bool `json:"admin"`
+	Files    map[string]map[string]bool `json:"files"`
 }
 
 func ReadGeneralRoleTemplate(root fs.FS) (RoleTemplate, error) {
@@ -62,8 +68,18 @@ func DecodeRoleDefinition(key string, raw []byte) (RoleTemplate, error) {
 
 func decodeRoleTemplate(doc document) (RoleTemplate, error) {
 	var t RoleTemplate
+	if err := validateSettings(doc); err != nil {
+		return t, AtSourcePath("/settings", err)
+	}
 	if err := decodeSource(doc, &t); err != nil {
 		return t, err
+	}
+	seen := map[string]bool{}
+	for _, id := range t.DeniedBookingResources {
+		if !identity.Valid(id) || seen[id] {
+			return t, AtSourcePath("/deniedBookingResources", fmt.Errorf("invalid or duplicate resource ID"))
+		}
+		seen[id] = true
 	}
 	if _, ok := doc["objects"]; !ok {
 		return t, AtSourcePath("/objects", fmt.Errorf("missing role object settings"))
@@ -93,6 +109,12 @@ func decodeRoleTemplate(doc document) (RoleTemplate, error) {
 	for a, scope := range t.Objects.Actions {
 		if !validGrantAction(a) || scope == "group" || scope != "none" && !validGrantScope(a, scope) {
 			return t, AtSourcePath("/objects/actions/"+escapePointer(a), fmt.Errorf("invalid object action or scope"))
+		}
+	}
+	for _, legacy := range []string{"archive", "restore"} {
+		if level, ok := t.Objects.Actions[legacy]; ok {
+			t.Objects.Actions["delete"] = widerLevel(t.Objects.Actions["delete"], level)
+			delete(t.Objects.Actions, legacy)
 		}
 	}
 	for _, section := range []string{"admin", "files"} {
@@ -146,6 +168,14 @@ func (t RoleTemplate) ResourcePolicy(space, key string, allowed []string) (map[s
 	return grants, nil
 }
 
+// RoleCopy identifies the accepted snapshot and the new custom role.
+// The server derives every grant from the source, never from the client.
+type RoleCopy struct {
+	Revision string `json:"revision"`
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+}
+
 // RoleView is the editable materialized role. The factory migration witness
 // stays in the source snapshot and is never part of a browser request.
 type RoleView struct {
@@ -153,12 +183,85 @@ type RoleView struct {
 	Definition RoleTemplate `json:"definition"`
 }
 
-// RoleInspection gives a delegated reader the selected role only. Unlike
+// RoleInspection exposes only the selected role to a reader or editor. Unlike
 // the complete object editor it contains no grants for other roles.
 type RoleInspection struct {
 	RoleView
 	RoleID   string               `json:"roleId"`
 	Policies map[string]ObjectACL `json:"policies"`
+}
+
+// EmptyRoleDefinition includes every supported operation, even on an
+// installation whose General settings were customized before the upgrade.
+func (c *Catalog) EmptyRoleDefinition() RoleTemplate {
+	var def RoleTemplate
+	def.Objects.OwnerField = "createdBy"
+	def.Objects.Actions = map[string]string{}
+	for _, action := range objectActions {
+		def.Objects.Actions[action] = "none"
+	}
+	denied := func(space string) map[string]map[string]bool {
+		resources := map[string]map[string]bool{}
+		for resource, actions := range c.resourcePolicies[space] {
+			resources[resource] = map[string]bool{}
+			for action := range actions {
+				resources[resource][action] = false
+			}
+		}
+		return resources
+	}
+	def.Admin, def.Files = denied("admin"), denied("files")
+	if c.ValidResourceAction("admin", "outgoing", "read") {
+		def.UpgradeSettings(false)
+	}
+	return def
+}
+
+// EffectiveRoleDefinition applies the current resource grants to a detached
+// copy of the template, preserving the legacy object settings for round trips.
+func (c *Catalog) EffectiveRoleDefinition(key string) (RoleTemplate, bool) {
+	def, ok := c.RoleDefinition(key)
+	id := c.roleKeys.byKey[key]
+	if !ok || id == "" {
+		return RoleTemplate{}, false
+	}
+	// Resource files can contain independently authored overrides. Display
+	// what an assignment actually contributes, including explicit denials.
+	for space, resources := range map[string]map[string]map[string]bool{"admin": def.Admin, "files": def.Files} {
+		for resource, actions := range resources {
+			for action := range actions {
+				actions[action] = c.resourcePolicies[space][resource][action][id]
+			}
+		}
+	}
+	return def, true
+}
+
+// InspectRole projects only the selected role. Its object grants and revision
+// come from the same publication even when the editor spans multiple tabs.
+func (c *Catalog) InspectRole(key string) (RoleInspection, bool) {
+	def, ok := c.EffectiveRoleDefinition(key)
+	if !ok {
+		return RoleInspection{}, false
+	}
+	id := c.roleKeys.byKey[key]
+	view := RoleInspection{
+		RoleView: RoleView{Revision: c.Digest(), Definition: def},
+		RoleID:   id, Policies: map[string]ObjectACL{},
+	}
+	selected := map[string]bool{id: true}
+	for object := range c.RecordObjects() {
+		if !c.ObjectUse(object).Visible {
+			continue
+		}
+		policy, ok := c.RecordACL(object, selected)
+		if ok {
+			policy = CanonicalACL(policy)
+			policy.AvailableScopes = c.AvailableScopes(object)
+			view.Policies[object] = policy
+		}
+	}
+	return view, true
 }
 
 // RoleDefinition returns a detached copy for the role editor.
@@ -171,6 +274,7 @@ func (c *Catalog) RoleDefinition(key string) (RoleTemplate, bool) {
 }
 
 func (d RoleTemplate) clone() RoleTemplate {
+	d.DeniedBookingResources = slices.Clone(d.DeniedBookingResources)
 	d.Objects.Actions = maps.Clone(d.Objects.Actions)
 	clone := func(m map[string]map[string]bool) map[string]map[string]bool {
 		n := maps.Clone(m)
@@ -178,6 +282,12 @@ func (d RoleTemplate) clone() RoleTemplate {
 			n[k] = maps.Clone(v)
 		}
 		return n
+	}
+	d.Settings = maps.Clone(d.Settings)
+	for key, section := range d.Settings {
+		section.DenyRead = slices.Clone(section.DenyRead)
+		section.DenyUpdate = slices.Clone(section.DenyUpdate)
+		d.Settings[key] = section
 	}
 	d.Admin = clone(d.Admin)
 	d.Files = clone(d.Files)

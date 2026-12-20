@@ -1,4 +1,4 @@
-import { hashKey, useMutation, useQueryClient } from '@tanstack/react-query'
+import { hashKey, useMutation, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import { z } from 'zod'
 import {
@@ -6,15 +6,19 @@ import {
   type DraftNode, type MemberBinding, type MemberLink, type RecordProjection, type RecordValues,
 } from '../records'
 import { readRelation, readRelationMembers, relationBinding } from '../relations'
+import { NestedPanel } from '../ui/card/CardFrame'
+import { cardEntry, recordOpening } from './card-navigation'
 import { DraftFields, useRecordEditor } from '../ui/field-edit'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useDraftGuard } from '../unsaved'
-import { fieldVisible, relationCreationAllowed, type catalog, type Schema } from './schema'
-import { quiet, type Screen, useLabels, useSubject } from './runtime'
+import type { RecordInputProps } from './RecordInput'
+import { canCreateRelated, fieldVisible, type Schema } from './schema'
+import { catalogQuery, quiet, type Screen, useLabels, useSubject } from './runtime'
 
 const MemberCard = lazy(() => import('./MemberCard'))
 
-export type MemberPatch = ReturnType<typeof linkedMemberPatch> & { revision: number }
+export type MemberEdits = ReturnType<typeof linkedMemberPatch>
+export type MemberPatch = MemberEdits & { revision: number }
 
 export function mergeNodes(nodes: readonly DraftNode[], changes: readonly DraftNode[]) {
   const merged = new Map(nodes.map(node => [node.id, node]))
@@ -57,6 +61,7 @@ export function detachedMembers(schema: Schema, draft: z.infer<typeof recordDraf
 
 type Props = Screen & {
   row: RecordProjection
+  onOpen?: RecordInputProps['onOpen']
   member?: { owner: RecordProjection }
   revision?: number
   relatedDrafts?: readonly RecordProjection[]
@@ -65,6 +70,7 @@ type Props = Screen & {
   issues: RecordRequestError['issues']
   disabled?: boolean
   writable: boolean
+  canRelate?: boolean
 }
 
 type Draft = {
@@ -72,9 +78,16 @@ type Draft = {
   version: number
   binding: MemberBinding
   target: Schema
+  choices: readonly Schema[]
+  forms?: Map<string, { child: RecordProjection; edits: MemberEdits }>
   child: RecordProjection
   existing: boolean
+  modal: boolean
   initialName?: string
+}
+
+function newChild(object: string): RecordProjection {
+  return { object, id: crypto.randomUUID(), values: {} }
 }
 
 const draftLink = z.object({ id: z.guid(), parentType: z.string().optional(), canOpen: z.literal(true).optional() })
@@ -83,14 +96,14 @@ const draftLink = z.object({ id: z.guid(), parentType: z.string().optional(), ca
 // records can still use deltas when some saved identities are unavailable.
 export function useMemberCreation(props: Props) {
   const { schema, dark, csrfToken, disabled, writable, revision, relatedDrafts, onPatchMember } = props
-  const { t } = useLabels(dark)
+  const { t, i18n } = useLabels(dark)
   const editor = useRecordEditor()
-  const catalogData = useQueryClient().getQueryData<z.infer<typeof catalog>>(['crm', 'catalog', useSubject()])
+  const { data: catalogData } = useQuery({ ...catalogQuery(useSubject(), i18n.locale), enabled: false })
   const [draft, setDraft] = useState<Draft>()
   useDraftGuard(!!draft)
   const save = useMutation({
     ...quiet,
-    mutationFn: async ({ values, related }: Omit<MemberPatch, 'revision'>) => {
+    mutationFn: async ({ values, related }: MemberEdits) => {
       if (!draft) return
       const { version, child, binding } = draft
       const patch = linkedMemberPatch(binding, { object: child.object, id: child.id, values }, related)
@@ -110,15 +123,20 @@ export function useMemberCreation(props: Props) {
     onSuccess: () => setDraft(undefined),
     onError: reason => { if (recordNeedsReload(reason)) editor?.failure(reason) },
   })
+  function availableTarget(field: string, target: Schema) {
+    const source = schema.fields[field]
+    const item = catalogData?.items.find(item => item.object === target.object)
+    if (source && target.revision === schema.revision && canCreateRelated(source, item)) return item
+  }
   function membership(field: string, target: Schema, existing?: string): Pick<Draft, 'version' | 'binding'> | undefined {
     const row = onPatchMember ? props.row : editor?.snapshot
     const version = onPatchMember ? revision : editor?.snapshot?.version
     const source = schema.fields[field]
     const hints = row?.ruleStates?.[field]
-    if (!row || !version || !source || !(onPatchMember ? source.create : writable && source.update && fieldVisible(source, 'inlineEditable')) ||
-      !relationCreationAllowed(source.settings?.allowCreate) || !source.targets?.includes(target.object) ||
-      hints?.visible === false || hints?.editable === false || target.revision !== schema.revision ||
-      !catalogData?.items.some(item => item.object === target.object && item.actions.includes('create')) ||
+    if (!row || !version || !source) return
+    const canLink = onPatchMember ? source.create :
+      writable && props.canRelate && source.update && fieldVisible(source, 'inlineEditable')
+    if (!canLink || !availableTarget(field, target) || hints?.visible === false || hints?.editable === false ||
       !existing && (props.relatedInputs?.length ?? 0) >= 127) return
     if (source.relation === 'one' || source.relation === 'parent') {
       const binding = relationBinding(field, { ...source, relation: source.relation })
@@ -150,7 +168,11 @@ export function useMemberCreation(props: Props) {
     }
     return { version, binding: { field, members, polymorphic } }
   }
-  function command(field: string, target: Schema, existing?: string) {
+  function opensDialog(object: string) {
+    const item = catalogData?.items.find(item => item.object === object)
+    return recordOpening(item, cardEntry('relation'), true).mode === 'dialog'
+  }
+  function command(field: string, target: Schema, choices: readonly Schema[], existing?: string) {
     const links = membership(field, target, existing)
     if (!links) return
     const child = relatedDrafts?.find(item => item.id === existing && item.object === target.object)
@@ -159,8 +181,8 @@ export function useMemberCreation(props: Props) {
     return { pending, open(initialName?: string) {
       if (pending) return
       save.reset()
-      setDraft({ field, ...links, target, existing: !!child, initialName,
-        child: child ?? { object: target.object, id: crypto.randomUUID(), values: {} } })
+      setDraft({ field, ...links, target, choices, modal: opensDialog(target.object), existing: !!child, initialName,
+        child: child ?? newChild(target.object) })
     } }
   }
 
@@ -172,16 +194,35 @@ export function useMemberCreation(props: Props) {
   // preview can advance that revision without changing the actual binding.
   const stale = !current || !props.member && draft.version !== current.version || recordNeedsReload(save.error) ||
     hashKey([current.binding]) !== hashKey([draft.binding])
+  const choices = existing ? [] : draft.choices.flatMap(choice => {
+    const item = availableTarget(draft.field, choice)
+    if (!item) return []
+    return [{ key: choice.object, label: item.label || choice.object }]
+  })
+  // Polymorphic owners have a different paired collection on each target.
+  const source = schema.fields[draft.field]
+  const inverse = source?.inverseField ?? (source?.relation === 'parent' || source?.relation === 'parents'
+    ? Object.keys(target.fields).find(key => target.fields[key].inverseField === draft.field &&
+      target.fields[key].targets?.includes(schema.object)) : undefined)
   const title = t(existing ? 'edit' : onPatchMember ? 'addToDraft' : 'create')
-  const dialog = <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+  const card = <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
     <DraftFields>
-      <MemberCard key={child.id} schema={target} dark={dark} csrfToken={csrfToken} title={title}
+      <MemberCard key={child.id} schema={target} modal={draft.modal} dark={dark} csrfToken={csrfToken} title={title}
         submitLabel={existing ? t('apply') : title} initialName={draft.initialName} child={child}
-        owner={props.row} ownerSchema={schema} ownerDraft={!!onPatchMember} inverse={schema.fields[draft.field]?.inverseField}
-        inputs={props.relatedInputs} projections={relatedDrafts} issues={props.issues}
+        owner={props.row} ownerSchema={schema} ownerDraft={!!onPatchMember} inverse={inverse}
+        initialEdits={draft.forms?.get(target.object)?.edits} choices={choices} select={(key, edits) => {
+          if (existing || stale || disabled || save.isPending || key === target.object) return
+          const next = draft.choices.find(item => item.object === key)
+          if (!next || !membership(draft.field, next)) return
+          // Keep each type's input local. Only the active form can join the graph.
+          const forms = new Map(draft.forms).set(target.object, { child, edits })
+          save.reset()
+          setDraft({ ...draft, forms, target: next, modal: opensDialog(key), child: forms.get(key)?.child ?? newChild(key) })
+        }}
+        inputs={props.relatedInputs} projections={relatedDrafts} issues={props.issues} onOpen={props.onOpen}
         stale={stale} disabled={disabled || save.isPending} error={save.error}
         close={() => { if (!save.isPending) setDraft(undefined) }} submit={save.mutate} />
     </DraftFields>
   </Suspense>
-  return { command, dialog }
+  return { command, card: draft.modal ? card : <NestedPanel>{card}</NestedPanel> }
 }

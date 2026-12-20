@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
@@ -13,6 +14,7 @@ import (
 )
 
 var errTooLarge = errors.New("record request too large")
+var assignmentRevision = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var errMedia = errors.New("unsupported media type")
 
 func readCommandObject(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
@@ -47,20 +49,67 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, 
 	return b, nil
 }
 
-func readChange(w http.ResponseWriter, r *http.Request, create bool) (records.Change, error) {
+func readChange(w http.ResponseWriter, r *http.Request, route Route) (records.Change, error) {
 	m, e := readCommandObject(w, r)
 	if e != nil {
 		return records.Change{}, e
 	}
 	var cmd records.Change
+	create := route.Action(r.Method) == "create"
+	var backlog bool
+	if route.Object == "Task" && route.Field == "" && (create || r.Method == "PATCH") {
+		backlog, e = takeBookingBacklog(m)
+		if e != nil {
+			return cmd, e
+		}
+	}
+	var rebook *records.Rebooking
+	if route.Object == "Task" && route.Field == "" && r.Method == "PATCH" && route.Action(r.Method) == "update" {
+		rebook, e = takeRebooking(m)
+		if e != nil {
+			return cmd, e
+		}
+	}
+	listAccess := r.Method == "PATCH" && route.Object == "TaskList" && route.Field == "" && route.Action(r.Method) == "update"
 	for k := range m {
-		if !(k == "values" || k == "related" || create && k == "id" || !create && k == "version") {
+		if !(k == "values" || k == "related" || create && k == "id" || !create && k == "version" || listAccess && k == "assignmentResolution") {
 			return cmd, records.ErrInvalid
 		}
 	}
 	cmd, e = decodeChangeValues(m)
 	if e != nil {
 		return cmd, e
+	}
+	cmd.BookingBacklog = backlog
+	cmd.Rebook = rebook
+	if value, exists := m["assignmentResolution"]; exists {
+		choice, ok := value.(map[string]any)
+		revision, _ := choice["revision"].(string)
+		target, explicit := choice["assigneeId"]
+		id, _ := target.(string)
+		if !ok || !assignmentRevision.MatchString(revision) || !explicit || target != nil && !records.ValidID(id) {
+			return cmd, records.ErrInvalid
+		}
+		resolution := &records.AssignmentResolution{Revision: revision, AssigneeID: id}
+		if raw, present := choice["rebookings"]; present {
+			delete(choice, "rebookings")
+			items, _ := raw.(map[string]any)
+			if len(items) == 0 || id == "" {
+				return cmd, records.ErrInvalid
+			}
+			resolution.Rebookings = make(map[string]records.Rebooking, len(items))
+			for task, item := range items {
+				rebook, err := decodeRebooking(item)
+				if !records.ValidID(task) || err != nil {
+					return cmd, records.ErrInvalid
+				}
+				resolution.Rebookings[task] = *rebook
+			}
+		}
+		if len(choice) != 2 {
+			return cmd, records.ErrInvalid
+		}
+		cmd.AssignmentResolution = resolution
 	}
 	if id, exists := m["id"]; exists {
 		var ok bool

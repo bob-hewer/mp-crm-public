@@ -6,6 +6,12 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Compare [role permissions](docs/architecture/ACL.md#role-templates-creation-and-migration) across **Settings**, **CRM** and **Tasks**. Start with an empty role or copy a role without its members. Set module access, record scopes, field exceptions and access to private values in one save.
+- Manage direct roles and groups on the [user card](docs/architecture/RECORD_VIEWS.md#users-and-access). Granting or removing administrator access requires confirmation.
+- Authors can [edit and delete comments](docs/architecture/GO_COLLABORATION.md#editing-and-deleting). Administrators can moderate discussions. Replies remain visible when their parent is deleted.
+- Choose [available currencies and phone regions](docs/architecture/PREFERENCES.md#currency-choices) and their defaults for the CRM. Set the first day of the week for the workspace or your account.
+- Invite colleagues to a [personal task list](docs/architecture/GO_TASKS.md#visibility-and-assignments) or pause sharing without clearing invitations. Removing a member lets you reassign or clear affected tasks and confirm changes to their bookings together.
+- Set [booking permissions per resource](docs/architecture/GO_RESOURCES.md#per-resource-booking-permissions) independently of resource administration. Boards can reserve all selected resources automatically. When a slot is busy, keep the desired dates in the backlog without a partial reservation.
 - Integrations can [read and post record comments](docs/architecture/GO_COLLABORATION.md#integration-comments) through API v1, including replies and mentions. Retrying with the same comment ID and content avoids duplicate messages and notifications.
 - Find [settings by name](docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) in the sidebar search. Results show the path to each setting and take you straight to its control. Going back restores the table filters and scroll position.
 - Approve or decline [workflow requests](docs/architecture/GO_WORKFLOWS.md#workflow-assignments) and fill out forms from cards in the task inbox. Requests pending before the upgrade appear there too.
@@ -14,6 +20,11 @@ Published sections describe their respective releases. For current installation 
 
 ### Changed
 
+- **Upgrade notice.** Applying metadata restores [General’s standard record permissions](docs/architecture/ACL.md#role-templates-creation-and-migration) on every object, including archived objects. This replaces earlier object exceptions for General. Custom roles and memberships stay intact.
+- Configure ownership, group and calendar fields from object settings. [Relations](docs/architecture/GO_METADATA.md#relation-authoring-in-react) support creation rules for each direction and target. Upgrades add missing reverse fields while preserving existing links and restrictions.
+- A one-time upgrade resets [card opening defaults](docs/architecture/RECORD_CARDS.md#panel-and-navigation). Direct links open a side panel. Creation and related records open in dialogs. Administrators can change each choice per object.
+- Switch between the task list, assignees, deadline week and boards. [Drag a task](docs/architecture/RECORD_VIEWS.md#dragging-a-task-across-views) to another list or change just its assignee or deadline.
+- Open sessions refresh permissions, settings and records after changes and reconnection. [Live highlights](docs/architecture/CLIENT_RUNTIME.md#live-records-in-react) point to changed fields, cells and related sections.
 - New production installations keep PostgreSQL, Redis, private state and local files in `data/` beside `compose.yaml`. Existing deployments can [move their Docker volumes](deploy/INSTALL.md#move-existing-docker-volumes-into-data) without changing the application version.
 - The [settings menu](docs/architecture/NAVIGATION.md#settings-menu) groups personal preferences, CRM settings and administration. Each section opens its first permitted tab. **Profile**, **Interface and region** and **Notifications** each have their own page.
 - Switch between users, groups and roles in **Users and access** and open records in a side panel. **Integrations** groups API keys and webhooks. **System** groups storage, audit logs and background jobs.

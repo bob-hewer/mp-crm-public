@@ -1,31 +1,35 @@
+import { replaceEqualDeep } from '@tanstack/react-query'
 import { IconRestore } from '@tabler/icons-react'
-import { useState, type ReactNode } from 'react'
-import { getCountries, getCountryCallingCode } from 'react-phone-number-input'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { useEntryPreferences } from '../entry-preferences'
 import { editThemeValues } from '../theme'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
-import { calendarFormats } from '../ui/calendar-values'
+import { calendarFormats, firstDaysOfWeek } from '../ui/calendar-values'
 import { CalendarControl } from '../ui/CalendarControl'
 import { ComboboxControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
+import { currencyChoices, currencyCodes, currencyLabels } from '../ui/currencies'
+import { availableCountry, phoneRegions } from '../ui/phone-regions'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
-import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { Alert, MessageDialog, SaveFeedback } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Appearance } from './Appearance'
 import { resetShell } from './appearance-model'
 import { Choice, useBuilderLabels } from './BuilderFields'
+import { LocaleAvailability, LocaleChoice } from './LocaleChoices'
 import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
 import { usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
-import { PreferenceFeedback } from './PreferenceFeedback'
+import { mergeSettings } from './merge-settings'
+import { PreferenceFeedback, PreferenceComparison } from './PreferenceFeedback'
 import { usePreferenceAutosave } from './usePreferenceAutosave'
 import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
 import {
-  dayStart, phoneFormats, resolvePreferences, systemZone, widths, zones,
-  type WorkspaceSnapshot, type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
+  dayStart, incompatibleDefaults, LocaleConflict, phoneFormats, resolvePreferences, systemZone, widths, zones,
+  type WorkspaceSnapshot, type CurrencyDefaults, type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
 } from './preferences'
 
 type Props = {
@@ -46,52 +50,110 @@ function TimeZoneField({ dark, title, value, fallback, change }: {
   </CrmField>
 }
 
-type SharedDefaults = PhoneDefaults & { timeZone?: string }
+function FirstDayField({ dark, value, change }: {
+  dark: boolean; value: PersonalSettings['firstDayOfWeek']; change: (day: PersonalSettings['firstDayOfWeek']) => void
+}) {
+  const { i18n } = useBuilderLabels(dark)
+  return <Choice dark={dark} label={i18n._('settings.firstDayOfWeek')} items={firstDaysOfWeek} value={value}
+    display={key => i18n._('settings.' + key)} change={key => {
+      const day = firstDaysOfWeek.find(value => value === key)
+      if (day) change(day)
+    }} />
+}
 
-function WorkspaceDefaults({ base, appearance, pending, save }: {
+type SharedDefaults = PhoneDefaults & CurrencyDefaults & Pick<PersonalSettings, 'firstDayOfWeek'> & { timeZone?: string }
+
+function WorkspaceDefaults({ base, appearance, pending, save, recovered, clear }: {
+  recovered?: Partial<SharedDefaults>; clear: () => void
   base: SharedDefaults; appearance: Props['appearance']; pending: boolean; save: (patch: Partial<SharedDefaults>) => void
 }) {
   const { dark, locale } = appearance
   const target = useSettingTarget()
-  const { i18n, primary } = useBuilderLabels(dark)
-  // Shared edits enter the same revision and conflict checks only on explicit save.
-  const [patch, setPatch] = useState<Partial<SharedDefaults>>({})
+  const { i18n, primary, action, t } = useBuilderLabels(dark)
+  // Pin only the settings actually edited. Unrelated remote changes stay
+  // visible and are preserved when the user confirms the new revision.
+  const [{ patch, original }, setEdit] = useState<{ patch: Partial<SharedDefaults>; original: Partial<SharedDefaults> }>({
+    patch: recovered ?? {}, original: {},
+  })
   const draft = { ...base, ...patch }
+  const { conflicts } = mergeSettings({ ...base, ...original }, draft, base)
+  const invalid = incompatibleDefaults(draft, patch)
+  for (const key of invalid) {
+    if (!conflicts.some(item => item.path[0] === key)) conflicts.push({ path: [key], local: draft[key], remote: base[key] })
+  }
   function change<K extends keyof SharedDefaults>(key: K, value: SharedDefaults[K]) {
-    const next = { ...patch, [key]: value }
-    if (value === base[key]) delete next[key]
-    setPatch(next)
+    setEdit(previous => {
+      const patch = { ...previous.patch, [key]: value }
+      const original = { [key]: base[key], ...previous.original }
+      if (replaceEqualDeep(base[key], value) === base[key]) {
+        delete patch[key]
+        delete original[key]
+      }
+      return { patch, original }
+    })
+  }
+  const discard = () => {
+    if (recovered) clear()
+    setEdit({ patch: {}, original: {} })
+  }
+  const submit = () => {
+    if (invalid.length) return
+    discard()
+    save(patch)
   }
   const label = (id: string) => i18n._('settings.' + id)
-  const countries = new Intl.DisplayNames(locale, { type: 'region' })
-  const options = getCountries().map(code => ({
-    code, label: (countries.of(code) ?? code) + ' +' + getCountryCallingCode(code),
-  })).sort((a, b) => a.label.localeCompare(b.label, locale))
+  const currencies = currencyLabels(locale)
+  const regions = phoneRegions[locale]
   const dirty = Object.keys(patch).length > 0
   useSettingsDraft(dirty)
+  // Reverting the final recovered edit to the current server value also
+  // releases the failed autosave that would otherwise block navigation.
+  useLayoutEffect(() => {
+    if (recovered && !dirty) clear()
+  }, [recovered, dirty, clear])
   return <section className="grid gap-3" inert={pending}>
     <div ref={target('crmZone')}><TimeZoneField dark={dark} title={label('crmZone')} value={draft.timeZone}
       fallback={label('browserDefault') + ' · ' + systemZone} change={zone => change('timeZone', zone)} /></div>
+    <div ref={target('firstDayOfWeek')}><FirstDayField dark={dark} value={draft.firstDayOfWeek}
+      change={day => change('firstDayOfWeek', day)} /></div>
+    <h2 ref={target('currencies')} className="font-semibold">{label('currencies')}</h2>
+    <div ref={target('availableCurrencies')}><LocaleAvailability dark={dark} label={label('availableCurrencies')}
+      items={currencyCodes} labels={currencies} fallback={label('allCurrencies')} value={draft.availableCurrencies}
+      change={codes => {
+        change('availableCurrencies', codes)
+        if (draft.defaultCurrency && !currencyChoices(codes).includes(draft.defaultCurrency)) change('defaultCurrency', undefined)
+      }} /></div>
+    <div ref={target('availableCountries')}><LocaleAvailability dark={dark} label={label('availableCountries')}
+      items={regions.codes} labels={regions.labels} fallback={label('allCountries')} value={draft.availableCountries}
+      change={codes => {
+        change('availableCountries', codes)
+        if (draft.defaultCountry && !availableCountry(codes, draft.defaultCountry)) change('defaultCountry', undefined)
+      }} /></div>
+    <div ref={target('defaultCurrency')}><LocaleChoice dark={dark} label={label('defaultCurrency')}
+      items={currencyChoices(draft.availableCurrencies)} labels={currencies} fallback={label('noCurrency')}
+      value={draft.defaultCurrency} change={code => change('defaultCurrency', code)} /></div>
+    <div ref={target('region')}><LocaleChoice dark={dark} label={label('region')}
+      items={regions.choices(draft.availableCountries)} labels={regions.labels}
+      fallback={label('noRegion')} value={draft.defaultCountry} change={code => change('defaultCountry', code)} /></div>
+    <p className="text-sm text-muted">{label('localeFields')}{' '}
+      <Link className="font-medium text-accent hover:text-accent/80" to="/crm/settings">{t('objects')}</Link>
+    </p>
     <h2 ref={target('phones')} className="font-semibold">{label('phones')}</h2>
-    <div ref={target('region')}><CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={label('region')}>
-      {control => <ComboboxControl {...control} width="full" emptyLabel={label('noRegion')}
-        items={[label('noRegion'), ...options.map(item => item.label)]}
-        value={options.find(item => item.code === draft.defaultCountry)?.label ?? label('noRegion')}
-        onValueChange={value => {
-          if (value) change('defaultCountry', options.find(item => item.label === value)?.code)
-        }} />}
-    </CrmField></div>
     <div ref={target('displayFormat')}><Choice dark={dark} label={label('displayFormat')} value={draft.displayFormat} items={phoneFormats}
       display={label} change={value => {
         const displayFormat = phoneFormats.find(item => item === value)
         if (displayFormat) change('displayFormat', displayFormat)
       }} /></div>
-    <ButtonControl label={label('save')} appearance={primary} className="justify-self-end"
-      disabled={!dirty || pending} onClick={() => { save(patch); setPatch({}) }} />
+    {conflicts.length > 0 ? <SaveFeedback dark={dark} tone="error" title={label('workspaceConflict')}
+      description={<PreferenceComparison dark={dark} locale={locale} conflicts={conflicts} patch={draft} />}>
+      <ButtonControl label={label('discard')} appearance={action} onClick={discard} />
+      {!invalid.length && <ButtonControl label={label('retry')} appearance={action} onClick={submit} />}
+    </SaveFeedback> : <ButtonControl label={label('save')} appearance={primary} className="justify-self-end"
+      disabled={!dirty || pending} onClick={submit} />}
   </section>
 }
 
-const interfaceKeys = ['interfaceMode', 'accentColor', 'kanbanColumnWidth', 'taskDayStart', 'timeZone'] as const
+const interfaceKeys = ['interfaceMode', 'accentColor', 'kanbanColumnWidth', 'taskDayStart', 'timeZone', 'firstDayOfWeek'] as const
 export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const target = useSettingTarget()
   const general = page === 'general'
@@ -105,7 +167,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const [time, setTime] = useState<string>()
   const unsavedTheme = !!appearance.issue && Object.keys(appearance.issue.edit.patch).length > 0
   const layer = general ? 'workspace' : 'personal'
-  const workspace = usePreferenceAutosave<WorkspaceSnapshot, Partial<PersonalSettings & PhoneDefaults>>(read.data, {
+  const workspace = usePreferenceAutosave<WorkspaceSnapshot, Partial<PersonalSettings & PhoneDefaults & CurrencyDefaults>>(read.data, {
     revision: data => data[layer].revision,
     write: (base, patch) => save.mutateAsync({ layer, patch, base }),
     read: async () => {
@@ -127,7 +189,11 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   </div> : <ShellLoading>{t('loading')}</ShellLoading>
   // Keep the proposed value through the request and a rejected revision.
   // A deleted override must fall through to the current workspace default.
-  const overrides = editThemeValues(data[layer].values, workspace.draft?.patch ?? {})
+  // A 409 can leave a default outside the other editor's new selection.
+  // Return the merged edit to the form instead of retrying a hidden value.
+  const recovered = general && workspace.draft?.failure?.reason instanceof LocaleConflict ? workspace.draft.patch : undefined
+  const clear = () => { workspace.discard(); save.reset() }
+  const overrides = recovered ? data[layer].values : editThemeValues(data[layer].values, workspace.draft?.patch ?? {})
   const values = resolvePreferences({ ...data, [layer]: { ...data[layer], values: overrides } })
   function setting(key: keyof PersonalSettings, title: string, field: ReactNode) {
     const incomplete = key === 'taskDayStart' && time !== undefined
@@ -142,11 +208,12 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const resetTheme = (key: 'mode' | 'locale', title: string) =>
     <ButtonControl iconOnly leading={<IconRestore />} appearance={action} label={label('reset') + ' · ' + title}
       disabled={appearance.overrides[key] === undefined} onClick={() => appearance.reset(key)} />
-  const defaults = resolvePreferences({ ...data, personal: { revision: 0, values: {} } })
+  const defaults = resolvePreferences({ ...data, personal: { revision: 0, values: {} },
+    workspace: general ? { ...data.workspace, values: overrides } : data.workspace })
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-xl gap-4">
       <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave}
-        workspace={{ ...workspace, discard: () => { workspace.discard(); save.reset() } }} />
+        workspace={recovered ? undefined : { ...workspace, discard: clear }} />
       {read.isError && !workspace.pending && <Alert dark={dark} tone="error" dismiss={false} title={problem(read.error)}
         description={<ButtonControl label={t('retry')} appearance={action} disabled={read.isFetching} onClick={() => void read.refetch()} />} />}
       {page === 'preferences' && <>
@@ -159,16 +226,12 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
         {page === 'notifications' ?
           setting('notifications', notifications.t('notifications'), <NotificationSettings dark={dark} csrfToken={csrfToken}
             value={values.notifications} change={notifications => edit({ notifications })} />) : general ? <>
-          {data.canManage && <>
-            <WorkspaceDefaults appearance={appearance} pending={workspace.pending} save={edit}
-              base={{ defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
-                timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />
-            <section className="grid justify-items-start gap-2">
-              <h2 ref={target('currencies')} className="font-semibold">{label('currencies')}</h2>
-              <p className="text-sm text-muted">{label('currencyField')}</p>
-              <Link className="font-medium text-accent hover:text-accent/80" to="/crm/settings">{t('objects')}</Link>
-            </section>
-          </>}
+          {data.canManage && <WorkspaceDefaults key={recovered ? 'review' : 'edit'} recovered={recovered} clear={clear}
+            appearance={appearance} pending={!recovered && workspace.pending} save={edit}
+            base={{ defaultCurrency: values.defaultCurrency, availableCurrencies: values.availableCurrencies,
+              firstDayOfWeek: defaults.firstDayOfWeek,
+              availableCountries: values.availableCountries, defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
+              timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />}
         </> : <>
           <div ref={target('mode')}><InterfaceSettings {...appearance} only="mode" renderReset={resetTheme} /></div>
           <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>
@@ -179,6 +242,8 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
           {setting('timeZone', label('zone'), <TimeZoneField dark={dark} title={label('zone')}
             value={Object.hasOwn(overrides, 'timeZone') ? values.timeZone : undefined}
             fallback={label('inheritZone') + ' · ' + defaults.timeZone} change={timeZone => edit({ timeZone })} />)}
+          {setting('firstDayOfWeek', label('firstDayOfWeek'), <FirstDayField dark={dark} value={values.firstDayOfWeek}
+            change={firstDayOfWeek => edit({ firstDayOfWeek })} />)}
           <h2 ref={target('work')} className="font-semibold">{label('work')}</h2>
           {setting('kanbanColumnWidth', label('kanbanWidth'), <Choice dark={dark} label={label('kanbanWidth')}
             items={widths.map(String)} value={String(values.kanbanColumnWidth)}

@@ -7,7 +7,7 @@ import {
 import { previewRelatedValues, type RelationBinding, type RelationPreview } from '../relations'
 import { useFieldPresentation } from './field-presentation'
 import { fieldFeedback, feedbackLabels, type FieldAddress } from './feedback/messages'
-import { createRecordPatcher, recordNeedsReload, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
+import { createRecordPatcher, RecordEditCancelled, type ResolveRebooking, recordNeedsReload, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 
 type RecordEditor = {
   address: Pick<FieldAddress, 'object' | 'id' | 'fieldLabel'>
@@ -44,6 +44,7 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
   access?: 'checking' | 'granted' | 'denied'
   onPendingChange?: (pending: boolean) => void
   onSaved?: () => void
+  resolveRebooking?: ResolveRebooking
   onFailure?: (reason: unknown) => void
   previewValues?: RecordEditor['previewValues']
 } & ({ snapshot: RecordRow; id?: never; version?: never; children: ReactNode | ((row: RecordRow) => ReactNode) }
@@ -67,10 +68,10 @@ export function RecordFields(props: FieldProps) {
   }, [])
   const session = useMemo(() => {
     const controller = new AbortController()
-    const save = createRecordPatcher({ object, id, version, csrfToken }, controller.signal)
+    const save = createRecordPatcher({ object, id, version, csrfToken }, controller.signal, props.resolveRebooking)
     return { controller, save, key: crypto.randomUUID(), mounted: false, pending: 0,
       onPendingChange: props.onPendingChange, onFailure: props.onFailure }
-  }, [object, id, csrfToken])
+  }, [object, id, csrfToken, props.resolveRebooking])
   useLayoutEffect(() => {
     session.onPendingChange = props.onPendingChange
     session.onFailure = props.onFailure
@@ -443,6 +444,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
     acceptedWarning.current = diagnostic?.warning ? pending.check : undefined
     function failed(reason: unknown) {
       if (!record || !pending) return
+      if (reason instanceof RecordEditCancelled) return pending.cancel()
       record.failure(reason)
       change.current ??= pending
       if (reason instanceof RecordRequestError && reason.status === 400) {

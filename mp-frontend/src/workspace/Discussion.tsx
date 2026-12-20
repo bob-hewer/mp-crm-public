@@ -4,10 +4,10 @@ import { z } from 'zod'
 import { queryRecords, RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { calendarFormats } from '../ui/calendar-values'
-import { CardComments, useCommentDraft, type CardComment } from '../ui/card/CardComments'
+import { CardComments, CommentEditor, useCommentDraft, type CardComment } from '../ui/card/CardComments'
 import { commentFormat, formattedBody, messageBody, withinFormatLimit } from '../ui/card/comment-format'
 import { frameLabels } from '../ui/card/card-frame-labels'
-import { Alert } from '../ui/feedback/Feedback'
+import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { localDateTime } from './field-display'
 import { usePersonalLabels } from './Personal'
 import { PreferencesContext } from './preferences'
@@ -16,14 +16,18 @@ import { Download } from './RecordFile'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
 
 const comment = z.object({
-  id: z.guid(), text: z.string(), format: commentFormat.optional(), authorId: z.guid().optional(), createdAt: z.iso.datetime({ offset: true }),
+  id: z.guid(), version: z.int().positive(), text: z.string(), format: commentFormat.optional(), authorId: z.guid().optional(), createdAt: z.iso.datetime({ offset: true }),
+  canEdit: z.boolean().optional(), canDelete: z.boolean().optional(), deleted: z.boolean().optional(),
   replyTo: z.guid().optional(), mentions: z.guid().array().optional(), attachments: z.guid().array().optional(),
 }).refine(({ text, format }) => {
   if (!format?.length) return true
   const size = Array.from(text).length
   return format.every(({ from, to }, i) => from >= (format[i - 1]?.to ?? 0) && from < to && to <= size)
 })
-const comments = z.object({ items: comment.array(), nextCursor: z.string().min(1).optional() })
+const comments = z.object({ canComment: z.boolean(), canAttach: z.boolean(), items: comment.array(), nextCursor: z.string().min(1).optional() })
+type Comment = z.infer<typeof comment>
+type Change = { kind: 'edit'; item: Comment; draft: ReturnType<typeof messageBody> } | { kind: 'delete'; item: Comment }
+
 const receipt = z.object({ id: z.guid() })
 
 export function Discussion({ dark, schema, id, csrfToken, focusComments, onDiscussionDenied }: Screen & {
@@ -32,6 +36,7 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments, onDiscu
   const { t, action, problem } = useLabels(dark)
   const { t: p, locale } = usePersonalLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
+  const frame = frameLabels[locale]
   const subject = useSubject()
   const client = useQueryClient()
   const path = 'records/' + schema.object + '/' + id + '/comments'
@@ -85,6 +90,26 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments, onDiscu
       if (message.files.length) void client.invalidateQueries({ queryKey: ['crm', 'files', schema.object, id] })
     },
   })
+  const [change, setChange] = useState<Change>()
+  const update = useMutation({
+    ...quiet,
+    mutationFn: async (change: Change) => {
+      const { item } = change
+      if (change.kind === 'delete') {
+        await request(path + '/' + item.id + '?version=' + item.version, { method: 'DELETE', csrfToken })
+        return
+      }
+      const { draft } = change
+      await request(path + '/' + item.id, { method: 'PATCH', csrfToken, body: {
+        version: item.version, text: draft.text, format: draft.format.length ? draft.format : undefined,
+      } })
+    },
+    onSuccess(_, change) {
+      setChange(undefined)
+      if (change.kind === 'delete') void client.invalidateQueries({ queryKey: ['crm', 'files', schema.object, id] })
+    },
+    onSettled() { void client.invalidateQueries({ queryKey: key }) },
+  })
   const composer = useCommentDraft(post.mutateAsync)
   const { text, format, mentions } = messageBody(composer.draft.body)
   const conflict = post.error instanceof RecordRequestError && post.error.status === 409
@@ -93,9 +118,18 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments, onDiscu
   const maxFiles = 20
   const overLimit = new TextEncoder().encode(text).byteLength > 16384 || composer.draft.files.length > maxFiles || mentions.length > 50
   const formatExceeded = !withinFormatLimit(format)
-  const disabled = conflict || overLimit || formatExceeded || (!text.trim() && !composer.draft.files.length)
+  const canComment = list.data?.pages[0]?.canComment ?? false
+  const canAttach = list.data?.pages[0]?.canAttach ?? false
+  const disabled = !canComment || (!canAttach && composer.draft.files.length > 0) || conflict || overLimit || formatExceeded || (!text.trim() && !composer.draft.files.length)
   const button = { ...action, size: 'md' } as const
   const messages = list.data?.pages.flatMap(page => page.items).reverse() ?? []
+  const edit = change?.kind === 'edit' ? change : undefined
+  const current = change && messages.find(item => item.id === change.item.id)
+  const outdated = edit && current?.version !== edit.item.version ||
+    update.error instanceof RecordRequestError && update.error.status === 409
+  const editIssue = outdated ? p('commentChanged') :
+    edit && new TextEncoder().encode(edit.draft.text).byteLength > 16384 ? p('commentLimit') :
+      edit && !withinFormatLimit(edit.draft.format) ? p('commentFormatLimit') : undefined
   // Reserve the real composer height during the first read. Keep input,
   // focus and submission unavailable until this thread is accessible.
   return <div ref={thread} className="contents" inert={list.isPending} aria-hidden={list.isPending || undefined}>
@@ -116,8 +150,20 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments, onDiscu
     {overLimit && <Alert dark={dark} tone="error" title={p('commentLimit')} />}
     {formatExceeded && <Alert dark={dark} tone="error" title={p('commentFormatLimit')} />}
     {!!lookupError && <Alert dark={dark} tone="error" title={problem(lookupError)} />}
-    {(list.data || list.isPending) && !denied && <CardComments composer={composer} t={frameLabels[locale]} dark={dark}
+    {change?.kind === 'delete' && current?.canDelete && canComment && !denied &&
+      <MessageDialog open dark={dark} tone="error" title={frame('confirmDeleteComment')} description={frame('keepReplies')}
+        onClose={() => setChange(undefined)} cancelLabel={frame('cancel')} busy={update.isPending}
+        error={update.error ? problem(update.error) : undefined}
+        confirm={{ label: frame('deleteComment'), onClick: () => update.mutate(change) }} />}
+    {edit && current?.canEdit && canComment && !denied &&
+      <CommentEditor dark={dark} t={frame} initial={formattedBody(edit.item.text, edit.item.format ?? [])}
+        onChange={body => setChange({ ...edit, draft: messageBody(body) })}
+        save={() => update.mutate(edit)} cancel={() => setChange(undefined)}
+        disabled={!!editIssue || !edit.draft.text.trim()} busy={update.isPending}
+        error={editIssue ?? (update.error ? problem(update.error) : undefined)} />}
+    {(list.data || list.isPending) && !denied && <CardComments composer={composer} t={frame} dark={dark}
       date={at => calendarFormats[locale].display(localDateTime(new Date(at).toISOString(), timeZone))}
+      canComment={list.isPending || canComment} canAttach={canAttach}
       sendDisabled={disabled} maxFiles={maxFiles} sendError={post.error ? problem(post.error) : undefined}
       onJump={seek} earlier={list.hasNextPage && <ButtonControl label={t('more')} appearance={button}
         disabled={list.isFetching} onClick={() => void list.fetchNextPage()} />}
@@ -134,6 +180,15 @@ export function Discussion({ dark, schema, id, csrfToken, focusComments, onDiscu
       }}
       messages={messages.map(item => ({
         id: item.id, at: Date.parse(item.createdAt), replyTo: item.replyTo, own: !!subject && item.authorId === subject,
+        version: item.version, deleted: item.deleted,
+        remove: item.canDelete ? () => {
+          update.reset()
+          setChange({ kind: 'delete', item })
+        } : undefined,
+        edit: item.canEdit ? () => {
+          update.reset()
+          setChange({ kind: 'edit', item, draft: messageBody(formattedBody(item.text, item.format ?? [])) })
+        } : undefined,
         author: <Actor dark={dark} id={item.authorId} fallback={p('person')} />, replyLabel: item.text || p('attachmentOnly'),
         ...(item.format?.length ? { body: formattedBody(item.text, item.format) } : { content: item.text }),
         mentions: !!item.mentions?.length && item.mentions.map(user =>

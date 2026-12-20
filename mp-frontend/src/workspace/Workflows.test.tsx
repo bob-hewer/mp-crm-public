@@ -35,7 +35,7 @@ function AlbumCommands() {
 }
 
 function mount(admin: boolean, responder: (path: string, init: RequestInit) => Response, path = '/crm/workflows',
-  grants: Grants = {}) {
+  grants: Grants = {}, preferences: Partial<ReturnType<typeof resolvePreferences>> = {}) {
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf')
     return responder(init.method + ' ' + url.slice('/api/web/'.length), init)
@@ -48,7 +48,7 @@ function mount(admin: boolean, responder: (path: string, init: RequestInit) => R
   const actions = path.startsWith('/crm/workflow-actions')
   const navigation = automationNavigation(actions ? admin || !!grants.canReadGraph : canList, actions ? canList : admin, admin, key => i18n._(key))
   render(<I18nProvider i18n={i18n}><QueryClientProvider client={client}>
-    <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Europe/Berlin' }}>
+    <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Europe/Berlin', ...preferences }}>
       <LocalSearchProvider><MemoryRouter initialEntries={[path]}><Routes>
         <Route path="/crm/Album" element={<AlbumCommands />} />
         <Route path="/crm/workflows/:key?" element={<Page {...grants} navigation={navigation} admin={admin} />} />
@@ -561,6 +561,26 @@ it('edits typed workflow collections and distinguishes missing inputs from an ex
   await click('Remove Count 1')
   expect(screen.queryByRole('button', { name: 'Run process' })).toBeNull()
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('uses the shared currency choices for a manually launched workflow', async () => {
+  mount(false, (path, init) => {
+    if (path === 'GET actions') return Response.json({ items: [{ ...action, parameters: {
+      price: { kind: 'json', component: 'currency', label: 'Price' },
+    } }] })
+    expect(path).toBe('POST actions/review/preview')
+    expect(JSON.parse(String(init.body))).toEqual({ values: { price: { value: '12.34', currency: 'EUR' } } })
+    return Response.json({ version: 1 })
+  }, '/crm/Album', {}, { availableCurrencies: ['USD', 'EUR'], defaultCurrency: 'EUR' })
+  await click(action.label)
+  const unit = await screen.findByRole('combobox', { name: 'Currency' })
+  expect(unit).toHaveTextContent('€')
+  await userEvent.click(unit)
+  expect(screen.getAllByRole('option')).toHaveLength(2)
+  await userEvent.keyboard('{Escape}')
+  fill('Price', '12.34')
+  await click('Check inputs')
+  await screen.findByRole('button', { name: 'Run process' })
 })
 
 it('uses the workspace time zone for workflow prompts and rejects a missing daylight-saving hour', async () => {

@@ -1,9 +1,10 @@
 import { Temporal } from 'temporal-polyfill'
 import type { RecordRow, RecordValues } from '../records'
+import { startOfCalendarWeek } from '../ui/calendar-values'
 import { boardFields, boardPreset, lanes, type Lane } from './board-model'
 import { valueFields, type Schema } from './schema'
 import type { WeekStart } from './task-lists'
-import { editableTaskField } from './task-model'
+import { canPlanTaskField, editableTaskField, type TaskGrant } from './task-model'
 
 // Use the protected start field as the preference key, even when only the
 // deadline is visible. This cannot shadow a custom enum called "weekday".
@@ -23,16 +24,39 @@ export function taskGroupingProjection(schema: Schema, group: string) {
   return fields.filter(name => visible.has(name))
 }
 
-function weekday(value: unknown, timeZone: string) {
+function localDate(value: unknown, timeZone: string) {
   if (typeof value !== 'string' || !value) return
   try {
     // Calendar dates have no time zone. Only an instant changes its day
     // when the user's zone changes.
-    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? Temporal.PlainDate.from(value).dayOfWeek :
-      Temporal.Instant.from(value).toZonedDateTimeISO(timeZone).dayOfWeek
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? Temporal.PlainDate.from(value) :
+      Temporal.Instant.from(value).toZonedDateTimeISO(timeZone).toPlainDate()
   } catch {
     return
   }
+}
+
+// Preserve wall time when moving between local dates, including across DST.
+// A task coming out of the backlog has no prior time to retain.
+export function deadlineForDay(day: string, timeZone: string, previous: unknown) {
+  if (day === 'undated') return null
+  const date = Temporal.PlainDate.from(day)
+  const plainTime = typeof previous === 'string' && previous.length > 10 ?
+    Temporal.Instant.from(previous).toZonedDateTimeISO(timeZone).toPlainTime() : '23:59'
+  return date.toZonedDateTime({ timeZone, plainTime }).toInstant().toString()
+}
+
+// The workspace returns an explicit null for a readable, empty relation.
+// A withheld ID or caption cannot establish a safe assignment destination.
+export function taskAssignee(row: RecordRow) {
+  if (row.ruleStates?.assignee?.visible === false || row.relationAccess?.assignee?.canOpen === false) return
+  const { assigneeId: id, assigneeName: name } = row.values
+  if (id === null && name == null) return null
+  if (typeof id === 'string' && id && typeof name === 'string' && name.trim()) return { id, name }
+}
+
+export function canReassignTask(schema: Schema, row: RecordRow, grant?: TaskGrant) {
+  return taskAssignee(row) !== undefined && !!grant?.actions.includes('assign') && canPlanTaskField(schema, row, grant, 'assigneeId')
 }
 
 type SummaryLane = Lane & { id: string; records: RecordRow[]; initial?: RecordValues }
@@ -50,9 +74,32 @@ export function taskSummaryLanes({ schema, group, scope, rows, timeZone, weekSta
     columns.set(id, column)
     return column
   }
+  const weekBeginning = () => weekStart === 'today' ? today : startOfCalendarWeek(today, weekStart)
+  if (group === 'deadline') {
+    const beginning = weekBeginning()
+    const visible = taskGroupingProjection(schema, group).length > 0
+    const create = visible && editableTaskField(schema, 'deadline', true)
+    for (let i = 0; i < 7; i++) {
+      const date = beginning.add({ days: i })
+      const matches = scope === 'today' ? date.equals(today) : scope !== 'overdue' || Temporal.PlainDate.compare(date, today) < 0
+      const initial = create && matches ? { deadline: deadlineForDay(date.toString(), timeZone, null) } : undefined
+      add(date.toString(), date.toLocaleString(locale, { weekday: 'short', month: 'short', day: 'numeric' }), initial)
+    }
+    const undated = add('undated', b('noDeadline'), create && !['week', 'today', 'overdue'].includes(scope) ? { deadline: null } : undefined)
+    for (const row of visible ? rows : []) {
+      if (row.ruleStates?.deadline?.visible === false) continue
+      const { deadline } = row.values
+      if (deadline === null) undated.records.push(row)
+      else {
+        const date = localDate(deadline, timeZone)
+        if (date) columns.get(date.toString())?.records.push(row)
+      }
+    }
+    // Dates always stay in chronological order, regardless of board preferences.
+    return [...columns.values()]
+  }
   if (group === 'start') {
-    const first = weekStart === 'today' ? today.dayOfWeek : weekStart === 'sunday' ? 7 : 1
-    const beginning = today.subtract({ days: (today.dayOfWeek - first + 7) % 7 })
+    const beginning = weekBeginning()
     const scheduled = ['start', 'end', 'allDay'].every(name => editableTaskField(schema, name, true))
     for (let i = 0; i < 7; i++) {
       const date = beginning.add({ days: i })
@@ -68,7 +115,7 @@ export function taskSummaryLanes({ schema, group, scope, rows, timeZone, weekSta
     for (const row of rows) {
       let day: number | undefined
       for (const field of fields) {
-        if (row.ruleStates?.[field]?.visible !== false) day = weekday(row.values[field], timeZone)
+        if (row.ruleStates?.[field]?.visible !== false) day = localDate(row.values[field], timeZone)?.dayOfWeek
         if (day) break
       }
       const column = columns.get(String(day)) ?? undated
@@ -79,16 +126,17 @@ export function taskSummaryLanes({ schema, group, scope, rows, timeZone, weekSta
     const unassigned = add('unassigned', b('unassigned'), assignable && scope !== 'inbox' && scope !== 'mine' ?
       { assigneeId: null } : undefined)
     for (const row of rows) {
-      const { assigneeId: id, assigneeName: name } = row.values
-      if (row.ruleStates?.assignee?.visible === false || id && (typeof name !== 'string' || !name.trim())) {
+      const assignee = taskAssignee(row)
+      if (assignee === undefined) {
         const unavailable = columns.get('unavailable') ?? add('unavailable', b('columnUnavailable'))
         unavailable.records.push(row)
         continue
       }
-      if (typeof id !== 'string' || !id || typeof name !== 'string') {
+      if (assignee === null) {
         unassigned.records.push(row)
         continue
       }
+      const { id, name } = assignee
       const column = columns.get(id) ?? add(id, name, assignable ? { assigneeId: id } : undefined)
       column.records.push(row)
     }

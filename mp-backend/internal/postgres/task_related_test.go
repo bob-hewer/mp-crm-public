@@ -313,6 +313,10 @@ func TestTaskSuccessorDeltaPermissions(t *testing.T) {
 		return fCreate(t, r.RecordRepository, admin, object, values).ID
 	}
 	role := create("Role", data{"name": "Reviewer", "key": "reviewer", "users": []any{data{"id": user.SubjectID}}})
+	base := records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{{RoleID: role, Action: "read", Scope: "all"}}}
+	if err := r.publishACL(ctx, admin, "Task", base); err != nil {
+		t.Fatal(err)
+	}
 	private := create("TaskList", data{"name": "Private", "private": true})
 	anchor := records.Ref{Object: "Task", ID: create("Task", data{"name": "Lyrics", "assigneeId": user.SubjectID})}
 	peer := create("Task", data{"name": "Track", "assigneeId": user.SubjectID})
@@ -323,7 +327,7 @@ func TestTaskSuccessorDeltaPermissions(t *testing.T) {
 		return records.MembershipEdit{Anchor: anchor, Target: records.Ref{Object: "Task", ID: id}, Field: field, Add: add}
 	}
 	for _, required := range []string{"update", "relate"} {
-		policy := records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{{RoleID: role, Action: "read", Scope: "all"}}}
+		policy := base
 		for _, action := range []string{"update", "relate"} {
 			grant := records.RoleGrant{RoleID: role, Action: action, Scope: "all"}
 			if action == required {

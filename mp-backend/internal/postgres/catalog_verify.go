@@ -39,7 +39,7 @@ func verifyPrivateStorage(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) e
 		return err
 	}
 	markers := []string{
-		"acl_revision", "api_key_store", "collaboration_store", "credential_stores", "credential_email_installed",
+		"acl_revision", "api_key_store", "card_opening_migrated", "collaboration_store", "credential_stores", "credential_email_installed",
 		"general_role_installed", "generated_stores", "login_guard_stores", "pending_role_acl_store",
 		"pipeline_visit_store", "preferences_store", "push_store", "record_history_store",
 		"record_layout_store", "record_lifecycle_store", "record_merge_store", "record_replay_store",

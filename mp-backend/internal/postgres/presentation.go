@@ -117,7 +117,7 @@ func (t *recordTx) viewMembers(target string, source *presentation.Membership) (
 		return nil, err
 	}
 	return func(plan *selection) {
-		plan.restrictMembers(binding, source.ID)
+		t.restrictMembers(plan, binding, source.ID)
 		plan.cursorScope = scope
 	}, nil
 }

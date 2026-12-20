@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { trackWrite } from '../record-writes'
 import { getRecord, RecordRequestError, page, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { compareDecimal } from '../ui/feedback/validation'
 import { pipeline, previewTransition, transitionRecord } from './pipeline'
@@ -236,7 +237,8 @@ export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, gr
   // read-only enum alone does not imply a pipeline or a permitted edge.
   function commit(target?: Position & { modelRevision?: string; values?: RecordValues }) {
     const body = { object, id, version, groupBy, value, position: target }
-    return request('presentation/kanban/move', { method, csrfToken, body, idempotencyKey }).then(result => recordRow.parse(result))
+    return trackWrite({ object, id, version }, [groupBy, ...Object.keys(target?.values ?? {})], async () =>
+      recordRow.parse(await request('presentation/kanban/move', { method, csrfToken, body, idempotencyKey })))
   }
   if (schema.fields[groupBy].update || position && row.values[groupBy] === value) {
     return commit(position)
@@ -257,7 +259,7 @@ export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, gr
     await previewTransition(path, csrfToken, body)
     return commit({ ...position, modelRevision: state.modelRevision, values: body.values })
   }
-  return transitionRecord(path, csrfToken, body, idempotencyKey)
+  return transitionRecord({ object, id, field: groupBy }, csrfToken, body, idempotencyKey)
 }
 
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])

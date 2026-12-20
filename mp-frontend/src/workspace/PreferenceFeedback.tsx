@@ -52,7 +52,10 @@ export function PreferenceComparison({ dark, locale, conflicts, patch }: {
   const fields: Record<string, string> = {
     mode: text('themeChoice'), locale: text('languageChoice'), 'sizes.menu': shell('resize'),
     timeZone: label('zone'), taskDayStart: label('taskStart'), kanbanColumnWidth: label('kanbanWidth'),
-    notifications: label('notifications'), defaultCountry: label('region'), displayFormat: label('displayFormat'),
+    firstDayOfWeek: label('firstDayOfWeek'),
+    availableCurrencies: label('availableCurrencies'), defaultCurrency: label('defaultCurrency'),
+    notifications: label('notifications'), availableCountries: label('availableCountries'),
+    defaultCountry: label('region'), displayFormat: label('displayFormat'),
   }
   function format(key: string, value: unknown) {
     if (value === undefined) return '—'
@@ -60,6 +63,7 @@ export function PreferenceComparison({ dark, locale, conflicts, patch }: {
       return text(value === 'system' ? 'systemTheme' : value)
     }
     if (key === 'displayFormat' && typeof value === 'string') return label(value)
+    if (key === 'firstDayOfWeek' && (value === 'monday' || value === 'sunday')) return label(value)
     if (key === 'locale' && (value === 'ru' || value === 'en')) return text(value === 'ru' ? 'russian' : 'english')
     return typeof value === 'string' ? value : JSON.stringify(value)
   }

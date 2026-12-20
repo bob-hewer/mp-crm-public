@@ -192,7 +192,7 @@ func (t *recordTx) describePipelines(view *records.RecordSchema, canWrite bool) 
 		// A draft has no row scope yet. Preview only potential destinations,
 		// using the same permissions as the object-wide list of actions.
 		if canWrite {
-			for _, action := range t.stageActions(view.Object, graph, graph.Start, metadata.AnyScope) {
+			for _, action := range t.stageActions(view.Object, graph, graph.Start, metadata.PotentialScopes) {
 				description.StartActions = append(description.StartActions, action.To)
 			}
 		}
@@ -259,7 +259,7 @@ func (t *recordTx) describeIndexes(view *records.RecordSchema) {
 func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attribute, canWrite bool) (records.FieldDescription, error) {
 	var out records.FieldDescription
 	d := t.decisions[object]
-	if !d.Permits("read", metadata.AnyScope, key) || !records.ReadableField(t.cat, t.actor, object, key) {
+	if !d.Permits("read", metadata.PotentialScopes, key) || !records.ReadableField(t.cat, t.actor, object, key) {
 		return out, nil
 	}
 	f, ft, _ := t.cat.RecordField(object, key)
@@ -309,6 +309,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		"minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency",
 		"allowCustomOptions", "options", "materialized", "allowCreate", "displayMode", "displayFormat",
 		"relativeDisplay", "format", "defaultCountry",
+	}
+	if t.actor.KeyID == "" && f.Type == "currency" {
+		settings = append(settings, "defaultCurrency")
 	}
 	if labelsOnly {
 		settings = []string{"label", "description"}
@@ -362,10 +365,10 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		if object == "User" || !canWrite || !d.AllowsObject(object, action) || !records.WritableField(t.cat, t.actor, object, key, action == "create") {
 			return false
 		}
-		if t.checkFields(object, d, action, metadata.AnyScope, []string{key}) != nil {
+		if t.checkFields(object, d, action, metadata.PotentialScopes, []string{key}) != nil {
 			return false
 		}
-		return ft.Relation == "" || t.checkFields(object, d, relationAction(d, key), metadata.AnyScope, []string{key}) == nil
+		return ft.Relation == "" || t.checkFields(object, d, relationAction(d, key), metadata.PotentialScopes, []string{key}) == nil
 	}
 	out.Create, out.Update = can("create"), can("update")
 	if m := t.pipelines[object]; m != nil && (key == m.Field || key == m.Selector) {
@@ -376,7 +379,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 			continue
 		}
 		use := t.cat.AttributeUse(object, a.Key)
-		if !use.Visible || !d.PermitsValue("read", metadata.AnyScope, key, a.Key) {
+		if !use.Visible || !d.PermitsValue("read", metadata.PotentialScopes, key, a.Key) {
 			if a.Storage != "derived" {
 				out.Create = false
 				out.Update = false
@@ -438,13 +441,62 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		}
 		out.Attributes = append(out.Attributes, info)
 	}
+	if t.actor.KeyID == "" && len(out.Targets) > 0 {
+		// Empty means no eligible target. Keep readable candidates separate
+		// so disabling creation never hides the existing-record picker.
+		out.EditCreation = d.Admin && t.cat.FieldSetting(object, key, "/key").Visible &&
+			t.cat.FieldSetting(object, key, "/settings/allowCreate").Editable
+		out.CreateTargets = []string{}
+		if (out.Create || out.Update) && string(f.Settings["allowCreate"]) != "false" {
+			var disabled []string
+			if raw := f.Settings["disabledCreateTargets"]; raw != nil && (ft.Relation == "parent" || ft.Relation == "parents") {
+				if err := json.Unmarshal(raw, &disabled); err != nil {
+					return out, err
+				}
+			}
+			ep := endpoint{anchor: records.Ref{Object: object}, field: key}
+			for _, target := range out.Targets {
+				if slices.Contains(disabled, target) {
+					continue
+				}
+				allowed, err := t.canCreateRelated(ep, target)
+				if err != nil {
+					return out, err
+				}
+				if allowed {
+					out.CreateTargets = append(out.CreateTargets, target)
+				}
+			}
+		}
+	}
 	return out, nil
 }
 
+// An inverse link writes the new record's owning field. Use the same
+// endpoint as graph authorization without disclosing a hidden field name.
+// The final graph still checks the actual rows and their matching scopes.
+func (t *recordTx) canCreateRelated(ep endpoint, target string) (bool, error) {
+	d := t.decisions[target] // Already resolved by the target read check.
+	if reservationObject(target) || !d.AllowsObject(target, "create") {
+		return false, nil
+	}
+	field, err := t.oppositeWriteField(ep, records.Ref{Object: target})
+	if err != nil || field == "" {
+		return err == nil, err
+	}
+	return records.WritableField(t.cat, t.actor, target, field, true) &&
+		t.checkFields(target, d, "create", metadata.PotentialScopes, []string{field}) == nil &&
+		t.checkFields(target, d, relationAction(d, field), metadata.PotentialScopes, []string{field}) == nil, nil
+}
+
 func (t *recordTx) visiblePairedEndpoint(object, field string) bool {
-	return t.relationIdentityVisible(object, field, metadata.AnyScope) &&
+	path := "/relation/inverseOf"
+	if binding, _ := t.cat.RelationBinding(object, field); binding.TargetObject == "" {
+		path = "/relation/targets"
+	}
+	return t.relationIdentityVisible(object, field, metadata.PotentialScopes) &&
 		t.cat.FieldSetting(object, field, "/key").Visible &&
-		t.cat.FieldSetting(object, field, "/relation/inverseOf").Visible
+		t.cat.FieldSetting(object, field, path).Visible
 }
 
 // Use the comparison type checker also used by SQL. The value to the right

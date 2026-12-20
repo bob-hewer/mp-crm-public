@@ -38,7 +38,7 @@ for (const mode of ['record', 'draft']) test('previews text and numeric inputs b
     if (url.endsWith('/schema')) return send(schema)
     if (url.endsWith('/views')) return send({ items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false })
     if (url.endsWith('/capabilities')) return send({ revision: 'r', items: [{ id, version: row.version, actions }] })
-    if (url.endsWith('/comments')) return send({ items: [] })
+    if (url.endsWith('/comments')) return send({ canComment: true, canAttach: true, items: [] })
     if (url.includes('/layouts/') || url.endsWith('/pipeline')) return route.fulfill({ status: 404 })
     if (url === path && req.method() === 'GET') return send({ id, revision: 5, values: source, preview: [{ object, id, values: computed }] })
     if (url === path + '/validate') {
@@ -59,7 +59,7 @@ for (const mode of ['record', 'draft']) test('previews text and numeric inputs b
     return route.fallback()
   })
   await page.goto('/crm/Order/' + mode + '/' + id)
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole(draft ? 'dialog' : 'region', { name: 'Record' })
   const qty = card.getByRole('textbox', { name: 'qty' })
   const title = card.getByRole('textbox', { name: 'title' })
   const caption = card.locator('[data-placement=caption]')

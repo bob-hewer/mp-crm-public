@@ -6,15 +6,18 @@ import { useState } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import type { RecordRow } from '../records'
+import { createRecordPatcher, type RecordRow } from '../records'
 import { FieldSet } from '../ui/field-presentation'
+import { useLiveHighlight } from '../ui/live-highlight'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import { CardLayout } from './CardLayout'
 import { RecordList } from './RecordList'
 import { listGroupFields, listGrouping, listModel, listProjection } from './list-model'
 import { ListLine } from './ListLine'
-import { cardEntry, recordOpening, useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
+import { cardEntry, recordOpening } from './card-navigation'
+import { taskPlan } from './task-model'
+import { useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
 import { automaticTabs, columnTotal, galleryImage, mergeVisibleOrder, parentFields, publishedViewSettings, shareableSettings, tabOrder, tableMeasures,
   resolvePrimaryBoard, taskBoardViewKey, usePersonalDocument, useViewSettings } from './record-view-settings'
 import { WorkspaceStorageContext, workspaceStorage } from './workspace-state'
@@ -34,27 +37,19 @@ const data = { canCreatePersonal: true, canCreateShared: false, items: [personal
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('resolves published card hosts by source and operation while retaining the default link behavior', () => {
-  const settings: WorkspaceSnapshot = {
-    workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': {
-      table: { view: 'expanded', create: 'dialog' }, calendar: { view: 'dialog' }, board: { view: 'panel' },
-      direct: { view: 'dialog' }, relation: { view: 'panel' }, search: { view: 'expanded' }, notification: { view: 'dialog' },
-    } } },
-    personal: { revision: 0, values: { 'recordOpening.Order': { table: { view: 'panel' } } } }, canManage: false,
+it('uses the target object policy for every direct entry and for linked records', () => {
+  const target = { openCard: 'dialog', createCard: 'panel', openRelatedCard: 'panel', createRelatedCard: 'dialog' } as const
+  for (const source of ['table', 'other', 'board', 'calendar', 'taskList', 'search', 'notification', 'direct'] as const) {
+    expect(recordOpening(target, cardEntry(source), false)).toMatchObject({ mode: 'dialog', back: true })
+    expect(recordOpening(target, cardEntry(source), true)).toMatchObject({ mode: 'panel', back: false })
   }
-  const open = (state: unknown, draft = false) => recordOpening(settings, 'Order', state, draft)
-  expect(open(cardEntry('table')).mode).toBe('expanded')
-  expect(open(cardEntry('table'), true)).toMatchObject({ mode: 'dialog', back: true })
-  expect(open(cardEntry('calendar', false))).toMatchObject({ mode: 'dialog', back: false })
-  expect(open(cardEntry('board')).mode).toBe('panel')
-  expect(open(cardEntry('relation'))).toMatchObject({ mode: 'panel', back: true })
-  expect(open(cardEntry('search')).mode).toBe('expanded')
-  expect(open(cardEntry('notification')).mode).toBe('dialog')
-  expect(open(cardEntry('other')).mode).toBe('panel')
-  expect(open(null)).toMatchObject({ mode: 'dialog', back: false })
-  expect(recordOpening(settings, 'Invoice', cardEntry('relation'), false)).toMatchObject({ mode: 'dialog', back: true })
-  settings.workspace.values['recordOpening.Order'] = { table: { view: 'unavailable' } }
-  expect(open(cardEntry('table')).mode).toBe('panel')
+  expect(recordOpening(target, null, false)).toMatchObject({ mode: 'dialog', back: false })
+  expect(recordOpening(target, cardEntry('relation'), false)).toMatchObject({ mode: 'panel', back: true })
+  expect(recordOpening(target, cardEntry('relation'), true)).toMatchObject({ mode: 'dialog', back: true })
+  expect(recordOpening(undefined, null, false).mode).toBe('panel')
+  expect(recordOpening(undefined, null, true).mode).toBe('dialog')
+  expect(recordOpening(undefined, cardEntry('relation'), false).mode).toBe('dialog')
+  expect(recordOpening(undefined, cardEntry('relation'), true).mode).toBe('dialog')
 })
 
 it('offers only scalar totals permitted by the current schema and preserves the logical column key', () => {
@@ -908,7 +903,13 @@ it('keeps the fields for each aggregate task board separate from its list, named
     await waitFor(() => expect(current.result.current.busy).toBe(false))
     expect(current.result.current.failure).toBeFalsy()
   }
-  const filters = ['all', 'mine', 'today', 'week', 'overdue']
+  act(() => current.result.current.update('task:assignee:' + first, { extra: ['assignee'] }))
+  await waitFor(() => expect(current.result.current.busy).toBe(false))
+  expect(current.result.current.failure).toBeFalsy()
+  act(() => current.result.current.update('task:week:' + first, { extra: ['deadline'] }))
+  await waitFor(() => expect(current.result.current.busy).toBe(false))
+  expect(current.result.current.failure).toBeFalsy()
+  const filters = ['all', 'mine', 'unassigned', 'today', 'week', 'overdue']
   for (const scope of filters) {
     act(() => current.result.current.update(taskBoardViewKey(scope), { groupBy: 'assignee' }))
     await waitFor(() => expect(current.result.current.busy).toBe(false))
@@ -918,7 +919,8 @@ it('keeps the fields for each aggregate task board separate from its list, named
   const next = visit()
   await waitFor(() => expect(next.result.current.tabs).toEqual({
     ...stored, ['task:boards:' + first]: { extra: ['brief'] }, 'task:boards:crm-Deal': { extra: ['price'] },
-    'task:boards:inbox': { extra: ['reference'] },
+    'task:boards:inbox': { extra: ['reference'] }, ['task:assignee:' + first]: { extra: ['assignee'] },
+    ['task:week:' + first]: { extra: ['deadline'] },
     ...Object.fromEntries(filters.map(scope => ['task:boards:' + scope, { groupBy: 'assignee' }])),
   }))
   expect(taskBoardViewKey(first, second)).toBe(second)
@@ -1375,6 +1377,74 @@ function live() {
   }
 }
 
+it('keeps a confirmed field quiet when the socket batches it with a later change from another writer', async ({ onTestFinished }) => {
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500)
+  onTestFinished(() => height.mockRestore())
+  const connect = live()
+  const object = 'Order'
+  const csrfToken = 'session'
+  render(<LiveRecordTable object={object} csrfToken={csrfToken} label="Orders" emptyLabel="Empty"
+    columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name }]}
+    viewport={{ height: 500 }} pageSize={50} />)
+  const socket = connect()
+  socket.page(1, 'Initial')
+  const saved = { id: first, version: 2, values: { name: 'Mine' } }
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json(saved)))
+  await createRecordPatcher({ id: first, object, csrfToken, version: 1 })(saved.values)
+  await act(async () => { socket.page(1, 'Mine', '', 3) })
+  expect(screen.getByText('Mine')).not.toHaveAttribute('data-crm-highlight')
+  socket.page(1, 'Remote', '', 4)
+  expect(screen.getByText('Remote')).toHaveAttribute('data-crm-highlight')
+})
+
+it('excludes several local saves from one linked section refresh and detects a different changed member', async () => {
+  const row = { id: 'order', version: 1, values: { people: [first, second].map(id => ({ id, canOpen: true })) } }
+  function Section({ cursor, other }: { cursor: number; other: number }) {
+    const live = { status: 'ready' as const, rows: [row], relationCursors: new Map([['people', cursor]]) }
+    const reads = Promise.resolve(new Map([[first, { before: 1, after: cursor }], [second, { before: 1, after: other }]]))
+    const highlight = useLiveHighlight(live, 'Order', reads)
+    return <section ref={highlight(row, 'people')}>Contacts</section>
+  }
+  const { rerender } = render(<Section cursor={1} other={1} />)
+  async function save(version: number) {
+    const values = { name: 'Mine ' + version }
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ id: first, version: version + 1, values })))
+    await createRecordPatcher({ id: first, object: 'Person', csrfToken: 'session', version })(values)
+  }
+  await save(1)
+  await save(2)
+  await act(async () => rerender(<Section cursor={3} other={1} />))
+  expect(screen.getByText('Contacts')).not.toHaveAttribute('data-crm-highlight')
+  await save(3)
+  await act(async () => rerender(<Section cursor={4} other={2} />))
+  expect(screen.getByText('Contacts')).toHaveAttribute('data-crm-highlight')
+})
+
+it('distinguishes a task plan confirmation from a conflicting change while a write is pending', async ({ onTestFinished }) => {
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500)
+  onTestFinished(() => height.mockRestore())
+  const connect = live()
+  render(<LiveRecordTable object="Task" csrfToken="session" label="Tasks" emptyLabel="Empty"
+    columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name }]}
+    viewport={{ height: 500 }} pageSize={50} />)
+  const socket = connect()
+  socket.page(1, 'Initial')
+  let respond!: (response: Response) => void
+  vi.stubGlobal('fetch', () => new Promise<Response>(resolve => { respond = resolve }))
+  const apply = (version: number) => taskPlan([{ id: first, version, values: { name: 'Mine' } }], 'session', crypto.randomUUID())
+  const ok = apply(1)
+  socket.page(1, 'Mine', '', 2)
+  expect(screen.getByText('Mine')).not.toHaveAttribute('data-crm-highlight')
+  respond(Response.json({ items: [{ id: first, version: 2, values: { name: 'Mine' } }] }))
+  await ok
+  expect(screen.getByText('Mine')).not.toHaveAttribute('data-crm-highlight')
+  const conflict = apply(2)
+  socket.page(1, 'Remote', '', 3)
+  respond(Response.json({ error: 'conflict' }, { status: 409 }))
+  await expect(conflict).rejects.toMatchObject({ status: 409 })
+  await waitFor(() => expect(screen.getByText('Remote')).toHaveAttribute('data-crm-highlight'))
+})
+
 it('pages the live table at actual response boundaries without changing the displayed count while waiting', async () => {
   const connect = live()
   render(<LiveRecordTable object="Order" csrfToken="session" label="Orders" emptyLabel="Empty"
@@ -1720,7 +1790,7 @@ it('drops gallery thumbnails after the side card publishes a layout without its 
   const connect = live()
   const { calls, client } = await open(data, withPhoto)
   calls.mockImplementation(async (url, init) => {
-    if (url.endsWith('/comments')) return Response.json({ items: [] })
+    if (url.endsWith('/comments')) return Response.json({ canComment: true, canAttach: true, items: [] })
     if (init.method === 'PUT') return Response.json({ ...JSON.parse(String(init.body)), version: 1 })
     return new Response(null, { status: 404 })
   })

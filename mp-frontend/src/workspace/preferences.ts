@@ -1,15 +1,17 @@
-import { replaceEqualDeep, useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
+import { replaceEqualDeep, useQuery, useQueryClient, useMutation, type QueryClient } from '@tanstack/react-query'
 import { isSupportedCountry } from 'libphonenumber-js'
 import { createContext } from 'react'
 import { z } from 'zod'
 import { request, RecordRequestError } from '../records'
 import { editThemeValues } from '../theme'
+import { firstDaysOfWeek } from '../ui/calendar-values'
+import { currencyChoices, currencyCodes } from '../ui/currencies'
+import { availableCountry } from '../ui/phone-regions'
 import { cardMetrics } from '../ui/card/card-layout'
 import { buttonPalettes } from '../ui/order-theme'
 import { categories } from './personal-data'
 import type { NavigationEntry } from './navigation-model'
 import { quiet } from './runtime'
-import { identityObjects } from './settings-navigation'
 
 export const phoneFormats = ['national', 'international', 'compact', 'spaced', 'parentheses'] as const
 export const widths = Array.from({ length: 13 }, (_, index) => 240 + index * 20)
@@ -18,45 +20,30 @@ export const zones = [...new Set([systemZone, 'UTC', ...Intl.supportedValuesOf('
 export const dayStart = /^([01]\d|2[0-3]):[0-5]\d$/
 const actions = z.array(z.enum(['read', 'create', 'update'])).optional()
 const document = z.object({ revision: z.int().nonnegative(), values: z.record(z.string(), z.json()) })
+// The task menu used to store both the calendar boundary and the rolling
+// period in weekStart. Normalize only an explicit day, preserving inheritance
+// for users who never chose one. The next personal save persists both keys.
+const personalDocument = document.transform<z.infer<typeof document>>(data => {
+  const { taskNavigation } = data.values
+  if (!taskNavigation || typeof taskNavigation !== 'object' || Array.isArray(taskNavigation)) return data
+  const day = taskNavigation.weekStart
+  if (day !== 'monday' && day !== 'sunday') return data
+  return { ...data, values: { firstDayOfWeek: day, ...data.values, taskNavigation: { ...taskNavigation, weekStart: 'calendar' } } }
+})
 export const workspaceSnapshot = z.object({
-  workspace: document.extend({ formatVersion: z.literal(1) }), personal: document, canManage: z.boolean(),
+  workspace: document.extend({ formatVersion: z.literal(1) }), personal: personalDocument, canManage: z.boolean(),
+  aclRevision: z.int().positive().optional(),
   adminActions: z.object({
     jobs: actions, metadata: actions, storage: actions, apiKeys: actions, actions, crm: actions, tasks: actions,
     audit: actions, automations: actions, triggers: actions, webhooks: actions,
-    users: actions, roles: actions, sharedFilters: actions,
+    users: actions, groups: actions, roles: actions, sharedFilters: actions, outgoing: actions, catalogs: actions, localization: actions,
   }).optional(),
 })
 export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshot>
 
-export function canEditMetadata(snapshot?: WorkspaceSnapshot) {
-  const permissions = snapshot?.adminActions?.metadata
+export function canEditMetadata(snapshot?: WorkspaceSnapshot, section: 'metadata' | 'catalogs' = 'metadata') {
+  const permissions = snapshot?.adminActions?.[section]
   return snapshot?.canManage === true || !!permissions?.includes('read') && permissions.includes('update')
-}
-
-const cardSource = z.enum(['table', 'board', 'calendar', 'taskList', 'search', 'notification', 'relation', 'direct'])
-const cardMode = z.enum(['panel', 'expanded', 'dialog'])
-const openingPolicy = z.partialRecord(cardSource, z.strictObject({ view: cardMode.optional(), create: cardMode.optional() }))
-export type ViewSource = 'table' | 'board' | 'calendar' | 'other'
-
-// Keep the source in router history. A direct URL never implies that closing
-// a dialog can go back to a previous page inside this application.
-export function cardEntry(source: z.infer<typeof cardSource> | 'other', pushed = true) {
-  return { cardSource: source, cardBack: pushed }
-}
-const cardState = z.object({ cardSource: cardSource.or(z.literal('other')), cardBack: z.boolean() })
-
-export function recordOpening(snapshot: WorkspaceSnapshot | undefined, object: string, state: unknown, draft: boolean) {
-  const entry = cardState.safeParse(state).data
-  const origin = entry?.cardSource ?? 'direct'
-  // Directory rows and their direct links share one docked host even when
-  // a previous installation configured a modal for ordinary table views.
-  if (!draft && identityObjects.has(object) && (origin === 'table' || origin === 'direct')) {
-    return { origin, mode: 'panel' as const, back: false }
-  }
-  const policy = openingPolicy.safeParse(snapshot?.workspace.values['recordOpening.' + object]).data
-  const settings = origin === 'other' ? undefined : policy?.[origin]
-  const mode = settings?.[draft ? 'create' : 'view'] ?? (origin === 'relation' ? 'dialog' : 'panel')
-  return { origin, mode, back: !!entry?.cardBack && (origin === 'relation' || mode === 'dialog') }
 }
 
 const channel = z.object({ popup: z.boolean().catch(true), push: z.boolean().catch(true) })
@@ -81,26 +68,66 @@ const personalSettings = z.object({
   accentColor: z.enum(buttonPalettes).catch('blue'),
   kanbanColumnWidth: z.number().refine(n => widths.includes(n)).catch(300),
   taskDayStart: z.string().regex(dayStart).catch('09:00'),
+  firstDayOfWeek: z.enum(firstDaysOfWeek).catch('monday'),
   timeZone: z.string().refine(name => zones.includes(name)).catch(systemZone),
 })
 const phoneDefaults = z.object({
-  defaultCountry: z.string().transform(value => isSupportedCountry(value) ? value : undefined).optional().catch(undefined),
+  availableCountries: z.array(z.string()).catch([]).transform(codes => [...new Set(codes.filter(code => isSupportedCountry(code)))]),
+  defaultCountry: z.string().optional().catch(undefined),
   displayFormat: z.enum(phoneFormats).catch('national'),
-})
+}).transform(({ availableCountries, defaultCountry, displayFormat }) => ({
+  availableCountries, displayFormat,
+  defaultCountry: availableCountry(availableCountries, defaultCountry),
+}))
+const currencyDefaults = z.object({
+  availableCurrencies: z.array(z.string()).catch([]).transform(codes => [...new Set(codes.filter(code => currencyCodes.includes(code)))]),
+  defaultCurrency: z.string().optional().catch(undefined),
+}).transform(({ availableCurrencies, defaultCurrency }) => ({
+  availableCurrencies,
+  defaultCurrency: currencyChoices(availableCurrencies).find(code => code === defaultCurrency),
+}))
+export type CurrencyDefaults = z.infer<typeof currencyDefaults>
 export type PersonalSettings = z.infer<typeof personalSettings>
 export type PhoneDefaults = z.infer<typeof phoneDefaults>
 
-// Phone defaults belong to the instance. Never read them from personal overrides.
+export class LocaleConflict extends Error {}
+
+// Lists and defaults can be edited in different sessions. Validate their
+// merged values only for the affected pair, preserving old unrelated data.
+export function incompatibleDefaults(values: Partial<CurrencyDefaults & PhoneDefaults>, patch: object) {
+  const invalid: ('defaultCurrency' | 'defaultCountry')[] = []
+  if (('defaultCurrency' in patch || 'availableCurrencies' in patch) && values.defaultCurrency &&
+    !currencyChoices(values.availableCurrencies ?? []).includes(values.defaultCurrency)) invalid.push('defaultCurrency')
+  if (('defaultCountry' in patch || 'availableCountries' in patch) && values.defaultCountry &&
+    !availableCountry(values.availableCountries ?? [], values.defaultCountry)) invalid.push('defaultCountry')
+  return invalid
+}
+
+// Phone and currency defaults belong to the instance. Never read them from personal overrides.
 export function resolvePreferences(data?: WorkspaceSnapshot) {
   const shared = data?.workspace.values ?? {}
-  return { ...personalSettings.parse({ ...shared, ...data?.personal.values }), ...phoneDefaults.parse(shared) }
+  return { ...personalSettings.parse({ ...shared, ...data?.personal.values }), ...phoneDefaults.parse(shared), ...currencyDefaults.parse(shared) }
 }
 export const PreferencesContext = createContext(resolvePreferences())
 
+// A PUT and a background GET can finish in either order. Both responses
+// are complete snapshots. A format change can restart the personal revision.
+function newest(data: WorkspaceSnapshot, current?: WorkspaceSnapshot) {
+  if (!current) return data
+  if ((data.aclRevision ?? 0) < (current.aclRevision ?? 0) ||
+    data.workspace.revision < current.workspace.revision ||
+    data.workspace.formatVersion === current.workspace.formatVersion && data.personal.revision < current.personal.revision) return current
+  return data
+}
+
 export function workspaceQuery(subject?: string) {
+  const queryKey = ['web', 'workspace', subject]
   return {
-    ...quiet, queryKey: ['web', 'workspace', subject], staleTime: Infinity, refetchOnWindowFocus: false,
-    queryFn: async ({ signal }: { signal: AbortSignal }) => workspaceSnapshot.parse(await request('workspace', { method: 'GET' }, signal)),
+    ...quiet, queryKey, staleTime: Infinity, refetchOnWindowFocus: false,
+    queryFn: async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
+      const data = workspaceSnapshot.parse(await request('workspace', { method: 'GET' }, signal))
+      return newest(data, client.getQueryData<WorkspaceSnapshot>(queryKey))
+    },
   }
 }
 
@@ -114,7 +141,7 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
     scope: { id: 'workspace-preferences:' + subject },
     mutationFn: async ({ layer, patch, base }: {
       layer: 'workspace' | 'personal'
-      patch: Partial<PersonalSettings & PhoneDefaults> & {
+      patch: Partial<PersonalSettings & PhoneDefaults & CurrencyDefaults> & {
         navigation?: NavigationEntry[]
         sidebarFolders?: Record<string, boolean>
         cardExpanded?: boolean
@@ -145,12 +172,13 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
       const values = editThemeValues(current.values, patch)
       const revision = current.revision
       const shared = layer === 'workspace'
+      if (shared && incompatibleDefaults({ ...resolvePreferences(base), ...patch }, patch).length) throw new LocaleConflict()
       const body = shared ? { values, revision, formatVersion: base.workspace.formatVersion }
         : { values, revision, workspaceRevision: base.workspace.revision }
       const result = await request(shared ? 'admin/workspace' : 'workspace/preferences', { method: 'PUT', body, csrfToken })
       return workspaceSnapshot.parse(result)
     },
-    onSuccess: data => { client.setQueryData(queryKey, data) },
+    onSuccess: data => { client.setQueryData<WorkspaceSnapshot>(queryKey, current => newest(data, current)) },
   })
   return { read, save, values: resolvePreferences(read.data),
     conflict: save.error instanceof RecordRequestError && save.error.status === 409 }

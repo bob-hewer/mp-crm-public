@@ -6,7 +6,12 @@ const booking = 'ce9100b6-47f4-4d37-b6ee-000000000003'
 const slot = 'ce9100b6-47f4-4d37-b6ee-000000000004'
 const task = 'ce9100b6-47f4-4d37-b6ee-000000000005'
 const user = 'ce9100b6-47f4-4d37-b6ee-000000000006'
-const requestTask = { id: task, version: 5, values: { name: 'Demo session', status: 'open',
+const board = 'ce9100b6-47f4-4d37-b6ee-000000000007'
+const placement = { relationAccess: { board: { canOpen: true } } }
+const resources = (ids: string[]) => ({ items: [{ id: board, version: 1, values: {
+  resources: ids.map(id => ({ id, canOpen: true })), autoBooking: false,
+} }] })
+const requestTask = { id: task, version: 5, ...placement, values: { boardId: board, name: 'Demo session', status: 'open',
   requestedPerformers: [{ id: resource, name: 'Technician', canOpen: true }], requestedResources: [] } }
 const actions = ['read', 'update', 'create', 'relate', 'delete']
 const row = { id: resource, version: 3, values: { name: 'Technician', capacity: 2, timeZone: 'Europe/Moscow',
@@ -20,6 +25,13 @@ const descriptor = (object: string, keys: string[]) => ({ object, revision: 'r',
     settings: key === 'kind' ? { options: ['person', 'place', 'equipment'] } : {},
     attributes: [{ key, kind: 'text', role: 'value', sortable: true, operators: ['eq'] }],
   }])) })
+
+async function bookingCatalog(page: import('@playwright/test').Page) {
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: ['Task', 'TaskBoard', 'Booking', 'Occupancy', 'PlanningResource'].map(object => ({
+      object, navigation: object === 'PlanningResource', actions: object === 'Task' ? actions : ['read'],
+    })) } }))
+}
 
 test.beforeEach(async ({ page, iam }) => {
   iam.state = 'authenticated'
@@ -47,6 +59,7 @@ test.beforeEach(async ({ page, iam }) => {
         } })
       }
       case '/PlanningResource/views': return send(views)
+      case '/TaskBoard/query': return send(resources([resource]))
       case '/PlanningResource/query': return send({ items: [row] })
       case '/PlanningResource/' + resource: return send(row)
       case '/PlanningResource/capabilities': return send({ revision: 'r', items: [{ id: resource, version: 3, actions }] })
@@ -164,7 +177,16 @@ test('imported task card keeps requests separate from bookings and allows one bo
     saved = { start: body.start, end: body.end }
     return route.fulfill({ status: 201, json: { id: booking, version: 1, values: {} } })
   })
+  let allowed: string[] = []
+  await page.route('**/api/web/records/TaskBoard/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ id: board, fields: ['resources', 'autoBooking'] })
+    return route.fulfill({ json: resources(allowed) })
+  })
   await page.goto('/crm/Task/record/' + task)
+  await expect(page.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Demo session')
+  await expect(page.getByRole('tab', { name: 'Resources' })).toHaveCount(0)
+  allowed = [resource]
+  await page.reload()
   await page.getByRole('tab', { name: 'Resources' }).click()
   const section = page.getByRole('tabpanel', { name: 'Resources' })
   await expect(section).toContainText('Technician')
@@ -174,9 +196,11 @@ test('imported task card keeps requests separate from bookings and allows one bo
   await section.getByRole('button', { name: 'New booking' }).click()
   const form = page.getByRole('dialog', { name: 'New booking' })
   await expect(form).toContainText('Demo session')
-  await expect(form.getByRole('combobox', { name: 'Unscheduled task' })).toHaveCount(0)
-  await form.getByRole('combobox', { name: 'Performer' }).click()
-  await page.getByRole('option', { name: 'Technician' }).click()
+  await expect(form.getByRole('combobox', { name: 'Task awaiting booking' })).toHaveCount(0)
+  const sync = form.getByRole('switch', { name: 'Sync task assignee' })
+  await expect(sync).not.toBeChecked()
+  await sync.click()
+  await expect(form.getByRole('combobox', { name: 'Performer' })).toContainText('Technician')
   await form.getByRole('textbox', { name: 'Booking name' }).fill('Sound check')
   await form.getByRole('button', { name: 'Check availability' }).click()
   await form.getByRole('button', { name: 'Reserve', exact: true }).click()
@@ -194,11 +218,13 @@ test('imported task card keeps requests separate from bookings and allows one bo
 })
 
 test('booking choices distinguish roles by folder and omit ongoing work', async ({ page }) => {
+  await bookingCatalog(page)
   const project = 'ce9100b6-47f4-4d37-b6ee-000000000011'
   const mix = 'ce9100b6-47f4-4d37-b6ee-000000000012'
   const studio = 'ce9100b6-47f4-4d37-b6ee-000000000013'
   const projectRole = 'ce9100b6-47f4-4d37-b6ee-000000000014'
   const mixRole = 'ce9100b6-47f4-4d37-b6ee-000000000015'
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: resources([resource, mixRole]) }))
   const category = (id: string, name: string, requiresPresence: boolean) => ({
     id, version: 1, values: { name, kind: 'person', requiresPresence },
   })
@@ -210,6 +236,7 @@ test('booking choices distinguish roles by folder and omit ongoing work', async 
     category(project, 'Arranging', false), category(mix, 'Mixing', true), category(studio, 'Recording', true),
   ] } }))
   await page.route('**/api/web/records/PlanningResource/query', route => route.fulfill({ json: { items: [
+    { ...row, id: task, bookingRestricted: true, values: { ...row.values, name: 'Forbidden role' } },
     profession(projectRole, project), profession(mixRole, mix, false), profession(resource, studio),
   ] } }))
   await page.route('**/api/web/planning/calendar', route => {
@@ -217,7 +244,7 @@ test('booking choices distinguish roles by folder and omit ongoing work', async 
     return route.fulfill({ json: { items: [] } })
   })
   await page.route('**/api/web/planning/backlog', route => route.fulfill({ json: {
-    items: [{ id: task, version: 5, values: { name: 'Recording' } }],
+    items: [{ id: task, version: 5, ...placement, values: { boardId: board, name: 'Recording' } }],
   } }))
   await page.goto('/crm/PlanningResource')
   await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
@@ -229,9 +256,10 @@ test('booking choices distinguish roles by folder and omit ongoing work', async 
   const manual = page.getByRole('option', { name: 'Mixing · Alex' })
   await expect(manual).toBeVisible()
   await expect(page.getByRole('option', { name: /Arranging/ })).toHaveCount(0)
+  await expect(page.getByRole('option', { name: /Forbidden role/ })).toHaveCount(0)
   await manual.click()
   if (await manual.isVisible()) await page.keyboard.press('Escape')
-  await form.getByRole('combobox', { name: 'Unscheduled task' }).click()
+  await form.getByRole('combobox', { name: 'Task awaiting booking' }).click()
   await page.getByRole('option', { name: 'Recording', exact: true }).click()
   await form.getByRole('combobox', { name: 'Performer' }).click()
   await expect(page.getByRole('option', { name: 'Mixing · Alex' })).toBeVisible()
@@ -239,6 +267,7 @@ test('booking choices distinguish roles by folder and omit ongoing work', async 
 })
 
 test('resource calendar finds a new interval and assigns the selected performer to a backlog task', async ({ page }) => {
+  await bookingCatalog(page)
   let start: number | undefined
   let allowed = false
   let saved = false
@@ -246,7 +275,8 @@ test('resource calendar finds a new interval and assigns the selected performer 
     const request = route.request()
     const body = request.postDataJSON()
     if (request.url().endsWith('/calendar')) return route.fulfill({ json: { items: [] } })
-    if (request.url().endsWith('/backlog')) return route.fulfill({ json: { items: [{ id: task, version: 5, values: { name: 'Draft' } }] } })
+    if (request.url().endsWith('/backlog')) return route.fulfill({ json: { items: [{ id: task, version: 5, ...placement, values: { boardId: board, name: 'Draft',
+      start: '2026-03-02T10:00:00Z', end: '2026-03-02T11:00:00Z' } }] } })
     if (request.url().endsWith('/availability')) {
       start ??= Date.parse(body.start) + 3600000
       expect(body.requirements).toEqual([{ resourceId: resource, quantity: 1 }])
@@ -265,7 +295,7 @@ test('resource calendar finds a new interval and assigns the selected performer 
   await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
   await page.getByRole('button', { name: 'New booking' }).click()
   const form = page.getByRole('dialog')
-  await form.getByRole('combobox', { name: 'Unscheduled task' }).click()
+  await form.getByRole('combobox', { name: 'Task awaiting booking' }).click()
   await page.getByRole('option', { name: 'Draft' }).click()
   await form.getByRole('combobox', { name: 'Performer' }).click()
   await page.getByRole('option', { name: 'Technician' }).click()
@@ -274,6 +304,8 @@ test('resource calendar finds a new interval and assigns the selected performer 
   const submit = form.getByRole('button', { name: 'Reserve', exact: true })
   await check.click()
   await expect(form).toContainText('Available starts')
+  await expect(form.getByRole('button', { name: 'Keep in backlog' })).toBeVisible()
+  expect(start).toBe(Date.parse('2026-03-02T11:00:00Z'))
   await expect(submit).toBeDisabled()
   await form.getByRole('button', { name: /\d{4}/ }).click()
   await check.click()
@@ -297,7 +329,7 @@ test('resource calendar reloads the full booking, preserves the performer and ed
   const occupancy = () => ({ id: slot, version, values: { name: 'Session', bookingId: booking, resourceId: resource, quantity, ...dates },
     relationAccess: { booking: { canOpen: true }, resource: { canOpen: true } } })
   await page.route('**/api/web/records/Booking/' + booking, route => route.fulfill({ json: current() }))
-  await page.route('**/api/web/records/Task/' + task, route => route.fulfill({ json: { id: task, version: 8, values: { name: 'Design' } } }))
+  await page.route('**/api/web/records/Task/' + task, route => route.fulfill({ json: { id: task, version: 8, ...placement, values: { boardId: board, name: 'Design' } } }))
   await page.route('**/api/web/records/Occupancy/query', route => {
     expect(route.request().postDataJSON().filter).toEqual({ op: 'has', field: 'booking', value: booking })
     return route.fulfill({ json: { items: [occupancy()] } })
@@ -330,4 +362,78 @@ test('resource calendar reloads the full booking, preserves the performer and ed
   await page.getByRole('button', { name: 'Release booking' }).click()
   await expect(page.getByText('Booking released.')).toBeVisible()
   expect(released).toBe(true)
+})
+
+test('dragging a task from the booking backlog proposes the chosen slot without changing the requested dates until confirmed', async ({ page }) => {
+  await bookingCatalog(page)
+  await page.clock.setFixedTime(new Date('2026-06-02T09:00:00Z'))
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} },
+    personal: { revision: 1, values: { timeZone: 'Europe/Moscow' } }, canManage: false,
+  } }))
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: resources([resource, shift]) }))
+  await page.route('**/api/web/records/PlanningResource/query', route => route.fulfill({ json: { items: [
+    row, { ...row, id: slot, values: { ...row.values, name: 'Off board', showInCalendar: false } },
+    { ...row, id: shift, bookingRestricted: true, values: { ...row.values, name: 'Restricted' } },
+  ] } }))
+  const wanted = { ...requestTask, values: { ...requestTask.values, start: '2026-06-03T13:15:00Z', end: '2026-06-03T14:45:00Z' } }
+  let saved = false
+  await page.route('**/api/web/planning/**', route => {
+    const request = route.request()
+    const body = request.postDataJSON()
+    if (request.url().endsWith('/calendar')) return route.fulfill({ json: { items: [] } })
+    if (request.url().endsWith('/backlog')) return route.fulfill({ json: { items: saved ? [] : [wanted] } })
+    if (request.url().endsWith('/availability')) {
+      expect(body).toMatchObject({ start: '2026-06-02T07:00:00.000Z', durationSeconds: 5400, requirements: [{ resourceId: resource, quantity: 1 }] })
+      return route.fulfill({ json: [{ start: body.start, end: body.end }] })
+    }
+    expect(request.url()).toContain('/reservations/create')
+    expect(body).toMatchObject({ taskId: task, taskVersion: 5, name: 'Practice', start: '2026-06-02T07:00:00.000Z',
+      end: '2026-06-02T08:30:00.000Z', allocations: [{ resourceId: resource, resourceVersion: 3, quantity: 1 }] })
+    saved = true
+    return route.fulfill({ status: 201, json: { id: booking, version: 1, values: {} } })
+  })
+  await page.goto('/crm/PlanningResource')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  const queue = page.getByRole('complementary', { name: 'Booking backlog' })
+  const card = queue.getByRole('button', { name: 'Demo session' })
+  await expect(queue).toContainText('4:15')
+  const drop = async () => {
+    const lane = page.locator('.crm-calendar [data-time="10:00:00"]').last()
+    await lane.scrollIntoViewIfNeeded()
+    const source = (await card.boundingBox())!
+    const target = (await lane.boundingBox())!
+    // Scheduler measures the slot behind the resource column hit surface.
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(target.x + target.width / 2, target.y + 2, { steps: 16 })
+    await page.mouse.up()
+  }
+  await drop()
+  const form = page.getByRole('dialog', { name: 'New booking' })
+  await expect(form.getByRole('group', { name: 'Technician' })).toBeVisible()
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await expect(card).toBeVisible()
+  await expect(queue).toContainText('4:15')
+  expect(saved).toBe(false)
+  await page.setViewportSize({ width: 390, height: 720 })
+  await card.press('Enter')
+  await expect(form.getByRole('group', { name: 'Technician' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(form).toHaveCount(0)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await drop()
+  await form.getByRole('combobox', { name: 'Resources', exact: true }).click()
+  await expect(page.getByRole('option', { name: 'Technician' })).toBeVisible()
+  await expect(page.getByRole('option', { name: /Off board|Restricted/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await form.getByRole('textbox', { name: 'Booking name' }).fill('Practice')
+  await form.getByRole('button', { name: 'Check availability' }).click()
+  const reserve = form.getByRole('button', { name: 'Reserve', exact: true })
+  await expect(reserve).toBeEnabled()
+  expect(saved).toBe(false)
+  await reserve.click()
+  await expect(form).toHaveCount(0)
+  await expect(queue).toContainText('No tasks awaiting booking')
+  expect(saved).toBe(true)
 })
