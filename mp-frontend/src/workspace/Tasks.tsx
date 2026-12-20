@@ -50,12 +50,12 @@ const TaskGantt = lazy(() => import('./TaskGantt').then(module => ({ default: mo
 
 type Props = {
   dark: boolean; csrfToken: string; scope: string; open: (id: string) => void
-  weekStart?: WeekStart; boardRequested?: boolean; onBoardOpened?: () => void
+  assignments?: ReactNode; weekStart?: WeekStart; boardRequested?: boolean; onBoardOpened?: () => void
   catalog?: CatalogItem[]; preferences?: WorkspacePreferences; createAction?: ReactNode
 }
 type Setup = CatalogItem & { object: typeof taskObjects[number] }
 
-export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences, createAction,
+export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, createAction,
   weekStart = 'monday', boardRequested, onBoardOpened }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const primitive = usePrimitiveLabels(i18n.locale === 'ru' ? 'ru' : 'en')
@@ -335,12 +335,13 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
       </CalendarToolbarContext>
     </Tabs.Panel>}
     <Tabs.Panel value="list" className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
+      {assignments}
       {plan.feedback}
       {completion.error && <Alert dark={dark} tone="error" title={completion.error instanceof RecordRequestError && completion.error.issues.length
         ? taskIssueText(completion.error.issues, i18n) : problem(completion.error)} />}
       {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
       {loadState ?? <>
-        <RecordList {...listProps} compactTree onRowOpen={openTask} key={scope} label={t('tasks')} emptyLabel={text('empty')}
+        {(!assignments || !!rows.length) && <RecordList {...listProps} compactTree onRowOpen={openTask} key={scope} label={t('tasks')} emptyLabel={text('empty')}
           data={completion.pending.size ? rows.map(completion.project) : rows} rowId={row => row.id}>
           {(row, branch) => {
             const actions = commands(row)
@@ -360,7 +361,7 @@ export function Tasks({ dark, csrfToken, scope, open, catalog = [], preferences,
                 trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending} />} />}
             </>
           }}
-        </RecordList>
+        </RecordList>}
         {result.hasNextPage && <ButtonControl label={t('more')} appearance={action} disabled={result.isFetching} onClick={more} />}
       </>}
     </Tabs.Panel>

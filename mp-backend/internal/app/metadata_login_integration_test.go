@@ -100,6 +100,8 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	}
 
 	call("GET", manager, "", nil, 401, nil)
+	const transfers = "/api/web/admin/configuration/history"
+	call("GET", transfers, "", nil, 401, nil)
 	var availability struct{ FirstAdminAvailable bool }
 	call("GET", auth+"register", "", nil, 200, &availability)
 	if !availability.FirstAdminAvailable {
@@ -278,6 +280,24 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 	}
 	checkInvoice()
+	// The editor replaces complete definitions, including both card fields.
+	// A second tab must observe the new revision before editing other flags.
+	switches := func(card, flags bool) string {
+		return fmt.Sprintf(`{"settings":{"priorityField":"rank","priorityEnabled":%[1]t,"calendarEnabled":%[1]t,
+			"scheduleStartField":"start"},"fields":{"start":{"type":"datetime"},
+			"rank":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":%[2]q}}},
+			"description":{"type":"rich_text","settings":{"presentation":{"create":%[3]t,"compact":%[3]t,"detail":%[3]t}}},
+			"checklist":{"type":"checklist","settings":{"presentation":{"create":%[3]t,"compact":%[3]t,"detail":%[3]t}}}}}`,
+			flags, metadata.FieldCatalogID("Task", "priority"), card)
+	}
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Activity", switches(true, true)), 200, &saved)
+	stale := saved.Revision
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Activity", switches(false, true)), 200, &saved)
+	call("POST", manager, session.CSRFToken, save(stale, "Activity", switches(true, false)), 409, nil)
+	if got := getView(); got.Revision != saved.Revision || got.Revision == stale {
+		t.Fatal("concurrent save changed the accepted revision")
+	}
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Activity", switches(false, false)), 200, &saved)
 	// The collection picker consumes the browser schema, including the
 	// schedule bindings on an instance object with custom scalar names.
 	const order = `{"settings":{"tasksEnabled":true,"scheduleStartField":"scheduleStart",
@@ -340,6 +360,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		t.Fatal("restored session lost its durable subject")
 	}
 	restored := getView()
+	checkActivitySettings(t, restored)
 	checkOrderPresentation()
 	checkProgram(restored)
 	checkInvoice()
@@ -406,9 +427,10 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	}
 	client.Jar = memberJar
 	memberPassword := rand.Text()
+	memberLogin := marshal(map[string]string{"login": invitedLogin, "password": memberPassword})
 	call("POST", auth+"register", "", marshal(map[string]string{"login": invitedLogin, "password": memberPassword, "invitationKey": key}), 201, nil)
 	call("POST", auth+"login/challenge", "", nil, 200, &challenge)
-	call("POST", auth+"login", challenge.CSRFToken, marshal(map[string]string{"login": invitedLogin, "password": memberPassword}), 200, &session)
+	call("POST", auth+"login", challenge.CSRFToken, memberLogin, 200, &session)
 	call("GET", auth+"session", "", nil, 200, &who)
 	if who.SubjectID == "" || who.SubjectID == uid || who.SubjectID == iam.SystemUserID {
 		t.Fatal("invited account did not receive its own browser session")
@@ -416,6 +438,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	call("GET", "/api/web/admin/acl/roles/general", "", nil, 403, nil)
 	call("PUT", "/api/web/admin/acl/roles/general", session.CSRFToken, []byte(`{}`), 403, nil)
 	call("GET", manager, "", nil, 403, nil)
+	call("GET", transfers, "", nil, 403, nil)
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "UnpublishedByMember", spec), 403, nil)
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)
@@ -493,6 +516,12 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		testBrowserPush(t, admin, member)
 		testBrowserProfiles(t, admin, member)
 	})
+	t.Run("CRM and personal time zones across sessions", func(t *testing.T) {
+		admin, member := *browser, *browser
+		admin.t, member.t = t, t
+		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+		testBrowserTimeZones(t, admin, member, credentials, memberLogin)
+	})
 	t.Run("delegated administrative settings", func(t *testing.T) {
 		admin, member := *browser, *browser
 		admin.t, member.t = t, t
@@ -505,7 +534,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
 		member := *browser
 		member.t = t
-		testLoginRestrictions(t, admin, member, credentials, marshal(map[string]string{"login": invitedLogin, "password": memberPassword}), uid)
+		testLoginRestrictions(t, admin, member, credentials, memberLogin, uid)
 	})
 	// An existing browser cookie cannot continue authenticating a User whose
 	// stored identity type no longer permits browser login.
@@ -616,4 +645,44 @@ func TestResourcePolicySourcesSurvivePublisherRestart(t *testing.T) {
 	// are available even after all publisher instances were closed.
 	write(files, "{broken")
 	run(2, true)
+}
+
+func checkActivitySettings(t *testing.T, view metadata.ManagerView) {
+	t.Helper()
+	for _, object := range view.Objects {
+		if object.Key != "Activity" {
+			continue
+		}
+		property := func(properties []metadata.ManagerProperty, key string) json.RawMessage {
+			for _, property := range properties {
+				if property.Path == "/settings/"+key {
+					return property.Value
+				}
+			}
+			t.Fatalf("missing setting %s", key)
+			return nil
+		}
+		for _, key := range []string{"priorityEnabled", "calendarEnabled"} {
+			if string(property(object.Properties, key)) != "false" {
+				t.Fatal("lost switch", key)
+			}
+		}
+		for _, key := range []string{"description", "checklist"} {
+			i := slices.IndexFunc(object.Fields, func(field metadata.ManagerFieldView) bool { return field.Key == key })
+			if i < 0 {
+				t.Fatal("missing field", key)
+			}
+			var presentation map[string]bool
+			if err := json.Unmarshal(property(object.Fields[i].Properties, "presentation"), &presentation); err != nil {
+				t.Fatal(err)
+			}
+			for _, mode := range []string{"create", "compact", "detail"} {
+				if enabled, ok := presentation[mode]; !ok || enabled {
+					t.Fatal("lost card visibility", key, mode)
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("missing Activity after restart")
 }

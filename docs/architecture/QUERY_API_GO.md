@@ -476,7 +476,9 @@ An empty page still has an end frame. Only advance after receiving that frame. F
 
 Send `{"search":"invoice","limit":5}` to either search route. The title substring in `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
 
-Results are ordered by object key and then ID. Search skips objects marked `serviceOnly` in the [catalog](#object-catalog-and-row-actions) and objects without a searchable, permitted title. A [query for one object](#query-one-object) can still match a service object's title. Each `items[].row` contains the ID, version and only the title in `values`. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it.
+Both routes require a searchable, permitted title. `POST /api/web/search` includes `Task` alongside ordinary objects and skips other [service-only objects](#object-catalog-and-row-actions). Each request checks module, object, row and title access, including [private list visibility](GO_TASKS.md#visibility-and-assignments), before applying the shared limit. `POST /api/v1/search` excludes all service-only objects from title results. A [query for one object](#query-one-object) can still match a service object's title on either route.
+
+Results are ordered by object key and then ID. Each `items[].row` contains the ID, version and only the title in `values`. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it with current permissions.
 
 ```json
 {

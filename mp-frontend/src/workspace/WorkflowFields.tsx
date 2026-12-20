@@ -1,7 +1,7 @@
 import { useLingui } from '@lingui/react'
 import { IconArrowRight, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useContext, useState, type ComponentProps } from 'react'
+import { createContext, useContext, useLayoutEffect, useState, type ComponentProps } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
@@ -207,9 +207,21 @@ export function AddKey({ dark, label, keys, add }: Props & { keys: string[]; add
   </div>
 }
 
+// Names and options only enter the saved definition when the user clicks Add.
+// Several option rows or nested columns can have unfinished input at once.
+export const PendingParameter = createContext<(() => () => void) | null>(null)
+
+function useParameterInput() {
+  const input = useState('')
+  const register = useContext(PendingParameter)
+  const pending = !!input[0]
+  useLayoutEffect(() => pending ? register?.() : undefined, [pending, register])
+  return input
+}
+
 function ParameterOptions({ dark, value, change }: { dark: boolean } & Editable<string[]>) {
   const { action, w } = useWorkflowLabels(dark)
-  const [text, enter] = useState('')
+  const [text, enter] = useParameterInput()
   const option = text.trim()
   return <>
     {value.map(name => <div key={name} className="flex items-center justify-between gap-1">
@@ -229,7 +241,7 @@ export function ParameterFields({ dark, value, change, objects, reserved = [], c
   dark: boolean; objects?: CatalogItem[]; reserved?: string[]; columns?: boolean
 } & Editable<Parameters>) {
   const { action, w, i18n } = useWorkflowLabels(dark)
-  const [title, rename] = useState('')
+  const [title, rename] = useParameterInput()
   const keys = new Set([...Object.keys(value), ...reserved])
   const base = columns ? 'column' : 'parameter'
   let n = 1

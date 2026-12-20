@@ -7,7 +7,8 @@ import { CatalogChoices, CatalogDialog } from '../ui/CatalogDialog'
 import { legacyPriority, optionLabel, tagLabel, type CatalogOption, type CatalogValue } from '../ui/catalog-model'
 import { Hint } from '../ui/Hint'
 import { RecordTable } from '../ui/records/RecordTable'
-import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
+import { BuilderDirectory, useBuilderSearch } from './BuilderCatalog'
+import { Choice, useBuilderLabels } from './BuilderFields'
 import { catalogLabels, objectValue, priorityCatalog, saveOptionCatalog, setting, type Manager, type Settings } from './builder-model'
 import { quiet, useSubject } from './runtime'
 import { saveTagCatalog, storeTagCatalog, type TagCatalog } from './tag-catalog'
@@ -34,7 +35,8 @@ export function catalogOptions(entries: Value[]): CatalogOption[] {
 function catalogSummary(entries: Value[], locale: string, priority = false, caption = optionLabel) {
   const options = catalogOptions(entries).filter(option => !priority || !legacyPriority(option))
   return {
-    names: options.map(entry => caption(entry, locale)).join(', '), keys: options.map(entry => entry.key),
+    names: options.map(entry => caption(entry, locale)).join(', '),
+    terms: options.flatMap(entry => [entry.key, entry.label, ...Object.values(entry.labels ?? {})]),
     active: options.filter(entry => entry.active !== false).length, total: options.length,
   }
 }
@@ -59,23 +61,26 @@ function catalogUsages(data: Pick<Manager, 'objects'>) {
 export function CatalogDirectory({ dark, data, open, canManage, tags }: {
   dark: boolean; data: Manager; open: (id: string) => void; canManage: boolean; tags?: TagCatalog
 }) {
-  const { action, b, t, i18n } = useBuilderLabels(dark)
-  const [query, search] = useState('')
+  const { primary, b, t, i18n } = useBuilderLabels(dark)
+  const { query, control } = useBuilderSearch(dark, 'catalogs')
   const usages = catalogUsages(data)
   const lists = Object.entries(data.optionCatalogs).map(([id, catalog]) => ({
     id, key: catalog.key ?? '', label: catalog.displayName || catalog.name, usages: usages.get(id) ?? [],
     ...catalogSummary(catalog.options, i18n.locale, priorityCatalog(catalog)),
   }))
   if (tags) lists.unshift({ id: 'tags', key: 'tags', label: b('tagCatalog'), usages: [b('allObjects')], ...catalogSummary(tags.items, i18n.locale, false, tagLabel) })
-  const rows = lists.filter(row => [row.label, row.id, row.key, row.names, ...row.keys, ...row.usages].join(' ').toLocaleLowerCase(i18n.locale)
-    .includes(query.trim().toLocaleLowerCase(i18n.locale)))
+  const pattern = query.trim().toLocaleLowerCase(i18n.locale)
+  const rows = lists.filter(row => {
+    const catalog = data.optionCatalogs[row.id]
+    return [row.label, row.id, row.key, catalog?.name, ...Object.values(catalog?.names ?? {}), row.names, ...row.terms, ...row.usages]
+      .join(' ').toLocaleLowerCase(i18n.locale).includes(pattern)
+  })
     .sort((a, b) => a.label.localeCompare(b.label, i18n.locale) || a.names.localeCompare(b.names, i18n.locale))
-  return <section className="grid gap-3">
+  return <BuilderDirectory dark={dark} label={i18n._('settings.catalogs')} controls={<>
+    {control}
+    {canManage && <ButtonControl label={b('addCatalog')} appearance={primary} leading={<IconPlus />} onClick={() => open('new')} />}
+  </>}>
     <p className="text-sm text-muted">{b(canManage ? 'optionCatalogHint' : 'readOnly')}</p>
-    <div className="flex flex-wrap items-end gap-3">
-      <div className="min-w-52 flex-1"><TextEntry dark={dark} label={b('findList')} required={false} value={query} change={search} /></div>
-      {canManage && <ButtonControl label={b('addCatalog')} appearance={action} leading={<IconPlus />} onClick={() => open('new')} />}
-    </div>
     <RecordTable data={rows} label={b('optionCatalogs')} emptyLabel={t('empty')} rowId={row => row.id}
       onRowOpen={row => open(row.id)} columns={[
         { id: 'name', header: b('listName'), accessorFn: row => row.label },
@@ -86,7 +91,7 @@ export function CatalogDirectory({ dark, data, open, canManage, tags }: {
             trigger={<span tabIndex={0}>{row.original.usages.length}</span>} /> : 0 },
         { id: 'key', header: b('listKey'), accessorFn: row => row.key || row.id },
       ]} />
-  </section>
+  </BuilderDirectory>
 }
 
 type CatalogEditor = {

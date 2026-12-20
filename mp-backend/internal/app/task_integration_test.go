@@ -39,3 +39,30 @@ func testTaskPlanReplay(t *testing.T, web, public recordHTTPFixture) {
 		t.Fatal("missing visible task", page)
 	}
 }
+
+func testTaskTitleSearch(t *testing.T, web, public recordHTTPFixture) {
+	web.T, public.T = t, t
+	web.idempotencyKey, public.idempotencyKey = "", ""
+	type body = map[string]any
+	var task, team records.Row
+	web.call("POST", web.recordsPath("Team"), body{"values": body{"name": "Delivery team"}}, 201, &team)
+	web.call("POST", web.recordsPath("Task"), body{"values": body{"name": "Confirm delivery"}}, 201, &task)
+	query := body{"search": "eLiVeRy"}
+	var browser, integration records.SearchPage
+	web.call("POST", "/api/web/search", query, 200, &browser)
+	if len(browser.Items) != 2 || browser.Items[0].Object != "Task" || browser.Items[0].Row.ID != task.ID ||
+		browser.Items[1].Object != "Team" || browser.Items[1].Row.ID != team.ID {
+		t.Fatal("browser search across tasks and CRM records", browser)
+	}
+	// Both transports can open the task, but only the browser includes
+	// service-only tasks alongside the regular object in title searches.
+	for _, client := range []recordHTTPFixture{web, public} {
+		if row := client.get("Task", task.ID); row.Values["name"] != "Confirm delivery" {
+			t.Fatal("missing task title", row)
+		}
+	}
+	public.call("POST", "/api/v1/search", query, 200, &integration)
+	if len(integration.Items) != 1 || integration.Items[0].Row.ID != team.ID {
+		t.Fatal("unexpected v1 title results", integration)
+	}
+}

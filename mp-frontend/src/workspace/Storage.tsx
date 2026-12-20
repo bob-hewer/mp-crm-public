@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { RecordList } from '../ui/records/RecordList'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
@@ -146,59 +146,54 @@ function ConnectionEditor({ dark, csrfToken, current, close, changed }: Props & 
       close()
     })
   }
-  return <Modal title={title} open onClose={() => { if (!busy) close() }}>
-    <form className="grid max-h-full w-xl max-w-full gap-3 overflow-auto p-3" autoComplete="off"
-      onSubmit={event => { event.preventDefault(); submit() }}>
-      <h2 className="font-semibold">{title}</h2>
-      <div className="grid gap-3" inert={busy}>
-        <TextEntry label={s('name')} value={name} dark={dark} change={setName} disabled={!!current} />
-        <Choice dark={dark} label={s('adapter')} value={type} items={adapters} display={s} disabled={!!current}
-          change={value => {
-            const next = adapters.find(item => item === value)
-            if (next && type !== next) {
-              setType(next); setOptions({}); setDirectory(''); setPage(undefined); setStack([]); setFailure(undefined)
-            }
-          }} />
-        {optionKeys[type].map(key => {
-          const secret = secrets.has(key)
-          return <CrmField key={key} standalone widthUnits="full" dark={dark} label={s(key)}
-            required={!optional.has(key)} fieldType={secret ? 'password' : 'short_text'}>
-            {control => <InputControl {...control} type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'}
-              value={options[key] ?? ''} onValueChange={value => { setOptions({ ...options, [key]: value }); setPage(undefined) }} />}
-          </CrmField>
-        })}
-        <TextEntry label={s('directory')} dark={dark} value={directory} required={false} change={setDirectory} />
-        {browse && <ButtonControl label={s('browse')} appearance={action} leading={<IconFolder />}
-          disabled={!options[drive ? 'service_account_credentials' : 'access_token']} onClick={() => browseFolders([])} />}
-        {page && <section className="grid gap-2">
-          <div className="flex items-center gap-1">
-            <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={!stack.length} onClick={() => browseFolders(stack.slice(0, -1))} />
-            <span className="truncate">{stack.map(item => item.name).join(' / ') || s(type)}</span>
-            <ButtonControl label={s('select')} appearance={action} disabled={drive && !stack.length}
-              onClick={() => select(stack.at(-1)?.id ?? '')} />
-          </div>
-          <div className="grid max-h-56 gap-1 overflow-y-auto">
-            {page.folders.map(item => <ButtonControl key={item.id} label={item.name} appearance={action} leading={<IconFolder />}
-              className="justify-start" onClick={() => browseFolders([...stack, item])} />)}
-            {page.nextCursor && <ButtonControl label={t('more')} appearance={action} onClick={() => browseFolders(stack, page.nextCursor)} />}
-          </div>
-          {(!drive || !!stack.length) && <>
-            <div className="flex items-end gap-1">
-              <TextEntry dark={dark} value={folderName} label={s('folder')} change={setFolderName} required={false} />
-              <ButtonControl label={s('createFolder')} appearance={action} disabled={!folderName.trim()}
-                onClick={() => browseFolders(stack, undefined, folderName.trim())} />
-            </div>
-            <p className="text-sm text-muted">{s('immediate')}</p>
-          </>}
-        </section>}
+  const dirty = name !== (current?.name ?? '') || type !== (current?.type ?? 'local') ||
+    !!directory || !!folderName || Object.values(options).some(Boolean)
+  return <SettingsDialog dark={dark} title={title} dirty={dirty} busy={busy} onClose={close} onSubmit={submit}
+    cancelLabel={t('cancel')} actions={
+      <ButtonControl label={s('save')} type="submit" appearance={primary} disabled={!ready || !name.trim() || !!page} />
+    }>
+    <TextEntry label={s('name')} value={name} dark={dark} change={setName} disabled={!!current} />
+    <Choice dark={dark} label={s('adapter')} value={type} items={adapters} display={s} disabled={!!current}
+      change={value => {
+        const next = adapters.find(item => item === value)
+        if (next && type !== next) {
+          setType(next); setOptions({}); setDirectory(''); setPage(undefined); setStack([]); setFailure(undefined)
+        }
+      }} />
+    {optionKeys[type].map(key => {
+      const secret = secrets.has(key)
+      return <CrmField key={key} standalone widthUnits="full" dark={dark} label={s(key)}
+        required={!optional.has(key)} fieldType={secret ? 'password' : 'short_text'}>
+        {control => <InputControl {...control} type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'}
+          value={options[key] ?? ''} onValueChange={value => { setOptions({ ...options, [key]: value }); setPage(undefined) }} />}
+      </CrmField>
+    })}
+    <TextEntry label={s('directory')} dark={dark} value={directory} required={false} change={setDirectory} />
+    {browse && <ButtonControl label={s('browse')} appearance={action} leading={<IconFolder />}
+      disabled={!options[drive ? 'service_account_credentials' : 'access_token']} onClick={() => browseFolders([])} />}
+    {page && <section className="grid gap-2">
+      <div className="flex items-center gap-1">
+        <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={!stack.length} onClick={() => browseFolders(stack.slice(0, -1))} />
+        <span className="truncate">{stack.map(item => item.name).join(' / ') || s(type)}</span>
+        <ButtonControl label={s('select')} appearance={action} disabled={drive && !stack.length}
+          onClick={() => select(stack.at(-1)?.id ?? '')} />
       </div>
-      {!!failure && <Alert tone="error" dark={dark} title={problem(failure)} />}
-      <div className="flex justify-end gap-2">
-        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />
-        <ButtonControl label={s('save')} type="submit" appearance={primary} disabled={!ready || !name.trim() || busy || !!page} />
+      <div className="grid max-h-56 gap-1 overflow-y-auto">
+        {page.folders.map(item => <ButtonControl key={item.id} label={item.name} appearance={action} leading={<IconFolder />}
+          className="justify-start" onClick={() => browseFolders([...stack, item])} />)}
+        {page.nextCursor && <ButtonControl label={t('more')} appearance={action} onClick={() => browseFolders(stack, page.nextCursor)} />}
       </div>
-    </form>
-  </Modal>
+      {(!drive || !!stack.length) && <>
+        <div className="flex items-end gap-1">
+          <TextEntry dark={dark} value={folderName} label={s('folder')} change={setFolderName} required={false} />
+          <ButtonControl label={s('createFolder')} appearance={action} disabled={!folderName.trim()}
+            onClick={() => browseFolders(stack, undefined, folderName.trim())} />
+        </div>
+        <p className="text-sm text-muted">{s('immediate')}</p>
+      </>}
+    </section>}
+    {!!failure && <Alert tone="error" dark={dark} title={problem(failure)} />}
+  </SettingsDialog>
 }
 
 export function Storage(props: Props & { canManage?: boolean; canRead?: boolean }) {
@@ -222,16 +217,18 @@ export function Storage(props: Props & { canManage?: boolean; canRead?: boolean 
   })
   const changed = async () => { if (canRead) await read.refetch() }
   async function removeConnection(target: Connection) {
+    if (busy) return
     setBusy(true)
     setFailure(undefined)
     try {
       await request(root + 'connections/' + target.id, { method: 'DELETE', csrfToken })
+      confirm(undefined)
       await changed()
     } catch (reason) { setFailure(reason) }
     finally { setBusy(false) }
   }
   const { assignments, connections } = canRead && read.data || { connections: [], assignments: [] }
-  const error = failure || read.error || check.error
+  const error = read.error || check.error
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-3xl gap-5">
       <div className="flex flex-wrap gap-2">
@@ -255,17 +252,16 @@ export function Storage(props: Props & { canManage?: boolean; canRead?: boolean 
               {item.type !== 'local' && <ButtonControl label={s('rotate')} appearance={action} onClick={() => edit(item)} />}
               <ButtonControl label={t('remove')} appearance={action}
                 disabled={busy || assignments.some(value => value.primaryId === item.id || value.replicaId === item.id)}
-                onClick={() => confirm(item)} />
+                onClick={() => { setFailure(undefined); confirm(item) }} />
             </>}
           </div>}
         </RecordList>}
       </section>}
       {canManage && editor && <ConnectionEditor {...props} current={editor === 'new' ? undefined : editor} close={() => edit(undefined)} changed={changed} />}
       <MessageDialog open={canManage && !!remove} dark={dark} size="md" tone="warning" title={s('delete') + ' ' + (remove?.name ?? '')}
-        onClose={() => confirm(undefined)} cancelLabel={t('cancel')} confirm={{ label: t('remove'), onClick: () => {
-          if (remove) void removeConnection(remove)
-          confirm(undefined)
-        } }} />
+        busy={busy} error={failure ? problem(failure) : undefined}
+        onClose={() => confirm(undefined)} cancelLabel={t('cancel')}
+        confirm={{ label: t('remove'), onClick: () => { if (remove) void removeConnection(remove) } }} />
     </div>
   </div>
 }

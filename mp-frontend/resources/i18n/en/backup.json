@@ -2,8 +2,6 @@
   "backup.title": "Archive import",
   "backup.scope": "Choose an MP_CRM v1 ZIP. Inspect the archive to transfer the whole system to a new installation or select individual sections to import.",
   "backup.exclusions": "Selective import transfers compatible object definitions and active business records. Existing records keep their values. An ID collision stops the import.",
-  "backup.transfer": "Export or import object definitions (JSON)",
-  "backup.file": "Configuration ZIP",
   "backup.invalidFile": "Choose one non-empty ZIP up to 128 MiB.",
   "backup.inspect": "Inspect archive",
   "backup.unsupported": "Excluded sections",

@@ -13,7 +13,10 @@ export type TableWindow = {
 export type ColumnStyle = { width?: number; pinned?: 'left' | 'right' }
 export type ColumnLayout = Record<string, ColumnStyle>
 
+export type TableScroll = { position?: { criteria?: string; page?: number; top: number; left: number } }
+
 export type VirtualTable = {
+  scroll?: TableScroll
   height: number
   rowHeight?: number
   /** Minimum automatic width for a virtualized flat column set. */
@@ -161,6 +164,26 @@ export function useTableWindow(
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = 0
   }, [options?.criteria, pageOffset])
+  // The subscription starts with no rows. Restore only after it has enough
+  // geometry to scroll, and only for the same query and page.
+  const memory = options?.scroll
+  const criteria = options?.criteria
+  const populated = rows.length > 0
+  useLayoutEffect(() => {
+    const element = viewport.current
+    if (!element || !memory || !populated) return
+    const saved = memory.position
+    if (saved && saved.criteria === criteria && saved.page === pageOffset) {
+      element.scrollTop = saved.top
+      element.scrollLeft = saved.left
+    }
+    const remember = () => {
+      memory.position = { criteria, page: pageOffset, top: element.scrollTop, left: element.scrollLeft }
+    }
+    remember()
+    element.addEventListener('scroll', remember)
+    return () => element.removeEventListener('scroll', remember)
+  }, [memory, populated, criteria, pageOffset])
   const [focus, setFocus] = useState<{ row?: string; column: string }>()
   const [margin, setMargin] = useState(0)
   const header = useCallback((element: HTMLTableSectionElement | null) => {

@@ -15,14 +15,19 @@ import (
 	"mpcrm/internal/iam"
 )
 
+type transferRepository interface {
+	transfer.Repository
+	transfer.History
+}
+
 // Check both grants before reading a configuration archive or selection.
-func (rt *Router) transferServices(w http.ResponseWriter, ctx context.Context, p iam.Principal) (transfer.Publisher, transfer.Repository, bool) {
+func (rt *Router) transferServices(w http.ResponseWriter, ctx context.Context, p iam.Principal) (transfer.Publisher, transferRepository, bool) {
 	publisher, ok := rt.metadataProvider.(transfer.Publisher)
 	if rt.records == nil || !ok || rt.isAdministrator == nil || rt.canAccessResource == nil {
 		reject(w, 503, "metadata_unavailable")
 		return nil, nil, false
 	}
-	repo, ok := rt.records.Repository.(transfer.Repository)
+	repo, ok := rt.records.Repository.(transferRepository)
 	if !ok {
 		reject(w, 503, "metadata_unavailable")
 		return nil, nil, false
@@ -59,51 +64,45 @@ func (rt *Router) legacyImport(w http.ResponseWriter, r *http.Request, p iam.Pri
 		reject(w, 400, "invalid_import")
 		return
 	}
-	if r.ContentLength > transfer.MaxCompressed {
-		reject(w, 413, "request_too_large")
-		return
+	kind := "legacy"
+	if choice.Restore {
+		kind = "restore"
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, transfer.MaxCompressed))
-	if err != nil {
-		var large *http.MaxBytesError
-		if errors.As(err, &large) {
-			reject(w, 413, "request_too_large")
-		} else {
-			reject(w, 400, "invalid_import")
+	runTransfer(w, ctx, repo, p, kind, digest != "", func(ctx context.Context) (any, error) {
+		if r.ContentLength > transfer.MaxCompressed {
+			return nil, &http.MaxBytesError{Limit: transfer.MaxCompressed}
 		}
-		return
-	}
-	archive, err := transfer.Decode(data)
-	if err != nil {
-		reject(w, 400, "invalid_archive")
-		return
-	}
-	if strings.HasSuffix(r.URL.Path, "/sections") {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, transfer.MaxCompressed))
+		if err != nil {
+			var large *http.MaxBytesError
+			if errors.As(err, &large) {
+				return nil, large
+			}
+			return nil, records.ErrInvalid
+		}
+		archive, err := transfer.Decode(data)
+		if err != nil {
+			return nil, errInvalidArchive
+		}
+		if !strings.HasSuffix(r.URL.Path, "/sections") {
+			return archive.Process(ctx, p, choice, digest, publisher, repo)
+		}
 		if r.URL.RawQuery != "" {
-			reject(w, 400, "invalid_import")
-			return
+			return nil, records.ErrInvalid
 		}
 		inventory, _, err := archive.Select(publisher.Snapshot(), p.SubjectID, choice, "")
 		if err != nil {
-			reject(w, 503, "metadata_unavailable")
-			return
+			return nil, records.ErrUnavailable
 		}
-		reply(w, 200, struct {
+		return struct {
 			RestoreAvailable bool     `json:"restoreAvailable"`
 			Selected         []string `json:"selected"`
 			Unsupported      []string `json:"unsupported"`
-		}{archive.RestoreAvailable(), inventory.Selected, inventory.Unsupported})
-		return
-	}
-	result, err := archive.Process(ctx, p, choice, digest, publisher, repo)
-	if choice.Restore {
-		if code := restoreConflictCode(err); code != "" {
-			reject(w, http.StatusConflict, code)
-			return
-		}
-	}
-	transferReply(w, result, err)
+		}{archive.RestoreAvailable(), inventory.Selected, inventory.Unsupported}, nil
+	})
 }
+
+var errInvalidArchive = errors.New("invalid ZIP archive")
 
 func restoreConflictCode(err error) string {
 	switch {
@@ -122,24 +121,47 @@ func restoreConflictCode(err error) string {
 	}
 }
 
-func transferReply(w http.ResponseWriter, result any, err error) {
+func transferProblem(kind string, err error) (int, string) {
+	if kind == "restore" {
+		if code := restoreConflictCode(err); code != "" {
+			return http.StatusConflict, code
+		}
+	}
+	var large *http.MaxBytesError
 	switch {
 	case err == nil:
-		reply(w, 200, result)
+		return 200, ""
+	case errors.As(err, &large):
+		return 413, "request_too_large"
+	case errors.Is(err, errInvalidArchive):
+		return 400, "invalid_archive"
 	case errors.Is(err, metadata.ErrRevisionConflict), errors.Is(err, records.ErrConflict):
-		reject(w, 409, "import_conflict")
+		return 409, "import_conflict"
 	case errors.Is(err, metadata.ErrChangeForbidden), errors.Is(err, records.ErrForbidden):
-		reject(w, 403, "metadata_forbidden")
+		return 403, "metadata_forbidden"
 	case errors.Is(err, records.ErrNotFound):
-		reject(w, 400, "missing_import_dependency")
+		return 400, "missing_import_dependency"
 	case errors.Is(err, metadata.ErrInvalidChange), errors.Is(err, records.ErrInvalid):
-		reply(w, 400, struct {
-			Error  string               `json:"error"`
-			Issues []records.FieldError `json:"issues,omitempty"`
-		}{"invalid_import", records.ValidationIssues(err)})
+		return 400, "invalid_import"
 	default:
-		reject(w, 503, "metadata_unavailable")
+		return 503, "metadata_unavailable"
 	}
+}
+
+func transferReply(w http.ResponseWriter, kind string, result any, err error) {
+	status, code := transferProblem(kind, err)
+	if err == nil {
+		reply(w, 200, result)
+		return
+	}
+	if code != "invalid_import" {
+		reject(w, status, code)
+		return
+	}
+	reply(w, status, struct {
+		Error  string               `json:"error"`
+		Issues []records.FieldError `json:"issues,omitempty"`
+	}{code, records.ValidationIssues(err)})
 }
 
 func archiveOptions(query string, apply bool) (transfer.Selection, string, bool) {

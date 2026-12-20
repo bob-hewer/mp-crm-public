@@ -1,73 +1,101 @@
 import { IconRestore } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 import { getCountries, getCountryCallingCode } from 'react-phone-number-input'
+import { Link } from 'react-router'
 import type { useEntryPreferences } from '../entry-preferences'
 import { editThemeValues } from '../theme'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
+import { calendarFormats } from '../ui/calendar-values'
 import { CalendarControl } from '../ui/CalendarControl'
 import { ComboboxControl } from '../ui/ChoiceControls'
 import { CrmField } from '../ui/CrmField'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { buttonPalettes } from '../ui/order-theme'
-import { PaletteChoice } from '../ui/shell/ShellPalettes'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Appearance } from './Appearance'
 import { resetShell } from './appearance-model'
 import { Choice, useBuilderLabels } from './BuilderFields'
 import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
+import { usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
+import { PreferenceFeedback } from './PreferenceFeedback'
+import { usePreferenceAutosave } from './usePreferenceAutosave'
+import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
 import {
   dayStart, phoneFormats, resolvePreferences, systemZone, widths, zones,
-  type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
+  type WorkspaceSnapshot, type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
 } from './preferences'
 
 type Props = {
-  general: boolean
+  page: 'general' | 'preferences' | 'notifications'
   csrfToken: string
   appearance: ReturnType<typeof useEntryPreferences>
   preferences: ReturnType<typeof useWorkspacePreferences>
 }
 
-function PhoneSettings({ preferences, appearance }: Omit<Props, 'general' | 'csrfToken'>) {
+function TimeZoneField({ dark, title, value, fallback, change }: {
+  dark: boolean; title: string; value?: string; fallback: string; change: (timeZone?: string) => void
+}) {
+  const { t } = useBuilderLabels(dark)
+  return <CrmField standalone dark={dark} label={title} fieldType="enum" widthUnits="full">
+    {control => <ComboboxControl {...control} width="full" items={[fallback, ...zones]}
+      value={value ?? fallback} emptyLabel={t('empty')}
+      onValueChange={next => { if (next) change(next === fallback ? undefined : next) }} />}
+  </CrmField>
+}
+
+type SharedDefaults = PhoneDefaults & { timeZone?: string }
+
+function WorkspaceDefaults({ base, appearance, pending, save }: {
+  base: SharedDefaults; appearance: Props['appearance']; pending: boolean; save: (patch: Partial<SharedDefaults>) => void
+}) {
   const { dark, locale } = appearance
+  const target = useSettingTarget()
   const { i18n, primary } = useBuilderLabels(dark)
-  const { read, save, values } = preferences
-  const [draft, setDraft] = useState<PhoneDefaults>({ defaultCountry: values.defaultCountry, displayFormat: values.displayFormat })
+  // Shared edits enter the same revision and conflict checks only on explicit save.
+  const [patch, setPatch] = useState<Partial<SharedDefaults>>({})
+  const draft = { ...base, ...patch }
+  function change<K extends keyof SharedDefaults>(key: K, value: SharedDefaults[K]) {
+    const next = { ...patch, [key]: value }
+    if (value === base[key]) delete next[key]
+    setPatch(next)
+  }
   const label = (id: string) => i18n._('settings.' + id)
   const countries = new Intl.DisplayNames(locale, { type: 'region' })
   const options = getCountries().map(code => ({
     code, label: (countries.of(code) ?? code) + ' +' + getCountryCallingCode(code),
   })).sort((a, b) => a.label.localeCompare(b.label, locale))
-  const dirty = values.defaultCountry !== draft.defaultCountry || values.displayFormat !== draft.displayFormat
-  return <section className="grid gap-3">
-    <h2 className="font-semibold">{label('phones')}</h2>
-    <CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={label('region')}>
+  const dirty = Object.keys(patch).length > 0
+  useSettingsDraft(dirty)
+  return <section className="grid gap-3" inert={pending}>
+    <div ref={target('crmZone')}><TimeZoneField dark={dark} title={label('crmZone')} value={draft.timeZone}
+      fallback={label('browserDefault') + ' · ' + systemZone} change={zone => change('timeZone', zone)} /></div>
+    <h2 ref={target('phones')} className="font-semibold">{label('phones')}</h2>
+    <div ref={target('region')}><CrmField standalone dark={dark} widthUnits="full" fieldType="enum" label={label('region')}>
       {control => <ComboboxControl {...control} width="full" emptyLabel={label('noRegion')}
         items={[label('noRegion'), ...options.map(item => item.label)]}
         value={options.find(item => item.code === draft.defaultCountry)?.label ?? label('noRegion')}
         onValueChange={value => {
-          if (value) setDraft({ ...draft, defaultCountry: options.find(item => item.label === value)?.code })
+          if (value) change('defaultCountry', options.find(item => item.label === value)?.code)
         }} />}
-    </CrmField>
-    <Choice dark={dark} label={label('displayFormat')} value={draft.displayFormat} items={phoneFormats}
+    </CrmField></div>
+    <div ref={target('displayFormat')}><Choice dark={dark} label={label('displayFormat')} value={draft.displayFormat} items={phoneFormats}
       display={label} change={value => {
         const displayFormat = phoneFormats.find(item => item === value)
-        if (displayFormat) setDraft({ ...draft, displayFormat })
-      }} />
+        if (displayFormat) change('displayFormat', displayFormat)
+      }} /></div>
     <ButtonControl label={label('save')} appearance={primary} className="justify-self-end"
-      disabled={!dirty || save.isPending} onClick={() => {
-        if (read.data) save.mutate({ base: read.data, layer: 'workspace', patch: draft })
-      }} />
+      disabled={!dirty || pending} onClick={() => { save(patch); setPatch({}) }} />
   </section>
 }
 
-const modes = ['auto', 'desktop', 'mobile'] as const
-const personalKeys = ['interfaceMode', 'accentColor', 'kanbanColumnWidth', 'taskDayStart', 'timeZone', 'notifications'] as const
-export function Settings({ appearance, preferences, general, csrfToken }: Props) {
-  const { read, save, conflict } = preferences
+const interfaceKeys = ['interfaceMode', 'accentColor', 'kanbanColumnWidth', 'taskDayStart', 'timeZone'] as const
+export function Settings({ appearance, preferences, page, csrfToken }: Props) {
+  const target = useSettingTarget()
+  const general = page === 'general'
+  const { read, save } = preferences
   const { dark, locale } = appearance
   const { i18n, t, action, problem } = useBuilderLabels(dark)
   const notifications = usePersonalLabels(dark)
@@ -76,65 +104,82 @@ export function Settings({ appearance, preferences, general, csrfToken }: Props)
   const [reset, confirm] = useState(false)
   const [time, setTime] = useState<string>()
   const unsavedTheme = !!appearance.issue && Object.keys(appearance.issue.edit.patch).length > 0
-  useDraftGuard(time !== undefined || save.isPending || save.isError || unsavedTheme)
-  const data = read.data
+  const layer = general ? 'workspace' : 'personal'
+  const workspace = usePreferenceAutosave<WorkspaceSnapshot, Partial<PersonalSettings & PhoneDefaults>>(read.data, {
+    revision: data => data[layer].revision,
+    write: (base, patch) => save.mutateAsync({ layer, patch, base }),
+    read: async () => {
+      const fresh = await read.refetch({ throwOnError: true })
+      if (!fresh.data) throw fresh.error
+      return fresh.data
+    },
+    // Two first-time subscribers may start with no overrides. Compare each
+    // channel to the actual default instead of treating it as a new value.
+    values: (data, patch) => patch.notifications ?
+      { ...data.personal.values, notifications: resolvePreferences(data).notifications } : data[layer].values,
+  })
+  usePageAutosave(workspace.pending || time !== undefined, !!workspace.draft?.failure || time !== undefined)
+  useDraftGuard(save.isPending || unsavedTheme)
+  const { data, edit } = workspace
   if (!data) return read.isError ? <div className="grid justify-items-start gap-2 p-4">
     <Alert dark={dark} tone="error" title={label('unknownFormat')} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void read.refetch()} />
   </div> : <ShellLoading>{t('loading')}</ShellLoading>
   // Keep the proposed value through the request and a rejected revision.
   // A deleted override must fall through to the current workspace default.
-  const pending = (save.isPending || save.isError) && save.variables.layer === 'personal' ? save.variables.patch : {}
-  const values = resolvePreferences({ ...data, personal: { ...data.personal, values: editThemeValues(data.personal.values, pending) } })
-  const busy = save.isPending || read.isFetching
-  const edit = (patch: Partial<PersonalSettings>) => {
-    if (!busy) save.mutate({ layer: 'personal', patch, base: data })
-  }
-  async function reload(reapply: boolean) {
-    const previous = save.variables
-    const fresh = await read.refetch()
-    if (!fresh.data || fresh.isError) return
-    if (!reapply) setTime(undefined)
-    if (reapply && previous) save.mutate({ ...previous, base: fresh.data })
-    else save.reset()
-  }
+  const overrides = editThemeValues(data[layer].values, workspace.draft?.patch ?? {})
+  const values = resolvePreferences({ ...data, [layer]: { ...data[layer], values: overrides } })
   function setting(key: keyof PersonalSettings, title: string, field: ReactNode) {
-    return <div className="flex items-end gap-1">
+    const incomplete = key === 'taskDayStart' && time !== undefined
+    return <div ref={target(key)} className="flex items-end gap-1">
       <div className="min-w-0 flex-1">{field}</div>
-      <ButtonControl iconOnly leading={<IconRestore />} appearance={action} label={label('reset') + ' · ' + title}
-        disabled={!Object.hasOwn(data?.personal.values ?? {}, key)} onClick={() => {
-          if (key === 'taskDayStart') setTime(undefined)
-          edit({ [key]: undefined })
-        }} />
+      <ButtonControl iconOnly leading={<IconRestore />} appearance={action}
+        label={label(incomplete ? 'discardChanges' : 'reset') + ' · ' + title}
+        disabled={!incomplete && !Object.hasOwn(overrides, key)}
+        onClick={() => incomplete ? setTime(undefined) : edit({ [key]: undefined })} />
     </div>
   }
-  const system = label('system') + ' · ' + systemZone
+  const resetTheme = (key: 'mode' | 'locale', title: string) =>
+    <ButtonControl iconOnly leading={<IconRestore />} appearance={action} label={label('reset') + ' · ' + title}
+      disabled={appearance.overrides[key] === undefined} onClick={() => appearance.reset(key)} />
+  const defaults = resolvePreferences({ ...data, personal: { revision: 0, values: {} } })
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-xl gap-4">
-      {(read.isError || save.isError) && <div>
-        <Alert dark={dark} tone="error" title={conflict && !read.isError ? label('workspaceConflict') : problem(read.error ?? save.error)} />
-        <ButtonControl label={label('discard')} appearance={action} disabled={busy} onClick={() => void reload(false)} />
-        {save.isError && <ButtonControl label={conflict ? label('retry') : t('retry')} appearance={action}
-          disabled={busy} onClick={() => void reload(true)} />}
-      </div>}
-      <Appearance general={general} appearance={appearance}
-        accent={general ? resolvePreferences({ ...data, personal: { revision: 0, values: {} } }).accentColor : preferences.values.accentColor} />
-      <div className="grid gap-4" inert={busy || save.isError || !!appearance.preview || unsavedTheme || appearance.saving}>
-        {general ? <>
-          {setting('timeZone', label('zone'), <CrmField standalone dark={dark} label={label('zone')} fieldType="enum" widthUnits="full">
-            {control => <ComboboxControl {...control} width="full" items={[system, ...zones.slice(1)]}
-              value={values.timeZone === systemZone ? system : values.timeZone} emptyLabel={t('empty')}
-              onValueChange={timeZone => { if (timeZone) edit({ timeZone: timeZone === system ? systemZone : timeZone }) }} />}
-          </CrmField>)}
-          {data.canManage && <PhoneSettings key={data.workspace.revision} appearance={appearance} preferences={preferences} />}
+      <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave}
+        workspace={{ ...workspace, discard: () => { workspace.discard(); save.reset() } }} />
+      {read.isError && !workspace.pending && <Alert dark={dark} tone="error" dismiss={false} title={problem(read.error)}
+        description={<ButtonControl label={t('retry')} appearance={action} disabled={read.isFetching} onClick={() => void read.refetch()} />} />}
+      {page === 'preferences' && <>
+        <p className="text-sm text-muted">{label('personalOnly')}</p>
+        <h2 ref={target('appearance')} className="font-semibold">{label('appearance')}</h2>
+      </>}
+      {page !== 'notifications' && <Appearance general={general} appearance={appearance}
+        accent={general ? defaults.accentColor : preferences.values.accentColor} />}
+      <div className="grid gap-4" inert={!!appearance.preview}>
+        {page === 'notifications' ?
+          setting('notifications', notifications.t('notifications'), <NotificationSettings dark={dark} csrfToken={csrfToken}
+            value={values.notifications} change={notifications => edit({ notifications })} />) : general ? <>
+          {data.canManage && <>
+            <WorkspaceDefaults appearance={appearance} pending={workspace.pending} save={edit}
+              base={{ defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
+                timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />
+            <section className="grid justify-items-start gap-2">
+              <h2 ref={target('currencies')} className="font-semibold">{label('currencies')}</h2>
+              <p className="text-sm text-muted">{label('currencyField')}</p>
+              <Link className="font-medium text-accent hover:text-accent/80" to="/crm/settings">{t('objects')}</Link>
+            </section>
+          </>}
         </> : <>
-          <InterfaceSettings {...appearance} renderReset={(key, title) =>
-            <ButtonControl iconOnly leading={<IconRestore />} appearance={action} label={label('reset') + ' · ' + title}
-              disabled={appearance.overrides[key] === undefined} onClick={() => appearance.reset(key)} />} />
-          {setting('interfaceMode', label('mode'), <Choice dark={dark} label={label('mode')} items={modes} display={label}
-            value={values.interfaceMode} change={value => edit({ interfaceMode: modes.find(item => item === value) })} />)}
-          {setting('accentColor', label('accent'), <PaletteChoice label={label('accent')} description="" choices={buttonPalettes}
-            value={values.accentColor} onChange={accentColor => edit({ accentColor })} />)}
+          <div ref={target('mode')}><InterfaceSettings {...appearance} only="mode" renderReset={resetTheme} /></div>
+          <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>
+          <div ref={target('locale')} className="flex flex-wrap items-center gap-3">
+            <InterfaceSettings {...appearance} only="locale" renderReset={resetTheme} />
+            <span ref={target('dateFormat')} className="text-sm text-muted">{label('dateFormat')} · {calendarFormats[locale].example}</span>
+          </div>
+          {setting('timeZone', label('zone'), <TimeZoneField dark={dark} title={label('zone')}
+            value={Object.hasOwn(overrides, 'timeZone') ? values.timeZone : undefined}
+            fallback={label('inheritZone') + ' · ' + defaults.timeZone} change={timeZone => edit({ timeZone })} />)}
+          <h2 ref={target('work')} className="font-semibold">{label('work')}</h2>
           {setting('kanbanColumnWidth', label('kanbanWidth'), <Choice dark={dark} label={label('kanbanWidth')}
             items={widths.map(String)} value={String(values.kanbanColumnWidth)}
             change={width => edit({ kanbanColumnWidth: Number(width) })} />)}
@@ -147,18 +192,16 @@ export function Settings({ appearance, preferences, general, csrfToken }: Props)
                 edit({ taskDayStart: value })
               }} />}
           </CrmField>)}
-          {setting('notifications', notifications.t('notifications'), <NotificationSettings dark={dark} csrfToken={csrfToken}
-            value={values.notifications} change={notifications => edit({ notifications })} />)}
-          <ButtonControl label={label('resetAll')} className="justify-self-start" appearance={action}
+          <ButtonControl label={label('resetAll')} disabled={!appearance.snapshot} className="max-w-full justify-self-start whitespace-normal! h-auto! min-h-control-md" appearance={action}
             onClick={() => confirm(true)} />
           <MessageDialog open={reset} dark={dark} size="md" tone="warning" title={label('resetConfirm')} cancelLabel={t('cancel')}
             onClose={() => confirm(false)} confirm={{ label: label('reset'), onClick: () => {
               confirm(false)
               setTime(undefined)
-              edit(Object.fromEntries(personalKeys.map(key => [key, undefined])))
-              void appearance.apply({ layer: 'personal', base: appearance.snapshot, patch: {
+              edit(Object.fromEntries(interfaceKeys.map(key => [key, undefined])))
+              appearance.autosave.edit({
                 ...resetShell(appearance.snapshot?.personal.values ?? {}), mode: undefined, locale: undefined,
-              } })
+              })
             } }} />
         </>}
       </div>

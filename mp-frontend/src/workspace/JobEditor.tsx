@@ -2,12 +2,13 @@ import { useMutation } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { z } from 'zod'
 import { getRecord, request, type RecordProjection, type RecordValues } from '../records'
+import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import { useJobObjects, useRefreshJobs } from './jobs-model'
-import { OperationDialog, useOperations, type OperationsProps } from './Operations'
+import { useOperations, type OperationsProps } from './Operations'
 import { RecordInput } from './RecordInput'
 import { quiet } from './runtime'
 import { recordSchema, translateSchema } from './schema'
@@ -81,7 +82,10 @@ export function JobEditor({ dark, csrfToken, close }: OperationsProps & { close:
   }
   const disabled = save.isPending || !!dateIssue || !Object.keys(values).length || Object.values(issues).some(Boolean)
   const fields = load.data?.fields ?? []
-  return <OperationDialog dark={dark} title={op('newJob')} pending={save.isPending} close={close}>
+  const dirty = useDialogChanges(picked, id, byId, values, runAt, dateIssue, issues)
+  return <SettingsDialog dark={dark} title={op('newJob')} busy={save.isPending} dirty={!save.data && dirty}
+    onClose={close} footerClose actions={!save.data && row && fields.length > 0 &&
+      <ButtonControl label={op('queueChanges')} appearance={primary} disabled={disabled} onClick={() => save.mutate()} />}>
     {save.data ? <Alert dark={dark} tone="success" title={op('scheduled')} description={save.data.jobId} /> :
       catalog.isError ? <Alert dark={dark} tone="error" title={problem(catalog.error)} /> :
       catalog.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !catalog.data.length ? <p>{t('denied')}</p> :
@@ -115,8 +119,7 @@ export function JobEditor({ dark, csrfToken, close }: OperationsProps & { close:
             onInvalid={(_, issue) => warn(issue)} />
           <p className="text-sm text-muted">{op('dateHelp')}</p>
           {save.isError && <Alert dark={dark} tone="error" title={problem(save.error)} />}
-          <ButtonControl label={op('queueChanges')} appearance={primary} disabled={disabled} onClick={() => save.mutate()} />
         </>)}
       </div>}
-  </OperationDialog>
+  </SettingsDialog>
 }

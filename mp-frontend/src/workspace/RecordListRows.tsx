@@ -1,6 +1,6 @@
 import { displayProjection, displayValues, projectionKeys } from './display-path'
 import { hashKey, useMutation } from '@tanstack/react-query'
-import { IconTrash } from '@tabler/icons-react'
+import { IconLayoutSidebarRight, IconTrash } from '@tabler/icons-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
@@ -24,6 +24,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { maxPageOffset, tablePageSize, tablePageSizes } from '../ui/records/TablePagination'
 import { RecordTitleLink, type RowActions } from '../ui/records/RecordTable'
 import type { ColumnLayout } from '../ui/records/table-window'
+import type { ListPosition } from './local-search'
 import { type Criteria, titleKey } from './board-model'
 import { useTableCell } from './useTableCell'
 import { useTableTotals } from './useTableTotals'
@@ -36,6 +37,7 @@ import { TableSurface } from './PendingRecordList'
 import { taskLineCompletion, useTaskToggle } from './task-completion'
 import { taskIssueText } from './TaskPlanReview'
 import { Lifecycle } from './Trash'
+import { useIdentityActions, type IdentityAccess } from './Identity'
 import { useFieldDisplay } from './field-display'
 import { label, priorityKey } from './schema'
 import type { ColorPlan } from './record-colors'
@@ -55,6 +57,7 @@ export const initialAppearance: Appearance = { layout: 'twoLines', format: 'port
 
 type Source = Screen & Appearance & {
   viewKey: string
+  scroll?: ListPosition
   galleryPanel?: { open: boolean; width: number }
   openRecordId?: string
   listPane?: RefObject<HTMLElement | null>
@@ -64,6 +67,7 @@ type Source = Screen & Appearance & {
   fields: string[]
   columnLayout: ColumnLayout
   totals?: ViewSettings['totals']
+  directory?: IdentityAccess
   rowCommands?: (id: string) => Command[]
   canDelete?: boolean
   canUpdate?: boolean
@@ -244,14 +248,29 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
 const pageStarts = z.array(z.int().nonnegative().max(maxPageOffset)).min(1)
   .refine(starts => starts.every((n, i) => i ? n > starts[i - 1] : n === 0))
 
-function usePageMemory({ mode, schema, pageKey }: Props) {
+// A temporary result can end before the requested page size. Keep its
+// actual boundaries beside the viewport in memory, never in storage.
+function temporaryPages({ mode, criteria, order, scroll, pageKey }: Props, size?: number) {
+  const signature = hashKey([mode, criteria, order, size])
+  return {
+    initial: !pageKey && scroll?.pages?.criteria === signature ? scroll.pages.starts : undefined,
+    remember(starts: number[]) {
+      if (scroll) scroll.pages = !pageKey && starts.length > 1 ? { criteria: signature, starts } : undefined
+    },
+  }
+}
+
+function usePageMemory(props: Props) {
+  const { mode, schema, pageKey } = props
+  const temporary = temporaryPages(props)
   const storage = useWorkspaceStorage()
   const name = 'pages.' + schema.object + '.' + mode + '.' + pageKey
   const initialPages = useMemo(() => pageKey ? storage.read(name, pageStarts) : undefined, [storage, name, pageKey])
   function onPagesChange(starts: number[]) {
+    temporary.remember(starts)
     if (pageKey) storage.write(name, starts.length > 1 ? starts : undefined)
   }
-  return { initialPages, onPagesChange }
+  return { initialPages: temporary.initial ?? initialPages, onPagesChange }
 }
 
 function Page(props: Props) {
@@ -337,14 +356,15 @@ const RowMenu = memo(function RowMenu({ dark, name, disabled, commands, id, page
 })
 
 function useRowActions(props: Props) {
-  const { t, problem } = useLabels(props.dark)
+  const { i18n, t, problem } = useLabels(props.dark)
+  const identity = useIdentityActions(props, props.directory)
   const [menu, inspect] = useState<MenuTarget>()
   const [remove, confirm] = useState<RecordRow>()
   // Capture a single authorized window at menu open. Scrolling and mounting
   // virtual rows do not subscribe to per-row permission queries.
   const rights = useCapabilities(props, menu?.ids ?? [])
   const label = t('recordActions')
-  const rowActions: RowActions<RecordRow> | undefined = props.canDelete || props.rowCommands ? {
+  const rowActions: RowActions<RecordRow> | undefined = props.directory || props.canDelete || props.rowCommands ? {
     label,
     render(row, page) {
       const { id, version } = row
@@ -353,6 +373,10 @@ function useRowActions(props: Props) {
       const grant = !loading && !rights.isError && rights.data?.find(entry => entry.id === id)
       const allowed = grant && grant.version === version && grant.actions.includes('read') ? grant.actions : []
       const commands = allowed.length ? props.rowCommands?.(id) ?? [] : []
+      if (props.directory && allowed.length) {
+        commands.unshift({ id: 'open', label: i18n._('board.open'), icon: <IconLayoutSidebarRight />,
+          onClick: () => props.open(id) }, ...identity.commands(row))
+      }
       if (props.canDelete && allowed.includes('delete')) {
         commands.push({ id: 'delete', label: t('delete'), icon: <IconTrash />, onClick: () => confirm(row) })
       }
@@ -365,14 +389,14 @@ function useRowActions(props: Props) {
         id={id} page={page} inspect={inspect} />
     },
   } : undefined
-  return { rowActions, dialog: remove && <Lifecycle {...props} row={remove} operation="delete" onDismiss={() => confirm(undefined)}
+  return { rowActions, dialog: remove ? <Lifecycle {...props} row={remove} operation="delete" onDismiss={() => confirm(undefined)}
     done={() => {
       confirm(undefined)
       if (props.checked?.all || !props.checked?.items.has(remove.id)) return
       const remaining = new Map(props.checked.items)
       remaining.delete(remove.id)
       props.check({ items: remaining })
-    }} /> }
+    }} /> : identity.dialog }
 }
 
 const pageSize = z.literal(tablePageSizes)
@@ -384,9 +408,11 @@ function Table(props: Props) {
   const [position, savePosition] = useWorkspaceState('table.' + schema.object + '.' + props.viewKey, tablePosition,
     () => ({ size: tablePageSize, starts: [0], order: sortKey }))
   const [size, setSize] = useState(position.size)
+  const temporary = temporaryPages(props, size)
   // Only persist confirmed pages. Temporary searches and filters share the
   // chosen size, but their offsets are meaningless in the unfiltered view.
   function remember(starts: number[]) {
+    temporary.remember(starts)
     if (!props.pageKey) {
       if (size !== position.size) savePosition({ size, starts: [0], order: sortKey })
       return
@@ -429,7 +455,7 @@ function Table(props: Props) {
           const option = pageSize.safeParse(value)
           if (option.success) setSize(option.data)
         }}
-        initialPages={props.pageKey && position.order === sortKey && size === position.size ? position.starts : undefined}
+        initialPages={props.pageKey && position.order === sortKey && size === position.size ? position.starts : temporary.initial}
         onPagesChange={remember}
         editCell={props.canUpdate ? (row, id) => id !== title && id !== priority ? cell.activate(row, id) : undefined : undefined}
         renderCell={(row, id, content) => row.ruleStates?.[id]?.visible === false ? content :
@@ -452,7 +478,7 @@ function Table(props: Props) {
           },
         }}
         lineCount={({ oneLine: 1, twoLines: 2, fourLines: 4 } as const)[lines]}
-        viewport={{ height, columnPane: props.listPane, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
+        viewport={{ height, scroll: props.scroll, columnPane: props.listPane, columnWidth: 320, columnLayout, rowHeight: { oneLine: 41, twoLines: 61, fourLines: 101 }[lines] }}
         onStatusChange={status} onVisibleOrder={props.onVisibleOrder}
         selectRow={(row, pending) => checkbox(props, row, headline(props, row).title, pending)}
         selectAll={(rows, total, pending) => selectAll(props, t('selectAll'), rows, total, pending)}

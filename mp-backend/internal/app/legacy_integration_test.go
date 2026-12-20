@@ -90,6 +90,20 @@ func testLegacyImport(t *testing.T, web recordHTTPFixture) {
 	send("preview?section=records:ExampleContact", 409)
 	data[45] ^= 1
 	send("preview", 400)
+	// The selected upload can be interrupted after a successful preview.
+	send("apply"+query+"&digest="+preview.Digest, 400)
+	var history []json.RawMessage
+	web.call("GET", "/api/web/admin/configuration/history", nil, 200, &history)
+	if len(history) != 6 {
+		t.Fatalf("expected six ZIP commands, got %d", len(history))
+	}
+	checkTransferReceipt(t, history[0], "legacy", "invalid_archive", 0, 0)
+	history = history[1:]
+	checkTransferReceipt(t, history[0], "legacy", "import_conflict", 0, 0)
+	checkTransferReceipt(t, history[1], "legacy", "", 2, 2)
+	checkTransferReceipt(t, history[2], "legacy", "import_conflict", 0, 0)
+	checkTransferReceipt(t, history[3], "legacy", "invalid_import", 0, 0)
+	checkTransferReceipt(t, history[4], "legacy", "invalid_import", 0, 0)
 }
 
 // The first row is valid. The second violates a new unique key when the

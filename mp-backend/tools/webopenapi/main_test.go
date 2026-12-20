@@ -414,7 +414,7 @@ func TestWebContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &public); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish"} {
+	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflow-assignments", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish"} {
 		group, ok := paths["/api/web"+path].(obj)
 		if !ok {
 			t.Fatalf("missing workflow path %s", path)
@@ -432,7 +432,7 @@ func TestWebContract(t *testing.T) {
 	// Browser workflow projections add controls for human interaction.
 	for name, extra := range map[string]obj{
 		"WorkflowEntry": {"nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}},
-		"WorkflowRun": {"task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}, "result": obj{}, "root": ref("RecordId"), "delivery": obj{"type": "string", "enum": []string{"task", "inline"}},
+		"WorkflowRun": {"waitRevision": ref("RecordVersion"), "task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}, "result": obj{}, "root": ref("RecordId"), "delivery": obj{"type": "string", "enum": []string{"task", "inline"}},
 			"processLabel": obj{"type": "string"}, "nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}, "recordLabel": obj{"type": "string"},
 			"actorLabel": obj{"type": "string"}, "canControl": obj{"type": "boolean"},
 			"taskMove": obj{"type": "object", "additionalProperties": false, "required": []string{"field"}, "properties": obj{

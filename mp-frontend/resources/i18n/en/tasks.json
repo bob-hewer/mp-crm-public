@@ -1,5 +1,12 @@
 {
   "tasks.inbox": "Inbox",
+  "tasks.assignments": "Automation tasks",
+  "tasks.moreAssignments": "More automation tasks",
+  "tasks.approvalRequired": "Approval required",
+  "tasks.formRequired": "Form required",
+  "tasks.reviewDecision": "Review decision",
+  "tasks.fillForm": "Fill in form",
+  "tasks.assignmentClosed": "This task no longer needs your answer.",
   "tasks.all": "All tasks",
   "tasks.empty": "No tasks",
   "tasks.new": "New assignment",

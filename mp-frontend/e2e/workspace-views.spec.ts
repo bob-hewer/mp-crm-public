@@ -7,12 +7,11 @@ import {
 setupWorkspace()
 
 async function filterView(page: Page, text: string) {
-  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
   const bar = page.locator('[data-shell=views]')
   await bar.getByRole('button', { name: 'Search', exact: true }).click()
-  const input = bar.getByRole('combobox', { name: 'Search', exact: true })
+  const input = bar.getByRole('textbox', { name: 'Search', exact: true })
   await input.fill(text)
-  await input.press('Escape')
+  await input.press('Tab')
   await expect(input).toHaveValue(text)
 }
 
@@ -1029,14 +1028,15 @@ test('tab order and list layout survive a reload without persisting search or ro
   await page.keyboard.press('Escape')
   const rail = page.locator('[data-shell=rail]')
   await rail.getByRole('button', { name: 'Settings' }).click()
-  await expect(page).toHaveURL('/crm/general')
-  await page.getByRole('button', { name: 'Profile', exact: true }).click()
   await expect(page).toHaveURL('/crm/profile')
+  await page.getByRole('button', { name: 'Interface and region', exact: true }).click()
+  await expect(page).toHaveURL('/crm/preferences')
+  await expect(page.getByRole('combobox', { name: 'Kanban column width' })).toBeVisible()
   await rail.getByRole('button', { name: 'CRM', exact: true }).click()
   await expect(page).toHaveURL('/crm/Order')
   await expect(list).toHaveAttribute('aria-selected', 'true')
   await rail.getByRole('button', { name: 'Settings' }).click()
-  await expect(page).toHaveURL('/crm/profile')
+  await expect(page).toHaveURL('/crm/preferences')
 })
 
 test('other views restore the selected fifth tab and persist the full order only after a move', async ({ page }) => {
@@ -1856,4 +1856,20 @@ for (const locale of ['en', 'ru']) test('CSV import offers Windows-1251 only in 
   await modal.getByRole('button', { name: ru ? 'Запустить импорт' : 'Start import' }).click()
   await expect(modal.getByText(ru ? 'Обработано строк: 1' : 'Processed rows: 1')).toBeVisible()
   expect(requests).toEqual(['read', 'read', 'validate', 'apply'])
+})
+
+test('the working list still exports its own columns as XLSX', async ({ page }) => {
+  await page.route('**/api/web/jobs/exports/file', route => {
+    const request = route.request()
+    expect(request.postDataJSON()).toMatchObject({ object: 'Order', format: 'xlsx',
+      columns: [{ field: 'name', header: 'Subject' }, { field: 'stage', header: 'Stage' }] })
+    return route.fulfill({ status: 202, json: { id, state: 'succeeded', processed: 1 } })
+  })
+  await page.goto('/crm/Order')
+  await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
+  await page.locator('[data-shell=views]').getByRole('button', { name: 'Export', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Start export' }).click()
+  await expect(dialog.getByRole('button', { name: 'Download' })).toBeEnabled()
+  await expect(page).toHaveURL('/crm/Order')
 })

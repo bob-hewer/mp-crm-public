@@ -17,6 +17,7 @@ import (
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
 	testmetadata "mpcrm/internal/testutil/metadata"
@@ -54,6 +55,7 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	configured, handlers := jobServices(queue, recordsRepo, catalog.Snapshot, nil)
+	handlers.RegisterRecovery(workflows.Group, workflows.JobKind, recordsRepo.RunWorkflow)
 	providers := webProviders(accounts, sessions, catalog, recordsRepo)
 	providers.Jobs = configured
 	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, providers, recordAPI{repository: recordsRepo, snapshot: catalog.Snapshot})
@@ -113,6 +115,7 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		admin.call("PUT", aclPath, object{"revision": policy.Revision, "grants": rows}, 204, nil)
 	}
 	setRead(true)
+	checkWorkflowMonitor(t, admin, member, memberID)
 	const settings = "/api/web/admin/jobs/"
 	member.call("GET", settings+"queues", nil, 403, nil)
 	var added jobs.Queue

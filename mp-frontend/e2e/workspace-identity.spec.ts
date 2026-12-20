@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 
 test.use({ locale: 'en-US' })
@@ -87,13 +88,18 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   expect(assigned).toBe(true)
   await dialog.getByRole('button', { name: 'Close' }).click()
   await card.getByRole('button', { name: 'Role permissions' }).click()
+  await page.setViewportSize({ width: 390, height: 420 })
   await dialog.getByRole('checkbox', { name: 'Read · Logs' }).click()
-  await dialog.getByRole('button', { name: 'Save permissions' }).click()
+  const save = dialog.getByRole('button', { name: 'Save permissions' })
+  await expect(save).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
+  await save.click()
   await expect(dialog).toHaveCount(0)
   expect(published).toBe(true)
 })
 
-test('directory and settings grants open separate menu entries without administrator controls', async ({ page, iam }) => {
+test('directory and settings grants open only the permitted tabs without administrator controls', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const revision = '4'.repeat(64)
   await page.route('**/api/web/records', route => route.fulfill({ json: {
@@ -106,14 +112,270 @@ test('directory and settings grants open separate menu entries without administr
   } }))
   const menu = page.locator('[data-shell=menu]')
   const entry = (name: string) => menu.getByRole('button', { name, exact: true })
-  for (const [resource, visible] of Object.entries({ users: ['Users'], roles: ['Roles', 'Groups'], metadata: ['Metadata', 'Catalogs'] })) {
+  await page.route('**/api/web/records/*/views', route => route.fulfill({ json: {
+    items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
+  } }))
+  await page.route('**/api/web/records/*/schema', route => route.fulfill({ json: {
+    revision, maxHops: 1, object: new URL(route.request().url()).pathname.split('/').at(-2),
+    titleField: 'name', fields: { name: { type: 'short_text', create: false, update: false, multiple: false,
+      attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }] } },
+  } }))
+  const row = { id: personId, version: 1, values: { name: 'Jordan Riley' } }
+  await page.route('**/api/web/records/User/capabilities', route => route.fulfill({ json: {
+    revision, items: [{ id: personId, version: 1, actions: ['read'] }],
+  } }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    const items = grant === 'users' ? [row] : []
+    ws.onMessage(() => ws.send(JSON.stringify({
+      type: 'ready', cursor: 1, selection: 1, page: { items, order: items.map(item => item.id), total: items.length, nextCursor: '' },
+    })))
+  })
+  for (const [resource, visible] of Object.entries({ users: ['Users and access'], roles: ['Users and access'], metadata: ['Objects', 'Catalogs', 'Translations'] })) {
     grant = resource
-    await page.goto('/crm/general')
+    await page.goto('/crm/profile')
     for (const name of visible) await expect(entry(name)).toBeVisible()
-    for (const name of ['Users', 'Groups', 'Roles', 'Catalogs', 'Metadata', 'Storage', 'Configuration transfer']) {
+    for (const name of ['Users and access', 'Objects', 'Catalogs', 'Translations', 'Metadata', 'System', 'Data transfer']) {
       if (!visible.includes(name)) await expect(entry(name)).toHaveCount(0)
+    }
+    if (resource !== 'metadata') {
+      await entry('Users and access').click()
+      await expect(page).toHaveURL(resource === 'users' ? '/crm/User' : '/crm/Group')
+      const tabs = page.getByRole('tablist', { name: 'Users and access' })
+      await expect(tabs.getByRole('tab')).toHaveText(resource === 'users' ? ['Users'] : ['Groups', 'Roles'])
+      await expect(page.getByRole('button', { name: /Accounts|Invitation/ })).toHaveCount(0)
+      if (resource === 'users') {
+        await page.getByRole('button', { name: 'Record actions · Jordan Riley' }).click()
+        await expect(page.getByRole('menuitem')).toHaveText(['Open card'])
+        await page.keyboard.press('Escape')
+      }
     }
     await page.goto(resource === 'users' ? '/crm/Role' : '/crm/User')
     await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
   }
+})
+
+const personId = '61bad58f-2947-42d2-978b-33470faff244'
+const selfId = '452c4412-bc39-4321-885f-805a74ba8fd1'
+const groupId = '14aa0023-3b4d-46c0-90bb-005a25065ec3'
+const roleId = '78db8740-e59d-477d-870c-03a574281976'
+
+async function directories(page: Page) {
+  const revision = '4'.repeat(64)
+  const actions = ['read']
+  const rows = {
+    User: [
+      { id: personId, version: 1, values: { name: 'Jordan Riley', login: 'jordan.riley' } },
+      { id: selfId, version: 1, values: { name: 'Alex Doe', login: 'alex.doe' } },
+    ],
+    Group: [{ id: groupId, version: 1, values: { name: 'Design team' } }],
+    Role: [{ id: roleId, version: 1, values: { name: 'Report editor', key: 'report_editor' } }],
+  }
+  const saved = { id: 'e11fa976-f780-45da-870c-f644accc84a8', scope: 'personal', name: 'Old view', version: 1, editable: true }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {
+      'recordOpening.Group': { table: { view: 'dialog' }, direct: { view: 'dialog' } },
+    } }, canManage: true,
+    personal: { revision: 1, values: { 'recordViews.User': { tabs: { [saved.id]: { mode: 'gallery' } } } } },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision, items: Object.keys(rows).map(object => ({ object, navigation: false, actions })),
+  } }))
+  const filter = { ...saved, id: 'af3b4b05-dd9e-46cc-8936-f524f2ca35fc', name: 'Only Jordan', smartFilter: true,
+    filter: { field: 'name', op: 'eq', value: 'Jordan Riley' } }
+  await page.route('**/api/web/records/*/views', route => route.fulfill({ json: {
+    items: [saved, filter], preferences: { version: 1, favorites: [filter.id], defaultId: saved.id }, canCreatePersonal: true, canCreateShared: true,
+  } }))
+  await page.route('**/api/web/records/*/schema', route => {
+    const object = new URL(route.request().url()).pathname.split('/').at(-2) as keyof typeof rows
+    const fields = Object.fromEntries(Object.keys(rows[object][0].values).map(key => [key, {
+      type: 'short_text', create: false, update: false, multiple: false,
+      attributes: [{ key, role: 'value', kind: 'text', sortable: true }],
+    }]))
+    return route.fulfill({ json: { revision, object, maxHops: 1, titleField: 'name', fields } })
+  })
+  await page.route('**/api/web/records/*/capabilities', route => {
+    const req = route.request()
+    const object = new URL(req.url()).pathname.split('/').at(-2) as keyof typeof rows
+    const items = rows[object].filter(row => req.postDataJSON().ids.includes(row.id))
+      .map(({ id, version }) => ({ id, version, actions }))
+    return route.fulfill({ json: { revision, items } })
+  })
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/*/layouts/compact', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/*/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    let object: keyof typeof rows
+    let id: string | undefined
+    ws.onMessage(message => {
+      const request = JSON.parse(String(message))
+      if (request.field) return
+      object = request.object ?? object
+      id = request.id ?? id
+      if (!object) return ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))
+      const items = rows[object].filter(row => id ? row.id === id : row.values.name.includes(request.query.search ?? '') &&
+        (!request.query.filter || row.values.name === request.query.filter.value))
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+}
+
+test('directory tabs own a single table toolbar even with a saved view selected by default', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await directories(page)
+  await page.goto('/crm/profile')
+  await page.getByRole('button', { name: 'Users and access' }).click()
+  const area = page.getByTestId('work-area')
+  const tabs = area.getByRole('tablist', { name: 'Users and access' })
+  await expect(tabs.getByRole('tab')).toHaveText(['Users', 'Groups', 'Roles'])
+  await expect(tabs.getByRole('tab', { selected: true })).toHaveText('Users')
+  for (const [tab, name] of [['Users', 'Jordan Riley'], ['Groups', 'Design team'], ['Roles', 'Report editor']]) {
+    await tabs.getByRole('tab', { name: tab }).click()
+    await expect(area.getByRole('button', { name: 'View options' })).toBeVisible()
+    await expect(area.getByRole('tablist')).toHaveCount(1)
+    await expect(area.getByRole('row', { name: new RegExp(name) })).toBeVisible()
+    await expect(area.getByRole('button', { name: 'Search', exact: true })).toBeVisible()
+    await area.getByRole('button', { name: 'View options' }).click()
+    await expect(page.getByRole('menuitem', { name: 'Visible fields' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: 'Table colors' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: /Add|Rename|Save view|Delete view|Gallery|Kanban/ })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+  }
+})
+
+test('temporary filters and sorting stay with their directory across tab changes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await directories(page)
+  await page.goto('/crm/User')
+  const area = page.getByTestId('work-area')
+  const header = area.getByRole('columnheader', { name: /name/i })
+  const alex = area.getByRole('link', { name: 'Alex Doe' })
+  await expect(alex).toBeVisible()
+  await header.getByRole('button', { name: /name$/i }).click()
+  await expect(header).toHaveAttribute('aria-sort', 'ascending')
+  await area.getByRole('button', { name: 'Only Jordan' }).click()
+  await expect(alex).toHaveCount(0)
+  await area.getByRole('tab', { name: 'Groups' }).click()
+  await expect(area.getByRole('link', { name: 'Design team' })).toBeVisible()
+  await expect(header).not.toHaveAttribute('aria-sort')
+  await area.getByRole('tab', { name: 'Users' }).click()
+  await expect(area.getByRole('link', { name: 'Jordan Riley' })).toBeVisible()
+  await expect(header).toHaveAttribute('aria-sort', 'ascending')
+  await expect(alex).toHaveCount(0)
+  await area.getByRole('button', { name: 'Only Jordan' }).click()
+  await expect(alex).toBeVisible()
+})
+
+test('directory row menus open the corresponding side card and return to that directory', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await directories(page)
+  await page.goto('/crm/Group')
+  const area = page.getByTestId('work-area')
+  const card = page.getByRole('region', { name: 'Record' })
+  for (const [object, id, name, action] of [
+    ['Group', groupId, 'Design team', 'Members and roles'],
+    ['Role', roleId, 'Report editor', 'Role permissions'],
+    ['User', personId, 'Jordan Riley', 'Roles and groups'],
+  ]) {
+    const tab = area.getByRole('tab', { name: object + 's' })
+    await tab.click()
+    const link = area.getByRole('link', { name, exact: true })
+    await link.hover()
+    await area.getByRole('button', { name: 'Record actions · ' + name }).click()
+    await expect(page.getByRole('menuitem', { name: action })).toBeVisible()
+    await page.getByRole('menuitem', { name: 'Open card' }).click()
+    await expect(page).toHaveURL('/crm/' + object + '/record/' + id)
+    await expect(card.locator('[data-card-title]')).toContainText(name)
+    if (object === 'Group') {
+      await page.reload()
+      await expect(card.locator('[data-card-title]')).toContainText(name)
+    }
+    await expect(card.getByRole('button', { name: action })).toBeVisible()
+    await card.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(page).toHaveURL('/crm/' + object)
+    await expect(card).toHaveCount(0)
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(link).toBeVisible()
+  }
+})
+
+test('an administrator invites from Users and manages another account from its row and card', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.subjectId = selfId
+  await directories(page)
+  const changes: string[] = []
+  await page.route('**/api/web/admin/iam/accounts/' + personId + '/*', route => {
+    const req = route.request()
+    expect(req.method()).toBe('POST')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    if (req.url().endsWith('/password-reset')) {
+      expect(req.postData()).toBeNull()
+      changes.push('reset')
+      return route.fulfill({ status: 201, json: {
+        expiresAt: '2099-12-01T10:35:12Z', url: new URL(req.url()).origin + '/reset-password#resetKey=fixture',
+      } })
+    }
+    expect(req.url()).toMatch(/\/block$/)
+    expect(req.postDataJSON()).toEqual({ blocked: true })
+    changes.push('block')
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/User')
+  const area = page.getByTestId('work-area')
+  const invite = area.getByRole('button', { name: 'Invitation', exact: true })
+  await invite.click()
+  const dialog = page.getByRole('dialog', { name: 'Accounts' })
+  await expect(dialog.getByRole('button', { name: 'Create invitation' })).toBeVisible()
+  const close = dialog.getByRole('button', { name: 'Close' })
+  await close.click()
+  await area.getByRole('button', { name: 'Record actions · Alex Doe' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Open card' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Accounts' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await area.getByRole('button', { name: 'Record actions · Jordan Riley' }).click()
+  await page.getByRole('menuitem', { name: 'Accounts' }).click()
+  await expect(dialog).toContainText('jordan.riley')
+  expect(changes).toEqual([])
+  await dialog.getByRole('button', { name: 'Create reset link' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'One-time link' })).toHaveValue(/resetKey=fixture$/)
+  await close.click()
+  await area.getByRole('link', { name: 'Jordan Riley' }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  await card.getByRole('button', { name: 'Accounts' }).click()
+  await dialog.getByRole('combobox', { name: 'Action' }).click()
+  await expect(page.getByRole('option', { name: 'Invitation' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Block account' }).click()
+  expect(changes).toEqual(['reset'])
+  await dialog.getByRole('button', { name: 'Confirm block' }).click()
+  await expect(dialog).toContainText('Account blocked')
+  await close.click()
+  expect(changes).toEqual(['reset', 'block'])
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await area.getByRole('tab', { name: 'Roles' }).click()
+  await expect(area.getByRole('link', { name: 'Report editor' })).toBeVisible()
+  await expect(invite).toHaveCount(0)
+})
+
+test('looking up the current administrator points to Profile instead of confirming a reset', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.subjectId = selfId
+  await directories(page)
+  await page.route('**/api/web/records/User/query', route => {
+    expect(route.request().postDataJSON().filter).toEqual({ field: 'login', op: 'eq', value: 'alex.doe' })
+    return route.fulfill({ json: { items: [{ id: selfId, version: 1, values: { name: 'Alex Doe', login: 'alex.doe' } }] } })
+  })
+  await page.setViewportSize({ width: 390, height: 720 })
+  await page.goto('/crm/User')
+  const invite = page.getByRole('button', { name: 'Invitation' })
+  await expect(invite).toBeInViewport({ ratio: 1 })
+  await invite.click()
+  const dialog = page.getByRole('dialog', { name: 'Accounts' })
+  await dialog.getByRole('combobox', { name: 'Action' }).click()
+  await page.getByRole('option', { name: 'Password reset' }).click()
+  await dialog.getByRole('textbox', { name: 'Login' }).fill('alex.doe')
+  await dialog.getByRole('button', { name: 'Find account' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('Profile')
+  await expect(dialog.getByRole('button', { name: 'Create reset link' })).toHaveCount(0)
+  await expect(dialog.getByRole('textbox', { name: 'Login' })).toHaveValue('alex.doe')
 })

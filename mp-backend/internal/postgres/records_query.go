@@ -485,9 +485,13 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 		remaining := queryPageBytes
 		var filesReadable *bool // One file permission check across all searched objects.
 		for _, object := range slices.Sorted(t.cat.RecordObjects()) {
-			// A tag is shared with dedicated workspaces such as Tasks. Only
-			// title suggestions are limited to objects outside those workspaces.
-			if use := t.cat.ObjectUse(object); object < after.Object || !use.Visible || use.ServiceOnly && q.Tag == "" {
+			use := t.cat.ObjectUse(object)
+			if object < after.Object || !use.Visible {
+				continue
+			}
+			// Tags span dedicated workspaces on both transports. Browser title
+			// search also includes tasks, while v1 excludes all service objects.
+			if use.ServiceOnly && q.Tag == "" && (object != "Task" || p.KeyID != "") {
 				continue
 			}
 			d, err := t.decision(object)

@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
-import { useDraftGuard } from '../unsaved'
+import { useSettingsDraft } from './AutosaveNavigation'
 import { imageVariant } from '../record-images'
 import { RecordImage } from '../ui/RecordImage'
+import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
 import { IAMError, renameProfile, revokeSessions, type BrowserSession } from '../iam'
 import { nameProblem, passwordProblem } from '../iam-registration'
@@ -82,6 +83,7 @@ function ProfileAvatar({ session, dark }: Pick<Props, 'session' | 'dark'>) {
 
 export function Profile({ dark, account, session }: Props) {
   const { i18n, t, action, primary } = useLabels(dark)
+  const target = useSettingTarget()
   const label = (id: string) => i18n._('settings.' + id)
   const button = { ...action, size: 'md' } as const
   const save = { ...primary, size: 'md' } as const
@@ -95,7 +97,6 @@ export function Profile({ dark, account, session }: Props) {
   const [issue, check] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string>()
-  useDraftGuard(busy || passwordEntered || !!edit && edit.name !== data?.name)
   const update = useMutation({
     ...quiet,
     mutationFn: ({ name, version }: { name: string; version: number }) => renameProfile(csrfToken, subjectId, version, name),
@@ -109,6 +110,7 @@ export function Profile({ dark, account, session }: Props) {
       }
     },
   })
+  useSettingsDraft(passwordEntered || !!edit && edit.name !== data?.name, busy || update.isPending)
   // Passwords remain in the form until submission and never enter the mutation cache.
   async function endSessions(form?: HTMLFormElement) {
     if (busy) return
@@ -142,16 +144,16 @@ export function Profile({ dark, account, session }: Props) {
   const conflict = update.error instanceof IAMError && update.error.status === 409
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-xl gap-5">
-      <ProfileAvatar dark={dark} session={session} />
-      <form className="grid gap-2" onSubmit={event => {
+      <div ref={target('avatar')}><ProfileAvatar dark={dark} session={session} /></div>
+      <form ref={target('name')} className="grid gap-2" onSubmit={event => {
         event.preventDefault()
         if (edit && !problem && !update.isPending && !conflict) update.mutate(edit)
       }}>
         <TextEntry dark={dark} label={i18n._('auth.name')} value={edit?.name ?? data.name}
           disabled={update.isPending || conflict} issue={problem && i18n._(problem)}
           change={name => { setEdit({ name, version: edit?.version ?? data.version }); update.reset() }} />
-        <CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={data.login} />
-        {data.email && <CrmValue widthUnits="full" fieldType="email" label={i18n._('auth.email')} value={data.email} />}
+        <div ref={target('login')}><CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={data.login} /></div>
+        {data.email && <div ref={target('email')}><CrmValue widthUnits="full" fieldType="email" label={i18n._('auth.email')} value={data.email} /></div>}
         {update.isSuccess && <Alert dark={dark} tone="success" title={label('saved')} />}
         {update.isError && <Alert dark={dark} tone="error" title={t(conflict ? 'conflict' : 'error')} />}
         <div className="flex justify-end gap-2">
@@ -161,25 +163,28 @@ export function Profile({ dark, account, session }: Props) {
             disabled={conflict || !edit || !!problem || edit.name === data.name || update.isPending} />
         </div>
       </form>
-      {change ? <form className="grid gap-2"
-        onInput={event => markPassword([...event.currentTarget.querySelectorAll('input')].some(item => !!item.value))}
-        onSubmit={event => { event.preventDefault(); void endSessions(event.currentTarget) }}>
-        <PasswordEntry dark={dark} current />
-        <PasswordEntry dark={dark} issue={issue} />
-        <p className="text-sm text-muted">{label('passwordNotice')}</p>
-        <div className="flex flex-wrap justify-end gap-2">
-          <ButtonControl label={t('cancel')} appearance={button} disabled={busy}
-            onClick={() => { setChange(false); markPassword(false); check(undefined); setFailure(undefined) }} />
-          <ButtonControl label={i18n._('auth.savePassword')} type="submit" appearance={save} disabled={busy} />
-        </div>
-      </form> : <div className="flex flex-wrap gap-2">
-        <ButtonControl label={label('change')} appearance={button} disabled={busy} onClick={() => setChange(true)} />
-        <ButtonControl label={label('revoke')} appearance={button} disabled={busy} onClick={() => setConfirm(true)} />
-      </div>}
-      {failure && <Alert dark={dark} tone="error" title={failure} />}
-      <MessageDialog open={confirm} dark={dark} size="md" tone="warning" title={label('revokeCheck')}
-        onClose={() => setConfirm(false)} cancelLabel={t('cancel')}
-        confirm={{ label: label('revoke'), onClick: () => { setConfirm(false); void endSessions() } }} />
+      <section ref={target('security') ?? target('change') ?? target('revoke')} className="grid gap-2" aria-labelledby="profile-security">
+        <h2 id="profile-security" className="font-semibold">{label('security')}</h2>
+        {change ? <form className="grid gap-2"
+          onInput={event => markPassword([...event.currentTarget.querySelectorAll('input')].some(item => !!item.value))}
+          onSubmit={event => { event.preventDefault(); void endSessions(event.currentTarget) }}>
+          <PasswordEntry dark={dark} current />
+          <PasswordEntry dark={dark} issue={issue} />
+          <p className="text-sm text-muted">{label('passwordNotice')}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <ButtonControl label={t('cancel')} appearance={button} disabled={busy}
+              onClick={() => { setChange(false); markPassword(false); check(undefined); setFailure(undefined) }} />
+            <ButtonControl label={i18n._('auth.savePassword')} type="submit" appearance={save} disabled={busy} />
+          </div>
+        </form> : <div className="flex flex-wrap gap-2">
+          <ButtonControl label={label('change')} appearance={button} disabled={busy} onClick={() => setChange(true)} />
+          <ButtonControl label={label('revoke')} appearance={button} disabled={busy} onClick={() => setConfirm(true)} />
+        </div>}
+        {failure && <Alert dark={dark} tone="error" title={failure} />}
+        <MessageDialog open={confirm} dark={dark} size="md" tone="warning" title={label('revokeCheck')}
+          onClose={() => setConfirm(false)} cancelLabel={t('cancel')}
+          confirm={{ label: label('revoke'), onClick: () => { setConfirm(false); void endSessions() } }} />
+      </section>
     </div>
   </div>
 }

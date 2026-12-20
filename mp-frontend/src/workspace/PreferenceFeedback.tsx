@@ -1,0 +1,74 @@
+import { useEffect, useState } from 'react'
+import { ButtonControl } from '../ui/ActionControls'
+import { SaveFeedback } from '../ui/feedback/Feedback'
+import type { InterfaceLocale } from '../ui/InterfaceSettings'
+import { useLabels } from '../ui/primitive-preview'
+import { useShellLabels } from '../ui/shell/shell-labels'
+import { useBuilderLabels } from './BuilderFields'
+import type { SettingConflict } from './merge-settings'
+import type { ThemePatch } from '../theme'
+import type { usePreferenceAutosave } from './usePreferenceAutosave'
+
+type Status = Pick<ReturnType<typeof usePreferenceAutosave>, 'pending' | 'saved' | 'draft' | 'retry' | 'discard'>
+
+export function PreferenceFeedback({ dark, locale, theme, workspace }: {
+  dark: boolean; locale: InterfaceLocale; theme: Status; workspace?: Status
+}) {
+  const { i18n, action, t } = useBuilderLabels(dark)
+  const label = (id: string) => i18n._('settings.' + id)
+  const pending = theme.pending || !!workspace?.pending
+  // Changing pages must not replay an earlier success. Both documents
+  // participate in one notification when the last request finishes.
+  const [before, setBefore] = useState({ theme: theme.saved, workspace: workspace?.saved })
+  useEffect(() => {
+    if (pending) setBefore({ theme: theme.saved, workspace: workspace?.saved })
+  }, [pending])
+  if (!pending) {
+    const changed = theme.saved && theme.saved !== before.theme || workspace?.saved && workspace.saved !== before.workspace
+    return changed ? <SaveFeedback dark={dark} tone="success" title={label('preferencesSaved')} /> : null
+  }
+  function error(status?: Status) {
+    const draft = status?.draft
+    if (!draft?.failure || !status) return null
+    const { conflicts } = draft.failure
+    const title = status === theme ? conflicts ? 'themeConflict' : 'themeFailed' :
+      conflicts ? 'workspaceConflict' : 'workspaceFailed'
+    return <SaveFeedback dark={dark} tone="error" title={label(title)}
+      description={conflicts && <PreferenceComparison dark={dark} locale={locale} conflicts={conflicts} patch={draft.patch} />}>
+      <ButtonControl label={label(conflicts ? 'discard' : 'discardChanges')} appearance={action} onClick={status.discard} />
+      <ButtonControl label={conflicts ? label('retry') : t('retry')} appearance={action} onClick={status.retry} />
+    </SaveFeedback>
+  }
+  return <>{error(theme)}{error(workspace)}</>
+}
+
+export function PreferenceComparison({ dark, locale, conflicts, patch }: {
+  dark: boolean; locale: InterfaceLocale; conflicts: SettingConflict[]; patch: ThemePatch
+}) {
+  const { i18n, b } = useBuilderLabels(dark)
+  const label = (id: string) => i18n._('settings.' + id)
+  const text = useLabels(locale)
+  const shell = useShellLabels(locale)
+  const fields: Record<string, string> = {
+    mode: text('themeChoice'), locale: text('languageChoice'), 'sizes.menu': shell('resize'),
+    timeZone: label('zone'), taskDayStart: label('taskStart'), kanbanColumnWidth: label('kanbanWidth'),
+    notifications: label('notifications'), defaultCountry: label('region'), displayFormat: label('displayFormat'),
+  }
+  function format(key: string, value: unknown) {
+    if (value === undefined) return '—'
+    if (key === 'mode' && (value === 'light' || value === 'dark' || value === 'system')) {
+      return text(value === 'system' ? 'systemTheme' : value)
+    }
+    if (key === 'displayFormat' && typeof value === 'string') return label(value)
+    if (key === 'locale' && (value === 'ru' || value === 'en')) return text(value === 'ru' ? 'russian' : 'english')
+    return typeof value === 'string' ? value : JSON.stringify(value)
+  }
+  return conflicts.map(({ path, remote }) => {
+    const [key] = path
+    return <div key={JSON.stringify(path)}>
+      <strong>{fields[key] ?? path.join(' · ')}</strong>
+      <p>{b('serverValue')} · {format(key, remote)}</p>
+      <p>{b('draftValue')} · {format(key, patch[key])}</p>
+    </div>
+  })
+}

@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { catalogColors } from '../src/ui/catalog-colors'
 import { expect, test } from './iam'
+import { expectBoardFit } from './board-layout'
 import { saveDeal, savedDealEntry } from './object-save'
 import type { Definition } from '../src/workspace/builder-model'
 
@@ -166,9 +167,24 @@ test('personal lists keep comment and record links alongside their own keyboard 
   const comment = { ...favorite, id: notice, category: 'mention', commentId: notice }
   let read = false
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
-  await page.route('**/api/web/records/Deal/' + id + '**', route => route.fulfill({ json: {
-    id, version: 1, values: { name: 'Acme' },
+  const row = { id, version: 1, values: { name: 'Acme' } }
+  await page.route('**/api/web/records/Deal/' + id + '**', route => route.fulfill({ json: row }))
+  await page.route('**/api/web/records/Deal/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Deal/layouts/compact', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ status: 404 })
+  })
+  await page.route('**/api/web/records/Deal/capabilities', route => route.fulfill({ json: {
+    revision: candidate, items: [{ id, version: row.version, actions: object.actions }],
   } }))
+  await page.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    ws.onMessage(data => {
+      if ('field' in JSON.parse(String(data))) return
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: 1, selection: ++selection,
+        page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
   await page.route('**/api/web/favorites?**', route => route.fulfill({ json: { items: [favorite] } }))
   await page.route('**/api/web/notifications**', route => {
     if (route.request().method() === 'POST') {
@@ -191,6 +207,7 @@ test('personal lists keep comment and record links alongside their own keyboard 
   await favorites.getByRole('link').press('Enter')
   await expect(page).toHaveURL('/crm/Deal/record/' + id)
   await expect(favorites).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Record' }).locator('[data-card-title]').getByRole('textbox')).toHaveValue('Acme')
 })
 
 test('transfer package keeps exact values, matches existing records and maps external references before confirmation', async ({ page }) => {
@@ -238,7 +255,21 @@ test('transfer package keeps exact values, matches existing records and maps ext
     reviewed = body
     return route.fulfill({ json: { ...result, digest: candidate } })
   })
+  await page.route('**/api/web/admin/configuration/history*', route => {
+    expect(route.request().method()).toBe('GET')
+    expect(applied).toBe(1)
+    const totals = { state: 'succeeded', objects: 0, catalogs: 0, warnings: 0 }
+    return route.fulfill({ json: [
+      { ...totals, id, kind: 'import', records: 1, startedAt: '2026-01-06T13:17:15Z', finishedAt: '2026-01-06T13:17:17Z' },
+      { ...totals, id: second, kind: 'export', records: 2, startedAt: '2026-01-06T13:15:12Z', finishedAt: '2026-01-06T13:15:12Z' },
+    ] })
+  })
   await page.goto('/crm/settings/transfer')
+  const tabs = page.getByRole('tablist', { name: 'Data transfer' })
+  await expect(tabs.getByRole('tab', { name: 'Import', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await tabs.getByRole('tab', { name: 'Export', exact: true }).click()
+  await expect(page).toHaveURL('/crm/settings/export')
+  await expect(page.getByLabel('Configuration file')).toHaveCount(0)
   const picker = (name: RegExp) => page.getByRole('combobox', { name })
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await picker(/Select records from/).click()
@@ -253,7 +284,8 @@ test('transfer package keeps exact values, matches existing records and maps ext
   await button('Download JSON').click()
   const file = await download
   expect(file.suggestedFilename()).toBe('mpcrm.configuration.json')
-  await button('Import package').click()
+  await tabs.getByRole('tab', { name: 'Import', exact: true }).click()
+  await expect(page).toHaveURL('/crm/settings/transfer')
   await page.getByLabel('Configuration file').setInputFiles(await file.path())
   await button('Preview').click()
   await picker(/Decision.*Contract/).click()
@@ -270,7 +302,22 @@ test('transfer package keeps exact values, matches existing records and maps ext
   expect(applied).toBe(0)
   await button('Apply configuration').click()
   await button('Confirm import').click()
-  await expect(page).toHaveURL('/crm/settings')
+  await expect(page.getByText('Import completed', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL('/crm/settings/transfer')
+  await tabs.getByRole('tab', { name: 'Operation history' }).click()
+  await expect(page).toHaveURL('/crm/settings/transfer-history')
+  const history = page.getByRole('table', { name: 'Operation history' })
+  await expect(history.getByRole('row', { name: /JSON import.*Succeeded.*Records · 1/ })).toBeVisible()
+  await expect(history.getByRole('row', { name: /JSON export.*Succeeded.*Records · 2/ })).toBeVisible()
+  await expect(history).not.toContainText('Invoice')
+  await page.reload()
+  await expect(history.getByRole('row', { name: /JSON import.*2026.*Succeeded.*Records · 1/ })).toBeVisible()
+  const search = page.getByRole('button', { name: 'Search', exact: true })
+  await expect(search).toBeVisible()
+  await search.click()
+  await page.getByRole('textbox', { name: 'Search', exact: true }).fill('export')
+  await expect(history.getByRole('row', { name: /JSON import/ })).toHaveCount(0)
+  await expect(history.getByRole('row', { name: /JSON export/ })).toHaveCount(1)
   expect(applied).toBe(1)
 })
 
@@ -407,7 +454,7 @@ test('object color autosaves, recovers from rejected and transient edits and sur
   await page.getByRole('button', { name: 'emerald', exact: true }).click()
   await expect(page.getByRole('button', { name: /^(Предпросмотр|Опубликовать)$/ })).toHaveCount(0)
   await expect(save).toHaveCount(0)
-  const alert = page.getByRole('alert')
+  const alert = page.getByTestId('work-area').getByRole('alert')
   await expect(alert).toContainText('Для этого изменения нужен перенос данных. Настройки объекта не сохранены.')
   await expect(alert).not.toContainText(/migration_required|\/settings\/color/)
   await expect(color).toHaveAttribute('aria-description', 'emerald')
@@ -511,6 +558,28 @@ test('saving translations keeps the selected object in the localization editor',
   await expect(label).toHaveValue('New deals')
 })
 
+test('replacing a matched translation keeps the field focused through autosave', async ({ page }) => {
+  const destination = '/crm/settings/localization'
+  const definition = { settings: { label: 'Deal', translations: { en: { fields: { code: 'Reference' } } } },
+    fields: { code: { type: 'short_text', settings: { label: 'Code' } } } }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(definition)],
+  } }))
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition }, records: [],
+  } }))
+  await page.goto(destination)
+  await page.getByRole('row', { name: /Deal/ }).click()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Search', exact: true }).fill('reference')
+  const field = page.getByRole('textbox', { name: / · code$/ })
+  await saveDeal(page, { destination, change: () => field.fill('Invoice') })
+  await expect(field).toHaveValue('Invoice')
+  await expect(field).toBeFocused()
+  await field.press('Tab')
+  await expect(field).toHaveCount(0)
+})
+
 test('archiving and restoring an object keeps the current directory tab', async ({ page }) => {
   let version = revision
   let archived = false
@@ -531,7 +600,10 @@ test('archiving and restoring an object keeps the current directory tab', async 
     version = archived ? candidate : 'c'.repeat(64)
     return route.fulfill({ json: { revision: version } })
   })
-  await page.goto('/crm/settings')
+  await page.goto('/crm/settings/metadata')
+  await expect(page).toHaveURL('/crm/settings')
+  await expect(page.getByRole('button', { name: 'Reload published metadata' })).toHaveCount(0)
+  await expect(page.getByText(revision)).toHaveCount(0)
   for (const [tab, command] of [['Active', 'Archive object'], ['Archived', 'Restore object']]) {
     await page.getByRole('tab', { name: tab }).click()
     const name = command + ' · Deals'
@@ -641,29 +713,32 @@ test('pipeline directory names an imported graph and adds only the new pipeline'
   await expect(dialog.getByRole('textbox', { name: 'Ключ пайплайна' })).toBeDisabled()
   await dialog.getByRole('textbox', { name: 'Название пайплайна' }).fill('Продажи')
   // The graph and its new selector belong to one batch of quick edits.
-  const now = Date.now()
-  await page.clock.install({ time: now })
-  await page.clock.pauseAt(now + 1000)
-  const doc = await saveDeal(page, { ru: true, tab: 'Пайплайны', change: async () => {
+  const doc = await saveDeal(page, { ru: true, tab: 'Пайплайны', fieldTypes: [{ key: 'enum', instanceOpen: true }], change: async () => {
     await dialog.getByRole('button', { name: 'Применить' }).click()
-    await page.clock.runFor(64)
     await page.getByRole('button', { name: 'Добавить пайплайн' }).click()
     await expect(dialog.getByRole('textbox')).toHaveCount(2)
     await dialog.getByRole('textbox', { name: 'Название пайплайна' }).fill('Сервис')
     await dialog.getByRole('textbox', { name: 'Ключ пайплайна' }).fill('service')
     await dialog.getByRole('button', { name: 'Применить' }).click()
-    await page.clock.runFor(64)
     await expect(page.getByRole('heading', { name: 'Сервис' })).toBeVisible()
     await page.getByRole('button', { name: 'Настройки пайплайна' }).click()
     await dialog.getByRole('textbox', { name: 'Подпись кнопки «Завершить»' }).fill('Выполнить')
     await dialog.getByRole('textbox', { name: 'Подпись кнопки «Отмена»' }).fill('Отклонить')
     await dialog.getByRole('button', { name: 'Применить' }).click()
-    await page.clock.runFor(64)
     await page.getByRole('button', { name: 'Пайплайны', exact: true }).click()
-    await expect(page.getByRole('row', { name: /Сервис.*service/ })).toBeVisible()
-    await page.getByRole('row', { name: /Продажи.*main/ }).press('Enter')
+    const service = page.getByRole('row', { name: /Сервис.*service/ })
+    const main = page.getByRole('row', { name: /Продажи.*main/ })
+    await expect(service).toBeVisible()
+    await page.getByRole('button', { name: 'Поиск', exact: true }).click()
+    const search = page.getByRole('textbox', { name: 'Поиск', exact: true })
+    await search.fill('сервис')
+    await expect(service).toBeVisible()
+    await expect(main).toHaveCount(0)
+    await search.fill('MAIN')
+    await expect(service).toHaveCount(0)
+    await main.press('Enter')
+    await expect(search).toHaveCount(0)
     await expect(page.getByRole('heading', { name: 'Продажи' })).toBeVisible()
-    await page.clock.resume()
   } })
   expect(doc.settings.pipeline).toMatchObject({ ...graph, key: 'main', selector: 'pipeline',
     alternatives: [{ key: 'service', assignee: 'assignee', completeLabel: 'Выполнить', cancelLabel: 'Отклонить' }] })
@@ -973,6 +1048,59 @@ test('the board field picker shows related fields in a submenu and persists thei
   await expect(lane.getByText('Parent deal')).toBeVisible()
   await expect.poll(() => iam.requests.find(req => req.url().endsWith('/workspace/preferences'))?.postDataJSON())
     .toMatchObject({ values: { 'recordViews.Deal': { tabs: { 'pipeline:': { extra: ['parent.name'] } } } } })
+})
+
+test('Kanban fills the tab and scrolls a long column independently through its final page', async ({ page }) => {
+  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', boardOrder: 'manual' } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  const deals = Array.from({ length: 21 }, (_, index) => ({
+    id: index.toString().padStart(8, '0') + id.slice(8), version: 1, values: { name: 'Deal ' + (index + 1), phase: 'new' },
+  }))
+  let boardVersion = 1
+  const won = { id, version: 1, values: { name: 'Closed', phase: 'won' } }
+  await page.route('**/api/web/presentation/kanban', route => {
+    const columns = route.request().postDataJSON().columns.map(({ value, cursor }: { value: string | null; cursor?: string }) => {
+      if (value === 'won') return { items: [won], total: 1 }
+      if (value !== 'new') return { items: [], total: 0 }
+      return cursor === 'next' ? { items: deals.slice(20), total: 21 } : { items: deals.slice(0, 20), total: 21, nextCursor: 'next' }
+    })
+    return route.fulfill({ json: { scope, columns, boardVersion } })
+  })
+  await page.route('**/api/web/presentation/kanban/move', route => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      id: deals[20].id, value: 'new', position: { boardVersion: 1, before: deals[19].id },
+    })
+    const moved = deals.pop()!
+    deals.splice(19, 0, moved)
+    boardVersion++
+    return route.fulfill({ json: moved })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  const panel = page.getByRole('tabpanel')
+  const lane = panel.getByRole('region', { name: 'New', exact: true })
+  const closed = panel.getByRole('button', { name: 'Closed', exact: true })
+  await expect(closed).toBeInViewport()
+  await expect(panel.getByRole('region', { name: 'Lost', exact: true })).toBeVisible()
+  await expectBoardFit(panel)
+  await page.setViewportSize({ width: 1140, height: 460 })
+  await expectBoardFit(panel)
+  const before = await closed.boundingBox()
+  const last = lane.getByRole('button', { name: 'Deal 21' })
+  const more = lane.getByRole('button', { name: 'Load more' })
+  await more.click()
+  await expect(last).toBeAttached()
+  await expect(last).not.toBeInViewport()
+  await lane.getByRole('article').first().hover()
+  await page.mouse.wheel(0, 4000)
+  await expect(last).toBeInViewport()
+  expect(await closed.boundingBox()).toEqual(before)
+  await expectBoardFit(panel)
+  await last.dragTo(lane.getByRole('button', { name: 'Deal 20' }), { steps: 12, targetPosition: { x: 8, y: 1 } })
+  await expect.poll(() => boardVersion).toBe(2)
 })
 
 test('an automatic board places a drop by its decimal sort before the server replies', async ({ page }) => {
@@ -1412,7 +1540,7 @@ test('issues an invitation on demand and drops its link when the administrator c
   })
   await page.goto('/crm')
   await page.locator('[data-shell=rail]').getByRole('button', { name: 'Settings', exact: true }).click()
-  const accounts = page.getByRole('button', { name: 'Accounts', exact: true })
+  const accounts = page.getByRole('button', { name: 'Users and access', exact: true })
   await accounts.click()
   const dialog = page.getByRole('dialog', { name: 'Accounts' })
   const input = dialog.getByRole('textbox', { name: 'Email' })
@@ -1458,7 +1586,7 @@ test('locates the account before an administrator confirms a password reset or u
   await page.locator('[data-shell=rail]').getByRole('button', { name: 'Settings', exact: true }).click()
   for (const [mode, button] of [['Password reset', 'Create reset link'], ['Unlock account', 'Confirm unlock']]) {
     const count = changes.length
-    await page.getByRole('button', { name: 'Accounts', exact: true }).click()
+    await page.getByRole('button', { name: 'Users and access', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Accounts' })
     await dialog.getByRole('combobox', { name: 'Action' }).click()
     await page.getByRole('option', { name: mode }).click()
@@ -1575,6 +1703,38 @@ test('the field editor exposes one private field switch and keeps technical sett
   expect(saved.fields.code.settings).toEqual({ label: 'Code', ...technical, protected: true })
 })
 
+test('one import picker detects content with misleading names and discards the previous preview on invalid input', async ({ page }) => {
+  const requests: string[] = []
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, objects: [], fieldTypes: [], relationTargets: [],
+  } }))
+  await page.route('**/api/web/admin/configuration/**', route => {
+    requests.push(route.request().url().split('/').at(-1)!)
+    return route.fulfill({ json: { revision, digest: candidate, objects: ['Deal'], records: 0,
+      dependencies: {}, matches: {}, external: {}, conflicts: [] } })
+  })
+  await page.route('**/api/web/admin/imports/legacy/**', route => {
+    requests.push(route.request().url().split('/').at(-1)!)
+    return route.fulfill({ status: 400, json: { error: 'invalid_archive' } })
+  })
+  await page.goto('/crm/settings/transfer')
+  const picker = page.getByLabel('Configuration file')
+  const pack = { format: 'mpcrm.configuration', version: 1, objects: { Deal: {} }, records: [] }
+  await picker.setInputFiles({ name: 'file.zip', mimeType: 'application/zip', buffer: Buffer.from(JSON.stringify(pack)) })
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  const apply = page.getByRole('button', { name: 'Apply configuration' })
+  await expect(apply).toBeVisible()
+  await picker.setInputFiles({ name: 'file.json', mimeType: 'application/json', buffer: Buffer.from('{') })
+  await expect(page.getByRole('alert')).toContainText('valid MP CRM configuration JSON')
+  await expect(apply).toHaveCount(0)
+  await picker.setInputFiles({ name: 'file.json', mimeType: 'application/json', buffer: Buffer.from([80, 75, 3, 4]) })
+  await page.getByRole('button', { name: 'Inspect archive' }).click()
+  await expect(page.getByRole('alert')).toContainText('archive is damaged')
+  await expect(page.getByRole('button', { name: 'Preview import' })).toHaveCount(0)
+  expect(requests).toEqual(['preview', 'sections'])
+})
+
 test('the transfer screen sends a selected ZIP to the archive reader only after inspection is requested', async ({ page }) => {
   const bytes = Buffer.from([80, 75, 3, 4, 33])
   const calls: string[] = []
@@ -1588,7 +1748,7 @@ test('the transfer screen sends a selected ZIP to the archive reader only after 
     return route.fulfill({ json: { selected: ['entity:Invoice'], unsupported: ['permissions'] } })
   })
   await page.goto('/crm/settings/transfer')
-  await page.getByRole('button', { name: 'Import package' }).click()
+  await expect(page.getByRole('tab', { name: 'Import', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.getByLabel('Configuration file').setInputFiles({ name: 'old.zip', mimeType: 'application/zip', buffer: bytes })
   expect(calls).toEqual([])
   await page.getByRole('button', { name: 'Inspect archive' }).click()
@@ -1633,7 +1793,7 @@ test('a full ZIP transfer lists all sections and keeps preview omissions visible
     } })
   })
   await page.goto('/crm/settings/transfer')
-  await page.getByRole('button', { name: 'Import package' }).click()
+  await expect(page.getByRole('tab', { name: 'Import', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.getByLabel('Configuration file').setInputFiles({ name: 'download', mimeType: 'application/octet-stream', buffer: bytes })
   await page.getByRole('button', { name: 'Inspect archive' }).click()
   await expect(page.getByRole('checkbox', { name: 'Transfer the entire system' })).toBeChecked()
@@ -1876,16 +2036,12 @@ test('object settings expose schedule roles and tie booking sources to enabled t
   const booking = section.getByRole('switch', { name: 'Use as a booking source' })
   const tasks = section.getByRole('switch', { name: 'Tasks', exact: true })
   await expect(booking).toBeChecked()
-  const now = Date.now()
-  await page.clock.install({ time: now })
-  await page.clock.pauseAt(now + 1000)
   const { settings: saved } = await saveDeal(page, { tab: 'Settings', change: async () => {
     await tasks.click()
     await expect(booking).toHaveCount(0)
     await tasks.click()
     await expect(booking).toBeChecked()
     await tasks.click()
-    await page.clock.resume()
   } })
   expect(saved).toMatchObject({
     tasksEnabled: false, bookingEnabled: false, scheduleStartField: 'from', taskDeadlineField: 'due',
@@ -1993,6 +2149,8 @@ test('adding Kanban without a single select stages a field until the named board
   await expect(reopened.getByRole('textbox', { name: 'Value', exact: true }).first()).toHaveValue('To review')
   await reopened.getByRole('textbox', { name: 'Field name', exact: true }).fill('Discard changes')
   await reopened.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+    .getByRole('button', { name: 'Discard changes' }).click()
   await expect(picker).toHaveText('Progress')
   await submit.click()
   await expect(page.getByRole('region', { name: 'To review', exact: true })).toBeVisible()

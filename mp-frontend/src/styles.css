@@ -190,13 +190,18 @@
 }
 
 @utility shell-inset-x {
-  padding-inline: min(var(--shell-side-gutter), 6cqw);
+  --shell-inset-side: min(var(--shell-side-gutter), 6cqw);
+  padding-inline: var(--shell-inset-side);
 }
 
 @utility shell-inset {
   @apply shell-inset-x;
   padding-bottom: var(--shell-gutter);
   background-color: var(--shell-header-bg);
+
+  &:has(.record-board) {
+    padding-bottom: var(--shell-inset-side);
+  }
 }
 
 /* The next segment owns each join. Paint outside the leaf's content box

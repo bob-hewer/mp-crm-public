@@ -6,7 +6,10 @@ import { MemoryRouter, Route, Routes, useParams } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { PreferencesContext, resolvePreferences } from './preferences'
+import { automationNavigation, type SettingsItem } from './settings-navigation'
 import { WorkflowActions, Workflows } from './Workflows'
+import { useListActions } from './Actions'
+import { LocalSearchProvider } from './local-search'
 
 const id = '97ea885b-49f0-49d5-87be-7e4584dfed8a'
 const record = '3b4dafc3-e753-4841-9c64-2656fa0ca895'
@@ -19,10 +22,16 @@ const run = { id, process: 'review', version: 1, object: 'Album', node: 'later',
 
 type Grants = { canRead?: boolean; canCreate?: boolean; canUpdate?: boolean; canPublish?: boolean; canWebhook?: boolean; canAddAction?: boolean; canReadGraph?: boolean }
 
-function Page({ admin, ...grants }: { admin: boolean } & Grants) {
+function Page({ admin, ...grants }: { admin: boolean; navigation: SettingsItem } & Grants) {
   const { key } = useParams()
   return <Workflows {...grants} dark={false} csrfToken="csrf" workflowKey={key} admin={admin}
     items={[{ object: 'Album', navigation: true, label: 'Albums', actions: ['read'] }]} />
+}
+
+function AlbumCommands() {
+  const { buttons, controls } = useListActions({ dark: false, ready: true, csrfToken: 'csrf',
+    schema: { object: 'Album', revision: '1', maxHops: 1, fields: {} } })
+  return <>{buttons}{controls}</>
 }
 
 function mount(admin: boolean, responder: (path: string, init: RequestInit) => Response, path = '/crm/workflows',
@@ -34,13 +43,18 @@ function mount(admin: boolean, responder: (path: string, init: RequestInit) => R
   vi.stubGlobal('fetch', fetch)
   const client = new QueryClient()
   client.setQueryData(['web', 'iam', 'auth'], { subjectId: 'owner' })
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+  const i18n = createI18n(['en'])
+  const canList = admin || !!grants.canRead || !!grants.canCreate
+  const actions = path.startsWith('/crm/workflow-actions')
+  const navigation = automationNavigation(actions ? admin || !!grants.canReadGraph : canList, actions ? canList : admin, admin, key => i18n._(key))
+  render(<I18nProvider i18n={i18n}><QueryClientProvider client={client}>
     <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Europe/Berlin' }}>
-      <MemoryRouter initialEntries={[path]}><Routes>
-        <Route path="/crm/workflows/:key?" element={<Page {...grants} admin={admin} />} />
-        <Route path="/crm/workflow-actions" element={<WorkflowActions {...grants} admin={admin} csrfToken="csrf" dark={false}
+      <LocalSearchProvider><MemoryRouter initialEntries={[path]}><Routes>
+        <Route path="/crm/Album" element={<AlbumCommands />} />
+        <Route path="/crm/workflows/:key?" element={<Page {...grants} navigation={navigation} admin={admin} />} />
+        <Route path="/crm/workflow-actions" element={<WorkflowActions {...grants} navigation={navigation} admin={admin} csrfToken="csrf" dark={false}
           items={[{ object: 'Album', navigation: true, label: 'Albums', actions: ['read'] }]} />} />
-      </Routes></MemoryRouter>
+      </Routes></MemoryRouter></LocalSearchProvider>
     </PreferencesContext.Provider>
   </QueryClientProvider></I18nProvider>)
   return fetch
@@ -52,6 +66,33 @@ function fill(name: string, value: string) {
   fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } })
 }
 afterEach(() => vi.unstubAllGlobals())
+
+it('opens only the available settings tabs and keeps manual launches out of settings', async () => {
+  const fetch = mount(false, path => {
+    expect(path).toBe('GET workflow-runs')
+    return Response.json({ items: [] })
+  }, '/crm/workflows?tab=actions')
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Run history'])
+  expect(screen.getByRole('tab', { name: 'Run history' })).toHaveAttribute('aria-selected', 'true')
+  await waitFor(() => expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/workflow-runs']))
+})
+
+it('shows published, inactive and draft automations together in the first tab', async () => {
+  mount(true, path => {
+    expect(path).toBe('GET admin/workflows')
+    return Response.json({ items: [
+      { ...action, revision: 4, published: 2 },
+      { ...action, key: 'retired', label: 'Retired', revision: 2, previousVersion: 1, published: 0 },
+      { ...action, key: 'draft', label: 'New draft', revision: 1, published: 0 },
+    ] })
+  })
+  const table = within(await screen.findByRole('table', { name: 'Automations' }))
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Automations', 'Workflow actions', 'Run history', 'Awaiting responses'])
+  expect(screen.getByRole('tab', { name: 'Automations' })).toHaveAttribute('aria-selected', 'true')
+  expect(table.getByRole('row', { name: /Review album/ })).toHaveTextContent('Published · 2')
+  expect(table.getByRole('row', { name: /Retired/ })).toHaveTextContent('Inactive')
+  expect(table.getByRole('row', { name: /New draft/ })).toHaveTextContent('Draft')
+})
 
 it('binds only entered inputs of a published subprocess and keeps the parent draft open', async () => {
   const call = { kind: 'call', next: 'end' }
@@ -425,6 +466,24 @@ it('allows creation of an action without listing or reading other drafts', async
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('retries a failed action read inside the dialog opened by the edit URL', async () => {
+  let reads = 0
+  const draft = { ...definition, start: '', nodes: {} }
+  mount(false, path => {
+    if (path === 'GET admin/workflows') return Response.json({ items: [{ ...action, revision: 1, published: 0 }] })
+    expect(path).toBe('GET admin/workflows/review')
+    if (++reads === 1) return Response.json({ error: 'unavailable' }, { status: 503 })
+    return Response.json({ revision: 1, published: 0, definition: draft })
+  }, '/crm/workflow-actions?edit=review', { canRead: true })
+  const alert = await screen.findByRole('alert')
+  expect(screen.getByRole('dialog')).toContainElement(alert)
+  await click('Retry')
+  const dialog = await screen.findByRole('dialog', { name: action.label })
+  expect(within(dialog).getByLabelText('Process name')).toBeDisabled()
+  await click('Close')
+  expect(await screen.findByRole('link', { name: action.label })).toBeVisible()
+})
+
 it('edits action settings separately while keeping the graph and publishes by revision from the list', async () => {
   let published = 0
   let revision = 1
@@ -448,7 +507,7 @@ it('edits action settings separately while keeping the graph and publishes by re
   fill('Button text', 'Check items')
   await click('Save')
   await screen.findByText('Draft saved')
-  await click('Back')
+  expect(screen.queryByRole('dialog')).toBeNull()
   await screen.findByRole('link', { name: 'Check items' })
   await click('Publish')
   await click('Confirm')
@@ -464,87 +523,17 @@ it('launches an object action after a successful preview without requesting the 
     expect(new Headers(init.headers).get('Idempotency-Key')).toBeTruthy()
     expect(JSON.parse(String(init.body))).toEqual({})
     return Response.json({ id, version: 1 }, { status: 202 })
-  }, '/crm/workflows?new=1')
+  }, '/crm/Album')
   await screen.findByText(action.label)
   expect(screen.queryByText('API')).toBeNull()
-  expect(screen.queryByRole('tab', { name: 'Drafts' })).toBeNull()
-  await click('Run active version')
+  expect(screen.queryByRole('tab', { name: 'Automations' })).toBeNull()
+  await click(action.label)
   await click('Check inputs')
   await click('Run process')
   await screen.findByText('Process started')
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     '/api/web/actions', '/api/web/actions/review/preview', '/api/web/actions/review/run',
   ])
-})
-
-it('answers an assignment without a linked record and refreshes the inbox for an administrator', async () => {
-  let answered = false
-  mount(true, (path, init) => {
-    if (path === 'GET admin/workflows') return Response.json({ items: [] })
-    if (path === 'GET workflow-inbox') return Response.json({ items: answered ? [] : [
-      { ...run, status: 'waiting', task: { title: 'Send report', description: 'Report the final decision' },
-        form: { comment: { kind: 'text', label: 'Decision', required: true } } },
-    ] })
-    expect(path).toBe('POST workflow-runs/' + id + '/answer')
-    expect(JSON.parse(String(init.body))).toEqual({ node: 'later', values: { comment: 'Ready' } })
-    answered = true
-    return new Response(null, { status: 204 })
-  })
-  await click('Inbox', 'tab')
-  await screen.findByText('Send report')
-  await screen.findByText('Report the final decision')
-  await click('Open task')
-  expect(await screen.findByRole('dialog')).toHaveTextContent('Report the final decision')
-  await click('Send answer')
-  expect(answered).toBe(false)
-  fill('Decision', 'Ready')
-  await click('Close')
-  await click('Cancel')
-  expect(screen.getByDisplayValue('Ready')).toBeVisible()
-  expect(answered).toBe(false)
-  await click('Send answer')
-  await screen.findByText('Answer sent')
-  await click('Close')
-  await screen.findByText('No assigned tasks.')
-  expect(answered).toBe(true)
-})
-
-it('retains the complete assignment draft after a rejected answer and retries with the corrected field', async () => {
-  let attempts = 0
-  mount(false, (path, init) => {
-    if (path === 'GET actions') return Response.json({ items: [] })
-    if (path === 'GET workflow-inbox') return Response.json({ items: [
-      { ...run, status: 'waiting', form: {
-        count: { kind: 'integer', label: 'Count', required: true },
-        price: { kind: 'decimal', label: 'Price' },
-        notes: { kind: 'text[]', label: 'Notes' },
-      } },
-    ] })
-    expect(path).toBe('POST workflow-runs/' + id + '/answer')
-    attempts++
-    expect(JSON.parse(String(init.body))).toEqual({
-      node: 'later', values: { count: attempts === 1 ? 2 : 3, price: '9.40', notes: ['Deliver', 'Today'] },
-    })
-    if (attempts === 1) return Response.json({ error: 'invalid_record', issue: { node: 'later', input: 'count' } }, { status: 400 })
-    return new Response(null, { status: 204 })
-  })
-  await click('Inbox', 'tab')
-  await click('Open task')
-  fill('Count', '2')
-  fill('Price', '9.40')
-  fill('Notes', 'Deliver')
-  await click('Add · Notes')
-  fill('Notes', 'Today')
-  await click('Send answer')
-  await screen.findByText('Could not complete the request')
-  expect(screen.getByText('Check this value.', { selector: '[role="alert"]' })).toBeInTheDocument()
-  expect(screen.getByDisplayValue('9.40')).toBeVisible()
-  expect(screen.getByDisplayValue('Deliver')).toBeVisible()
-  expect(screen.getByDisplayValue('Today')).toBeVisible()
-  fill('Count', '3')
-  await click('Send answer')
-  await screen.findByText('Answer sent')
-  expect(attempts).toBe(2)
 })
 
 it('edits typed workflow collections and distinguishes missing inputs from an explicit empty collection', async () => {
@@ -556,8 +545,8 @@ it('edits typed workflow collections and distinguishes missing inputs from an ex
     expect(path).toBe('POST actions/review/preview')
     expect(JSON.parse(String(init.body))).toEqual({ values: { count: [2, 4], notes: [] } })
     return Response.json({ version: 1 })
-  })
-  await click('Run active version')
+  }, '/crm/Album')
+  await click(action.label)
   await click('Check inputs')
   expect(fetch).toHaveBeenCalledTimes(1)
   fill('Count', '2')
@@ -582,8 +571,8 @@ it('uses the workspace time zone for workflow prompts and rejects a missing dayl
     expect(path).toBe('POST actions/review/preview')
     expect(JSON.parse(String(init.body))).toEqual({ values: { when: '2027-03-28T01:30:00.000Z' } })
     return Response.json({ version: 1 })
-  })
-  await click('Run active version')
+  }, '/crm/Album')
+  await click(action.label)
   const field = await screen.findByRole('textbox', { name: /^When/ })
   await userEvent.type(field, '032820270230')
   await click('Check inputs')
@@ -595,7 +584,8 @@ it('uses the workspace time zone for workflow prompts and rejects a missing dayl
 })
 
 it('uses a published button and the selected record rather than a draft definition', async () => {
-  const fetch = mount(false, (path, init) => {
+  const fetch = mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 2, published: 1, definition })
     if (path === 'GET actions') return Response.json({ items: [{
       ...action, scope: 'record', button: { label: 'Check album', color: 'teal', variant: 'solid', icon: 'check', iconOnly: true },
     }] })
@@ -606,8 +596,9 @@ it('uses a published button and the selected record rather than a draft definiti
     expect(path).toBe('POST actions/review/preview')
     expect(JSON.parse(String(init.body))).toEqual({ id: record })
     return Response.json({ version: 1 })
-  })
-  await click('Check album')
+  }, '/crm/workflows/review')
+  await click('Run active version')
+  expect(await screen.findByRole('dialog', { name: action.label })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Check inputs' })).toBeDisabled()
   await userEvent.click(screen.getByRole('combobox', { name: 'Record' }))
   await click('Spring', 'option')
@@ -721,11 +712,31 @@ it('shows the initiator in administrator history but offers no controls for anot
   expect(screen.queryByRole('button', { name: 'Cancel process' })).toBeNull()
 })
 
+it('filters personal history by a retired process across pages without requesting the draft catalog', async () => {
+  const retired = { ...run, process: 'retired', processLabel: 'Former process', nodeLabel: 'Review' }
+  const other = { ...run, id: record, processLabel: 'Other process' }
+  const fetch = mount(false, path => {
+    if (path === 'GET workflow-runs') return Response.json({ items: [retired, other] })
+    if (path === 'GET workflow-runs?process=retired') return Response.json({ items: [retired], nextCursor: id })
+    expect(path).toBe('GET workflow-runs?process=retired&cursor=' + id)
+    return Response.json({ items: [{ ...retired, id: record, version: 2 }] })
+  }, '/crm/workflows?tab=history')
+  await screen.findByText(/Other process ·/)
+  await click('Automation', 'combobox')
+  await click('Former process', 'option')
+  await click('Load more')
+  await screen.findByText('Former process · Version 2 · Review')
+  expect(screen.queryByText(/Other process ·/)).toBeNull()
+  await click('Automation', 'combobox')
+  await click('All automations', 'option')
+  await screen.findByText(/Other process ·/)
+  expect(fetch.mock.calls.every(([url]) => url.startsWith('/api/web/workflow-runs'))).toBe(true)
+})
+
 it('pages personal history, distinguishes uncertain delivery and retries the failed run', async () => {
   let retried = false
   const retired = { ...run, id: record, process: 'unlisted', processLabel: 'Previous automation', nodeLabel: 'Confirm delivery' }
   mount(false, path => {
-    if (path === 'GET actions') return Response.json({ items: [] })
     if (path === 'GET workflow-runs') return Response.json({ items: [run], nextCursor: id })
     if (path === 'GET workflow-runs?cursor=' + id) return Response.json({ items: [retired] })
     if (path === 'GET workflow-runs/' + record) return Response.json({
@@ -752,7 +763,6 @@ it('pages personal history, distinguishes uncertain delivery and retries the fai
 it('cancels the root run only after confirmation and preserves the history of completed steps', async () => {
   let cancelled = false
   mount(false, (path, init) => {
-    if (path === 'GET actions') return Response.json({ items: [] })
     if (path === 'GET workflow-runs') return Response.json({ items: [run] })
     if (path === 'GET workflow-runs/' + id) return Response.json({
       ...run, status: cancelled ? 'cancelled' : 'waiting', recordId: record, recordLabel: 'Spring release',
@@ -788,32 +798,9 @@ it('cancels the root run only after confirmation and preserves the history of co
   expect(screen.getByText(/^Review 0 ·/)).toBeVisible()
 })
 
-it('keeps form booleans named approved separate from an approval decision', async () => {
-  mount(false, (path, init) => {
-    if (path === 'GET actions') return Response.json({ items: [] })
-    if (path === 'GET workflow-inbox') return Response.json({ items: [
-      { ...run, status: 'waiting', processLabel: 'Release album', nodeLabel: 'Review changes', recordId: record,
-        recordLabel: 'Spring release', form: { approved: { kind: 'boolean', label: 'Reviewed', required: true } } },
-    ] })
-    expect(path).toBe('POST workflow-runs/' + id + '/answer')
-    expect(JSON.parse(String(init.body))).toEqual({ node: run.node, values: { approved: false } })
-    return new Response(null, { status: 204 })
-  })
-  await click('Inbox', 'tab')
-  await screen.findByRole('heading', { name: 'Release album · Review changes' })
-  expect(screen.getByRole('link', { name: 'Spring release' })).toHaveAttribute('href', '/crm/Album/record/' + record)
-  await click('Open task')
-  expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull()
-  await click('Reviewed', 'combobox')
-  await click('No', 'option')
-  await click('Send answer')
-  await screen.findByText('Answer sent')
-})
-
 it('preserves the history on a refused cancellation and waits for refresh before offering controls again', async () => {
   let attempts = 0
   mount(false, path => {
-    if (path === 'GET actions') return Response.json({ items: [] })
     if (path === 'GET workflow-runs') return Response.json({ items: [run] })
     if (path === 'GET workflow-runs/' + id) return Response.json({ ...run, status: 'waiting',
       history: [{ node: 'dispatch', nodeKind: 'command', iteration: 2, at: run.createdAt, status: 'completed' }] })
@@ -829,4 +816,32 @@ it('preserves the history on a refused cancellation and waits for refresh before
   expect(screen.getByText(/^Record action ·/)).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Cancel process' })).toBeNull()
   expect(attempts).toBe(1)
+})
+
+it('keeps the pending steps of other people out of delegated automation settings, including direct links', async () => {
+  const fetch = mount(false, path => {
+    expect(path).toBe('GET admin/workflows')
+    return Response.json({ items: [{ ...action, revision: 1, published: 1 }] })
+  }, '/crm/workflows?tab=pending', { canRead: true })
+  await screen.findByRole('link', { name: action.label })
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Automations', 'Run history'])
+  expect(screen.getByRole('tab', { name: 'Automations' })).toHaveAttribute('aria-selected', 'true')
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/admin/workflows'])
+})
+
+it('lists assigned steps with their pinned version and loads further assignees without opening any forms', async () => {
+  const approval = { id, process: 'quote', processLabel: 'Release quote', version: 1, node: 'confirm', nodeKind: 'approval',
+    nodeLabel: 'Check price', assigneeLabel: 'Ira' }
+  const fetch = mount(true, path => {
+    if (path === 'GET admin/workflow-assignments') return Response.json({ items: [approval], nextCursor: 'next' })
+    expect(path).toBe('GET admin/workflow-assignments?cursor=next')
+    return Response.json({ items: [{ ...approval, id: record, node: 'details', nodeKind: 'form', nodeLabel: undefined, assigneeLabel: 'Max' }] })
+  }, '/crm/workflows?tab=pending')
+  const table = within(await screen.findByRole('table', { name: 'Awaiting responses' }))
+  expect(table.getByRole('row', { name: /Check price/ })).toHaveTextContent(/Release quote · Version 1.*Ira/)
+  await click('Load more')
+  expect(await table.findByRole('row', { name: /Max/ })).toHaveTextContent('Request input')
+  expect(table.getAllByRole('row')).toHaveLength(3)
+  expect(table.queryByRole('button')).toBeNull()
+  expect(fetch.mock.calls).toHaveLength(2)
 })

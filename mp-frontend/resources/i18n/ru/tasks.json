@@ -1,5 +1,12 @@
 {
   "tasks.inbox": "Входящие",
+  "tasks.assignments": "Поручения автоматизации",
+  "tasks.moreAssignments": "Ещё поручения",
+  "tasks.approvalRequired": "Нужно принять решение",
+  "tasks.formRequired": "Нужно заполнить форму",
+  "tasks.reviewDecision": "Перейти к согласованию",
+  "tasks.fillForm": "Заполнить форму",
+  "tasks.assignmentClosed": "Это поручение больше не требует вашего ответа.",
   "tasks.all": "Все задачи",
   "tasks.empty": "Нет задач",
   "tasks.new": "Новое назначение",
