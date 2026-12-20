@@ -108,6 +108,11 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range workflowSchemas(shared.Components["schemas"]) {
 		shared.Components["schemas"][name] = schema
 	}
+	for _, name := range []string{"CreateRecord", "UpdateRecord"} {
+		shared.Components["schemas"][name]["properties"].(obj)["bookingBacklog"] = obj{
+			"type": "boolean", "description": "Only for Task. Keep the requested interval in the backlog without creating an automatic booking.",
+		}
+	}
 	for name, schema := range taskSchemas() {
 		shared.Components["schemas"][name] = schema
 	}

@@ -225,7 +225,15 @@ func (r *RecordRepository) TaskPlan(ctx context.Context, p access.Principal, edi
 		if _, err = plan.persistGraph(graph); err != nil {
 			return err
 		}
+		for _, edit := range edits {
+			if edit.BookingBacklog {
+				t.trackChange(records.Ref{Object: "Task", ID: edit.ID}).bookingBacklog = true
+			}
+		}
 		if preview {
+			if err := t.autoBookTasks(); err != nil {
+				return err
+			}
 			if err := t.validateTaskChanges(); err != nil {
 				return err
 			}

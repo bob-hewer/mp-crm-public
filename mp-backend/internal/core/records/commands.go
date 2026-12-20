@@ -58,6 +58,7 @@ type AssignmentResolution struct {
 }
 
 type Change struct {
+	BookingBacklog       bool                  `json:",omitempty"`
 	AssignmentResolution *AssignmentResolution `json:",omitempty"`
 	ID                   string
 	Version              int64

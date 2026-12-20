@@ -12,7 +12,7 @@ import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { ShellCalendar, type CalendarSetup } from '../ui/shell/ShellCalendar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { BookingBacklog, canReadBookingBacklog, useBookingBacklog } from './BookingBacklog'
-import { BookingDialog } from './BookingDialog'
+import { BookingDialog, type BookingNotice } from './BookingDialog'
 import { TaskReservation } from './TaskResources'
 import { usePlanningResources, type ResourceScope } from './usePlanningResources'
 import { categoryOf, resourceName } from './useResourceSections'
@@ -69,7 +69,7 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
     '.' + (scope?.resources[0]?.id ?? ''), resourceSelection, null)
   const [overLimit, warn] = useState(false)
   const [dialog, show] = useState<{ bookingId?: string } | { task: RecordRow; proposed?: Interval; resourceIds: string[] }>()
-  const [notice, setNotice] = useState<'releaseDone' | 'saved' | 'missing'>()
+  const [notice, setNotice] = useState<BookingNotice | 'missing'>()
   const selection = pickResources ? restored : local ?? undefined
   const { resources, additional, loading, selected, ids, byId, pendingReview, sections, reload } =
     usePlanningResources(csrfToken, selection, scope)
@@ -114,7 +114,7 @@ export function Planning({ dark, csrfToken, resources: restored, pickResources, 
   const initial = scope && !selection && selected.length > 1 ? [] : selected
   const dialogProps = {
     dark, csrfToken, refresh, close: () => show(undefined),
-    done(result: 'releaseDone' | 'saved') {
+    done(result: BookingNotice) {
       setNotice(result)
       show(undefined)
       refresh()

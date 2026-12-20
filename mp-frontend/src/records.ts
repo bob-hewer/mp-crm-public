@@ -239,7 +239,7 @@ export async function queryAttachmentTree(root: CardSource, query: AttachmentQue
   return treePage.parse(response)
 }
 
-export async function queryCardTasks(root: CardSource, query: OffsetQuery, signal?: AbortSignal) {
+export async function queryCardTasks(root: CardSource, query: OffsetQuery & { fields?: string[] }, signal?: AbortSignal) {
   const id = record.shape.id.parse(root.id)
   const scope = root.object === 'Task' ? { scope: 'subtree', id } : { scope: 'card', object: record.shape.object.parse(root.object), id }
   const response = await request('tasks/query', {
@@ -384,5 +384,10 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     return enqueue('PATCH', path, patch, undefined, expectedVersion)
   }
 
-  return Object.assign(patch, { changeMembers, createMember, observe, observeVersion, setPaused })
+  function keepBookingBacklog(expectedVersion: number, changes: RecordValues) {
+    if (object !== 'Task') throw new RecordRequestError(400)
+    return enqueue('PATCH', path, { values: attributes.parse(changes), bookingBacklog: true }, undefined, expectedVersion)
+  }
+
+  return Object.assign(patch, { changeMembers, createMember, keepBookingBacklog, observe, observeVersion, setPaused })
 }

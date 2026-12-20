@@ -994,15 +994,148 @@ it('marks only a versioned unseen task as viewed and opens settings for a non-na
 })
 
 it('loads every visible descendant before previewing a list transfer and preserves child versions', async () => {
-  const { planTaskChange } = await import('./task-model')
+  const { planTaskChange, taskBranch } = await import('./task-model')
   const { fetch } = setup()
-  fetch.mockResolvedValueOnce(Response.json({ items: [{ id: second, version: 7, values: {} }], nextOffset: 1 }))
-    .mockResolvedValueOnce(Response.json({ items: [{ id: member, version: 5, values: {} }] }))
-  fetch.mockImplementation(async () => Response.json({ items: [] }))
+  fetch.mockResolvedValueOnce(Response.json({ items: [{ id: second, version: 7, values: { parentTaskId: first } }], nextOffset: 1 }))
+    .mockResolvedValueOnce(Response.json({ items: [{ id: member, version: 5, values: { parentTaskId: second } }] }))
+  fetch.mockImplementation(async () => Response.json({ items: [{ id: member, version: 5, values: { parentTaskId: second } }] }))
   const values = { listId: list, boardId: first, parentTaskId: null }
-  const changes = await planTaskChange(task, values, 'session')
+  const { changes } = planTaskChange(task, values, await taskBranch(task, 'session'))
   expect(changes).toEqual([{ id: first, version: 3, values },
     { id: second, version: 7, values: { listId: list, boardId: first } },
     { id: member, version: 5, values: { listId: list, boardId: first } }])
-  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).offset)).toEqual([0, 1, 0, 0])
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([0, 1].map(offset =>
+    expect.objectContaining({ scope: 'subtree', id: first, offset })))
+})
+
+it('moves a boardless parent to another list, clearing only optional boards in the branch', async () => {
+  const { planTaskChange, taskBranch } = await import('./task-model')
+  const { fetch } = setup()
+  const type = '00000000-0000-4000-8000-000000000005'
+  const row = { ...task, values: { ...task.values, listId: null, boardId: null } }
+  fetch.mockResolvedValueOnce(Response.json({ items: [
+    { id: second, version: 7, values: { parentTaskId: first, boardId: list } },
+    { id: member, version: 5, values: { parentTaskId: second, boardId: list, taskTypeId: type } },
+  ] })).mockResolvedValueOnce(Response.json({ items: [{ id: type, version: 1, values: { boardId: list } }] }))
+  const branch = await taskBranch(row, 'session')
+  const { changes } = planTaskChange(row, { listId: type }, branch)
+  expect(changes).toEqual([
+    { id: first, version: 3, values: { listId: type } },
+    { id: second, version: 7, values: { listId: type, boardId: null } },
+    { id: member, version: 5, values: { listId: type } },
+  ])
+  fetch.mockClear()
+  expect(planTaskChange(row, { boardId: list }, branch).changes).toEqual([{ id: first, version: 3, values: { boardId: list } }])
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('asks which column to use for ambiguous subtasks while keeping compatible states on a preselected board', async () => {
+  const { wrapper, fetch } = setup()
+  const board = '00000000-0000-4000-8000-000000000005'
+  const review = '00000000-0000-4000-8000-000000000006'
+  const edit = '00000000-0000-4000-8000-000000000007'
+  const done = '00000000-0000-4000-8000-000000000008'
+  const row = { ...task, values: { ...task.values, status: 'completed', listId: null, boardId: null } }
+  const child = { id: member, version: 7, values: { name: 'Vocals', status: 'in_progress', parentTaskId: first, boardId: null } }
+  const proposals: unknown[] = []
+  fetch.mockImplementation(async (url, init) => {
+    switch (url.slice('/api/web/'.length)) {
+      case 'records/Task/schema': return Response.json({ ...descriptor, fields: {
+        ...descriptor.fields, stage: relation('stage', 'TaskStage'), list: { ...relation('list', 'TaskList'), create: false },
+      } })
+      case 'records/Task/capabilities':
+        return Response.json({ revision: 'r', items: [{ id: row.id, version: row.version, actions: ['update', 'relate'] }] })
+      case 'records/TaskList/schema': return Response.json(listSchema)
+      case 'records/TaskList/query': return Response.json({ items: [{ id: list, version: 1, values: { name: 'Release' } }] })
+      case 'records/TaskBoard/schema': return Response.json({ ...listSchema, object: 'TaskBoard' })
+      case 'records/TaskBoard/query': return Response.json({ items: [{ id: board, version: 1, values: { name: 'Studio' } }] })
+      case 'records/TaskStage/query': return Response.json({ items: [
+        { id: review, version: 1, values: { boardId: board, name: 'Review', outcome: 'open' } },
+        { id: edit, version: 1, values: { boardId: board, name: 'Editing', outcome: 'open' } },
+        { id: done, version: 1, values: { boardId: board, name: 'Done', outcome: 'completed' } },
+      ] })
+      case 'tasks/query': return Response.json({ items: [child] })
+      case 'tasks/preview':
+        proposals.push(JSON.parse(String(init.body)).changes)
+        return Response.json({ items: [row, child] })
+      default: return failures()
+    }
+  })
+  function Host() {
+    const editor = useTaskEditor(props)
+    return <><button onClick={() => editor.show({ object: 'Task', mode: 'move', row, initial: { listId: list, boardId: board } })}>Move</button>{editor.content}</>
+  }
+  render(<Host />, { wrapper })
+  await click('Move')
+  const column = await screen.findByRole('combobox', { name: 'Board column · Vocals' })
+  expect(screen.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
+  expect(screen.getByText('Studio')).toBeVisible()
+  await userEvent.click(column)
+  await click('Editing', 'option')
+  await click('Preview changes')
+  await screen.findByText('Proposed changes')
+  expect(proposals).toEqual([[
+    { id: first, version: 3, values: { listId: list, boardId: board, stageId: done } },
+    { id: member, version: 7, values: { listId: list, boardId: board, stageId: edit } },
+  ]])
+})
+
+it('does not silently replace a preselected destination that was removed or conflicts with the task type', async () => {
+  const { wrapper, fetch } = setup()
+  const row = { ...task, values: { ...task.values, listId: list, taskTypeId: second, boardId: member } }
+  fetch.mockImplementation(async url => {
+    switch (url.slice('/api/web/'.length)) {
+      case 'records/Task/schema': return Response.json({ ...descriptor, fields: {
+        ...descriptor.fields, taskType: relation('taskType', 'TaskType'), stage: relation('stage', 'TaskStage'),
+      } })
+      case 'records/Task/capabilities':
+        return Response.json({ revision: 'r', items: [{ id: row.id, version: row.version, actions: ['update', 'relate'] }] })
+      case 'records/TaskType/schema': return Response.json({ ...listSchema, object: 'TaskType' })
+      case 'records/TaskType/query': return Response.json({ items: [{ id: second, version: 1, values: { boardId: member, boardName: 'Studio' } }] })
+      case 'records/TaskStage/query': return Response.json({ items: [] })
+      case 'records/TaskBoard/schema': return Response.json({ ...listSchema, object: 'TaskBoard' })
+      case 'records/TaskBoard/query': return Response.json({ items: [{ id: list, version: 1, values: { name: 'Release' } }] })
+      default: return failures()
+    }
+  })
+  function Host() {
+    const editor = useTaskEditor(props)
+    return <><button onClick={() => editor.show({ object: 'Task', mode: 'move', row, initial: { boardId: list, stageId: second } })}>Move</button>{editor.content}</>
+  }
+  render(<Host />, { wrapper })
+  await click('Move')
+  await screen.findByText('The list, board and task type must be compatible.')
+  expect(screen.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
+  expect(fetch.mock.calls.some(([url]) => url.includes('/tasks/'))).toBe(false)
+})
+
+it('previews the same plan with only the conflicting task left in the booking backlog', async () => {
+  const { wrapper, fetch, calls } = setup()
+  const schema = { ...descriptor, fields: { ...descriptor.fields, start: field('start', 'datetime'), end: field('end', 'datetime') } }
+  const values = { start: '2026-03-02T10:00:00Z', end: '2026-03-02T11:00:00Z' }
+  const changes = [first, second].map(id => ({ id, version: task.version, values }))
+  const rows = changes.map(change => ({ ...task, id: change.id, values: { ...task.values, ...change.values } }))
+  const success = () => Response.json({ items: rows })
+  fetch.mockResolvedValueOnce(Response.json({ error: 'INVALID_RECORD',
+    issues: [{ object: 'Task', id: second, code: 'task_booking_busy' }] }, { status: 400 }))
+    .mockResolvedValueOnce(success()).mockResolvedValueOnce(success())
+  function Review() {
+    const plan = useTaskPlan({ ...props, schema, loading: false, reload: vi.fn(),
+      records: new Map(rows.map(row => [row.id, row])),
+      grants: new Map(rows.map(row => [row.id, { version: task.version, actions: ['update', 'relate'] }])),
+    })
+    return <><button onClick={() => plan.propose(changes)}>Start</button>{plan.feedback}</>
+  }
+  render(<Review />, { wrapper })
+  await click('Start')
+  await click('Save in backlog')
+  await screen.findByText('Requested dates only. No resources will be booked.')
+  await click('Apply changes')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const body = { changes: [changes[0], { ...changes[1], bookingBacklog: true }] }
+  expect(calls()).toEqual([
+    { url: '/api/web/tasks/preview', body: { changes } },
+    { url: '/api/web/tasks/preview', body },
+    { url: '/api/web/tasks/apply', body },
+  ])
 })

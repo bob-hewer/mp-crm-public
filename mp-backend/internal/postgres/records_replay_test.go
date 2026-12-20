@@ -395,7 +395,7 @@ func TestDraftTaskContextRollsBackAndReplaysWithOriginalCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SaveTask(ctx, p, ref, d.Revision, missing); err == nil {
+	if _, err := svc.SaveTask(ctx, p, ref, d.Revision, records.TaskDraftSave{Context: missing}); err == nil {
 		t.Fatal("attached to a missing source")
 	}
 	if _, err := repo.Get(ctx, p, "Task", ref.ID); !errors.Is(err, records.ErrNotFound) {
@@ -403,7 +403,7 @@ func TestDraftTaskContextRollsBackAndReplaysWithOriginalCard(t *testing.T) {
 	}
 	var parentID string
 	for range 2 {
-		row, err := svc.SaveTask(ctx, p, ref, d.Revision, target)
+		row, err := svc.SaveTask(ctx, p, ref, d.Revision, records.TaskDraftSave{Context: target})
 		if err != nil || row.ID != ref.ID || row.Version != 1 {
 			t.Fatal(row, err)
 		}
@@ -421,7 +421,7 @@ func TestDraftTaskContextRollsBackAndReplaysWithOriginalCard(t *testing.T) {
 	if err != nil || len(links.Items) != 1 || links.Items[0].Object != "Note" || links.Items[0].ID != note.ID {
 		t.Fatal(links, err)
 	}
-	if _, err := svc.SaveTask(ctx, p, ref, d.Revision, missing); !errors.Is(err, records.ErrReplayKeyConflict) {
+	if _, err := svc.SaveTask(ctx, p, ref, d.Revision, records.TaskDraftSave{Context: missing}); !errors.Is(err, records.ErrReplayKeyConflict) {
 		t.Fatal("replayed with a different context", err)
 	}
 	if _, err := svc.Save(ctx, p, ref, d.Revision); !errors.Is(err, records.ErrReplayKeyConflict) {

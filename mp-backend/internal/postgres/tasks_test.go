@@ -350,7 +350,7 @@ func TestTaskChecksIncludeDependantsAndRestores(t *testing.T) {
 		t.Helper()
 		return fCreate(t, r, p, object, values)
 	}
-	board := create("TaskBoard", map[string]any{"name": "Visits", "wipLimit": 2})
+	board := create("TaskBoard", map[string]any{"name": "Visits", "wipLimit": 2, "autoBooking": true})
 	other := create("TaskBoard", map[string]any{"name": "Other"})
 	list := create("TaskList", map[string]any{"name": "List"})
 	typ := create("TaskType", map[string]any{"name": "Visit"})

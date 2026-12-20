@@ -359,3 +359,36 @@ it('keeps the dates when releasing a closed task and does not offer a conflictin
   await userEvent.click(screen.getByRole('button', { name: 'Release booking' }))
   await waitFor(() => expect(done).toHaveBeenCalledWith('releaseDone'))
 })
+
+it('checks every automatic resource and keeps the proposed interval without reserving a partial set', async () => {
+  const board = 'ce9100b6-47f4-4d37-b6ee-000000000002'
+  const mic = { id: 'ce9100b6-47f4-4d37-b6ee-000000000004', version: 1, values: { name: 'Mic' } }
+  const task = { id: taskId, version: 4, values: { boardId: board, name: 'Practice', status: 'open' },
+    relationAccess: { board: { canOpen: true } } }
+  const dates = { start: '2026-06-02T10:00:00.000Z', end: '2026-06-02T11:30:00.000Z' }
+  const proposed = { start: new Date(dates.start), end: new Date(dates.end) }
+  const done = vi.fn()
+  const writes: object[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    if (url.endsWith('TaskBoard/query')) return Response.json({ items: [{ id: board, version: 1,
+      values: { resources: [{ id, canOpen: true }, { id: mic.id, canOpen: true }], autoBooking: true } }] })
+    if (url.endsWith('/planning/availability')) {
+      expect(body.requirements).toEqual([{ resourceId: id, quantity: 1 }, { resourceId: mic.id, quantity: 1 }])
+      return Response.json([])
+    }
+    writes.push({ url, body })
+    return Response.json({ items: [{ ...task, version: 5 }] })
+  })
+  mount(<BookingDialog {...booking} task={task} choices={[mic]} proposed={proposed} done={done} />)
+  await screen.findByRole('group', { name: 'Mic' })
+  await userEvent.click(screen.getByRole('button', { name: 'Check availability' }))
+  const keep = await screen.findByRole('button', { name: 'Keep in backlog' })
+  expect(writes).toHaveLength(0)
+  expect(screen.getByRole('button', { name: 'Reserve' })).toBeDisabled()
+  await userEvent.click(keep)
+  await waitFor(() => expect(done).toHaveBeenCalledWith('backlogSaved'))
+  expect(writes).toEqual([{ url: '/api/web/tasks/apply', body: { changes: [{
+    id: taskId, version: 4, bookingBacklog: true, values: { ...dates, duration: 5400 },
+  }] } }])
+})
