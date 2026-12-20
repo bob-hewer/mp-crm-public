@@ -301,7 +301,8 @@ func (r *RecordRepository) TaskSeen(ctx context.Context, p access.Principal, id 
 		if tag.RowsAffected() != 1 {
 			return records.ErrConflict
 		}
-		return nil
+		// A read receipt does not advance the record version.
+		return t.advancePresentation("live.tasks", p.SubjectID)
 	})
 }
 
@@ -417,8 +418,13 @@ func (r *RecordRepository) TaskContext(ctx context.Context, p access.Principal, 
 		if remove {
 			stmt = "DELETE FROM " + taskContexts + " WHERE task_id=$1 AND context_id=$2 AND NOT crm_root"
 		}
-		if _, err = t.Exec(ctx, stmt, id, target.ID); err != nil || link.imported == "" {
+		tag, err := t.Exec(ctx, stmt, id, target.ID)
+		if err != nil || tag.RowsAffected() == 0 {
 			return err
+		}
+		if link.imported == "" {
+			// Ordinary links change both projections without a record edit.
+			return t.advancePresentation("live.tasks", "")
 		}
 		if err = t.checkTaskAssignments(nil, []string{id}); err != nil {
 			return err

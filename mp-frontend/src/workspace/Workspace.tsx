@@ -242,9 +242,13 @@ function WorkspaceContent({ session, appearance }: Props) {
   const selected: Section = calendar ? 'calendar' : inTasks ? 'tasks' : 'crm'
   const taskDrag = useTaskDrag(object === 'tasks' && tasks ? taskScope : undefined, dark, csrfToken)
   const taskNavigation = useTaskMenu({ dark, csrfToken, preferences, catalog: items, go })
-  const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken,
-    items.some(item => item.object === 'TaskList'), items, taskNavigation.crm, inTasks)
-  const taskScopeAllowed = !taskScope.startsWith('crm-') || lists.lists.some(list => list.id === taskScope)
+  const listsVisible = items.some(item => item.object === 'TaskList')
+  const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken, listsVisible, items, taskNavigation.crm, inTasks)
+  // The complete directory can lose an invitation before the task page
+  // returns. Retire the whole list, including its quick entry and actions.
+  const listed = (versioned || listsVisible) && z.guid().safeParse(taskScope).success
+  const taskScopeAllowed = !taskScope.startsWith('crm-') && (!listed || lists.isLoading || lists.isError) ||
+    lists.lists.some(list => list.id === taskScope)
   const { t: planning } = usePlanningLabels(dark)
   const [creatingCategory, setCreatingCategory] = useState(false)
   const showResources = bookingAccess(items) || items.some(item =>

@@ -283,13 +283,18 @@ func watchWorkspace(t *testing.T, user browserIAMClient) func(string, ...string)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return subscribeWorkspace(t, socket, session.CSRFToken)
+}
+
+func subscribeWorkspace(t *testing.T, socket *websocket.Conn, csrf string) func(string, ...string) {
+	t.Helper()
 	t.Cleanup(func() { _ = socket.CloseNow() })
-	if err := wsjson.Write(ctx, socket, map[string]string{"csrfToken": session.CSRFToken}); err != nil {
+	if err := wsjson.Write(t.Context(), socket, map[string]string{"csrfToken": csrf}); err != nil {
 		t.Fatal(err)
 	}
 	receive := func(kind string, settings ...string) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 		defer cancel()
 		var frame socketEvent
 		if err := wsjson.Read(ctx, socket, &frame); err != nil || frame.Type != kind || !slices.Equal(frame.Settings, settings) ||
@@ -299,4 +304,28 @@ func watchWorkspace(t *testing.T, user browserIAMClient) func(string, ...string)
 	}
 	receive("ready")
 	return receive
+}
+
+// Task projections such as the list and Gantt chart share the personal
+// socket. The signal must cover records outside the current selection.
+func testLiveTaskWorkspace(t *testing.T, web, public recordHTTPFixture) {
+	web.T, public.T = t, t
+	expect := subscribeWorkspace(t, dialRecordSocket(t.Context(), t, web), web.csrf)
+	type body = map[string]any
+	var task records.Row
+	public.call("POST", public.recordsPath("Task"), body{"values": body{"name": "Remote"}}, 201, &task)
+	expect("update", "tasks")
+	path := public.recordsPath("Task") + "/" + task.ID
+	public.call("PATCH", path, body{"values": body{"name": "Renamed"}, "version": task.Version}, 200, &task)
+	expect("update", "tasks")
+	var list records.Row
+	public.call("POST", public.recordsPath("TaskList"), body{"values": body{"name": "Production"}}, 201, &list)
+	expect("update", "taskLists")
+	listPath := public.recordsPath("TaskList") + "/" + list.ID
+	public.call("PATCH", listPath, body{"values": body{"name": "Mastering"}, "version": list.Version}, 200, &list)
+	expect("update", "taskLists")
+	public.call("PATCH", path, body{"values": body{"listId": list.ID}, "version": task.Version}, 200, &task)
+	expect("resync")
+	public.call("DELETE", fmt.Sprintf("%s?version=%d", path, task.Version), nil, 204, nil)
+	public.call("DELETE", fmt.Sprintf("%s?version=%d", listPath, list.Version), nil, 204, nil)
 }

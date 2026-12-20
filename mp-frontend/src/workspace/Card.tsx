@@ -235,7 +235,12 @@ function CardSession(props: Props & {
   const waiting = !draft && presented !== 'ready' && (live.status === 'connecting' || !!snapshot && rights.isPending)
   const source = useCardLayoutSource({ schema, csrfToken, id, draft, version: snapshot?.version, editing })
   const dirty = Object.keys(edits).length > 0 || Object.values(invalid).some(Boolean)
-  function refreshPlanning() {
+  function refreshAfterSave() {
+    if (object === 'User') {
+      for (const key of ['memberships', 'administrator', 'rights', 'catalog']) {
+        void client.invalidateQueries({ queryKey: ['crm', key] })
+      }
+    }
     if (object === 'ResourceSection' || object === 'PlanningResource') {
       void client.invalidateQueries({ queryKey: ['crm', 'planning', 'sections'] })
       void client.invalidateQueries({ queryKey: ['crm', 'planning', 'category'] })
@@ -277,7 +282,7 @@ function CardSession(props: Props & {
     onSuccess(row, operation) {
       if (operation === 'discard') onClose()
       if (row) {
-        refreshPlanning()
+        refreshAfterSave()
         void navigate('/crm/' + object + '/record/' + row.id, { replace: true, state })
       }
     },
@@ -468,11 +473,14 @@ function CardSession(props: Props & {
       {timing => contents(projected, timing)}
     </WithTaskHeader>
   }
+  // User remains read-only. Only the two administrative membership
+  // controls use the card queue for inverse relation deltas.
+  const membership = object === 'User' && props.admin && currentGrants?.includes('read')
   const record = snapshot && !waiting ? { snapshot, children: render } : resyncVersion ? { id, version: resyncVersion, children: render() } : undefined
   return <RecordCard label={t('record')} resizeLabel={card('resizeCard')} canvas={panel} close={close}
     layout={layout} size={props.size} defaultSize={props.defaultSize} slideIn={!!onEnter} beginClose={beginClose}>
     <FieldSet usage="card" locale={locale}>
-      {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshPlanning}
+      {!draft && record ? <RecordFields object={object} csrfToken={csrfToken} {...record} onSaved={refreshAfterSave}
         resolveRebooking={object === 'Task' ? rebooking.resolveRebooking : undefined} previewValues={calculations.previewValues}
         fieldLabel={name => {
           if (!snapshot || !Object.hasOwn(schema.fields, name) || snapshot.ruleStates?.[name]?.visible === false) return
@@ -480,7 +488,7 @@ function CardSession(props: Props & {
           if (fieldVisible(field, 'compact')) return label(name, field)
         }}
         onPendingChange={setPending} onFailure={reason => { if (recordNeedsReload(reason)) setFailure(reason) }}
-        paused={retiring || !snapshot || paused} access={checking ? 'checking' : currentGrants?.includes('update') ? 'granted' : 'denied'}
+        paused={retiring || !snapshot || paused} access={checking ? 'checking' : membership || currentGrants?.includes('update') ? 'granted' : 'denied'}
         error={t('error')} conflict={t('conflict')} /> : render(waiting ? undefined : row)}
     </FieldSet>
     {rebooking.dialog}

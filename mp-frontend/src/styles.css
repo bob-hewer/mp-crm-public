@@ -11,8 +11,10 @@
 }
 
 /* Keep the overlay independent of local accents, focus rings and errors. */
-:where([data-crm-highlight]) {
-  position: relative;
+@layer base {
+  :where([data-crm-highlight]) {
+    position: relative;
+  }
 }
 
 [data-crm-highlight]::before {

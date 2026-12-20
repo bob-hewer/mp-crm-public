@@ -41,7 +41,7 @@ export function useIdentityActions({ schema, dark, csrfToken }: Omit<Screen, 'sc
       if (admin) items.push({ id: 'copyRole', label: i18n._('identity.copyRole'),
         icon: <IconCopy />, onClick: () => show({ type: 'copy', title, key }) })
     }
-    if (admin && object === 'User' && subject !== id && typeof login === 'string' && login.trim()) {
+    if (admin && object === 'User' && (!values.userType || values.userType === 'user') && subject !== id && typeof login === 'string' && login.trim()) {
       items.push({ id: 'account', label: i18n._('accounts.title'),
         icon: <IconUserCog />, onClick: () => show({ type: 'account', id, name: title, login }) })
     }

@@ -1,5 +1,5 @@
 import type { Page, WebSocketRoute } from '@playwright/test'
-import { expect, test } from './iam'
+import { expect, registration, test } from './iam'
 
 test.use({ locale: 'en-US' })
 
@@ -322,12 +322,15 @@ async function directories(page: Page, live = false) {
   const actions = ['read']
   const rows = {
     User: [
-      { id: personId, version: 1, values: { name: 'Jordan Riley', login: 'jordan.riley' } },
-      { id: selfId, version: 1, values: { name: 'Alex Doe', login: 'alex.doe' } },
+      { id: personId, version: 1, values: { name: 'Jordan Riley', login: 'jordan.riley', userType: 'user', roles: [], groups: [] } },
+      { id: selfId, version: 1, values: { name: 'Alex Doe', login: 'alex.doe', userType: 'user', roles: [], groups: [] } },
     ],
     Group: [{ id: groupId, version: 1, values: { name: 'Design team' } }],
     Role: [{ id: roleId, version: 1, values: { name: 'Report editor', key: 'report_editor' } }],
   }
+  await page.route('**/api/web/admin/iam/accounts/*/administrator', route => route.fulfill({ json: {
+    administrator: route.request().url().endsWith(selfId + '/administrator'), aclRevision: 1,
+  } }))
   const saved = { id: 'e11fa976-f780-45da-870c-f644accc84a8', scope: 'personal', name: 'Old view', version: 1, editable: true }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {
@@ -345,7 +348,10 @@ async function directories(page: Page, live = false) {
   } }))
   await page.route('**/api/web/records/*/schema', route => {
     const object = new URL(route.request().url()).pathname.split('/').at(-2) as keyof typeof rows
-    const fields = Object.fromEntries(Object.keys(rows[object][0].values).map(key => [key, {
+    const fields = Object.fromEntries(Object.keys(rows[object][0].values).map(key => [key, key === 'roles' || key === 'groups' ? {
+      type: 'relation_many', relation: 'many', multiple: true, targets: [key === 'roles' ? 'Role' : 'Group'],
+      create: false, update: false, attributes: [],
+    } : {
       type: 'short_text', create: false, update: false, multiple: false,
       attributes: [{ key, role: 'value', kind: 'text', sortable: true }],
     }]))
@@ -563,6 +569,87 @@ test('an administrator copies a role from its row and edits the copy after a key
   await expect(source).toBeVisible()
 })
 
+test('a user card saves direct role and group tags and confirms administrator changes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.subjectId = selfId
+  await directories(page)
+  let administrator = false
+  let aclRevision = 1
+  await page.route('**/api/web/admin/iam/accounts/' + personId + '/administrator', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: { administrator, aclRevision } })
+    expect(request.method()).toBe('PUT')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(request.postDataJSON()).toEqual({ administrator: !administrator, aclRevision })
+    administrator = !administrator
+    aclRevision++
+    return route.fulfill({ status: 204 })
+  })
+  let version = 1
+  const values: Record<string, unknown> = { name: 'Jordan Riley', login: 'jordan.riley', userType: 'user', roles: [], groups: [] }
+  for (const [object, field, id, name] of [
+    ['Role', 'roles', roleId, 'Report editor'], ['Group', 'groups', groupId, 'Design team'],
+  ]) {
+    await page.route('**/api/web/records/' + object + '/query', route => route.fulfill({ json: {
+      items: [{ id, version: 1, values: { name } }],
+    } }))
+    await page.route('**/api/web/records/User/' + personId + '/relations/' + field + '/delta', route => {
+      const request = route.request()
+      expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      const add = version < 3
+      const links = [{ object, id }]
+      expect(request.postDataJSON()).toEqual({ version, add: add ? links : [], remove: add ? [] : links })
+      values[field] = add ? [{ id, name, canOpen: true }] : []
+      return route.fulfill({ json: { id: personId, version: ++version, values } })
+    })
+  }
+  await page.goto('/crm/User/record/' + personId)
+  const card = page.getByRole('region', { name: 'Record' })
+  const toggle = card.getByRole('switch', { name: 'Administrator' })
+  const dialog = page.getByRole('dialog')
+  for (const add of [true, false]) {
+    for (const [label, name] of [['Roles', 'Report editor'], ['Groups', 'Design team']]) {
+      const before = version
+      if (add) {
+        await card.getByRole('combobox', { name: label }).click()
+        await page.getByRole('option', { name }).click()
+        await page.keyboard.press('Tab')
+      } else {
+        await card.getByRole('link', { name }).hover()
+        await card.getByRole('button', { name: 'Remove ' + name }).click()
+      }
+      await toggle.focus()
+      await expect.poll(() => version).toBe(before + 1)
+    }
+  }
+  await toggle.click()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(toggle).not.toBeChecked()
+  expect(aclRevision).toBe(1)
+  for (const action of ['Make administrator', 'Remove administrator']) {
+    await toggle.click()
+    await dialog.getByRole('button', { name: action }).click()
+    await expect(toggle).toBeChecked({ checked: action === 'Make administrator' })
+  }
+  expect(aclRevision).toBe(3)
+  await card.getByRole('button', { name: 'Reset password' }).click()
+  await expect(dialog.getByRole('button', { name: 'Create reset link' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await page.goto('/crm/User/record/' + selfId)
+  await expect(card.getByRole('button', { name: 'Reset password' })).toHaveCount(0)
+  await card.getByRole('button', { name: 'Change password' }).click()
+  const passwords = { currentPassword: registration.password, newPassword: registration.password + 'New' }
+  await page.route('**/api/web/iam/password/change', route => {
+    expect(route.request().postDataJSON()).toEqual(passwords)
+    iam.state = 'login_required'
+    return route.fulfill({ status: 204 })
+  })
+  await dialog.locator('input[name="currentPassword"]').fill(passwords.currentPassword)
+  await dialog.locator('input[name="newPassword"]').fill(passwords.newPassword)
+  await dialog.getByRole('button', { name: 'Save password' }).click()
+  await expect(page).toHaveURL('/login')
+})
+
 test('an administrator invites from Users and manages another account from its row and card', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.subjectId = selfId
@@ -570,6 +657,7 @@ test('an administrator invites from Users and manages another account from its r
   const changes: string[] = []
   await page.route('**/api/web/admin/iam/accounts/' + personId + '/*', route => {
     const req = route.request()
+    if (req.url().endsWith('/administrator')) return route.fallback()
     expect(req.method()).toBe('POST')
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     if (req.url().endsWith('/password-reset')) {

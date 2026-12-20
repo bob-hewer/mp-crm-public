@@ -80,8 +80,8 @@ func liveSchemas(recordQuery obj) map[string]obj {
 		"comments": boolean,
 		"personal": boolean,
 		"settings": obj{"type": "array", "minItems": 1, "uniqueItems": true,
-			"items":       obj{"type": "string", "enum": []string{"theme", "workspace", "layout", "views", "tags", "profile"}},
-			"description": "Changed workspace documents. Refresh through the authorized HTTP endpoints."},
+			"items":       obj{"type": "string", "enum": []string{"theme", "workspace", "layout", "views", "tags", "profile", "tasks", "taskLists"}},
+			"description": "Changed workspace collections. Refresh through the authorized HTTP endpoints."},
 		"presence": array(object([]string{"userId"}, obj{"userId": identity, "field": str})),
 	})
 	frame["dependentRequired"] = obj{"page": []string{"selection"}, "relations": []string{"selection"}}

@@ -216,7 +216,7 @@ function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calend
   const { range, rangeOptions, today, initialView } = useCalendarPosition(calendarKey, setup)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const result = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'calendar', schema.revision, source, range, timeZone], enabled: !!range,
+    ...quiet, queryKey: ['crm', 'calendar', schema.object, schema.revision, source, range, timeZone], enabled: !!range,
     initialPageParam: undefined as string | number | undefined,
     refetchInterval: source.taskScope ? 15000 : false,
     queryFn: async ({ signal, pageParam }) => {
