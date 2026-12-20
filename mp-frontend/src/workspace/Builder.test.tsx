@@ -221,6 +221,7 @@ it('disambiguates relation keys, handles acronyms and respects endpoint restrict
     attributes: [{ kind: 'uuid', storage: 'reference', suffix: 'Id' }],
   } }
   expect(suggestedKey('CRMAccount', 'relation', new Set(['crmAccountId', 'crmAccount2']), [descriptor])).toBe('crmAccount3')
+  expect(suggestedKey('Group', 'relation', new Set(['group']), [descriptor])).toBe('group')
   expect(suggestedKey('URL', 'relation_many', new Set(), [])).toBe('urls')
   expect(suggestedKey('A'.repeat(90), 'relation', new Set(['a'.repeat(63)]), [])).toBe('a'.repeat(62) + '2')
   expect(kindFor('relation_many', 'relation')).toBe('oneToMany')
@@ -1624,13 +1625,13 @@ it('removes a field from the draft only after confirming the row action', async 
     .toEqual({ ...authored.fields.code.settings, deleted: true })
 })
 
-it('changes another role, the group selector and nested exceptions without replacing General or unlisted fields', async () => {
+it('edits permissions without changing ownership, General or unlisted fields', async () => {
   const roleId = 'c52340d6-9558-457b-bd10-3a4abd2ee00a'
   const other = 'aa5372ce-facc-4257-a5c2-4702b0ad002e'
   const general = { roleId, action: 'read', scope: 'all' }
   const grant = { roleId: other, action: 'update', scope: 'group', fields: ['name', 'code'],
     fieldAccess: { name: 'own' }, attributeAccess: { name: 'all' } }
-  const original = { revision, defaultRoleId: roleId, availableScopes: ['all', 'own', 'group'], grants: [general, grant] }
+  const original = { revision, defaultRoleId: roleId, availableScopes: ['all', 'own'], groupField: 'team', grants: [general, grant] }
   const item = { ...custom, fields: [
     { key: 'name', open: true, attributes: [{ key: 'name', role: 'value', open: true }] },
     { key: 'team', open: true, scopeTarget: 'Group' },
@@ -1646,9 +1647,10 @@ it('changes another role, the group selector and nested exceptions without repla
   await user.click(await screen.findByRole('tab', { name: 'Permissions' }))
   await user.click(await screen.findByRole('combobox', { name: 'Role' }))
   await user.click(await screen.findByRole('option', { name: 'Editors' }))
-  await user.click(screen.getByRole('combobox', { name: 'Group field' }))
-  await user.click(await screen.findByRole('option', { name: 'team' }))
+  expect(screen.queryByRole('combobox', { name: 'Group field' })).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Assign' })).toBeNull()
   await user.click(screen.getByRole('combobox', { name: 'Comment' }))
+  expect(screen.queryByRole('option', { name: 'Own and group records' })).toBeNull()
   await user.click(await screen.findByRole('option', { name: 'Own records' }))
   await click('Rules · Edit')
   await user.click(await screen.findByRole('combobox', { name: 'Field access' }))

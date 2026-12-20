@@ -187,7 +187,7 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 				continue
 			case "kanbanEnabled", "kanbanField", "kanbanColorColumns", "kanbanCreateInOptions",
 				"kanbanTotalField", "kanbanTotalOperation", "priorityEnabled", "priorityField",
-				"calendarEnabled", "tasksEnabled", "bookingEnabled", "scheduleStartField",
+				"assigneeEnabled", "groupEnabled", "calendarEnabled", "tasksEnabled", "bookingEnabled", "scheduleStartField",
 				"scheduleEndField", "scheduleDurationField", "scheduleAllDayField", "taskDeadlineField":
 				// The compiler validates these bindings. Field storage and
 				// option identities are checked independently below.

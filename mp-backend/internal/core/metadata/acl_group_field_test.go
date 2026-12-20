@@ -13,7 +13,7 @@ import (
 const oneGroupRelation = `{"fields":{"teams":{"type":"relation_many"}},"relations":{"teams":{"targets":["Group"]}}}`
 const twoGroupRelations = `{"fields":{"teams":{"type":"relation_many"},"operators":{"type":"relation"}},"relations":{"teams":{"targets":["Group"]},"operators":{"targets":["Group"]}}}`
 
-func TestGroupScopeDependsOnRelationEvenBeforeAnyGroupGrant(t *testing.T) {
+func TestGroupScopeRequiresAnOwnershipBinding(t *testing.T) {
 	factory := resources.Factory()
 	c, err := Load(factory, sourceFiles(map[string]string{"definition/objects/Proposal.json": oneGroupRelation, "definition/objects/Note.json": `{}`}))
 	if err != nil {
@@ -22,7 +22,7 @@ func TestGroupScopeDependsOnRelationEvenBeforeAnyGroupGrant(t *testing.T) {
 	for _, tc := range []struct {
 		object  string
 		offered bool
-	}{{"Proposal", true}, {"Note", false}, {"User", true}, {"Role", true}, {"Group", false}} {
+	}{{"Proposal", false}, {"Note", false}, {"User", false}, {"Role", false}, {"Group", false}} {
 		p, _ := c.ObjectACL(tc.object)
 		if got := slices.Contains(p.AvailableScopes, "group"); got != tc.offered || p.GroupField != "" {
 			t.Errorf("%s: offered=%t, selected=%q", tc.object, got, p.GroupField)
@@ -161,5 +161,25 @@ func TestGroupScopeExcludesReverseForeignKeyAndHiddenGroupRelations(t *testing.T
 	p, _ := c.ObjectACL("Invoice")
 	if slices.Contains(p.AvailableScopes, "group") || c.ValidScopeField("Invoice", "teams", "Group") || c.ValidScopeField("Invoice", "internalTeam", "Group") {
 		t.Fatal("unsupported relation offered", p)
+	}
+}
+
+func TestLegacyOwnershipSettingsReflectSelectedRelations(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{
+		"definition/objects/Proposal.json": `{"fields":{"editor":{"type":"relation"},"teams":{"type":"relation_many"},"other":{"type":"relation"}},"relations":{"editor":{"targets":["User"]},"teams":{"targets":["Group"]},"other":{"targets":["Group"]}}}`,
+		ObjectACLPath("Proposal"):          `{"$ownerField":"editor","$groupField":"teams","general":{"read":{"group":{}}}}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range c.ManagerView().Objects {
+		if item.Key != "Proposal" {
+			continue
+		}
+		for _, path := range []string{"/settings/assigneeEnabled", "/settings/groupEnabled"} {
+			if !slices.ContainsFunc(item.Properties, func(p ManagerProperty) bool { return p.Path == path && p.Editable && string(p.Value) == "true" }) {
+				t.Errorf("%s does not reflect the legacy binding", path)
+			}
+		}
 	}
 }

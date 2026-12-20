@@ -66,6 +66,32 @@ func TestCatalogCustomTitleAndObjectDeletion(t *testing.T) {
 	}
 }
 
+func TestCatalogOwnershipRechecksPendingArchive(t *testing.T) {
+	ctx := t.Context()
+	f := publishedFactoryFixture(t)
+	rev := f.saveArchive(t, `{"settings":{"assigneeEnabled":true,"groupEnabled":true}}`)
+	const off = `{"settings":{"assigneeEnabled":false,"groupEnabled":false}}`
+	preview, err := f.catalog.PreviewObjects(ctx, rev, map[string]json.RawMessage{"Memo": json.RawMessage(off)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.repo.Create(ctx, f.actor, "Memo", records.Change{Values: map[string]any{"name": "Assigned", "assigneeId": f.actor.SubjectID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.PublishObjectDefinitions(ctx, preview, rev, f.actor); !errors.Is(err, metadata.ErrInvalidChange) {
+		t.Fatal("accepted stale archive after concurrent assignment", err)
+	}
+	f.verify(t, rev, false)
+	f.saveArchive(t, off)
+	c := f.catalog.Snapshot()
+	assigned, _, _ := c.RecordField("Memo", "assignee")
+	group, _, _ := c.RecordField("Memo", "group")
+	if assigned.Inactive() || c.FieldUse("Memo", "assignee").Visible || !group.Inactive() {
+		t.Fatal("retry must hide populated fields and archive empty fields")
+	}
+}
+
 func TestCatalogArchiveRestoreAndDependencies(t *testing.T) {
 	ctx := t.Context()
 	f := schemaPlanFixture(t)

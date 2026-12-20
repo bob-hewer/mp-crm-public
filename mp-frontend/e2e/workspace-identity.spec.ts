@@ -70,14 +70,22 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       default: return route.fallback()
     }
   })
+  const read = { roleId: id, action: 'read', scope: 'group' }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], fieldTypes: [],
+    objects: [{ key: 'Invoice', open: true, addFields: true, addRelations: true }],
+  } }))
   await page.route('**/api/web/admin/acl/roles/report_editor', route => {
     const req = route.request()
-    if (req.method() === 'GET') return route.fulfill({ json: { revision, definition, roleId: id, policies: {} } })
+    if (req.method() === 'GET') return route.fulfill({ json: { revision, definition, roleId: id, policies: {
+      Invoice: { ownerField: 'createdBy', availableScopes: ['all', 'own'], grants: [read] },
+    } } })
     expect(req.method()).toBe('PUT')
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     expect(req.postDataJSON()).toEqual({ revision, definition: { ...definition,
       admin: { ...definition.admin, crm: { read: false }, tasks: { read: false } },
-      files: { logs: { read: true, delete: false } } } })
+      files: { logs: { read: true, delete: false } } },
+      policies: { Invoice: [read, { roleId: id, action: 'comment', scope: 'own' }] } })
     published = true
     return route.fulfill({ status: 204 })
   })
@@ -105,6 +113,13 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   await expect(dialog.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
   for (const tab of ['CRM', 'Tasks']) {
     await dialog.getByRole('tab', { name: tab }).click()
+    if (tab === 'CRM') {
+      await expect(dialog.getByRole('combobox', { name: 'Read', exact: true })).toHaveText('Own records')
+      await expect(dialog.getByRole('combobox', { name: 'Assign' })).toHaveCount(0)
+      await dialog.getByRole('combobox', { name: 'Comment' }).click()
+      await expect(page.getByRole('option', { name: 'Own and group records' })).toHaveCount(0)
+      await page.getByRole('option', { name: 'Own records' }).click()
+    }
     await dialog.getByRole('switch').click()
     await expect(dialog.getByRole('switch')).not.toBeChecked()
   }

@@ -94,9 +94,9 @@ it('reads the selected role only without requesting the metadata manager or edit
   const calls = mount('Role', () => Response.json({
     revision, definition, roleId: id, policies: {
       Invoice: { ownerField: 'assignedUser', availableScopes: ['all', 'own'], grants: [
-        { roleId: id, action: 'read', scope: 'all', fields: ['name'], fieldAccess: { cost: 'own' },
+        { roleId: id, action: 'read', scope: 'all', fields: ['name'], fieldAccess: { cost: 'group' },
           attributeAccess: { costCurrency: 'none' } },
-        { roleId: id, action: 'read', scope: 'own', fields: [] },
+        { roleId: id, action: 'read', scope: 'group', fields: [] },
       ] },
       Task: { availableScopes: ['all', 'own'], grants: [] },
     },
@@ -109,6 +109,7 @@ it('reads the selected role only without requesting the metadata manager or edit
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
   expect(screen.getByRole('switch')).toBeChecked()
+  expect(screen.getByText('No group assignment')).toBeVisible()
   expect(screen.getByText(/Field access · name.*cost · Own records.*costCurrency · No access/)).toHaveTextContent(
     /Own records.*Field access · No access/)
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
@@ -161,13 +162,14 @@ it.each([409, 503])('keeps permission edits on HTTP %s and asks before leaving',
 
 it('saves only edited objects for the selected role, keeping field exceptions and module edits across tabs', async () => {
   const other = { roleId: id, action: 'update', scope: 'all', fieldAccess: { cost: 'own' } }
+  const dormant = { roleId: id, action: 'comment', scope: 'group' }
   const access = { availableScopes: ['all', 'own'], grants: [] }
   const calls = mount('Role', (url, init) => {
     if (url.endsWith('/metadata')) return Response.json({ revision, objects: ['Invoice', 'Task', 'Delivery'].map(key => ({
       key, open: true, addFields: true, addRelations: true,
     })), relationTargets: [], fieldTypes: [] })
     return init.method === 'GET' ? Response.json({ revision, definition, roleId: id, policies: {
-      Invoice: { ...access, grants: [other] }, Task: access, Delivery: access,
+      Invoice: { ...access, grants: [other, dormant] }, Task: access, Delivery: access,
     } }) : new Response(null, { status: 204 })
   })
   await click('Role permissions')
@@ -177,8 +179,11 @@ it('saves only edited objects for the selected role, keeping field exceptions an
       await userEvent.click(screen.getByRole('switch'))
       await userEvent.click(await screen.findByRole('combobox', { name: 'Object' }))
       await userEvent.click(await screen.findByRole('option', { name: 'Invoice' }))
+      expect(screen.getByRole('combobox', { name: 'Comment' })).toHaveTextContent('Own records')
+      expect(screen.queryByRole('combobox', { name: 'Assign' })).toBeNull()
     }
     await userEvent.click(await screen.findByRole('combobox', { name: 'Read' }))
+    expect(screen.queryByRole('option', { name: 'Own and group records' })).toBeNull()
     await userEvent.click(await screen.findByRole('option', { name: 'Own records' }))
   }
   await userEvent.click(screen.getByRole('tab', { name: 'CRM' }))
@@ -191,7 +196,7 @@ it('saves only edited objects for the selected role, keeping field exceptions an
   const [url, init] = writes[0]
   expect(url).toBe('/api/web/admin/acl/roles/report_editor')
   const own = { roleId: id, action: 'read', scope: 'own' }
-  expect(JSON.parse(String(init.body))).toEqual({ revision, policies: { Invoice: [other, own], Task: [own] },
+  expect(JSON.parse(String(init.body))).toEqual({ revision, policies: { Invoice: [other, dormant, own], Task: [own] },
     definition: { ...definition, admin: { ...definition.admin, crm: { read: false } } } })
   expect(calls.mock.calls.some(([url]) => url.endsWith('/Role/query'))).toBe(false)
 })

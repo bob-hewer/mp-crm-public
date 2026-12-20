@@ -13,7 +13,7 @@ func (c *Catalog) RecordACL(object string, roles map[string]bool) (ObjectACL, bo
 	if _, ok := c.definitions.Objects[object]; !ok {
 		return ObjectACL{}, false
 	}
-	p := c.policies[object]
+	p := c.activeOwnership(object, c.policies[object])
 	selected := ObjectACL{OwnerField: p.OwnerField, GroupField: p.GroupField}
 	copyGrant := func(g RoleGrant) {
 		g.Fields = slices.Clone(g.Fields)

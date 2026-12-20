@@ -649,6 +649,47 @@ test('search keeps a new object draft until cancellation or successful creation'
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
+test('ownership switches are independent and reserve their field keys', async ({ page }) => {
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  const fieldTypes = ['short_text', 'relation', 'relation_many'].map(key => ({ key, instanceOpen: true }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: ['User', 'Group'], objects: [], fieldTypes,
+  } }))
+  await page.goto('/crm/settings/new')
+  const input = (name: string) => page.getByRole('textbox', { name, exact: true })
+  await input('Ключ объекта').fill('Deal')
+  await input('Название в единственном числе').fill('Сделка')
+  const owner = page.getByRole('switch', { name: 'Ответственный', exact: true })
+  const group = page.getByRole('switch', { name: 'Группа', exact: true })
+  await owner.click()
+  await expect(group).not.toBeChecked()
+  await group.click()
+  await expect(owner).toBeChecked()
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click()
+  await page.getByRole('button', { name: 'Добавить поле' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
+  await input('Название поля').fill('Ссылка')
+  const apply = dialog.getByRole('button', { name: 'Применить изменения' })
+  for (const key of ['assignee', 'assigneeId', 'assigneeName', 'group', 'groupIds', 'groupNames']) {
+    await input('Ключ поля').fill(key)
+    await apply.click()
+    await expect(dialog.getByText('Недопустимый ключ поля')).toBeVisible()
+  }
+  await input('Ключ поля').fill('reference')
+  await apply.click()
+  await page.getByRole('tab', { name: 'Настройки', exact: true }).click()
+  const { settings } = await saveDeal(page, { ru: true, fieldTypes })
+  expect(settings).toMatchObject({ assigneeEnabled: true, groupEnabled: true })
+  await expect(owner).toBeChecked()
+  await expect(group).toBeChecked()
+  await page.setViewportSize({ width: 390, height: 670 })
+  const updated = page.waitForRequest(request => request.url().endsWith('/api/web/admin/metadata') && request.method() === 'POST')
+  await owner.click()
+  expect((await updated).postDataJSON().objects.Deal.settings).toMatchObject({ assigneeEnabled: false, groupEnabled: true })
+})
+
 test('creates the record description only through object settings', async ({ page }) => {
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], objects: [], fieldTypes: [{ key: 'rich_text', instanceOpen: true,
