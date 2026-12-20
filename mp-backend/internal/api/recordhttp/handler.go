@@ -51,7 +51,7 @@ func (r Route) IntegrationOnly() bool {
 
 // BrowserOnly excludes operations that require an interactive session from the integration API.
 func (r Route) BrowserOnly() bool {
-	if r.shareView || r.operation == "trash_summary" || strings.HasPrefix(r.operation, "task_") || strings.HasPrefix(r.operation, "planning_") {
+	if strings.HasPrefix(r.operation, "outgoing_") || r.shareView || r.operation == "trash_summary" || strings.HasPrefix(r.operation, "task_") || strings.HasPrefix(r.operation, "planning_") {
 		return true
 	}
 	if r.workflow {
@@ -126,6 +126,9 @@ func Match(path string) (Route, bool) {
 	var route Route
 	remainder, ok := strings.CutPrefix(path, "/records/")
 	if !ok {
+		if strings.HasPrefix(path, "/admin/outgoing") {
+			return matchOutgoing(path)
+		}
 		return matchWorkflow(path)
 	}
 	parts := strings.Split(remainder, "/")
@@ -254,6 +257,9 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	}
 	if strings.HasPrefix(route.operation, "task_") {
 		return h.executeTask(w, r, p, route.operation)
+	}
+	if strings.HasPrefix(route.operation, "outgoing_") {
+		return h.executeOutgoing(w, r, p, route, q)
 	}
 	if route.workflow {
 		return h.executeWorkflow(w, r, p, route, q)

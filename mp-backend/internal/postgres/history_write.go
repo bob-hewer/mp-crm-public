@@ -3,6 +3,7 @@ package postgres
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -346,6 +347,7 @@ func (t *recordTx) flushHistory() error {
 		kinds = append(kinds, "relate", "unrelate", "assigned")
 	}
 	defs := t.workflowTriggers(&reads, keys, kinds)
+	outgoing := t.outgoingTriggers(&reads, keys, actions["create"])
 	if err := t.SendBatch(t.ctx, &reads).Close(); err != nil {
 		return err
 	}
@@ -353,6 +355,10 @@ func (t *recordTx) flushHistory() error {
 		return err
 	}
 	links, err := t.triggerWorkflows(batch, defs)
+	if err != nil {
+		return err
+	}
+	deliveries, err := t.matchOutgoing(batch, outgoing)
 	if err != nil {
 		return err
 	}
@@ -364,27 +370,37 @@ func (t *recordTx) flushHistory() error {
 	if webhooks {
 		statement += enqueueWebhookEvents
 	}
-	var bindings []byte
+	args := []any{raw, actor}
+	tail := " SELECT 1 FROM wake"
 	if len(links) > 0 {
-		bindings, err = json.Marshal(links)
+		bindings, err := json.Marshal(links)
 		if err != nil {
 			return err
 		}
-		statement += linkWorkflowEvents + " SELECT count(*) FROM linked, wake"
-	} else {
-		statement += " SELECT 1 FROM wake"
+		args = append(args, bindings, t.workflowCause)
+		statement += linkWorkflowEvents
+		tail = " SELECT count(*) FROM linked, wake"
 	}
+	if len(deliveries) > 0 {
+		tickets, err := json.Marshal(deliveries)
+		if err != nil {
+			return err
+		}
+		args = append(args, tickets)
+		statement += fmt.Sprintf(enqueueOutgoing, len(args))
+	}
+	statement += tail
 	// Sequence allocation alone can invert commit order. Serialize only the
 	// terminal append, until COMMIT. Aborted allocations may leave holes.
 	if _, err := t.Exec(t.ctx, changeCommitLock); err != nil {
 		return err
 	}
 	if len(links) == 0 {
-		_, err = t.Exec(t.ctx, statement, raw, actor)
+		_, err = t.Exec(t.ctx, statement, args...)
 		return err
 	}
 	var linked int
-	if err := t.QueryRow(t.ctx, statement, raw, actor, bindings, t.workflowCause).Scan(&linked); err != nil {
+	if err := t.QueryRow(t.ctx, statement, args...).Scan(&linked); err != nil {
 		return err
 	}
 	if linked != len(links) {

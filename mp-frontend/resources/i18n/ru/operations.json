@@ -80,6 +80,7 @@
   "operations.inbox_push": "Отправка push-уведомления",
   "operations.expire_push_subscription": "Удаление истёкшей подписки",
   "operations.record_webhook": "Отправка вебхука записи",
+  "operations.outgoing_webhook": "Отправка исходящего вебхука",
   "operations.failure": "Последняя ошибка",
   "operations.failureTime": "Время ошибки",
   "operations.failureRow": "Строка источника",

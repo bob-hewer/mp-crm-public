@@ -136,6 +136,11 @@ const definition = z.strictObject({
   parameters: parameters.optional(), trigger: trigger.optional(), button: buttonSchema.optional(), start: z.string(), nodes: z.record(workflowKey, node),
   triggerPosition: position.optional(), suppressTriggers: z.boolean().optional(), compensation: workflowKey.optional(),
 })
+export const outgoingSettings = definition.pick({ label: true, object: true, scope: true }).extend({
+  trigger, http: stepFields.shape.http.unwrap(), active: z.boolean(),
+  keepURL: z.boolean().optional(), keepBody: z.boolean().optional(), keepHeaders: z.boolean().optional(),
+})
+
 export const draftSchema = z.object({
   integrationLabels: z.record(z.string(), z.string()).optional(),
   publishedInputs: z.object({ label: z.string(), scope: z.enum(scopes), parameters: parameters.optional() }).optional(),

@@ -8,6 +8,13 @@ import (
 
 func webhookEndpoints() []endpoint {
 	return []endpoint{
+		{"GET", "/admin/outgoing", "List standalone outgoing webhooks and origins available for editing", "200", ""},
+		{"POST", "/admin/outgoing", "Create an outgoing webhook without an API key", "201", "CreateOutgoing"},
+		{"GET", "/admin/outgoing/{id}", "Edit a webhook without retrieving private request values", "200", ""},
+		{"PUT", "/admin/outgoing/{id}", "Publish a new webhook revision", "200", "EditOutgoing"},
+		{"PATCH", "/admin/outgoing/{id}", "Change activation without changing the publisher", "200", "SwitchOutgoing"},
+		{"DELETE", "/admin/outgoing/{id}", "Remove an outgoing webhook", "204", "DeleteOutgoing"},
+		{"GET", "/admin/outgoing/{id}/history", "List the latest 50 deliveries without request or response contents", "200", ""},
 		{"GET", "/admin/webhooks", "List outgoing subscriptions for an API key", "200", ""},
 		{"POST", "/admin/webhooks", "Subscribe an API key to record events and receive a one-time signing secret", "201", "SubscribeWebhook"},
 		{"DELETE", "/admin/webhooks/{id}", "Remove an outgoing subscription", "204", ""},
@@ -35,6 +42,28 @@ func webhookSchemas() map[string]obj {
 }
 
 func webhookParameters(r endpoint, params []any, success, responses obj) []any {
+	if r.path == "/admin/outgoing" || r.path == "/admin/outgoing/{id}" || r.path == "/admin/outgoing/{id}/history" {
+		for _, code := range []string{"400", "401", "403", "404", "409", "503"} {
+			responses[code] = webError(code)
+		}
+		if r.method != "GET" {
+			responses["413"] = webError("413")
+			responses["415"] = webError("415")
+		}
+		switch {
+		case r.method == "GET" && r.path == "/admin/outgoing":
+			params = append(params,
+				obj{"name": "search", "in": "query", "schema": obj{"type": "string", "minLength": 1, "maxLength": 160}},
+				obj{"name": "limit", "in": "query", "schema": obj{"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+				obj{"name": "offset", "in": "query", "schema": obj{"type": "integer", "minimum": 0, "maximum": 1000000, "default": 0}})
+			success["content"] = jsonContent(ref("OutgoingPage"))
+		case r.path == "/admin/outgoing/{id}/history":
+			success["content"] = jsonContent(ref("OutgoingHistory"))
+		case r.method != "DELETE":
+			success["content"] = jsonContent(ref("OutgoingRule"))
+		}
+		return params
+	}
 	if r.path != "/admin/webhooks" && r.path != "/admin/webhooks/{id}" {
 		return params
 	}
