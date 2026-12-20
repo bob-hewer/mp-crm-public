@@ -6,7 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
-- Administrators can search [Environment variables](docs/ARCHITECTURE.md#installation-variables) under **System** to check active settings, defaults and sources. They can set or reset Google and Yandex OAuth credentials in one save without restarting CRM. Stored secrets show only whether they are configured.
+- Administrators can search [Environment variables](docs/ARCHITECTURE.md#installation-variables) under **System** to check the values, defaults and sources used by CRM. Host deployment settings stay with the operator. Administrators can override or reset Google and Yandex OAuth credentials without editing `.env` or restarting CRM. Stored secrets show only whether they are configured.
 - Open [About](docs/architecture/NAVIGATION.md#entry-and-route-ownership) from the question mark on the left to check the application version, identify local builds and visit the project, changelog and license.
 - Find [settings by name](docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) in the sidebar search. Results show the path to each setting and take you straight to its control. Going back restores the table filters and scroll position.
 - Approve or decline [workflow requests](docs/architecture/GO_WORKFLOWS.md#workflow-assignments) and fill out forms from cards in the task inbox. Requests pending before the upgrade appear there too.

@@ -12,7 +12,7 @@ import { quiet, useLabels, useSubject, type Screen } from './runtime'
 
 const variable = z.strictObject({
   name: z.string(), source: z.enum(['default', 'file', 'process', 'argument', 'override']),
-  apply: z.enum(['restart', 'deployment', 'address', 'live']), pending: z.null(),
+  apply: z.enum(['restart', 'address', 'live']), pending: z.null(),
   oauthReady: z.boolean().optional(),
   unit: z.enum(['minutes', 'attempts', 'MiB']).optional(),
 })
@@ -32,7 +32,7 @@ async function readSnapshot(response: Response) {
 
 const emptyValues: Record<string, string> = {
   WORKFLOW_HTTP_ORIGINS: 'disabled', HTTP_TRUSTED_PROXY: 'directPeer',
-  MPCRM_ENV_FILE: 'discovery', COMPOSE_FILE: 'discovery',
+  MPCRM_ENV_FILE: 'discovery',
   XDG_STATE_HOME: 'stateHome', XDG_RUNTIME_DIR: 'temporary',
   SSL_CERT_FILE: 'trustStore', SSL_CERT_DIR: 'trustStore',
 }
