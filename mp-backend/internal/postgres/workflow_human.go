@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -91,6 +92,9 @@ func (r *RecordRepository) WorkflowRun(ctx context.Context, p access.Principal, 
 			out.History = append(out.History, e)
 			return nil
 		})
+		if p.KeyID == "" && out.Assignee != "" {
+			out.WaitRevision = int64(len(out.History))
+		}
 		return err
 	})
 	return
@@ -288,20 +292,46 @@ func (r *RecordRepository) WorkflowRuns(ctx context.Context, p access.Principal,
 	return
 }
 
-func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal) (out []workflows.Run, err error) {
-	out = []workflows.Run{}
+func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal) ([]workflows.Run, error) {
+	page, err := r.WorkflowAssignments(ctx, p, workflows.InboxQuery{Limit: records.MaxRequestRecords})
+	return page.Items, err
+}
+
+func (r *RecordRepository) WorkflowAssignments(ctx context.Context, p access.Principal, q workflows.InboxQuery) (page workflows.Page[workflows.Run], err error) {
 	if p.KeyID != "" {
-		return nil, records.ErrForbidden
+		return page, records.ErrForbidden
 	}
+	if q.Limit < 1 || q.Limit > records.MaxRequestRecords || q.ID != "" && (!records.ValidID(q.ID) || q.Cursor != "") {
+		return page, records.ErrInvalid
+	}
+	var after time.Time
+	var afterID string
+	if q.Cursor != "" {
+		var date string
+		date, afterID, _ = strings.Cut(q.Cursor, ",")
+		after, err = time.Parse(time.RFC3339Nano, date)
+		if err != nil || !records.ValidID(afterID) {
+			return page, records.ErrInvalid
+		}
+	}
+	page.Items = []workflows.Run{}
 	err = r.run(ctx, p, func(t *recordTx) error {
 		if err := authorizePrincipal(ctx, t.Tx, p, ""); err != nil {
 			return err
 		}
 		// Use only the routed object, record ID, task copy and form schema. The caller never
 		// needs the execution inputs or other nodes to render a pending task.
-		const source = ` FROM ` + workflowRuns + ` r JOIN ` + workflowVersions + ` v USING(key,version)
+		args := []any{p.SubjectID}
+		source := ` FROM ` + workflowRuns + ` r JOIN ` + workflowVersions + ` v USING(key,version)
      WHERE r.status='waiting' AND r.assignee=$1`
-		rows, err := t.Query(ctx, `SELECT DISTINCT v.definition->>'object'`+source, p.SubjectID)
+		if q.ID != "" {
+			source += " AND r.id=" + addArg(&args, q.ID)
+		}
+		if q.Cursor != "" {
+			// The previous row can leave the inbox between page requests.
+			source += " AND (r.created_at,r.id)>(" + addArg(&args, after) + "," + addArg(&args, afterID) + ")"
+		}
+		rows, err := t.Query(ctx, `SELECT DISTINCT v.definition->>'object'`+source, args...)
 		if err != nil {
 			return err
 		}
@@ -309,27 +339,30 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 		if err != nil {
 			return err
 		}
-		args := []any{p.SubjectID}
 		visible, err := t.workflowVisibility(objects, &args)
 		if err != nil || visible == "" {
 			return err
 		}
-		stmt := `SELECT r.id::text,r.key,r.version,r.node,r.cause,coalesce(r.parent::text,''),
+		stmt := `SELECT r.created_at,(SELECT count(*) FROM ` + workflowHistory + ` WHERE run_id=r.id),
+    r.id::text,r.key,r.version,r.node,r.cause,coalesce(r.parent::text,''),
     v.definition->>'object',coalesce(r.frame->'context.id'->>'Data',''),
     v.definition->>'label',coalesce(v.definition->'nodes'->r.node->>'label',''),
     v.definition->'nodes'->r.node->>'kind',v.definition->'nodes'->r.node->'form',
     coalesce(v.definition->'nodes'->r.node->'task','{}'::jsonb),
     coalesce(v.definition->'nodes'->r.node->>'delivery',''),
     CASE WHEN v.definition->'nodes'->r.node->>'delivery'='inline' THEN coalesce(r.frame->'_root'->>'Data',r.id::text) ELSE '' END` +
-			source + " AND (" + visible + ") ORDER BY r.created_at,r.id LIMIT " + addArg(&args, records.MaxRequestRecords)
+			source + " AND (" + visible + ") ORDER BY r.created_at,r.id LIMIT " + addArg(&args, q.Limit+1)
 		rows, err = t.Query(ctx, stmt, args...)
 		if err != nil {
 			return err
 		}
-		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.Run, error) {
+		var created []time.Time
+		out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.Run, error) {
+			var at time.Time
 			s := workflows.Run{Status: "waiting", Assignee: p.SubjectID, History: []workflows.Entry{}}
-			err := row.Scan(&s.ID, &s.Process, &s.Version, &s.Node, &s.Cause, &s.Parent, &s.Object, &s.RecordID,
+			err := row.Scan(&at, &s.WaitRevision, &s.ID, &s.Process, &s.Version, &s.Node, &s.Cause, &s.Parent, &s.Object, &s.RecordID,
 				&s.ProcessLabel, &s.NodeLabel, &s.NodeKind, &s.Form, &s.Task, &s.Delivery, &s.Root)
+			created = append(created, at)
 			if s.NodeKind == "approval" {
 				s.Approval = true
 				s.Form = approvalForm(s.Form)
@@ -338,6 +371,10 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 		})
 		if err != nil {
 			return err
+		}
+		if len(out) > q.Limit {
+			out = out[:q.Limit]
+			page.NextCursor = created[q.Limit-1].UTC().Format(time.RFC3339Nano) + "," + out[q.Limit-1].ID
 		}
 		// Static tasks use only the narrow query. Resolve dynamic captions
 		// after the page and its current record permissions have been applied.
@@ -369,10 +406,10 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 			}
 			filtered = append(filtered, out[i])
 		}
-		out = filtered
-		visibleRuns := make([]*workflows.Run, len(out))
-		for i := range out {
-			visibleRuns[i] = &out[i]
+		page.Items = filtered
+		visibleRuns := make([]*workflows.Run, len(filtered))
+		for i := range filtered {
+			visibleRuns[i] = &filtered[i]
 		}
 		return t.workflowRecordLabels(visibleRuns...)
 	})
@@ -502,6 +539,17 @@ func (r *RecordRepository) RespondWorkflow(ctx context.Context, p access.Princip
 			}
 			if s.Status != "waiting" || s.Node != answer.Node {
 				return records.ErrConflict
+			}
+			// One task move can ask several questions at the same node.
+			// Each wait appends to this run's history under the run lock.
+			if answer.WaitRevision != 0 {
+				var revision int64
+				if err := t.QueryRow(ctx, "SELECT count(*) FROM "+workflowHistory+" WHERE run_id=$1", id).Scan(&revision); err != nil {
+					return err
+				}
+				if revision != answer.WaitRevision {
+					return records.ErrConflict
+				}
 			}
 			if s.Approval {
 				if comment, ok := answer.Values["comment"].(string); ok && utf8.RuneCountInString(comment) > 4000 {

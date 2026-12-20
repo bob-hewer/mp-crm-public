@@ -157,7 +157,7 @@ it('holds a record button during reconnect and rejects a different publication a
   expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions', '/api/web/actions/quote/preview'])
 })
 
-it('opens only the inline form belonging to the action that just started', async () => {
+it('opens only the inline form belonging to the action that just started even beyond the first inbox page', async () => {
   const submitted: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (url === '/api/web/actions') return Response.json({ items: [{ ...action, inline: true, parameters: undefined }] })
@@ -166,6 +166,8 @@ it('opens only the inline form belonging to the action that just started', async
     if (url.endsWith('/' + processId)) return Response.json({ ...assignment, status: submitted.length ? 'completed' : 'running' })
     if (url.endsWith('/workflow-inbox')) return Response.json({ items: [
       { ...assignment, delivery: 'inline', root: id, task: { title: 'Different action' } },
+    ], nextCursor: 'another' })
+    if (url.endsWith('/workflow-inbox?cursor=another')) return Response.json({ items: [
       { ...assignment, delivery: 'inline', root: processId, id, approval: false, task: { title: 'Delivery details' },
         form: { address: { kind: 'text', required: true } } },
     ] })

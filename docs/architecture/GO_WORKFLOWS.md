@@ -76,7 +76,7 @@ Actions and assignments use the same [typed inputs](../../mp-frontend/src/worksp
 
 A pending approval has `approval: true`, a required boolean `approved`, optional text `comment` and any additional form fields. By default the dialog offers both decisions. Setting `task.decision` to `approve` or `reject` limits the allowed answer and only its branch needs a destination. An ordinary form may contain a field named `approved` without becoming an approval. Assignment alone gives no right to cancel the run.
 
-Human steps default to inbox delivery. A form or a single task move can use `delivery: "inline"`. This assigns each prompt to the initiator. The launching browser checks for its own assignments on the root run and descendants up to 30 times at 1.5 second intervals while the launching surface is open. It resumes after an answer. A failed check can be retried. Closing the dialog or a longer wait leaves pending assignments accessible in the inbox.
+Human steps default to [task inbox delivery](#workflow-assignments). A form or a single task move can use `delivery: "inline"`. This assigns each prompt to the initiator. The launching browser checks for its own assignments on the root run and descendants up to 30 times at 1.5 second intervals while the launching surface is open. It resumes after an answer. A failed check can be retried. Closing the dialog or a longer wait leaves pending assignments accessible in the inbox.
 
 ### Connection routes
 
@@ -145,7 +145,13 @@ The [move handler](../../mp-backend/internal/postgres/workflow_task_move.go) val
 * An object schedule runs under the publisher. Use five cron fields with `trigger.cron` and `trigger.zone`, or supply an RFC 3339 `startAt` for a single execution. An optional `intervalSeconds` between 60 and 31,536,000 repeats from that start. A durable job carries the version and due instant. It creates a run and schedules any next occurrence in one transaction. Missed occurrences can be processed after a restart.
 * Automatic triggers cannot require missing user inputs. `suppressTriggers:true` suppresses further record and pipeline starts from the process's own writes. The cause identifies the triggering change or run. Automation depth, including child calls, is limited to eight levels.
 
-`GET /api/web/workflow-inbox` lists up to 200 pending assignments after applying the current user's read permissions. Use `POST /api/web/workflow-runs/{id}/answer` with the current node and typed answers, for example `{"node":"review","values":{"approved":true}}`. Only the assigned user can answer. A successful answer returns 204. The server checks the original executor's current permissions before continuing. Approval never transfers the approver's privileges to that account.
+### Workflow assignments
+
+The [assignment reader](../../mp-backend/internal/postgres/workflow_human.go) projects each waiting run with a human assignee into the [task inbox](GO_TASKS.md#browser-workspace). Its persisted run ID identifies the card across reloads and upgrades. Parallel branches have independent IDs. The current node and form come from the run's pinned version. The reader reapplies object and source record access, template visibility and any task move permissions. The projection works for object-scoped runs without a source record. Opening a card never creates a second task or copies rendered values to an ordinary record.
+
+`GET /api/web/workflow-inbox` accepts a `limit` from 1 to 200, defaulting to 200. The result contains `items` ordered by run creation and ID. Pass `nextCursor` as `cursor` to continue, even after an empty page when a task move was filtered out. The cursor keeps its position after an earlier answer or cancellation. To open one card directly, pass `id` with the run UUID and omit `cursor`. A missing, withdrawn or inaccessible assignment yields an empty list. Both modes require a browser session.
+
+Send the node, `waitRevision` and typed values to `POST /api/web/workflow-runs/{id}/answer`, for example `{"node":"review","waitRevision":1,"values":{"approved":true}}`. The revision is the length of this run's append-only history at the wait. Each new question adds an entry, even on the same task move node. The server locks the run and checks the current assignee, status, node and supplied revision. A stale revision returns 409. Older clients can still omit the revision and rely on node and form validation. A successful answer returns 204. The server checks the original executor's current permissions before continuing. Approval never transfers the approver's privileges to that account.
 
 ## Execution and recovery
 
