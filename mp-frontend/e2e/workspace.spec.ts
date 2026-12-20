@@ -89,6 +89,7 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
   await card.getByRole('button', { name: 'work', exact: true }).click()
   await expect(card.locator('[aria-current=step]')).toHaveText('work')
+  expect(await page.locator('[data-crm-highlight]').count()).toBe(0)
   await expect(strip.locator('time')).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'new', exact: true })).toBeDisabled()
   await expect(strip.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
@@ -755,6 +756,12 @@ test('a CRM schedule edits its mapped date-only interval in the card header with
   await days.fill('3')
   await days.press('Enter')
   await expect(button).toContainText('03/10/2026')
+  const highlighted = page.locator('[data-card-timing] [data-crm-highlight]')
+  expect(await highlighted.count()).toBe(0)
+  row.values.arrival = '2026-03-11'
+  row.version++
+  refresh()
+  await expect(highlighted).toContainText('03/11/2026')
 })
 
 test('relation folders use the localized field and target names while keeping the tree keys', async ({ page, iam }) => {
@@ -3326,6 +3333,47 @@ test('comments retry the same submission and history shows both values in the ca
   await expect(comments.getByRole('article')).toContainText('Review')
 })
 
+test('a saved card restarts the primary inset on each change without interrupting another input or flashing after reconnect', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
+  await page.route('**/api/web/records/Order/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
+  const row = { id, version: 1, values: { name: 'First', stage: 'new' } }
+  const publish = await liveCard(page, () => row)
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const input = card.locator('[data-placement=name]').getByRole('textbox')
+  const stage = card.locator('[data-placement=stage]')
+  const marked = card.locator('[data-crm-highlight]')
+  await expect(stage).toContainText('new')
+  await expect(marked).toHaveCount(0)
+  await input.fill('Local draft')
+  row.values.stage = 'work'
+  row.version++
+  publish()
+  await expect(marked).toContainText('work')
+  await expect(marked).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
+  await stage.evaluate(node => {
+    const fade = node.getAnimations({ subtree: true }).find(item =>
+      (item.effect as KeyframeEffect).pseudoElement === '::before')!
+    fade.pause()
+    fade.currentTime = 1200
+  })
+  await expect.poll(() => stage.evaluate(node => Number(getComputedStyle(node, '::before').opacity))).toBeLessThan(0.5)
+  row.values.stage = 'won'
+  row.version++
+  publish()
+  await expect(marked).toContainText('won')
+  await expect(marked).toHaveCSS('opacity', '1', { pseudo: 'before' })
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('Local draft')
+  await expect(marked).toHaveCount(0)
+  row.values.stage = 'review'
+  row.version++
+  publish('reconnect')
+  await expect(stage).toContainText('review')
+  expect(await marked.count()).toBe(0)
+  await expect(input).toHaveValue('Local draft')
+})
+
 test('shows live discussion viewers and sends only field focus using the open card socket', async ({ page }) => {
   const peer = 'ce9100b6-47f4-4d37-b6ee-000000000003'
   const reported: object[] = []
@@ -3731,14 +3779,14 @@ test('filter switches between the literal, a compatible field and two independen
 })
 
 async function liveCard(page: Page, snapshot: () => { version: number }) {
-  const frames = new Set<(relations?: string[]) => void>()
+  const frames = new Set<(relations?: string[] | 'reconnect') => void>()
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
     json: { revision: 'r', items: [{ id, version: snapshot().version, actions: [...actions, 'relate'] }] },
   }))
   await page.routeWebSocket('**/api/web/live', socket => {
     let selection = 0
     let cursor = 0
-    const send = (relations?: string[]) => socket.send(JSON.stringify({
+    const send = (relations?: string[] | 'reconnect') => socket.send(JSON.stringify(relations === 'reconnect' ? { type: 'unavailable' } : {
       type: cursor ? 'update' : 'ready', selection, cursor: ++cursor, relations,
       page: relations ? undefined : { items: [snapshot()], order: [id], total: 1, nextCursor: '' },
     }))
@@ -3748,7 +3796,7 @@ async function liveCard(page: Page, snapshot: () => { version: number }) {
     })
     socket.onClose(() => frames.delete(send))
   })
-  return (relations?: string[]) => frames.forEach(send => send(relations))
+  return (relations?: string[] | 'reconnect') => frames.forEach(send => send(relations))
 }
 
 const peopleField = {
@@ -4241,15 +4289,19 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.locator('tbody tr').last()).toContainText('Anna')
   expect(counts).toEqual([true, false, false, false, false])
   const baseline = metrics
+  const marked = page.locator('[data-layout-section][data-crm-highlight]')
   await page.clock.fastForward(31000)
   publish(['other'])
   await page.clock.runFor(250)
   expect(counts).toHaveLength(5)
   expect(metrics).toBe(baseline)
+  expect(await marked.count()).toBe(0)
   excluded = 'Anton'
   publish(['people'])
   await expect(table.locator('tbody tr')).toHaveCount(4)
   await expect(table.locator('tfoot')).toContainText('Filled values · 4')
+  await expect(marked.getByRole('table')).toHaveAccessibleName('People')
+  await expect(marked).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
   await expect(table.locator('tbody tr').last()).toContainText('Anna')
   expect(counts.slice(5)).toEqual([true, false, false, false])
   expect(metrics).toBe(baseline + 1)
@@ -4365,6 +4417,14 @@ test('a related table edits authorized cells in place and totals the complete sa
   await expect(table.locator('tfoot')).toContainText('Sum · 4')
   expect(patches).toBe(2)
   expect(totals).toBe(2)
+  const section = page.locator('[data-layout-section][data-crm-highlight]')
+  expect(await section.count()).toBe(0)
+  row.values.hours = 5
+  row.version++
+  cursor++
+  publish(['people'])
+  await expect(section.getByRole('table')).toHaveAccessibleName('People')
+  await expect(table.locator('tfoot')).toContainText('Sum · 5')
 })
 
 test('field and section menus edit one creation setting across placements', async ({ page }) => {

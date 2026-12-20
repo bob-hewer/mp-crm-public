@@ -1,5 +1,6 @@
 import { hashKey } from '@tanstack/react-query'
 import { z } from 'zod'
+import { beginWrite } from './record-writes'
 import { recordImages } from './record-images'
 
 const version = z.int().positive()
@@ -315,7 +316,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     live = row
   }
 
-  function enqueue(method: 'PATCH' | 'POST', url: string, changes: object, unchanged?: (row: RecordProjection) => boolean, expectedVersion?: number) {
+  function enqueue(method: 'PATCH' | 'POST', url: string, changes: object, fields: string[],
+    unchanged?: (row: RecordProjection) => boolean, expectedVersion?: number) {
     // Only collapse adjacent pending duplicates. A → B → A is a real revert.
     const key = hashKey([method, url, changes, expectedVersion])
     if (key === pendingKey) return pending
@@ -332,6 +334,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       // Capture values at submission but use the version at the head of the queue.
       const body = { version: currentVersion, ...changes }
       const idempotencyKey = crypto.randomUUID()
+      const finish = beginWrite(object, id, body.version, fields)
+      let confirmed: RecordRow | undefined
       try {
         const response = await request(url, { method, body, csrfToken, idempotencyKey }, signal).catch(async error => {
           if (!resolveRebooking || object !== 'Task' || method !== 'PATCH' || !('values' in body) ||
@@ -347,6 +351,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
         })
         signal?.throwIfAborted()
         const saved = acknowledgement.parse(response)
+        confirmed = saved
         // Related names, visibility and thumbnails may change without bumping the
         // root version. Keep the whole live projection, never mix the two rows.
         if (live && live.version >= saved.version) {
@@ -362,6 +367,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       } catch (error) {
         if (error instanceof RecordRequestError || error instanceof RecordEditCancelled || signal?.aborted) throw error
         throw new UnconfirmedWrite('Refresh the record before continuing', { cause: error })
+      } finally {
+        finish(confirmed)
       }
     }
 
@@ -378,7 +385,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
   async function patch(changes: RecordValues, unchanged?: (row: RecordProjection) => boolean) {
     const values = attributes.parse(changes)
     if (!Object.keys(values).length) return
-    return enqueue('PATCH', path, { values }, unchanged)
+    return enqueue('PATCH', path, { values }, Object.keys(values), unchanged)
   }
 
   async function changeMembers(field: string, changes: readonly MemberChange[]) {
@@ -391,18 +398,18 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       const targets = member.add ? add : remove
       targets.push({ object: member.object, id: member.id })
     }
-    return enqueue('POST', `${path}/relations/${relation}/delta`, { add, remove })
+    return enqueue('POST', `${path}/relations/${relation}/delta`, { add, remove }, [relation])
   }
 
   // The graph endpoint replaces the link set. Unlike a membership delta this
   // command is safe only with the complete membership at the observed version.
   async function createMember(expectedVersion: number, patch: ReturnType<typeof linkedMemberPatch>) {
-    return enqueue('PATCH', path, patch, undefined, expectedVersion)
+    return enqueue('PATCH', path, patch, Object.keys(patch.values), undefined, expectedVersion)
   }
 
   function keepBookingBacklog(expectedVersion: number, changes: RecordValues) {
     if (object !== 'Task') throw new RecordRequestError(400)
-    return enqueue('PATCH', path, { values: attributes.parse(changes), bookingBacklog: true }, undefined, expectedVersion)
+    return enqueue('PATCH', path, { values: attributes.parse(changes), bookingBacklog: true }, Object.keys(changes), undefined, expectedVersion)
   }
 
   return Object.assign(patch, { changeMembers, createMember, keepBookingBacklog, observe, observeVersion, setPaused })

@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import type { RecordRow } from '../records'
+import { createRecordPatcher, type RecordRow } from '../records'
 import { FieldSet } from '../ui/field-presentation'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
@@ -15,6 +15,7 @@ import { RecordList } from './RecordList'
 import { listGroupFields, listGrouping, listModel, listProjection } from './list-model'
 import { ListLine } from './ListLine'
 import { cardEntry, recordOpening } from './card-navigation'
+import { taskPlan } from './task-model'
 import { useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
 import { automaticTabs, columnTotal, galleryImage, mergeVisibleOrder, parentFields, publishedViewSettings, shareableSettings, tabOrder, tableMeasures,
   resolvePrimaryBoard, taskBoardViewKey, usePersonalDocument, useViewSettings } from './record-view-settings'
@@ -1374,6 +1375,51 @@ function live() {
     return socket
   }
 }
+
+it('keeps a confirmed field quiet when the socket batches it with a later change from another writer', async ({ onTestFinished }) => {
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500)
+  onTestFinished(() => height.mockRestore())
+  const connect = live()
+  const object = 'Order'
+  const csrfToken = 'session'
+  render(<LiveRecordTable object={object} csrfToken={csrfToken} label="Orders" emptyLabel="Empty"
+    columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name }]}
+    viewport={{ height: 500 }} pageSize={50} />)
+  const socket = connect()
+  socket.page(1, 'Initial')
+  const saved = { id: first, version: 2, values: { name: 'Mine' } }
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json(saved)))
+  await createRecordPatcher({ id: first, object, csrfToken, version: 1 })(saved.values)
+  await act(async () => { socket.page(1, 'Mine', '', 3) })
+  expect(screen.getByText('Mine')).not.toHaveAttribute('data-crm-highlight')
+  socket.page(1, 'Remote', '', 4)
+  expect(screen.getByText('Remote')).toHaveAttribute('data-crm-highlight')
+})
+
+it('distinguishes a task plan confirmation from a conflicting change while a write is pending', async ({ onTestFinished }) => {
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500)
+  onTestFinished(() => height.mockRestore())
+  const connect = live()
+  render(<LiveRecordTable object="Task" csrfToken="session" label="Tasks" emptyLabel="Empty"
+    columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name }]}
+    viewport={{ height: 500 }} pageSize={50} />)
+  const socket = connect()
+  socket.page(1, 'Initial')
+  let respond!: (response: Response) => void
+  vi.stubGlobal('fetch', () => new Promise<Response>(resolve => { respond = resolve }))
+  const apply = (version: number) => taskPlan([{ id: first, version, values: { name: 'Mine' } }], 'session', crypto.randomUUID())
+  const ok = apply(1)
+  socket.page(1, 'Mine', '', 2)
+  expect(screen.getByText('Mine')).not.toHaveAttribute('data-crm-highlight')
+  respond(Response.json({ items: [{ id: first, version: 2, values: { name: 'Mine' } }] }))
+  await ok
+  expect(screen.getByText('Mine')).not.toHaveAttribute('data-crm-highlight')
+  const conflict = apply(2)
+  socket.page(1, 'Remote', '', 3)
+  respond(Response.json({ error: 'conflict' }, { status: 409 }))
+  await expect(conflict).rejects.toMatchObject({ status: 409 })
+  await waitFor(() => expect(screen.getByText('Remote')).toHaveAttribute('data-crm-highlight'))
+})
 
 it('pages the live table at actual response boundaries without changing the displayed count while waiting', async () => {
   const connect = live()

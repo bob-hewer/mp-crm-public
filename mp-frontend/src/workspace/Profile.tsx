@@ -181,13 +181,13 @@ export function Profile({ dark, account, session }: Props) {
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-xl gap-5">
       <div ref={target('avatar')}><ProfileAvatar dark={dark} session={session} /></div>
-      <form ref={target('name')} className="grid gap-2" onSubmit={event => {
+      <form className="grid gap-2" onSubmit={event => {
         event.preventDefault()
         if (edit && !problem && !update.isPending && !conflict) update.mutate({ name: edit.name, version: data.version })
       }}>
-        <TextEntry dark={dark} label={i18n._('auth.name')} value={edit?.name ?? data.name}
+        <div ref={target('name')}><TextEntry dark={dark} label={i18n._('auth.name')} value={edit?.name ?? data.name}
           disabled={update.isPending || conflict} issue={problem && i18n._(problem)}
-          change={name => { setEdit(name === data.name ? undefined : { name, original: edit?.original ?? data.name }); update.reset() }} />
+          change={name => { setEdit(name === data.name ? undefined : { name, original: edit?.original ?? data.name }); update.reset() }} /></div>
         <div ref={target('login')}><CrmValue widthUnits="full" fieldType="text" label={i18n._('auth.login')} value={data.login} /></div>
         {data.email && <div ref={target('email')}><CrmValue widthUnits="full" fieldType="email" label={i18n._('auth.email')} value={data.email} /></div>}
         {update.isSuccess && update.data.version === data.version && <Alert dark={dark} tone="success" title={label('saved')} />}
@@ -199,11 +199,11 @@ export function Profile({ dark, account, session }: Props) {
             disabled={conflict || !edit || !!problem || edit.name === data.name || update.isPending} />
         </div>
       </form>
-      <section ref={target('security') ?? target('change') ?? target('revoke')} className="grid gap-2" aria-labelledby="profile-security">
+      <section ref={target('security')} className="grid gap-2" aria-labelledby="profile-security">
         <h2 id="profile-security" className="font-semibold">{label('security')}</h2>
-        {change ? form(() => setChange(false)) : <div className="flex flex-wrap gap-2">
-          <ButtonControl label={label('change')} appearance={button} disabled={busy} onClick={() => setChange(true)} />
-          <ButtonControl label={label('revoke')} appearance={button} disabled={busy} onClick={() => setConfirm(true)} />
+        {change ? <div ref={target('change')}>{form(() => setChange(false))}</div> : <div className="flex flex-wrap gap-2">
+          <ButtonControl ref={target('change')} label={label('change')} appearance={button} disabled={busy} onClick={() => setChange(true)} />
+          <ButtonControl ref={target('revoke')} label={label('revoke')} appearance={button} disabled={busy} onClick={() => setConfirm(true)} />
         </div>}
         {failure && <Alert dark={dark} tone="error" title={failure} />}
         <MessageDialog open={confirm} dark={dark} size="md" tone="warning" title={label('revokeCheck')}

@@ -60,7 +60,7 @@ export function PipelineStrip(props: Props) {
       const body = { version: state.version, modelRevision: state.modelRevision, to: target.to, values }
       const command = JSON.stringify(body)
       if (previous.current?.command !== command) previous.current = { command, key: crypto.randomUUID() }
-      return transitionRecord(path, csrfToken, body, previous.current.key)
+      return transitionRecord({ object: schema.object, id: row.id, field: state.field }, csrfToken, body, previous.current.key)
     },
     onSuccess() { choose(undefined); props.refresh() },
     onError(reason) {

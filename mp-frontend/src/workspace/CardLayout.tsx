@@ -4,6 +4,7 @@ import { IconGripVertical, IconLayoutDashboard } from '@tabler/icons-react'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { displayAttributes } from './display-path'
 import { type RecordRequestError, type DraftNode, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CardSection, type SectionDisclosure, type SectionEdit } from '../ui/card/CardSection'
@@ -97,7 +98,10 @@ export function CardLayout(props: Props) {
   return <CardLayoutContent {...props} source={source} />
 }
 
-export function CardLayoutContent({ source, ...props }: Props & { source: ReturnType<typeof useCardLayoutSource> }) {
+export function CardLayoutContent({ source, fieldRef: bind, ...props }: Props & {
+  source: ReturnType<typeof useCardLayoutSource>
+  fieldRef?: (name: string, attributes: string[]) => (node: HTMLElement | null) => void
+}) {
   const session = useLayoutSession(props)
   const counts = useActivityCounts(props)
   const { dark, schema: local, csrfToken, admin, editing: mode, configure, row, version, writable, issues, onRelatedFieldsChange } = props
@@ -428,6 +432,9 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     const groups = sectionGroups(tab, s).filter(g => visibleWidget(tab.groups[g]))
     return groups.length ? [{ section, s, groups }] : []
   })
+  // A standalone relation owns its whole disclosure, even while collapsed.
+  const relationSections = new Map(bodySections.filter(({ groups }) => groups.length === 1)
+    .map(({ groups: [g] }) => [g, singleRelation(tab.groups[g])]))
   const sortable = bodySections.filter(({ s }) => !(main && index === 0 && s === 0))
   const heading = (title && display(schema.fields[title], row.values, title)) || (version ? schema.object : t('new'))
   const copyLabels = { copy: input('copyField'), copied: input('fieldCopied'), failed: input('fieldCopyFailed') }
@@ -445,6 +452,9 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       return field.multiple ? [path] : field.attributes.map(attr => attr.key)
     })
     return { title, fields, attributes: attributes.map(key => key.slice(name.length + 1)) }
+  }
+  function fieldRef(name: string) {
+    return bind?.(name, displayAttributes(name, schema.fields[name]))
   }
   function renderField(name: string, cell?: { tab: number; group: number; row: number; dimensions?: TileDimensions },
     slot?: 'main' | 'tags' | 'editor' | 'checklist', heading?: RecordInputProps['relationSection']) {
@@ -467,7 +477,8 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       sectionKind(layout[cell.tab], group.section ?? 0) === 'table'
     const placement = cell && slot !== 'editor' && group && !dedicatedTable ? { tab: cell.tab, group: cell.group, row: cell.row, field: name } : undefined
     const configurable = editing && placement && group && eligible(schema, group, name)
-    return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)}
+    return <div key={name} ref={cell?.tab === index && relationSections.get(cell.group) === name ? undefined : fieldRef(name)}
+      data-placement={name} data-placement-id={placement && placementId(placement)}
       className={'relative min-w-0 ' + (dimensions ? '@min-[480px]/widget:col-[span_var(--tile-units)] ' : '') +
         (dedicatedTable ? 'w-full ' : '') +
         (configurable && !relationBlock(group) && !dragging
@@ -544,7 +555,9 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   }
   if (userCard) {
     for (const name of ['roles', 'groups'] as const) {
-      if (editMembership(name)) fields.push(<UserMembership {...props} key={name} name={name} caption={label(name, schema.fields[name])} />)
+      if (editMembership(name)) fields.push(<div key={name} ref={fieldRef(name)}>
+        <UserMembership {...props} name={name} caption={label(name, schema.fields[name])} />
+      </div>)
     }
     fields.push(<UserAccess key={row.id} {...props} />)
   }
@@ -776,7 +789,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
               // beside the section disclosure. Shared sections keep local toolbars.
               const group = tab.groups[anchor]
               const special = sectionKind(tab, s)
-              const relation = groups.length === 1 && singleRelation(group)
+              const relation = relationSections.get(anchor)
               const table = relation && group.settings?.[relation]?.relationView === 'table'
               const fallback = t('section') + ' ' + (s + 1)
               const empty = groups.length === 1 && isTileRow(group) && !group.rows.length
@@ -791,7 +804,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
                 {groups.map(g => renderWidget(g, relation ? heading : undefined))}
                 {special === 'ordinary' && nextRow(index, anchor, false)}
               </div>
-              return <div key={anchor} data-layout-section={s} data-section-kind={special} className="relative min-w-0">
+              return <div key={anchor} ref={relation ? fieldRef(relation) : undefined} data-layout-section={s} data-section-kind={special} className="relative min-w-0">
                 {!heading && edit && <div className="absolute end-7 top-0 z-10 flex items-center">{edit.menu}</div>}
                 {!heading && menu && <div className="flex justify-end">{menu}</div>}
                 {heading && !table ? <CardSection {...heading} dark={dark} actions={menu}>{content}</CardSection> : content}
