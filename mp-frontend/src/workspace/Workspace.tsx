@@ -21,6 +21,7 @@ import { ShellLayout, useShellMenu, type ShellMenuGroup } from '../ui/shell/Shel
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels, type Section } from '../ui/shell/shell-labels'
 import { changeSize } from '../ui/shell/shell-theme'
+import { PreferenceFeedback } from './PreferenceFeedback'
 import { resolveShell } from './appearance-model'
 import { calendarSourceKey, defaultCalendarSource, taskCalendarSource, type CalendarSource } from './calendar-model'
 import { useCalendarFilters } from './useCalendarFilters'
@@ -144,7 +145,6 @@ function WorkspaceContent({ session, appearance }: Props) {
   const { interfaceMode, accentColor, kanbanColumnWidth } = preferences.values
   const menu = useShellMenu(interfaceMode, preferences.values.sidebarCollapsed)
   const shell = useMemo(() => resolveShell(appearance.snapshot, accentColor), [appearance.snapshot, accentColor])
-  const [menuWidth, setMenuWidth] = useState<number>()
   const calendarPreferences = useCalendarFilters(preferences)
   // Keep the write queue alive across row, layout and object changes.
   const hidden = calendarPreferences.current?.hidden ?? []
@@ -427,15 +427,12 @@ function WorkspaceContent({ session, appearance }: Props) {
     void appearance.refresh()
   }
   const sourceErrors = sources.filter(item => item.isError)
-  const shellSettings = appearance.preview?.shell ?? (menuWidth === undefined ? shell :
-    { ...shell, sizes: changeSize(shell.sizes, 'menu', menuWidth) })
-  async function setWidth(width: number) {
+  const shellSettings = appearance.preview?.shell ?? shell
+  function setWidth(width: number) {
     if (appearance.preview) return appearance.preview.setWidth(width)
     const menu = changeSize(shell.sizes, 'menu', width).menu
     if (menu === shellSettings.sizes.menu) return
-    setMenuWidth(menu)
-    await appearance.apply({ layer: 'personal', patch: { 'sizes.menu': menu } })
-    setMenuWidth(current => current === menu ? undefined : current)
+    appearance.autosave.edit({ 'sizes.menu': menu })
   }
   return <PreferencesContext.Provider value={preferences.values}><FieldSet usage="admin" locale={locale}>
     <WorkspaceLayouts csrfToken={csrfToken} admin={admin} avatar={accountAvatar} suspended={switching} navigation={navigation.commands}>
@@ -452,6 +449,8 @@ function WorkspaceContent({ session, appearance }: Props) {
             onSignOut={() => leaveCard(() => account.logout.mutate())} /> },
       }}>
       <h1 className="sr-only" aria-current="page">{pageTitle}</h1>
+      {object !== 'general' && object !== 'preferences' && object !== 'notifications' &&
+        <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave} />}
       {inTasks && taskNavigation.content}
       {calendar && lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error)} onClick={() => void lists.refetch()} />}
       {creatingCategory && inTasks && categoryItem?.actions.includes('create') &&
