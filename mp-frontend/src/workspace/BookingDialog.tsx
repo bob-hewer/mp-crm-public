@@ -22,7 +22,11 @@ import { useInputLabels } from './input-labels'
 import { bookingBoard, useBoardResources } from './useBoardResources'
 import { usePlanningLabels } from './planning-labels'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
+import { taskPlan, type TaskChange } from './task-model'
 import { catalogQuery, quiet, useSubject } from './runtime'
+
+export type BookingNotice = 'releaseDone' | 'saved' | 'backlogSaved'
+type BookingWrite = { operation: 'create' | 'change' | 'release'; body: object } | { operation: 'backlog'; body: TaskChange }
 
 type Props = {
   dark: boolean
@@ -39,22 +43,26 @@ type Props = {
   refresh?: () => void
   bookingId?: string
   close: () => void
-  done: (status: 'releaseDone' | 'saved') => void
+  done: (status: BookingNotice) => void
 }
 // Explicit retries of the same command reuse its key even after a lost response.
 function useBookingWrite({ csrfToken, done }: Props) {
   const prior = useRef<{ key: string; fingerprint: string }>(undefined)
   return useMutation({
-    mutationFn: async ({ operation, body }: { operation: 'create' | 'change' | 'release'; body: object }) => {
+    mutationFn: async ({ operation, body }: BookingWrite) => {
       const fingerprint = hashKey([operation, body])
       if (prior.current?.fingerprint !== fingerprint) prior.current = { fingerprint, key: crypto.randomUUID() }
+      if (operation === 'backlog') {
+        await taskPlan([body], csrfToken, prior.current.key)
+        return operation
+      }
       const result = await request('planning/reservations/' + operation, {
         method: 'POST', csrfToken, body, idempotencyKey: prior.current.key,
       })
       if (operation !== 'release') recordRow.parse(result)
       return operation
     },
-    onSuccess: operation => done(operation === 'release' ? 'releaseDone' : 'saved'),
+    onSuccess: operation => done(operation === 'release' ? 'releaseDone' : operation === 'backlog' ? 'backlogSaved' : 'saved'),
   })
 }
 
@@ -230,6 +238,17 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const conflict = write.error instanceof RecordRequestError && (write.error.status === 409 ||
     write.error.issues.some(issue => issue.object === 'Booking' && issue.field === 'task' && issue.code === 'relation_occupied'))
   const denied = write.error instanceof RecordRequestError && write.error.status === 403
+  const requested = task && projectedRange(task)
+  const keep = !existing && task && range && body && (conflict || checked && !free) && (() => {
+    if (requested && +range.start === +requested.start && +range.end === +requested.end) {
+      close()
+      return
+    }
+    write.mutate({ operation: 'backlog', body: {
+      id: task.id, version: task.version, bookingBacklog: true,
+      values: { start: body.start, end: body.end, duration: (+range.end - +range.start) / 1000 },
+    } })
+  })
   const refresh = () => {
     if (existing) {
       props.refresh?.()
@@ -346,8 +365,8 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
         </div>
       </div>}
       <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
-        <ButtonControl label={t(!existing && task && (conflict || checked && !free) ? 'keepInBacklog' : 'cancel')}
-          appearance={dialogSecondary(dark)} onClick={close} />
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
+        {keep && <ButtonControl label={t('keepInBacklog')} appearance={dialogSecondary(dark)} onClick={keep} />}
         {!existing && <ButtonControl label={t('check')} appearance={dialogSecondary(dark)} disabled={!body || available.isPending}
           onClick={() => body && available.mutate(body)} />}
         <ButtonControl label={t(existing ? 'saveChanges' : 'reserve')} appearance={primary}

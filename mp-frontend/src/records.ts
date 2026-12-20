@@ -384,5 +384,10 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     return enqueue('PATCH', path, patch, undefined, expectedVersion)
   }
 
-  return Object.assign(patch, { changeMembers, createMember, observe, observeVersion, setPaused })
+  function keepBookingBacklog(expectedVersion: number, changes: RecordValues) {
+    if (object !== 'Task') throw new RecordRequestError(400)
+    return enqueue('PATCH', path, { values: attributes.parse(changes), bookingBacklog: true }, undefined, expectedVersion)
+  }
+
+  return Object.assign(patch, { changeMembers, createMember, keepBookingBacklog, observe, observeVersion, setPaused })
 }

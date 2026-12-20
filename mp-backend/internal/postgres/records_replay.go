@@ -91,14 +91,17 @@ func draftReceiptKey(keyID, rootID string) string {
 // ReplayDraft has a server-owned key space outside printable HTTP replay keys.
 // The revision and optional originating card are immutable for this receipt.
 // The receipt remains usable if Redis expired after a successful commit.
-func (r *RecordRepository) ReplayDraft(ctx context.Context, p iam.Principal, ref records.Ref, revision int64, target records.Ref, execute records.Mutation) (records.MutationResponse, drafts.Outcome, error) {
+func (r *RecordRepository) ReplayDraft(ctx context.Context, p iam.Principal, ref records.Ref, revision int64, options records.TaskDraftSave, execute records.Mutation) (records.MutationResponse, drafts.Outcome, error) {
 	if !records.ValidID(ref.ID) || !metadata.ValidObjectKey(ref.Object) || revision < 1 || execute == nil {
 		return records.MutationResponse{}, drafts.RolledBack, records.ErrInvalid
 	}
 	key := draftReceiptKey(p.KeyID, ref.ID)
 	identity := fmt.Sprintf("%s/%s/%d", ref.Object, ref.ID, revision)
-	if target != (records.Ref{}) {
+	if target := options.Context; target != (records.Ref{}) {
 		identity += "/" + target.Object + "/" + target.ID
+	}
+	if options.BookingBacklog {
+		identity += "/bookingBacklog"
 	}
 	fp := sha256.Sum256([]byte(identity))
 	return r.replayRecord(ctx, p, records.ReplayCommand{Key: key, Fingerprint: fp, Object: ref.Object, Action: "create", ReadRequired: true}, execute)

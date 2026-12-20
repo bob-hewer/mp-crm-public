@@ -32,7 +32,8 @@ func (s *continuation) bookWorkflowTask(t *recordTx, repo *RecordRepository, row
 		// Milestones are instants. Invalid periods fail normal task validation.
 		return row, nil
 	}
-	required, err := t.repeatReservation(row, period)
+	board, _ := row.Values["boardId"].(string)
+	required, err := t.boardReservation(board, row.ID, period)
 	if err != nil {
 		return row, err
 	}
@@ -74,7 +75,6 @@ func (s *continuation) bookWorkflowTask(t *recordTx, repo *RecordRepository, row
 			return row, records.ErrForbidden
 		}
 		if mode == "booking" {
-			board, _ := row.Values["boardId"].(string)
 			allowed, err := t.workflowBoardPerson(board, personID)
 			if err != nil {
 				return row, err

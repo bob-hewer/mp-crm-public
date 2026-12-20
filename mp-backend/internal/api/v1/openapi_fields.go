@@ -188,6 +188,12 @@ func addRecordSchemas(schemas apiMap, o integrations.Object) {
 		valuesName := schemaName + "Values" + suffix
 		schemas[valuesName] = apiMap{"type": "object", "properties": recordProperties(o, action), "additionalProperties": false}
 		props["values"] = schemaRef(valuesName)
+		if o.Object == "Task" && action != "read" {
+			props["bookingBacklog"] = apiMap{
+				"type":        "boolean",
+				"description": "After task_booking_busy, resubmit with true to save the desired interval without an automatic reservation. Existing bookings cannot be replaced this way.",
+			}
+		}
 		if action == "update" && o.Object == "TaskList" &&
 			(o.Fields["members"].Update || o.Fields["sharingEnabled"].Update || o.Fields["private"].Update) {
 			props["assignmentResolution"] = apiMap{

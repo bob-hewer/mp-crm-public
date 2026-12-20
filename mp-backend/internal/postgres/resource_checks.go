@@ -218,8 +218,8 @@ func resourceTaskConstraints(automatic string) string {
      SELECT FROM %[19]s req WHERE req.source_id=a.board AND req.target_id=s.resource)))
  OR EXISTS(SELECT FROM automatic req WHERE req.source_id=a.board AND NOT EXISTS(
    SELECT FROM slots s WHERE s.booking=a.id AND s.resource=req.target_id AND s.starts=a.starts AND s.ends=a.ends)))
- OR EXISTS(SELECT FROM changed_tasks t WHERE t.starts<t.ends AND t.state IN ('open','in_progress') AND EXISTS(SELECT FROM automatic req WHERE req.source_id=t.board)
- AND NOT EXISTS(SELECT FROM bookings b WHERE b.task=t.id))
+ OR EXISTS(SELECT FROM changed_tasks t WHERE $5 AND t.board=ANY($2::text[]::uuid[]) AND t.starts<t.ends AND t.state IN ('open','in_progress')
+ AND EXISTS(SELECT FROM automatic req WHERE req.source_id=t.board) AND NOT EXISTS(SELECT FROM bookings b WHERE b.task=t.id))
  OR EXISTS(SELECT FROM %[19]s req JOIN %[20]s board ON board.id=req.source_id
  WHERE %[21]s (req.source_id=ANY($2::text[]::uuid[]) OR req.target_id=ANY($4::text[]::uuid[]))
  AND NOT EXISTS(SELECT FROM resources r WHERE r.id=req.target_id))`,
