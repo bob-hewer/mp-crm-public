@@ -479,6 +479,20 @@ func TestWebContract(t *testing.T) {
 	if paths["/api/web/webhooks/{key}"] != nil || !strings.Contains(dump(schemas["WebError"]), "WorkflowIssue") {
 		t.Fatal("incorrect workflow transport")
 	}
+	// The outgoing editor uses the same automatic trigger contract. Only a
+	// published workflow may expose an incoming integration key.
+	for _, name := range []string{"CreateOutgoing", "EditOutgoing", "OutgoingRule"} {
+		fields := schemas[name]["properties"].(obj)
+		trigger := dump(fields["trigger"])
+		if strings.Contains(trigger, "webhookKey") || !strings.Contains(dump(fields["scope"]), `"object"`) {
+			t.Errorf("wrong launch scope in %s", name)
+		}
+		for _, key := range []string{"conditions", "beforeFilter", "relationKey", "assigned", "task_completed", "pipeline", "dateField", "cron", "startAt"} {
+			if !strings.Contains(trigger, `"`+key+`"`) {
+				t.Errorf("%s trigger omitted %s", name, key)
+			}
+		}
+	}
 	// Browser workflow projections add controls for human interaction.
 	for name, extra := range map[string]obj{
 		"WorkflowEntry": {"nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}},

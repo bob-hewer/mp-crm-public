@@ -223,7 +223,7 @@ func TestOutgoingRechecksPublisher(t *testing.T) {
 		strings.Replace(outgoingInput, "/private-path", "/private-path?query", 1),
 		strings.Replace(outgoingInput, `"bodyMode"`, `"headerEntries":[{"key":{"literal":"Authorization"},"value":{"literal":"disabled"}}],"bodyMode"`, 1),
 		strings.Replace(outgoingInput, `"events"`, `"Events"`, 1),
-		strings.Replace(outgoingInput, `"create"`, `"update"`, 1),
+		strings.Replace(outgoingInput, `"events":["create"]`, `"events":[]`, 1),
 	} {
 		if _, _, err := h.execute(t, "POST", outgoingPath, input, ""); !errors.Is(err, records.ErrInvalid) {
 			t.Fatal("unsupported settings", err)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 )
 
 const OutgoingKind = "outgoing_webhook"
+const OutgoingOccurrenceKind = "outgoing_occurrence"
 
 type RuleSettings struct {
 	KeepURL     bool                  `json:"keepURL,omitempty"`
@@ -72,13 +72,8 @@ func (r RuleSettings) Definition() workflows.Definition {
 
 func (r RuleSettings) Validate(c *metadata.Catalog, requests WorkflowRequests) error {
 	tr := r.Trigger
-	if strings.TrimSpace(r.Label) == "" || r.Object == "User" || tr.Pipeline || tr.Scheduled() || tr.DateField != "" || tr.WebhookKey != "" || len(tr.EventConditions()) == 0 {
+	if strings.TrimSpace(r.Label) == "" || r.Object == "User" || tr.WebhookKey != "" || tr.Empty() {
 		return records.ErrInvalid
-	}
-	for _, condition := range tr.EventConditions() {
-		if !slices.Equal(condition.Events, []string{"create"}) || len(condition.Fields) > 0 || condition.FieldMode != "" {
-			return records.ErrInvalid
-		}
 	}
 	if err := r.Definition().Validate(c, nil); err != nil {
 		return err

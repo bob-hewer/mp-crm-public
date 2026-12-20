@@ -8,7 +8,6 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/jobs"
-	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 )
@@ -16,7 +15,10 @@ import (
 type outgoingTicket struct {
 	RuleID   string `json:"ruleId"`
 	Revision int64  `json:"revision"`
-	EventID  int64  `json:"eventId"`
+	EventID  int64  `json:"eventId,omitempty"`
+	Source   string `json:"source,omitempty"`
+	RecordID string `json:"recordId,omitempty"`
+	Version  int64  `json:"version,omitempty"`
 }
 
 func (r *RecordRepository) loadOutgoing(t *recordTx, id string, edit bool) (integrations.OutgoingRule, string, error) {
@@ -52,38 +54,7 @@ func (r *RecordRepository) outgoingPayload(t *recordTx, job jobs.Job, ticket out
 	if err := t.validateOutgoing(rule, r.workflowRequests); err != nil {
 		return empty, err
 	}
-	var ref records.Ref
-	var version int64
-	ref.Object = rule.Object
-	err = t.QueryRow(t.ctx, "SELECT record_id::text,version FROM "+recordChanges+" WHERE event_id=$1 AND object_key=$2 AND action='create' FOR SHARE", ticket.EventID, ref.Object).Scan(&ref.ID, &version)
-	if err != nil {
-		return empty, err
-	}
-	// Even a custom body or a request with no body can identify the record.
-	// Resolve the live row and its actual field scopes before rendering either.
-	plan := t.baseSelection(ref.Object)
-	var mask metadata.RowScopes
-	stmt := "SELECT " + plan.mask + plan.tables + plan.from + " AND o.id=" + addArg(&plan.args, ref.ID)
-	if err := t.QueryRow(t.ctx, stmt, plan.args...).Scan(&mask); err != nil {
-		return empty, err
-	}
-	if err := t.checkAccessWith(relationScopes{ref: mask}, ref, "read", rule.HTTP.BodyFields); err != nil {
-		return empty, err
-	}
-	d := rule.Definition()
-	f := d.InitialFrame()
-	f.Put("context.actor", "uuid", actor)
-	f.Put("context.id", "uuid", ref.ID)
-	f.Put("context.version", "integer", version)
-	node := d.Nodes[d.Start]
-	var body *workflows.HTTPRecord
-	if node.NeedsHTTPRecord() {
-		body, err = t.httpEvent(&workflows.HTTPRecord{Object: ref.Object, ID: ref.ID}, node.HTTP, ticket.EventID)
-		if err != nil {
-			return empty, err
-		}
-	}
-	payload, err := node.HTTPPayload(f, body)
+	payload, err := t.renderOutgoing(rule, actor, ticket, job.CreatedAt)
 	if err != nil {
 		return empty, err
 	}
@@ -96,7 +67,7 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 	var ticket outgoingTicket
 	if job.Group != integrations.OutboundGroup || job.Kind != integrations.OutgoingKind || job.ScheduleID != "" ||
 		!records.ValidID(job.ID) || !records.ValidID(job.SubjectID) || json.Unmarshal(job.Payload, &ticket) != nil ||
-		!records.ValidID(ticket.RuleID) || ticket.Revision <= 0 || ticket.EventID <= 0 {
+		!records.ValidID(ticket.RuleID) || ticket.Revision <= 0 || !ticket.validSource() {
 		return jobs.Step{}, jobs.ErrPermanent
 	}
 	var payload workflows.HTTPPayload
