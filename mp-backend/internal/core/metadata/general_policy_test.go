@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
@@ -86,12 +87,7 @@ func TestNewRoleSeedIsIndependentAndCannotRegrantRevokedAccess(t *testing.T) {
 		}
 		return c
 	}
-	recipe, err := ReadGeneralRoleTemplate(factory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defs := map[string]RoleTemplate{"sales": recipe}
-	seed, err := load().ObjectPolicyWithNewRoles("Proposal", defs)
+	seed, err := load().ObjectPolicyWithNewRoles("Proposal", maps.Keys(roles))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,9 +95,16 @@ func TestNewRoleSeedIsIndependentAndCannotRegrantRevokedAccess(t *testing.T) {
 	active := load()
 	p, _ := active.RecordACL("Proposal", map[string]bool{GeneralRoleID: true})
 	sales, _ := active.RecordACL("Proposal", map[string]bool{id: true})
-	if len(p.Grants) != 9 || len(sales.Grants) != 9 {
-		t.Fatalf("expected both template entries, got %s", seed)
+	if len(p.Grants) != 9 || len(sales.Grants) != 0 || policyMembers(t, seed) != `{"sales":{}}` {
+		t.Fatalf("expected General and a blank custom role, got %s", seed)
 	}
+	granted, _ := active.ObjectACL("Proposal")
+	granted.Grants = append(granted.Grants, RoleGrant{RoleID: id, Action: "read", Scope: "own"})
+	files[path].Data, err = active.ACLOverride("Proposal", granted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active = load()
 	deny, err := active.ACLOverride("Proposal", p)
 	if err != nil {
 		t.Fatal(err)
@@ -110,13 +113,13 @@ func TestNewRoleSeedIsIndependentAndCannotRegrantRevokedAccess(t *testing.T) {
 		t.Fatalf("empty role removed: %s", deny)
 	}
 	files[path].Data = deny
-	replay, err := load().ObjectPolicyWithNewRoles("Proposal", defs)
+	replay, err := load().ObjectPolicyWithNewRoles("Proposal", maps.Keys(roles))
 	if err != nil || string(replay) != string(deny) {
 		t.Fatalf("retry changed explicit deny: %s %v", replay, err)
 	}
 }
 
-func TestDefinitionSaveCanOnlyInstallCanonicalTemplateForNewRole(t *testing.T) {
+func TestNewObjectDeniesCustomRoleWithLegacyDefaults(t *testing.T) {
 	f := resources.Factory()
 	roles := RoleKeys{"sales": "7143f43a-dad3-402e-aad6-0e5009b982f8"}
 	recipe, err := ReadGeneralRoleTemplate(f)
@@ -144,8 +147,11 @@ func TestDefinitionSaveCanOnlyInstallCanonicalTemplateForNewRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	files[ObjectACLPath("Proposal")] = string(seed)
+	if policyMembers(t, seed) != `{"$ownerField":"createdBy","sales":{}}` {
+		t.Fatalf("legacy role defaults opened a new object: %s", seed)
+	}
 	if !load(files).HasSameACLOverrides(prior) {
-		t.Fatal("definition save rejected exact template clone")
+		t.Fatal("definition save rejected a new object with only General grants")
 	}
 	var doc map[string]any
 	if err = json.Unmarshal(seed, &doc); err != nil {

@@ -1,4 +1,4 @@
-import { IconShield, IconUserCog, IconUsersGroup } from '@tabler/icons-react'
+import { IconCopy, IconShield, IconUserCog, IconUsersGroup } from '@tabler/icons-react'
 import { lazy, Suspense, useState } from 'react'
 import type { RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -6,6 +6,7 @@ import type { Command } from '../ui/ActionMenu'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { AccountDialog } from './Accounts'
 import { Memberships } from './Memberships'
+import { RoleCopyDialog, validRoleKey } from './RoleCopyDialog'
 import { type Screen, useLabels, useSubject } from './runtime'
 
 const RolePermissions = lazy(async () => ({ default: (await import('./IdentityPermissions')).RolePermissions }))
@@ -13,6 +14,7 @@ const RolePermissions = lazy(async () => ({ default: (await import('./IdentityPe
 export type IdentityAccess = { admin: boolean; canReadRoles?: boolean }
 type Target =
   | { type: 'members'; id: string; owner: 'User' | 'Group' | 'Role' }
+  | { type: 'copy'; title: string; key: string }
   | { type: 'permissions'; id: string; title: string; key: string }
   | { type: 'account'; id: string; name: string; login: string }
 
@@ -33,9 +35,11 @@ export function useIdentityActions({ schema, dark, csrfToken }: Screen, access?:
       id: 'members', label: i18n._(object === 'User' ? 'integrations.memberships' : 'identity.' + object),
       icon: <IconUsersGroup />, onClick: () => show({ type: 'members', id, owner: object }),
     }]
-    if (object === 'Role' && typeof key === 'string' && key.length <= 128 && /^[a-z][A-Za-z0-9]*(_[a-z][A-Za-z0-9]*)*$/.test(key)) {
+    if (object === 'Role' && validRoleKey(key)) {
       items.push({ id: 'permissions', label: i18n._('identity.permissions'),
         icon: <IconShield />, onClick: () => show({ type: 'permissions', id, title, key }) })
+      if (admin) items.push({ id: 'copyRole', label: i18n._('identity.copyRole'),
+        icon: <IconCopy />, onClick: () => show({ type: 'copy', title, key }) })
     }
     if (admin && object === 'User' && subject !== id && typeof login === 'string' && login.trim()) {
       items.push({ id: 'account', label: i18n._('accounts.title'),
@@ -47,6 +51,8 @@ export function useIdentityActions({ schema, dark, csrfToken }: Screen, access?:
   const dialog = canInspect && target && <>
     {target.type === 'members' && <Memberships {...props} id={target.id} owner={target.owner} readOnly={!admin} />}
     {target.type === 'account' && admin && target.id !== subject && <AccountDialog {...props} selectedAccount={target} />}
+    {target.type === 'copy' && admin && <RoleCopyDialog {...props} source={target} revision={schema.revision}
+      open={(id, key, title) => show({ type: 'permissions', id, key, title })} />}
     {target.type === 'permissions' && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
       <RolePermissions {...props} key={String(admin)} id={target.id} title={target.title} roleKey={target.key} readOnly={!admin} />
     </Suspense>}

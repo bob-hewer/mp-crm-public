@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -198,18 +199,14 @@ func (src sources) seedRoles(c *metadata.Catalog, ch *Changes, pending metadata.
 			return err
 		}
 	}
-	newDefs := map[string]metadata.RoleTemplate{}
-	for k := range pending {
-		newDefs[k] = defs[k]
-	}
 	for obj := range c.Definitions().Objects {
 		var raw json.RawMessage
 		if newObjects[obj] && src.observed[metadata.ObjectACLPath(obj)] != nil {
-			raw, err = c.ObjectPolicyWithNewRoles(obj, defs)
+			raw, err = c.ObjectPolicyWithNewRoles(obj, maps.Keys(defs))
 		} else if newObjects[obj] {
 			raw, err = c.NewObjectPolicy(obj, defs)
 		} else if operator || len(pending) > 0 {
-			raw, err = c.ObjectPolicyWithNewRoles(obj, newDefs)
+			raw, err = c.ObjectPolicyWithNewRoles(obj, maps.Keys(pending))
 		} else {
 			continue
 		}
@@ -226,4 +223,67 @@ func (src sources) seedRoles(c *metadata.Catalog, ch *Changes, pending metadata.
 		mergeResources(admin, files)
 	}
 	return nil
+}
+
+// CopyRole stages a complete role snapshot. Unlike ordinary draft creation
+// the copy publishes the record together with its permissions in one commit.
+func (s *Service) CopyRole(ctx context.Context, p access.Principal, source string, cmd metadata.RoleCopy) (string, error) {
+	if !metadata.ValidRoleKey(source) {
+		return "", records.ErrNotFound
+	}
+	if !metadata.ValidRoleKey(cmd.Key) || cmd.Revision == "" || strings.TrimSpace(cmd.Name) == "" {
+		return "", records.ErrInvalid
+	}
+	s.publishLock.Lock()
+	defer s.publishLock.Unlock()
+	if err := s.recoverPending(ctx); err != nil {
+		return "", err
+	}
+	c := s.Snapshot()
+	if c == nil || s.db.PublishRoleCopy == nil {
+		return "", records.ErrUnavailable
+	}
+	if cmd.Revision != c.Digest() {
+		return "", metadata.ErrRevisionConflict
+	}
+	def, ok := c.EffectiveRoleDefinition(source)
+	if !ok {
+		return "", records.ErrNotFound
+	}
+	src, err := s.sources(ctx)
+	if err != nil {
+		return "", err
+	}
+	if src.accepted != cmd.Revision || !maps.EqualFunc(src.prior, src.observed, bytes.Equal) {
+		return "", metadata.ErrRevisionConflict
+	}
+	if src.roles[source] == "" {
+		return "", records.ErrNotFound
+	}
+	if src.roles[cmd.Key] != "" {
+		return "", metadata.ErrRoleKeyTaken
+	}
+	id := records.NewID()
+	src.roles[cmd.Key] = id
+	def.Objects = c.EmptyRoleDefinition().Objects
+	raw, err := roleDocument(def, nil)
+	if err != nil {
+		return "", err
+	}
+	changes := Changes{Roles: map[string]json.RawMessage{cmd.Key: raw}}
+	changes.ACL, err = c.CopyRolePolicies(src.roles, source, cmd.Key)
+	if err != nil {
+		return "", err
+	}
+	changes.Admin, changes.Files, err = c.SeedRoleResources(src.roles, []string{cmd.Key}, def, src.observed)
+	if err != nil {
+		return "", err
+	}
+	_, err = s.save(ctx, src, cmd.Revision, changes, func(next *metadata.Catalog, expected string) error {
+		return s.db.PublishRoleCopy(ctx, next, p, src.roles[source], id, cmd)
+	})
+	if err != nil {
+		return "", err
+	}
+	return id, nil
 }

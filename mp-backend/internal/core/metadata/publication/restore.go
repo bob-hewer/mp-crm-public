@@ -91,20 +91,7 @@ func (s *Service) RestoreArchive(ctx context.Context, p access.Principal, base s
 	for key, id := range plan.Roles {
 		// A migrated role starts with no future grants. Per-object rights below
 		// are complete snapshots, independent from the destination's defaults.
-		t, err := metadata.ReadGeneralRoleTemplate(src.factory)
-		if err != nil {
-			return "", err
-		}
-		for action := range t.Objects.Actions {
-			t.Objects.Actions[action] = "none"
-		}
-		for _, group := range []map[string]map[string]bool{t.Admin, t.Files} {
-			for _, actions := range group {
-				for action := range actions {
-					actions[action] = false
-				}
-			}
-		}
+		t := current.EmptyRoleDefinition()
 		if err := restoreAdminGrants(current, t, plan.Admin[id]); err != nil {
 			return "", err
 		}

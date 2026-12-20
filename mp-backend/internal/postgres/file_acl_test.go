@@ -118,6 +118,11 @@ func addPolicyEditorRole(t *testing.T, f *planFixture) records.Row {
 	t.Helper()
 	repo := f.repo.WithRolePublication(f.catalog.PublishPendingRoles)
 	role := fCreate(t, repo, f.actor, "Role", map[string]any{"key": "sales", "name": "Sales"})
+	policy, _ := f.catalog.Snapshot().ObjectACL("Invoice")
+	policy.Grants = append(policy.Grants, records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"})
+	if err := f.catalog.SubmitACL(t.Context(), f.actor, "Invoice", f.catalog.Snapshot().Digest(), policy); err != nil {
+		t.Fatal(err)
+	}
 	f.base = f.catalog.Snapshot().Digest()
 	return role
 }
@@ -135,6 +140,12 @@ func TestObjectACLManagerCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy, _ := f.catalog.Snapshot().ObjectACL("Batch")
+	policy.Grants = append(policy.Grants, records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"})
+	if err := f.catalog.SubmitACL(ctx, f.actor, "Batch", revision, policy); err != nil {
+		t.Fatal(err)
+	}
+	revision = f.catalog.Snapshot().Digest()
+	policy, _ = f.catalog.Snapshot().ObjectACL("Batch")
 	read := slices.IndexFunc(policy.Grants, func(g records.RoleGrant) bool { return g.RoleID == role.ID && g.Action == "read" && g.Scope == "all" })
 	if read < 0 {
 		t.Fatal("missing initial read grant")
@@ -246,8 +257,7 @@ func newACLFixture(s *Service, c *metadata.Catalog, files fstest.MapFS) *aclFixt
 	return f
 }
 
-// SQL fixtures choose their record grants explicitly. Seed the two module
-// grants in the same publication, as the normal role publisher does.
+// Repository fixtures exercise object permissions with both modules enabled.
 func (f *aclFixture) initializeRecordRoles(ctx context.Context) error {
 	pending, err := f.service.PendingRoleKeys(ctx)
 	if err != nil || len(pending) == 0 {
@@ -258,10 +268,9 @@ func (f *aclFixture) initializeRecordRoles(ctx context.Context) error {
 		return err
 	}
 	factory := resources.Factory()
-	template, err := metadata.ReadGeneralRoleTemplate(factory)
-	if err != nil {
-		return err
-	}
+	template := f.catalog.EmptyRoleDefinition()
+	template.Admin["crm"]["read"] = true
+	template.Admin["tasks"]["read"] = true
 	source := map[string][]byte{}
 	for name, file := range f.files {
 		source[name] = file.Data

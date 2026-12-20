@@ -31,6 +31,7 @@ func checkConditionalValidation(t *testing.T, web, public recordHTTPFixture) {
 		web.call("POST", manager, body{"revision": catalog.Revision, "objects": body{object: body{"fields": fields}}}, 200, nil)
 	}
 	publish()
+	web.grantRole("graphOperator", nil, map[string][]string{object: {"read", "create", "update"}})
 	var queued, working records.Row
 	create := func(client recordHTTPFixture, stage string, row *records.Row) {
 		t.Helper()

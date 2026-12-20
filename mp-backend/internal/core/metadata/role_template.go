@@ -164,6 +164,14 @@ func (t RoleTemplate) ResourcePolicy(space, key string, allowed []string) (map[s
 	return grants, nil
 }
 
+// RoleCopy identifies the accepted snapshot and the new custom role.
+// The server derives every grant from the source, never from the client.
+type RoleCopy struct {
+	Revision string `json:"revision"`
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+}
+
 // RoleView is the editable materialized role. The factory migration witness
 // stays in the source snapshot and is never part of a browser request.
 type RoleView struct {
@@ -179,8 +187,31 @@ type RoleInspection struct {
 	Policies map[string]ObjectACL `json:"policies"`
 }
 
+// EmptyRoleDefinition includes every supported operation, even on an
+// installation whose General settings were customized before the upgrade.
+func (c *Catalog) EmptyRoleDefinition() RoleTemplate {
+	var def RoleTemplate
+	def.Objects.OwnerField = "createdBy"
+	def.Objects.Actions = map[string]string{}
+	for _, action := range objectActions {
+		def.Objects.Actions[action] = "none"
+	}
+	denied := func(space string) map[string]map[string]bool {
+		resources := map[string]map[string]bool{}
+		for resource, actions := range c.resourcePolicies[space] {
+			resources[resource] = map[string]bool{}
+			for action := range actions {
+				resources[resource][action] = false
+			}
+		}
+		return resources
+	}
+	def.Admin, def.Files = denied("admin"), denied("files")
+	return def
+}
+
 // EffectiveRoleDefinition applies the current resource grants to a detached
-// copy of the template, preserving the defaults for new objects.
+// copy of the template, preserving the legacy object settings for round trips.
 func (c *Catalog) EffectiveRoleDefinition(key string) (RoleTemplate, bool) {
 	def, ok := c.RoleDefinition(key)
 	id := c.roleKeys.byKey[key]

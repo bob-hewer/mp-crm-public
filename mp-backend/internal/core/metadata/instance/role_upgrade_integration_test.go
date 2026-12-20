@@ -285,6 +285,27 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Model an existing role that predates empty defaults. Keep its active
+	// grants on these objects even when the factory changes and adds others.
+	view, err := s.RoleDefinition(ctx, "sales")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.Definition.Admin["tasks"]["read"] = true
+	definition, err := json.Marshal(view.Definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := []metadata.RoleGrant{
+		{RoleID: sales.ID, Action: "read", Scope: "all"},
+		{RoleID: sales.ID, Action: "delete", Scope: "own"},
+		{RoleID: sales.ID, Action: "attach", Scope: "all"},
+	}
+	if err := s.SubmitRoleDefinition(ctx, actor, "sales", view.Revision, definition, map[string][]metadata.RoleGrant{
+		"Invoice": grants, "Receipt": grants, "ResourceSection": grants,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// The employee has only General via a group. Keep a separate direct
 	// assignment to Sales so a migration cannot silently replace either link.
 	invite, err := accounts.IssueInvitation(ctx, actor, "migrationmember", time.Now().Add(time.Hour))
@@ -368,6 +389,15 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(root, metadata.ObjectACLPath("Receipt")), empty, 0600); err != nil {
 		t.Fatal(err)
 	}
+	legacySales := view.Definition
+	legacySales.Objects = saved.Baseline.Objects
+	salesDoc, err := json.Marshal(legacySales)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(root, metadata.RoleDefinitionPath("sales")), salesDoc, 0600); err != nil {
+		t.Fatal(err)
+	}
 	legacyRole := saved.Baseline
 	legacyRole.Objects.Actions["attach"] = "none"
 	legacyRole.Admin["jobs"]["create"] = false
@@ -428,14 +458,20 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		if object == "Invoice" && protected != "all" || object != "Invoice" && protected != "" {
 			t.Fatalf("wrong protected access on %s: %q", object, protected)
 		}
-		if got, _ := action(sales.ID, "read"); got != "all" {
-			t.Fatalf("sales read changed to %s on %s", got, object)
-		}
-		if got, _ := action(sales.ID, "delete"); got != "own" {
-			t.Fatalf("sales deletion scope changed on %s", object)
-		}
-		if got, _ := action(sales.ID, "attach"); got != "all" {
-			t.Fatalf("sales lost attach on %s", object)
+		if object == "Delivery" || object == "Shipment" {
+			if p, ok := s.Snapshot().RecordACL(object, salesMember.Roles); !ok || len(p.Grants) != 0 {
+				t.Fatalf("legacy defaults granted access to %s: %+v", object, p.Grants)
+			}
+		} else {
+			if got, _ := action(sales.ID, "read"); got != "all" {
+				t.Fatalf("sales read changed to %s on %s", got, object)
+			}
+			if got, _ := action(sales.ID, "delete"); got != "own" {
+				t.Fatalf("sales deletion scope changed on %s", object)
+			}
+			if got, _ := action(sales.ID, "attach"); got != "all" {
+				t.Fatalf("sales lost attach on %s", object)
+			}
 		}
 		file := metadata.ObjectACLPath(object)
 		raw, err := os.ReadFile(filepath.Join(root, file))
