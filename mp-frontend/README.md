@@ -38,7 +38,7 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 | `/crm/User`, `/crm/Group`, `/crm/Role` | Switch permitted directories in Users and access. |
 | `/crm/integrations`, `/crm/storage` | Open Integrations or the Storage tab of System. |
 | `/crm/settings/transfer`, `/crm/settings/export` | Under [Data transfer](../docs/architecture/RECORD_EXCHANGE.md#portable-configuration), import JSON or ZIP and export a JSON selection. The older `/crm/backup` route opens Import. |
-| `/crm/workflows` | Browse [automation settings](../docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) by grant or filter [run history](../docs/architecture/GO_WORKFLOWS.md#execution-and-recovery) by process. Launch buttons are available on lists and cards. Assigned questions open in the task inbox. |
+| `/crm/workflows` | Browse [automation settings](../docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) by grant or filter [run history](../docs/architecture/GO_WORKFLOWS.md#execution-and-recovery) by process. Administrators can [monitor pending assignments](../docs/architecture/GO_WORKFLOWS.md#monitoring-assignments). Launch buttons are available on lists and cards. Assigned questions open in the task inbox. |
 | `/crm/workflows/:key`, `/crm/workflow-actions` | Edit a process graph or configure its manual actions with the corresponding [grants](../docs/architecture/ACL.md#file-and-administration-permissions). |
 | `/crm/jobs` | Open [background jobs](../docs/architecture/GO_JOBS_API.md#operating-the-queues) with administrator or delegated permissions. |
 | `/crm/audit` | Administrators and delegated audit readers can browse record history by event, object and record ID. |

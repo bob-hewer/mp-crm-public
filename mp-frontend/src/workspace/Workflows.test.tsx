@@ -46,7 +46,7 @@ function mount(admin: boolean, responder: (path: string, init: RequestInit) => R
   const i18n = createI18n(['en'])
   const canList = admin || !!grants.canRead || !!grants.canCreate
   const actions = path.startsWith('/crm/workflow-actions')
-  const navigation = automationNavigation(actions ? admin || !!grants.canReadGraph : canList, actions ? canList : admin, key => i18n._(key))
+  const navigation = automationNavigation(actions ? admin || !!grants.canReadGraph : canList, actions ? canList : admin, admin, key => i18n._(key))
   render(<I18nProvider i18n={i18n}><QueryClientProvider client={client}>
     <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Europe/Berlin' }}>
       <LocalSearchProvider><MemoryRouter initialEntries={[path]}><Routes>
@@ -87,7 +87,7 @@ it('shows published, inactive and draft automations together in the first tab', 
     ] })
   })
   const table = within(await screen.findByRole('table', { name: 'Automations' }))
-  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Automations', 'Workflow actions', 'Run history'])
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Automations', 'Workflow actions', 'Run history', 'Awaiting responses'])
   expect(screen.getByRole('tab', { name: 'Automations' })).toHaveAttribute('aria-selected', 'true')
   expect(table.getByRole('row', { name: /Review album/ })).toHaveTextContent('Published · 2')
   expect(table.getByRole('row', { name: /Retired/ })).toHaveTextContent('Inactive')
@@ -798,4 +798,32 @@ it('preserves the history on a refused cancellation and waits for refresh before
   expect(screen.getByText(/^Record action ·/)).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Cancel process' })).toBeNull()
   expect(attempts).toBe(1)
+})
+
+it('keeps the pending steps of other people out of delegated automation settings, including direct links', async () => {
+  const fetch = mount(false, path => {
+    expect(path).toBe('GET admin/workflows')
+    return Response.json({ items: [{ ...action, revision: 1, published: 1 }] })
+  }, '/crm/workflows?tab=pending', { canRead: true })
+  await screen.findByRole('link', { name: action.label })
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Automations', 'Run history'])
+  expect(screen.getByRole('tab', { name: 'Automations' })).toHaveAttribute('aria-selected', 'true')
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/web/admin/workflows'])
+})
+
+it('lists assigned steps with their pinned version and loads further assignees without opening any forms', async () => {
+  const approval = { id, process: 'quote', processLabel: 'Release quote', version: 1, node: 'confirm', nodeKind: 'approval',
+    nodeLabel: 'Check price', assigneeLabel: 'Ira' }
+  const fetch = mount(true, path => {
+    if (path === 'GET admin/workflow-assignments') return Response.json({ items: [approval], nextCursor: 'next' })
+    expect(path).toBe('GET admin/workflow-assignments?cursor=next')
+    return Response.json({ items: [{ ...approval, id: record, node: 'details', nodeKind: 'form', nodeLabel: undefined, assigneeLabel: 'Max' }] })
+  }, '/crm/workflows?tab=pending')
+  const table = within(await screen.findByRole('table', { name: 'Awaiting responses' }))
+  expect(table.getByRole('row', { name: /Check price/ })).toHaveTextContent(/Release quote · Version 1.*Ira/)
+  await click('Load more')
+  expect(await table.findByRole('row', { name: /Max/ })).toHaveTextContent('Request input')
+  expect(table.getAllByRole('row')).toHaveLength(3)
+  expect(table.queryByRole('button')).toBeNull()
+  expect(fetch.mock.calls).toHaveLength(2)
 })

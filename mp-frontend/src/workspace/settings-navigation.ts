@@ -11,7 +11,7 @@ type Access = { admin: boolean; allowed: Grant; items: CatalogItem[] }
 export type SettingsTab = { id: string; label: string; path: string }
 export type SettingsItem = { id: string; label: string; icon: Icon; tabs: SettingsTab[] }
 
-export const workflowTab = z.enum(['history'])
+export const workflowTab = z.enum(['history', 'pending'])
 export const identityObjects = new Set(['User', 'Group', 'Role'])
 
 export const nestedSettings = ['catalogs', 'transfer', 'export', 'transfer-history', 'localization']
@@ -25,12 +25,13 @@ function tab(id: string, label: string, path = '/' + id): SettingsTab {
   return { id, label, path }
 }
 
-export function automationNavigation(design: boolean, configureActions: boolean, text: (key: string) => string): SettingsItem {
+export function automationNavigation(design: boolean, configureActions: boolean, admin: boolean, text: (key: string) => string): SettingsItem {
   const tabs: SettingsTab[] = []
   if (design) tabs.push(tab('workflows', text('workflows.title')))
   if (configureActions) tabs.push(tab('workflow-actions', text('settings.actions')))
   // Every browser account can inspect its own runs. The server scopes history independently of editing grants.
   for (const id of workflowTab.options) {
+    if (id === 'pending' && !admin) continue
     tabs.push(tab(id, text('workflows.' + id), '/workflows?tab=' + id))
   }
   return { id: 'automation', label: text('settings.automation'), icon: IconBolt, tabs }
@@ -58,7 +59,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
     jobs: allowed('jobs', 'read') || allowed('jobs', 'create') || allowed('jobs', 'update'),
   }
   const canVisit = (id: string) => grants[id] === true
-  const automation = automationNavigation(design, configureActions, text)
+  const automation = automationNavigation(design, configureActions, admin, text)
   function entry(id: string, icon: Icon, title = label(id), tabs = [tab(id, title)]): SettingsItem {
     return { id, label: title, icon, tabs: tabs.filter(item => canVisit(item.id)) }
   }

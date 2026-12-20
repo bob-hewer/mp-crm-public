@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { DragDropProvider, PointerSensor, useDraggable } from '@dnd-kit/react'
 import { IconArrowLeft, IconHistory, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type UseInfiniteQueryResult } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { z } from 'zod'
@@ -19,7 +19,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { LocalSearch } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { useLocalSearch } from './local-search'
-import { publishedActions, usePublishedActions, WorkflowDialog } from './Actions'
+import { publishedActions, runSchema, usePublishedActions, WorkflowDialog, workflowNodeTitle } from './Actions'
 import { Choice } from './BuilderFields'
 import { describeStep, Entry, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
 import { WorkflowIntegrations } from './WorkflowIntegration'
@@ -114,12 +114,76 @@ function Library(props: Props) {
   const [params] = useSearchParams()
   const requested = workflowTab.safeParse(params.get('tab')).data
   const first = navigation.tabs[0]
-  if (!actionsOnly && !requested && first?.id === 'workflow-actions') return <Navigate replace to={'/crm' + first.path} />
+  if (!actionsOnly && first && (requested ? !navigation.tabs.some(tab => tab.id === requested) : first.id === 'workflow-actions')) {
+    return <Navigate replace to={'/crm' + first.path} />
+  }
   const tab = actionsOnly ? 'workflow-actions' : requested ?? (first?.id === 'workflows' ? 'workflows' : 'history')
+  if (tab === 'pending') return <PendingSteps dark={dark} navigation={navigation} />
   if (tab === 'history') return <WorkflowTabs dark={dark} navigation={navigation} current={tab}>
     <WorkflowHistory dark={dark} csrfToken={props.csrfToken} canReadCatalog={readsGraph(props)} />
   </WorkflowTabs>
   return <List {...props} tab={tab} />
+}
+
+// Local searches include pages that have not yet been opened, also after a return to this tab.
+function useSearchPages(enabled: boolean, list: Pick<UseInfiniteQueryResult, 'hasNextPage' | 'isFetching' | 'isError' | 'fetchNextPage'>) {
+  const { hasNextPage, isFetching, isError, fetchNextPage } = list
+  useEffect(() => {
+    if (enabled && hasNextPage && !isFetching && !isError) void fetchNextPage()
+  }, [enabled, hasNextPage, isFetching, isError, fetchNextPage])
+}
+
+const pendingPage = z.object({
+  items: runSchema.pick({ id: true, process: true, node: true, nodeLabel: true }).extend({
+    version: z.int().positive(), processLabel: z.string(), nodeKind: z.string(), assigneeLabel: z.string().optional(),
+  }).array(),
+  nextCursor: z.string().min(1).optional(),
+})
+
+function PendingSteps({ dark, navigation }: Pick<Props, 'dark' | 'navigation'>) {
+  const { w, action, problem, t, i18n } = useWorkflowLabels(dark)
+  const subject = useSubject()
+  const locale = i18n.locale === 'ru' ? 'ru' : 'en'
+  const [query, search] = useLocalSearch('workflow-pending')
+  const term = query.trim().toLocaleLowerCase(locale)
+  const list = useInfiniteQuery({
+    ...quiet, queryKey: ['crm', 'workflowMonitor', subject],
+    initialPageParam: '',
+    queryFn: async ({ pageParam, signal }) => {
+      const path = 'admin/workflow-assignments' + (pageParam ? '?cursor=' + encodeURIComponent(pageParam) : '')
+      return pendingPage.parse(await request(path, { method: 'GET' }, signal))
+    },
+    getNextPageParam: page => page.nextCursor,
+    refetchInterval: query => query.state.error ? false : 5_000,
+    refetchIntervalInBackground: false,
+  })
+  useSearchPages(!!term, list)
+  const rows = list.data?.pages.flatMap(page => page.items).map(item => ({
+    id: item.id, process: item.processLabel + ' · ' + w('version') + ' ' + item.version,
+    step: workflowNodeTitle(item, w), assignee: item.assigneeLabel || w('unavailableAssignee'),
+  })).filter(row => !term || Object.values(row).some(value => value.toLocaleLowerCase(locale).includes(term))) ?? []
+  const columns: RecordColumns<typeof rows[number]> = [
+    { id: 'process', header: w('historyProcess'), cell: ({ row }) => row.original.process },
+    { id: 'step', header: w('historyStep'), cell: ({ row }) => row.original.step },
+    { id: 'assignee', header: w('assignee'), cell: ({ row }) => row.original.assignee },
+    { id: 'run', header: w('historyRunId'), cell: ({ row }) => <span className="text-muted break-all">{row.original.id}</span> },
+  ]
+  const controls = <>
+    <LocalSearch dark={dark} locale={locale} value={query} onSearch={search} />
+    <ButtonControl appearance={action} label={t('reload')} iconOnly leading={<IconRefresh />}
+      disabled={list.isFetching} onClick={() => void list.refetch()} />
+  </>
+  const empty = term ? list.hasNextPage ? t('loading') : searchLabels(locale)('empty') : w('noPending')
+  return <WorkflowTabs dark={dark} navigation={navigation} current="pending" controls={controls}>
+    {list.isError ? <Alert dark={dark} tone="error" title={problem(list.error)} /> :
+      list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+        <div className="overflow-auto rounded-lg border border-divider">
+          <RecordTable label={w('pending')} emptyLabel={empty} data={rows}
+            rowId={row => row.id} columns={columns} lineCount={2} />
+        </div>}
+    {list.hasNextPage && !term && !list.isError && <ButtonControl label={w('more')} appearance={action} disabled={list.isFetching}
+      onClick={() => void list.fetchNextPage()} />}
+  </WorkflowTabs>
 }
 
 type Activity = 'publish' | 'resume' | 'deactivate'
@@ -149,11 +213,8 @@ function List(props: Props & { tab: string }) {
   const [pending, confirm] = useState<Change>()
   const readable = admin || canRead === true
   const list = useWorkflowCatalog(readable, readsGraph(props))
-  // The catalog pages by key. Search the remaining pages too, including after a return from the editor.
-  const { hasNextPage, isFetching, isError, fetchNextPage } = list
-  useEffect(() => {
-    if (readable && term && hasNextPage && !isFetching && !isError) void fetchNextPage()
-  }, [readable, term, hasNextPage, isFetching, isError, fetchNextPage])
+  useSearchPages(readable && !!term, list)
+  const { hasNextPage, isError, fetchNextPage } = list
   const change = useMutation({
     ...quiet,
     mutationFn: async ({ row, operation }: Change) => {
