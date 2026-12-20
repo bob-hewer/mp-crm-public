@@ -9,6 +9,7 @@ import { buttonPalettes } from '../ui/order-theme'
 import { categories } from './personal-data'
 import type { NavigationEntry } from './navigation-model'
 import { quiet } from './runtime'
+import { identityObjects } from './settings-navigation'
 
 export const phoneFormats = ['national', 'international', 'compact', 'spaced', 'parentheses'] as const
 export const widths = Array.from({ length: 13 }, (_, index) => 240 + index * 20)
@@ -47,6 +48,11 @@ const cardState = z.object({ cardSource: cardSource.or(z.literal('other')), card
 export function recordOpening(snapshot: WorkspaceSnapshot | undefined, object: string, state: unknown, draft: boolean) {
   const entry = cardState.safeParse(state).data
   const origin = entry?.cardSource ?? 'direct'
+  // Directory rows and their direct links share one docked host even when
+  // a previous installation configured a modal for ordinary table views.
+  if (!draft && identityObjects.has(object) && (origin === 'table' || origin === 'direct')) {
+    return { origin, mode: 'panel' as const, back: false }
+  }
   const policy = openingPolicy.safeParse(snapshot?.workspace.values['recordOpening.' + object]).data
   const settings = origin === 'other' ? undefined : policy?.[origin]
   const mode = settings?.[draft ? 'create' : 'view'] ?? (origin === 'relation' ? 'dialog' : 'panel')

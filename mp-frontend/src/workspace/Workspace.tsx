@@ -485,10 +485,10 @@ function WorkspaceContent({ session, appearance }: Props) {
           <div className="h-full w-1/4 rounded-full bg-accent" />
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <SettingsTabs section={sectionTabs} current={currentPage} go={go} dark={dark}
+        <SettingsTabs section={sectionTabs} directory={sectionTabs?.id === 'access'} current={currentPage} go={go} dark={dark}
           endActions={currentPage === 'transfer-history' && sectionTabs
             ? <SettingsSearch scope={currentPage} dark={dark} locale={locale} />
-            : sectionTabs?.id === 'access' && admin && <Accounts {...screen} />}>
+            : sectionTabs?.id === 'access' && admin && (currentPage === 'User' || !canVisit('User')) && <Accounts {...screen} />}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
             <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :

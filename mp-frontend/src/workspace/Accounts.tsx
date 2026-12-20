@@ -1,4 +1,4 @@
-import { IconCopy, IconUsers } from '@tabler/icons-react'
+import { IconCopy, IconUserPlus } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
 import { z } from 'zod'
@@ -11,7 +11,7 @@ import { TextareaControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Choice, TextEntry } from './BuilderFields'
 import { PreferencesContext } from './preferences'
-import { quiet, type Screen, useLabels } from './runtime'
+import { quiet, type Screen, useLabels, useSubject } from './runtime'
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
 const actions = ['invitation', 'reset', 'block', 'unlock'] as const
@@ -46,7 +46,7 @@ export function Accounts(props: Props) {
   const { action, a } = useAccountLabels(props.dark)
   const [open, show] = useState(false)
   return <>
-    <ButtonControl label={a('title')} appearance={action} leading={<IconUsers />} onClick={() => show(true)} />
+    <ButtonControl label={a('invitation')} appearance={action} leading={<IconUserPlus />} onClick={() => show(true)} />
     {open && <AccountDialog {...props} close={() => show(false)} />}
   </>
 }
@@ -57,6 +57,7 @@ export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props
 }) {
   const { t, i18n, a, primary, problem } = useAccountLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
+  const subject = useSubject()
   const [mode, choose] = useState<typeof actions[number]>(selectedAccount ? 'reset' : 'invitation')
   const [value, edit] = useState(selectedAccount?.login ?? '')
   const [target, select] = useState<{ id: string; name: string } | undefined>(selectedAccount)
@@ -85,6 +86,7 @@ export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props
         if (result.items.length !== 1 || result.nextCursor || row.values.login !== login) {
           throw new RecordRequestError(404, 'account_not_found')
         }
+        if (row.id === subject) throw new RecordRequestError(400, 'own_account')
         select({ id: row.id, name: typeof row.values.name === 'string' ? row.values.name : login })
         return
       }
@@ -100,6 +102,7 @@ export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props
   })
   const error = send.error
   const message = error instanceof RecordRequestError && error.status === 409 && invite ? a('exists') :
+    error instanceof RecordRequestError && error.code === 'own_account' ? a('own') :
     error instanceof RecordRequestError && error.code === 'account_not_found' ? a('missing') : problem(error)
   const button = !ready ? 'find' : invite ? 'create' : mode === 'reset' ? 'recover' : mode === 'block' ? 'confirmBlock' : 'confirm'
   function submit() {
