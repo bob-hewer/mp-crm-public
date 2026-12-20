@@ -164,6 +164,10 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			if settings.CheckTarget(d.Definition) != nil {
 				return records.ErrNotFound
 			}
+			// A replay uses the exact input contract captured on acceptance.
+			if previous.ID == "" {
+				*settings = launchSettings(p, d, *settings)
+			}
 			d.Scope, d.Placements, params = settings.Scope, settings.Placements, settings.Parameters
 		}
 		if !d.visible(p, mode == "webhook") {

@@ -132,6 +132,8 @@ Saving a browser task draft with [`taskContext`](RECORDS.md#editing-a-server-sid
 
 Send JSON to `POST /tasks/query`. A response contains `items` in the usual record format, optional `unseen` task IDs for the caller and an optional `nextOffset`. Supply `limit` from 1 to 200 (default 50) and `offset` from zero. The server applies visibility before pagination.
 
+The browser query accepts `includeAvatar` (default true) and `includeCover` (default false) for the same image descriptors as other record queries. The server checks file access, row scope and read access to the image field and its attribute. Projected fields receive the same [rule states](FIELD_RULES.md) as a live record list. Extra values needed for rule evaluation stay outside the projection. The [task list](RECORD_VIEWS.md#connected-workspace) requests the configured descriptor only when a thumbnail is enabled.
+
 Set `"includeTotal": true` to receive `total`, the exact number of tasks visible to the caller in the requested scope across all pages. The count is independent of `limit` and `offset`, including when the page is empty. A scope with no visible tasks returns zero. Omitting `includeTotal` or setting it to false skips the count and omits `total`.
 
 | Body | Selection |

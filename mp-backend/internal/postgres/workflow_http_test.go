@@ -248,8 +248,11 @@ func TestWorkflowHTTPChangesRespectLiveFeedAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := workflowFixture{t, r.RecordRepository.WithWorkflowTransport(hooks), pool, admin, queue}
-	f.publish("send", fmt.Sprintf(`{"label":"Send","object":"Note","scope":"record","trigger":{"events":["update"]},"start":"send","nodes":{
-	"send":{"kind":"http","destination":%q,"http":{"bodyMode":"changes"},"next":"done"},"done":{"kind":"end"}}}`, target.ID))
+	accepted := checkHTTPActionPublication(t, &f, api, target.ID, row.ID)
+	if len(received) != 1 || received[0].Event != "api" || f.run(accepted.ID).Status != "completed" {
+		t.Fatal("failed to deliver the original record", received)
+	}
+	received = nil
 	row, err = f.Update(ctx, api, "Note", row.ID, records.Change{Version: row.Version, Values: map[string]any{"name": "New", "detail": "Private"}})
 	if err != nil {
 		t.Fatal(err)
@@ -268,4 +271,58 @@ func TestWorkflowHTTPChangesRespectLiveFeedAccess(t *testing.T) {
 	if len(received) != 1 {
 		t.Fatal("hidden-only update delivered", received)
 	}
+}
+
+// Both launch transports can use the current record. Republishing a process
+// with a change-only body must stop new manual starts before any job is queued.
+func checkHTTPActionPublication(t *testing.T, f *workflowFixture, api iam.Principal, destination, recordID string) workflows.Receipt {
+	t.Helper()
+	ctx, admin := t.Context(), f.admin
+	definition := func(mode string) string {
+		return fmt.Sprintf(`{"label":"Send","object":"Note","scope":"record","trigger":{"events":["update"]},"start":"send","nodes":{
+		"send":{"kind":"http","destination":%q,"http":{"bodyMode":%q},"next":"done"},"done":{"kind":"end"}}}`, destination, mode)
+	}
+	f.publish("send", definition("record"))
+	edit := workflows.ActionEdit{Process: "send", Settings: workflows.ActionSettings{
+		Label: "Send", Object: "Note", Scope: "record", Placements: []string{"button", "api"},
+	}}
+	action, err := f.SaveAction(ctx, admin, "sendNote", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := workflows.Input{ID: recordID}
+	for _, actor := range []iam.Principal{admin, api} {
+		if actions, err := f.WorkflowActions(ctx, actor); err != nil || len(actions) != 1 || actions[0].Key != "sendNote" {
+			t.Fatal("compatible action missing", actions, err)
+		}
+		if _, err := f.StartWorkflow(ctx, actor, "sendNote", "preview", input, ""); err != nil {
+			t.Fatal("rejected record preview", err)
+		}
+	}
+	accepted, err := f.StartWorkflow(ctx, api, "sendNote", "run", input, "record")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.publish("send", definition("changes"))
+	if _, err := f.SaveAction(ctx, api, "sendNote", action.ActionEdit); !errors.Is(err, iam.ErrInvalidCredential) {
+		t.Fatal("reported settings compatibility before authorization", err)
+	}
+	if _, err := f.SaveAction(ctx, admin, "sendNote", action.ActionEdit); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("accepted a manual action requiring a journal event", err)
+	}
+	for _, actor := range []iam.Principal{admin, api} {
+		if actions, err := f.WorkflowActions(ctx, actor); err != nil || len(actions) != 0 {
+			t.Fatal("advertised an event-only action", actions, err)
+		}
+		for _, mode := range []string{"preview", "run"} {
+			if _, err := f.StartWorkflow(ctx, actor, "sendNote", mode, input, "manual"); !errors.Is(err, records.ErrNotFound) {
+				t.Fatal("accepted a launch without a journal event", mode, err)
+			}
+		}
+	}
+	if replay, err := f.StartWorkflow(ctx, api, "sendNote", "run", input, "record"); err != nil || replay != accepted {
+		t.Fatal("lost accepted receipt", replay, err)
+	}
+	f.drain()
+	return accepted
 }

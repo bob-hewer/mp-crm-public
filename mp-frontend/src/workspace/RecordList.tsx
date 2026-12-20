@@ -42,7 +42,7 @@ import { useExchange } from './Exchange'
 import { useIdentityActions } from './Identity'
 import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, type RowMode } from './RecordListRows'
 import { ListSettings } from './ListSettings'
-import { listProjection } from './list-model'
+import { listProjection, listSlots } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
 import { SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
 import { DirectoryToolbar } from './SettingsTabs'
@@ -53,7 +53,7 @@ import { SmartFilters, type SmartFilterWrite } from './RecordListFilters'
 import { useSavedViews, view, type Saved, type Views } from './saved-views'
 import { RecordColors } from './RecordColors'
 import { colorPlan } from './record-colors'
-import { automaticTabs, parentFields, personalColumns, shareableSettings, tabOrder, useGalleryImage, useViewSettings, type ViewKind, type ViewSettings, type WorkspacePreferences } from './record-view-settings'
+import { automaticTabs, parentFields, personalColumns, shareableSettings, tabOrder, useRecordImage, useViewSettings, type ViewKind, type ViewSettings, type WorkspacePreferences } from './record-view-settings'
 
 const Calendar = lazy(async () => ({ default: (await import('./Calendar')).Calendar }))
 const AddBoardDialog = lazy(async () => ({ default: (await import('./AddBoardDialog')).AddBoardDialog }))
@@ -248,11 +248,13 @@ function RecordViews(props: Props & {
   const editModel = props.admin || canEditMetadata(workspace)
   const openLimit = editModel && group && schema.pipelines?.some(graph => graph.field === group)
     ? (stage?: string, editStage?: boolean) => setLimit({ field: group, stage, editStage }) : undefined
-  const gallery = useGalleryImage(schema, presentation === 'gallery')
-  const availableImage = gallery.available?.mode
+  const showListImage = presentation === 'list' && !!options.listFields?.image && options.listFields.image !== 'none'
+  const preview = useRecordImage(schema, presentation === 'gallery' || showListImage || presentation === 'list' && dialog === 'settings')
+  const availableImage = preview.available?.mode
+  const showImage = showListImage || presentation === 'gallery' && (!options.image || options.image === availableImage)
   const appearance: Appearance = { ...initialAppearance, ...options,
-    image: !options.image || options.image === availableImage ? gallery.available : undefined,
-    imagePending: gallery.pending && options.image !== 'none',
+    image: showImage ? preview.available : undefined,
+    imagePending: preview.pending && (showListImage || presentation === 'gallery' && options.image !== 'none'),
   }
   const parent = options.parentField && parentFields(schema).includes(options.parentField) ? options.parentField : undefined
   const updateSettings = (patch: ViewSettings) => personal.update(active, patch)
@@ -276,7 +278,7 @@ function RecordViews(props: Props & {
   const slots = rows === 'list' || publishing ? options.listFields : undefined
   const related = useRelatedFields(schema, [
     ...(rows === 'table' || rows === 'gallery' || publishing ? visibleFields ?? [] : []),
-    ...slots?.top ?? [], ...slots?.bottom ?? [],
+    ...listSlots(slots),
     ...(presentation === 'board' || publishing ? options.extra ?? [] : []),
   ])
   const displaySchema = related.schema
@@ -816,7 +818,7 @@ function RecordViews(props: Props & {
         }} />}
       {dialog === 'share' && editable && selected?.scope === 'personal' &&
         <RecordViewShare dark={dark} csrfToken={csrfToken} path={path} source={selected} close={close} reload={reload} />}
-      {dialog === 'settings' && rows === 'list' && <ListSettings dark={dark} schema={displaySchema} settings={options} hierarchy grouping
+      {dialog === 'settings' && rows === 'list' && <ListSettings dark={dark} schema={displaySchema} settings={options} hierarchy grouping imageAvailable={!!availableImage}
         close={close} apply={patch => { updateSettings(patch); close() }} />}
       {(dialog === 'save' && canCreate || dialog === 'update' && editable) && <ViewDialog dark={dark} personal={canCreatePersonal}
         shared={canCreateShared} sharedFilter={canShareFilter} close={() => { if (!save.isPending) { save.reset(); close() } }} pending={save.isPending}

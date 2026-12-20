@@ -169,7 +169,7 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
   }, [rows, rowOrder])
   const check = !!(reorderRows && binding?.editable && source.canUpdate)
   const tags = schema.tagField
-  const tagEdit = source.layout === 'twoLines' && tags && schema.fields[tags]?.update
+  const tagEdit = source.layout === 'twoLines' && tags && source.fields.includes(tags) && schema.fields[tags]?.update
   const needGrants = check || source.canUpdate && (schema.object === 'Task' || tagEdit)
   const grants = useCapabilities(source, needGrants ? rows.map(rowId) : [], false, rows.map(row => row.version))
   const toggle = useTaskToggle({ schema, csrfToken, show: editor.show, conflict: source.reloadRows,
@@ -211,7 +211,7 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
   }
   const groups = listGrouping(schema, source.listGroupBy, i18n._('board.emptyValue'), t('listGroupUnavailable'))
   const open = (row: RecordRow) => source.open(row.id)
-  const list = { label: source.label, flushTree: true, emptyLabel: t('empty'),
+  const list = { label: source.label, workspace: true, emptyLabel: t('empty'),
     grouping: groups && { ...groups, expandAllLabel: t('expandGroups'), collapseAllLabel: t('collapseGroups') },
     data: schema.object === 'Task' && toggle.pending.size ? data.map(toggle.project) : data,
     rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,
@@ -223,7 +223,8 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
       const completion = schema.object === 'Task' ? taskLineCompletion(schema, row, grant, {
         dark: source.dark, toggle: toggle.toggle, busy: editor.busy || checking, text: key => i18n._('tasks.' + key),
       }) : undefined
-      return <ListLine row={row} schema={schema} csrfToken={csrfToken} access={access} fields={source.listFields} dark={source.dark} title={title} layout={source.layout}
+      return <ListLine row={row} schema={schema} csrfToken={csrfToken} access={access} fields={source.listFields} image={source.image}
+        dark={source.dark} title={title} layout={source.layout}
         selection={selection(source, row, title)} completion={completion} branch={branch} onOpen={() => open(row)} />
     },
   }
@@ -277,12 +278,11 @@ function Page(props: Props) {
   const { mode, csrfToken, schema, fields, image, imagePending, format, criteria, order, open, status, refresh } = props
   const { action, t } = useLabels(props.dark)
   const parent = mode === 'list' && props.parentField || undefined
-  const preview = mode === 'gallery' ? image : undefined
-  // Live visibility rules are evaluated only for projected fields. The image
-  // receipt itself never appears among the text values of the gallery card.
-  const extra = parent ?? preview?.field
-  const query = { ...criteria, ...displayProjection(extra && !fields.includes(extra) ? [...fields, extra] : fields, schema),
-    sort: order, limit: 50, includeAvatar: preview?.mode === 'avatar', includeCover: preview?.mode === 'cover' }
+  // Live visibility rules are evaluated only for projected fields. Both the
+  // parent link and the image can be needed without being visible text.
+  const projection = [...fields, ...parent ? [parent] : [], ...image ? [image.field] : []]
+  const query = { ...criteria, ...displayProjection(projection, schema),
+    sort: order, limit: 50, includeAvatar: image?.mode === 'avatar', includeCover: image?.mode === 'cover' }
   const { initialPages, onPagesChange } = usePageMemory(props)
   // Keep the list subscription until the gallery's image projection is known.
   // A fresh tab waits for the layout before opening its first live window.
@@ -315,14 +315,14 @@ function Page(props: Props) {
         mode === 'list' ? <ListPage source={props} rows={live.rows} /> : <RecordGrid label={props.label} panel={props.galleryPanel}>
           {live.rows.map(row => {
             const { key, title } = headline(props, row)
-            const avatar = preview && row.ruleStates?.[preview.field]?.visible !== false
-              ? recordAvatar(title, row[preview.mode]) : undefined
+            const avatar = image && row.ruleStates?.[image.field]?.visible !== false
+              ? recordAvatar(title, row[image.mode]) : undefined
             // Reserve the same title width in both modes. Center the full checkbox
             // hit target on the first line without letting it stretch the heading.
             const selectionSlot = <div className="flex h-control-xs w-control-md shrink-0 items-center">
               {checkbox(props, row, title)}
             </div>
-            return <GalleryCard key={row.id} title={title} mode={preview?.mode} coverFormat={format}
+            return <GalleryCard key={row.id} title={title} mode={image?.mode} coverFormat={format}
               current={row.id === props.openRecordId} onOpen={() => open(row.id)} action={selectionSlot}
               image={avatar && <ControlAvatar className="size-full aspect-auto! rounded-none! text-(color:--shell-avatar)" avatar={avatar} />}
               fields={fields.filter(name => name !== key && row.ruleStates?.[name]?.visible !== false).map(name => ({

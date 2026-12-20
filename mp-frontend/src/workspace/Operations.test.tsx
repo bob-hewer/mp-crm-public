@@ -400,6 +400,34 @@ it.each([false, true])('queues a versioned patch and retries it unchanged after 
   expect(screen.getByRole('dialog')).toHaveTextContent(id)
 })
 
+it('blocks a removed replica until a different connection is selected', async () => {
+  const entries = [
+    { id: 'local', name: 'Local', type: 'local' },
+    { id: record, name: 'Main', type: 's3' },
+    { id, name: 'Backup', type: 'webdav' },
+  ]
+  mount(props => <Storage {...props} catalog={false} canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/connections') return Response.json(entries)
+    expect(target).toBe('GET admin/storage/assignments')
+    return Response.json([{ purpose: 'backups', primaryId: 'local', replicaId: null }])
+  })
+  await click('Primary', 'combobox')
+  await click('Main', 'option')
+  await click('Replica', 'combobox')
+  await click('Backup', 'option')
+  expect(screen.getByRole('combobox', { name: 'Primary' })).toHaveTextContent('Main')
+  expect(screen.getByRole('combobox', { name: 'Replica' })).toHaveTextContent('Backup')
+  entries.pop()
+  await click('Refresh')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Choose another connection')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await click('Replica', 'combobox')
+  await click('Local', 'option')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('combobox', { name: 'Primary' })).toHaveTextContent('Main')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+})
+
 it('explains a changed storage destination and keeps replacement credentials private for correction', async () => {
   const path = 'admin/storage/connections'
   const fetch = mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
@@ -419,4 +447,28 @@ it('explains a changed storage destination and keeps replacement credentials pri
   expect(screen.getByLabelText('Secret access key')).toHaveValue('new-secret')
   expect(screen.getByRole('alert')).not.toHaveTextContent('new-secret')
   expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it('keeps rejected origins in the form and can disable direct requests over a nonempty source', async () => {
+  const name = 'WORKFLOW_HTTP_ORIGINS'
+  const changes: unknown[] = []
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return Response.json([
+      { name, source: 'process', value: 'https://original.example.org', default: '', apply: 'restart', pending: null },
+    ], { headers: { ETag: '"current"' } })
+    changes.push(JSON.parse(String(init.body)).changes)
+    return Response.json({ error: 'invalid_environment', issues: [{ code: changes.length === 1
+      ? 'invalid_workflow_origins' : 'installation_unavailable', field: name }] }, { status: 400 })
+  })
+  const field = await screen.findByLabelText(name)
+  fill(name, 'http://invalid.example.org')
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('WORKFLOW_HTTP_ORIGINS · Enter public HTTPS origins')
+  expect(field).toHaveValue('http://invalid.example.org')
+  expect(field).toHaveAttribute('aria-invalid', 'true')
+  await click('Undo change')
+  await click('Disable direct requests')
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Check the installation files')
+  expect(changes).toEqual([[{ name, value: 'http://invalid.example.org' }], [{ name, value: '' }]])
 })

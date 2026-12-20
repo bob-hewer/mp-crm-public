@@ -1,6 +1,7 @@
 import { IconArrowUpRight, IconFolder, IconPlus, IconRefresh } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
@@ -15,6 +16,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
 import { quiet, useSubject, type Screen } from './runtime'
 import { ProviderCatalog, ProviderIcon } from './ProviderCatalog'
+import { useWorkspaceStorage } from './workspace-state'
 
 type Props = Pick<Screen, 'csrfToken' | 'dark'>
 const root = 'admin/storage/'
@@ -23,6 +25,10 @@ const purposes = ['files', 'backups', 'logs'] as const
 const id = z.union([z.literal('local'), z.guid()])
 const connection = z.object({ id, name: z.string(), type: z.enum(adapters) })
 const assignment = z.object({ purpose: z.enum(purposes), primaryId: id, replicaId: id.nullable() })
+const selection = z.object({ original: assignment, primaryId: id, replicaId: id.nullable() })
+  .refine(item => item.primaryId !== item.replicaId)
+const catalogVisit = z.object({ purpose: z.enum(purposes).optional(), choices: selection.array().max(purposes.length) })
+const visitKey = 'storage.catalogVisit'
 const health = z.object({
   id, reachable: z.boolean(), health: z.enum(['healthy', 'degraded', 'unavailable']), pendingCopies: z.int().nonnegative(),
 })
@@ -32,6 +38,7 @@ const listing = z.object({ folders: folder.array(), nextCursor: z.string().optio
 type Folder = z.infer<typeof folder>
 type Connection = z.infer<typeof connection>
 type Assignment = z.infer<typeof assignment>
+type Selection = z.infer<typeof selection>
 type Health = z.infer<typeof health>
 export type Adapter = typeof adapters[number]
 
@@ -40,44 +47,83 @@ function useStorageLabels(dark: boolean) {
   return { ...ui, s: (key: string) => ui.i18n._('storage.' + key) }
 }
 
-function Purpose({ dark, csrfToken, value, connections, status, changed, canManage }: Props & {
-  canManage: boolean
-  value: Assignment; connections: Connection[]; status?: z.infer<typeof report>; changed: () => Promise<void>
+// A round trip through the provider may reload the entire application. Keep
+// just the picker IDs for this account and tab until the assignments return.
+function useAssignmentChoices(catalog: boolean, canManage: boolean, loaded: boolean, go: (path: string) => void) {
+  const storage = useWorkspaceStorage()
+  const [visit] = useState(() => canManage ? storage.read(visitKey, catalogVisit) : undefined)
+  const [choices, setChoices] = useState(visit?.choices ?? [])
+  useEffect(() => {
+    if (!canManage || !catalog && loaded) storage.write(visitKey, undefined)
+  }, [storage, canManage, catalog, loaded])
+  function openCatalog(purpose = choices.at(-1)?.original.purpose) {
+    if (canManage) storage.write(visitKey, { purpose, choices })
+    go('/storage-connections')
+  }
+  function select(original: Assignment, next?: Pick<Selection, 'primaryId' | 'replicaId'>) {
+    setChoices(current => {
+      const others = current.filter(item => item.original.purpose !== original.purpose)
+      if (!next || next.primaryId === original.primaryId && next.replicaId === original.replicaId) return others
+      return [...others, { original, ...next }]
+    })
+  }
+  return { choices, select, openCatalog, purpose: visit?.purpose }
+}
+
+function Purpose({ dark, csrfToken, value, names, status, changed, canManage, picker }: Props & {
+  canManage: boolean; picker: ReturnType<typeof useAssignmentChoices>
+  value: Assignment; names: Map<string, string>; status?: z.infer<typeof report>; changed: () => Promise<void>
 }) {
-  const { primary, s, problem } = useStorageLabels(dark)
-  const [main, setMain] = useState(value.primaryId)
-  const [copy, setCopy] = useState(value.replicaId)
+  const { primary, action, s, problem, t } = useStorageLabels(dark)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<unknown>()
-  const dirty = main !== value.primaryId || copy !== value.replicaId
-  const ids = connections.map(item => item.id)
-  const name = (id: string) => connections.find(item => item.id === id)?.name || s('none')
+  // A newer saved assignment takes precedence over the earlier selection.
+  const choice = picker.choices.find(({ original }) => original.purpose === value.purpose &&
+    original.primaryId === value.primaryId && original.replicaId === value.replicaId)
+  const { primaryId: main, replicaId: copy } = choice ?? value
+  const ids = [...names.keys()]
+  const name = (id: string) => id === '-' ? s('none') : names.get(id) ?? s('unavailable')
+  // Keep a missing selection visible. Otherwise Select can silently replace
+  // the disappeared replica with its first option (no replica) on refresh.
+  const primaryIds = names.has(main) ? ids : [main, ...ids]
+  const replicaIds = ['-', ...ids.filter(id => id !== main)]
+  if (copy && !names.has(copy)) replicaIds.push(copy)
+  const missing = !names.has(main) || (copy !== null && !names.has(copy))
   function state(item?: Health | null) {
     return item && <p className="text-sm text-muted">{name(item.id)} · {s(item.health)} · {s('pending')} {item.pendingCopies}</p>
   }
   async function save() {
+    if (busy || !choice || missing) return
     setBusy(true)
     setFailure(undefined)
     try {
       await request(root + 'assignments/' + value.purpose, { method: 'PUT', csrfToken, body: { primaryId: main, replicaId: copy } })
       await changed()
+      picker.select(value)
     } catch (reason) { setFailure(reason) }
     finally { setBusy(false) }
   }
-  return <fieldset className="grid gap-1" disabled={busy}>
+  return <fieldset className="grid min-w-0 gap-1" disabled={busy}>
     <legend className="mb-1 font-semibold">{s(value.purpose)}</legend>
-    {canManage ? <div className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
-      <Choice label={s('primary')} value={main} dark={dark} items={ids} display={name}
-        change={id => { setMain(id); if (copy === id) setCopy(null) }} />
-      <Choice label={s('replica')} value={copy ?? '-'} dark={dark} items={['-', ...ids.filter(id => id !== main)]}
-        display={name} change={id => setCopy(id === '-' ? null : id)} />
-      <ButtonControl label={s('save')} appearance={primary} disabled={busy || !dirty} onClick={() => void save()} />
+    {canManage ? <div className="grid min-w-0 grid-cols-1 items-end gap-2 sm:grid-cols-2">
+      <Choice label={s('primary')} value={main} dark={dark} items={primaryIds} display={name}
+        change={id => picker.select(value, { primaryId: id, replicaId: copy === id ? null : copy })} />
+      <Choice label={s('replica')} value={copy ?? '-'} dark={dark} items={replicaIds}
+        display={name} change={id => picker.select(value, { primaryId: main, replicaId: id === '-' ? null : id })} />
+      <div className="col-span-full flex flex-wrap items-center gap-1">
+        <ButtonControl label={s('add')} leading={<IconPlus />} appearance={action} className="me-auto"
+          autoFocus={picker.purpose === value.purpose} onClick={() => picker.openCatalog(value.purpose)} />
+        {choice && <ButtonControl label={t('cancel')} appearance={action}
+          onClick={() => { picker.select(value); setFailure(undefined) }} />}
+        <ButtonControl label={s('save')} appearance={primary} disabled={busy || !choice || missing} onClick={() => void save()} />
+      </div>
     </div> : <div className="grid gap-1">
       <p>{s('primary')} · {name(value.primaryId)}</p>
       <p>{s('replica')} · {value.replicaId ? name(value.replicaId) : s('none')}</p>
     </div>}
+    {canManage && missing && <Alert inline dark={dark} tone="error" title={s('missingConnection')} />}
     {state(status?.primary)}{state(status?.replica)}
-    {!!failure && <Alert dark={dark} tone="error" title={problem(failure)} />}
+    {canManage && !!failure && <Alert dark={dark} tone="error" title={problem(failure)} />}
   </fieldset>
 }
 
@@ -302,6 +348,13 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
     ...quiet, queryKey: ['crm', 'storage-health', subject, read.dataUpdatedAt], enabled: false,
     queryFn: async ({ signal }) => report.array().parse(await request(root + 'status', { method: 'GET' }, signal)),
   })
+  const picker = useAssignmentChoices(catalog, canManage, read.isSuccess, go)
+  function closeEditor() {
+    if (!picker.purpose || editor?.current) return edit(undefined)
+    // Release the dialog's navigation guard before returning to System.
+    flushSync(() => edit(undefined))
+    go('/storage')
+  }
   const changed = async () => { if (canRead) await read.refetch() }
   async function removeConnection(target: Connection) {
     if (busy) return
@@ -318,8 +371,10 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
   const nameCounts = new Map<string, number>()
   for (const item of connections) nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1)
   const duplicate = (item: Connection) => (nameCounts.get(item.name) ?? 0) > 1
+  const names = new Map(connections.map(item => [item.id, duplicate(item) ? item.name + ' · ' + item.id : item.name]))
   const error = read.error || check.error
-  const removalName = remove && duplicate(remove) ? remove.name + ' · ' + remove.id : remove?.name
+  const removalName = remove && (names.get(remove.id) ?? remove.name)
+  const returnLabel = s('assignments') + (picker.purpose ? ' · ' + s(picker.purpose) : '')
   const removalError = failure instanceof RecordRequestError && failure.status === 409
     ? s('inUse') : failure ? problem(failure) : undefined
   const reload = canRead && <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />}
@@ -332,14 +387,14 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
     <div className="grid max-w-3xl grid-cols-1 gap-5">
       <div className="flex flex-wrap gap-2">
         <ButtonControl label={s('openCatalog')} leading={<IconArrowUpRight />} appearance={{ ...action, tone: 'accent' }}
-          onClick={() => go('/storage-connections')} />
+          onClick={() => picker.openCatalog()} />
         {canRead && <ButtonControl label={s('test')} appearance={action}
           disabled={!read.data || check.isFetching} onClick={() => void check.refetch()} />}
         {reload}
       </div>
       {feedback}
       {assignments.map(value => <Purpose {...props} key={[value.purpose, value.primaryId, value.replicaId].join('/')}
-        connections={connections} value={value} changed={changed} status={check.data?.find(item => item.purpose === value.purpose)} />)}
+        picker={picker} names={names} value={value} changed={changed} status={check.data?.find(item => item.purpose === value.purpose)} />)}
     </div>
   </div>
   return <div className="shell-page">
@@ -354,7 +409,7 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
           </h2>}
           {canManage && <ButtonControl label={s('addLocal')} appearance={action}
             leading={<IconPlus />} onClick={() => edit({ type: 'local' })} />}
-          {canRead && <ButtonControl label={s('assignments')} appearance={{ ...action, tone: 'accent' }}
+          {canRead && <ButtonControl label={returnLabel} appearance={{ ...action, tone: 'accent' }}
             leading={<IconArrowUpRight />} onClick={() => go('/storage')} />}
           {reload}
         </header>
@@ -367,7 +422,7 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
             remove={canManage ? () => { setFailure(undefined); confirm(item) } : undefined} />}
         </RecordList>}
       </section>
-      {canManage && editor && <ConnectionEditor {...props} {...editor} close={() => edit(undefined)} changed={changed} />}
+      {canManage && editor && <ConnectionEditor {...props} {...editor} close={closeEditor} changed={changed} />}
       <MessageDialog open={canManage && !!remove} dark={dark} size="md" tone="error" title={s('delete') + ' ' + (removalName ?? '')}
         busy={busy} error={removalError}
         onClose={() => confirm(undefined)} cancelLabel={t('cancel')}

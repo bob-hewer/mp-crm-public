@@ -102,6 +102,7 @@ func TestStorageSettingsReadAndUpdateAreAuthorizedInTransaction(t *testing.T) {
 	const connection = path + "/f29404a4-1b6d-4ac8-a5d5-722facb3dd25"
 	for _, tt := range []struct{ method, path, body string }{
 		{"POST", path, body},
+		{"PUT", "/admin/storage/assignments/logs", `{"primaryId":"local","replicaId":null}`},
 		{"PUT", connection + "/credentials", `{"type":"local","root":"archive"}`},
 		{"DELETE", connection, ""},
 	} {

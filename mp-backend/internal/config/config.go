@@ -131,7 +131,7 @@ func validate(path string, loaded startup) (Config, error) {
 	}
 	cfg.WorkflowHTTPOrigins, err = integrations.ParseWorkflowOrigins(loaded.public("WORKFLOW_HTTP_ORIGINS", ""))
 	if err != nil {
-		return Config{}, err
+		return Config{}, &InvalidSetting{Name: "WORKFLOW_HTTP_ORIGINS", Code: "invalid_workflow_origins"}
 	}
 	cfg.HTTPEnabled, err = strconv.ParseBool(loaded.public("HTTP_ENABLED", "false"))
 	if err != nil {

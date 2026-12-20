@@ -1178,6 +1178,82 @@ test('a CRM list groups by a single choice, keeps empty rows and reorders only w
   } } })
 })
 
+test('List keeps earlier fields, adds a detail and two badges, and fits a narrow panel after reload', async ({ page }) => {
+  await page.setViewportSize({ width: 1536, height: 900 })
+  await savedRowViews(page)
+  const pairs = { top: ['due', 'artist'], bottom: ['budget', 'genre'] }
+  const saved = { mode: 'list', listOrder: 'automatic', layout: 'twoLines', listFields: pairs }
+  const snapshot = await columnWorkspace(page, {}, { 'recordViews.Order': { tabs: { [listId]: saved } } })
+  const extra = Object.fromEntries(['due', 'artist', 'budget', 'genre', 'kind'].map(key => [key, {
+    ...fields.name, settings: { label: key }, attributes: [{ ...fields.name.attributes[0], key }],
+  }]))
+  const rank = { ...fields.stage, settings: { label: 'Rank', options: [{ key: 'high', label: 'High' }] },
+    attributes: [{ ...fields.stage.attributes[0], key: 'rank' }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, ...extra, rank, hidden: { ...rank, settings: { label: 'Private', presentation: { list: false } } } },
+  } }))
+  const values = { name: 'Concert', stage: 'new', rank: 'high', kind: 'Tour', due: 'July', artist: 'Quartet', budget: '100', genre: 'Jazz' }
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      const projected = Object.fromEntries(Object.entries(values).filter(([key]) => query.fields.includes(key)))
+      const items = [{ id, version: 1, values: projected }, {
+        id: listId, version: 1, values: { ...projected, name: 'Long title '.repeat(60), artist: 'Long artist '.repeat(70) },
+        ruleStates: { rank: { visible: false }, kind: { visible: false } },
+      }]
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'List', exact: true }).click()
+  const rows = page.locator('li[data-record]')
+  const first = rows.first()
+  await expect(first).toContainText('Quartet')
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await settings.getByRole('group', { name: 'Below the title' }).getByRole('button', { name: 'Visible fields' }).click()
+  await page.locator('[data-visible-fields]').getByRole('button', { name: 'kind', exact: true }).click()
+  await page.keyboard.press('Escape')
+  for (const [label, value] of [['Badge after the title', 'Rank'], ['Badge on the right', 'Stage']]) {
+    await settings.getByRole('combobox', { name: label }).click()
+    await expect(page.getByRole('option', { name: /Private|artist|Subject/ })).toHaveCount(0)
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  await settings.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': { tabs: {
+    [listId]: { ...saved, listFields: { ...pairs, detail: 'kind', badge: 'rank', endBadge: 'stage' } },
+  } } })
+  await page.reload()
+  await expect(first.getByText('Tour')).toBeVisible()
+  await expect(first.getByText('Subject')).toHaveCount(0)
+  await expect(rows.last()).not.toContainText(/Tour|High/)
+  const box = async (text: string) => (await first.getByText(text, { exact: true }).boundingBox())!
+  const frame = (await first.boundingBox())!
+  expect(frame.height).toBeGreaterThanOrEqual(69)
+  expect((await rows.last().boundingBox())!.y - frame.y - frame.height).toBe(6)
+  const title = await box('Concert')
+  expect(title.x - frame.x).toBe(15)
+  expect((await box('High')).x).toBeGreaterThan(title.x + title.width)
+  expect((await box('High')).x).toBeLessThan((await box('artist')).x)
+  expect((await box('new')).x).toBeGreaterThan((await box('July')).x)
+  for (const [caption, value, lower] of [['kind', 'Tour', ''], ['artist', 'Quartet', 'genre'], ['due', 'July', 'budget']]) {
+    expect((await box(caption)).x).toBeLessThan((await box(value)).x)
+    if (lower) expect((await box(caption)).x).toBe((await box(lower)).x)
+    const font = (text: string) => first.getByText(text, { exact: true }).evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+    expect(await font(caption)).toBeLessThan(await font(value))
+  }
+  await page.setViewportSize({ width: 520, height: 768 })
+  expect((await box('Quartet')).y).toBe((await box('Jazz')).y)
+  expect((await box('July')).y).toBeGreaterThan((await box('Jazz')).y)
+  await page.setViewportSize({ width: 390, height: 768 })
+  await expectListFit(page.locator('[data-shell=views]'), first, rows.last())
+  expect((await box('Jazz')).y).toBeGreaterThan((await box('Tour')).y)
+  expect((await box('new')).y).toBeGreaterThan((await box('100')).y)
+})
+
 test('tab order and list layout survive a reload without persisting search or row values', async ({ page }) => {
   const snapshot = await savedRowViews(page)
   const tabs = page.getByRole('tablist', { name: 'Views' })

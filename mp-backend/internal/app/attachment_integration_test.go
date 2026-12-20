@@ -25,7 +25,9 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string
 	web.call("POST", manager, obj{"revision": catalog.Revision, "objects": obj{
 		"Asset":  obj{"fields": obj{"picture": obj{"type": "image", "settings": obj{"mode": "avatar"}}, "files": obj{"type": "attachments"}}},
 		"Poster": obj{"fields": obj{"banner": obj{"type": "image", "settings": obj{"mode": "cover"}}}},
-		"Order":  obj{"fields": obj{"asset": obj{"type": "relation"}, "assets": obj{"type": "relation_many"}, "poster": obj{"type": "relation"}}, "relations": obj{"asset": obj{"targets": []string{"Asset"}}, "assets": obj{"targets": []string{"Asset"}}, "poster": obj{"targets": []string{"Poster"}}}},
+		"Task": obj{"fields": obj{"banner": obj{"type": "image", "settings": obj{"mode": "cover",
+			"rules": obj{"visible": []obj{{"field": "name", "op": "eq", "value": "Hidden"}}}}}}},
+		"Order": obj{"fields": obj{"asset": obj{"type": "relation"}, "assets": obj{"type": "relation_many"}, "poster": obj{"type": "relation"}}, "relations": obj{"asset": obj{"targets": []string{"Asset"}}, "assets": obj{"targets": []string{"Asset"}}, "poster": obj{"targets": []string{"Poster"}}}},
 	}}, 200, nil)
 	web.grantRole("imageReader", nil, map[string][]string{"Asset": {"read"}, "Poster": {"read"}, "Order": {"read"}})
 	transfer := func(method, path string, data []byte, want int) []byte {
@@ -107,6 +109,7 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string
 	transfer("GET", base+"/"+photo.Value.Image.Preview.ID, nil, 404)
 	transfer("GET", base+"/"+next.Value.Image.Preview.ID, nil, 200)
 	checkRecordImages(t, web, row.ID, roleID, next.Value, buf.Bytes(), transfer, legacyGet)
+	checkTaskCover(t, web, transfer("POST", base+"?object=Task&name=art.png&field=banner", buf.Bytes(), 201))
 	comment := upload("$comment&recordId="+row.ID, plain)
 	tree := path + "/" + row.ID + "/attachment-tree"
 	var before records.AttachmentTreePage
@@ -154,6 +157,40 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string
 	}
 	web.call("DELETE", profile, nil, 204, nil)
 	transfer("GET", base+"/"+avatar.ID, nil, 404)
+}
+
+func checkTaskCover(t *testing.T, web recordHTTPFixture, upload []byte) {
+	t.Helper()
+	type obj = map[string]any
+	var image storage.Attachment
+	if err := json.Unmarshal(upload, &image); err != nil || image.Value == nil {
+		t.Fatal(err)
+	}
+	var task records.Row
+	web.call("POST", web.recordsPath("Task"), obj{"values": obj{"name": "Artwork", "banner": image.Value}}, 201, &task)
+	for _, include := range []bool{false, true} {
+		var page records.QueryPage
+		web.call("POST", "/api/web/tasks/query", obj{
+			"scope": "all", "fields": []string{"banner"}, "includeAvatar": false, "includeCover": include,
+		}, 200, &page)
+		if len(page.Items) != 1 || page.Items[0].ID != task.ID {
+			t.Fatal(page)
+		}
+		row := page.Items[0]
+		if (row.Cover != nil) != include || include && *row.Cover != image.Value.Image.Preview || row.Avatar != nil {
+			t.Fatal("task cover projection", row)
+		}
+		if visible := row.RuleStates["banner"].Visible; visible == nil || !*visible || len(row.Values) != 1 || row.Values["name"] != nil {
+			t.Fatal("missing visibility or leaked rule input", row)
+		}
+	}
+	// A matching condition reverses the field's default visibility.
+	web.call("PATCH", web.recordsPath("Task")+"/"+task.ID, obj{"version": task.Version, "values": obj{"name": "Hidden"}}, 200, nil)
+	var hidden records.QueryPage
+	web.call("POST", "/api/web/tasks/query", obj{"scope": "all", "fields": []string{"banner"}, "includeCover": true}, 200, &hidden)
+	if len(hidden.Items) != 1 || hidden.Items[0].RuleStates["banner"].Visible == nil || *hidden.Items[0].RuleStates["banner"].Visible {
+		t.Fatal("hidden task cover", hidden)
+	}
 }
 
 func checkKeyUpload(t *testing.T, api recordHTTPFixture, transfer func(string, string, []byte, int) []byte) {

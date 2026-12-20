@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"slices"
 	"strings"
 
 	"mpcrm/internal/core/metadata"
@@ -53,6 +54,21 @@ func (a ActionSettings) CheckTarget(d Definition) error {
 	}
 	if d.Scope != "object" && a.Scope != d.Scope {
 		return &Issue{Input: "scope"}
+	}
+	// A named launch has the same source constraints as an embedded placement.
+	// A published trigger does not supply a journal entry for a manual run.
+	d.Scope, d.Placements = a.Scope, a.Placements
+	for _, step := range d.ExecutionNodes() {
+		if step.NeedsHTTPRecord() {
+			if issue := step.HTTP.recordSourceIssue(d); issue != "" {
+				return &Issue{Input: issue}
+			}
+		}
+	}
+	// Buttons always use the published input form. Only an integration
+	// supplies an independent contract to check against the process.
+	if !slices.Contains(a.Placements, "api") {
+		return nil
 	}
 	for key, target := range d.Parameters {
 		input, ok := a.Parameters[key]

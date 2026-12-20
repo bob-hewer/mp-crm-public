@@ -885,7 +885,7 @@ func (t *recordTx) workflowActions(projectInputs func(workflows.Parameters) work
 		}
 		for _, a := range byProcess[d.Key] {
 			if a.Settings.CheckTarget(d.Definition) == nil {
-				add(a.Key, d, a.Settings)
+				add(a.Key, d, launchSettings(t.actor, d, a.Settings))
 			}
 		}
 	}

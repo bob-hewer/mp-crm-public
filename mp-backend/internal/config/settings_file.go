@@ -12,7 +12,13 @@ import (
 	"mpcrm/internal/utils/statefile"
 )
 
+type Restart struct {
+	Revision string `json:"revision"`
+	Failure  string `json:"failure,omitempty"`
+}
+
 type accepted struct {
+	Restart  *Restart         `json:"restart,omitempty"`
 	Revision string           `json:"revision"`
 	Inputs   map[string]input `json:"inputs"`
 }
@@ -36,7 +42,11 @@ func settingsCipher(dir string, first bool) (cipher.AEAD, error) {
 }
 
 func readAccepted(dir string) (accepted, cipher.AEAD, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "settings", "accepted"))
+	return readVersion(dir, "accepted", settingsFormat)
+}
+
+func readVersion(dir, name, format string) (accepted, cipher.AEAD, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "settings", name))
 	if errors.Is(err, os.ErrNotExist) {
 		return accepted{}, nil, nil
 	}
@@ -48,9 +58,9 @@ func readAccepted(dir string) (accepted, cipher.AEAD, error) {
 		return accepted{}, nil, err
 	}
 	var saved accepted
-	raw, err := aead.Open(nil, nil, data, []byte(settingsFormat))
+	raw, err := aead.Open(nil, nil, data, []byte(format))
 	if err != nil || json.Unmarshal(raw, &saved) != nil || saved.Revision == "" || saved.Inputs == nil {
-		return accepted{}, nil, errors.New("cannot verify the accepted installation settings and key")
+		return accepted{}, nil, errors.New("cannot verify the installation settings and key")
 	}
 	return saved, aead, nil
 }
@@ -60,7 +70,7 @@ func writeAccepted(dir, expected string, saved accepted) error {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
-	path := filepath.Join(root, "accepted")
+
 	// Authenticate the previous version again before reusing the key. A lost
 	// or replaced key must never make a save destroy the last working copy.
 	current, aead, err := readAccepted(dir)
@@ -76,16 +86,21 @@ func writeAccepted(dir, expected string, saved accepted) error {
 			return err
 		}
 	}
+	return writeVersion(root, "accepted", settingsFormat, aead, saved)
+}
+
+func writeVersion(root, name, format string, aead cipher.AEAD, saved accepted) error {
+	path := filepath.Join(root, name)
 	raw, err := json.Marshal(saved)
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(root, ".accepted-*")
+	f, err := os.CreateTemp(root, "."+name+"-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if _, err = f.Write(aead.Seal(nil, nil, raw, []byte(settingsFormat))); err == nil {
+	if _, err = f.Write(aead.Seal(nil, nil, raw, []byte(format))); err == nil {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {

@@ -6,9 +6,9 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
-- Administrators can search [Environment variables](docs/ARCHITECTURE.md#installation-variables) under **System** to check the values, defaults and sources used by CRM. Host deployment settings stay with the operator. Administrators can override or reset Google and Yandex OAuth credentials without editing `.env` or restarting CRM. Stored secrets show only whether they are configured.
+- Administrators can search [Environment variables](docs/ARCHITECTURE.md#installation-variables) under **System** to check the values, defaults and sources used by CRM. Host deployment settings stay with the operator. Administrators can override or reset Google and Yandex OAuth credentials without editing `.env` or restarting CRM. Stored secrets show only whether they are configured. Changes to the allowed workflow HTTPS origins now trigger a checked restart with automatic rollback if startup fails.
 - Open [About](docs/architecture/NAVIGATION.md#entry-and-route-ownership) from the question mark on the left to check the application version, identify local builds and visit the project, changelog and license.
-- Check read access to any [storage connection](docs/architecture/GO_STORAGE.md#connection-catalog) in **Integrations**, see its assignments and retry after replacing credentials without moving files.
+- Check read access to any [storage connection](docs/architecture/GO_STORAGE.md#connection-catalog) in **Integrations**, see its assignments and retry after replacing credentials without moving files. Add a connection from [System → Storage](docs/architecture/GO_STORAGE.md#assigning-destinations) and return to the primary and replica choices you were editing.
 - Compare [role permissions](docs/architecture/ACL.md#role-templates-creation-and-migration) across **Settings**, **CRM** and **Tasks**. Start with an empty role or copy a role without its members. Set module access, record scopes, field exceptions and access to private values in one save.
 - Manage direct roles and groups on the [user card](docs/architecture/RECORD_VIEWS.md#users-and-access). Granting or removing administrator access requires confirmation.
 - Authors can [edit and delete comments](docs/architecture/GO_COLLABORATION.md#editing-and-deleting). Administrators can moderate discussions. Replies remain visible when their parent is deleted.
@@ -22,9 +22,10 @@ Published sections describe their respective releases. For current installation 
 - Send an [HTTP request](docs/architecture/GO_WEBHOOKS.md#workflow-request-bodies) with a text template, all readable record values, selected fields or the changes that started the workflow. Choose what to send independently of the fields that trigger a run.
 - Add alternative [trigger conditions](docs/architecture/GO_WORKFLOWS.md#triggers-and-human-work) to one automation. Compare previous and new values to catch a status transition. A matching edit starts the process once.
 - Use **Create from template** in an [automation’s row menu](docs/architecture/GO_WORKFLOWS.md#creating-an-automation-from-a-template) to start a separate, inactive draft. The editor points out which integrations need configuring before publication.
-- Attach several [named actions](docs/architecture/GO_WORKFLOWS.md#named-actions) to one automation. Each command has its own key, name, launch methods and inputs. Saving updates the available buttons and API commands without republishing the workflow. Existing installations require a [database migration](docs/OPERATIONS.md#installation-diagnostics).
+- Attach several [named actions](docs/architecture/GO_WORKFLOWS.md#named-actions) to one automation. Each command has its own key, name, launch methods and inputs. Saving updates the available buttons and API commands without republishing the workflow. Manual starts exclude workflows that require a change event for an HTTP request. Existing installations require a [database migration](docs/OPERATIONS.md#updating-and-rolling-back).
 - Administrators can see which workflow steps [await a response](docs/architecture/GO_WORKFLOWS.md#monitoring-assignments) and who should answer. Only the assignee can respond.
 - Administrators can revisit their own imports, exports and errors in [Operation history](docs/architecture/RECORD_EXCHANGE.md#operation-history). The Compose installer applies the [required database migration](docs/OPERATIONS.md#installation-diagnostics) on upgrade. History excludes earlier transfers.
+- Customize [CRM and task list rows](docs/architecture/RECORD_VIEWS.md#connected-workspace) with a field below the title, two pairs of labeled fields, two independent badges and an optional avatar or cover. Earlier saved lists keep their field arrangement.
 
 ### Changed
 
@@ -40,7 +41,7 @@ Published sections describe their respective releases. For current installation 
 - Restore archived objects from **Objects** and fields from the object editor. Search catalogs and translations in their own tabs.
 - **Automation** lists draft, inactive and published workflows together. Filter run history by process.
 - The [Publish button](docs/architecture/GO_WORKFLOWS.md#publish-a-process) shows whether a workflow has pending changes, is current or failed validation. A rejected graph stays saved with its unfinished steps.
-- Create and edit [workflow actions](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) in a dialog over the list. Existing links open the same dialog. Saving preserves your list filters.
+- Create and edit [workflow actions](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) in a dialog over the list. Existing links open the same dialog. Saving preserves your list filters. Preview a button’s caption, icon, color, style and position before saving. A button prompts for workflow inputs only, even when the same action requires extra API parameters.
 - [Sidebar search](docs/architecture/QUERY_API_GO.md#global-search) finds records and accessible tasks across the workspace. Search beside the tabs filters only the current table.
 - The **Import** tab in **Data transfer** recognizes JSON packages and legacy ZIP archives. Choose objects and records for a JSON package on the **Export** tab.
 

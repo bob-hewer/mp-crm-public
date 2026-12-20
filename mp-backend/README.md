@@ -95,6 +95,8 @@ Administrators can search [Environment variables](../docs/ARCHITECTURE.md#instal
 
 For OAuth, enter only the values you want to change and select **Save**. A blank input keeps the current setting. Choose **Use original source** to stage a reset. Saving updates the active client immediately. A replacement takes precedence over the process and file values. Reset restores their normal precedence. Neither operation edits `.env`. The status reports whether both credentials are present. The form never displays a stored secret.
 
+For direct workflow requests, enter the allowed HTTPS origins in `WORKFLOW_HTTP_ORIGINS` or select **Disable direct requests**. **Use original source** removes an override. Save checks the full batch and restarts CRM services. Leave the page open for the result. If CRM cannot start, check [installation diagnostics](../docs/OPERATIONS.md#installation-diagnostics).
+
 The three session settings are optional. A root `.env` copied from the template leaves them unset. To override a setting in Compose, add it to the root `.env` and recreate the server container. Its existing `env_file` passes the value to Go. For a native process, export the variable or set it in the root `.env`. A supplied empty string is invalid.
 
 | Setting | Meaning |

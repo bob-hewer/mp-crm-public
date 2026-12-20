@@ -38,7 +38,59 @@ async function checkOutgoingEditor(page: Page) {
   await expect(dialog).toHaveCount(0)
 }
 
-async function checkWorkflowPublication(page: Page) {
+async function checkTaskList(page: Page, name: string) {
+  await page.goto('/crm/tasks/all')
+  const entry = page.getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
+  await entry.fill(name)
+  await page.locator('form').filter({ has: entry }).getByRole('button', { name: /^(Add|Добавить)$/ }).click()
+  const task = page.getByRole('listitem').filter({ hasText: name })
+  const badges = task.getByText(/^(Open|Открыта)$/)
+  await expect(badges).toHaveCount(1)
+  await page.getByRole('button', { name: /^(View options|Настройки представления)$/ }).click()
+  await page.getByRole('menuitem', { name: /^(View settings|Настройки представления)$/ }).click()
+  const dialog = page.getByRole('dialog', { name: /^(View settings|Настройки представления)$/ })
+  await dialog.getByRole('combobox', { name: /^(Badge on the right|Бейдж справа)$/ }).click()
+  await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
+  const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/workspace/preferences'))
+  await dialog.getByRole('button', { name: /^(Apply|Применить)$/ }).click()
+  expect((await saved).status()).toBe(200)
+  await page.reload()
+  await expect(badges).toHaveCount(2)
+}
+
+async function checkSelectionButton(page: Page, process: string, key: string, marker: string, created: string) {
+  await page.goto('/crm/ContainerSave')
+  const table = page.getByRole('table')
+  const original = table.getByRole('link', { name: marker, exact: true })
+  const href = await original.getAttribute('href')
+  expect(href).toMatch(/^\/crm\/ContainerSave\/record\/[0-9a-f-]+$/)
+  const launch = page.getByRole('button', { name: 'Review selected', exact: true })
+  await expect(launch).toHaveCount(0)
+  await table.getByRole('checkbox', { name: marker, exact: true }).check()
+  await table.getByRole('checkbox', { name: 'browser-' + marker, exact: true }).check()
+  await launch.click()
+  const dialog = page.getByRole('dialog', { name: 'Review selected' })
+  await expect(dialog).toContainText(/(Selected records|Выбранные записи) · 2/)
+  const checked = page.waitForResponse('**/api/web/actions/' + key + '/preview')
+  await dialog.getByRole('button', { name: /^(Check inputs|Проверить данные)$/ }).click()
+  const preview = await checked
+  expect(preview.status()).toBe(200)
+  const input = { ids: [href!.split('/').at(-1), created] }
+  expect(preview.request().postDataJSON()).toEqual(input)
+  const accepted = page.waitForResponse('**/api/web/actions/' + key + '/run')
+  await dialog.getByRole('button', { name: /^(Run process|Запустить процесс)$/ }).click()
+  const receipt = await accepted
+  expect(receipt.status()).toBe(202)
+  expect(receipt.request().postDataJSON()).toEqual(input)
+  expect(receipt.request().headers()['idempotency-key']).toBeTruthy()
+  await expect(dialog).toContainText(/Process started|Процесс запущен/)
+  const { id, version } = await receipt.json()
+  const run = await page.request.get('/api/web/workflow-runs/' + id)
+  expect(run.status()).toBe(200)
+  expect(await run.json()).toMatchObject({ id, process, version })
+}
+
+async function checkWorkflowPublication(page: Page, marker: string, created: string) {
   const button = (name: RegExp) => page.getByRole('button', { name })
   const save = button(/^(Save|Сохранить)$/)
   const publish = button(/^(Publish|Опубликовать)$/)
@@ -56,6 +108,8 @@ async function checkWorkflowPublication(page: Page) {
   }
   await page.goto('/crm/workflows?new=1')
   await name.fill('Review order')
+  await page.getByRole('combobox', { name: /^(Object|Объект)$/ }).click()
+  await page.getByRole('option', { name: 'ContainerSave', exact: true }).click()
   await palette.getByRole('button', { name: /^(Wait|Ожидание)$/ }).click()
   await seconds.fill('65')
   expect(await saveDraft()).toMatchObject({ published: 0, definition: { nodes: { wait: { seconds: 65 } } } })
@@ -85,16 +139,24 @@ async function checkWorkflowPublication(page: Page) {
   await dialog.getByRole('textbox', { name: /^(Key|Ключ)$/ }).fill(alias)
   await dialog.getByRole('combobox', { name: /^(Automation|Автоматизация)$/ }).click()
   await page.getByRole('option', { name: 'Review order · ' + key, exact: true }).click()
+  await dialog.getByRole('combobox', { name: /^(Run for|Область запуска)$/ }).click()
+  await page.getByRole('option', { name: /^(Selected records|Выбранные записи)$/ }).click()
+  await dialog.getByRole('textbox', { name: /^(Button text|Текст кнопки)$/ }).fill('Review selected')
+  await dialog.getByRole('button', { name: /^(Choose icon|Выбрать иконку)$/ }).click()
+  await page.getByRole('option', { name: /^(Check|Галочка)$/ }).click()
   const write = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/workflow-actions/' + alias))
   await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
   const action = await write
   expect(action.status()).toBe(200)
   const applied = await action.json()
-  expect(applied).toMatchObject({ process: key, key: alias, revision: 1 })
+  expect(applied).toMatchObject({ process: key, key: alias, revision: 1, settings: {
+    object: 'ContainerSave', scope: 'selection', placements: ['button'], button: { label: 'Review selected', icon: 'check' },
+  } })
   expect(applied.published).toBeGreaterThan(0)
   await expect(dialog).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('link', { name: 'Second review', exact: true })).toBeVisible()
+  await checkSelectionButton(page, key, alias, marker, created)
   await page.goto('/crm/workflows/' + key)
   await expect(seconds).toHaveValue('65')
   await expect(launch).toBeEnabled()
@@ -215,11 +277,11 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         const client = 'GOOGLE_OAUTH_CLIENT_ID'
         const secret = 'GOOGLE_OAUTH_CLIENT_SECRET'
         const sample = crypto.randomUUID()
-        const saveSettings = async () => {
+        const saveSettings = async (status = 200) => {
           const response = page.waitForResponse(r => r.url().endsWith('/api/web/admin/environment') && r.request().method() === 'PUT')
           await page.getByTestId('work-area').getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
           const result = await response
-          expect(result.status()).toBe(200)
+          expect(result.status()).toBe(status)
           expect((await result.text()).includes(sample)).toBe(false)
         }
         const ready = variables.getByText(/^(OAuth configured|OAuth настроен)$/)
@@ -236,6 +298,31 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         await saveSettings()
         await expect(ready).toHaveCount(0)
         expect(await hasCell(secret, /^(Not configured|Не задан)$/)).toBe(true)
+
+        // A service restart must preserve this session and change the real
+        // workflow destination list. Never send an HTTP request to the origin.
+        const origins = 'WORKFLOW_HTTP_ORIGINS'
+        const approved = 'https://approved.example.org'
+        const originField = variables.getByLabel(origins, { exact: true })
+        await originField.fill('http://invalid.example.org')
+        await saveSettings(400)
+        await expect(originField).toHaveValue('http://invalid.example.org')
+        await expect(originField).toHaveAttribute('aria-invalid', 'true')
+        for (const reset of [false, true]) {
+          if (reset) {
+            const row = variables.getByRole('row').filter({ has: page.getByText(origins, { exact: true }) })
+            await row.getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
+          } else await originField.fill(approved)
+          const navigation = page.waitForEvent('load')
+          await saveSettings(202)
+          await navigation
+          await expect(variables).toBeVisible()
+          await expect(page).toHaveURL('/crm/environment')
+          await expect(page.getByText(/^(Changes applied|Изменения применены)$/)).toBeVisible()
+          const active = await page.request.get('/api/web/admin/workflows/http-origins')
+          expect(active.status()).toBe(200)
+          expect((await active.json()).origins).toEqual(reset ? [] : [approved])
+        }
 
         // The isolated installation probe created this record before restart.
         // Leave manually supplied local accounts and their data untouched.
@@ -282,7 +369,8 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await expect(page).toHaveURL(path)
           await expect(name).toHaveValue(value)
           await checkOutgoingEditor(page)
-          await checkWorkflowPublication(page)
+          await checkTaskList(page, 'list-' + marker)
+          await checkWorkflowPublication(page, marker, row.id)
         } finally {
           await page.goto('/')
           await expectWorkspace(displayName)

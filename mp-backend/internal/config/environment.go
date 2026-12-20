@@ -13,15 +13,33 @@ import (
 // Variable is safe to send to the installation administrator. A secret has
 // only a presence flag, never a current, default or proposed string.
 type Variable struct {
-	Name       string  `json:"name"`
+	Original   *OriginalInput `json:"original,omitempty"`
+	Name       string         `json:"name"`
+	Source     string         `json:"source"`
+	Apply      string         `json:"apply"`
+	Unit       string         `json:"unit,omitempty"`
+	Default    *string        `json:"default,omitempty"`
+	Value      *string        `json:"value,omitempty"`
+	Configured *bool          `json:"configured,omitempty"`
+	Pending    *string        `json:"pending"`
+	OAuthReady *bool          `json:"oauthReady,omitempty"`
+}
+
+type OriginalInput struct {
 	Source     string  `json:"source"`
-	Apply      string  `json:"apply"`
-	Unit       string  `json:"unit,omitempty"`
-	Default    *string `json:"default,omitempty"`
 	Value      *string `json:"value,omitempty"`
 	Configured *bool   `json:"configured,omitempty"`
-	Pending    *string `json:"pending"`
-	OAuthReady *bool   `json:"oauthReady,omitempty"`
+}
+
+func (s *startup) originalInput(name, fallback string, secret bool) *OriginalInput {
+	in := s.original[name]
+	if in.Source == "" {
+		in = input{fallback, "default"}
+	}
+	if secret {
+		return &OriginalInput{Source: in.Source, Configured: new(in.Value != "")}
+	}
+	return &OriginalInput{Source: in.Source, Value: &in.Value}
 }
 
 type oauthClient struct{ id, secret string }
@@ -44,7 +62,7 @@ func (s *startup) oauthClients() (map[string]oauthClient, error) {
 				continue
 			}
 			if len(setting.value) > 1024 || !oauthToken.MatchString(setting.value) {
-				return nil, &InvalidSetting{Name: setting.name}
+				return nil, &InvalidSetting{Name: setting.name, Code: "invalid_oauth_credential"}
 			}
 		}
 		clients[provider.name] = client
@@ -98,6 +116,9 @@ func (s *startup) lookup(name, fallback string) (string, string) {
 func (s *startup) public(name, fallback string) string {
 	value, source := s.lookup(name, fallback)
 	row := Variable{Name: name, Source: source, Value: &value, Default: &fallback, Apply: "restart"}
+	if source == "override" {
+		row.Original = s.originalInput(name, fallback, false)
+	}
 	switch name {
 	case "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES":
 		row.Unit = "minutes"
@@ -120,7 +141,11 @@ func (s *startup) public(name, fallback string) string {
 func (s *startup) secret(name string) string {
 	value, source := s.lookup(name, "")
 	configured := value != ""
-	s.rows = append(s.rows, Variable{Name: name, Source: source, Configured: &configured, Apply: "restart"})
+	row := Variable{Name: name, Source: source, Configured: &configured, Apply: "restart"}
+	if source == "override" {
+		row.Original = s.originalInput(name, "", true)
+	}
+	s.rows = append(s.rows, row)
 	return value
 }
 

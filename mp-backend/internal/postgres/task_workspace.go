@@ -27,13 +27,16 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		}
 		query := records.Query{
 			Fields: q.Fields, RelatedFields: q.RelatedFields,
+			IncludeAvatar: q.IncludeAvatar, IncludeCover: q.IncludeCover,
 			Limit: q.Limit, LiveOffset: q.Offset, IncludeTotal: q.IncludeTotal,
 		}
 		plan, err := t.querySelection("Task", &query)
 		if err != nil {
 			return err
 		}
-		plan.skipHints = true
+		// Project the same field hints as a live CRM list without returning
+		// the extra attributes needed to evaluate a visibility rule.
+		t.enableLiveRules("Task", &plan)
 		var required []string
 		switch q.Scope {
 		case "inbox", "digest", "mine", "unassigned":

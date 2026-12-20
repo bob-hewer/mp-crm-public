@@ -57,6 +57,8 @@ docker compose exec -T server mpcrm jobs status
 
 A failed service probe exits nonzero. A failed application healthcheck is expected during maintenance or before migration. Never remove state markers or initialize replacement volumes to clear an error. After correcting the cause and resuming service, rerun `bash scripts/dev/test-up.sh` if installation was interrupted.
 
+For [changes that restart CRM](ARCHITECTURE.md#installation-variables), keep the settings tab open. If the API remains offline, run `docker compose exec -T server mpcrm --output ndjson status`. Check the [application state](architecture/GO_CLI.md#application-states), restart result and any recovery failure. For `start_pending`, restore the missing service or resource, then run `docker compose exec -T server mpcrm maintenance leave`. A lost browser connection alone requires no restart. Never restore or activate `settings/trial`.
+
 ### Inspecting resource use
 
 From the checkout and environment of the running project, use `docker compose stats --no-stream` for one sample, or `docker compose stats` for a continuous view. Check the names against `docker compose ps`. The installer normally exits and consumes no memory after setup. In development the `web` service runs Vite and the `server` image includes the Go toolchain. A standalone preview has a compiled server and no frontend service.

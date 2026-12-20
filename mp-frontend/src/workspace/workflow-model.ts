@@ -33,7 +33,7 @@ export const palette = Object.values(stepGroups).flat()
 export type Block = typeof palette[number] | 'command'
 export const kinds = ['read', 'command', 'compound-command', 'form', 'approval', 'condition', 'wait', 'foreach', 'parallel', 'end', 'call', 'http'] as const
 export const operations = ['create', 'update', 'delete', 'restore', 'transition', 'link', 'unlink'] as const
-export const scopes = ['object', 'record', 'selection'] as const
+export const scopes = ['record', 'selection', 'object'] as const
 export const parameterComponents: Record<string, string[]> = {
   text: ['short_text', 'long_text', 'email', 'phone', 'url'],
   'text[]': ['multi_email', 'multi_phone', 'multi_url', 'string_array'],
