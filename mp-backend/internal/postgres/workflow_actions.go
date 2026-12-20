@@ -81,7 +81,8 @@ const actionSource = `WITH targets AS (
 	SELECT t.key,t.key,t.revision,t.active,t.target,t.target FROM targets t
 	WHERE jsonb_array_length(t.target->'placements')>0 AND NOT EXISTS(SELECT FROM ` + workflowActions + ` a WHERE a.key=t.key)
 ) SELECT key,process,revision,active,settings FROM actions
-WHERE ($1::boolean OR (target->>'object'=ANY($2::text[]) AND settings->>'object'=ANY($2::text[])
+WHERE ($1::boolean OR (target->>'object'=ANY($2::text[])
+	AND (settings->>'scope'='global' OR settings->>'object'=ANY($2::text[]))
 	AND coalesce(target->'trigger','{}'::jsonb)='{}'::jsonb))`
 
 func (t *recordTx) managedActions(key, cursor string, limit int) ([]workflows.ManagedAction, error) {
@@ -191,8 +192,8 @@ func (r *RecordRepository) SaveAction(ctx context.Context, p access.Principal, k
 			if err := edit.Settings.CheckTarget(target); err != nil {
 				return err
 			}
-		} else if edit.Settings.Object != target.Object {
-			return &workflows.Issue{Input: "object"}
+		} else if err := edit.Settings.CheckObject(target.Object); err != nil {
+			return err
 		}
 		raw, err := json.Marshal(edit.Settings)
 		if err != nil || len(raw) > workflows.MaxBytes {
@@ -202,10 +203,10 @@ func (r *RecordRepository) SaveAction(ctx context.Context, p access.Principal, k
 		// A first save of an embedded action compares the graph revision.
 		// Once detached, only the action revision participates in edits.
 		if edit.Revision != 0 {
-			var oldObject string
-			err = t.QueryRow(ctx, "SELECT settings->>'object' FROM "+workflowActions+" WHERE key=$1 AND process=$2 AND revision=$3", key, edit.Process, edit.Revision).Scan(&oldObject)
+			var oldObject, oldScope string
+			err = t.QueryRow(ctx, "SELECT settings->>'object',settings->>'scope' FROM "+workflowActions+" WHERE key=$1 AND process=$2 AND revision=$3", key, edit.Process, edit.Revision).Scan(&oldObject, &oldScope)
 			if err == nil {
-				if !admin && oldObject != target.Object {
+				if !admin && oldScope != "global" && oldObject != target.Object {
 					allowed, err := t.actionObject(oldObject)
 					if err != nil {
 						return err

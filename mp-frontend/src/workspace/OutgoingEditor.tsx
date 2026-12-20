@@ -6,6 +6,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { Choice } from './BuilderFields'
 import { useIntegrationCatalog, useIntegrationLabels } from './Memberships'
 import { BindingSources, Entry, inspectorGrid, Toggle, useWorkflowLabels } from './WorkflowFields'
 import { DirectRequestFields } from './WorkflowRequest'
@@ -76,19 +77,57 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
     },
     onSuccess: saved,
   })
+  const { additional } = rule
   const url = http.url && 'literal' in http.url ? http.url.literal : ''
-  const valid = label.trim() && objects.some(item => item.object === object) && http.origin && origins.includes(http.origin) &&
-    (rule.keepURL || !!url && !/[?#\s\\]/.test(url) && (/^\/(?!\/)/.test(url) || url === http.origin || url.startsWith(http.origin + '/'))) &&
+  function validAddress(origin: string | undefined, keep: boolean | undefined, path = '') {
+    return !!origin && origins.includes(origin) && (keep || !!path && !/[?#\s\\]/.test(path) &&
+      (/^\/(?!\/)/.test(path) || path === origin || path.startsWith(origin + '/')))
+  }
+  const valid = label.trim() && objects.some(item => item.object === object) &&
+    validAddress(http.origin, rule.keepURL, url) && (!additional ||
+      validAddress(additional.origin, additional.keepURL, additional.url?.literal)) &&
     (http.bodyMode !== 'fields' || !!http.bodyFields?.length) && (http.bodyMode !== 'raw' || !!http.rawBody)
-  function replace(property: 'keepURL' | 'keepBody' | 'keepHeaders', caption: string) {
+  function replace(property: 'keepBody' | 'keepHeaders', caption: string) {
     if (!rule[property]) return
     return <div className="col-span-full! flex flex-wrap items-center gap-2">
-      <ButtonControl appearance={action} label={text(caption)} onClick={() => patch(property === 'keepURL'
-        ? { keepURL: undefined, keepHeaders: undefined, keepBody: undefined, http: { ...http, url: { literal: '' } } }
-        : { [property]: undefined })} />
-      <span className="text-sm text-muted">{text(property === 'keepURL' && (rule.keepBody || rule.keepHeaders) ? 'replacePrivate' : 'hiddenValue')}</span>
+      <ButtonControl appearance={action} label={text(caption)} onClick={() => patch({ [property]: undefined })} />
+      <span className="text-sm text-muted">{text('hiddenValue')}</span>
     </div>
   }
+  const clearPrivate = { keepHeaders: undefined, keepBody: undefined }
+  const privateHint = rule.keepBody || rule.keepHeaders ? text('replacePrivate') : undefined
+  function address(second?: Settings['additional']) {
+    const caption = text(second ? 'additional' : 'primary')
+    const keep = second ? second.keepURL : rule.keepURL
+    const origin = second ? second.origin : http.origin
+    return <section role="group" aria-label={caption} className="grid min-w-0 gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Toggle dark={dark} label={caption} value={second ? second.active : !rule.primaryDisabled}
+          change={active => patch(second ? { additional: { ...second, active } } : { primaryDisabled: !active || undefined })} />
+        {second && <ButtonControl label={text('removeAddress')} appearance={action} onClick={() => patch({ additional: undefined })} />}
+      </div>
+      <Choice dark={dark} label={w('httpOrigin')} items={origins} disabled={!origins.length || keep} value={origin ?? ''}
+        change={origin => patch(second ? { additional: { ...second, origin } } : { http: { ...http, origin } })} />
+      {second && !origins.includes(second.origin) && <Alert dark={dark} tone="error" title={w('httpOriginUnavailable')} />}
+      {keep ? <div className="flex flex-wrap items-center gap-2">
+        <ButtonControl appearance={action} label={text('replaceURL')} onClick={() => patch(second
+          ? { ...clearPrivate, additional: { ...second, keepURL: undefined, url: { literal: '' } } }
+          : { ...clearPrivate, keepURL: undefined, http: { ...http, url: { literal: '' } } })} />
+        <span className="text-sm text-muted">{privateHint ?? text('hiddenValue')}</span>
+      </div> : <Entry dark={dark} label={w('httpURL')} required value={second ? second.url?.literal ?? '' : url} maxLength={2048}
+        change={literal => patch(second ? { additional: { ...second, url: { literal } } } : { http: { ...http, url: { literal } } })} />}
+    </section>
+  }
+  const addresses = <div className="col-span-full! grid gap-3">
+    {address()}
+    {additional ? address(additional) : <div className="flex flex-wrap items-center gap-2">
+      <ButtonControl label={text('addAddress')} appearance={action} disabled={!origins.length} onClick={() => patch({
+        ...clearPrivate, additional: { active: true, origin: origins[0], url: { literal: '' } },
+      })} />
+      {privateHint && <span className="text-sm text-muted">{privateHint}</span>}
+    </div>}
+    <p className="text-sm text-muted">{text('pauseAddress')}</p>
+  </div>
   const issue = save.error instanceof RecordRequestError ? save.error.workflowIssue : undefined
   return <SettingsDialog title={title} dark={dark} wide busy={save.isPending} dirty={dirty} onClose={close}
     cancelLabel={t('cancel')} onSubmit={() => { if (valid) save.mutate() }}
@@ -106,9 +145,7 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
         <div className={inspectorGrid}>
           <DirectRequestFields dark={dark} definition={definition} node={{ kind: 'http', http }} kinds={kinds} allowed={origins}
             edit={change => { if (change.http) patch({ http: change.http }) }} fixed={{
-              savedURL: rule.keepURL,
-              url: replace('keepURL', 'replaceURL') ?? <Entry dark={dark} label={w('httpURL')} required value={url} maxLength={2048}
-                change={literal => patch({ http: { ...http, url: { literal } } })} />,
+              addresses,
               body: replace('keepBody', 'replaceBody'), headers: replace('keepHeaders', 'replaceHeaders'),
             }} />
         </div>

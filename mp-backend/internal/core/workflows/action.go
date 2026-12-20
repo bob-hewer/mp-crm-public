@@ -34,7 +34,7 @@ func (a ActionSettings) Validate(c *metadata.Catalog) error {
 	if strings.TrimSpace(a.Label) == "" || len(a.Label) > 256 {
 		return &Issue{Input: "label"}
 	}
-	if a.Scope == "" {
+	if !slices.Contains([]string{"object", "record", "selection", "global"}, a.Scope) {
 		return &Issue{Input: "scope"}
 	}
 	if len(a.Placements) == 0 {
@@ -43,14 +43,26 @@ func (a ActionSettings) Validate(c *metadata.Catalog) error {
 	if !a.Parameters.validTargets(c) {
 		return &Issue{Input: "parameters"}
 	}
-	return (Definition{Scope: a.Scope, Button: a.Button, Placements: a.Placements, Parameters: a.Parameters, Nodes: map[string]Node{}}).ValidateDraft()
+	return (Definition{Button: a.Button, Placements: a.Placements, Parameters: a.Parameters, Nodes: map[string]Node{}}).ValidateDraft()
+}
+
+// Global actions supply no object or row context. The target graph still
+// owns its object and the permissions needed to execute its steps.
+func (a ActionSettings) CheckObject(target string) error {
+	if a.Scope == "global" {
+		target = ""
+	}
+	if a.Object != target {
+		return &Issue{Input: "object"}
+	}
+	return nil
 }
 
 // An action can require extra inputs, omit optional ones, and use different
 // captions. It cannot change the type or relax constraints used by a graph.
 func (a ActionSettings) CheckTarget(d Definition) error {
-	if a.Object != d.Object {
-		return &Issue{Input: "object"}
+	if err := a.CheckObject(d.Object); err != nil {
+		return err
 	}
 	if d.Scope != "object" && a.Scope != d.Scope {
 		return &Issue{Input: "scope"}

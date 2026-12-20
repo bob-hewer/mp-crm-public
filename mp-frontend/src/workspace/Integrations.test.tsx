@@ -162,8 +162,11 @@ it('keeps outgoing subscriptions independent of key editing and hides writes for
 it('allows an outgoing reader to check delivery results without reading keys or editing rules', async () => {
   const client = new QueryClient()
   const calls = vi.fn(async (path: string) => path.endsWith('/history')
-    ? Response.json({ items: [{ id, at: '2026-03-20T08:30:00Z', state: 'delivered', status: 204 }] })
-    : Response.json({ items: [{ id, revision: 7, active: true, label: 'Notify', object: 'Album' }], more: false }))
+    ? Response.json({ items: [
+      { id, destination: 'primary', at: '2026-03-20T08:30:00Z', state: 'delivered', status: 204 },
+      { id: subscription, destination: 'additional', at: '2026-03-20T08:30:00Z', state: 'failed', status: 503 },
+    ] })
+    : Response.json({ items: [{ id, revision: 7, active: true, label: 'Notify', object: 'Album', additionalActive: false }], more: false }))
   vi.stubGlobal('fetch', calls)
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
     <Integrations {...props} admin={false} outgoing canRead={false} canCreate={false} canManage={false} canReadHooks canEditHooks={false} />
@@ -171,7 +174,13 @@ it('allows an outgoing reader to check delivery results without reading keys or 
   expect(await screen.findByRole('heading', { name: 'Notify' })).toBeVisible()
   expect(screen.queryByRole('button', { name: /New webhook|Delete webhook|Edit webhook/ })).toBeNull()
   expect(screen.queryByRole('switch')).toBeNull()
+  expect(screen.getByText(/Additional address.*Inactive/)).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'Delivery history' }))
-  expect(await screen.findByText(/Delivered.*204/)).toBeVisible()
+  const dialog = within(await screen.findByRole('dialog'))
+  const primary = within(await dialog.findByRole('region', { name: 'Primary address' }))
+  const additional = within(dialog.getByRole('region', { name: 'Additional address' }))
+  expect(primary.getByText(/Delivered.*204/)).toBeVisible()
+  expect(additional.getByText(/Delivery failed.*503/)).toBeVisible()
+  expect(primary.queryByText(/503/)).toBeNull()
   expect(calls.mock.calls.every(([path]) => path.startsWith('/api/web/admin/outgoing'))).toBe(true)
 })

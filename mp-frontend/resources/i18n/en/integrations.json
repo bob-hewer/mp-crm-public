@@ -75,6 +75,11 @@
   "integrations.replaceHeaders": "Replace headers",
   "integrations.replaceBody": "Replace request body",
   "integrations.hiddenValue": "The saved value is hidden.",
-  "integrations.replacePrivate": "Replacing the URL also clears saved headers and the custom body. Enter them again for the new recipient.",
-  "integrations.removeRuleHint": "Delivery will stop. The rule and its delivery history will no longer be available."
+  "integrations.replacePrivate": "Adding or replacing an address clears saved headers and the custom body. Enter them again for both recipients.",
+  "integrations.removeRuleHint": "Delivery will stop. The rule and its delivery history will no longer be available.",
+  "integrations.primary": "Primary address",
+  "integrations.additional": "Additional address",
+  "integrations.addAddress": "Add address",
+  "integrations.removeAddress": "Remove address",
+  "integrations.pauseAddress": "Disabling an address cancels its pending deliveries. When enabled again it receives only new events."
 }

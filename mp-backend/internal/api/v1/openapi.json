@@ -3550,14 +3550,16 @@
             "$ref": "#/components/schemas/RecordVersion"
           },
           "object": {
-            "type": "string"
+            "type": "string",
+            "description": "Empty for a global action."
           },
           "scope": {
             "type": "string",
             "enum": [
               "object",
               "record",
-              "selection"
+              "selection",
+              "global"
             ]
           },
           "parameters": {
@@ -3629,7 +3631,7 @@
             "ids"
           ]
         },
-        "description": "Supply id for record scope or ids for selection scope. Omit both for object scope. Supply {} when no other input is needed."
+        "description": "Supply id for record scope or ids for selection scope. Omit both for object or global scope. Supply {} when no other input is needed."
       },
       "WorkflowPreview": {
         "type": "object",
