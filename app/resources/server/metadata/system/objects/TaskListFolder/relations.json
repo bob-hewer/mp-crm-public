@@ -1,7 +1,0 @@
-{
-  "owner": {
-    "kind": "many_to_one",
-    "sourceField": "owner",
-    "target": "User"
-  }
-}

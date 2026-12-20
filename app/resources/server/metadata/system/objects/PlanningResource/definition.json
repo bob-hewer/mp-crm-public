@@ -1,7 +1,0 @@
-{
-  "formatVersion": 2,
-  "key": "PlanningResource",
-  "titleField": "name",
-  "serviceManaged": true,
-  "persistence": "physical"
-}

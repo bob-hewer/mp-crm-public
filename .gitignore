@@ -59,7 +59,6 @@ __pycache__/
 .pytest-tmp/
 .ruff_cache/
 .pyright/
-app/server/build/
 
 # Local tooling, backup files and credentials
 .cache/

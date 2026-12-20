@@ -374,7 +374,7 @@ The test suite must have a clear structure that makes it possible to locate test
 
 Test names must reflect the behavior or contract being verified.
 
-The Go and React suites cover the current application. The Python and Vue source under `app/` serves as a migration reference. The [test planner](../scripts/ci/test-model.mjs) checks the entire repository for unregistered tests, including `app/`. The Python tests in the active suite cover the installer, Go backup tools and table benchmark.
+The Go and React suites cover the application. Python tests cover the installer, Go backup tools and table benchmark. The [test planner](../scripts/ci/test-model.mjs) checks the entire repository for unregistered tests.
 
 Tests must be readable, maintainable, and sufficiently clear to explain the scenario being verified.
 
