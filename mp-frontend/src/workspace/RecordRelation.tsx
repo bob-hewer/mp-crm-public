@@ -524,7 +524,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
         for (const result of failed) void result.refetch()
       }} />
     </>}
-    {!showTable && <div className="flex h-[75vh] min-w-0 flex-col">
+    {!showTable && <div className="flex h-[75vh] min-h-0 min-w-0 flex-col">
       <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>{expandedView()}</Suspense>
     </div>}
     {showTable && <div data-related-table="" className="min-w-0 overflow-clip rounded-b-lg">
@@ -558,7 +558,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic }: Par
     </div>}
   </>
   if (expanded) return <Modal open onClose={close} title={control.label}>
-    <div className="grid w-[94vw] min-w-0 grid-cols-1 gap-1">{content}</div>
+    <div className={`w-[94vw] min-w-0 gap-1 ${mode === 'kanban' ? 'flex min-h-0 flex-col' : 'grid grid-cols-1'}`}>{content}</div>
   </Modal>
   const panel = <div className="group/card-section grid min-w-0 grid-cols-1 gap-1">{content}</div>
   return section ? <CardSection {...section} color={section.color ?? catalogItem?.color}
