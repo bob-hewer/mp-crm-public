@@ -278,6 +278,24 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 	}
 	checkInvoice()
+	// The editor replaces complete definitions, including both card fields.
+	// A second tab must observe the new revision before editing other flags.
+	switches := func(card, flags bool) string {
+		return fmt.Sprintf(`{"settings":{"priorityField":"rank","priorityEnabled":%[1]t,"calendarEnabled":%[1]t,
+			"scheduleStartField":"start"},"fields":{"start":{"type":"datetime"},
+			"rank":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":%[2]q}}},
+			"description":{"type":"rich_text","settings":{"presentation":{"create":%[3]t,"compact":%[3]t,"detail":%[3]t}}},
+			"checklist":{"type":"checklist","settings":{"presentation":{"create":%[3]t,"compact":%[3]t,"detail":%[3]t}}}}}`,
+			flags, metadata.FieldCatalogID("Task", "priority"), card)
+	}
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Activity", switches(true, true)), 200, &saved)
+	stale := saved.Revision
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Activity", switches(false, true)), 200, &saved)
+	call("POST", manager, session.CSRFToken, save(stale, "Activity", switches(true, false)), 409, nil)
+	if got := getView(); got.Revision != saved.Revision || got.Revision == stale {
+		t.Fatal("concurrent save changed the accepted revision")
+	}
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Activity", switches(false, false)), 200, &saved)
 	// The collection picker consumes the browser schema, including the
 	// schedule bindings on an instance object with custom scalar names.
 	const order = `{"settings":{"tasksEnabled":true,"scheduleStartField":"scheduleStart",
@@ -340,6 +358,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		t.Fatal("restored session lost its durable subject")
 	}
 	restored := getView()
+	checkActivitySettings(t, restored)
 	checkOrderPresentation()
 	checkProgram(restored)
 	checkInvoice()
@@ -616,4 +635,44 @@ func TestResourcePolicySourcesSurvivePublisherRestart(t *testing.T) {
 	// are available even after all publisher instances were closed.
 	write(files, "{broken")
 	run(2, true)
+}
+
+func checkActivitySettings(t *testing.T, view metadata.ManagerView) {
+	t.Helper()
+	for _, object := range view.Objects {
+		if object.Key != "Activity" {
+			continue
+		}
+		property := func(properties []metadata.ManagerProperty, key string) json.RawMessage {
+			for _, property := range properties {
+				if property.Path == "/settings/"+key {
+					return property.Value
+				}
+			}
+			t.Fatalf("missing setting %s", key)
+			return nil
+		}
+		for _, key := range []string{"priorityEnabled", "calendarEnabled"} {
+			if string(property(object.Properties, key)) != "false" {
+				t.Fatal("lost switch", key)
+			}
+		}
+		for _, key := range []string{"description", "checklist"} {
+			i := slices.IndexFunc(object.Fields, func(field metadata.ManagerFieldView) bool { return field.Key == key })
+			if i < 0 {
+				t.Fatal("missing field", key)
+			}
+			var presentation map[string]bool
+			if err := json.Unmarshal(property(object.Fields[i].Properties, "presentation"), &presentation); err != nil {
+				t.Fatal(err)
+			}
+			for _, mode := range []string{"create", "compact", "detail"} {
+				if enabled, ok := presentation[mode]; !ok || enabled {
+					t.Fatal("lost card visibility", key, mode)
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("missing Activity after restart")
 }
