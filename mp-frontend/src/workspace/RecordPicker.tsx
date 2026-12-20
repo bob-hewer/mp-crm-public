@@ -14,10 +14,10 @@ export type PickerProps = Pick<Screen, 'dark' | 'csrfToken'> & { label: string; 
 )
 
 export function RecordPicker(props: PickerProps & {
-  object: string; titleField?: string; showId?: boolean; excluded?: ReadonlySet<string>
+  object: string; titleField?: string; showId?: boolean; excluded?: ReadonlySet<string>; candidateIds?: ReadonlySet<string>
   candidate?: { source: { object: string; id: string }; candidateField: string }
 }) {
-  const { dark, label, csrfToken, disabled, object, showId, excluded } = props
+  const { dark, label, csrfToken, disabled, object, showId, excluded, candidateIds } = props
   const { i18n, t: message, action } = useLabels(dark)
   const subject = useSubject()
   const { t } = useInputLabels()
@@ -46,7 +46,7 @@ export function RecordPicker(props: PickerProps & {
   const labels = { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
     close: t('close'), apply: t('apply'), empty: failed ? t('candidateError') : t('empty') }
   const rows = ready ? results.data?.pages.flatMap(page => page.items) ?? [] : []
-  const records = rows.filter(row => !excluded?.has(row.id)).map(row => {
+  const records = rows.filter(row => !excluded?.has(row.id) && (!candidateIds || candidateIds.has(row.id))).map(row => {
     const candidate = relationCandidate(row, title ?? '', t('recordLabel'))
     return showId ? { ...candidate, label: candidate.label + ' · ' + row.id } : candidate
   })
