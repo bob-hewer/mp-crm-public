@@ -7,6 +7,7 @@ import { ActionMenu, commandGroups, type Command } from '../ui/ActionMenu'
 import { catalogGlyph } from '../ui/CatalogIcon'
 import { ColorIconField, colorAccent } from '../ui/ColorIconField'
 import { CrmField } from '../ui/CrmField'
+import { SwitchControl } from '../ui/ValueControls'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
 import { Alert } from '../ui/feedback/Feedback'
@@ -27,7 +28,7 @@ const filterIcons = new Map([
   ['today', IconCalendarDue], ['week', IconCalendarWeek], ['overdue', IconClockExclamation],
 ])
 const sections = {
-  listAccess: ['private', 'members'],
+  listAccess: ['sharingEnabled', 'members'],
   listFolder: ['folder', 'position'],
   listResources: ['bookingEnabled'],
 }
@@ -65,7 +66,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
   }
   function options(entry: ListEntry) {
     const crm = entry.group === 'crm'
-    const update = lists?.actions.includes('update')
+    const update = entry.actions?.includes('update')
     const edit = (command: ListCommand, label = text(command)): Command =>
       ({ id: command, label, onClick: () => show({ command, entry }) })
     const actions = commandGroups(
@@ -75,7 +76,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
         setTarget(entry.id)
         go('/tasks/' + entry.id)
       } }] : [],
-      !crm && lists?.actions.includes('delete') ? [edit('listDelete')] : [],
+      !crm && entry.actions?.includes('delete') ? [edit('listDelete')] : [],
     )
     return actions.length ? menu(text('listActions') + ' · ' + entry.label, actions) : undefined
   }
@@ -151,12 +152,13 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
   const schema = useQuery({ ...schemaQuery(subject, 'TaskList', i18n.locale), enabled: !crm })
   const fields = schema.data?.fields
   const section = command in sections ? sections[command as keyof typeof sections] : []
-  const requested = command === 'listAppearance' ? ['name', 'icon', 'color'] : command === 'listDelete' ? ['name'] :
-    section
+  const access = command === 'listAccess'
+  const requested = access ? ['private', ...section] : command === 'listAppearance' ? ['name', 'icon', 'color'] :
+    command === 'listDelete' ? ['name'] : section
   const projection = requested.filter(name => fields?.[name])
   const record = useQuery({
     ...quiet, queryKey: ['crm', 'task-list', subject, entry?.id, projection], enabled: !!entry && !crm && !!projection.length,
-    queryFn: ({ signal }) => getRecordFields('TaskList', entry!.id, projection, csrfToken, signal),
+    queryFn: ({ signal }) => getRecordFields('TaskList', entry!.id, projection, csrfToken, signal, { includeAvatar: access }),
   })
   const row = record.data
   const rights = useCapabilities(schema.data && { schema: schema.data, dark, csrfToken }, row ? [row.id] : [], false, row?.version)
@@ -172,26 +174,42 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
   const name = read('name') ?? (crm ? entry.label : '')
   const icon = Object.hasOwn(patch, 'icon') ? read('icon') : crm ? entry.icon : read('icon')
   const color = Object.hasOwn(patch, 'color') ? read('color') : crm ? entry.color : read('color')
+  const personal = row?.values.private === true
+  const members = row?.values.members
+  const sharing = !personal || (get('sharingEnabled') ?? (Array.isArray(members) && members.length > 0)) === true
+  // A background refresh must not silently rebase a pending membership replacement.
+  const [accessVersion, setAccessVersion] = useState<number>()
+  function editAccess(values: RecordValues) {
+    setAccessVersion(version => version ?? row?.version)
+    change(old => ({ ...old, ...values }))
+  }
   const key = useRef<{ hash: string; id: string }>(undefined)
   const save = useMutation({
     ...quiet,
     mutationFn: async () => {
       const values = { ...patch, ...('name' in patch && { name: name.trim() }),
         ...(create && can('private') && { private: command === 'createPersonal' }) }
-      const body = row ? { version: row.version, values } : { values }
+      const body = row ? { version: accessVersion ?? row.version, values } : { values }
       const hash = hashKey([body])
       if (key.current?.hash !== hash) key.current = { hash, id: crypto.randomUUID() }
       return recordRow.parse(await request('records/TaskList' + (row ? '/' + row.id : ''), {
         method: row ? 'PATCH' : 'POST', csrfToken, body, idempotencyKey: key.current.id,
       }))
     },
-    onSuccess: row => done(create ? row.id : undefined),
+    onSuccess: row => {
+      const lostAccess = access && !personal && !Object.keys(row.values).length
+      done(create ? row.id : lostAccess ? 'all' : undefined)
+    },
   })
   const title = text(command)
   const error = crm ? undefined : schema.error ?? record.error ?? rights.error ?? save.error
   const ready = crm || fields && (create || !projection.length || row && grants)
   const basic = create || command === 'listAppearance'
-  const editable = basic ? can('name') && (command !== 'createPersonal' || can('private')) : section.some(can)
+  const canShare = !!row && !record.error && !rights.error && Object.hasOwn(row.values, 'private') &&
+    row.ruleStates?.private?.visible !== false && Array.isArray(members) && can('members') &&
+    (!personal || Object.hasOwn(row.values, 'sharingEnabled') && can('sharingEnabled'))
+  const editable = basic ? can('name') && (command !== 'createPersonal' || can('private')) :
+    access ? canShare : section.some(can)
   const disabled = !ready || !editable || save.isPending || basic && !name.trim() ||
     !Object.keys(patch).length || Object.values(invalid).some(Boolean)
   if (command === 'listDelete' && row && schema.data && grants?.includes('delete')) {
@@ -217,7 +235,19 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
             {control => <ColorIconField dark={dark} label={control.label} icon={icon} color={color}
               onChange={next => change(old => ({ ...old, icon: next.icon ?? null, color: next.color ?? null }))} />}
           </CrmField>}
-        </> : row && fields && section.filter(can).map(key =>
+        </> : access && row && fields ? <div className="grid min-w-0 gap-2" inert={save.isPending}>
+          <CrmField label={text('field.sharingEnabled')} fieldType="boolean" standalone hideLabel widthUnits="full"
+            dark={dark} disabled={!personal}>
+            {control => <SwitchControl {...control} appearance={{ ...control.appearance, variant: 'none' }} checked={sharing}
+              onCheckedChange={sharingEnabled => editAccess({ sharingEnabled })} />}
+          </CrmField>
+          <div hidden={!sharing}>
+            <RecordInput dark={dark} csrfToken={csrfToken} name="members" mode="admin" relationView="tags"
+              row={{ ...row, values: { ...row.values, ...patch } }} field={taskField('members', fields.members, text)}
+              onChange={values => editAccess({ ...(personal && { sharingEnabled: true }), ...values })} />
+            <p className="text-sm text-muted">{text(personal ? 'personalSharingHint' : 'sharedSharingHint')}</p>
+          </div>
+        </div> : row && fields && section.filter(can).map(key =>
           <RecordInput key={key} dark={dark} csrfToken={csrfToken} name={key} mode="admin"
             row={{ ...row, values: { ...row.values, ...patch } }} field={taskField(key, fields[key], text)}
             onInvalid={(name, issue) => report(old => ({ ...old, [name]: issue }))}

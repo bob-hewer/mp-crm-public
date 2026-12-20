@@ -1016,6 +1016,9 @@ test('the task menu creates a private list, separates CRM actions and applies th
     ...shared, object: 'TaskList', fields: { name: field('name'), private: field('private', 'boolean'), icon: field('icon'), color: field('color') },
   } }))
   await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: { items: lists } }))
+  await page.route('**/api/web/records/TaskList/capabilities', route => route.fulfill({ json: { revision: 'r',
+    items: lists.map(({ id, version }) => ({ id, version, actions: [...actions, 'delete'] })),
+  } }))
   await page.route('**/api/web/records/TaskList', route => {
     const { values } = route.request().postDataJSON()
     expect(values).toEqual({ name: 'Research', private: true })
@@ -1145,6 +1148,8 @@ test('a private list uses real task drafts, eligible members, predecessor previe
           name: field('name'), private: field('private', 'boolean'), members: relation('members', 'User', true),
           board: relation('board', 'TaskBoard'), owner: relation('owner', 'User'),
         } })
+      case 'POST ' + path + '/TaskList/capabilities':
+        return send({ revision: 'r', items: [{ id: list, version: 3, actions }] })
       case 'POST ' + path + '/TaskList/query':
         if (req.postDataJSON().id === list) {
           expect(req.postDataJSON().fields).toContain('members')
@@ -2253,4 +2258,102 @@ test('A form keeps its draft on failure and stops accepting answers when access 
   await expect(send).toHaveCount(0)
   await expect(page.getByText('Answer sent')).toHaveCount(0)
   expect(attempts).toBe(2)
+})
+
+test('list sharing keeps personal and shared categories and respects invitation rights', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.subjectId = member
+  const avatar = { id: task, width: 1, height: 1 }
+  const user = { id: member, name: 'Alex Doe', avatar, canOpen: true }
+  const rows = [
+    { id: list, version: 1, values: { name: 'Personal notes', private: true, sharingEnabled: null, members: [] } },
+    { id: previous, version: 2, values: { name: 'Studio', private: false, sharingEnabled: null, members: [] } },
+    { id: folder, version: 3, values: { name: 'Invitation', private: true } },
+    { id: task, version: 5, values: { name: 'Earlier', private: true, sharingEnabled: null, members: [user] } },
+  ]
+  const edits: unknown[] = []
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: ['Task', 'TaskList'].map(object => ({ object, navigation: false, serviceOnly: true, actions: [...actions, 'delete'] })),
+  } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/TaskList/*', route => {
+    const req = route.request()
+    const key = req.url().split('/').at(-1)
+    if (key === 'schema') return route.fulfill({ json: { ...shared, object: 'TaskList', fields: {
+      name: field('name'), private: field('private', 'boolean'), sharingEnabled: field('sharingEnabled', 'boolean'),
+      members: relation('members', 'User', true),
+    } } })
+    const body = req.postDataJSON()
+    if (key === 'query') {
+      if (body.id) expect(body.includeAvatar).toBe(true)
+      return route.fulfill({ json: { items: rows.filter(row => !body.id || row.id === body.id) } })
+    }
+    if (key === 'capabilities') return route.fulfill({ json: { revision: 'r',
+      items: rows.filter(row => body.ids.includes(row.id)).map(({ id, version }) =>
+        ({ id, version, actions: id === folder ? ['read'] : actions })),
+    } })
+    const row = rows.find(item => item.id === key)!
+    expect(req.method()).toBe('PATCH')
+    expect(body.version).toBe(row.version)
+    edits.push(body.values)
+    Object.assign(row.values, body.values, body.values.members && { members: body.values.members.map(() => user) })
+    row.version++
+    return route.fulfill({ json: row })
+  })
+  await page.route('**/api/web/records/User/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ source: { object: 'TaskList', id: previous }, candidateField: 'members' })
+    return route.fulfill({ json: { items: [{ id: member, version: 1, values: { name: user.name }, avatar }] } })
+  })
+  await page.route('**/api/web/attachments/' + task, route => route.fulfill({
+    contentType: 'application/octet-stream',
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+  }))
+  await page.goto('/crm/tasks/all')
+  const menu = page.locator('[data-shell=menu]')
+  const dialog = page.getByRole('dialog', { name: 'Access and members' })
+  const sharing = dialog.getByRole('switch', { name: 'Sharing' })
+  const picker = dialog.getByRole('combobox', { name: 'Who has access' })
+  async function open(group: string, title: string) {
+    await menu.getByRole('group', { name: group, exact: true }).getByRole('button', { name: 'List actions · ' + title }).click()
+    await page.getByRole('menuitem', { name: 'Access and members' }).click()
+  }
+  async function save() {
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(dialog).toBeHidden()
+  }
+  await open('Personal', 'Personal notes')
+  await expect(sharing).not.toBeChecked()
+  await expect(picker).toHaveCount(0)
+  await sharing.click()
+  await expect(picker).toBeVisible()
+  await save()
+  await open('Personal', 'Personal notes')
+  await expect(sharing).toBeChecked()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await open('Shared', 'Studio')
+  await expect(sharing).toBeChecked()
+  await expect(sharing).toBeDisabled()
+  await picker.click()
+  await page.getByRole('option', { name: user.name }).click()
+  await picker.press('Escape')
+  await expect(dialog.getByRole('link', { name: user.name })).toBeVisible()
+  await expect(dialog.getByRole('toolbar', { name: 'Who has access' }).locator('img')).toHaveJSProperty('naturalWidth', 1)
+  await save()
+  await open('Shared', 'Studio')
+  await expect(dialog.getByRole('link', { name: user.name })).toBeVisible()
+  await expect(dialog.getByRole('toolbar', { name: 'Who has access' }).locator('img')).toHaveJSProperty('naturalWidth', 1)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await open('Personal', 'Earlier')
+  await expect(sharing).toBeChecked()
+  await dialog.getByRole('button', { name: 'Remove Alex Doe' }).click()
+  await expect(sharing).toBeChecked()
+  await save()
+  await open('Personal', 'Earlier')
+  await expect(sharing).toBeChecked()
+  await expect(picker).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(edits).toEqual([{ sharingEnabled: true }, { members: [{ id: member }] }, { sharingEnabled: true, members: [] }])
+  await expect(menu.getByRole('button', { name: 'Invitation', exact: true })).toBeVisible()
+  await expect(menu.getByRole('button', { name: 'List actions · Invitation' })).toHaveCount(0)
 })

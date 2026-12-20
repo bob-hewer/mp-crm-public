@@ -73,15 +73,22 @@ export function canPlanTaskField(schema: Schema, row: RecordRow, grant: TaskGran
   return true
 }
 
-// Only the list owner and explicitly visible members may be offered as
-// assignees on a private list. The server verifies eligibility on every write.
-export function privateAssignees(list?: RecordRow) {
-  if (list?.values.private !== true) return
+// A readable personal list always permits the current user, even when an
+// invitation hides other members. Shared lists have no implicit owner grant.
+export function listAssignees(list?: RecordRow, subject?: string) {
+  if (!list) return
+  const { members, sharingEnabled } = list.values
+  const personal = list.values.private === true
+  if (!personal && (!Array.isArray(members) || !members.length)) return
   const allowed = new Set<string>()
-  const owner = list.values.ownerId ?? list.values.createdById
-  if (typeof owner === 'string') allowed.add(owner)
-  if (Array.isArray(list.values.members)) {
-    for (const item of list.values.members) {
+  if (personal) {
+    const owner = list.values.ownerId ?? list.values.createdById
+    if (typeof owner === 'string') allowed.add(owner)
+    if (subject) allowed.add(subject)
+    if (sharingEnabled === false) return allowed
+  }
+  if (Array.isArray(members)) {
+    for (const item of members) {
       if (item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string') allowed.add(item.id)
     }
   }
