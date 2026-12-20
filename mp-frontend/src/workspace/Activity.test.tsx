@@ -470,3 +470,17 @@ it('retains the edited draft on conflict and refreshes the formatted comment', a
   await waitFor(() => expect(article.querySelector('[role=document] strong')).toHaveTextContent('Peer'))
   expect(article).toHaveTextContent('Edited')
 })
+
+it('rechecks the initial discussion read when a comment arrives on the open task', async () => {
+  const discussion = { report: vi.fn(), peers: [], comments: 1, personal: 0 }
+  const task = { ...props, schema: { ...schema, object: 'Task' } }
+  const stale = new Promise<Response>(() => {})
+  vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(stale).mockResolvedValueOnce(Response.json({
+    canComment: true, canAttach: false, items: [{ id: parent, version: 1, text: 'Approved', createdAt }],
+  })))
+  mount(<>
+    <Activity {...task} widget="comments" />
+    <Presence {...task} discussion={discussion} panel={createRef<HTMLDivElement>()} writable />
+  </>)
+  expect(await screen.findByText('Approved')).toBeVisible()
+})

@@ -6,7 +6,7 @@ import type { BrowserSession } from '../iam'
 const notice = z.object({
   type: z.enum(['ready', 'update', 'resync', 'revoked', 'unavailable']),
   personal: z.boolean().optional(),
-  settings: z.enum(['theme', 'workspace', 'profile', 'tags', 'views', 'layout']).array().optional(),
+  settings: z.enum(['theme', 'workspace', 'profile', 'tags', 'views', 'layout', 'tasks', 'taskLists']).array().optional(),
 })
 
 // Invalidation alone can reuse an in-flight initial read. Retire those reads
@@ -56,6 +56,10 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
       if (personal) keys.push(['crm', 'notifications'], ['crm', 'favorites'])
       for (const section of settings) {
         switch (section) {
+          case 'taskLists':
+            keys.push(['crm', 'planning', 'lists'],
+              ...['task-lists', 'task-list', 'task-catalog', 'task-type', 'taskStages'].map(key => ['crm', key]))
+            break
           case 'theme': theme(); break
           case 'workspace': keys.push(workspace); break
           case 'profile': keys.push(...profile); break
@@ -63,6 +67,14 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
           case 'layout':
           case 'views': keys.push(['crm', section]); break
         }
+      }
+      // Scope, offsets, membership and totals belong to the authorized
+      // selection. A changed row may never have been on this screen.
+      if (settings.includes('tasks') || settings.includes('taskLists')) {
+        keys.push(...['task-workspace', 'tasks', 'task-contexts', 'workspace-calendar', 'search', 'favorites',
+          'notifications'].map(key => ['crm', key]),
+          ...['calendar', 'kanban', 'analytics'].map(key => ['crm', key, 'Task']),
+          ...['calendar', 'load', 'assignments', 'backlog', 'timeline', 'role-tasks'].map(key => ['crm', 'planning', key]))
       }
       if (keys.length) void refreshQueries(client, ...keys)
     }

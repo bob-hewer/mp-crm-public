@@ -239,6 +239,10 @@ func TestWebContract(t *testing.T) {
 				}
 			}
 		}
+		settings := dump(schemas["LiveFrame"]["properties"].(obj)["settings"])
+		if !strings.Contains(settings, `"tasks"`) || !strings.Contains(settings, `"taskLists"`) {
+			t.Fatal("missing task workspace signals", settings)
+		}
 		if dump(schemas["LiveQuery"]["required"]) != `["fields"]` {
 			t.Error("live queries must specify fields")
 		}

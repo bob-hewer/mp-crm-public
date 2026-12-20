@@ -30,15 +30,31 @@ func TestTaskPlanAtomicPreviewAndWorkspace(t *testing.T) {
 		t.Fatal("adding a subtask must update the inverse collection")
 	}
 	first = page.Items[0]
+	snapshot := func() records.LiveSettings {
+		t.Helper()
+		state, err := f.LiveState(ctx, f.admin, records.Subscription{}, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Settings
+	}
+	baseline := snapshot()
 	if err := f.TaskSeen(ctx, f.admin, first.ID, first.Version); err != nil {
 		t.Fatal(err)
 	}
 	if page, err = f.TaskWorkspace(ctx, f.admin, inbox); err != nil || len(page.Unseen) != 0 {
 		t.Fatal(page, err)
 	}
+	seen := snapshot()
+	if seen == baseline {
+		t.Fatal("the assignee's other tabs missed the read receipt")
+	}
 	root := records.Ref{Object: "Note", ID: note.ID}
 	if err = f.TaskContext(ctx, f.admin, first.ID, first.Version, root, false); err != nil {
 		t.Fatal(err)
+	}
+	if snapshot() == seen {
+		t.Fatal("the task card missed the new CRM link")
 	}
 	page, err = f.TaskWorkspace(ctx, f.admin, tasks.Query{Scope: "context", Object: "Note", ID: note.ID})
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID != first.ID {
