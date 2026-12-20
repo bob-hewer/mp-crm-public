@@ -28,6 +28,7 @@ type socketEvent struct {
 	}
 	Presence           []records.Presence
 	Personal, Comments bool
+	Settings           []string
 }
 
 func dialRecordSocket(ctx context.Context, t *testing.T, web recordHTTPFixture) *websocket.Conn {
@@ -266,4 +267,36 @@ func testLiveUpdates(t *testing.T, admin, creator, peer browserIAMClient, row re
 			t.Fatal(event)
 		}
 	}
+}
+
+// An empty subscription belongs to the signed-in workspace, independent of
+// any card or table that happens to be mounted in the same tab.
+func watchWorkspace(t *testing.T, user browserIAMClient) func(string, ...string) {
+	t.Helper()
+	var session struct{ CSRFToken string }
+	user.call("GET", "/api/web/iam/session", "", nil, 200, &session)
+	ctx := t.Context()
+	socket, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(user.base, "http")+"/api/web/live", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{user.origin}},
+		HTTPClient: &http.Client{Jar: user.client.Jar},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = socket.CloseNow() })
+	if err := wsjson.Write(ctx, socket, map[string]string{"csrfToken": session.CSRFToken}); err != nil {
+		t.Fatal(err)
+	}
+	receive := func(kind string, settings ...string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		var frame socketEvent
+		if err := wsjson.Read(ctx, socket, &frame); err != nil || frame.Type != kind || !slices.Equal(frame.Settings, settings) ||
+			len(frame.Changes) != 0 || frame.Page != nil || frame.Cursor != 0 {
+			t.Fatalf("expected %s %v, got %+v: %v", kind, settings, frame, err)
+		}
+	}
+	receive("ready")
+	return receive
 }

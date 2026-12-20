@@ -62,7 +62,19 @@ func (s Subscription) Valid() bool {
 		(s.After == nil || *s.After >= 0 && *s.After <= MaxSafeInteger)
 }
 
+// SettingsSource cannot collide with a catalog object key. It only wakes
+// personal subscriptions, never every open table for a menu preference.
+const SettingsSource = "@settings"
+
+// LiveSettings is compared on the server. No document, owner, or revision
+// number of another account is broadcast.
+type LiveSettings struct {
+	Theme, Workspace, Views [2]int64
+	Layout, Tags, Profile   int64
+}
+
 type LiveState struct {
+	Settings  LiveSettings
 	Window    *LiveWindow `json:"-"`
 	Cursor    int64
 	Changes   []RecordChange

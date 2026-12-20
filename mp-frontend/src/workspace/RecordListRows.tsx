@@ -37,7 +37,7 @@ import { TableSurface } from './PendingRecordList'
 import { taskLineCompletion, useTaskToggle } from './task-completion'
 import { taskIssueText } from './TaskPlanReview'
 import { Lifecycle } from './Trash'
-import { useIdentityActions, type IdentityAccess } from './Identity'
+import type { useIdentityActions } from './Identity'
 import { useFieldDisplay } from './field-display'
 import { label, priorityKey } from './schema'
 import type { ColorPlan } from './record-colors'
@@ -67,7 +67,7 @@ type Source = Screen & Appearance & {
   fields: string[]
   columnLayout: ColumnLayout
   totals?: ViewSettings['totals']
-  directory?: IdentityAccess
+  directory?: ReturnType<typeof useIdentityActions>['commands']
   rowCommands?: (id: string) => Command[]
   canDelete?: boolean
   canUpdate?: boolean
@@ -357,7 +357,6 @@ const RowMenu = memo(function RowMenu({ dark, name, disabled, commands, id, page
 
 function useRowActions(props: Props) {
   const { i18n, t, problem } = useLabels(props.dark)
-  const identity = useIdentityActions(props, props.directory)
   const [menu, inspect] = useState<MenuTarget>()
   const [remove, confirm] = useState<RecordRow>()
   // Capture a single authorized window at menu open. Scrolling and mounting
@@ -375,7 +374,7 @@ function useRowActions(props: Props) {
       const commands = allowed.length ? props.rowCommands?.(id) ?? [] : []
       if (props.directory && allowed.length) {
         commands.unshift({ id: 'open', label: i18n._('board.open'), icon: <IconLayoutSidebarRight />,
-          onClick: () => props.open(id) }, ...identity.commands(row))
+          onClick: () => props.open(id) }, ...props.directory(row))
       }
       if (props.canDelete && allowed.includes('delete')) {
         commands.push({ id: 'delete', label: t('delete'), icon: <IconTrash />, onClick: () => confirm(row) })
@@ -396,7 +395,7 @@ function useRowActions(props: Props) {
       const remaining = new Map(props.checked.items)
       remaining.delete(remove.id)
       props.check({ items: remaining })
-    }} /> : identity.dialog }
+    }} /> : null }
 }
 
 const pageSize = z.literal(tablePageSizes)

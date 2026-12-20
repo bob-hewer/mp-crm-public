@@ -61,6 +61,7 @@ import { SettingLocation } from './setting-target'
 import { identityObjects, settingId, settingsNavigation } from './settings-navigation'
 import { LocalSearchProvider, SettingsSearch } from './local-search'
 import { TagSearchContext, useWorkspaceSearch } from './WorkspaceSearch'
+import { useWorkspaceUpdates } from './workspace-updates'
 import { useCatalogUpdates } from './catalog-updates'
 import { TagCatalogAdmin } from './tag-catalog'
 
@@ -150,8 +151,10 @@ function WorkspaceContent({ session, appearance }: Props) {
   const { i18n, t, action, problem } = useLabels(dark)
   const labels = useShellLabels(locale)
   const preferences = useWorkspacePreferences(subjectId, csrfToken)
-  // The workspace can arrive before the independently loaded theme.
-  const admin = preferences.read.data?.canManage === true || appearance.admin
+  const versioned = preferences.read.data?.aclRevision !== undefined
+  useWorkspaceUpdates(session, versioned, appearance.refresh)
+  // A delayed theme response cannot restore revoked workspace access.
+  const admin = preferences.read.data?.canManage === true || !versioned && appearance.admin
   const { interfaceMode, accentColor, kanbanColumnWidth } = preferences.values
   const menu = useShellMenu(interfaceMode, preferences.values.sidebarCollapsed)
   const pendingWidth = !appearance.snapshot && appearance.autosave.draft?.patch['sizes.menu']

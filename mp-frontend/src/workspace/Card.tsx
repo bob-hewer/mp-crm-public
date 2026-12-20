@@ -405,8 +405,8 @@ function CardSession(props: Props & {
         onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
       <ButtonControl label={t('create')} appearance={primary} disabled={disabled} onClick={() => leaveLayout(() => save.mutate('create'))} />
     </>}
-    {(props.admin || props.canReadRoles) && !draft && snapshot && !paused &&
-      <IdentityActions {...props} row={snapshot} disabled={blocked} />}
+    {(props.admin || props.canReadRoles) && !draft && !failed &&
+      <IdentityActions {...props} row={paused ? undefined : snapshot} disabled={blocked} />}
     {object === 'PlanningResource' && !draft && snapshot && !paused &&
       <ResourceSchedule dark={dark} csrfToken={csrfToken} row={snapshot} disabled={blocked} />}
     {!draft && snapshot && !paused && <>
