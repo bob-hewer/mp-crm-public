@@ -28,7 +28,7 @@ import { usePreferenceAutosave } from './usePreferenceAutosave'
 import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
 import {
-  dayStart, phoneFormats, resolvePreferences, systemZone, widths, zones,
+  dayStart, incompatibleDefaults, LocaleConflict, phoneFormats, resolvePreferences, systemZone, widths, zones,
   type WorkspaceSnapshot, type CurrencyDefaults, type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
 } from './preferences'
 
@@ -63,7 +63,8 @@ function FirstDayField({ dark, value, change }: {
 
 type SharedDefaults = PhoneDefaults & CurrencyDefaults & Pick<PersonalSettings, 'firstDayOfWeek'> & { timeZone?: string }
 
-function WorkspaceDefaults({ base, appearance, pending, save }: {
+function WorkspaceDefaults({ base, appearance, pending, save, recovered, clear }: {
+  recovered?: Partial<SharedDefaults>; clear: () => void
   base: SharedDefaults; appearance: Props['appearance']; pending: boolean; save: (patch: Partial<SharedDefaults>) => void
 }) {
   const { dark, locale } = appearance
@@ -72,10 +73,14 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
   // Pin only the settings actually edited. Unrelated remote changes stay
   // visible and are preserved when the user confirms the new revision.
   const [{ patch, original }, setEdit] = useState<{ patch: Partial<SharedDefaults>; original: Partial<SharedDefaults> }>({
-    patch: {}, original: {},
+    patch: recovered ?? {}, original: {},
   })
   const draft = { ...base, ...patch }
   const { conflicts } = mergeSettings({ ...base, ...original }, draft, base)
+  const invalid = incompatibleDefaults(draft, patch)
+  for (const key of invalid) {
+    if (!conflicts.some(item => item.path[0] === key)) conflicts.push({ path: [key], local: draft[key], remote: base[key] })
+  }
   function change<K extends keyof SharedDefaults>(key: K, value: SharedDefaults[K]) {
     setEdit(previous => {
       const patch = { ...previous.patch, [key]: value }
@@ -87,8 +92,15 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
       return { patch, original }
     })
   }
-  const discard = () => setEdit({ patch: {}, original: {} })
-  const submit = () => { save(patch); discard() }
+  const discard = () => {
+    if (recovered) clear()
+    setEdit({ patch: {}, original: {} })
+  }
+  const submit = () => {
+    if (invalid.length) return
+    discard()
+    save(patch)
+  }
   const label = (id: string) => i18n._('settings.' + id)
   const currencies = currencyLabels(locale)
   const regions = phoneRegions[locale]
@@ -128,9 +140,9 @@ function WorkspaceDefaults({ base, appearance, pending, save }: {
         if (displayFormat) change('displayFormat', displayFormat)
       }} /></div>
     {conflicts.length > 0 ? <SaveFeedback dark={dark} tone="error" title={label('workspaceConflict')}
-      description={<PreferenceComparison dark={dark} locale={locale} conflicts={conflicts} patch={patch} />}>
+      description={<PreferenceComparison dark={dark} locale={locale} conflicts={conflicts} patch={draft} />}>
       <ButtonControl label={label('discard')} appearance={action} onClick={discard} />
-      <ButtonControl label={label('retry')} appearance={action} onClick={submit} />
+      {!invalid.length && <ButtonControl label={label('retry')} appearance={action} onClick={submit} />}
     </SaveFeedback> : <ButtonControl label={label('save')} appearance={primary} className="justify-self-end"
       disabled={!dirty || pending} onClick={submit} />}
   </section>
@@ -172,7 +184,11 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   </div> : <ShellLoading>{t('loading')}</ShellLoading>
   // Keep the proposed value through the request and a rejected revision.
   // A deleted override must fall through to the current workspace default.
-  const overrides = editThemeValues(data[layer].values, workspace.draft?.patch ?? {})
+  // A 409 can leave a default outside the other editor's new selection.
+  // Return the merged edit to the form instead of retrying a hidden value.
+  const recovered = general && workspace.draft?.failure?.reason instanceof LocaleConflict ? workspace.draft.patch : undefined
+  const clear = () => { workspace.discard(); save.reset() }
+  const overrides = recovered ? data[layer].values : editThemeValues(data[layer].values, workspace.draft?.patch ?? {})
   const values = resolvePreferences({ ...data, [layer]: { ...data[layer], values: overrides } })
   function setting(key: keyof PersonalSettings, title: string, field: ReactNode) {
     const incomplete = key === 'taskDayStart' && time !== undefined
@@ -192,7 +208,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   return <div className="min-h-0 flex-1 overflow-auto p-4">
     <div className="grid max-w-xl gap-4">
       <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave}
-        workspace={{ ...workspace, discard: () => { workspace.discard(); save.reset() } }} />
+        workspace={recovered ? undefined : { ...workspace, discard: clear }} />
       {read.isError && !workspace.pending && <Alert dark={dark} tone="error" dismiss={false} title={problem(read.error)}
         description={<ButtonControl label={t('retry')} appearance={action} disabled={read.isFetching} onClick={() => void read.refetch()} />} />}
       {page === 'preferences' && <>
@@ -205,7 +221,8 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
         {page === 'notifications' ?
           setting('notifications', notifications.t('notifications'), <NotificationSettings dark={dark} csrfToken={csrfToken}
             value={values.notifications} change={notifications => edit({ notifications })} />) : general ? <>
-          {data.canManage && <WorkspaceDefaults appearance={appearance} pending={workspace.pending} save={edit}
+          {data.canManage && <WorkspaceDefaults key={recovered ? 'review' : 'edit'} recovered={recovered} clear={clear}
+            appearance={appearance} pending={!recovered && workspace.pending} save={edit}
             base={{ defaultCurrency: values.defaultCurrency, availableCurrencies: values.availableCurrencies,
               firstDayOfWeek: defaults.firstDayOfWeek,
               availableCountries: values.availableCountries, defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
