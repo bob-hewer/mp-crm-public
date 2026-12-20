@@ -312,6 +312,23 @@ test('a live table highlights only a changed compound column and preserves focus
   await expect(marked).toHaveCount(0)
 })
 
+test('a second live edit restarts the table highlight and clears it without a page error', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const errors: Error[] = []
+  page.on('pageerror', error => errors.push(error))
+  const { table, publish } = await editableTable(page)
+  await expect(table.getByRole('cell', { name: '124' })).toBeVisible()
+  const marked = table.locator('[data-crm-highlight]')
+  publish({ unitsValue: 125 })
+  await expect(marked).toHaveText('125')
+  const first = await marked.evaluateHandle(node => node.getAnimations({ subtree: true })[0])
+  publish({ unitsValue: 126 })
+  await expect(marked).toHaveText('126')
+  expect(await first.evaluate(animation => animation.playState)).toBe('idle')
+  await expect(marked).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
 test('table mounts one inline input on demand, keeps cell metrics and writes only the edited attribute', async ({ page }) => {
   const { table, input, writes, capabilities, deny } = await editableTable(page)
   const memo = table.getByRole('cell', { name: 'Original' })
