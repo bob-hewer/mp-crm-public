@@ -296,9 +296,9 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	}
 	transfer("GET", files+"/"+backupFile.ID, nil, 404)
 	transfer("GET", basePath+"logs/"+backupFile.ID, nil, 404)
-	// Reassignment affects future uploads. Corrupt the former primary and get the file
-	// through the original replica before any response bytes are sent.
-	web.call("PUT", binding, map[string]any{"primaryId": "local", "replicaId": nil}, 204, nil)
+	checkStorageReassignment(t, web, root, targets[0], transfer)
+	// Corrupt the former primary and get the old file through the original replica.
+	// Neither of the new destinations has a copy.
 	if err = os.WriteFile(filepath.Join(root, "primary", "files", receipt.ID), bytes.Repeat([]byte("x"), len(payload)), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -344,6 +344,41 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	transfer("GET", files+"/"+receipt.ID, nil, 403)
 	web.call("DELETE", keys+"/"+key.ID, nil, 204, nil)
 	transfer("GET", files+"/"+receipt.ID, nil, 401)
+}
+
+func checkStorageReassignment(t *testing.T, web recordHTTPFixture, root, previous string, transfer func(string, string, []byte, int) []byte) {
+	t.Helper()
+	const bindings = "/api/web/admin/storage/assignments"
+	const files = "/api/v1/storage/files"
+	var extra storage.Connection
+	web.call("POST", "/api/web/admin/storage/connections", map[string]string{"name": "replica", "type": "local", "root": "second"}, 201, &extra)
+	web.call("PUT", bindings+"/files", map[string]string{"primaryId": "local", "replicaId": extra.ID}, 204, nil)
+	web.call("PUT", bindings+"/files", map[string]string{"primaryId": extra.ID, "replicaId": extra.ID}, 400, nil)
+	var after []storage.Assignment
+	web.call("GET", bindings, nil, 200, &after)
+	for _, want := range []storage.Assignment{
+		{Purpose: "files", PrimaryID: "local", ReplicaID: extra.ID},
+		{Purpose: "backups", PrimaryID: previous},
+		{Purpose: "logs", PrimaryID: previous},
+	} {
+		if !slices.Contains(after, want) {
+			t.Fatalf("missing assignment %v in %v", want, after)
+		}
+	}
+	payload := []byte("after reassignment")
+	var saved storage.File
+	if err := json.Unmarshal(transfer("POST", files, payload, 201), &saved); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"", "second"} {
+		got, err := os.ReadFile(filepath.Join(root, dir, "files", saved.ID))
+		if err != nil || !bytes.Equal(got, payload) {
+			t.Fatalf("wrong new copy in %q: %v", dir, err)
+		}
+	}
+	if got := transfer("GET", files+"/"+saved.ID, nil, 200); !bytes.Equal(got, payload) {
+		t.Fatal("new file unavailable after reassignment")
+	}
 }
 
 func checkStorageAccessRecovery(t *testing.T, web recordHTTPFixture, remote *storageAccount, transfer func(string, string, []byte, int) []byte) {

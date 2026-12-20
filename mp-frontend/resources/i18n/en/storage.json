@@ -15,6 +15,7 @@
   "storage.unassigned": "Not assigned",
   "storage.unchecked": "Not checked",
   "storage.checking": "Checking…",
+  "storage.missingConnection": "The selected connection is no longer available. Choose another connection.",
   "storage.checkFailed": "Check failed",
   "storage.checkDenied": "You do not have permission to check this connection.",
   "storage.checkRetry": "Could not complete the check. Try again.",
