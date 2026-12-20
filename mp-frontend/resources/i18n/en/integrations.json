@@ -1,5 +1,7 @@
 {
   "integrations.title": "Integrations",
+  "integrations.api": "API",
+  "integrations.noRecordAccess": "Subscriptions require a key with record read access.",
   "integrations.create": "New integration",
   "integrations.issue": "Issue API key",
   "integrations.search": "Search integrations",
