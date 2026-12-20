@@ -98,7 +98,7 @@ func (r ownershipRelation) create(doc, settings document) error {
 
 // A follow-up autosave can run before the client receives the generated
 // fields. Keep their accepted definitions, including any customized labels.
-func (c *Catalog) retainOwnershipField(object, field string, doc, settings document) (document, error) {
+func (c *Catalog) retainRelationField(object, field string, doc, settings document) (document, error) {
 	fields, err := checkedChildDocument(doc, "fields")
 	if err != nil {
 		return nil, err
@@ -183,7 +183,7 @@ func (c *Catalog) applyOwnershipSwitch(name string, doc document, r ownershipRel
 		}
 		return true, r.create(doc, settings)
 	}
-	values, err := c.retainOwnershipField(name, field, doc, settings)
+	values, err := c.retainRelationField(name, field, doc, settings)
 	if err != nil {
 		return false, err
 	}
@@ -214,9 +214,9 @@ func (c *Catalog) applyOwnershipSwitch(name string, doc document, r ownershipRel
 	return true, nil
 }
 
-// ApplyOwnershipSettings expands manager switches before preview and save,
-// so callers never have to submit or choose a relation to confer ownership.
-func (c *Catalog) ApplyOwnershipSettings(objects map[string]json.RawMessage, hasValues func(object, field string) (bool, error)) error {
+// ApplyGeneratedRelations preserves generated inverses and expands ownership
+// switches before preview and save, including queued autosaves.
+func (c *Catalog) ApplyGeneratedRelations(objects map[string]json.RawMessage, hasValues func(object, field string) (bool, error)) error {
 	for _, name := range slices.Sorted(maps.Keys(objects)) {
 		doc, err := parseSourceDocument(objects[name])
 		if err != nil {
@@ -229,7 +229,10 @@ func (c *Catalog) ApplyOwnershipSettings(objects map[string]json.RawMessage, has
 				return AtObjectSource(name, reservedFieldError(key))
 			}
 		}
-		changed := false
+		changed, err := c.retainPolymorphicInverses(name, doc)
+		if err != nil {
+			return AtObjectSource(name, err)
+		}
 		for _, r := range ownershipRelations {
 			update, err := c.applyOwnershipSwitch(name, doc, r, hasValues)
 			if err != nil {

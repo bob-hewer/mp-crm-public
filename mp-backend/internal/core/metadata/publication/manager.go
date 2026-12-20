@@ -225,7 +225,7 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 	if authoring {
 		objects, err = s.Snapshot().PreserveWorkflowFields(objects)
 		if err == nil {
-			err = s.Snapshot().ApplyOwnershipSettings(objects, func(object, field string) (bool, error) {
+			err = s.Snapshot().ApplyGeneratedRelations(objects, func(object, field string) (bool, error) {
 				if s.db.FieldHasValues == nil {
 					return false, records.ErrUnavailable
 				}
@@ -257,8 +257,16 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 	if err != nil {
 		return sources{}, Changes{}, invalidChange(err)
 	}
-	newObjects := map[string]bool{}
 	active := s.Snapshot()
+	var previous *metadata.Catalog
+	if authoring {
+		previous = active
+	}
+	candidate, err = src.completeInverses(candidate, previous, &changes)
+	if err != nil {
+		return sources{}, Changes{}, invalidChange(err)
+	}
+	newObjects := map[string]bool{}
 	for name := range objects {
 		if authoring {
 			_, _, existed := active.RecordField(name, "description")

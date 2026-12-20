@@ -287,3 +287,45 @@ func TestRelatedLimitRemainsIndependent(t *testing.T) {
 		t.Fatalf("ordinary graph admitted 128 related nodes: %v", err)
 	}
 }
+
+func TestPolymorphicInverseDraftMove(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Order.json":   {Data: []byte(`{"fields":{"positions":{"type":"relation_many"}},"relations":{"positions":{"targets":["Item"],"inverseOf":"owner"}}}`)},
+		"definition/objects/Project.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
+		"definition/objects/Item.json":    {Data: []byte(`{"fields":{"owner":{"type":"parent"}},"relations":{"owner":{"targets":["Order","Project"]}}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := NewGraph(c, "Order", Row{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := g.Draft("Item")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := g.Draft("Project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := g.Root().Ref()
+	if err = g.SetLinks(order, "positions", item.Ref()); err != nil {
+		t.Fatal(err)
+	}
+	if err = g.SetLinks(project.Ref(), "items"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := g.Links(item.Ref(), "owner"); err != nil || !slices.Equal(got, []Ref{order}) {
+		t.Fatal("missing prefilled order", got, err)
+	}
+	if err = g.EditMembership(item.Ref(), "owner", project.Ref(), true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := g.Links(project.Ref(), "items"); err != nil || !slices.Equal(got, []Ref{item.Ref()}) {
+		t.Fatal("missing project item", got, err)
+	}
+	if got, err := g.Links(order, "positions"); err != nil || len(got) != 0 {
+		t.Fatal("stale order item", got, err)
+	}
+}

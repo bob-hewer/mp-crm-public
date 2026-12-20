@@ -698,6 +698,11 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			}
 		}
 	}
+	// Linking Alpha changed the inverse collection on the tag.
+	otherTag = web.get("Tag", otherTag.ID)
+	if otherTag.Version != 2 {
+		t.Fatal("missing inverse link revision", otherTag.Version)
+	}
 	checkRelatedDisplay(t, web, otherTag)
 	checkRelatedDisplay(t, public, otherTag)
 	checkNumericQuery(t, web)

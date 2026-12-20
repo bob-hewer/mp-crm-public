@@ -216,6 +216,48 @@ async function selectRelation(name: string, value: string) {
   await userEvent.click(await screen.findByRole('option', { name: value }))
 }
 
+it('prefills cascade only for a new polymorphic child with a single parent', async () => {
+  mount(() => Response.json({ ...metadata, fieldTypes: linkTypes }))
+  await input('Object key', 'Item')
+  await input('Singular name', 'Item')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  const cascade = () => screen.getByRole('switch', { name: 'Cascade delete' })
+  await selectRelation('Relation type', 'Related record of several object types')
+  expect(cascade()).toBeChecked()
+  await selectRelation('Relation type', 'Related records of several object types')
+  expect(cascade()).not.toBeChecked()
+  await selectRelation('Relation type', 'Related record of several object types')
+  fireEvent.click(cascade())
+  expect(cascade()).not.toBeChecked()
+})
+
+it('disables creation of the new child from the parent without disabling creation of parents', async () => {
+  const fieldTypes = linkTypes.map(t => ({ ...t, properties: [{ path: '/settings/allowCreate', editable: true }] }))
+  const { calls } = mount((url, init) => {
+    if (url.endsWith('/export')) return Response.json({ format: 'mpcrm.configuration', version: 1, objects: { Order: {} }, records: [] })
+    return Response.json(init.method === 'GET' ? { ...metadata, fieldTypes, relationTargets: ['Order'], objects: [entry] } :
+      { revision: candidate })
+  }, 'new', { admin: true })
+  await input('Object key', 'Item')
+  await input('Singular name', 'Item')
+  fireEvent.click(screen.getByRole('tab', { name: 'Relations' }))
+  await click('Add relation')
+  await selectRelation('Related object', 'Orders')
+  await selectRelation('Relation type', 'Related record of several object types')
+  const create = await screen.findByRole('switch', { name: 'Allow creation' })
+  expect(create).toBeChecked()
+  fireEvent.click(create)
+  await click('Apply changes')
+  await click('Save')
+  const request = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  const objects = JSON.parse(String(request?.[1].body)).objects
+  expect(objects.Item.relations.order).toEqual({ targets: ['Order'], cascadeDelete: true })
+  expect(objects.Item.fields.order.settings.allowCreate).toBeUndefined()
+  expect(objects.Order.relations.items).toEqual({ targets: ['Item'], inverseOf: 'order' })
+  expect(objects.Order.fields.items.settings.allowCreate).toBe(false)
+})
+
 it('disambiguates relation keys, handles acronyms and respects endpoint restrictions', () => {
   const descriptor = { key: 'relation', instanceOpen: true, composition: {
     attributes: [{ kind: 'uuid', storage: 'reference', suffix: 'Id' }],
