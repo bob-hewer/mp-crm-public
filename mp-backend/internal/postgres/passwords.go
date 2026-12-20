@@ -52,6 +52,16 @@ func lockAccountAdmin(ctx context.Context, tx pgx.Tx, actor iam.Principal, targe
 	return lockAdministrator(ctx, tx, actor, access.ErrForbidden)
 }
 
+// Approval links must stay invalid if their issuer is later unblocked
+// or appointed administrator again.
+func withdrawAccountApprovals(ctx context.Context, tx pgx.Tx, issuer string) error {
+	if _, err := tx.Exec(ctx, `UPDATE `+accountCredentials+` SET reset_digest=NULL,reset_issuer=NULL,reset_expires=NULL WHERE reset_issuer=$1`, issuer); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM `+invitations+` WHERE issuer=$1`, issuer)
+	return err
+}
+
 func (r *AccountRepository) SetAccountBlocked(ctx context.Context, p iam.Principal, target string, blocked bool) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if err := lockAccountAdmin(ctx, tx, p, target); err != nil {
@@ -73,12 +83,7 @@ func (r *AccountRepository) SetAccountBlocked(ctx context.Context, p iam.Princip
 			return err
 		}
 		if blocked {
-			// Outstanding reset approvals cannot become valid again after unblocking
-			// their issuer. Pending invitations have the same administrative owner.
-			if _, err = tx.Exec(ctx, `UPDATE `+accountCredentials+` SET reset_digest=NULL,reset_issuer=NULL,reset_expires=NULL WHERE reset_issuer=$1`, target); err != nil {
-				return err
-			}
-			if _, err = tx.Exec(ctx, `DELETE FROM `+invitations+` WHERE issuer=$1`, target); err != nil {
+			if err = withdrawAccountApprovals(ctx, tx, target); err != nil {
 				return err
 			}
 		}

@@ -323,3 +323,15 @@ func (g *Graph) assignedInverseEdits(b metadata.RelationBinding, anchor, target 
 	}
 	return changes, nil
 }
+
+// UserMembershipOwner names the physical object whose users collection is
+// edited by the administrative User card.
+func UserMembershipOwner(field string) string {
+	switch field {
+	case "roles":
+		return "Role"
+	case "groups":
+		return "Group"
+	}
+	return ""
+}
