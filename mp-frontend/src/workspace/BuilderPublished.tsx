@@ -63,7 +63,7 @@ export function PublishedFields(props: Props) {
   const { t, i18n, b, action } = useBuilderLabels(dark)
   const [selected, select] = useState<FieldSummary>()
   const [removing, confirm] = useState<FieldSummary>()
-  const entries = (item.fields ?? []).filter(f => relations === relationType(typeOf(f))).map(f => visibleValues(f, draft))
+  const entries = (item.fields ?? []).filter(f => !relations || relationType(typeOf(f))).map(f => visibleValues(f, draft))
     .filter(f => !setting(f, 'deleted')?.value && !draft.fields?.[f.key]?.settings?.deleted)
     .map(field => ({ ...field, displayName: fieldCaption(item, field, i18n.locale, draft) }))
   const pipeline = objectValue(draft.settings?.pipeline)
@@ -129,6 +129,7 @@ function FieldDialog({ dark, csrfToken, item, objects, backgroundControl, catalo
   const key = field.key
   const type = typeOf(field)
   const original = draft.fields?.[key]
+  const targets = related(field, draft)?.targets
   const [settings, configure] = useState(() => ({ ...original?.settings }))
   // Only an authored field or the generated title supports an override.
   // Never synthesize a writable definition for audit or closed fields.
@@ -218,8 +219,8 @@ function FieldDialog({ dark, csrfToken, item, objects, backgroundControl, catalo
       {!editable && <PublishedProperties dark={dark} item={field} catalogs={catalogs} />}
       {editable && <BuilderParameters {...parameters} />}
       {editable && <BuilderRules dark={dark} csrfToken={csrfToken} object={item.key} optionValues={optionValues}
-        field={field} settings={settings} update={configure} />}
+        field={field} targets={targets} settings={settings} update={configure} />}
       {editable && descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={item.key} name={key}
-        descriptor={descriptor} settings={{ ...configured(), label, ...(optionValues && { options: optionValues }) }} />}
+        descriptor={descriptor} targets={targets} settings={{ ...configured(), label, ...(optionValues && { options: optionValues }) }} />}
   </FieldDialogFrame>
 }

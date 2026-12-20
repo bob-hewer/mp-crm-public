@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useSt
 import { RecordRequestError, request } from '../records'
 import { publication, publishable, type WorkingCopy } from './card-layout-model'
 import { quiet } from './runtime'
+import { useLayoutCreation } from './layout-creation'
 import { layoutDependencies, parseLayout, type Schema } from './schema'
 
 type Edit = WorkingCopy & {
@@ -47,7 +48,8 @@ function useDocuments(csrfToken: string, admin: boolean, local?: Options) {
   const client = useQueryClient()
   const { editing, onLayoutChange } = local ?? {}
   const [drafts, setDrafts] = useState(() => new Map<string, Document>())
-  const dirty = drafts.size > 0
+  const creation = useLayoutCreation(csrfToken)
+  const dirty = drafts.size > 0 || creation.dirty
   const valid = useMemo(() => [...drafts.values()].every(({ edit, schema, stale }) =>
     !stale && edit.revision === schema.revision && publishable(edit.layout, schema)), [drafts])
   const observeSchema = useCallback((object: string, revision: string) => {
@@ -64,7 +66,10 @@ function useDocuments(csrfToken: string, admin: boolean, local?: Options) {
   useLayoutEffect(() => {
     // A standalone editor belongs to one card. The workspace owns its copies
     // independently of card mount, focus and local editing state.
-    if (editing === false && dirty) setDrafts(new Map())
+    if (editing === false && dirty) {
+      setDrafts(new Map())
+      creation.cancel()
+    }
     if (editing !== undefined) onLayoutChange?.(editing && dirty)
   }, [editing, onLayoutChange, dirty])
 
@@ -84,11 +89,14 @@ function useDocuments(csrfToken: string, admin: boolean, local?: Options) {
           return next
         })
       }
+      // Metadata advances the catalog revision. Finish versioned layout
+      // writes first so a retry never resubmits those that succeeded.
+      await creation.save()
     },
     onSuccess: () => local?.configure(false),
   })
   return {
-    dirty, valid, publish, observeSchema,
+    dirty, valid, publish, observeSchema, creation: creation.editor,
     draft(path: string) { return drafts.get(path)?.edit },
     change(path: string, edit: Edit, schema: Schema, initial?: Edit['layout']) {
       if (!admin || publish.isPending) return
@@ -107,6 +115,7 @@ function useDocuments(csrfToken: string, admin: boolean, local?: Options) {
         for (const { edit } of drafts.values()) void client.invalidateQueries({ queryKey: edit.queryKey })
       }
       publish.reset()
+      creation.cancel()
       setDrafts(new Map())
     },
   }
@@ -132,6 +141,8 @@ export function useLayoutSession(options: Options) {
     publish: documents.publish,
     valid: documents.valid,
     draft: documents.draft,
+    creation: admin && editing && !disabled && !shared?.saving && !documents.publish.isPending
+      ? documents.creation(schema) : undefined,
     change(path: string, edit: Edit, initial?: Edit['layout']) {
       if (admin && editing && !disabled && !shared?.saving) documents.change(path, edit, schema, initial)
     },

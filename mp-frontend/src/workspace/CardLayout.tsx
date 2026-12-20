@@ -335,7 +335,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     if (!editing) return
     const source = kind === 'main' && !main ? withMainBlock(layout) : layout
     const s = layout[location.tab].groups[location.group].section ?? 0
-    return <LayoutTools dark={dark} csrfToken={csrfToken} schema={schema}
+    return <LayoutTools creation={session.creation} dark={dark} csrfToken={csrfToken} schema={schema}
       key={kind + ':' + location.tab} caption={caption} kind={kind}
       location={location} layout={source} main={main || kind === 'main'} capacity={capacity}
       order={kind === 'section' ? { position: sortable.findIndex(item => item.s === s), length: sortable.length,
@@ -487,7 +487,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
         </CardFieldSlot>}
       </LayoutFieldContent>
       {configurable && <>
-        <LayoutFieldActions dark={dark} csrfToken={csrfToken} schema={schema} location={placement} main={main}
+        <LayoutFieldActions creation={session.creation} dark={dark} csrfToken={csrfToken} schema={schema} location={placement} main={main}
           layout={layout} caption={label(name, field)} apply={next => apply(next, index)} />
         {!relationBlock(group) && <LayoutLayer dark={dark} caption={label(name, field)} linearGrip={linear}
           accepts={source => linear ? canAppend(layout, source, placement, schema) : canSwap(layout, source, placement, schema)}

@@ -135,7 +135,7 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
   const { kind } = field
   const { t, i18n } = useLabels(props.dark)
   const { locale, t: calendar, feedback } = useInputLabels()
-  const { timeZone, defaultCountry, availableCurrencies, defaultCurrency } = useContext(PreferencesContext)
+  const { timeZone, defaultCountry, availableCountries, availableCurrencies, defaultCurrency } = useContext(PreferencesContext)
   const collection = kind.endsWith('[]')
   const item = collection ? kind.slice(0, -2) : kind
   function entry(control: FieldControl, value: string, update: (next: string) => void, column: Parameter, ref?: Ref<HTMLInputElement>) {
@@ -155,7 +155,7 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
       emptyLabel={t('empty')} placeholder={i18n._('flow.choose')} onValueChange={value => update(value ?? '')} />
     const input = { ...control, value, onValueChange: update }
     const component = column.component?.replace(/^multi_/, '')
-    if (component === 'phone') return <PhoneControl {...input} locale={locale} defaultCountry={defaultCountry}
+    if (component === 'phone') return <PhoneControl {...input} locale={locale} defaultCountry={defaultCountry} availableCountries={availableCountries}
       clearLabel={calendar('clear')} countryLabel={calendar('country')} />
     if (component === 'url') return <UrlControl {...input} clearLabel={calendar('clear')} />
     if (component === 'email') return <InputControl {...input} ref={ref} inputMode="email" />

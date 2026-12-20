@@ -68,7 +68,7 @@ Custom types made only of stored scalar roles use the same scalar codecs and tup
 
 Apply the same check to `phone`, each `multi_phone` member and every `kind: "phone"` value in `contact` and `multi_contact`. This includes draft edits, validation without saving and record writes.
 
-1. Trim Unicode `White_Space` at both ends, including U+0085 and excluding U+FEFF. The remaining text must match `^\+[1-9][0-9]{1,14}$`. A national number without a calling code, an extension or internal formatting fails. The editor can format the display and must submit the international value. `defaultCountry` is a presentation hint.
+1. Trim Unicode `White_Space` at both ends, including U+0085 and excluding U+FEFF. The remaining text must match `^\+[1-9][0-9]{1,14}$`. A national number without a calling code, an extension or internal formatting fails. The editor can format the display and must submit the international value. The [region settings](PREFERENCES.md#phone-regions) guide manual input only.
 2. Require `isPossiblePhoneNumber(number)` with the editor's default `min` metadata. This uses the international calling code, the regional plan for shared codes and the allowed national lengths. For example, `+376222222` and `+37622222222` pass and `+3762222222` fails. A possible number can have an unknown range, as in `+12005550123`. The editor may warn based on `isValidPhoneNumber`. The warning allows saving.
 3. Apply the configured text limits and store the trimmed input. Any dialing prefix interpretation inside the length check leaves the submitted digits intact.
 

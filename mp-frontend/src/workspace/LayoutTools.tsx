@@ -17,6 +17,7 @@ import { MoreButton } from '../ui/MoreButton'
 import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { titleKey } from './board-model'
+import type { LayoutCreation } from './layout-creation'
 import {
   acceptsWidget, blank, eligible, layoutTitle, move, placeField, removePlacement, removeSection,
   sectionFields, sectionGroups, sections, setPlacement, transferWidget, type FieldLocation, type Location,
@@ -35,6 +36,7 @@ import { usePersonalDocument } from './record-view-settings'
 import { useWorkspacePreferences } from './preferences'
 
 export type LayoutToolsProps = Screen & {
+  creation?: LayoutCreation
   layout: Layout; location: Location; capacity: number; main: boolean; kind: 'main' | 'section' | 'widget'
   caption: string
   order?: { position: number; length: number; move: (position: number) => void }
@@ -178,6 +180,13 @@ export function PersonalRelationMenu({ subject, preference, settings, ...props }
     }} />
 }
 
+function CreationOption({ schema, dark, name, creation }: Screen & { name: string; creation: LayoutCreation }) {
+  const { i18n } = useLabels(dark)
+  if (!schema.fields[name]?.allowCreateEditable || name.includes('.')) return null
+  return <Check title={i18n._('builder.allowCreate')} checked={creation.value(name)}
+    change={allowed => creation.change(name, allowed)} />
+}
+
 function RelationOptions({ dark, schema, csrfToken, name, widget, change, linear }: Screen & {
   name: string; widget: LayoutGroup; change: (settings?: Placement) => void; linear: boolean
 }) {
@@ -229,6 +238,7 @@ function order(t: ReturnType<typeof useLabels>['t'], position: number, length: n
 }
 
 type FieldActionsProps = Screen & {
+  creation?: LayoutCreation
   layout: Layout
   location: FieldLocation
   main: boolean
@@ -301,6 +311,8 @@ export function LayoutFieldActions(props: FieldActionsProps) {
               <Menu.Item className={row} onClick={start}>
                 <IconPencil aria-hidden className="size-icon-sm" />{t('renameView')}
               </Menu.Item>
+              {props.creation && schema.fields[name].relation &&
+                <CreationOption {...props} name={name} creation={props.creation} />}
               {toMany(schema.fields[name].relation) && <RelationOptions {...props} name={name} widget={widget}
                 linear={linear} change={change} />}
               {table && order(t, position, neighbors.length, to => edit(page => move(page.groups, index, neighbors[to])))}
@@ -456,6 +468,7 @@ export function LayoutTools(props: LayoutToolsProps) {
                 cleanRows(page, pinned)
               })}>{t(type)}</Menu.Item>)}
             </Submenu>}
+            {table && props.creation && <CreationOption {...props} name={table} creation={props.creation} />}
             {table && <RelationOptions {...props} name={table} widget={widget} linear={false}
               change={settings => edit((_, __, item) => setPlacement(item, table, settings))} />}
             {(special === 'analytics' || kind === 'widget') && (widget.analytics?.kind === 'table' || widget.analytics?.kind === 'list') &&

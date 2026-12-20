@@ -628,6 +628,51 @@ test('the shared currency list limits the default and clearing the tags restores
   expect(workspace.values).toEqual({ timeZone: 'UTC', availableCurrencies: [], defaultCurrency: 'KZT' })
 })
 
+test('shared phone regions distinguish countries with one calling code and limit the default', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  let workspace = { formatVersion: 1, revision: 1, values: { defaultCurrency: 'RUB' } }
+  const personal = { revision: 1, values: { availableCountries: ['FR'], defaultCountry: 'FR' } }
+  await page.route('**/api/web/{admin/,}workspace', async route => {
+    if (route.request().method() === 'PUT') {
+      const data = route.request().postDataJSON()
+      expect(data.revision).toBe(workspace.revision)
+      workspace = { ...data, revision: workspace.revision + 1 }
+    }
+    await route.fulfill({ json: { workspace, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const choices = page.getByRole('combobox', { name: 'Доступные телефонные регионы' })
+  const region = page.getByRole('combobox', { name: 'Регион по умолчанию' })
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await expect(choices).toHaveValue('')
+  await expect(region).toHaveValue('Без региона')
+  await region.fill('Германия')
+  await expect(page.getByRole('option', { name: 'Германия +49' })).toBeVisible()
+  await region.press('Escape')
+  for (const name of ['Россия', 'Казахстан']) {
+    await choices.fill(name)
+    await page.getByRole('option', { name: name + ' +7' }).click()
+  }
+  await choices.press('Escape')
+  await region.click()
+  await expect(page.getByRole('option', { name: 'Германия +49' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Казахстан +7' }).click()
+  await save.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.values).toEqual({ availableCountries: ['RU', 'KZ'], defaultCountry: 'KZ', defaultCurrency: 'RUB' })
+  await page.reload()
+  await expect(region).toHaveValue('Казахстан +7')
+  await page.getByRole('button', { name: /Удалить.*Казахстан/ }).click()
+  await expect(region).toHaveValue('Без региона')
+  await page.getByRole('button', { name: /Удалить.*Россия/ }).click()
+  await region.fill('Германия')
+  await page.getByRole('option', { name: 'Германия +49' }).click()
+  await save.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.values).toEqual({ availableCountries: [], defaultCountry: 'DE', defaultCurrency: 'RUB' })
+})
+
 test('an administrator edits phone defaults in General and finds currency settings in Objects', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
@@ -751,7 +796,8 @@ test('personal workspace settings preserve unknown values, reset a single field 
   await page.goto('/crm/general')
   await expect(page).toHaveURL('/crm/preferences')
   await expect(page.getByRole('combobox', { name: 'Часовой пояс' })).toBeVisible()
-  await expect(page.getByText('Страна по умолчанию для телефонов')).toHaveCount(0)
+  await expect(page.getByText('Регион по умолчанию')).toHaveCount(0)
+  await expect(page.getByText('Доступные телефонные регионы')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Валюты' })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Язык интерфейса' })).toHaveCount(0)
 })

@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 import { saveDeal, savedDealEntry } from './object-save'
 import type { Layout } from '../src/workspace/schema'
-import type { Definition } from '../src/workspace/builder-model'
+import type { Definition, Manager } from '../src/workspace/builder-model'
 
 const revision = 'a'.repeat(64)
 
@@ -827,7 +827,7 @@ test('selects a field type from the available options and tries local choices wi
 })
 
 test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {
-  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64)]
+  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64)]
   const types = ['relation', 'relation_many', 'parent', 'parent_many'].map(key => ({
     key, instanceOpen: true,
     properties: ['description', 'required', 'hidden', 'protected', 'showInFeed', 'allowCreate', 'editability']
@@ -866,13 +866,19 @@ test('configures a relation from both objects, retaining manual captions and end
             { path: '/type', editable: false, value: field.type },
             { path: '/settings/label', editable: true, value: field.settings?.label },
             { path: '/relation', editable: true, value: doc.relations?.[key] },
+            { path: '/settings/allowCreate', editable: true, value: field.settings?.allowCreate },
+            { path: '/settings/rules', editable: true, declaration: { shape: { properties: { visible: {}, validation: {} } } } },
+            { path: '/settings/filters', editable: true },
           ],
         })),
       })),
     } })
   })
   await page.route('**/records/*/schema', route => route.fulfill({ json: {
-    object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {},
+    object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Название' },
+        attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['isNull'] }] },
+    },
   } }))
   const dialog = page.getByRole('dialog', { name: /^(Добавить|Изменить) связь$/ })
   const left = dialog.getByRole('region', { name: 'Текущий объект' })
@@ -881,7 +887,7 @@ test('configures a relation from both objects, retaining manual captions and end
   const key = 'Ключ поля'
   const name = 'Название поля'
   const cascade = 'Каскадное удаление'
-  const creation = 'Разрешить создание связанных записей'
+  const creation = 'Разрешить создание'
   const apply = dialog.getByRole('button', { name: 'Применить изменения' })
   const save = page.getByRole('button', { name: 'Сохранить', exact: true })
   await page.goto('/crm/settings/Invoice')
@@ -906,6 +912,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(left.getByRole('switch', { name: creation })).toBeChecked()
   await left.getByRole('switch', { name: creation }).click()
   await expect(right.getByRole('switch', { name: creation })).toBeChecked()
+  await expect(left.getByRole('switch', { name: cascade })).not.toBeChecked()
   await left.getByRole('switch', { name: cascade }).click()
   await expect(right.getByRole('switch', { name: cascade })).not.toBeChecked()
   await apply.click()
@@ -924,15 +931,20 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(dialog).toHaveCount(0)
   expect(saves).toBe(1)
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: true } })
-  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBe(false)
+  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBeUndefined()
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts' } })
   expect(objects.Contact.fields).toEqual({ code: { type: 'integer' },
-    invoices: { type: 'relation_many', settings: { label: 'Документы' } } })
+    invoices: { type: 'relation_many', settings: { label: 'Документы', allowCreate: false } } })
   await page.goto('/crm/settings/Contact')
   await page.getByRole('tab', { name: 'Связи', exact: true }).click()
   await page.getByRole('cell', { name: 'Документы', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Условия и проверка' })).toHaveCount(0)
   await expect(left.getByRole('heading', { name: 'Контакты' })).toBeVisible()
   await expect(right.getByRole('heading', { name: 'Счета' })).toBeVisible()
+  await expect(left.getByRole('switch', { name: creation })).toBeChecked()
+  await expect(right.getByRole('switch', { name: creation })).not.toBeChecked()
+  await right.getByRole('switch', { name: creation }).click()
+  await left.getByRole('switch', { name: creation }).click()
   await expect(right.getByRole('switch', { name: cascade })).toBeChecked()
   await expect(dialog.getByRole('textbox', { name: key })).toHaveCount(0)
   await right.getByRole('switch', { name: cascade }).click()
@@ -948,25 +960,39 @@ test('configures a relation from both objects, retaining manual captions and end
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts', cascadeDelete: true } })
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: false } })
   expect(objects.Invoice.settings?.translations).toMatchObject({ ru: { fields: { contacts: 'Получатели' } } })
+  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBe(false)
+  expect(objects.Contact.fields?.invoices.settings?.allowCreate).toBe(true)
+  const predicate = [{ field: 'name', op: 'isNull' }]
+  const rules = { visible: predicate, validation: { invalidWhen: predicate, message: 'Укажите название' } }
+  const filters = { Contact: predicate }
+  Object.assign(objects.Invoice.fields!.contacts.settings!, { rules, filters })
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/crm/settings/Invoice')
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click()
+  await page.getByRole('cell', { name: 'Получатели', exact: true }).click()
+  const field = page.getByRole('dialog', { name: 'Получатели' })
+  await expect(field.getByRole('switch', { name: creation })).toHaveCount(0)
+  await field.getByRole('button', { name: 'Условия и проверка' }).click()
+  await expect(field.getByRole('heading', { name: 'Показывать, когда' })).toBeVisible()
+  await expect(field.getByRole('heading', { name: 'Доступные записи для связи · Contact' })).toBeVisible()
+  await field.getByRole('textbox', { name: 'Сообщение об ошибке' }).fill('Заполните название')
+  await field.getByRole('button', { name: 'Применить изменения' }).click()
+  await expect.poll(() => saves).toBe(3)
+  expect(objects.Invoice.fields?.contacts.settings).toMatchObject({
+    filters, allowCreate: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
+  })
 })
 
-for (const limited of [false, true]) test('currency fields save defaults with ' + (limited ? 'selected currencies' : 'the full catalog'), async ({ page }) => {
+async function newLocaleField(page: Page, fieldType: Manager['fieldTypes'][number], values: Record<string, unknown>) {
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 1, values: limited ? { availableCurrencies: ['EUR', 'KZT'], defaultCurrency: 'EUR' } : {} },
+    workspace: { formatVersion: 1, revision: 1, values },
     personal: { revision: 0, values: {} }, canManage: true,
   } }))
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
   } }))
-  const currency = { key: 'currency', instanceOpen: true,
-    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/currency', editable: true },
-      { path: '/settings/defaultCurrency', editable: true }],
-    composition: { component: 'currency', attributes: [
-      { suffix: 'Value', storage: 'column', role: 'value', kind: 'decimal' },
-      { suffix: 'Currency', storage: 'column', role: 'currency', kind: 'text' },
-    ] } }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
-    revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }, currency],
+    revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }, fieldType],
     objects: [{ key: 'Deal', instance: true, open: true, addFields: true, addRelations: true, fields: [] }],
   } }))
   await page.route('**/configuration/export', route => route.fulfill({ json: {
@@ -977,6 +1003,43 @@ for (const limited of [false, true]) test('currency fields save defaults with ' 
   await page.getByRole('button', { name: 'Добавить поле' }).click()
   const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
   await dialog.getByRole('combobox', { name: 'Тип поля' }).click()
+  return dialog
+}
+
+for (const limited of [false, true]) test('phone fields save a region with ' + (limited ? 'selected regions' : 'the full catalog'), async ({ page }) => {
+  const phone = { key: 'phone', instanceOpen: true,
+    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/defaultCountry', editable: true }],
+    composition: { component: 'phone', attributes: [{ suffix: '', storage: 'column', role: 'value', kind: 'text' }] } }
+  const dialog = await newLocaleField(page, phone, { availableCountries: limited ? ['RU', 'KZ'] : [], defaultCountry: 'RU' })
+  await page.getByRole('option', { name: /^Телефон/ }).click()
+  const country = dialog.getByRole('combobox', { name: 'Страна', exact: true })
+  await expect(country).toHaveAccessibleDescription('Россия +7')
+  const region = dialog.getByRole('combobox', { name: 'Регион по умолчанию' })
+  await region.click()
+  await expect(page.getByRole('option', { name: 'Германия +49' })).toHaveCount(limited ? 0 : 1)
+  await page.getByRole('option', { name: 'Казахстан +7' }).click()
+  await expect(country).toHaveAccessibleDescription('Казахстан +7')
+  await country.click()
+  await expect(page.getByRole('option', { name: 'Россия +7' })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Германия +49' })).toHaveCount(limited ? 0 : 1)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await dialog.getByRole('textbox', { name: 'Название поля' }).fill('Мобильный')
+  await dialog.getByRole('textbox', { name: 'Ключ поля' }).fill('mobile')
+  const saved = await saveDeal(page, { ru: true, tab: 'Поля', fieldTypes: [phone],
+    change: () => dialog.getByRole('button', { name: 'Применить изменения' }).click() })
+  expect(saved.fields.mobile).toEqual({ type: 'phone', settings: { label: 'Мобильный', defaultCountry: 'KZ' } })
+})
+
+for (const limited of [false, true]) test('currency fields save defaults with ' + (limited ? 'selected currencies' : 'the full catalog'), async ({ page }) => {
+  const currency = { key: 'currency', instanceOpen: true,
+    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/currency', editable: true },
+      { path: '/settings/defaultCurrency', editable: true }],
+    composition: { component: 'currency', attributes: [
+      { suffix: 'Value', storage: 'column', role: 'value', kind: 'decimal' },
+      { suffix: 'Currency', storage: 'column', role: 'currency', kind: 'text' },
+    ] } }
+  const dialog = await newLocaleField(page, currency, limited ? { availableCurrencies: ['EUR', 'KZT'], defaultCurrency: 'EUR' } : {})
   await page.getByRole('option', { name: /^Валюта/ }).click()
   const unit = dialog.getByRole('combobox', { name: 'Валюта', exact: true })
   await expect(unit).toHaveText(limited ? '€' : '')

@@ -194,7 +194,7 @@ test('table totals use the complete filtered search and refresh outside the live
   expect(requests.at(-1)).toEqual({ ...body, query: { filter } })
 })
 
-async function editableTable(page: Page) {
+async function editableTable(page: Page, defaults: Record<string, unknown> = {}) {
   await page.setViewportSize({ width: 2200, height: 900 })
   const values = { name: 'First', memo: 'Original', unitsValue: 124, stage: 'new', email: 'mail@example.org',
     phone: '+12025550129', url: 'http://example.org', decimal: '10.05', duration: 3600 }
@@ -205,7 +205,7 @@ async function editableTable(page: Page) {
     email: editable('email', 'email'), url: editable('url', 'url'), decimal: editable('decimal', 'decimal'),
     duration: editable('duration', 'duration'),
     phone: { ...editable('phone', 'phone'), settings: { label: 'Phone', displayFormat: 'parentheses', defaultCountry: 'US' } } }
-  await columnWorkspace(page, { 'recordViews.Order': { tabs: { table: {
+  await columnWorkspace(page, { ...defaults, 'recordViews.Order': { tabs: { table: {
     columns: Object.keys(columns).map(field => ({ field, width: 200 })),
   } } } })
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...schema, fields: columns } }))
@@ -314,17 +314,27 @@ test('inline table editing preserves the rendered text and saves canonical conta
   }
 })
 
-test('a currency excluded from manual choices stays visible in the table and card during another edit', async ({ page }) => {
-  const price = { ...fields.name, type: 'currency', settings: { label: 'Price', defaultCurrency: 'EUR' }, attributes: [
-    { key: 'priceValue', role: 'value', kind: 'decimal', sortable: true },
-    { key: 'priceCurrency', role: 'currency', kind: 'text', sortable: true },
-  ] }
-  const row = { id, version: 1, values: { name: 'First', priceValue: '13.50', priceCurrency: 'EUR' } }
+test('inline table phone input falls back to the shared region for national numbers only', async ({ page }) => {
+  const { table, input, writes } = await editableTable(page, { availableCountries: ['FR'], defaultCountry: 'FR' })
+  await table.getByRole('cell', { name: '+1 (202) 555-0129' }).dblclick()
+  await input.fill('0123456789')
+  await input.press('Enter')
+  await expect.poll(() => writes).toEqual([{ version: 1, values: { phone: '+33123456789' } }])
+  await table.getByRole('cell', { name: '+33 (1) 23-45-67-89' }).dblclick()
+  await input.fill('+44 (20) 7946 0958')
+  await input.press('Enter')
+  await expect.poll(() => writes.at(1)).toEqual({ version: 2, values: { phone: '+442079460958' } })
+})
+
+async function localeRecord(page: Page, key: string, field: object, values: Record<string, string>, defaults: object) {
+  const row = { id, version: 1, values: { name: 'First', ...values } }
   const writes: unknown[] = []
-  await columnWorkspace(page, { availableCurrencies: ['RUB', 'USD'], defaultCurrency: 'USD',
-    'recordViews.Order': { tabs: { table: { visibleFields: ['name', 'price'] } } } })
+  await columnWorkspace(page, { ...defaults,
+    'recordViews.Order': { tabs: { table: { visibleFields: ['name', key] } } } })
   await page.route('**/api/web/records/Order/schema', route =>
-    route.fulfill({ json: { ...schema, fields: { name: fields.name, price } } }))
+    route.fulfill({ json: { ...schema, fields: { name: fields.name, [key]: field } } }))
+  await page.route('**/api/web/records/Order/capabilities', route =>
+    route.fulfill({ json: { revision: 'r', items: [{ id, version: row.version, actions }] } }))
   await page.routeWebSocket('**/api/web/live', socket => {
     let count = 0
     socket.onMessage(message => {
@@ -341,6 +351,53 @@ test('a currency excluded from manual choices stays visible in the table and car
     return route.fulfill({ json: row })
   })
   await page.goto('/crm/Order')
+  return writes
+}
+
+test('a hidden phone region remains visible in the table and card and is detected on typing and paste', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const phone = { ...fields.name, type: 'phone', settings: { label: 'Mobile', displayFormat: 'compact', defaultCountry: 'RU' },
+    attributes: [{ ...fields.name.attributes[0], key: 'mobile' }] }
+  const writes = await localeRecord(page, 'mobile', phone, { mobile: '+33123456789' },
+    { availableCountries: ['RU', 'DE'], defaultCountry: 'DE' })
+  await expect(page.getByRole('cell', { name: '+33123456789' })).toBeVisible()
+  await page.getByRole('link', { name: 'First' }).click()
+  const card = page.locator('[data-record-panel]')
+  const input = card.getByRole('textbox', { name: 'Mobile' })
+  const country = card.getByRole('combobox', { name: 'Country' })
+  await expect(input).toHaveValue('+33123456789')
+  const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
+  await title.fill('Updated')
+  await title.press('Enter')
+  await expect.poll(() => writes).toEqual([{ version: 1, values: { name: 'Updated' } }])
+  await expect(input).toHaveValue('+33123456789')
+  await input.click()
+  await expect(country).toHaveAccessibleDescription('France +33')
+  await country.click()
+  await expect(page.getByRole('option')).toHaveText(['Russia +7', 'Germany +49'])
+  await page.keyboard.press('Escape')
+  await expect(input).toHaveValue('+33123456789')
+  await input.click()
+  await input.clear()
+  await expect(input).toHaveValue('')
+  await expect(input).toBeFocused()
+  await input.pressSequentially('+77771234567')
+  await expect(country).toHaveAccessibleDescription('Kazakhstan +7')
+  await page.evaluate(() => navigator.clipboard.writeText('+44 (20) 7946 0958'))
+  await page.keyboard.press('Control+v')
+  await expect(country).toHaveText('+44')
+  await expect(input).toHaveValue('20 7946 0958')
+  await input.press('Enter')
+  await expect.poll(() => writes.at(1)).toEqual({ version: 2, values: { mobile: '+442079460958' } })
+})
+
+test('a currency excluded from manual choices stays visible in the table and card during another edit', async ({ page }) => {
+  const price = { ...fields.name, type: 'currency', settings: { label: 'Price', defaultCurrency: 'EUR' }, attributes: [
+    { key: 'priceValue', role: 'value', kind: 'decimal', sortable: true },
+    { key: 'priceCurrency', role: 'currency', kind: 'text', sortable: true },
+  ] }
+  const writes = await localeRecord(page, 'price', price, { priceValue: '13.50', priceCurrency: 'EUR' },
+    { availableCurrencies: ['RUB', 'USD'], defaultCurrency: 'USD' })
   await expect(page.getByRole('cell', { name: '13.50 EUR' })).toBeVisible()
   await page.getByRole('link', { name: 'First' }).click()
   const card = page.locator('[data-record-panel]')

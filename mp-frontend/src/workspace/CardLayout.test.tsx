@@ -1320,7 +1320,7 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
     }
     if (url.endsWith('capabilities')) {
       if (version === 2) await refresh
-      return Response.json({ revision: schema.revision, items: [{ id: row.id, version, actions: version === 3 ? [] : ['update', 'delete'] }] })
+      return Response.json({ revision: schema.revision, items: [{ id: row.id, version, actions: version === 3 ? [] : ['read', 'update', 'relate', 'delete'] }] })
     }
     if (url === compact) return response(layout, 1, model)
     if (url.endsWith('Track/schema')) return Response.json({ ...tracks, fields: { title: { ...tracks.fields.title, update: false } } })
@@ -1336,7 +1336,7 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
     throw new Error(url)
   })
   const client = new QueryClient()
-  client.setQueryData(['crm', 'catalog', undefined], { revision: schema.revision, items: [{ object: 'Track', actions: ['create'] }] })
+  client.setQueryData(['crm', 'catalog', undefined], { revision: schema.revision, items: [{ object: 'Track', actions: ['read', 'create'] }] })
   const i18n = createI18n(['en'])
   const card = () => <I18nProvider i18n={i18n}><QueryClientProvider client={client}><MemoryRouter>
     <Card schema={model} id={row.id} admin draft={false} dark={false} csrfToken="csrf"

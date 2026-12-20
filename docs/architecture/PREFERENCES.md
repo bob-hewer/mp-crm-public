@@ -71,7 +71,7 @@ The `workspace` section uses the same [format and conflict rules](#format-and-co
 | `PUT /api/web/admin/workspace` | An administrator replaces defaults with `formatVersion`, `revision` and `values`. All signed-in users can read this document. |
 | `PUT /api/web/workspace/preferences` | A person replaces their own overrides with `workspaceRevision`, personal `revision` and `values`. |
 
-[General and personal settings](../../mp-frontend/src/workspace/Settings.tsx) use the [workspace adapter](../../mp-frontend/src/workspace/preferences.ts). In **General**, administrators can set the instance phone defaults `defaultCountry` and `displayFormat`. The client ignores personal overrides of these two keys. The [currency choices](#currency-choices) also belong to the instance.
+[General and personal settings](../../mp-frontend/src/workspace/Settings.tsx) use the [workspace adapter](../../mp-frontend/src/workspace/preferences.ts). In **General**, administrators choose available [currencies](#currency-choices) and [phone regions](#phone-regions) as two independent sets of tags, then choose the defaults. Both sets and their defaults belong to the instance.
 
 **Interface and region** supports personal overrides of Kanban width, task day start and time zone. Existing `interfaceMode` and `accentColor` values still apply for compatibility. The page omits their individual selectors. [Notification channels](GO_PUSH.md#browser-preferences-and-connection) have their own **Notifications** page. The [navigation editor](NAVIGATION.md) stores the common menu under `navigation` and personal folder expansion under `sidebarFolders`.
 
@@ -98,6 +98,14 @@ Resetting a personal field removes its override and shows the shared value durin
 The [field builder](../../mp-frontend/src/workspace/BuilderParameters.tsx), [amount control](../../mp-frontend/src/ui/CurrencyControl.tsx) and manual workflow prompts use this list. For an empty amount, the browser suggests the field's `settings.defaultCurrency` if available and otherwise uses the shared default. Without either choice, the unit stays empty. An existing amount, including a complete field `defaultValue`, keeps its own unit. A fixed `settings.currency` always takes precedence over suggestions. An excluded fixed code remains visible without a selectable alternative.
 
 Changing the list never converts amounts or edits definitions. Saved codes outside the menu retain their display and can be replaced by choosing an available currency on variable fields. The [record write contract](FIELD_VALUES_GO.md#factory-types) remains the same for all clients, imports and automations. These optional settings need no data migration.
+
+### Phone regions
+
+The [phone catalog](../../mp-frontend/src/ui/phone-regions.ts) uses the countries supported by `react-phone-number-input`, with localized names and calling codes. The workspace stores an ordered array of region codes in `availableCountries`, an optional `defaultCountry` and the existing `displayFormat`. The client ignores personal overrides, duplicate codes, unsupported codes and unavailable defaults. A missing or empty list enables the entire catalog, including on older installations. A nonempty list limits manual choices. Removing the default from this list clears it in the same settings draft. Regions such as `RU` and `KZ` share the calling code `+7` and remain separate choices.
+
+The [field builder](../../mp-frontend/src/workspace/BuilderParameters.tsx) offers the available regions for `phone` and `multi_phone`. An available field `settings.defaultCountry` takes precedence over the workspace default. If it becomes unavailable, the shared default applies without rewriting the definition. An empty input starts without a region when neither applies. Inline table edits use the same precedence for national input.
+
+The [phone control](../../mp-frontend/src/ui/PhoneControl.tsx) filters the picker in forms, contacts, collections and workflow prompts. Typing or pasting an international number and displaying a saved number always use the full catalog. Changing the menu leaves existing numbers and the [validation contract](FIELD_VALUES_GO.md#international-phone-numbers) for API writes, imports and automation unchanged.
 
 ## Preference autosave
 

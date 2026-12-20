@@ -1,11 +1,12 @@
 import { useContext, useState, type ReactNode } from 'react'
 import { currencyChoices, currencyLabels } from '../ui/currencies'
+import { availableCountry, phoneRegions } from '../ui/phone-regions'
 import { CrmField } from '../ui/CrmField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { LocaleChoice } from './LocaleChoices'
 import { PreferencesContext } from './preferences'
 import { RecordInput } from './RecordInput'
-import { display, relationCreationAllowed } from './schema'
+import { display } from './schema'
 import { BuilderCalculation } from './BuilderCalculation'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { optionRecord } from './BuilderOptions'
@@ -151,10 +152,11 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
 export function BuilderParameters(props: FieldParameters) {
   const { dark, type, field, settings, update, creating } = props
   const { b, i18n } = useBuilderLabels(dark)
-  const { availableCurrencies } = useContext(PreferencesContext)
+  const { availableCurrencies, availableCountries } = useContext(PreferencesContext)
+  const regions = phoneRegions[i18n.locale === 'en' ? 'en' : 'ru']
   const can = (name: string) => setting(field, name)?.editable
   const write = (key: string, value?: Settings[string]) => update(withSetting(settings, key, value))
-  const flags = ['nullable', 'allowCreate', 'relativeDisplay', 'preserveEmpty'].filter(can)
+  const flags = ['nullable', 'relativeDisplay', 'preserveEmpty'].filter(can)
   const service = objectValue(settings.workflowService)
   const ints = ['start', 'digits', 'precision', ...(creating ? ['minLength', 'maxLength', 'minItems', 'maxItems'] : [])]
   const limits = ['min', 'max', ...ints].filter(can)
@@ -179,11 +181,14 @@ export function BuilderParameters(props: FieldParameters) {
         items={currencyChoices(availableCurrencies)} labels={currencyLabels(i18n.locale)}
         value={typeof settings.currency === 'string' ? settings.currency : undefined} change={code => write('currency', code)} />}
       {!settings.currency && can('defaultCurrency') && <LocaleChoice dark={dark}
-        label={i18n._('settings.defaultCurrency')} fallback={b('inheritCurrency')}
+        label={i18n._('settings.defaultCurrency')} fallback={b('inheritLocale')}
         items={currencyChoices(availableCurrencies)} labels={currencyLabels(i18n.locale)}
         value={typeof settings.defaultCurrency === 'string' ? settings.defaultCurrency : undefined}
         change={code => write('defaultCurrency', code)} />}
-      {['prefix', 'suffix', 'displayFormat', 'defaultCountry', 'format']
+      {can('defaultCountry') && <LocaleChoice dark={dark} label={b('defaultCountry')} fallback={b('inheritLocale')}
+        items={regions.choices(availableCountries)} labels={regions.labels}
+        value={availableCountry(availableCountries, settings.defaultCountry)} change={code => write('defaultCountry', code)} />}
+      {['prefix', 'suffix', 'displayFormat', 'format']
         .filter(key => can(key) && !setting(field, key)?.declaration?.choices?.length)
         .map(key => <TextEntry key={key} dark={dark} label={b(key)}
           required={false} value={String(settings[key] ?? '')} change={v => write(key, v)} />)}
@@ -198,8 +203,7 @@ export function BuilderParameters(props: FieldParameters) {
       })}
       {flags.map(key => {
         const value = settings[key] ?? setting(field, key)?.value
-        const checked = key === 'allowCreate' ? relationCreationAllowed(value) :
-          (value ?? (key === 'nullable' || key === 'preserveEmpty')) === true
+        const checked = (value ?? (key === 'nullable' || key === 'preserveEmpty')) === true
         return <Toggle key={key} label={b(key)} dark={dark} checked={checked} change={next => write(key, next)} />
       })}
       {can('workflowService') && Object.hasOwn(declaredMembers(field, 'workflowService'), 'publishExternal') &&
