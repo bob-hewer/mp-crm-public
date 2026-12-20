@@ -471,10 +471,20 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)
 	}
-	t.Run("live saved views and layout", func(t *testing.T) {
-		admin := *browser
-		admin.t = t
-		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+	// Share the published catalog and accounts, but give each scenario its
+	// own deadline so earlier publications cannot exhaust a later request.
+	run := func(name string, scenario func(*testing.T, context.Context, browserIAMClient, browserIAMClient)) {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+			defer cancel()
+			member := *browser
+			member.ctx, member.t = ctx, t
+			admin := member
+			admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+			scenario(t, ctx, admin, member)
+		})
+	}
+	run("live saved views and layout", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		var operator struct{ CSRFToken string }
 		admin.call("GET", auth+"session", "", nil, 200, &operator)
 		tab := watchWorkspace(t, admin)
@@ -498,18 +508,12 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		admin.call("DELETE", path+"/views/"+view.ID+"?version=1", operator.CSRFToken, nil, 204, nil)
 		tab("update", "views")
 	})
-	t.Run("role copy", func(t *testing.T) {
-		admin, member := *browser, *browser
-		admin.t, member.t = t, t
-		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+	run("role copy", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		var operator struct{ CSRFToken string }
 		admin.call("GET", auth+"session", "", nil, 200, &operator)
 		checkRoleCopy(t, admin, member, operator.CSRFToken, session.CSRFToken, uid)
 	})
-	t.Run("role publishes independent modules and grants together", func(t *testing.T) {
-		admin, member := *browser, *browser
-		admin.t, member.t = t, t
-		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+	run("role publishes independent modules and grants together", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		var operator struct{ CSRFToken string }
 		admin.call("GET", auth+"session", "", nil, 200, &operator)
 		var key iam.RecordKeyGrant
@@ -924,10 +928,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		admin.call("DELETE", link, operator.CSRFToken, nil, 204, nil)
 		admin.call("DELETE", "/api/web/admin/api-keys/"+key.ID, operator.CSRFToken, nil, 204, nil)
 	})
-	t.Run("calendar retains records in trash and restores interval separately from deadline", func(t *testing.T) {
-		admin := *browser
-		admin.t = t
-		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+	run("calendar retains records in trash and restores interval separately from deadline", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		var operator struct{ CSRFToken string }
 		admin.call("GET", auth+"session", "", nil, 200, &operator)
 		token := operator.CSRFToken
@@ -983,10 +984,8 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			t.Fatal(page)
 		}
 	})
-	t.Run("group rights for a creator without groups", func(t *testing.T) {
-		admin, creator, peer := *browser, *browser, *browser
-		admin.t, creator.t, peer.t = t, t, t
-		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+	run("group rights for a creator without groups", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
+		creator, peer := member, member
 		peerJar, err := cookiejar.New(nil)
 		if err != nil {
 			t.Fatal(err)
@@ -1147,10 +1146,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		admin.call("GET", collection+"/"+shared.ID, "", nil, 200, &restored)
 		assertLinks(t, restored, "group", map[string]string{team.ID: "Proposal editors"})
 	})
-	t.Run("paired relation settings survive republication", func(t *testing.T) {
-		admin := *browser
-		admin.t = t
-		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+	run("paired relation settings survive republication", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		var operator struct{ CSRFToken string }
 		admin.call("GET", auth+"session", "", nil, 200, &operator)
 		var view metadata.ManagerView
@@ -1210,42 +1206,30 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			check("Business", "contacts", enabled, !enabled)
 		}
 	})
-	t.Run("theme defaults and personal preferences", func(t *testing.T) {
-		admin, member := *browser, *browser
-		admin.t, member.t = t, t
-		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	run("theme defaults and personal preferences", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		testBrowserThemes(t, admin, member)
 		testBrowserPush(t, admin, member)
 		testBrowserProfiles(t, admin, member)
 	})
-	t.Run("CRM and personal time zones across sessions", func(t *testing.T) {
-		admin, member := *browser, *browser
-		admin.t, member.t = t, t
-		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	run("CRM and personal time zones across sessions", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		testBrowserTimeZones(t, admin, member, credentials, memberLogin)
 	})
-	t.Run("delegated administrative settings", func(t *testing.T) {
-		admin, member := *browser, *browser
-		admin.t, member.t = t, t
-		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	run("delegated administrative settings", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		testDelegatedSettings(t, admin, member, publish, root)
 	})
-	t.Run("password admission and administrative reset", func(t *testing.T) {
-		admin := *browser
-		admin.t = t
-		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
-		member := *browser
-		member.t = t
+	run("password admission and administrative reset", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		testLoginRestrictions(t, admin, member, credentials, memberLogin, uid)
 	})
-	// An existing browser cookie cannot continue authenticating a User whose
-	// stored identity type no longer permits browser login.
-	tag, err := pool.Exec(ctx, fmt.Sprintf("UPDATE %s SET %s='api' WHERE id=$1", users, schema.AttributeColumn("userType")), who.SubjectID)
-	if err != nil || tag.RowsAffected() != 1 {
-		t.Fatal("change account type", err)
-	}
-	call("GET", auth+"session", "", nil, 401, nil)
-	call("GET", manager, "", nil, 401, nil)
+	run("changed identity type invalidates existing sessions", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
+		// An existing browser cookie cannot continue authenticating a User whose
+		// stored identity type no longer permits browser login.
+		tag, err := pool.Exec(ctx, fmt.Sprintf("UPDATE %s SET %s='api' WHERE id=$1", users, schema.AttributeColumn("userType")), who.SubjectID)
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatal("change account type", err)
+		}
+		member.call("GET", auth+"session", "", nil, 401, nil)
+		member.call("GET", manager, "", nil, 401, nil)
+	})
 
 }
 

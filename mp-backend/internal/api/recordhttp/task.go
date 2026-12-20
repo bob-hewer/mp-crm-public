@@ -96,6 +96,10 @@ func takeRebooking(m map[string]any) (*records.Rebooking, error) {
 		return nil, nil
 	}
 	delete(m, "rebook")
+	return decodeRebooking(raw)
+}
+
+func decodeRebooking(raw any) (*records.Rebooking, error) {
 	choice, _ := raw.(map[string]any)
 	booking, ok := decodeVersionedID(choice["booking"])
 	performer, valid := decodeVersionedID(choice["performer"])

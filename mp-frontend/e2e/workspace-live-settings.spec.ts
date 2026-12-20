@@ -44,6 +44,64 @@ test('workspace changes reach two tabs, retain neighboring input and flag simult
   await expect(tabs[0].zone).toHaveValue('Europe/Moscow')
 })
 
+for (const scenario of [
+  { name: 'currency', label: 'Валюта по умолчанию', field: 'defaultCurrency', choices: 'availableCurrencies',
+    unavailable: 'EUR', allowed: 'USD', search: 'EUR', replacement: 'USD', live: true },
+  { name: 'phone region', label: 'Регион по умолчанию', field: 'defaultCountry', choices: 'availableCountries',
+    unavailable: 'DE', allowed: 'KZ', search: 'Германия', replacement: 'Казахстан', live: false },
+]) {
+  for (const revert of [false, true]) test('a concurrently restricted ' + scenario.name + (revert
+    ? ' allows returning to the server value and leaving after a conflict'
+    : ' requires a new default before saving'), async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    iam.canManageTheme = true
+    const channel = await watchWorkspace(page)
+    const live = scenario.live && !revert
+    const state = { aclRevision: 1, canManage: true, personal: { revision: 0, values: {} },
+      workspace: { revision: 1, formatVersion: 1, values: { timeZone: 'UTC', ...(revert && scenario.live && { defaultCurrency: 'USD' }) } } }
+    const writes: object[] = []
+    await page.route('**/api/web/{admin/,}workspace', route => {
+      if (route.request().method() === 'PUT') {
+        const data = route.request().postDataJSON()
+        writes.push(data)
+        if (data.revision !== state.workspace.revision) return route.fulfill({ status: 409, json: { error: 'workspace_conflict' } })
+        state.workspace = { ...data, revision: data.revision + 1 }
+      }
+      return route.fulfill({ json: state })
+    })
+    await page.goto('/crm/general')
+    const value = page.getByRole('combobox', { name: scenario.label })
+    const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+    await value.fill(scenario.search)
+    await page.getByRole('option', { name: new RegExp(scenario.search) }).click()
+    await expect.poll(() => channel.sessions.length).toBe(1)
+    state.workspace = { ...state.workspace, revision: 2, values: { ...state.workspace.values, [scenario.choices]: [scenario.allowed] } }
+    if (live) channel.notify('workspace')
+    else await save.click()
+    const conflict = page.getByRole('alert').filter({ hasText: 'Настройки на сервере изменились' })
+    await expect(conflict).toContainText('Ваше значение · ' + scenario.unavailable)
+    await expect(conflict.getByRole('button', { name: 'Применить к новой версии' })).toHaveCount(0)
+    expect(writes).toHaveLength(live ? 0 : 1)
+    await value.click()
+    await expect(page.getByRole('option', { name: new RegExp(scenario.search) })).toHaveCount(0)
+    if (revert) {
+      await page.getByRole('option', { name: scenario.live ? /USD/ : 'Без региона' }).click()
+      await expect(conflict).toHaveCount(0)
+      await expect(save).toBeDisabled()
+      await page.locator('a[href="/crm/settings"]').click()
+      await expect(page).toHaveURL('/crm/settings')
+      expect(writes).toHaveLength(1)
+      return
+    }
+    await page.getByRole('option', { name: new RegExp(scenario.replacement) }).click()
+    await save.click()
+    await expect(page.getByText('Настройки сохранены')).toBeVisible()
+    expect(state.workspace).toEqual({ revision: 3, formatVersion: 1, values: {
+      timeZone: 'UTC', [scenario.choices]: [scenario.allowed], [scenario.field]: scenario.allowed,
+    } })
+  })
+}
+
 test('rechecks a suspended workspace, rejects old replies and restores lost access on reconnect', async ({ page, iam }) => {
   iam.state = 'authenticated'
   // An older theme read must not confer rights removed from the workspace.

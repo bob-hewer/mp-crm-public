@@ -2512,6 +2512,7 @@ test('list sharing keeps personal and shared categories and respects invitation 
   const avatar = { id: task, width: 1, height: 1 }
   const user = { id: member, name: 'Alex Doe', avatar, canOpen: true }
   const rows = [
+    { id: member, version: 1, values: { name: 'Paused', private: true, sharingEnabled: true, members: [user] } },
     { id: list, version: 1, values: { name: 'Personal notes', private: true, sharingEnabled: null, members: [] } },
     { id: previous, version: 2, values: { name: 'Studio', private: false, sharingEnabled: null, members: [] } },
     { id: folder, version: 3, values: { name: 'Invitation', private: true } },
@@ -2542,6 +2543,11 @@ test('list sharing keeps personal and shared categories and respects invitation 
     const row = rows.find(item => item.id === key)!
     expect(req.method()).toBe('PATCH')
     expect(body.version).toBe(row.version)
+    if (key === member && row.version === 1) {
+      row.values.sharingEnabled = false
+      row.version++
+      return route.fulfill({ status: 409, json: { error: 'VERSION_CONFLICT' } })
+    }
     edits.push(body.values)
     Object.assign(row.values, body.values, body.values.members && { members: body.values.members.map(() => user) })
     row.version++
@@ -2599,9 +2605,77 @@ test('list sharing keeps personal and shared categories and respects invitation 
   await expect(sharing).toBeChecked()
   await expect(picker).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  expect(edits).toEqual([{ sharingEnabled: true }, { members: [{ id: member }] }, { sharingEnabled: true, members: [] }])
+  await open('Personal', 'Paused')
+  await dialog.getByRole('button', { name: 'Remove Alex Doe' }).click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('The data has changed')
+  await expect(sharing).not.toBeChecked()
+  await dialog.getByRole('button', { name: 'Apply to latest version' }).click()
+  await expect(dialog).toBeHidden()
+  expect(rows[0].values.sharingEnabled).toBe(false)
+  expect(edits).toEqual([{ sharingEnabled: true }, { members: [{ id: member }] }, { sharingEnabled: true, members: [] }, { members: [] }])
   await expect(menu.getByRole('button', { name: 'Invitation', exact: true })).toBeVisible()
   await expect(menu.getByRole('button', { name: 'List actions · Invitation' })).toHaveCount(0)
+})
+
+test('a list keeps the first edited revision across sessions and requires review after a concurrent rename', async ({ page, browser, iam }) => {
+  iam.state = 'authenticated'
+  await using peer = await browser.newPage()
+  await iam.attach(peer)
+  const row = { id: list, version: 1, values: { name: 'Studio', private: false } }
+  const versions: number[] = []
+  let notify!: () => void
+  for (const tab of [page, peer]) {
+    await tab.routeWebSocket('**/api/web/live', socket => socket.onMessage(() => {
+      if (tab === page) notify = () => socket.send(JSON.stringify({ type: 'update', settings: ['taskLists'] }))
+      socket.send(JSON.stringify({ type: 'ready', personal: true }))
+    }))
+    await tab.route('**/api/web/workspace', route => route.fulfill({ json: {
+      aclRevision: 1, canManage: false, workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    } }))
+    await tab.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+      items: ['Task', 'TaskList'].map(object => ({ object, navigation: false, serviceOnly: true, actions })),
+    } }))
+    await tab.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+    await tab.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+    await tab.route('**/api/web/records/TaskList/*', route => {
+      const req = route.request()
+      const key = req.url().split('/').at(-1)
+      if (key === 'schema') return route.fulfill({ json: { ...shared, object: 'TaskList',
+        fields: { name: field('name'), private: field('private', 'boolean') } } })
+      if (key === 'query') return route.fulfill({ json: { items: [row] } })
+      if (key === 'capabilities') return route.fulfill({ json: { revision: 'r', items: [{ id: list, version: row.version, actions }] } })
+      expect(req.method()).toBe('PATCH')
+      const body = req.postDataJSON()
+      versions.push(body.version)
+      if (body.version !== row.version) return route.fulfill({ status: 409, json: { error: 'VERSION_CONFLICT' } })
+      Object.assign(row.values, body.values)
+      row.version++
+      if (tab === peer) notify()
+      return route.fulfill({ json: row })
+    })
+    await tab.goto('/crm/tasks/all')
+    await tab.getByRole('button', { name: 'List actions · Studio' }).click()
+    await tab.getByRole('menuitem', { name: /Rename/ }).click()
+    await tab.getByRole('textbox', { name: 'Name', exact: true }).fill(tab === peer ? 'Remote' : 'Local')
+  }
+  await peer.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.locator('[data-shell=menu]')).toContainText('Remote')
+  const dialog = page.getByRole('dialog', { name: 'Name, icon and color' })
+  await expect(dialog.getByRole('textbox')).toHaveValue('Local')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('The data has changed')
+  await expect(dialog.getByRole('alert')).toContainText('Saved value · Remote')
+  expect(versions).toEqual([1, 1])
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByRole('textbox')).toHaveValue('Local')
+  expect(row.values.name).toBe('Remote')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('dialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Cancel' }).click()
+  await dialog.getByRole('button', { name: 'Apply to latest version' }).click()
+  await expect(dialog).toBeHidden()
+  expect(row.values.name).toBe('Local')
+  expect(versions).toEqual([1, 1, 2])
 })
 
 test('list access confirms affected assignments, supports cancellation and retries both choices', async ({ page, iam }) => {
@@ -2616,6 +2690,22 @@ test('list access confirms affected assignments, supports cancellation and retri
   const revision = 'a'.repeat(64)
   const edits: unknown[] = []
   let failed = false
+  const boardId = 'ce9100b6-47f4-4d37-b6ee-000000000007'
+  const bookings = [task, previous].map((id, index) => ({ id, version: 7 + index }))
+  await page.route('**/api/web/records/Task/query', route => {
+    const { id, fields } = route.request().postDataJSON()
+    expect(fields).toEqual(['name'])
+    return route.fulfill({ json: { items: [{ id, version: 3, values: { name: id === task ? 'Sound check' : 'Hidden title' },
+      ruleStates: { name: { visible: id === task } } }] } })
+  })
+  const roles = [list, folder]
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: {
+    items: [{ id: boardId, version: 1, values: { resources: roles.map(id => ({ id, canOpen: true })) } }],
+  } }))
+  for (const id of roles) await page.route('**/api/web/records/PlanningResource/' + id + '*', route => route.fulfill({ json: {
+    id, version: 5, values: { name: id === list ? 'Studio engineer' : 'Mixer', kind: 'person', contactId: member },
+    relationAccess: { contact: { canOpen: true } },
+  } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
     items: ['Task', 'TaskList'].map(object => ({ object, navigation: false, serviceOnly: true, actions })),
   } }))
@@ -2646,6 +2736,11 @@ test('list access confirms affected assignments, supports cancellation and retri
       failed = true
       return route.fulfill({ status: 400, json: { error: 'invalid_record', issues: [{ object: 'Task', code: 'task_assignment' }] } })
     }
+    if (key === folder) for (const booking of bookings) {
+      if (!body.assignmentResolution.rebookings?.[booking.id]) return route.fulfill({ status: 400, json: { error: 'INVALID_RECORD',
+        issues: [{ object: 'Task', id: booking.id, field: 'assignee', code: 'task_rebook',
+          params: { boardId, bookingId: booking.id, bookingVersion: booking.version } }] } })
+    }
     edits.push(body)
     Object.assign(row.values, body.values)
     row.version++
@@ -2664,7 +2759,10 @@ test('list access confirms affected assignments, supports cancellation and retri
     await expect(save).toBeDisabled()
   }
   await review('Studio')
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByText('Tasks affected (2)')).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('dialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Discard changes' }).click()
   expect(edits).toHaveLength(0)
   await review('Studio')
   await dialog.getByRole('button', { name: 'Unassign tasks' }).click()
@@ -2677,10 +2775,27 @@ test('list access confirms affected assignments, supports cancellation and retri
   await save.click()
   await expect(dialog.getByText(/The assignee cannot access this task/)).toBeVisible()
   await save.click()
+  const rebook = page.getByRole('dialog', { name: 'Rebook for the new assignee' })
+  await rebook.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog.getByText('Tasks affected (2)')).toBeVisible()
+  expect(edits).toHaveLength(1)
+  await save.click()
+  for (const [title, label] of [['Sound check', 'Mixer'], [previous, 'Studio engineer']]) {
+    await expect(rebook).toContainText(title)
+    await expect(rebook).not.toContainText('Hidden title')
+    await rebook.getByRole('combobox', { name: 'Performer' }).click()
+    await page.getByRole('option', { name: label }).click()
+    await rebook.getByRole('button', { name: 'Check and rebook' }).click()
+  }
   await expect(dialog).toBeHidden()
   expect(edits).toEqual([
     { version: 2, values: { sharingEnabled: false }, assignmentResolution: { revision, assigneeId: null } },
-    { version: 4, values: { members: [{ id: member }] }, assignmentResolution: { revision, assigneeId: member } },
+    { version: 4, values: { members: [{ id: member }] }, assignmentResolution: { revision, assigneeId: member,
+      rebookings: {
+        [task]: { booking: bookings[0], performer: { id: folder, version: 5 } },
+        [previous]: { booking: bookings[1], performer: { id: list, version: 5 } },
+      },
+    } },
   ])
 })
 

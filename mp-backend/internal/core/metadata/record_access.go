@@ -14,8 +14,9 @@ type RecordAccess struct {
 	Groups []string
 	ObjectACL
 	// A shared catalog index unless the actor has additional restrictions.
-	restricted    map[string]bool
-	personalLists bool
+	restricted     map[string]bool
+	personalLists  bool
+	taskNavigation []string
 }
 
 // Each bit denotes a predicate satisfied by THIS row. Keep fields paired with
@@ -105,6 +106,9 @@ func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attr
 		}
 		return action == "read" && (field == "board" || field == "owner" || field == "createdBy")
 	}
+	if action == "read" && d.taskNavigation != nil && matched&ScopeAll != 0 {
+		return field == "" || slices.Contains(d.taskNavigation, field)
+	}
 	for _, g := range d.Grants {
 		if g.Action != action || matched&matchingScopes(g.Scope) == 0 {
 			continue
@@ -132,6 +136,9 @@ func (d RecordAccess) Scopes(action string) RowScopes {
 	}
 	action = grantAction(action)
 	scopes := d.personalScope(action)
+	if action == "read" && d.taskNavigation != nil {
+		scopes |= ScopeAll
+	}
 	for _, grant := range d.Grants {
 		if grant.Action == action {
 			scopes |= matchingScopes(grant.Scope)
@@ -147,7 +154,7 @@ func (d RecordAccess) RequiredScopes(action string) RowScopes {
 		return ScopeAll
 	}
 	action = grantAction(action)
-	scopes := d.personalScope(action)
+	scopes := d.Scopes(action)
 	if writesField(action) {
 		scopes |= d.personalScope("read")
 	}
@@ -245,6 +252,12 @@ func (c *Catalog) RecordPermissions(object string, actor access.Membership) (Rec
 	d := RecordAccess{Admin: actor.Administrator, Groups: actor.Groups, ObjectACL: policy}
 	d.limitToRead()
 	d.personalLists = object == "TaskList" && len(roles) != 0
+	// Supply only built-in navigation fields when a task reader has no
+	// explicit structure grant. Keep the ordinary read prerequisite for
+	// writes and never widen a scope or field policy from another role.
+	if len(roles) > 0 && len(policy.Grants) == 0 {
+		d.taskNavigation = c.taskNavigationFields(object, roles)
+	}
 	// Resolve the extra object-wide permission once for all row masks.
 	if protected := c.recordFields[object].protected; protected != nil && d.Scopes(ProtectedFieldsAction)&ScopeAll == 0 {
 		d.restricted = protected
@@ -270,6 +283,30 @@ func (c *Catalog) RecordPermissions(object string, actor access.Membership) (Rec
 		d.restricted = hidden
 	}
 	return d, true
+}
+
+func (c *Catalog) taskNavigationFields(object string, roles map[string]bool) []string {
+	if object != "TaskList" && object != "TaskFolder" && object != "TaskBoard" {
+		return nil
+	}
+	canRead := func(key string) bool {
+		policy, _ := c.RecordACL(key, roles)
+		return slices.ContainsFunc(policy.Grants, func(g RoleGrant) bool { return g.Action == "read" })
+	}
+	if !canRead("Task") {
+		return nil
+	}
+	switch object {
+	case "TaskList":
+		return []string{"name", "icon", "color", "position", "private", "folder", "board"}
+	case "TaskFolder":
+		return []string{"name", "position"}
+	case "TaskBoard":
+		if canRead("Booking") && canRead("Occupancy") {
+			return []string{"name", "list", "crmObject", "resources", "autoBooking"}
+		}
+	}
+	return nil
 }
 
 // BookingExclusions intersects the exceptions of roles contributing this

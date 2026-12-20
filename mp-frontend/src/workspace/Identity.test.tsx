@@ -319,7 +319,8 @@ it('edits task management separately from task fields, restores legacy restricti
   const objects = ['TaskList', 'TaskFolder', 'TaskBoard', 'TaskStage', 'TaskType', 'PlanningResource',
     'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy']
   const policies = Object.fromEntries(objects.map(key => [key, { availableScopes: ['all', 'own'],
-    grants: key === 'TaskList' || key === 'TaskStage' ? [read, update] : [read] }]))
+    grants: key === 'TaskBoard' ? [read, ...['create', 'update', 'delete', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))] :
+      key === 'TaskList' || key === 'TaskStage' ? [read, update] : [read] }]))
   const calls = mount('Role', (url, init) => {
     if (url.endsWith('/metadata')) return Response.json({ revision, objects: [], relationTargets: [], fieldTypes: [] })
     return init.method === 'GET' ? Response.json({ revision, definition, roleId: id, policies }) :
@@ -341,6 +342,9 @@ it('edits task management separately from task fields, restores legacy restricti
   }
   await choose('Shared lists', 'No')
   await choose('Shared lists', 'Yes')
+  // A saved management grant already includes explicit read. Disabling
+  // management must retain it, even after closing and reopening the role.
+  await choose('Boards', 'No')
   await choose('Board columns', 'No')
   await choose('Resources', 'Yes')
   expect(calls.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0)
@@ -350,13 +354,14 @@ it('edits task management separately from task fields, restores legacy restricti
   expect(writes).toHaveLength(1)
   const managed = [read, ...['create', 'update', 'delete', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))]
   expect(JSON.parse(String(writes[0][1].body))).toEqual({ revision, definition, policies: {
-    TaskStage: [read], PlanningResource: managed, ResourceSection: managed, ResourceWorkingHours: managed,
+    TaskBoard: [read], TaskStage: [read], PlanningResource: managed, ResourceSection: managed, ResourceWorkingHours: managed,
   } })
 })
 
 it('saves booking exceptions independently of resource management and restores them after a temporary ban', async () => {
   const empty = { availableScopes: ['all', 'own'], grants: [] }
-  const policies = { Booking: empty, Occupancy: empty, PlanningResource: empty, ResourceSection: empty }
+  const policies = { Booking: empty, Occupancy: empty, PlanningResource: empty, ResourceSection: empty,
+    TaskList: empty, TaskBoard: empty, Task: { ...empty, grants: [{ roleId: id, action: 'read', scope: 'all' }] } }
   const calls = mount('Role', (url, init) => {
     if (url.endsWith('/metadata')) return Response.json({ revision, objects: [], relationTargets: [], fieldTypes: [] })
     if (url.endsWith('/PlanningResource/query')) return Response.json({ items: [
@@ -375,6 +380,10 @@ it('saves booking exceptions independently of resource management and restores t
   await screen.findByText('Studio')
   expect(screen.queryByRole('combobox', { name: 'Management · Studio' })).toBeNull()
   await choose('Booking', 'Yes')
+  // A temporary toggle on a blank role must leave no explicit board grant.
+  await choose('Boards', 'Yes')
+  await choose('Boards', 'No')
+  expect(screen.getByRole('combobox', { name: 'Management · Shared lists' })).toHaveTextContent('No')
   await choose('Studio', 'No')
   await choose('Booking', 'No')
   await choose('Booking', 'Yes')
@@ -506,7 +515,7 @@ async function openInvoiceMatrix(grants: Grant[], fields: FieldSummary[] = [amou
 }
 
 it('finds a field in the role field matrix and offers only narrower levels', async () => {
-  const grants = ['read', 'create', 'update'].map(action => ({ roleId: id, action, scope: 'all' }))
+  const grants: Grant[] = ['read', 'create', 'update'].map(action => ({ roleId: id, action, scope: 'all' }))
   const save = await openInvoiceMatrix(grants, [
     { key: 'name', open: true, grantActions: fieldActions },
     { key: 'cost', open: true, grantActions: fieldActions, properties: [{ path: '/settings/label', editable: true, value: 'Invoice amount' }] },
@@ -537,7 +546,7 @@ it('finds a field in the role field matrix and offers only narrower levels', asy
 
 it('keeps field matrix edits through changing and temporarily removing the object grant', async () => {
   const read: Grant = { roleId: id, action: 'read', scope: 'all', attributeAccess: { amountCurrency: 'none' } }
-  const update = { roleId: id, action: 'update', scope: 'all' }
+  const update: Grant = { roleId: id, action: 'update', scope: 'all' }
   const save = await openInvoiceMatrix([read, update])
   await click('Invoice')
   const select = async (name: string, value: string) => {
@@ -563,8 +572,8 @@ it('keeps field matrix edits through changing and temporarily removing the objec
 it('restores inheritance in the field matrix without losing an attribute restriction from a narrower grant', async () => {
   const read = { roleId: id, action: 'read' }
   const currency = { amountCurrency: 'none' } as const
-  const broad = { ...read, scope: 'all', fields: ['name'] }
-  const own = { ...read, scope: 'own', fields: ['amount'], attributeAccess: currency }
+  const broad: Grant = { ...read, scope: 'all', fields: ['name'] }
+  const own: Grant = { ...read, scope: 'own', fields: ['amount'], attributeAccess: currency }
   const save = await openInvoiceMatrix([broad, own])
   await click('Invoice')
   const amount = screen.getByRole('combobox', { name: 'Read · Invoice · amount' })
@@ -578,7 +587,7 @@ it('restores inheritance in the field matrix without losing an attribute restric
 })
 
 it('gates private fields in the field matrix and skips operations unavailable on computed and create-only fields', async () => {
-  const grants = ['read', 'create', 'update', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))
+  const grants: Grant[] = ['read', 'create', 'update', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))
   const property = (path: string, value: string | boolean) => ({ path, value, editable: false })
   await openInvoiceMatrix(grants, [
     { key: 'memo', open: true, grantActions: fieldActions, properties: [property('/settings/protected', true)] },

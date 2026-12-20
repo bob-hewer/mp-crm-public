@@ -62,8 +62,7 @@ func taskSchemas() map[string]obj {
 			"offset":        obj{"type": "integer", "minimum": 0, "maximum": 2147483647},
 			"includeTotal":  obj{"type": "boolean", "default": false, "description": "Count visible tasks in this scope before pagination."},
 		}, "scope"),
-		"TaskRebooking": object(obj{"booking": ref("VersionedID"), "performer": ref("VersionedID")}, "booking", "performer"),
-		"TaskPlan":      object(obj{"changes": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "items": object(obj{"id": id, "version": version, "rebook": ref("TaskRebooking"), "bookingBacklog": obj{"type": "boolean", "description": "Keep this task’s desired interval without creating an automatic booking."}, "values": obj{"type": "object", "minProperties": 1}}, "id", "version", "values")}}, "changes"),
+		"TaskPlan": object(obj{"changes": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "items": object(obj{"id": id, "version": version, "rebook": ref("TaskRebooking"), "bookingBacklog": obj{"type": "boolean", "description": "Keep this task’s desired interval without creating an automatic booking."}, "values": obj{"type": "object", "minProperties": 1}}, "id", "version", "values")}}, "changes"),
 		"TaskPage": object(obj{
 			"items":      obj{"type": "array", "items": ref("Record")},
 			"unseen":     obj{"type": "array", "items": id},

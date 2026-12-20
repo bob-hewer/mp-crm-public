@@ -1,14 +1,16 @@
 import { IconCalendarDue, IconCalendarWeek, IconClockExclamation, IconCheck, IconFolderOpen, IconFolderPlus, IconInbox, IconList, IconPlus, IconListCheck, IconUserCheck, IconUserMinus } from '@tabler/icons-react'
 import { hashKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
-import { getRecordFields, RecordRequestError, recordRow, request, type RecordValues } from '../records'
+import { flushSync } from 'react-dom'
+import { getRecordFields, RecordRequestError, recordRow, request, type Rebooking, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { ActionMenu, ActionSubmenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { catalogGlyph } from '../ui/CatalogIcon'
 import { ColorIconField, colorAccent } from '../ui/ColorIconField'
 import { CrmField } from '../ui/CrmField'
 import { SwitchControl } from '../ui/ValueControls'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
+import { useTaskRebooking } from './TaskRebooking'
 import { MoreButton } from '../ui/MoreButton'
 import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
@@ -223,7 +225,9 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     return result
   }
   function done(id?: string) {
-    show(undefined)
+    // Release the dialog's navigation guard before routing to the saved list.
+    if (id) flushSync(() => show(undefined))
+    else show(undefined)
     for (const key of ['task-lists', 'task-list', 'task-workspace', 'task-catalog', 'workspace-calendar', 'trash-overview']) {
       void client.invalidateQueries({ queryKey: ['crm', key] })
     }
@@ -287,41 +291,71 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
   const personal = row?.values.private === true
   const members = row?.values.members
   const sharing = !personal || (get('sharingEnabled') ?? (Array.isArray(members) && members.length > 0)) === true
-  // A background refresh must not silently rebase a pending membership replacement.
-  const [accessVersion, setAccessVersion] = useState<number>()
+  // Pin the first edited revision across all sections. Only a deliberate
+  // retry after a failed write can attach the patch to a newer revision.
+  const [baseline, pin] = useState<RecordRow>()
   const [review, setReview] = useState<{ revision: string; count: number; replacement: RelationRecord | null }>()
-  function editAccess(values: RecordValues) {
+  const rebooking = useTaskRebooking(dark, csrfToken)
+  function editValues(values: RecordValues) {
     setReview(undefined)
-    save.reset()
-    setAccessVersion(version => version ?? row?.version)
-    change(old => ({ ...old, ...values }))
+    if (!retry) save.reset()
+    pin(first => first ?? row)
+    change(old => {
+      const patch = { ...old, ...values }
+      const original = baseline ?? row
+      if (original) {
+        for (const key of Object.keys(values)) {
+          if (patch[key] === original.values[key]) delete patch[key]
+        }
+      }
+      return patch
+    })
   }
   const key = useRef<{ hash: string; id: string }>(undefined)
   const save = useMutation({
     ...quiet,
     mutationFn: async (assigneeId: string | null | undefined) => {
-      const values = { ...patch, ...('name' in patch && { name: name.trim() }),
+      // Legacy lists infer sharing from membership. Removing the last
+      // invitation should not turn the switch off. An explicit pause from
+      // another editor must survive a retry of a membership-only change.
+      const legacy = personal && row?.values.sharingEnabled === null && sharing &&
+        Array.isArray(patch.members) && !patch.members.length
+      const values = { ...(legacy && { sharingEnabled: true }), ...patch, ...('name' in patch && { name: name.trim() }),
         ...(create && can('private') && { private: command === 'createPersonal' }) }
-      const body = row ? { version: accessVersion ?? row.version, values,
-        ...(review && { assignmentResolution: { revision: review.revision, assigneeId } }),
-      } : { values }
-      const hash = hashKey([body])
-      if (key.current?.hash !== hash) key.current = { hash, id: crypto.randomUUID() }
-      try {
-        return recordRow.parse(await request('records/TaskList' + (row ? '/' + row.id : ''), {
-          method: row ? 'PATCH' : 'POST', csrfToken, body, idempotencyKey: key.current.id,
-        }))
-      } catch (error) {
-        if (access && error instanceof RecordRequestError) {
+      const rebookings: Record<string, Rebooking> = {}
+      for (;;) {
+        const body = row ? { version: baseline?.version ?? row.version, values,
+          ...(review && { assignmentResolution: { revision: review.revision, assigneeId,
+            ...(Object.keys(rebookings).length && { rebookings }),
+          } }),
+        } : { values }
+        const hash = hashKey([body])
+        if (key.current?.hash !== hash) key.current = { hash, id: crypto.randomUUID() }
+        try {
+          return recordRow.parse(await request('records/TaskList' + (row ? '/' + row.id : ''), {
+            method: row ? 'PATCH' : 'POST', csrfToken, body, idempotencyKey: key.current.id,
+          }))
+        } catch (error) {
+          if (!access || !(error instanceof RecordRequestError)) throw error
           const params = error.issues.find(issue => issue.code === 'task_list_assignments')?.params
           if (typeof params?.revision === 'string' && typeof params.count === 'number' && params.count > 0) {
             return { revision: params.revision, count: params.count, replacement: null }
           }
+          if (!assigneeId || !review || Object.keys(rebookings).length >= review.count) throw error
+          const choice = await rebooking.resolveAssignment(error, assigneeId, rebookings)
+          if (!choice) return
+          rebookings[choice.task] = choice.rebook
         }
-        throw error
       }
     },
+    onError: async error => {
+      if (!row || !(error instanceof RecordRequestError) || error.status !== 409) return
+      setReview(undefined)
+      const latest = await record.refetch()
+      if (latest.isSuccess) pin(latest.data)
+    },
     onSuccess: row => {
+      if (!row) return
       if ('revision' in row) return setReview(row)
       const lostAccess = access && !personal && !Object.keys(row.values).length
       done(create ? row.id : lostAccess ? 'all' : undefined)
@@ -342,36 +376,48 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
     return <Lifecycle dark={dark} csrfToken={csrfToken} schema={schema.data} row={row} operation="delete"
       onDismiss={close} done={() => done('all')} />
   }
-  return <Modal title={title} open onClose={() => { if (!save.isPending) close() }}>
-    <form className="grid w-md max-w-full gap-3 p-3" onSubmit={event => {
-      event.preventDefault()
-      if (disabled || review && !review.replacement) return
-      if (crm) alias({ ...entry, label: name.trim(), icon, color })
-      else save.mutate(review?.replacement?.id)
-    }}>
-      <h2 className="font-semibold">{title}</h2>
+  const retry = save.error instanceof RecordRequestError && save.error.status === 409
+  const submit = () => {
+    if (disabled || review && !review.replacement) return
+    if (crm) alias({ ...entry, label: name.trim(), icon, color })
+    else save.mutate(review?.replacement?.id)
+  }
+  return <>
+    <SettingsDialog title={title} dark={dark} onClose={close} busy={save.isPending}
+      dirty={!!Object.keys(patch).length || Object.values(invalid).some(Boolean)} cancelLabel={t('cancel')} onSubmit={submit}
+      actions={<>
+        {review && ready && editable && <ButtonControl label={text('unassignTasks')} appearance={dialogSecondary(dark)}
+          disabled={disabled} onClick={() => save.mutate(null)} />}
+        {ready && editable && <ButtonControl type="submit" label={retry ? i18n._('settings.retry') : text(create ? 'create' : 'save')}
+          appearance={{ ...primary, size: 'md' }} disabled={disabled || !!review && !review.replacement} />}
+      </>}>
       {!!error && <Alert dark={dark} tone="error" title={error instanceof RecordRequestError && error.issues.length
-        ? taskIssueText(error.issues, i18n) : problem(error)} />}
+        ? taskIssueText(error.issues, i18n) : problem(error)}
+        description={retry && can('name') && typeof row?.values.name === 'string' && 'name' in patch
+          ? i18n._('builder.serverValue') + ' · ' + row.values.name : undefined} />}
       {!ready ? !error && <ShellLoading>{t('loading')}</ShellLoading> : !editable ?
         <Alert dark={dark} tone="warning" title={t('denied')} /> : basic ? <>
           <CrmField label={text('field.name')} fieldType="short_text" widthUnits="full" dark={dark} required>
             {control => <InputControl {...control} autoFocus value={name} maxLength={128}
-              onValueChange={name => change(old => ({ ...old, name }))} />}
+              onValueChange={name => editValues({ name })} />}
           </CrmField>
           {can('icon') && can('color') && <CrmField label={text('iconColor')} fieldType="text" widthUnits="full" dark={dark}>
             {control => <ColorIconField dark={dark} label={control.label} icon={icon} color={color}
-              onChange={next => change(old => ({ ...old, icon: next.icon ?? null, color: next.color ?? null }))} />}
+              onChange={next => editValues({
+                ...next.icon !== icon && { icon: next.icon ?? null },
+                ...next.color !== color && { color: next.color ?? null },
+              })} />}
           </CrmField>}
         </> : access && row && fields ? <div className="grid min-w-0 gap-2" inert={save.isPending}>
           <CrmField label={text('field.sharingEnabled')} fieldType="boolean" standalone hideLabel widthUnits="full"
             dark={dark} disabled={!personal}>
             {control => <SwitchControl {...control} appearance={{ ...control.appearance, variant: 'none' }} checked={sharing}
-              onCheckedChange={sharingEnabled => editAccess({ sharingEnabled })} />}
+              onCheckedChange={sharingEnabled => editValues({ sharingEnabled })} />}
           </CrmField>
           <div hidden={!sharing}>
             <RecordInput dark={dark} csrfToken={csrfToken} name="members" mode="admin" relationView="tags"
               row={{ ...row, values: { ...row.values, ...patch } }} field={taskField('members', fields.members, text)}
-              onChange={values => editAccess({ ...(personal && { sharingEnabled: true }), ...values })} />
+              onChange={editValues} />
             <p className="text-sm text-muted">{text(personal ? 'personalSharingHint' : 'sharedSharingHint')}</p>
           </div>
           {review && <div className="grid gap-2 border-t border-divider pt-2">
@@ -385,14 +431,8 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
           <RecordInput key={key} dark={dark} csrfToken={csrfToken} name={key} mode="admin"
             row={{ ...row, values: { ...row.values, ...patch } }} field={taskField(key, fields[key], text)}
             onInvalid={(name, issue) => report(old => ({ ...old, [name]: issue }))}
-            onChange={values => change(old => ({ ...old, ...values }))} />)}
-      <div className="flex flex-wrap justify-end gap-2">
-        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={save.isPending} onClick={close} />
-        {review && ready && editable && <ButtonControl label={text('unassignTasks')} appearance={dialogSecondary(dark)}
-          disabled={disabled} onClick={() => save.mutate(null)} />}
-        {ready && editable && <ButtonControl type="submit" label={text(create ? 'create' : 'save')} appearance={{ ...primary, size: 'md' }}
-          disabled={disabled || !!review && !review.replacement} />}
-      </div>
-    </form>
-  </Modal>
+            onChange={editValues} />)}
+    </SettingsDialog>
+    {rebooking.dialog}
+  </>
 }

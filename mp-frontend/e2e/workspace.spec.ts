@@ -4323,7 +4323,9 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.getByText('Boris Ltd.')).toBeVisible()
 })
 
-test('a related table edits authorized cells in place and totals the complete saved membership', async ({ page }) => {
+for (const concurrent of [false, true]) test(concurrent
+  ? 'a related table highlights a concurrent change in the same live update as its own save'
+  : 'a related table edits authorized cells in place and totals the complete saved membership', async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
@@ -4355,8 +4357,9 @@ test('a related table edits authorized cells in place and totals the complete sa
       row.values.hours = 4
       row.version++
       cursor++
+      const saved = structuredClone(row)
       await response
-      return route.fulfill({ json: row })
+      return route.fulfill({ json: saved })
     }
     expect(new URL(route.request().url()).searchParams.get('relatedFields')).toBe('mentor.name')
     return route.fulfill({ json: { ...row, relatedValues: { 'mentor.name': cursor === 1 ? 'Alex' : 'Boris' } } })
@@ -4400,31 +4403,47 @@ test('a related table edits authorized cells in place and totals the complete sa
   await expect(input).toHaveValue('3')
   await input.fill('4')
   await table.getByRole('button', { name: 'Save cell' }).click()
-  // The card event refreshes the projection before PATCH returns the same
-  // version with only local attributes. The acknowledgement must keep the path.
+  // The hint arrives before the PATCH response. Its refreshed projection can
+  // already include another writer's change to the very same member.
+  const expected = concurrent ? '5' : '4'
   try {
     await expect.poll(() => patches).toBe(2)
+    if (concurrent) {
+      row.values.hours = 5
+      row.version++
+      cursor++
+    }
     publish(['people'])
     await expect(table.getByText('Boris')).toBeVisible()
-    await expect(table.locator('tfoot')).toContainText('Sum · 4')
+    await expect(table.locator('tfoot')).toContainText('Sum · ' + expected)
   } finally {
     acknowledge()
   }
   await expect(edit).toBeVisible()
   await expect(input).toHaveCount(0)
-  await expect(table.locator('tbody').getByText('4', { exact: true })).toBeVisible()
+  await expect(table.locator('tbody').getByText(expected, { exact: true })).toBeVisible()
   await expect(table.getByText('Boris')).toBeVisible()
-  await expect(table.locator('tfoot')).toContainText('Sum · 4')
+  await expect(table.locator('tfoot')).toContainText('Sum · ' + expected)
   expect(patches).toBe(2)
   expect(totals).toBe(2)
   const section = page.locator('[data-layout-section][data-crm-highlight]')
-  expect(await section.count()).toBe(0)
-  row.values.hours = 5
-  row.version++
-  cursor++
-  publish(['people'])
+  if (!concurrent) {
+    expect(await section.count()).toBe(0)
+    row.values.hours = 5
+    row.version++
+    cursor++
+    publish(['people'])
+  }
   await expect(section.getByRole('table')).toHaveAccessibleName('People')
   await expect(table.locator('tfoot')).toContainText('Sum · 5')
+  await expect(section).toHaveCount(0)
+  row.values.hours = 6
+  row.version++
+  cursor++
+  publish('reconnect')
+  await expect(table.locator('tfoot')).toContainText('Sum · 6')
+  await expect(table.locator('tbody').getByText('6', { exact: true })).toBeVisible()
+  expect(await section.count()).toBe(0)
 })
 
 test('field and section menus edit one creation setting across placements', async ({ page }) => {
@@ -5765,12 +5784,13 @@ test('card description shares one continuous draggable thumb with the outer view
   const editor = main.locator('[data-description-text]')
   const thumb = page.locator('[data-scroll-thumb=vertical]')
   await expect(editor.locator(':scope > p')).toHaveCount(75)
+  // Hover waits for the opening slide to settle before both edge measurements.
+  await editor.hover()
   const width = await editor.evaluate(el => el.clientWidth)
   const track = (await viewport.boundingBox())!
   const textBox = (await editor.boundingBox())!
   const cardOffset = () => viewport.evaluate(el => el.scrollTop)
   const inText = () => editor.evaluate(el => el.scrollTop)
-  await editor.hover()
   // Tracing on a busy runner can take longer than the 500 ms idle timer
   // between locating a thumb and measuring it. Advance time with the gesture.
   const now = Date.now()

@@ -55,6 +55,7 @@ type Node struct {
 type AssignmentResolution struct {
 	Revision   string
 	AssigneeID string
+	Rebookings map[string]Rebooking `json:",omitempty"`
 }
 
 // Rebooking confirms replacing only the synchronized allocation of a task.

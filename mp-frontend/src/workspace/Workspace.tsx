@@ -227,10 +227,10 @@ function WorkspaceContent({ session, appearance }: Props) {
   // the task workspace is disabled. It never opens the workspace itself.
   const inInbox = object === 'tasks' && taskScope === 'inbox' && (tasksEnabled || !!section)
   const assignmentID = inInbox && z.guid().safeParse(routeKey).data
-  const assignments = useAssignmentList(result.isSuccess && (inInbox || tasksEnabled && !tasks && preferences.read.isSuccess), !inInbox)
+  const assignments = useAssignmentList(result.isSuccess && (inInbox || !tasks && preferences.read.isSuccess), !inInbox)
   const hasAssignments = !!assignments.rows.length || assignments.query.hasNextPage
   const taskDirectory = visible.find(item => taskMenu(item.object))?.object
-  const taskHome = tasks || tasksEnabled && hasAssignments ? 'tasks' : taskDirectory
+  const taskHome = tasks ? 'tasks' : hasAssignments ? 'tasks/inbox' : taskDirectory
   const available: Section[] = []
   if (crmEnabled) available.push('crm')
   if (taskHome) available.push('tasks')
@@ -364,7 +364,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     }
   } else {
     if (inTasks && tasks) groups.push(...taskNavigation.groups(lists, taskDrag.list))
-    else if (tasksEnabled && (inInbox || inTasks && hasAssignments)) groups.push({
+    else if (inTasks && (hasAssignments || tasksEnabled && inInbox)) groups.push({
       id: 'task-filters', label: i18n._('tasks.Task'),
       items: [{ id: 'inbox', label: i18n._('tasks.inbox'), icon: IconInbox, select: () => go('/tasks/inbox') }],
     })

@@ -90,6 +90,19 @@ export type CurrencyDefaults = z.infer<typeof currencyDefaults>
 export type PersonalSettings = z.infer<typeof personalSettings>
 export type PhoneDefaults = z.infer<typeof phoneDefaults>
 
+export class LocaleConflict extends Error {}
+
+// Lists and defaults can be edited in different sessions. Validate their
+// merged values only for the affected pair, preserving old unrelated data.
+export function incompatibleDefaults(values: Partial<CurrencyDefaults & PhoneDefaults>, patch: object) {
+  const invalid: ('defaultCurrency' | 'defaultCountry')[] = []
+  if (('defaultCurrency' in patch || 'availableCurrencies' in patch) && values.defaultCurrency &&
+    !currencyChoices(values.availableCurrencies ?? []).includes(values.defaultCurrency)) invalid.push('defaultCurrency')
+  if (('defaultCountry' in patch || 'availableCountries' in patch) && values.defaultCountry &&
+    !availableCountry(values.availableCountries ?? [], values.defaultCountry)) invalid.push('defaultCountry')
+  return invalid
+}
+
 // Phone and currency defaults belong to the instance. Never read them from personal overrides.
 export function resolvePreferences(data?: WorkspaceSnapshot) {
   const shared = data?.workspace.values ?? {}
@@ -159,6 +172,7 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
       const values = editThemeValues(current.values, patch)
       const revision = current.revision
       const shared = layer === 'workspace'
+      if (shared && incompatibleDefaults({ ...resolvePreferences(base), ...patch }, patch).length) throw new LocaleConflict()
       const body = shared ? { values, revision, formatVersion: base.workspace.formatVersion }
         : { values, revision, workspaceRevision: base.workspace.revision }
       const result = await request(shared ? 'admin/workspace' : 'workspace/preferences', { method: 'PUT', body, csrfToken })

@@ -17,7 +17,7 @@ func editorEndpoints() []endpoint {
 		{"GET", layoutPath, "Read a shared layout and its authorized field dependencies", "200", ""},
 		{"PUT", layoutPath, "Publish a layout against the displayed layout version and catalog revision", "200", "EditorLayout"},
 		{"DELETE", layoutPath, "Remove one version of a layout", "204", ""},
-		{"POST", "/records/{object}/{id}/validate", "Check a proposed update without saving", "200", "UpdateRecord"},
+		{"POST", "/records/{object}/{id}/validate", "Check a proposed update without saving", "200", "ValidateRecord"},
 		{"POST", "/records/{object}/drafts/{id}/validate", "Check edits to a private draft without changing its revision", "200", "CheckDraft"},
 		{"POST", relationEditPath + "/validate", "Check additions and removals together without changing membership", "200", "MembershipDelta"},
 		{"POST", relationEditPath + "/delta", "Apply additions and removals atomically", "200", "MembershipDelta"},
@@ -79,6 +79,11 @@ func extendEditorSchemas(s map[string]obj) {
 	object := func(properties obj, required ...string) obj {
 		return obj{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 	}
+	// POST /validate uses the editor inputs but rejects task-only PATCH options.
+	update := s["UpdateRecord"]["properties"].(obj)
+	s["ValidateRecord"] = object(obj{
+		"version": update["version"], "values": update["values"], "related": update["related"],
+	}, "version", "values")
 	integer := obj{"type": "integer"}
 	s["ShareView"] = object(obj{"version": ref("RecordVersion"), "recipientId": ref("RecordId")}, "version", "recipientId")
 	text := obj{"type": "string"}
@@ -125,6 +130,8 @@ func extendEditorSchemas(s map[string]obj) {
 	change["key"] = obj{"oneOf": []any{catalogKey, obj{"const": ""}}, "description": "Required on creation. A key can be renamed while the catalog UUID stays fixed. Only a catalog without a key may retain the empty value."}
 	s["CatalogChange"] = object(change, "revision", "id", "name", "options")
 	field := s["RecordFieldDescription"]["properties"].(obj)
+	field["createTargets"] = obj{"type": "array", "items": text, "description": "Related objects available for creation through this field. An empty array leaves only the existing-record picker."}
+	field["allowCreateEditable"] = obj{"type": "boolean", "description": "The current manager can change the field's allowCreate setting."}
 	field["componentOnly"] = obj{"type": "boolean", "description": "Display only within its compound field. Use the original key for data, filters and calculations."}
 	field["inverseField"] = obj{"type": "string", "description": "Readable opposite field key of a paired relation. Check the target schema and row permissions before displaying the link."}
 	settings := field["settings"].(obj)["properties"].(obj)

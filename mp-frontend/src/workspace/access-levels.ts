@@ -1,4 +1,4 @@
-import { setting, type FieldSummary, type Grant, type ObjectSummary, type Policy } from './builder-model'
+import { accessLevel, setting, type FieldSummary, type Grant, type ObjectSummary, type Policy } from './builder-model'
 
 export const roleActions = ['read', 'create', 'update', 'delete', 'relate', 'assign',
   'read_feed', 'comment', 'attach', 'protected_fields']
@@ -7,7 +7,7 @@ export const roleActions = ['read', 'create', 'update', 'delete', 'relate', 'ass
 export type AccessDraft = { grants: Grant[]; baseline: Grant[] }
 export type GrantPolicy = Pick<Policy, 'grants' | 'availableScopes' | 'ownerField'>
 
-export function effectiveScope(policy: GrantPolicy, key: string) {
+export function effectiveScope(policy: GrantPolicy, key: Level): Level {
   return key === 'group' && !policy.availableScopes.includes('group') ? 'own' : key
 }
 
@@ -16,11 +16,11 @@ export function canAssign(policy: GrantPolicy, item?: ObjectSummary) {
     !!policy.ownerField && policy.ownerField !== 'createdBy' && setting(item, 'assigneeEnabled')?.value !== false
 }
 
-const order = ['none', 'own', 'group', 'all']
+const order = accessLevel.options
 const binary = (action: string) => action === 'create' || action === 'protected_fields'
 
-function widest(grants: Grant[], scope = (grant: Grant) => grant.scope) {
-  return grants.reduce((level, grant) => {
+function widest(grants: Grant[], scope: (grant: Grant) => Level = grant => grant.scope) {
+  return grants.reduce<Level>((level, grant) => {
     const next = scope(grant)
     return order.indexOf(next) > order.indexOf(level) ? next : level
   }, 'none')
@@ -33,7 +33,7 @@ export function operation(policy: GrantPolicy, role: string, action: string) {
   const scope = (key: string) => effectiveScope(policy, widest(grants.filter(grant => grant.action === key)))
   const read = scope('read')
   const enabled = action === 'read' || read !== 'none'
-  const options = binary(action) ? ['none', 'all'] : order.filter(level =>
+  const options: Level[] = binary(action) ? ['none', 'all'] : order.filter(level =>
     (level === 'none' || policy.availableScopes.includes(level)) &&
     (action === 'read' || order.indexOf(level) <= order.indexOf(read)))
   const current = scope(action)
@@ -52,7 +52,7 @@ function union(levels: Level[]): Level {
   return levels.reduce((left, right) => order.indexOf(left) > order.indexOf(right) ? left : right, 'none')
 }
 
-function limit(a: string, b: string) {
+function limit(a: Level, b: Level) {
   return order.indexOf(a) < order.indexOf(b) ? a : b
 }
 
@@ -77,7 +77,7 @@ export function fieldOperation(policy: GrantPolicy, role: string, action: string
   return { value, inherited, binary: parent.binary, enabled: inherited !== 'none', options: ['inherit', ...narrower] }
 }
 
-export function changeField(draft: AccessDraft, role: string, action: string, field: FieldSummary, scope: string): AccessDraft {
+export function changeField(draft: AccessDraft, role: string, action: string, field: FieldSummary, scope: Level | 'inherit'): AccessDraft {
   const selected = (grant: Grant) => grant.roleId === role && grant.action === action
   const baseline = draft.baseline.some(selected) ? draft.baseline : [...draft.baseline, ...draft.grants.filter(selected)]
   const key = field.key
@@ -118,7 +118,7 @@ export function changeField(draft: AccessDraft, role: string, action: string, fi
 // When two scopes are narrowed to the same level the persisted grant key
 // must remain unique. Union only the grants covering that entire level.
 // Pair each attribute with its own field before combining the grants.
-function combine(grants: Grant[], scope: string, item?: ObjectSummary): Grant {
+function combine(grants: Grant[], scope: Grant['scope'], item?: ObjectSummary): Grant {
   if (grants.length === 1) return { ...grants[0], scope }
   const { action, roleId } = grants[0]
   const result: Grant = { action, roleId, scope }
@@ -143,7 +143,7 @@ function combine(grants: Grant[], scope: string, item?: ObjectSummary): Grant {
   return result
 }
 
-export function changeOperation(policy: GrantPolicy, baseline: Grant[], role: string, action: string, scope: string, item?: ObjectSummary) {
+export function changeOperation(policy: GrantPolicy, baseline: Grant[], role: string, action: string, scope: Level, item?: ObjectSummary) {
   const selected = (grant: Grant) => grant.roleId === role && grant.action === action
   const rest = policy.grants.filter(grant => !selected(grant))
   if (scope === 'none') return rest

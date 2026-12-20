@@ -1,6 +1,6 @@
 import { hashKey } from '@tanstack/react-query'
 import { useLayoutEffect, useMemo } from 'react'
-import type { LiveRecords } from '../record-live'
+import type { LiveRecords, MemberVersions } from '../record-live'
 import { observeRecordWrites, type RecordWrite } from '../record-writes'
 import type { RecordRow } from '../records'
 import { highlight } from './highlight'
@@ -11,7 +11,7 @@ type Value = {
   attributes: readonly string[]
   cursor?: number
   write?: RecordWrite
-  member?: RecordWrite
+  members?: Set<RecordWrite>
 }
 
 function changed(previous: RecordRow, { row, field, attributes }: Value) {
@@ -26,9 +26,29 @@ function changed(previous: RecordRow, { row, field, attributes }: Value) {
   })
 }
 
+// A single hint may cover several local saves and a later edit by a peer.
+// Match the latest confirmed revision of each edited member, then check the
+// other visible members against their versions before the same refresh.
+async function changedByPeer(writes: Set<RecordWrite>, field: string, row: RecordRow, reads?: Promise<MemberVersions>) {
+  const saved = await Promise.all([...writes].map(write => write.confirmed))
+  const own = new Map<string, number>()
+  for (const member of saved) {
+    if (member) own.set(member.id, Math.max(own.get(member.id) ?? 0, member.version))
+  }
+  if (!own.size) return true
+  const versions = await reads
+  const links = row.values[field]
+  return Array.isArray(links) && links.some(link => {
+    if (!link || typeof link !== 'object' || Array.isArray(link) || !link.canOpen || typeof link.id !== 'string') return false
+    const current = versions?.get(link.id)
+    const baseline = own.get(link.id) ?? current?.before
+    return current && baseline !== undefined && current.after > baseline
+  })
+}
+
 // A mounted cell compares only confirmed projections of the same record.
 // A new selection, reconnect or virtualized remount starts a fresh baseline.
-export function useLiveHighlight(live: LiveRecords | undefined, object: string) {
+export function useLiveHighlight(live: LiveRecords | undefined, object: string, reads?: Promise<MemberVersions>) {
   const { seen, mounted } = useMemo(() => ({
     seen: new WeakMap<HTMLElement, Value>(), mounted: new Set<Value>(),
   }), [object, live?.status, live?.query, live?.selection])
@@ -43,7 +63,11 @@ export function useLiveHighlight(live: LiveRecords | undefined, object: string) 
       // and only if this field actually included the member we edited.
       const links = row.values[field]
       if (Array.isArray(links) && links.some(link => link && typeof link === 'object' &&
-        !Array.isArray(link) && link.canOpen && link.id === write.id)) value.member = write
+        !Array.isArray(link) && link.canOpen && link.id === write.id)) {
+        const writes = value.members ??= new Set()
+        writes.add(write)
+        void write.confirmed.then(saved => { if (!saved) writes.delete(write) })
+      }
     }
   }), [object, mounted])
 
@@ -56,19 +80,21 @@ export function useLiveHighlight(live: LiveRecords | undefined, object: string) 
     mounted.add(value)
     if (previous?.row.id === row.id && previous.field === field) {
       const memberChanged = previous.cursor !== cursor
-      if (!memberChanged) value.member = previous.member
+      if (!memberChanged) value.members = previous.members
       if (previous.write && previous.write.version >= row.version) value.write = previous.write
       if (previous.row.ruleStates?.[field]?.visible !== false && row.ruleStates?.[field]?.visible !== false &&
           (memberChanged || changed(previous.row, value))) {
-        const own = previous.write && previous.write.version < row.version ? previous.write :
-          memberChanged ? previous.member : undefined
-        if (!own) highlight(node)
-        else void own.confirmed.then(saved => {
-          // Several commits can arrive together. A later revision still
-          // confirms our field if the saved attributes have not changed.
-          if (saved && (own === previous.member || saved.version === row.version || !changed(saved, value))) return
-          if (node.isConnected && seen.get(node)?.row === row) highlight(node)
-        })
+        const show = () => {
+          const current = seen.get(node)
+          if (node.isConnected && current?.row === row && current.field === field && mounted.has(current)) highlight(node)
+        }
+        if (memberChanged && previous.members?.size) {
+          void changedByPeer(previous.members, field, row, reads).then(external => { if (external) show() })
+        } else if (previous.write && previous.write.version < row.version) {
+          void previous.write.confirmed.then(saved => {
+            if (!saved || saved.version !== row.version && changed(saved, value)) show()
+          })
+        } else highlight(node)
       }
     }
     return () => { mounted.delete(value) }

@@ -397,6 +397,8 @@ for (const source of ['table', 'card']) {
     const publish = await directories(page, true)
     let revision = '4'.repeat(64)
     const definition = {
+      settings: Object.fromEntries(['schema', 'automation', 'access', 'integrations', 'system']
+        .map(section => [section, { read: false, update: false }])),
       objects: { ownerField: 'createdBy', actions: Object.fromEntries(['create', 'read', 'update', 'delete',
         'assign', 'relate', 'read_feed', 'comment', 'attach', 'protected_fields'].map(action => [action, 'none'])) },
       admin: { crm: { read: true }, tasks: { read: false } }, files: {},

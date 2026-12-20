@@ -165,6 +165,10 @@ test('the calendar section uses authorized sources from Shell and opens the even
       items: [{ id, version: 3, values: { name: 'Team call' } }], order: [id], total: 1, nextCursor: '',
     },
   }))))
+  await page.route('**/api/web/tasks/contexts', route => {
+    expect(route.request().postDataJSON()).toEqual({ id, offset: 0 })
+    return route.fulfill({ json: { items: [] } })
+  })
   await event.click()
   await expect(page).toHaveURL('/crm/Task/record/' + id)
   await expect(page.getByRole('dialog', { name: 'Record', exact: true })).toBeVisible()

@@ -4108,6 +4108,22 @@
           }
         }
       },
+      "TaskRebooking": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "booking",
+          "performer"
+        ],
+        "properties": {
+          "booking": {
+            "$ref": "#/components/schemas/VersionedID"
+          },
+          "performer": {
+            "$ref": "#/components/schemas/VersionedID"
+          }
+        }
+      },
       "CreateRecord": {
         "type": "object",
         "additionalProperties": false,
@@ -4115,6 +4131,10 @@
           "values"
         ],
         "properties": {
+          "bookingBacklog": {
+            "type": "boolean",
+            "description": "Only for Task. After task_booking_busy, resubmit with true to save the requested interval without an automatic reservation. Existing bookings cannot be replaced this way."
+          },
           "id": {
             "$ref": "#/components/schemas/RecordId"
           },
@@ -4163,6 +4183,62 @@
           "values"
         ],
         "properties": {
+          "bookingBacklog": {
+            "type": "boolean",
+            "description": "Only for Task. After task_booking_busy, resubmit with true to save the requested interval without an automatic reservation. Existing bookings cannot be replaced this way."
+          },
+          "rebook": {
+            "$ref": "#/components/schemas/TaskRebooking",
+            "description": "Only for Task. Confirm the synchronized assignee change after task_rebook with the current booking and the new person's role."
+          },
+          "assignmentResolution": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "revision",
+              "assigneeId"
+            ],
+            "properties": {
+              "revision": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "assigneeId": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RecordId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rebookings": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "$ref": "#/components/schemas/RecordId"
+                },
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/TaskRebooking"
+                },
+                "description": "After each task_rebook, add the confirmation under the affected task UUID. Repeat the full list patch with a new idempotency key."
+              }
+            },
+            "description": "Only for TaskList. Repeat the access change after task_list_assignments with the returned revision. Choose an eligible user or null to clear assignments atomically.",
+            "if": {
+              "required": [
+                "rebookings"
+              ]
+            },
+            "then": {
+              "properties": {
+                "assigneeId": {
+                  "$ref": "#/components/schemas/RecordId"
+                }
+              }
+            }
+          },
           "version": {
             "$ref": "#/components/schemas/RecordVersion"
           },

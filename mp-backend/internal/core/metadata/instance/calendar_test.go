@@ -32,6 +32,9 @@ func TestManagerCalendarSwitch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if changed := preview.ChangedSettings(f.service.Snapshot()); len(changed) != 1 || changed[0] != "metadata" {
+			t.Fatalf("generated %s labels demanded extra permissions: %v", flag, changed)
+		}
 		revision, err := f.service.SubmitAs(ctx, access.Principal{}, f.accepted, docs)
 		if err != nil || revision != preview.Digest() {
 			t.Fatal("publication differs from preview", revision, err)

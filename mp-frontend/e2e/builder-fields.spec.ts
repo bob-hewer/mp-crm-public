@@ -1427,9 +1427,11 @@ for (const again of [false, true]) {
   })
 }
 
-test('two object editors merge independent choices and require review before replacing a concurrent name', async ({ page, iam }) => {
+test('two object editors merge independent choices and require review before replacing a concurrent name', async ({ page, iam, browser, baseURL }) => {
   iam.canManageTheme = true
-  const other = await page.context().newPage()
+  // Independent sessions must not exchange the first publication via BroadcastChannel.
+  await using context = await browser.newContext({ baseURL })
+  const other = await context.newPage()
   await iam.attach(other)
   await other.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
   let source: Definition = { settings: { label: 'Deal', showNavigation: true, historyEnabled: true } }
@@ -1627,9 +1629,9 @@ test('object and field access publish role rows together and keep a failed draft
   const definition = { settings: { label: 'Deal' }, fields: { cost: { type: 'integer', settings: { label: 'Cost' } } } }
   const item = savedDealEntry(definition)
   const objects = [{ ...item, fields: item.fields.map(field => ({ ...field, grantActions: ['read', 'create', 'update'] })) }]
-  const grant = (roleId: string, scope: string) => ({ roleId, scope, action: 'read' })
+  const grant = (roleId: string, scope: Policy['grants'][number]['scope']) => ({ roleId, scope, action: 'read' })
   const defaults = ['assign', 'attach', 'comment', 'create', 'delete', 'read', 'read_feed', 'relate', 'update']
-    .map(action => ({ roleId: general, action, scope: action === 'delete' ? 'own' : 'all' }))
+    .map<Policy['grants'][number]>(action => ({ roleId: general, action, scope: action === 'delete' ? 'own' : 'all' }))
   const editorRead = grant(editors, 'all')
   const initial = [...defaults, editorRead, grant(sales, 'own')]
   let acl: Policy = { revision, availableScopes: ['all', 'own'], defaultRoleId: general, grants: initial }

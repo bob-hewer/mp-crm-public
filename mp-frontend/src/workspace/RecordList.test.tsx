@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { createRecordPatcher, type RecordRow } from '../records'
 import { FieldSet } from '../ui/field-presentation'
+import { useLiveHighlight } from '../ui/live-highlight'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import { CardLayout } from './CardLayout'
@@ -1394,6 +1395,29 @@ it('keeps a confirmed field quiet when the socket batches it with a later change
   expect(screen.getByText('Mine')).not.toHaveAttribute('data-crm-highlight')
   socket.page(1, 'Remote', '', 4)
   expect(screen.getByText('Remote')).toHaveAttribute('data-crm-highlight')
+})
+
+it('excludes several local saves from one linked section refresh and detects a different changed member', async () => {
+  const row = { id: 'order', version: 1, values: { people: [first, second].map(id => ({ id, canOpen: true })) } }
+  function Section({ cursor, other }: { cursor: number; other: number }) {
+    const live = { status: 'ready' as const, rows: [row], relationCursors: new Map([['people', cursor]]) }
+    const reads = Promise.resolve(new Map([[first, { before: 1, after: cursor }], [second, { before: 1, after: other }]]))
+    const highlight = useLiveHighlight(live, 'Order', reads)
+    return <section ref={highlight(row, 'people')}>Contacts</section>
+  }
+  const { rerender } = render(<Section cursor={1} other={1} />)
+  async function save(version: number) {
+    const values = { name: 'Mine ' + version }
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ id: first, version: version + 1, values })))
+    await createRecordPatcher({ id: first, object: 'Person', csrfToken: 'session', version })(values)
+  }
+  await save(1)
+  await save(2)
+  await act(async () => rerender(<Section cursor={3} other={1} />))
+  expect(screen.getByText('Contacts')).not.toHaveAttribute('data-crm-highlight')
+  await save(3)
+  await act(async () => rerender(<Section cursor={4} other={2} />))
+  expect(screen.getByText('Contacts')).toHaveAttribute('data-crm-highlight')
 })
 
 it('distinguishes a task plan confirmation from a conflicting change while a write is pending', async ({ onTestFinished }) => {

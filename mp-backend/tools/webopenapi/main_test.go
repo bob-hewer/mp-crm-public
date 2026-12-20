@@ -19,7 +19,7 @@ func TestWebContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := doc["paths"].(obj)
-	for _, p := range []string{"/attachments", "/attachments/{id}", "/attachments/{id}/crop", "/attachments/{id}/info", "/profile/avatar", "/profile/avatar/{id}", "/documents/convert", "/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
+	for _, p := range []string{"/attachments", "/attachments/{id}", "/attachments/{id}/crop", "/attachments/{id}/info", "/profile/avatar", "/profile/avatar/{id}", "/documents/convert", "/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/admin/acl/roles/{key}/copy", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
 		if paths["/api/web"+p] == nil {
 			t.Fatalf("missing %s", p)
 		}
@@ -534,10 +534,24 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing %s on attachment download", name)
 		}
 	}
-	for _, name := range []string{"ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "SavedView", "ViewPreferences"} {
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "TaskRebooking", "ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
+	}
+	validate := op("/records/{object}/{id}/validate", "post")
+	check := schemas["ValidateRecord"]
+	if !strings.Contains(dump(validate["requestBody"]), "ValidateRecord") || check["additionalProperties"] != false ||
+		dump(check["required"]) != `["version","values"]` || len(check["properties"].(obj)) != 3 ||
+		check["properties"].(obj)["related"] == nil || public.Components.Schemas["ValidateRecord"] != nil {
+		t.Fatal("validation accepts only version, values and related records", validate, check)
+	}
+	copyRole := op("/admin/acl/roles/{key}/copy", "post")
+	if !strings.Contains(dump(copyRole["requestBody"]), "RoleCopy") || dump(copyRole["security"]) != `[{"csrf":[],"session":[]}]` ||
+		!strings.Contains(dump(copyRole["responses"].(obj)["201"]), "RecordId") || copyRole["responses"].(obj)["409"] == nil ||
+		dump(schemas["RoleCopy"]["required"]) != `["revision","key","name"]` || schemas["RoleCopy"]["additionalProperties"] != false ||
+		public.Components.Schemas["RoleCopy"] != nil {
+		t.Fatal("missing browser role copy contract", copyRole)
 	}
 	readRole := dump(op("/admin/acl/roles/{key}", "get")["responses"])
 	saveRole := dump(op("/admin/acl/roles/{key}", "put")["requestBody"])
@@ -599,6 +613,14 @@ func TestWebContract(t *testing.T) {
 	if field, ok := schemas["RecordFieldDescription"]["properties"].(obj)["inverseField"].(obj); !ok || field["type"] != "string" ||
 		public.Components.Schemas["RecordFieldDescription"]["properties"].(obj)["inverseField"] != nil {
 		t.Fatal("inverseField must be a browser-only field key")
+	}
+	fields := schemas["RecordFieldDescription"]["properties"].(obj)
+	targets, _ := fields["createTargets"].(obj)
+	editable, _ := fields["allowCreateEditable"].(obj)
+	if targets["type"] != "array" || targets["minItems"] != nil || targets["items"].(obj)["type"] != "string" ||
+		editable["type"] != "boolean" || public.Components.Schemas["RecordFieldDescription"]["properties"].(obj)["createTargets"] != nil ||
+		public.Components.Schemas["RecordFieldDescription"]["properties"].(obj)["allowCreateEditable"] != nil {
+		t.Fatal("related creation choices must be browser-only and allow an empty set")
 	}
 	delete(editor["properties"].(obj), "schedule")
 	if !strings.Contains(dump(editor["properties"].(obj)["taskFieldScopes"]), "additionalProperties") ||

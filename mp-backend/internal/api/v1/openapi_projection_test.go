@@ -345,12 +345,51 @@ func TestOpenAPITaskListAssignments(t *testing.T) {
 		ObjectActions: records.ObjectActions{Object: "TaskList", Actions: []string{"read", "update", "relate"}},
 		Fields:        map[string]integrations.Field{"sharingEnabled": {Type: "boolean", Update: true}},
 	}
-	spec, err := projectOpenAPI(integrations.Catalog{Revision: "revision", RecordRead: true, RecordWrite: true, Objects: []integrations.Object{list}})
+	task := integrations.Object{
+		ObjectActions: records.ObjectActions{Object: "Task", Actions: []string{"read", "create", "update"}},
+		Fields:        map[string]integrations.Field{"assignee": {Type: "relation", Update: true}},
+	}
+	deal := integrations.Object{ObjectActions: records.ObjectActions{Object: "Deal", Actions: []string{"read", "create", "update"}}}
+	catalog := integrations.Catalog{Revision: "revision", RecordRead: true, RecordWrite: true, Objects: []integrations.Object{list, task, deal}}
+	spec, err := projectOpenAPI(catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
 	choice := objectAt(t, spec, "components", "schemas", "UpdateRecord_TaskList", "properties", "assignmentResolution")
-	if !reflect.DeepEqual(choice["required"], []string{"revision", "assigneeId"}) || choice["additionalProperties"] != false {
+	if !reflect.DeepEqual(choice["required"], []any{"revision", "assigneeId"}) || choice["additionalProperties"] != false {
 		t.Fatal("incomplete assignment choice", choice)
+	}
+	static := objectAt(t, openAPI(t), "components", "schemas")
+	props := func(document apiMap, name string) apiMap { return objectAt(t, document, name, "properties") }
+	update := props(static, "UpdateRecord")
+	create := props(static, "CreateRecord")
+	if !reflect.DeepEqual(choice, update["assignmentResolution"]) || create["assignmentResolution"] != nil || create["rebook"] != nil ||
+		create["bookingBacklog"] == nil || update["bookingBacklog"] == nil || update["rebook"] == nil {
+		t.Fatal("unexpected static task command fields", update, create)
+	}
+	confirmations := objectAt(t, choice, "properties", "rebookings")
+	if objectAt(t, confirmations, "propertyNames")["$ref"] != "#/components/schemas/RecordId" ||
+		objectAt(t, confirmations, "additionalProperties")["$ref"] != "#/components/schemas/TaskRebooking" ||
+		confirmations["minProperties"] != float64(1) || choice["if"] == nil || choice["then"] == nil {
+		t.Fatal("invalid list rebooking contract", confirmations)
+	}
+	schemas := objectAt(t, spec, "components", "schemas")
+	for _, name := range []string{"CreateRecord_Task", "UpdateRecord_Task", "UpdateRecord_TaskList", "CreateRecord_Deal", "UpdateRecord_Deal"} {
+		fields := props(schemas, name)
+		if (fields["bookingBacklog"] != nil) != strings.HasSuffix(name, "_Task") ||
+			(fields["rebook"] != nil) != (name == "UpdateRecord_Task") ||
+			(fields["assignmentResolution"] != nil) != (name == "UpdateRecord_TaskList") {
+			t.Error("unexpected task command fields", name, fields)
+		}
+	}
+	delete(list.Fields, "sharingEnabled")
+	delete(task.Fields, "assignee")
+	restricted, err := projectOpenAPI(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas = objectAt(t, restricted, "components", "schemas")
+	if props(schemas, "UpdateRecord_Task")["rebook"] != nil || props(schemas, "UpdateRecord_TaskList")["assignmentResolution"] != nil {
+		t.Fatal("task confirmation without editable fields")
 	}
 }

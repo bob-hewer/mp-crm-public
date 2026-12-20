@@ -128,6 +128,8 @@ func TestRecordRoutesAndStrictCommands(t *testing.T) {
 		{"TaskList", `{"revision":"` + revision + `"}`},
 		{"TaskList", `{"revision":"` + revision + `","assigneeId":""}`},
 		{"TaskList", `{"revision":"invalid","assigneeId":null}`},
+		{"TaskList", `{"revision":"` + revision + `","assigneeId":null,"rebookings":{}}`},
+		{"TaskList", `{"revision":"` + revision + `","assigneeId":"` + records.NewID() + `","rebookings":{"` + records.NewID() + `":{}}}`},
 		{"Invoice", `{"revision":"` + revision + `","assigneeId":null}`},
 	} {
 		body := `{"version":1,"values":{},"assignmentResolution":` + tc.resolution + `}`

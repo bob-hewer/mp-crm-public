@@ -1,10 +1,13 @@
 package postgres
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/records"
 )
 
@@ -95,6 +98,98 @@ func TestTaskModuleProvidesPersonalListsOnly(t *testing.T) {
 	}
 	if _, err := repo.Restore(ctx, employee, "TaskList", list.ID, list.Version+1); err != nil {
 		t.Fatal("restore personal list", err)
+	}
+}
+
+func TestTaskReaderNavigationWithoutManagement(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, nil)
+	type values = map[string]any
+	actor := discussionMember(t, r, admin, "reader@example.com")
+	role := fCreate(t, r, admin, "Role", values{"name": "Reader", "key": "reader", "users": []any{values{"id": actor.SubjectID}}})
+	if err := r.publishACL(ctx, admin, "Task", records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}}); err != nil {
+		t.Fatal(err)
+	}
+	folder := fCreate(t, r, admin, "TaskFolder", values{"name": "Personal folder"})
+	guest := fCreate(t, r, admin, "TaskList", values{"name": "Invited", "private": true, "sharingEnabled": true, "position": 72, "folderId": folder.ID,
+		"members": []any{values{"id": actor.SubjectID}}})
+	fCreate(t, r, admin, "TaskList", values{"name": "Closed", "private": true, "folderId": folder.ID})
+	fCreate(t, r, admin, "TaskList", values{"name": "Restricted", "members": []any{values{"id": admin.SubjectID}}})
+	public := fCreate(t, r, admin, "TaskList", values{"name": "Common"})
+	h := replayHTTP{recordhttp.Handler{Repository: r.RecordRepository, Snapshot: r.snapshot}, actor}
+	status, body, err := h.execute(t, "POST", "/records/TaskList/query", `{"limit":200,"fields":["name","private","position","folder","icon","color"],"relatedFields":["folder.position"]}`, "")
+	if err != nil || status != 200 || !strings.Contains(body, guest.ID) || !strings.Contains(body, public.ID) ||
+		strings.Contains(body, "Closed") || strings.Contains(body, "Restricted") || strings.Contains(body, folder.ID) || strings.Contains(body, "Personal folder") {
+		t.Fatal(status, body, err)
+	}
+	row, err := r.Get(ctx, actor, "TaskList", guest.ID)
+	if err != nil || row.Values["private"] != true || row.Values["members"] != nil || row.Values["position"] != nil || row.Values["sharingEnabled"] != nil {
+		t.Fatal("guest settings", row.Values, err)
+	}
+	for _, list := range []records.Row{guest, public} {
+		_, err := r.Update(ctx, actor, "TaskList", list.ID, records.Change{Version: list.Version, Values: values{"name": "Changed"}})
+		if !errors.Is(err, records.ErrForbidden) && !errors.Is(err, records.ErrNotFound) {
+			t.Fatal("changed a list without management", err)
+		}
+	}
+}
+
+func TestTaskBookerWithoutBoardManagement(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, nil)
+	type values = map[string]any
+	actor := discussionMember(t, r, admin, "booker@example.com")
+	role := fCreate(t, r, admin, "Role", values{"name": "Booker", "key": "booker", "users": []any{values{"id": actor.SubjectID}}})
+	for _, object := range []string{"Task", "PlanningResource", "ResourceSection", "Booking", "Occupancy"} {
+		policy := records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}}
+		if object == "Booking" || object == "Occupancy" {
+			for _, action := range []string{"create", "update", "relate", "delete"} {
+				policy.Grants = append(policy.Grants, records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
+			}
+		}
+		if err := r.publishACL(ctx, admin, object, policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room := fCreate(t, r, admin, "PlanningResource", values{"name": "Room", "capacity": 1, "kind": "place", "timeZone": "UTC"})
+	board := fCreate(t, r, admin, "TaskBoard", values{"name": "Visits", "resources": []any{values{"id": room.ID}}})
+	task := fCreate(t, r, admin, "Task", values{"name": "Visit", "boardId": board.ID,
+		"start": "2026-03-02T10:00:00Z", "end": "2026-03-02T11:00:00Z", "duration": 3600})
+	h := replayHTTP{recordhttp.Handler{Repository: r.RecordRepository, Snapshot: r.snapshot}, actor}
+	status, body, err := h.execute(t, "POST", "/planning/backlog", "{}", "")
+	if err != nil || status != 200 || !strings.Contains(body, task.ID) || !strings.Contains(body, board.ID) {
+		t.Fatal("missing task in booking backlog", status, body, err)
+	}
+	if _, err := r.Update(ctx, actor, "TaskBoard", board.ID, records.Change{Version: board.Version, Values: values{"name": "Changed"}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("changed a board without management", err)
+	}
+	cmd := reservationFixture(room)
+	cmd.TaskID, cmd.TaskVersion = task.ID, task.Version
+	raw, err := json.Marshal(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Booking cannot silently grant permission to write a task schedule.
+	if _, _, err := h.execute(t, "POST", "/planning/reservations/create", string(raw), "readonly"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("reserved without task schedule rights", err)
+	}
+	if err := r.publishACL(ctx, admin, "Task", records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all"},
+		{RoleID: role.ID, Action: "update", Scope: "all", Fields: []string{"start", "end", "duration"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	status, _, err = h.execute(t, "POST", "/planning/reservations/create", string(raw), "booking")
+	if status != 201 || err != nil {
+		t.Fatal("reservation failed", status, err)
+	}
+	// An ordinary read from another role must retain its restrictions.
+	limited := fCreate(t, r, admin, "Role", values{"name": "Limited", "key": "limited", "users": []any{values{"id": actor.SubjectID}}})
+	if err := r.publishACL(ctx, admin, "TaskBoard", records.ObjectACL{Grants: []records.RoleGrant{{RoleID: limited.ID, Action: "read", Scope: "all", Fields: []string{"name"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if limitedBoard, err := r.Get(ctx, actor, "TaskBoard", board.ID); err != nil || limitedBoard.Values["name"] != "Visits" || limitedBoard.Values["resources"] != nil {
+		t.Fatal("board restriction bypassed", limitedBoard.Values, err)
 	}
 }
 

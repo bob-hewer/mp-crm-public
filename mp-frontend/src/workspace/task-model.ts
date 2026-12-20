@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query'
 import { z } from 'zod'
 import { beginWrite } from '../record-writes'
 import {
@@ -10,6 +11,11 @@ export const taskModuleObjects = new Set<string>(['Task', ...taskObjects, 'TaskS
   'PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy'])
 export type TaskObject = 'Task' | typeof taskObjects[number]
 export const taskScopes = ['inbox', 'all', 'mine', 'unassigned', 'today', 'week', 'overdue']
+
+export function refreshTaskViews(client: QueryClient) {
+  return Promise.all(['tasks', 'task-workspace', 'kanban', 'planning', 'calendar', 'workspace-calendar'].map(key =>
+    client.invalidateQueries({ queryKey: ['crm', key] })))
+}
 
 const schedule = ['start', 'end', 'deadline', 'duration', 'allDay', 'milestone', 'reminderMinutes', 'repeat',
   'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatZone', 'repeatUntil', 'afterCompletion']

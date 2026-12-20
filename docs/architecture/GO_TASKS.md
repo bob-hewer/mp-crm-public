@@ -74,6 +74,8 @@ A list editor resolves exclusions in the [list access dialog](../../mp-frontend/
 
 To confirm, repeat the same patch with a new idempotency key and a top-level `assignmentResolution` containing that `revision` and an explicit `assigneeId`. Use a user UUID to reassign or JSON `null` to clear. The [list writer](../../mp-backend/internal/postgres/task_list_assignments.go) rechecks the set and uses ordinary task batch permissions and validation for every change. A different nonempty set or task version requires a new confirmation, even at the same count. A stale list version or an obsolete confirmation for an empty set gives a conflict. The list, task changes and notifications commit together. Other commands that would leave invalid assignments fail atomically.
 
+For a replacement that needs [booking confirmation](GO_RESOURCES.md#synchronizing-the-task-assignee), add a nonempty `rebookings` map to `assignmentResolution`. Each key is the task UUID from a `task_rebook` issue and each value has the same shape as a task's `rebook`. Retry the full list patch with a new key after each choice, retaining earlier choices. The server rechecks all of them in the same transaction. Omit the map when clearing assignments. The list dialog holds the revision from the first edit across live refreshes. A conflict keeps the draft for review and an explicit retry sends just the edited fields.
+
 An unseen assignment belongs to the current assignee. Reassignment resets it. Acknowledgment requires the current version and the same assignee.
 
 ## Task relationships

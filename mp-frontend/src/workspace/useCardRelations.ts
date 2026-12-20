@@ -1,6 +1,7 @@
 import { hashKey, useQueryClient, type QueryFilters } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { LiveRecords } from '../record-live'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { LiveRecords, MemberVersions } from '../record-live'
+import type { RecordRow } from '../records'
 import { readRelationMembers } from '../relations'
 import { useSubject } from './runtime'
 import type { Schema } from './schema'
@@ -25,6 +26,13 @@ export function useCardRelations(schema: Schema, live: LiveRecords) {
   const client = useQueryClient()
   const last = useRef<LiveRecords>(undefined)
   const disconnected = useRef(false)
+  // The member refresh and PATCH acknowledgement may finish in either order.
+  // Share one result across the field placements affected by this frame.
+  const reads = useMemo(() => {
+    let finish!: (versions: MemberVersions) => void
+    const versions = new Promise<MemberVersions>(resolve => { finish = resolve })
+    return { finish, versions }
+  }, [live.status, live.selection, live.relationCursors])
   useEffect(() => {
     if (live.status === 'reconnecting') disconnected.current = true
     const row = live.rows[0]
@@ -41,7 +49,7 @@ export function useCardRelations(schema: Schema, live: LiveRecords) {
       // An event can race the initial HTTP request. Invalidating alone would
       // reuse that pending request, whose snapshot may predate the change.
       void client.cancelQueries({ ...filters, fetchStatus: 'fetching' })
-      void client.invalidateQueries(filters)
+      return client.invalidateQueries(filters)
     }
 
     // Counts and open activity panels share unversioned page keys. Refresh
@@ -72,9 +80,17 @@ export function useCardRelations(schema: Schema, live: LiveRecords) {
         if (member.canOpen && member.id) ids.add(member.id)
       }
     }
-    if (ids.size) refresh({ queryKey: ['crm', 'relation'], predicate: query => {
+    if (!ids.size) return reads.finish(new Map())
+    const filters: QueryFilters = { queryKey: ['crm', 'relation'], predicate: query => {
       const id = query.meta?.memberId
       return typeof id === 'string' && ids.has(id)
-    } })
-  }, [client, live, schema])
+    } }
+    const versions = () => new Map(client.getQueriesData<RecordRow>({ ...filters, type: 'active' })
+      .flatMap(([, member]) => member ? [[member.id, member.version] as const] : []))
+    const before = versions()
+    void refresh(filters).then(() => {
+      reads.finish(new Map([...versions()].map(([id, after]) => [id, { before: before.get(id), after }])))
+    })
+  }, [client, live, schema, reads])
+  return reads.versions
 }
