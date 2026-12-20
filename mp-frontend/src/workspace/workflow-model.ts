@@ -140,7 +140,8 @@ const definition = z.strictObject({
   parameters: parameters.optional(), trigger: trigger.optional(), button: buttonSchema.optional(), start: z.string(), nodes: z.record(workflowKey, node),
   triggerPosition: position.optional(), suppressTriggers: z.boolean().optional(), compensation: workflowKey.optional(),
 })
-export const outgoingSettings = definition.pick({ label: true, object: true, scope: true }).extend({
+export const outgoingSettings = definition.pick({ label: true, object: true, parameters: true }).extend({
+  scope: z.enum(['record', 'object', 'global']),
   trigger, http: stepFields.shape.http.unwrap(), active: z.boolean(),
   primaryDisabled: z.boolean().optional(),
   additional: z.strictObject({
@@ -157,17 +158,17 @@ export const draftSchema = z.object({
   previousVersion: z.int().positive().optional(), previousWebhook: z.boolean().optional(),
 })
 export const managedAction = z.strictObject({
-  key: workflowKey, process: workflowKey, revision: z.int().positive(), published: z.int().nonnegative(),
+  key: workflowKey, process: workflowKey.optional(), outgoingId: z.guid().optional(), outgoingLabel: z.string().optional(), revision: z.int().positive(), published: z.int().nonnegative(),
   settings: definition.pick({ label: true, object: true, placements: true, parameters: true, button: true })
     .extend({ scope: z.enum([...actionScopes, '']) }),
-})
+}).refine(item => !!item.process !== !!item.outgoingId)
 export const actionCatalog = z.object({
   items: managedAction.transform(({ settings, ...row }) => ({ ...row, ...settings, scope: settings.scope || undefined })).array(),
   nextCursor: workflowKey.optional(),
 })
 export const catalog = z.object({
   items: draftSchema.omit({ definition: true, publishedInputs: true, integrationLabels: true }).extend({
-    process: workflowKey.optional(), hasPublishedInputs: z.boolean().optional(),
+    process: workflowKey.optional(), outgoingId: z.guid().optional(), outgoingLabel: z.string().optional(), hasPublishedInputs: z.boolean().optional(),
     key: workflowKey, object: z.string(), label: z.string(),
     publishedLabel: z.string().optional(), publishedObject: z.string().optional(), pipeline: z.boolean().optional(),
     scope: z.enum(actionScopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),

@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { Link } from 'react-router'
-import type { z } from 'zod'
+import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { SettingsDialog } from '../ui/SettingsDialog'
@@ -10,17 +10,22 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { usePageAutosave } from './AutosaveNavigation'
 import { Choice } from './BuilderFields'
 import { Entry, Multiple, ObjectChoice, ParameterFields, PendingParameter, Toggle, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
+import { outgoingPath, outgoingSummary } from './integration-directory'
 import { ButtonSettings } from './WorkflowTriggerSettings'
 import { quiet, useSubject, type Screen } from './runtime'
 import type { CatalogItem } from './schema'
 import { workflowIssueLabel } from './workflow-labels'
-import { draftSchema, managedAction, scopes, workflowKey } from './workflow-model'
+import { draftSchema, managedAction, outgoingSettings, scopes, workflowKey } from './workflow-model'
 
 const endpoint = 'admin/workflow-actions/'
+const webhookPage = z.object({ items: outgoingSummary.array(), more: z.boolean() })
+const webhookTarget = outgoingSettings.pick({ object: true, scope: true, parameters: true, http: true }).extend({
+  label: z.string(), id: z.guid(),
+}).strip()
 type ManagedAction = z.infer<typeof managedAction>
 type Settings = ManagedAction['settings']
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
-  initial?: string; items: CatalogItem[]; writable: boolean; canReadGraph: boolean
+  initial?: string; outgoingId?: string; canEditOutgoing: boolean; items: CatalogItem[]; writable: boolean; canReadGraph: boolean
   close: () => void; saved: () => void
 }
 
@@ -36,23 +41,40 @@ export function WorkflowActionEditor(props: Props) {
     actions={read.isError && <ButtonControl label={t('retry')} appearance={action} onClick={() => void read.refetch()} />}>
     {read.isError ? <Alert inline tone="error" dark={dark} title={problem(read.error)} /> : <ShellLoading>{t('loading')}</ShellLoading>}
   </SettingsDialog>
-  return <ActionForm {...props} source={read.data} />
+  return <ActionForm {...props} source={read.data} writable={props.writable && (!read.data?.outgoingId || props.canEditOutgoing)} />
 }
 
-function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, close, saved }: Props & { source?: ManagedAction }) {
+function ActionForm({ dark, csrfToken, writable, canReadGraph, canEditOutgoing, outgoingId, items, source, close, saved }: Props & { source?: ManagedAction }) {
   const { w, t, action, primary, problem } = useWorkflowLabels(dark)
   const client = useQueryClient()
   const subject = useSubject()
   const [key, setKey] = useState(source?.key ?? '')
   const [process, select] = useState(source?.process ?? '')
+  const [hook, setHook] = useState(source?.outgoingId ?? (canEditOutgoing ? outgoingId : undefined))
+  const outgoing = hook !== undefined
+  const chooseHook = outgoing && !source
+  const webhooks = useInfiniteQuery({
+    ...quiet, enabled: chooseHook, queryKey: ['crm', 'outgoingTargets', subject], initialPageParam: 0,
+    queryFn: async ({ pageParam, signal }) => webhookPage.parse(await request(outgoingPath + '?offset=' + pageParam, { method: 'GET' }, signal)),
+    getNextPageParam: (page, _pages, offset) => page.more ? offset + page.items.length : undefined,
+  })
+  const selected = useQuery({
+    ...quiet, enabled: !!hook && canEditOutgoing, queryKey: ['crm', 'outgoingTarget', subject, hook],
+    queryFn: async ({ signal }) => webhookTarget.parse(await request(outgoingPath + '/' + z.guid().parse(hook), { method: 'GET' }, signal)),
+  })
+  const rule = outgoing && !selected.error ? selected.data : undefined
+  const options = webhooks.data?.pages.flatMap(page => page.items) ?? []
   const [original] = useState<Settings>(() => source?.settings ?? {
     label: '', object: items.find(item => item.navigation)?.object || items[0]?.object || '',
     scope: 'object', placements: ['button'],
   })
   const [settings, set] = useState(original)
   // Keep the object and scope in the draft when toggling global mode.
-  const [global, setGlobal] = useState(original.scope === 'global')
-  const objectScope = settings.scope === 'global' ? 'object' : settings.scope
+  const [globalProcess, setGlobal] = useState(original.scope === 'global')
+  const global = outgoing ? (rule?.scope ?? settings.scope) === 'global' : globalProcess
+  const object = rule?.object ?? settings.object
+  const objectScope = rule?.scope === 'record' ? settings.scope === 'selection' ? 'selection' : 'record'
+    : rule?.scope === 'object' || settings.scope === 'global' ? 'object' : settings.scope
   const [unfinished, count] = useState(0)
   const registerParameter = useCallback(() => {
     count(previous => previous + 1)
@@ -60,7 +82,7 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
   }, [])
   const button = settings.placements?.includes('button')
   const api = settings.placements?.includes('api')
-  const pick = !source && canReadGraph
+  const pick = !outgoing && !source && canReadGraph
   const list = useWorkflowCatalog(pick)
   const targets = !pick || list.isError ? [] : list.data?.pages.flatMap(page => page.items) ?? []
   const row = targets.find(item => item.key === process)
@@ -71,21 +93,21 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
     ...quiet, queryKey: ['crm', 'workflow', subject, process, true], enabled: needDefaults,
     queryFn: async ({ signal }) => draftSchema.parse(await request('admin/workflows/' + workflowKey.parse(process), { method: 'GET' }, signal)),
   })
-  const defaults = needDefaults && inputs.data ? (inputs.data.publishedInputs ?? inputs.data.definition).parameters : undefined
+  const defaults = outgoing ? rule?.parameters : needDefaults && inputs.data ? (inputs.data.publishedInputs ?? inputs.data.definition).parameters : undefined
   const targetScope = row?.publishedScope || row?.scope
   const incompatible = global && !!targetScope && targetScope !== 'object'
   const values: Settings = {
-    ...settings, scope: global ? 'global' : objectScope, object: global ? '' : settings.object,
+    ...settings, scope: global ? 'global' : objectScope, object: global ? '' : object,
     button: button ? settings.button : undefined, parameters: api ? settings.parameters ?? defaults : undefined,
   }
   const inputError = needDefaults && inputs.error
   const validKey = workflowKey.safeParse(key).success
-  const validProcess = workflowKey.safeParse(process).success
-  const dirty = global !== (original.scope === 'global') || settings !== original || !source && (!!key || !!process)
+  const validProcess = outgoing ? !!rule && rule.http.bodyMode !== 'changes' : workflowKey.safeParse(process).success
+  const dirty = !outgoing && global !== (original.scope === 'global') || settings !== original || !source && (!!key || !!process)
   const save = useMutation({
     ...quiet,
     mutationFn: async () => managedAction.parse(await request(endpoint + key, {
-      method: 'PUT', csrfToken, body: { revision: source?.revision ?? 0, process, settings: values },
+      method: 'PUT', csrfToken, body: { revision: source?.revision ?? 0, ...outgoing ? { outgoingId: hook } : { process }, settings: values },
     })),
     onSuccess: async () => {
       void client.invalidateQueries({ queryKey: ['crm', 'actions'] })
@@ -95,7 +117,7 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
   })
   const edit = (patch: Partial<Settings>) => { save.reset(); set(previous => ({ ...previous, ...patch })) }
   const ready = validKey && validProcess && (!pick || !!row) && !!settings.label.trim() &&
-    !incompatible && (global || !!settings.object && !!objectScope) &&
+    !incompatible && (global || !!object && !!objectScope) &&
     !!settings.placements?.length && !unfinished && (!needDefaults || !inputs.isFetching && !inputError)
   const issue = save.error instanceof RecordRequestError && save.error.workflowIssue
   const changed = dirty || unfinished > 0
@@ -104,7 +126,7 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
     dirty={changed} busy={save.isPending} cancelLabel={writable ? t('cancel') : undefined}
     actions={writable && <ButtonControl label={w('save')} appearance={primary} disabled={save.isPending || !ready || !dirty}
       onClick={() => save.mutate()} />}>
-    <p className="text-sm text-muted">{w('actionHelp')} {source && canReadGraph && !changed && !save.isPending &&
+    <p className="text-sm text-muted">{w(outgoing ? 'outgoingHelp' : 'actionHelp')} {source?.process && canReadGraph && !changed && !save.isPending &&
       <Link to={'/crm/workflows/' + source.process} className="crm-link">{w('editSteps')}</Link>}</p>
     {save.error && <Alert inline tone="error" dark={dark} title={issue ? w('invalid') : problem(save.error)}
       description={issue ? workflowIssueLabel(issue.input, w) : undefined} />}
@@ -114,7 +136,23 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
         <Entry dark={dark} label={w('actionKey')} required value={key} disabled={!!source}
           change={value => { save.reset(); setKey(value) }} issue={key && !validKey ? w('keyRules') : undefined} />
       </div>
-      {pick ? <>
+      {!source && canEditOutgoing && <Choice dark={dark} label={w('actionTarget')} value={outgoing ? 'outgoing' : 'automation'}
+        items={['automation', 'outgoing']} display={w} change={kind => {
+          setHook(kind === 'outgoing' ? '' : undefined)
+          select('')
+          setGlobal(false)
+          edit({ parameters: undefined, scope: 'object', object: original.object })
+        }} />}
+      {outgoing ? <>
+        <Choice dark={dark} label={w('outgoing')} value={hook} disabled={!!source} items={options.map(item => item.id)}
+          display={value => options.find(item => item.id === value)?.label || rule?.label || source?.outgoingLabel || value}
+          change={id => { setHook(id); edit({ parameters: undefined, scope: 'record' }) }} />
+        {rule?.http.bodyMode === 'changes' && <Alert dark={dark} tone="warning" title={w('httpIncompatible')} />}
+        {(webhooks.error || selected.error) && <Alert dark={dark} tone="error" title={problem(webhooks.error || selected.error)} />}
+        {(webhooks.hasNextPage || webhooks.error || selected.error) && <ButtonControl appearance={action}
+          disabled={webhooks.isFetching || selected.isFetching} label={webhooks.error || selected.error ? t('retry') : w('more')}
+          onClick={() => selected.error ? void selected.refetch() : webhooks.error ? void webhooks.refetch() : void webhooks.fetchNextPage()} />}
+      </> : pick ? <>
         <Choice dark={dark} label={w('automation')} value={process} items={targets.map(item => item.key)}
           display={value => {
             const item = targets.find(target => target.key === value)
@@ -131,13 +169,15 @@ function ActionForm({ dark, csrfToken, writable, canReadGraph, items, source, cl
           onClick={() => inputError ? void inputs.refetch() : list.error ? void list.refetch() : void list.fetchNextPage()} />}
       </> : <Entry dark={dark} required label={w('key')} value={process} disabled={!!source}
         change={value => { save.reset(); select(value) }} issue={process && !validProcess ? w('keyRules') : undefined} />}
-      <Toggle dark={dark} label={w('global')} value={global} change={value => { save.reset(); setGlobal(value) }} />
+      {!outgoing && <Toggle dark={dark} label={w('global')} value={global} change={value => { save.reset(); setGlobal(value) }} />}
+      {outgoing && global && <p className="text-sm text-muted">{w('global')}</p>}
       {incompatible && <Alert inline tone="warning" dark={dark} title={w('globalScope')} />}
-      {!global && <div className="grid min-w-0 gap-2.5 @min-[420px]:grid-cols-2">
-        <fieldset className="contents" disabled={pick}>
-          <ObjectChoice dark={dark} items={items} value={settings.object} change={object => edit({ object })} />
+      {!global && (!outgoing || source || rule) && <div className="grid min-w-0 gap-2.5 @min-[420px]:grid-cols-2">
+        <fieldset className="contents" disabled={pick || outgoing}>
+          <ObjectChoice dark={dark} items={items} value={object} change={object => edit({ object })} />
         </fieldset>
-        <Choice dark={dark} label={w('scope')} items={scopes} value={objectScope} display={w}
+        <Choice dark={dark} label={w('scope')} items={outgoing ? objectScope === 'object' ? ['object'] : ['record', 'selection'] : scopes}
+          disabled={outgoing && objectScope === 'object'} value={objectScope} display={w}
           change={scope => edit({ scope: scopes.find(item => item === scope) })} />
       </div>}
       <Multiple dark={dark} label={w('actionPlacement')} items={['button', 'api']} value={settings.placements ?? []}

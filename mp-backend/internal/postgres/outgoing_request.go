@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"reflect"
 	"time"
 
 	"mpcrm/internal/core/integrations"
@@ -10,6 +11,12 @@ import (
 )
 
 func (ticket outgoingTicket) validSource() bool {
+	if ticket.Source == "action" {
+		return records.ValidID(ticket.LaunchID) && ticket.EventID == 0 && (ticket.RecordID == "" && ticket.Version == 0 || records.ValidID(ticket.RecordID) && ticket.Version > 0)
+	}
+	if ticket.LaunchID != "" {
+		return false
+	}
 	if ticket.Source == "schedule" {
 		return ticket.EventID == 0 && ticket.RecordID == "" && ticket.Version == 0
 	}
@@ -19,13 +26,39 @@ func (ticket outgoingTicket) validSource() bool {
 	return (ticket.Source == "" || ticket.Source == "pipeline") && ticket.EventID > 0
 }
 
-func (t *recordTx) renderOutgoing(rule integrations.OutgoingRule, actor string, ticket outgoingTicket, started time.Time) (workflows.HTTPPayload, error) {
+func (t *recordTx) renderOutgoing(rule integrations.OutgoingRule, actor string, ticket outgoingTicket, started time.Time, sample map[string]any) (workflows.HTTPPayload, error) {
 	var empty workflows.HTTPPayload
 	d := rule.Definition()
 	f := d.InitialFrame()
 	f.Put("context.actor", "uuid", actor)
 	node := d.Nodes[d.Start]
-	if ticket.Source == "schedule" {
+	if sample != nil || ticket.Source == "test" {
+		if err := rule.Parameters.Bind(f, "input", sample); err != nil {
+			return empty, err
+		}
+		if err := t.checkWorkflowTargets(rule.Parameters, f, "input"); err != nil {
+			return empty, err
+		}
+	}
+	var caller *recordTx
+	switch ticket.Source {
+	case "test":
+		if rule.Scope != "record" {
+			return node.HTTPPayload(f, nil)
+		}
+	case "action":
+		var err error
+		caller, f, err = t.outgoingActionFrame(ticket, rule)
+		if err != nil {
+			return empty, err
+		}
+		if rule.Scope != "record" {
+			return node.HTTPPayload(f, nil)
+		}
+		if err := caller.checkOutgoingRecord(records.Ref{Object: rule.Object, ID: ticket.RecordID}, "action", rule); err != nil {
+			return empty, err
+		}
+	case "schedule":
 		if !rule.Trigger.Scheduled() {
 			return empty, records.ErrForbidden
 		}
@@ -82,6 +115,19 @@ func (t *recordTx) renderOutgoing(rule integrations.OutgoingRule, actor string, 
 			body, err = t.httpEvent(body, node.HTTP, ticket.EventID)
 		} else {
 			body, err = t.httpRecordValues(body, node.HTTP)
+			if err == nil && caller != nil && caller.actor.SubjectID != actor {
+				visible, err := caller.httpRecordValues(&workflows.HTTPRecord{Object: ref.Object, ID: ref.ID, Event: event, Timestamp: started}, node.HTTP)
+				if err != nil {
+					return empty, err
+				}
+				// A relationship or composite value can have different
+				// visible members even when both users see the same key.
+				for k, value := range body.Data {
+					if other, ok := visible.Data[k]; !ok || !reflect.DeepEqual(value, other) {
+						delete(body.Data, k)
+					}
+				}
+			}
 		}
 		if err != nil {
 			return empty, err

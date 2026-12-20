@@ -61,7 +61,7 @@ func (r *RecordRepository) OutgoingExample(ctx context.Context, p access.Princip
 			return err
 		}
 		result.Version = version
-		payload, err := t.renderOutgoing(rule, p.SubjectID, ticket, result.PreparedAt)
+		payload, err := t.renderOutgoing(rule, p.SubjectID, ticket, result.PreparedAt, input.Values)
 		if err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func (t *recordTx) exampleTicket(rule integrations.OutgoingRule, id string) (out
 		if id != "" {
 			return ticket, 0, records.ErrInvalid
 		}
-		return outgoingTicket{Source: "schedule"}, 0, nil
+		return outgoingTicket{Source: "test"}, 0, nil
 	}
 	if !records.ValidID(id) {
 		return ticket, 0, records.ErrInvalid

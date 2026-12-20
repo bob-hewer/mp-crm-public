@@ -26,7 +26,8 @@ func TestWorkflowNamedActionUpgrade(t *testing.T) {
 	}
 
 	// Recreate the preceding schema in the disposable fixture only.
-	if _, err := f.pool.Exec(ctx, `DROP TABLE `+workflowActions+`;
+	if _, err := f.pool.Exec(ctx, `DROP TABLE `+workflowActions+`,`+outgoingLaunches+`;
+		ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_action_store;
 		ALTER TABLE `+workflowRuns+` DROP COLUMN action_settings;
 		ALTER TABLE `+accountRegistration+` DROP COLUMN workflow_action_store`); err != nil {
 		t.Fatal(err)

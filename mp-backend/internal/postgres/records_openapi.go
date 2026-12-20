@@ -111,7 +111,7 @@ func (r *RecordRepository) IntegrationCatalog(ctx context.Context, p access.Prin
 		for _, object := range out.Objects {
 			readable[object.Object] = true
 		}
-		out.Actions, err = t.workflowActions(func(params workflows.Parameters) workflows.Parameters {
+		out.Actions, err = r.workflowActions(t, func(params workflows.Parameters) workflows.Parameters {
 			return catalogActionInputs(params, readable)
 		})
 		if err != nil {

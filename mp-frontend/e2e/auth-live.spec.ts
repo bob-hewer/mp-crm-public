@@ -151,6 +151,24 @@ async function checkDisabledOutgoingRule(page: Page, origin: string, marker: str
   expect((await history.json()).items).toEqual([])
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
+
+  const key = 'send' + crypto.randomUUID().replaceAll('-', '')
+  await row.getByRole('link', { name: /^(Add action|Добавить экшен)$/ }).click()
+  await dialog.getByRole('textbox', { name: /^(Name|Название)$/ }).fill(label)
+  await dialog.getByRole('textbox', { name: /^(Key|Ключ)$/ }).fill(key)
+  const write = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/workflow-actions/' + key))
+  await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+  const applied = await write
+  expect(applied.status()).toBe(200)
+  expect(await applied.json()).toMatchObject({ key, outgoingId: rule.id, published: 0,
+    settings: { object: 'ContainerSave', scope: 'record', placements: ['button'] } })
+  await expect(dialog).toHaveCount(0)
+  const catalog = await page.request.get('/api/web/actions')
+  expect(catalog.status()).toBe(200)
+  expect((await catalog.json()).items).not.toContainEqual(expect.objectContaining({ key }))
+  const unchanged = await page.request.get('/api/web/admin/outgoing/' + rule.id)
+  expect(unchanged.status()).toBe(200)
+  expect(await unchanged.json()).toEqual(rule)
 }
 
 async function checkTaskList(page: Page, name: string) {

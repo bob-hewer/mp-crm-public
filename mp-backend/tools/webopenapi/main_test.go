@@ -489,7 +489,7 @@ func TestWebContract(t *testing.T) {
 	for _, name := range []string{"CreateOutgoing", "EditOutgoing", "OutgoingRule", "PreviewOutgoing", "TestOutgoing"} {
 		fields := schemas[name]["properties"].(obj)
 		trigger := dump(fields["trigger"])
-		if strings.Contains(trigger, "webhookKey") || !strings.Contains(dump(fields["scope"]), `"object"`) {
+		if strings.Contains(trigger, "webhookKey") || !strings.Contains(dump(fields["scope"]), `"object"`) || !strings.Contains(dump(fields["scope"]), `"global"`) || fields["parameters"] == nil {
 			t.Errorf("wrong launch scope in %s", name)
 		}
 		for _, key := range []string{"conditions", "beforeFilter", "relationKey", "assigned", "task_completed", "pipeline", "dateField", "cron", "startAt"} {
@@ -511,7 +511,7 @@ func TestWebContract(t *testing.T) {
 			"additionalProperties": obj{"type": "object", "additionalProperties": false, "required": []string{"expression"},
 				"properties": obj{"expression": obj{"type": "string", "minLength": 1}}},
 		}},
-		"WorkflowAction": {"button": ref("WorkflowButton"), "inline": obj{"type": "boolean"}},
+		"WorkflowAction": {"button": ref("WorkflowButton"), "inline": obj{"type": "boolean"}, "outgoing": obj{"type": "boolean"}},
 		"WorkflowParameter": {"label": obj{"type": "string", "maxLength": 120}, "target": obj{"type": "string"},
 			"component": obj{"type": "string", "enum": []string{"currency", "duration", "email", "long_text", "multi_email", "multi_phone", "multi_url", "phone", "rich_text", "short_text", "string_array", "url"}},
 			"options":   obj{"type": "array", "maxItems": 100, "uniqueItems": true, "items": obj{"type": "string", "maxLength": 200}},
