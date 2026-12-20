@@ -132,7 +132,7 @@ function ListItem({ ref, id, group, branch, label, slot, hideContent, dragSurfac
       className={`${group ? 'border-t border-record-divider' : panel}
         ${workspace ? 'flex min-h-[69px] items-center' : ''}
         ${slot || branch?.dropParent ? 'bg-record-selection/10' : 'bg-record-row hover:bg-record-hover focus-within:bg-record-hover has-aria-checked:bg-record-selection/5'}
-        ${branch ? indent : ''} ${onOpen ? 'cursor-pointer' : ''}
+        ${branch && !workspace ? indent : ''} ${onOpen ? 'cursor-pointer' : ''}
         ${dragSurface && label !== undefined ? 'cursor-grab [&_.tag-frame]:cursor-grab' : ''}
         ${branch?.dropParent ? 'inset-ring-2 inset-ring-record-selection/70' : ''}
         ${hideContent ? '*:opacity-0' : ''}`}>
@@ -162,12 +162,14 @@ function ListGroup({ id, heading, count, summary, collapsed, onToggle, active, l
       className={workspace ? 'min-w-0 py-[3px] first:pt-0 last:pb-0' : 'min-w-min py-1.5'}>
       <div className={`${panel} overflow-clip bg-surface`}>
         <Button type="button" ref={ref} aria-expanded={!collapsed} onClick={onToggle}
-          className={`flex w-full cursor-pointer items-center gap-2 py-2 ps-2.5 pe-3 text-start font-semibold ${colorTransition}
+          className={`flex w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 py-2 ps-2.5 pe-3 text-start font-semibold ${colorTransition}
             ${active ? 'bg-record-selection/5 text-record-selection' : 'bg-record-header/60 text-record-header-ink hover:bg-record-hover'}`}>
-          <IconChevronDown aria-hidden className={`size-icon-sm shrink-0 motion-safe:transition-transform ${collapsed ? '-rotate-90' : ''}`} />
-          <span id={title} className="inline-flex min-w-0 items-center truncate [&_*]:cursor-pointer">{heading}</span>
-          <span className="rounded-full bg-record-header-ink/5 px-2 text-xs font-medium text-record-header-ink tabular-nums">{count}</span>
-          <span className="ms-auto tabular-nums">{summary}</span>
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <IconChevronDown aria-hidden className={`size-icon-sm shrink-0 motion-safe:transition-transform ${collapsed ? '-rotate-90' : ''}`} />
+            <span id={title} className="inline-flex min-w-0 items-center truncate [&_*]:cursor-pointer">{heading}</span>
+            <span className="shrink-0 rounded-full bg-record-header-ink/5 px-2 text-xs font-medium text-record-header-ink tabular-nums">{count}</span>
+          </span>
+          <span className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 tabular-nums empty:hidden">{summary}</span>
         </Button>
         <ol data-items aria-labelledby={title} hidden={collapsed && !active} className="relative">{children}</ol>
       </div>
@@ -254,8 +256,10 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
   // No drag sensors or focusable move targets are mounted in this mode.
   if (readOnly) {
     return <>
-      {groupControls}
-      {tree && branches.controls([...tree.visible].filter(node => node.children.length).map(node => node.id))}
+      {(groupControls || tree) && <div className="flex flex-wrap gap-x-2">
+        {groupControls}
+        {tree && branches.controls([...tree.visible].filter(node => node.children.length).map(node => node.id))}
+      </div>}
       <section aria-label={label} className={className}>{columns.map(column => {
         const group = grouping && column.id
         if (group && groups.collapsed.has(group)) return renderColumn(column, null, false)

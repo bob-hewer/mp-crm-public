@@ -27,6 +27,7 @@ type LineProps = {
   bottomRight?: readonly ReactNode[]
   workspace?: boolean
   endBadge?: ReactNode
+  notice?: string
   onOpen: () => void
   selection?: LineCheck
   completion?: LineCheck
@@ -54,7 +55,7 @@ function rightFields(fields?: readonly ReactNode[]) {
 }
 
 export function RecordLine({ layout, title, reference, icon, branch, detail, status, person, date, amount,
-  tags, topRight, bottomRight, workspace, endBadge, onOpen, selection, completion }: LineProps) {
+  tags, topRight, bottomRight, workspace, endBadge, notice, onOpen, selection, completion }: LineProps) {
   const name = (
     <Hint onlyOverflow content={title} trigger={
       <Button type="button" data-record-title="" className={`min-w-0 cursor-pointer truncate text-start font-medium text-role-primary
@@ -64,40 +65,47 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
   )
   const checkbox = lineCheck(selection)
   if (workspace) {
-    const belowChecks = layout === 'twoLines' && branch && (selection || completion)
-    const second = layout === 'twoLines' && (!belowChecks && branch || detail || tags)
+    const belowChecks = layout === 'twoLines' && branch && completion && !icon
+    const second = layout === 'twoLines' && (branch || detail || tags)
     const twoRows = second || bottomRight?.some(Boolean)
     // Stored pairs count from the right, behind the optional trailing badge.
-    const pairs = [1, 0].filter(i => topRight?.[i] || bottomRight?.[i])
+    const pairs = [1, 0].filter(i => i < Math.max(topRight?.length ?? 0, bottomRight?.length ?? 0))
     return <div className="@container/line min-w-0 flex-1">
       <div className="flex flex-col gap-2 @min-[640px]/line:flex-row @min-[640px]/line:items-center @min-[640px]/line:gap-[13px]">
-        <div className="flex min-w-0 items-center gap-[13px] @min-[640px]/line:contents">
-          {belowChecks ? <div className="grid shrink-0 justify-items-start">
-            <div className="flex gap-[13px]">{checkbox}{lineCheck(completion)}</div>
-            <div className="flex ps-[calc((var(--spacing-control-md)-var(--spacing-icon-sm))/2)]">{branch}</div>
-          </div> : <>{checkbox}{lineCheck(completion)}</>}
-          {icon}
-          <div className="min-w-0 flex-1 @min-[640px]/line:flex-[1.5]">
-            <div className="flex min-h-control-xs items-center gap-2">
-              {layout === 'singleLine' && branch}
-              {name}
-              {status && <span className="inline-flex max-w-2/5 shrink-0">{status}</span>}
+        {/* Indent inside the first column so depth, controls and images never resize its neighbours. */}
+        <div className="min-w-0 @min-[640px]/line:flex-[1.5]">
+          <div className="flex min-w-0 items-center gap-[13px] ps-[min(30%,calc(var(--depth,0)*var(--tree-indent,0px)))]">
+            {belowChecks ? <div className="flex shrink-0 gap-[13px] self-start">
+              {checkbox}{lineCheck(completion)}
+            </div> : <>{checkbox}{lineCheck(completion)}</>}
+            {icon}
+            <div className="min-w-0 flex-1">
+              <div className="flex min-h-control-xs items-center gap-2">
+                {layout === 'singleLine' && branch}
+                {name}
+                {status && <span className="inline-flex max-w-2/5 shrink-0">{status}</span>}
+              </div>
+              {twoRows && <div className={`mt-px min-h-control-2xs items-center gap-1.5 text-muted
+                [&_.tag-frame]:max-h-control-2xs ${second ? 'flex' : 'hidden @min-[640px]/line:flex'}`}>
+                {/* Start the disclosure under the completion glyph without widening the checkbox column. */}
+                {belowChecks ? <span className="inline-flex ms-[calc(-13px-(var(--spacing-control-md)+var(--spacing-icon-sm))/2)]">{branch}</span> : branch}
+                {detail}{tags}
+              </div>}
+              {notice && <span className="block truncate text-xs font-semibold">{notice}</span>}
             </div>
-            {twoRows && <div className={`mt-px min-h-control-2xs items-center gap-1.5 text-muted
-              [&_.tag-frame]:max-h-control-2xs ${second ? 'flex' : 'hidden @min-[640px]/line:flex'}`}>
-              {!belowChecks && branch}{detail}{tags}
-            </div>}
           </div>
         </div>
         {!!pairs.length && <div className="grid min-w-0 gap-y-1 @min-[640px]/line:contents">
           {pairs.map(i => <div key={i} className={`grid min-w-0 flex-1 items-center gap-x-[13px] gap-y-px
+            ${!topRight?.[i] && !bottomRight?.[i] ? 'hidden @min-[640px]/line:grid' : ''}
             @min-[300px]/line:grid-cols-2 @min-[640px]/line:grid-cols-1
             ${twoRows ? '@min-[640px]/line:grid-rows-[var(--spacing-control-xs)_var(--spacing-control-2xs)]' : ''}`}>
             {topRight?.[i] || <span aria-hidden className="hidden @min-[640px]/line:block" />}
             {bottomRight?.[i]}
           </div>)}
         </div>}
-        {endBadge && <span className="inline-flex max-w-full self-start @min-[640px]/line:max-w-1/5 @min-[640px]/line:self-center">{endBadge}</span>}
+        {endBadge !== undefined && <span className="inline-flex max-w-full self-start empty:hidden
+          @min-[640px]/line:w-1/8 @min-[640px]/line:justify-end @min-[640px]/line:self-center @min-[640px]/line:empty:inline-flex">{endBadge}</span>}
       </div>
     </div>
   }

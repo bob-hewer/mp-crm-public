@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { RecordRow } from '../src/records'
 import { expect, test } from './iam'
-import { expectListFit } from './workspace-fixture'
+import { columnWorkspace, expectListFit } from './workspace-fixture'
 import { expectBoardFit } from './board-layout'
 
 const task = 'ede08886-c59e-434d-bf36-30bf12e06c07'
@@ -404,6 +404,75 @@ test('the task list adds a related display field to a free slot and restores it 
   await expect(page.getByText('Product team')).toBeVisible()
 })
 
+test('task groups keep independent branches and counts across offsets and hide out-of-scope choices', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
+  ] } }))
+  const category = { ...field('category', 'enum'), settings: { label: 'Category', options: ['Production', 'Review'] } }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...schema.fields, parentTask: relation('parentTask', 'Task'), category,
+      other: { ...field('other', 'enum'), settings: { label: 'Another list', options: ['Internal'] } } },
+    taskFieldScopes: { other: 'list:' + list },
+  } }))
+  await columnWorkspace(page, {}, { 'recordViews.Task': { tabs: { list: {
+    listFields: { badge: null, endBadge: 'status', top: ['outcome'], bottom: [] },
+  } } } })
+  const rows = Array.from({ length: 54 }, (_, i) => ({
+    id: String(i).padStart(8, '0') + task.slice(8), version: 1, values: {
+      name: 'Track ' + i, outcome: 'Proof', status: 'open', category: i < 3 || i > 49 ? 'Production' : 'Review',
+      parentTaskId: [1, 3, 50].includes(i) ? '00000000' + task.slice(8) : null,
+    },
+  }))
+  await page.route('**/api/web/tasks/query', route => {
+    const { offset, limit, fields } = route.request().postDataJSON()
+    const items = rows.slice(offset, offset + limit).map(row => fields.includes('category') ? row :
+      { ...row, values: { ...row.values, category: undefined } })
+    return route.fulfill({ json: { items, ...!offset && { nextOffset: limit, unseen: [rows[1].id] } } })
+  })
+  await page.goto('/crm/tasks/all')
+  const panel = page.getByRole('tabpanel', { name: 'List' })
+  await expect(panel.getByRole('listitem')).toHaveCount(50)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'View settings' })
+  await dialog.getByRole('combobox', { name: 'Group by' }).click()
+  await expect(page.getByRole('option', { name: 'Another list' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Category' }).click()
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  const group = panel.getByRole('region', { name: 'Production' })
+  const other = panel.getByRole('region', { name: 'Review' })
+  await expect(other.getByRole('listitem').first()).toHaveAttribute('aria-level', '1')
+  await expect(group.getByRole('listitem').nth(1)).toHaveAttribute('aria-level', '2')
+  await group.getByRole('button', { name: 'Collapse subtasks Track 0 · 0/1' }).click()
+  await group.getByRole('button', { name: 'Production 3' }).click()
+  await other.getByRole('listitem').last().scrollIntoViewIfNeeded()
+  await expect(group.getByRole('button', { name: 'Production 7', expanded: false })).toBeVisible()
+  await expect(group).toHaveCount(1)
+  await group.getByRole('button', { name: 'Production 7' }).click()
+  await expect(group.getByRole('listitem')).toHaveCount(5)
+  await group.getByRole('button', { name: 'Expand subtasks Track 0 · 0/2' }).click()
+  await expect(group.getByRole('listitem')).toHaveCount(7)
+  const titleX = async (name: string) => (await group.getByRole('button', { name, exact: true }).boundingBox())!.x
+  expect(await titleX('Track 1') - await titleX('Track 0')).toBe(14)
+  const nested = group.getByRole('listitem').nth(1)
+  await expect(nested.getByText('New assignment')).toBeVisible()
+  for (const text of ['Proof', 'Open']) {
+    const start = async (row: Locator) => (await row.getByText(text, { exact: true }).boundingBox())!.x
+    expect(await start(nested)).toBe(await start(group.getByRole('listitem').first()))
+  }
+  await expect(group.getByRole('listitem').nth(2)).toHaveAttribute('data-parent', rows[0].id)
+  await expect(group.getByRole('listitem').nth(2)).not.toHaveAttribute('tabindex')
+  await page.setViewportSize({ width: 390, height: 820 })
+  expect(await titleX('Track 1') - await titleX('Track 0')).toBe(8)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Show flat list' }).click()
+  await expect(group.getByRole('listitem').nth(2)).not.toHaveAttribute('aria-level')
+  await page.reload()
+  await expect(group.getByRole('button', { name: 'Production 3 Loaded rows only' })).toBeVisible()
+  await expect(group.getByRole('listitem').nth(1)).not.toHaveAttribute('aria-level')
+})
+
 test('nested tasks use only visible list thumbnails and keep the chosen appearance after reload', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const photo = { ...field('photo', 'image'), settings: { mode: 'cover' } }
@@ -459,7 +528,7 @@ test('nested tasks use only visible list thumbnails and keep the chosen appearan
   for (const [index, title] of ['Review', 'Ship'].entries()) {
     const row = rows.nth(index + 1)
     const button = row.getByRole('button', { name: title, exact: true })
-    expect((await button.boundingBox())!.x - (await row.boundingBox())!.x).toBe(15)
+    expect((await button.boundingBox())!.x - (await row.boundingBox())!.x).toBe(index ? 15 : 29)
   }
   await page.setViewportSize({ width: 375, height: 800 })
   await expect(rows.nth(1)).toBeInViewport({ ratio: 1 })
@@ -1643,10 +1712,11 @@ test('a private list uses real task drafts, eligible members, predecessor previe
 
 test('task list drops preview the server order and parent together and survive a reload', async ({ page, iam }) => {
   iam.state = 'authenticated'
+  await columnWorkspace(page)
   type Change = { id: string; version: number; values: { position?: number; parentTaskId?: string | null } }
   const rows = [task, previous, member].map((id, i) => ({
     id, version: 3, values: { name: ['First', 'Second', 'Third'][i], listId: list, status: 'open',
-      parentTaskId: null as string | null, position: 10 * (i + 1) },
+      category: i ? 'Review' : 'Production', parentTaskId: null as string | null, position: 10 * (i + 1) },
   }))
   const project = (row: typeof rows[number]) => ({ ...row, values: { ...row.values,
     parentTaskName: rows.find(item => item.id === row.values.parentTaskId)?.values.name ?? null },
@@ -1661,6 +1731,7 @@ test('task list drops preview the server order and parent together and survive a
       case 'GET records': return send({ revision: 'r', items: [{ object: 'Task', actions, navigation: true }] })
       case 'GET records/Task/schema': return send({ ...schema, fields: {
         ...schema.fields, parentTask: relation('parentTask', 'Task'), position: field('position', 'integer'),
+        category: { ...field('category', 'enum'), settings: { label: 'Category', options: ['Production', 'Review'] } },
       } })
       case 'POST records/Task/capabilities':
         return send({ revision: 'r', items: rows.map(({ id, version }) => ({ id, version, actions: id === previous ? ['read'] : actions })) })
@@ -1727,7 +1798,8 @@ test('task list drops preview the server order and parent together and survive a
   await third.press('Space')
   await page.keyboard.press('ArrowRight')
   await expect(third).toHaveAttribute('data-parent', task)
-  await expect(third).toHaveCSS('margin-inline-start', '14px')
+  const checkX = async (row: Locator) => (await row.getByRole('checkbox').boundingBox())!.x
+  await expect.poll(async () => await checkX(third) - await checkX(first)).toBe(14)
   await page.keyboard.press('Enter')
   await expect(dialog).toContainText('Parent task')
   await expect(dialog).toContainText('First')
@@ -1758,6 +1830,33 @@ test('task list drops preview the server order and parent together and survive a
   await expect.poll(order).toEqual([task, previous, member])
   expect(rows[2].values.parentTaskId).toBe(task)
   expect(commits).toBe(3)
+
+  // The child is displayed as a root in Review. Reordering that group
+  // must not detach the link to its parent in Production.
+  const options = page.getByRole('button', { name: 'View options' })
+  await options.click()
+  await page.getByRole('menuitem', { name: 'Show hierarchy' }).click()
+  await expect(third).toHaveAttribute('data-parent', task)
+  await options.click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await settings.getByRole('combobox', { name: 'Group by' }).click()
+  await page.getByRole('option', { name: 'Category' }).click()
+  await settings.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.getByRole('region', { name: 'Review' }).getByRole('listitem')).toHaveCount(2)
+  await expect(third).toHaveAttribute('aria-level', '1')
+  await expect(third).toHaveAttribute('tabindex', '0')
+  await expect(item(previous)).not.toHaveAttribute('tabindex')
+  await third.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect.poll(order).toEqual([task, member, previous])
+  await page.keyboard.press('Enter')
+  await expect(dialog).toContainText('Position')
+  expect(preview).toEqual([{ id: member, version: 6, values: { position: expect.any(Number) } }])
+  await apply.click()
+  await expect.poll(order).toEqual([task, member, previous])
+  expect(rows[2].values.parentTaskId).toBe(task)
+  expect(commits).toBe(4)
 })
 
 async function liveTaskCard(page: Page, row: { id: string; version: number; values: { name: string } }, fields: typeof schema.fields) {

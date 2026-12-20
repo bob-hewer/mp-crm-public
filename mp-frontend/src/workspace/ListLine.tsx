@@ -13,15 +13,15 @@ import { defaultAppearance } from '../ui/control-appearance'
 import { RecordLine } from '../ui/records/RecordLine'
 import { displayValues } from './display-path'
 import { localDateTime, useFieldDisplay } from './field-display'
-import { listModel, type ListFields } from './list-model'
+import { listGrouping, listModel, type ListFields } from './list-model'
 import { PreferencesContext } from './preferences'
-import type { galleryImage } from './record-view-settings'
+import type { galleryImage, ViewSettings } from './record-view-settings'
 import { useLabels } from './runtime'
 import { RecordInput } from './RecordInput'
 import { catalogOnly, label, options, type FieldInfo, type Schema } from './schema'
 import { useCardDisplay } from './useCardRelations'
 
-type Props = Pick<ComponentProps<typeof RecordLine>, 'layout' | 'title' | 'onOpen' | 'branch' | 'selection' | 'completion'> & {
+type Props = Pick<ComponentProps<typeof RecordLine>, 'layout' | 'title' | 'onOpen' | 'branch' | 'selection' | 'completion' | 'notice'> & {
   row: RecordRow
   dark: boolean
   schema?: Schema
@@ -62,6 +62,33 @@ export function RecordPriority({ dark, raw, field }: { dark: boolean; raw: unkno
     label={choice?.label} color={choice?.color} icon={choice?.icon} />
 }
 
+function listBadge(dark: boolean, text: string, color?: string, icon?: string) {
+  return <Tag label={text} shape="badge" accent={color}
+    leading={icon ? <CatalogIcon name={icon} /> : color && <span className="m-auto block size-1.5 rounded-full bg-current" />}
+    appearance={{ dark, border: defaultAppearance.border, size: 'xs', variant: 'soft', tone: 'accent' }} />
+}
+
+export function useListGrouping(dark: boolean, schema: Schema | undefined,
+  { listGroupBy, listGroupSum }: Pick<ViewSettings, 'listGroupBy' | 'listGroupSum'>, partial: boolean) {
+  const { t, i18n } = useLabels(dark)
+  if (!schema) return
+  const groups = listGrouping(schema, listGroupBy, i18n._('board.emptyValue'), t('listGroupUnavailable'),
+    listGroupSum ? { field: listGroupSum, locale: i18n.locale } : undefined)
+  if (!groups) return
+  const caption = groups.summary && listGroupSum ? label(listGroupSum, schema.fields[listGroupSum]) : undefined
+  return {
+    ...groups, expandAllLabel: t('expandGroups'), collapseAllLabel: t('collapseGroups'),
+    heading: (row: RecordRow) => listBadge(dark, groups.heading(row), groups.color(row)),
+    summary: (rows: readonly RecordRow[]) => {
+      const sum = groups.summary?.(rows)
+      return <>
+        {partial && <span className="text-xs font-normal whitespace-normal text-muted">{t('listLoadedOnly')}</span>}
+        {sum && <span className="truncate" title={caption}>{sum}</span>}
+      </>
+    },
+  }
+}
+
 export function ListLine({ row, dark, schema, fields, image, csrfToken, access, onTagsSaved, ...line }: Props) {
   const { i18n } = useLabels(dark)
   const display = useFieldDisplay()
@@ -95,9 +122,7 @@ export function ListLine({ row, dark, schema, fields, image, csrfToken, access, 
     if (!text) return null
     if (badge) {
       const item = field && options(field).find(option => option.key === (model.priority === key && raw === null ? 'normal' : raw))
-      return <Tag label={text} shape="badge" accent={item?.color}
-        leading={item?.icon ? <CatalogIcon name={item.icon} /> : item?.color && <span className="m-auto block size-1.5 rounded-full bg-current" />}
-        appearance={{ dark, border: defaultAppearance.border, size: 'xs', variant: 'soft', tone: 'accent' }} />
+      return listBadge(dark, text, item?.color, item?.icon)
     }
     const caption = field ? label(key, field) : i18n._('tasks.field.' + key)
     return <Hint onlyOverflow content={caption + ' ' + text} trigger={
@@ -112,7 +137,7 @@ export function ListLine({ row, dark, schema, fields, image, csrfToken, access, 
   const showTags = line.layout === 'twoLines' && model.detail === model.tags
   const thumbnail = image && fields?.image && fields.image !== 'none' && visible(image.field)
     ? recordAvatar(line.title, row[image.mode]) : undefined
-  return <RecordLine {...line} workspace status={content(model.status, true)} endBadge={content(model.endBadge, true)}
+  return <RecordLine {...line} workspace status={content(model.status, true)} endBadge={model.endBadge && content(model.endBadge, true)}
     icon={thumbnail && <ControlAvatar avatar={thumbnail}
       className={`size-[36px] text-(color:--shell-avatar) ${fields?.image === 'cover' ? 'rounded-md!' : ''}`} />}
     detail={!showTags && line.layout === 'twoLines' && content(model.detail)}
