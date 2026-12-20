@@ -77,8 +77,8 @@ function Exceptions({ row, dark }: { row: AccessRow; dark: boolean }) {
 
 type ManagementRow = { key: string; name: string; enabled: boolean; details?: ReactNode; change?: (next: boolean) => void }
 
-export function AccessMatrix({ rows, dark, heading, management = [] }: {
-  rows: AccessRow[]; dark: boolean; heading: string; management?: ManagementRow[]
+export function AccessMatrix({ rows, dark, heading, field, emptyLabel, management = [] }: {
+  rows: AccessRow[]; dark: boolean; heading: string; field?: FieldSummary; emptyLabel?: string; management?: ManagementRow[]
 }) {
   const { action, b, input, i18n } = useBuilderLabels(dark)
   const [query, search] = useState('')
@@ -88,7 +88,7 @@ export function AccessMatrix({ rows, dark, heading, management = [] }: {
   const manage = i18n._('identity.matrix.manage')
   const services = management.filter(row => includes(row.name, row.key))
   const matches = rows.flatMap(row => {
-    const fields = (row.item?.fields ?? []).filter(field => field.grantActions?.includes('read'))
+    const fields = field ? [] : (row.item?.fields ?? []).filter(field => field.grantActions?.includes('read'))
     const found = pattern ? fields.filter(field => includes(caption(field), field.key)) : []
     if (!includes(row.name, row.key) && !found.length) return []
     const open = expanded[row.key] ?? (found.length > 0)
@@ -123,9 +123,9 @@ export function AccessMatrix({ rows, dark, heading, management = [] }: {
                   onClick={() => expand({ ...expanded, [row.key]: !open })} />}
                 {row.name}
               </div>
-              {!row.change && <Exceptions row={row} dark={dark} />}
+              {!field && !row.change && <Exceptions row={row} dark={dark} />}
             </th>
-            {cells(row)}
+            {cells(row, field)}
           </tr>
           {visible.map(field => <tr key={field.key} className="group">
             <th scope="row" className={`${rowHeading} pl-10 font-normal`}>
@@ -136,7 +136,7 @@ export function AccessMatrix({ rows, dark, heading, management = [] }: {
           </tr>)}
         </Fragment>)}</tbody>
       </table>
-    </div> : !services.length && <p className="text-muted">{i18n._('identity.empty')}</p>}
+    </div> : !services.length && <p className="text-muted">{emptyLabel ?? i18n._('identity.empty')}</p>}
     {!!services.length && <div className="max-h-[max(10rem,calc(100dvh-18rem))] max-w-xl overflow-auto rounded-md border border-divider">
       <table aria-label={manage} className="w-full border-separate border-spacing-0 text-start text-sm">
         <thead><tr>

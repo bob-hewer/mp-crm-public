@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 import { saveDeal, savedDealEntry } from './object-save'
 import type { Layout } from '../src/workspace/schema'
-import type { Definition, Manager } from '../src/workspace/builder-model'
+import type { Definition, Manager, Policy } from '../src/workspace/builder-model'
 
 const revision = 'a'.repeat(64)
 
@@ -1560,7 +1560,8 @@ async function editDeal(page: Page, ...responses: (ReturnType<typeof gate> & { f
     format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
   } }))
   await page.goto('/crm/settings/Deal')
-  return { writes: () => writes, toggle: (name: string) => page.getByRole('switch', { name, exact: true }) }
+  return { version: () => version, publish: (next: string) => { version = next },
+    writes: () => writes, toggle: (name: string) => page.getByRole('switch', { name, exact: true }) }
 }
 
 test('leaving the object editor for the profile waits for the latest queued edit', async ({ page }) => {
@@ -1613,6 +1614,103 @@ test('a failed departure keeps both object edits for retry without replaying the
   }
 })
 
+test('object and field access publish role rows together and keep a failed draft for retry', async ({ page }) => {
+  const general = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const editors = '4abec4d7-68b2-48b9-bfd0-0960e980bed5'
+  const sales = '91c9a09e-0727-425c-b9fc-ad7fa5b9689b'
+  const definition = { settings: { label: 'Deal' }, fields: { cost: { type: 'integer', settings: { label: 'Cost' } } } }
+  const item = savedDealEntry(definition)
+  const objects = [{ ...item, fields: item.fields.map(field => ({ ...field, grantActions: ['read', 'create', 'update'] })) }]
+  const grant = (roleId: string, scope: string) => ({ roleId, scope, action: 'read' })
+  const initial = [grant(general, 'all'), grant(editors, 'all'), grant(sales, 'own')]
+  let acl: Policy = { revision, availableScopes: ['all', 'own'], defaultRoleId: general, grants: initial }
+  const writes: Policy[] = []
+  await page.route('**/admin/metadata', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { revision: acl.revision, objects, fieldTypes: [], relationTargets: [] } })
+  })
+  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition }, records: [],
+  } }))
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [
+    { id: general, version: 1, values: { name: 'General' } },
+    { id: editors, version: 1, values: { name: 'Editors' } },
+    { id: sales, version: 1, values: { name: 'Sales' } },
+  ] } }))
+  await page.route('**/admin/acl/Deal', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: acl })
+    expect(req.method()).toBe('PUT')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = req.postDataJSON()
+    expect(body.revision).toBe(acl.revision)
+    writes.push(body)
+    if (writes.length === 1) return route.fulfill({ status: 503, json: { error: 'acl_unavailable' } })
+    acl = { ...body, revision: String(writes.length).repeat(64) }
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/crm/settings/Deal')
+  const access = page.getByRole('tab', { name: 'Access', exact: true })
+  await access.click()
+  const table = page.getByRole('table', { name: 'Role permissions' })
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  const fields = page.getByRole('tab', { name: 'Fields', exact: true })
+  const read = (name: string) => table.getByRole('combobox', { name: 'Read · ' + name, exact: true })
+  const choose = (name: string) => page.getByRole('option', { name, exact: true }).click()
+  await expect(table.getByRole('rowheader')).toHaveText(['Editors', 'General', 'Sales'])
+  await expect(table.getByRole('row', { name: /General/ }).getByRole('combobox')).toHaveCount(0)
+  await read('Sales').click()
+  await choose('All')
+  await table.getByRole('button', { name: 'Editors' }).click()
+  await read('Editors · Cost').click()
+  await choose('Own')
+  await fields.click()
+  await page.getByRole('dialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Cancel' }).click()
+  await expect(read('Editors · Cost')).toHaveText('Own')
+  expect(writes).toHaveLength(0)
+  await save.click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(read('Sales')).toHaveText('All')
+  await expect(read('Editors · Cost')).toHaveText('Own')
+  expect(acl.grants).toEqual(initial)
+  await save.click()
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toEqual(writes[0])
+  expect(acl.grants).toEqual([initial[0], { ...initial[1], fieldAccess: { cost: 'own' } }, grant(sales, 'all')])
+
+  await fields.click()
+  await page.getByRole('row', { name: /Cost/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Cost' })
+  await page.setViewportSize({ width: 390, height: 640 })
+  const name = dialog.getByRole('textbox', { name: 'Field name' })
+  await name.fill('Amount')
+  await dialog.getByRole('tab', { name: 'Access' }).click()
+  await expect(save).toBeInViewport({ ratio: 1 })
+  await expect(table.getByRole('rowheader')).toHaveText(['Editors', 'General', 'Sales'])
+  await expect(read('Editors · Cost')).toHaveText('Own')
+  await read('Editors · Cost').click()
+  await choose('Same as object')
+  await read('Sales · Cost').click()
+  await choose('No')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('dialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Cancel' }).click()
+  expect(writes).toHaveLength(2)
+  await expect(read('Sales · Cost')).toHaveText('No')
+  await save.click()
+  await expect.poll(() => writes.length).toBe(3)
+  await expect(save).toBeDisabled()
+  expect(acl.grants).toEqual([initial[0], initial[1], { ...grant(sales, 'all'), fieldAccess: { cost: 'none' } }])
+  await dialog.getByRole('tab', { name: 'Settings' }).click()
+  await expect(name).toHaveValue('Amount')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await access.click()
+  await table.getByRole('button', { name: 'Sales' }).click()
+  await expect(read('Sales · Cost')).toHaveText('No')
+})
+
 test('discarding a failed permissions write clears the guard for tabs and the object directory', async ({ page }) => {
   const saves = [gate(), gate()]
   let count = 0
@@ -1628,12 +1726,10 @@ test('discarding a failed permissions write clears the guard for tabs and the ob
   await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [{ id: '4abec4d7-68b2-48b9-bfd0-0960e980bed5', version: 1, values: { name: 'Sales' } }] } }))
   await editDeal(page)
   for (const [index, save] of saves.entries()) {
-    await page.getByRole('tab', { name: 'Permissions' }).click()
-    await page.getByRole('combobox', { name: 'Role' }).click()
-    await page.getByRole('option', { name: 'Sales' }).click()
-    await page.getByRole('combobox', { name: 'Read', exact: true }).click()
-    await page.getByRole('option', { name: 'All records' }).click()
-    await page.getByRole('button', { name: 'Save permissions' }).click()
+    await page.getByRole('tab', { name: 'Access' }).click()
+    await page.getByRole('combobox', { name: 'Read · Sales', exact: true }).click()
+    await page.getByRole('option', { name: 'All', exact: true }).click()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect.poll(() => count).toBe(index + 1)
     if (index) await page.getByRole('button', { name: 'Object manager' }).click()
     else await page.getByRole('tab', { name: 'Fields', exact: true }).click()
@@ -1658,6 +1754,7 @@ test('object permissions survive a cancelled search and release navigation once 
     if (route.request().method() === 'PUT') {
       expect(route.request().postDataJSON().grants).toEqual([grant])
       await save.promise
+      publish('e'.repeat(64))
       saved = true
       return route.fulfill({ status: 204 })
     }
@@ -1666,49 +1763,43 @@ test('object permissions survive a cancelled search and release navigation once 
     } })
   })
   await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [{ id: '4abec4d7-68b2-48b9-bfd0-0960e980bed5', version: 1, values: { name: 'Sales' } }] } }))
-  await editDeal(page)
-  await page.getByRole('tab', { name: 'Permissions' }).click()
-  const chooseRole = async () => {
-    await page.getByRole('combobox', { name: 'Role' }).click()
-    await page.getByRole('option', { name: 'Sales' }).click()
-  }
-  await chooseRole()
-  const read = page.getByRole('combobox', { name: 'Read', exact: true })
+  const { publish } = await editDeal(page)
+  await page.getByRole('tab', { name: 'Access' }).click()
+  const read = page.getByRole('combobox', { name: 'Read · Sales', exact: true })
   await read.click()
-  await page.getByRole('option', { name: 'All records' }).click()
+  await page.getByRole('option', { name: 'All', exact: true }).click()
   await searchProfile(page)
   const cancel = page.getByRole('dialog', { name: 'Leave without saving changes?' }).getByRole('button', { name: 'Cancel' })
   await expect(cancel).toBeVisible()
   await cancel.click()
-  await expect(read).toContainText('All records')
-  await page.getByRole('button', { name: 'Save permissions' }).click()
+  await expect(read).toContainText('All')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
   await searchProfile(page)
   await expect(read).toBeVisible()
   save.resolve()
   await expect(page).toHaveURL('/crm/profile')
   expect(saved).toBe(true)
   await page.goBack()
-  await chooseRole()
-  await expect(read).toContainText('All records')
-  await expect(page.getByRole('button', { name: 'Save permissions' })).toBeDisabled()
+  await expect(read).toContainText('All')
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
 })
 
 test('switching to permissions or returning to the object manager waits for publication without a discard prompt', async ({ page }) => {
   const permissions = gate()
   const catalog = gate()
   await page.route('**/admin/acl/Deal', route => route.fulfill({ json: {
-    revision, grants: [], availableScopes: ['all'], defaultRoleId: '439d64f1-2432-4453-a3ba-911d5c9ca0cc',
+    revision: version(), grants: [], availableScopes: ['all'], defaultRoleId: '439d64f1-2432-4453-a3ba-911d5c9ca0cc',
   } }))
   await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [] } }))
-  const { writes } = await editDeal(page, permissions, catalog)
+  const { version, writes } = await editDeal(page, permissions, catalog)
   const history = page.getByRole('switch', { name: 'History' })
   const navigation = page.getByRole('switch', { name: 'Show in navigation' })
   await history.click()
-  await page.getByRole('tab', { name: 'Permissions' }).click()
+  await page.getByRole('tab', { name: 'Access' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(history).toBeVisible()
   permissions.resolve()
-  await expect(page.getByRole('button', { name: 'Save permissions' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Settings', exact: true }).click()
   await expect(history).not.toBeChecked()
   await navigation.click()
