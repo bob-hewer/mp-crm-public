@@ -49,7 +49,7 @@ import { Tasks } from './Tasks'
 import { useAssignmentList, WorkflowAssignmentCard, WorkflowAssignments } from './WorkflowAssignments'
 import { useTaskLists } from './task-lists'
 import { useTaskMenu } from './TaskListMenu'
-import { taskObjects as taskCatalogs } from './task-model'
+import { taskModuleObjects } from './task-model'
 import { Trash } from './Trash'
 import { TrashOverview } from './TrashOverview'
 import { useNavigation } from './navigation'
@@ -75,8 +75,6 @@ const WorkflowActions = lazy(async () => ({ default: (await import('./Workflows'
 const Workflows = lazy(async () => ({ default: (await import('./Workflows')).Workflows }))
 type Props = { session: BrowserSession; appearance: ReturnType<typeof useEntryPreferences> }
 
-const taskObjects = new Set<string>(['Task', ...taskCatalogs])
-const planningObjects = new Set(['PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy'])
 const defaultIcons = new Map<string, Icon>([
   ['Deal', IconBriefcase2], ['Contact', IconUsers], ['Company', IconBuilding], ['Project', IconFolderOpen],
   ['Task', IconListCheck], ['TaskList', IconUsersGroup], ['TaskFolder', IconFolderOpen],
@@ -187,14 +185,15 @@ function WorkspaceContent({ session, appearance }: Props) {
     admin || grants?.[resource]?.includes(action) === true
   // The server also filters the object catalog. Older workspace snapshots have
   // no module hints, so use only modules represented in the returned catalog.
-  const crmEnabled = allowed('crm', 'read') || !grants && !!result.data?.items.some(item =>
-    !taskObjects.has(item.object) && !planningObjects.has(item.object) && !identityObjects.has(item.object))
-  const tasksEnabled = allowed('tasks', 'read') || !grants && !!result.data?.items.some(item =>
-    taskObjects.has(item.object) || planningObjects.has(item.object))
+  const legacy = preferences.read.isSuccess && !grants
+  const crmEnabled = allowed('crm', 'read') || legacy && !!result.data?.items.some(item =>
+    !taskModuleObjects.has(item.object) && !identityObjects.has(item.object))
+  const tasksEnabled = allowed('tasks', 'read') || legacy && !!result.data?.items.some(item =>
+    taskModuleObjects.has(item.object))
   const items = useMemo(() => (result.data?.items ?? []).filter(({ object }) =>
-    identityObjects.has(object) || (taskObjects.has(object) || planningObjects.has(object) ? tasksEnabled : crmEnabled)),
+    identityObjects.has(object) || (taskModuleObjects.has(object) ? tasksEnabled : crmEnabled)),
   [result.data, crmEnabled, tasksEnabled])
-  const taskMenu = (key: string) => taskObjects.has(key) || planningObjects.has(key)
+  const taskMenu = (key: string) => taskModuleObjects.has(key)
   const service = (object: string) => items.some(item => item.object === object && item.serviceOnly)
   const { page, cards } = cardRoutes(route, state, service, items.some(item => item.object === 'Task'))
   const { object, section, key: routeKey } = page
@@ -217,13 +216,14 @@ function WorkspaceContent({ session, appearance }: Props) {
   const current = trash ? trashItems.find(item => item.object === section) : items.find(item => item.object === object)
   const tasks = items.find(item => item.object === 'Task')
   const taskScope = section === 'digest' ? 'inbox' : section ?? 'inbox'
-  const inInbox = object === 'tasks' && taskScope === 'inbox'
+  // A direct assignment link remains available to its recipient even when
+  // the task workspace is disabled. It never opens the workspace itself.
+  const inInbox = object === 'tasks' && taskScope === 'inbox' && (tasksEnabled || !!section)
   const assignmentID = inInbox && z.guid().safeParse(routeKey).data
-  // Assignment access follows the workflow. It does not grant list, calendar or Task record access.
-  const assignments = useAssignmentList(result.isSuccess && (inInbox || !tasks && preferences.read.isSuccess), !inInbox)
+  const assignments = useAssignmentList(result.isSuccess && (inInbox || tasksEnabled && !tasks && preferences.read.isSuccess), !inInbox)
   const hasAssignments = !!assignments.rows.length || assignments.query.hasNextPage
   const taskDirectory = visible.find(item => taskMenu(item.object))?.object
-  const taskHome = tasks || hasAssignments ? 'tasks' : taskDirectory
+  const taskHome = tasks || tasksEnabled && hasAssignments ? 'tasks' : taskDirectory
   const available: Section[] = []
   if (crmEnabled) available.push('crm')
   if (taskHome) available.push('tasks')
@@ -260,7 +260,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'),
     enabled: crmEnabled && !inTasks && !settings && !calendar && !trash, dark })
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
-  const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome
+  const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome ?? (grants && !tasksEnabled ? 'profile' : undefined)
 
   function leaveCard(proceed: () => void) {
     if (requestLeave.current) requestLeave.current(proceed)
@@ -348,7 +348,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     }
   } else {
     if (inTasks && tasks) groups.push(...taskNavigation.groups(lists))
-    else if (inInbox || inTasks && hasAssignments) groups.push({
+    else if (tasksEnabled && (inInbox || inTasks && hasAssignments)) groups.push({
       id: 'task-filters', label: i18n._('tasks.Task'),
       items: [{ id: 'inbox', label: i18n._('tasks.inbox'), icon: IconInbox, select: () => go('/tasks/inbox') }],
     })

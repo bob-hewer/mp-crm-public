@@ -5,6 +5,8 @@ import {
 import { fieldVisible, type Schema } from './schema'
 
 export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType'] as const
+export const taskModuleObjects = new Set<string>(['Task', ...taskObjects, 'TaskStage',
+  'PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy'])
 export type TaskObject = 'Task' | typeof taskObjects[number]
 export const taskScopes = ['inbox', 'all', 'mine', 'today', 'week', 'overdue']
 

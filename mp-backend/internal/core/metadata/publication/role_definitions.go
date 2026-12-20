@@ -155,6 +155,22 @@ func upgradeDelegatedRole(c *metadata.Catalog, old, role metadata.RoleTemplate) 
 	return role
 }
 
+// A browser edit is relative to the displayed effective grants. Keep the
+// role template's previous values for unchanged resource overrides.
+func editedResources(stored, displayed, requested map[string]map[string]bool) map[string]map[string]bool {
+	for resource, actions := range requested {
+		for action, enabled := range actions {
+			if _, present := stored[resource][action]; !present || enabled != displayed[resource][action] {
+				if stored[resource] == nil {
+					stored[resource] = map[string]bool{}
+				}
+				stored[resource][action] = enabled
+			}
+		}
+	}
+	return stored
+}
+
 func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending metadata.RoleKeys, operator bool) (map[string]metadata.RoleTemplate, []roleChange, error) {
 	defs := map[string]metadata.RoleTemplate{}
 	if !src.instance.HasCustom() {
@@ -208,7 +224,7 @@ func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending met
 		if key != general && operator && prior == nil && raw == nil && pending[key] == "" {
 			edits = append(edits, roleChange{key, current, current, true})
 		}
-		if prior != nil && (operator || !bytes.Equal(raw, prior)) {
+		if prior != nil && (operator || ch.Roles[key] != nil || !bytes.Equal(raw, prior)) {
 			old, err := metadata.DecodeRoleDefinition(key, prior)
 			if err != nil {
 				return nil, nil, err
@@ -227,7 +243,16 @@ func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending met
 				current = upgradeDelegatedRole(c, old, current)
 				policy = upgradeDelegatedRole(c, old, policy)
 			}
-			if !reflect.DeepEqual(old, current) {
+			if !operator && ch.Roles[key] != nil {
+				displayed, ok := c.EffectiveRoleDefinition(key)
+				if !ok {
+					return nil, nil, records.ErrNotFound
+				}
+				current.Admin = editedResources(old.Admin, displayed.Admin, policy.Admin)
+				current.Files = editedResources(old.Files, displayed.Files, policy.Files)
+				old = displayed
+			}
+			if !reflect.DeepEqual(old, policy) {
 				edits = append(edits, roleChange{key, old, policy, false})
 			}
 		}
@@ -280,22 +305,22 @@ func sameRoleDocument(path string, a, b []byte) bool {
 	return e1 == nil && e2 == nil && reflect.DeepEqual(x, y)
 }
 
-func (s *Service) RoleDefinition(ctx context.Context, key string) (metadata.RoleView, error) {
+func (s *Service) RoleDefinition(ctx context.Context, key string) (metadata.RoleInspection, error) {
 	if err := ctx.Err(); err != nil {
-		return metadata.RoleView{}, err
+		return metadata.RoleInspection{}, err
 	}
 	c := s.Snapshot()
 	if c == nil {
-		return metadata.RoleView{}, records.ErrUnavailable
+		return metadata.RoleInspection{}, records.ErrUnavailable
 	}
-	def, ok := c.RoleDefinition(key)
+	def, ok := c.InspectRole(key)
 	if !ok {
-		return metadata.RoleView{}, records.ErrNotFound
+		return metadata.RoleInspection{}, records.ErrNotFound
 	}
-	return metadata.RoleView{Revision: c.Digest(), Definition: def}, nil
+	return def, nil
 }
 
-func (s *Service) SubmitRoleDefinition(ctx context.Context, p access.Principal, key, revision string, raw json.RawMessage) error {
+func (s *Service) SubmitRoleDefinition(ctx context.Context, p access.Principal, key, revision string, raw json.RawMessage, policies map[string][]metadata.RoleGrant) error {
 	if !metadata.ValidRoleKey(key) {
 		return records.ErrNotFound
 	}
@@ -327,7 +352,8 @@ func (s *Service) SubmitRoleDefinition(ctx context.Context, p access.Principal, 
 	if c.Digest() != revision {
 		return metadata.ErrRevisionConflict
 	}
-	if _, ok := c.RoleDefinition(key); !ok {
+	view, ok := c.InspectRole(key)
+	if !ok {
 		return records.ErrNotFound
 	}
 	src, err := s.sources(ctx)
@@ -340,6 +366,25 @@ func (s *Service) SubmitRoleDefinition(ctx context.Context, p access.Principal, 
 	changes := Changes{Roles: map[string]json.RawMessage{key: raw}}
 	if err = src.seedRoles(c, &changes, nil, nil, false); err != nil {
 		return fmt.Errorf("%w: %w", records.ErrInvalid, err)
+	}
+	// Only replace the selected role's grants on edited objects. Never accept
+	// global ownership settings or grants for another role through this path.
+	for object, grants := range policies {
+		if _, visible := view.Policies[object]; !visible || grants == nil {
+			return records.ErrInvalid
+		}
+		for _, grant := range grants {
+			if grant.RoleID != view.RoleID {
+				return records.ErrInvalid
+			}
+		}
+		policy, _ := c.ObjectACL(object)
+		policy.Grants = slices.DeleteFunc(policy.Grants, func(g metadata.RoleGrant) bool { return g.RoleID == view.RoleID })
+		policy.Grants = append(policy.Grants, grants...)
+		changes.ACL[object], err = c.ACLOverride(object, policy)
+		if err != nil {
+			return errors.Join(records.ErrInvalid, err)
+		}
 	}
 	_, err = s.save(ctx, src, revision, changes, func(next *metadata.Catalog, expected string) error {
 		return s.db.PublishRoleDefinition(ctx, next, expected, p, key)

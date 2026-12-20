@@ -571,7 +571,7 @@ export type Policy = z.infer<typeof policy>
 export type Grant = Policy['grants'][number]
 
 // Never replace scoped field-level exceptions with a broad role grant.
-export function roleScope(base: Policy, action: string, roleId: string) {
+export function roleScope(base: Pick<Policy, 'grants'>, action: string, roleId: string) {
   const grants = base.grants.filter(g => g.action === action && g.roleId === roleId)
   if (grants.length === 0) return 'none'
   if (grants.length > 1 || Object.keys(grants[0]).length !== 3) return 'custom'
