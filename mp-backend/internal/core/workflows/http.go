@@ -3,8 +3,11 @@ package workflows
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
@@ -26,10 +29,55 @@ type HTTPOptions struct {
 	Method         string      `json:"method,omitempty"`
 	URL            Binding     `json:"url,omitzero"`
 	HeaderEntries  []HTTPEntry `json:"headerEntries,omitempty"`
+	BodyFields     []string    `json:"bodyFields,omitempty"`
+	BodyMode       string      `json:"bodyMode,omitempty"`
+	RawBody        string      `json:"rawBody,omitempty"`
 	BodyEntries    []HTTPEntry `json:"bodyEntries,omitempty"`
 	Body           Binding     `json:"body,omitzero"`
 	Headers        Bindings    `json:"headers,omitempty"`
 	TimeoutSeconds *int        `json:"timeoutSeconds,omitempty"`
+}
+
+// HTTPRecord is the single-record envelope sent to external recipients.
+type HTTPRecord struct {
+	Event     string         `json:"event"`
+	Object    string         `json:"object"`
+	ID        string         `json:"id"`
+	Timestamp time.Time      `json:"timestamp"`
+	Data      map[string]any `json:"data"`
+}
+
+func (n Node) NeedsHTTPRecord() bool {
+	return n.HTTP != nil && (n.HTTP.BodyMode == "fields" || n.HTTP.BodyMode == "record" || n.HTTP.BodyMode == "changes")
+}
+
+func (o HTTPOptions) renderBody(f Frame) (string, error) {
+	if o.RawBody == "" {
+		return "", records.ErrInvalid
+	}
+	return f.renderText(o.RawBody, nil, 0)
+}
+
+func (o HTTPOptions) recordIssue(c *metadata.Catalog, d Definition) string {
+	tr := d.Trigger
+	if d.Scope != "record" || slices.Contains(tr.Events, "purge") {
+		return "http.bodyMode"
+	}
+	// Every possible start must supply the event. Manual actions and
+	// card opens have no journal entry to compare.
+	if o.BodyMode == "changes" && (len(d.Placements) > 0 || len(tr.Events) == 0 || slices.Contains(tr.Events, "read") ||
+		tr.WebhookKey != "" || tr.DateField != "" || tr.Pipeline) {
+		return "http.bodyMode"
+	}
+	if o.BodyMode == "fields" && len(o.BodyFields) == 0 {
+		return "http.bodyFields"
+	}
+	for i, field := range o.BodyFields {
+		if FieldKind(c, d.Object, field) == "" || slices.Contains(o.BodyFields[:i], field) {
+			return "http.bodyFields"
+		}
+	}
+	return ""
 }
 
 type HTTPPayload struct {
@@ -102,6 +150,16 @@ func (n Node) validHTTP() bool {
 			return false
 		}
 	} else if len(o.HeaderEntries) > 0 || len(o.BodyEntries) > 0 {
+		return false
+	}
+	if o.BodyMode != "" && (!o.Body.empty() || len(n.With) > 0 || len(o.BodyEntries) > 0) ||
+		o.BodyMode != "raw" && o.RawBody != "" || len(o.RawBody) > MaxRequestBytes ||
+		o.BodyMode != "fields" && len(o.BodyFields) != 0 || len(o.BodyFields) > 1000 {
+		return false
+	}
+	switch o.BodyMode {
+	case "", "none", "raw", "fields", "record", "changes":
+	default:
 		return false
 	}
 	if !o.Body.validOptional() || !o.Headers.validDraft() || len(o.BodyEntries) > 100 ||
@@ -206,7 +264,7 @@ func (o HTTPOptions) headers(f Frame, check bool) (map[string]string, error) {
 
 // HTTPPayload resolves the request before the durable sending event. Failures
 // here cannot be mistaken for an ambiguous transport failure and retried.
-func (n Node) HTTPPayload(f Frame) (HTTPPayload, error) {
+func (n Node) HTTPPayload(f Frame, record *HTTPRecord) (HTTPPayload, error) {
 	var payload HTTPPayload
 	var body any
 	var err error
@@ -237,8 +295,21 @@ func (n Node) HTTPPayload(f Frame) (HTTPPayload, error) {
 				return payload, err
 			}
 		}
+		switch n.HTTP.BodyMode {
+		case "none":
+			return payload, nil
+		case "raw":
+			text, err := n.HTTP.renderBody(f)
+			payload.Body = []byte(text)
+			return payload, err
+		}
 	}
-	if n.HTTP != nil && !n.HTTP.Body.empty() {
+	if n.NeedsHTTPRecord() {
+		if record == nil || record.Data == nil || record.ID == "" || record.Event == "" || record.Object == "" || record.Timestamp.IsZero() {
+			return payload, records.ErrInvalid
+		}
+		body = record
+	} else if n.HTTP != nil && !n.HTTP.Body.empty() {
 		body, err = n.HTTP.Body.Value(f, "json")
 	} else if n.DirectHTTP() && len(n.HTTP.BodyEntries) > 0 {
 		body, err = resolveEntries(n.HTTP.BodyEntries, f, false, false)

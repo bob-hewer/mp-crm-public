@@ -151,6 +151,9 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"method":        enum("GET", "POST", "PUT", "PATCH", "DELETE"),
 		"url":           binding,
 		"headerEntries": obj{"type": "array", "maxItems": 20, "items": entry},
+		"bodyMode":      enum("none", "raw", "record", "fields", "changes"),
+		"rawBody":       obj{"type": "string", "description": "UTF-8 text with scalar {{references}}. At most 100,000 bytes before and after substitution."},
+		"bodyFields":    obj{"type": "array", "maxItems": 1000, "items": text},
 		"bodyEntries":   obj{"type": "array", "maxItems": 100, "items": entry},
 		"body":          binding,
 		"headers": object(obj{
@@ -158,7 +161,8 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		}),
 		"timeoutSeconds": obj{"type": "integer", "minimum": 1, "maximum": workflows.MaxRequestSeconds},
 	})
-	httpOptions["description"] = "Signed subscriptions use POST, headers, body or with, and at most 8 seconds. Direct requests require an administrator, a permitted origin, method and URL binding. Supply a path or a full URL at the same origin. Optional headerEntries and bodyEntries bind each key and value separately. Direct requests accept body or bodyEntries and at most 10 seconds. Direct outputs are status, contentType and body."
+	httpOptions["description"] = "Signed subscriptions use POST, headers and at most 8 seconds. Direct requests require an administrator, a permitted origin, method and URL binding. Supply a path or a full URL at the same origin. Optional headerEntries bind each key and value separately. Direct requests allow at most 10 seconds and return status, contentType and body. " +
+		"Use bodyMode none for no body or raw with rawBody for unwrapped text. Single-record modes record, fields (with bodyFields) and changes (journal triggers only) send event, object, id, timestamp and data. Changes contain data.before and data.after. Omit bodyMode to bind JSON with body, with (signed) or bodyEntries (direct)."
 	position := object(obj{"x": obj{"type": "number"}, "y": obj{"type": "number"}}, "x", "y")
 	selection := shared["RecordQuery"]["properties"].(obj)
 	query := object(obj{

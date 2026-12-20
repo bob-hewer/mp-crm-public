@@ -288,7 +288,7 @@ export function ParameterFields({ dark, value, change, objects, reserved = [], c
   </div>
 }
 
-export function TaskTemplate({ dark, label, value, change, insertLabel, kinds }: Props & Editable<string> & {
+export function TemplateField({ dark, label, value, change, insertLabel, kinds }: Props & Editable<string> & {
   insertLabel: string; kinds: ReadonlyMap<string, string>
 }) {
   const { t } = useInputLabels()
