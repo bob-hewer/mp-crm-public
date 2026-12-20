@@ -359,7 +359,7 @@ test('administration tables keep local queries per object while global search st
   const objects = ['User', 'Group', 'Role']
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { users: ['read'], roles: ['read'] },
+    canManage: false, adminActions: { users: ['read'], roles: ['read'], groups: ['read'] },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision: 'r', items: objects.map(object => ({ object, navigation: false, actions: ['read'] })),
@@ -499,7 +499,7 @@ test('settings suggestions and all results follow the only delegated tab and rej
   let allowed = true
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: allowed ? { apiKeys: ['update'] } : {},
+    canManage: false, adminActions: allowed ? { outgoing: ['read'] } : {},
   } }))
   await page.route('**/api/web/admin/api-keys?*', route => route.fulfill({ json: { items: [], more: false } }))
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
@@ -533,6 +533,7 @@ test('settings suggestions and all results follow the only delegated tab and rej
   allowed = false
   await page.reload()
   await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+  await expect(page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })).toHaveCount(0)
   await start.click()
   await search.fill('webhooks')
   await expect(dialog).toContainText('No matches')
@@ -702,9 +703,9 @@ test('an authorized settings reader opens the object archive and tag catalog dir
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { metadata: ['read'] },
+    canManage: false, adminActions: { metadata: ['read'], catalogs: ['read'] },
   } }))
-  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+  await page.route('**/api/web/admin/metadata**', route => route.fulfill({ json: {
     revision: 'a'.repeat(64), relationTargets: [], fieldTypes: [],
     objects: [savedDealEntry({ settings: { label: 'Contract', archived: true } })],
   } }))

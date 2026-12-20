@@ -49,11 +49,11 @@ func reconcileWebhooks(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// Issuing a destination has the same authority as obtaining an API key.
+// The subscription grant is independent of key management.
 // Resolve the API user's grants separately from the human manager's.
 func (r *RecordRepository) CreateWebhook(ctx context.Context, p access.Principal, sub integrations.Subscription, digest, sealed []byte) error {
 	return r.run(ctx, p, func(t *recordTx) error {
-		if err := requirePublishedSettings(ctx, t.Tx, t.cat, p, "apiKeys", "update", records.ErrForbidden); err != nil {
+		if err := requirePublishedSettings(ctx, t.Tx, t.cat, p, "outgoing", "update", records.ErrForbidden); err != nil {
 			return err
 		}
 		if err := t.checkWebhookKey(sub); err != nil {
@@ -74,7 +74,7 @@ func (r *RecordRepository) CreateWebhook(ctx context.Context, p access.Principal
 func (r *RecordRepository) ListWebhooks(ctx context.Context, p access.Principal, keyID string) ([]integrations.Subscription, error) {
 	items := []integrations.Subscription{}
 	err := r.run(ctx, p, func(t *recordTx) error {
-		if err := requirePublishedSettings(ctx, t.Tx, t.cat, p, "apiKeys", "update", records.ErrForbidden); err != nil {
+		if err := requirePublishedSettings(ctx, t.Tx, t.cat, p, "outgoing", "read", records.ErrForbidden); err != nil {
 			return err
 		}
 		rows, err := t.Query(ctx, "SELECT id::text,object_key,actions,origin FROM "+webhookSubscriptions+" WHERE key_id=$1 ORDER BY id", keyID)
@@ -93,7 +93,7 @@ func (r *RecordRepository) ListWebhooks(ctx context.Context, p access.Principal,
 
 func (r *RecordRepository) DeleteWebhook(ctx context.Context, p access.Principal, id string) error {
 	return r.run(ctx, p, func(t *recordTx) error {
-		if err := requirePublishedSettings(ctx, t.Tx, t.cat, p, "apiKeys", "update", records.ErrForbidden); err != nil {
+		if err := requirePublishedSettings(ctx, t.Tx, t.cat, p, "outgoing", "update", records.ErrForbidden); err != nil {
 			return err
 		}
 		_, err := t.Exec(ctx, "DELETE FROM "+webhookSubscriptions+" WHERE id=$1", id)

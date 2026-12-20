@@ -33,8 +33,9 @@ type Reveal = { value: string; keyId: string } & (
 
 export function Integrations(props: Props & {
   outgoing?: boolean; admin: boolean; canRead: boolean; canCreate: boolean; canManage: boolean
+  canReadHooks?: boolean; canEditHooks?: boolean
 }) {
-  const { dark, outgoing, admin, canRead, canCreate, canManage } = props
+  const { dark, outgoing, admin, canRead, canCreate, canManage, canReadHooks = admin, canEditHooks = admin } = props
   const { text, i18n, t, action, primary, problem } = useIntegrationLabels(dark)
   const [dialog, show] = useState<Dialog>()
   const scope = outgoing ? 'webhooks' : 'integrations'
@@ -60,11 +61,11 @@ export function Integrations(props: Props & {
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section ref={viewport} className="min-h-0 flex-1 overflow-auto shell-inset-x py-(--shell-gutter)" aria-label={title}>
       <div className="mx-auto grid max-w-5xl min-w-0 grid-cols-1 gap-3">
-        {outgoing && !canRead && canManage && <KnownKeyWebhooks {...props} />}
-        {(canRead || canCreate) && <header className="flex flex-wrap items-center justify-end gap-2">
-          {canRead && <ButtonControl label={t('reload')} iconOnly appearance={action} leading={<IconRefresh />}
-            onClick={() => void result.refetch()} disabled={result.isFetching || invalid} />}
-          {canCreate && (!canRead || result.isSuccess) && <ButtonControl label={text('create')} leading={<IconPlus />} appearance={primary}
+        {outgoing && !canRead && canReadHooks && <KnownKeyWebhooks {...props} editable={canEditHooks} />}
+        {canRead && <header className="flex flex-wrap items-center justify-end gap-2">
+          <ButtonControl label={t('reload')} iconOnly appearance={action} leading={<IconRefresh />}
+            onClick={() => void result.refetch()} disabled={result.isFetching || invalid} />
+          {canCreate && result.isSuccess && <ButtonControl label={text('create')} leading={<IconPlus />} appearance={primary}
             onClick={() => show({ kind: 'create' })} />}
         </header>}
         {canRead && (invalid ? <Alert tone="error" dark={dark} title={text('invalidName')} /> :
@@ -83,10 +84,10 @@ export function Integrations(props: Props & {
                     <CrmValue fieldType="text" label={text('keyId')} widthUnits="full" value={item.id} />
                     <CrmValue fieldType="text" label={text('userId')} widthUnits="full" value={item.userId} />
                   </div>
-                  {!item.revokedAt && (admin || canManage) && <div className="flex flex-wrap items-center gap-2">
+                  {!item.revokedAt && (admin || canManage || canReadHooks) && <div className="flex flex-wrap items-center gap-2">
                     {admin && <ButtonControl label={text('memberships')} appearance={action}
                       onClick={() => show({ kind: 'memberships', item })} />}
-                    {canManage && item.scopes.includes('records:read') && <ButtonControl label={text('webhooks')} appearance={action}
+                    {canReadHooks && item.scopes.includes('records:read') && <ButtonControl label={text('webhooks')} appearance={action}
                       onClick={() => show({ kind: 'webhooks', item })} />}
                     {canManage && <ButtonControl label={text('rotate')} appearance={action} onClick={() => show({ kind: 'rotate', item })} />}
                     {canManage && <ButtonControl label={text('revoke')} appearance={{ ...action, tone: buttonTone(dark, 'red') }} onClick={() => show({ kind: 'revoke', item })} />}
@@ -101,11 +102,10 @@ export function Integrations(props: Props & {
             </footer>}
           </>)}
       </div>
-      {dialog && (dialog.kind === 'create' ? canCreate : canRead && (dialog.kind === 'memberships' ? admin : canManage)) &&
+      {dialog && canRead && (dialog.kind === 'create' ? canCreate : dialog.kind === 'memberships' ? admin : dialog.kind === 'webhooks' ? canReadHooks : canManage) &&
         (dialog.kind === 'memberships' ? <Memberships {...props} id={dialog.item.userId} close={close} /> :
-        dialog.kind === 'webhooks' ? <Webhooks {...props} item={dialog.item} close={close} /> :
+        dialog.kind === 'webhooks' ? <Webhooks {...props} editable={canEditHooks} item={dialog.item} close={close} /> :
           <KeyDialog {...props} dialog={dialog} close={close} reload={() => {
-            if (!canRead) return
             if (dialog.kind === 'create' && (term || offset)) { type(''); select({ search: '', offset: 0 }) }
             else void result.refetch()
           }} />)}
@@ -215,9 +215,9 @@ function KeyDialog({ dialog, dark, csrfToken, close, reload }: Props & { dialog:
   </SettingsDialog>
 }
 
-// Subscription management needs update access only. A delegate without read
-// can use a known public key ID without loading any API user details.
-function KnownKeyWebhooks(props: Props) {
+// Subscription readers can supply a known public ID without receiving
+// details of API accounts or other credentials.
+function KnownKeyWebhooks(props: Props & { editable: boolean }) {
   const { dark } = props
   const { text, primary, i18n } = useIntegrationLabels(dark)
   const [value, change] = useState('')
@@ -234,7 +234,8 @@ function KnownKeyWebhooks(props: Props) {
   </>
 }
 
-function Webhooks({ dark, csrfToken, item, close }: Props & {
+function Webhooks({ dark, csrfToken, item, close, editable }: Props & {
+  editable: boolean
   item: { id: string; name?: string; userId?: string }; close: () => void
 }) {
   const { text, t, action, primary, problem } = useIntegrationLabels(dark)
@@ -268,7 +269,7 @@ function Webhooks({ dark, csrfToken, item, close }: Props & {
   const error = result.error ?? save.error ?? catalog.error
   return <SettingsDialog dark={dark} title={text('webhooks') + ' · ' + (item.name ?? item.id)} busy={save.isPending} onClose={close}
     dirty={!reveal && (!!endpoint || !!object || !!events.length)} explicit={!!reveal || !!remove} footerClose
-    actions={reveal ? <CopyValue dark={dark} data={reveal} /> : adding || remove ? <>
+    actions={!editable ? undefined : reveal ? <CopyValue dark={dark} data={reveal} /> : adding || remove ? <>
       <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')}
         onClick={() => { add(false); confirm(undefined); save.reset() }} />
       <ButtonControl appearance={primary} label={text(remove ? 'unsubscribe' : 'newWebhook')}
@@ -295,7 +296,7 @@ function Webhooks({ dark, csrfToken, item, close }: Props & {
               <p>{entry.origin}</p>
               <p>{entry.object} · {entry.actions.map(actionName).join(', ')}</p>
               <p className="text-sm text-muted">{entry.id}</p>
-              <ButtonControl label={text('unsubscribe')} appearance={action} onClick={() => confirm(entry)} />
+              {editable && <ButtonControl label={text('unsubscribe')} appearance={action} onClick={() => confirm(entry)} />}
             </div>}
           </RecordList>}
         </>}

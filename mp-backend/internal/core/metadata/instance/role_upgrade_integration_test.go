@@ -239,10 +239,10 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		t.Fatalf("role and baseline were not upgraded safely: %s", migrated)
 	}
 	general := access.Membership{Roles: map[string]bool{metadata.GeneralRoleID: true}}
-	if !s.Snapshot().AllowsResource("admin", "jobs", "create", general) ||
+	if s.Snapshot().AllowsResource("admin", "jobs", "create", general) ||
 		s.Snapshot().AllowsResource("admin", "jobs", "read", general) ||
 		s.Snapshot().AllowsResource("admin", "jobs", "update", general) {
-		t.Fatal("only deferred update creation was available before the upgrade")
+		t.Fatal("a missing historical scheduling grant must not grant queue administration")
 	}
 	for _, op := range [][2]string{{"audit", "read"}, {"automations", "read"}, {"automations", "update"}, {"automations", "create"}, {"triggers", "update"}, {"webhooks", "update"}, {"users", "read"}, {"roles", "read"}, {"sharedFilters", "update"}} {
 		if !s.Snapshot().ValidResourceAction("admin", op[0], op[1]) || s.Snapshot().AllowsResource("admin", op[0], op[1], general) {
@@ -512,5 +512,64 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 	current, unchanged, err := db.CatalogSourceFiles(ctx)
 	if err != nil || current != digest || !maps.EqualFunc(unchanged, files, bytes.Equal) {
 		t.Fatalf("reapplying factory release changed source bytes or revision: %v", err)
+	}
+}
+
+// P0. Independent resource files can disagree with a stored role template.
+// Upgrade from what the user could actually do before the publication.
+func TestSettingsRoleUpgrade(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	files := instance.NewFiles(root, filepath.Join(t.TempDir(), "state"))
+	roles := metadata.RoleKeys{"issuer": records.NewID(), "reader": records.NewID(), "manager": records.NewID()}
+	var accepted *metadata.Catalog
+	service := publication.New(resources.Factory(), files, publication.Acceptance{
+		RoleKeys: func(context.Context) (map[string]string, error) { return roles, nil },
+		Current: func(context.Context) (string, error) {
+			if accepted != nil {
+				return accepted.Digest(), nil
+			}
+			return "", nil
+		},
+		Apply: func(_ context.Context, c *metadata.Catalog, _ bool, _ string) error { accepted = c; return nil },
+	}, nil)
+	if err := os.MkdirAll(filepath.Join(root, "acl/admin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for resource, body := range map[string]string{
+		"apiKeys":  `{"issuer":{"create":{}},"reader":{"read":{}},"manager":{"update":{}}}`,
+		"storage":  `{"reader":{"update":{}}}`,
+		"roles":    `{"issuer":{"read":{}}}`,
+		"jobs":     `{"manager":{"create":{}}}`,
+		"triggers": `{"reader":{"update":{}}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(root, "acl/admin", resource+".json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := service.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for key, id := range roles {
+		member := access.Membership{Roles: map[string]bool{id: true}}
+		allows := func(resource, action string) bool { return accepted.AllowsResource("admin", resource, action, member) }
+		if !allows("apiKeys", "read") || allows("apiKeys", "update") != (key != "reader") ||
+			allows("apiKeys", "create") != (key != "reader") || allows("outgoing", "read") != (key == "manager") ||
+			allows("outgoing", "update") != (key == "manager") {
+			t.Fatalf("incorrect integration rights for %s", key)
+		}
+		for _, op := range []string{"read", "create", "update"} {
+			if allows("jobs", op) != (key == "manager") || allows("automations", op) != (key == "reader") || allows("actions", op) {
+				t.Fatalf("misapplied settings upgrade on %s for %s", op, key)
+			}
+		}
+		if allows("audit", "read") || allows("users", "read") ||
+			allows("groups", "read") != (key == "issuer") || allows("storage", "read") != (key == "reader") {
+			t.Fatalf("a sibling setting changed for %s", key)
+		}
+	}
+	prior := accepted.SourceFiles()
+	if err := service.Publish(ctx); err != nil || !maps.EqualFunc(prior, accepted.SourceFiles(), bytes.Equal) {
+		t.Fatal("second upgrade changed the published settings", err)
 	}
 }

@@ -313,8 +313,8 @@ func TestObjectCaptionsHonorFieldVisibility(t *testing.T) {
 			continue
 		}
 		for _, property := range obj.Properties {
-			if property.Path == "/settings/translations" && len(property.Value) > 0 {
-				t.Fatal("manager disclosed a hidden field caption")
+			if property.Path == "/settings/translations" && (len(property.Value) > 0 || property.Editable) {
+				t.Fatal("manager disclosed a hidden field caption or allowed replacing it blindly")
 			}
 		}
 	}

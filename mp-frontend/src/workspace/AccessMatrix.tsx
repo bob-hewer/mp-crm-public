@@ -9,6 +9,10 @@ import {
 } from './access-levels'
 import { caption, setting, type FieldSummary, type Grant, type ObjectSummary } from './builder-model'
 import { factoryFieldCaption } from './schema'
+import { identityObjects } from './settings-navigation'
+
+export const columnHeading = 'sticky top-0 border-b border-divider bg-elevated px-3 py-2 text-start font-semibold'
+export const rowHeading = 'sticky left-0 z-1 min-w-32 border-r border-b border-divider bg-surface px-3 py-2 text-start wrap-anywhere group-hover:bg-elevated'
 
 export type AccessRow = {
   key: string; name: string; role: string; object: string; item?: ObjectSummary
@@ -94,13 +98,12 @@ export function AccessMatrix({ rows, dark, heading, field, emptyLabel, managemen
     const open = expanded[row.key] ?? (found.length > 0)
     return [{ row, fields, open, visible: !open ? [] : found.length ? found : fields }]
   }).sort((a, b) => a.row.name.localeCompare(b.row.name, i18n.locale, { numeric: true }))
+  const columns = rows.every(row => identityObjects.has(row.object)) ? ['read', 'protected_fields'] : roleActions
   function cells(row: AccessRow, field?: FieldSummary) {
-    return roleActions.map(action => <td key={action} className="border-b border-divider p-1 group-hover:bg-elevated">
+    return columns.map(action => <td key={action} className="border-b border-divider p-1 group-hover:bg-elevated">
       <AccessLevel dark={dark} row={row} field={field} action={action} />
     </td>)
   }
-  const columnHeading = 'sticky top-0 border-b border-divider bg-elevated px-3 py-2 text-start font-semibold'
-  const rowHeading = 'sticky left-0 z-1 min-w-32 border-r border-b border-divider bg-surface px-3 py-2 text-start wrap-anywhere group-hover:bg-elevated'
   const find = i18n._('identity.search')
   return <section className="grid min-w-0 gap-2">
     <div className="max-w-sm">
@@ -110,7 +113,7 @@ export function AccessMatrix({ rows, dark, heading, field, emptyLabel, managemen
     {matches.length ? <div className="max-h-[max(10rem,calc(100dvh-18rem))] min-w-0 overflow-auto rounded-md border border-divider">
       <table aria-label={i18n._('identity.permissions')} className="w-full border-separate border-spacing-0 text-start text-sm">
         <thead>
-          <tr>{[heading, ...roleActions.map(action => i18n._('identity.matrix.' + action))].map((name, index) =>
+          <tr>{[heading, ...columns.map(action => i18n._('identity.matrix.' + action))].map((name, index) =>
             <th key={name} scope="col" className={`${columnHeading}
               ${index === 0 ? 'left-0 z-10 w-48 border-r' : 'z-1 min-w-28 whitespace-nowrap'}`}>{name}</th>)}</tr>
         </thead>

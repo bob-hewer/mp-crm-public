@@ -481,7 +481,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
     const common = { dark, csrfToken, schema, open, membersOf, criteria: view.criteria, order: view.order }
     const group = tabs?.board?.groupBy ?? schema.views?.kanbanField ?? schema.pipelines?.[0]?.field ?? groups[0]
     if (mode === 'kanban' && groups.includes(group)) {
-      return <Board {...common} editCatalog={canEditMetadata(snapshot)} item={catalogItem}
+      return <Board {...common} editCatalog={canEditMetadata(snapshot, 'catalogs')} item={catalogItem}
         options={{ ...tabs?.board, groupBy: group, extra: table?.boardFields, boardOrder: view.order?.length ? 'automatic' : tabs?.board?.boardOrder }} />
     }
     if (mode === 'calendar' && (tabs?.calendar?.calendar || schema.views?.scheduleStartField && defaultMapping(schema))) {

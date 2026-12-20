@@ -101,7 +101,7 @@ For objects with several pipelines the optional `boardPipeline` choice adds the 
 
 Column bodies use the same surface. A stripe and a dot show the grouping option’s color in the header. Pipeline stages keep these cues even when the view’s `colorColumns` switch disables highlighting for other columns. The board ignores older `laneColors` overrides.
 
-Editing a color requires both `metadata.read` and `metadata.update` in the administration permissions and an editable catalog linked to the grouping field. Inline choices, columns without a matching option and protected choices such as `Task.status` have no color action. For editable choices the dot to the left of the title opens the [full standard palette](UI_COMPONENTS.md#local-icons), including colors absent from the catalog. There is no reset or icon selector.
+Editing a color requires both `catalogs.read` and `catalogs.update` in the administration permissions and an editable catalog linked to the grouping field. Inline choices, columns without a matching option and protected choices such as `Task.status` have no color action. For editable choices the dot to the left of the title opens the [full standard palette](UI_COMPONENTS.md#local-icons), including colors absent from the catalog. There is no reset or icon selector.
 
 The editor reads the complete source catalog and changes only the matching option’s color. It [publishes the catalog](FIELD_VALUES_GO.md#contacts-and-shared-choices) through `PUT /api/web/admin/metadata/catalogs` with the observed metadata revision. Using the source preserves localized captions, icons and other options. A stale revision causes a conflict. The new color applies wherever the option appears.
 

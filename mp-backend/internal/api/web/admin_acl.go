@@ -154,11 +154,23 @@ func (p *roleDefinitionRequest) UnmarshalJSON(raw []byte) error {
 		return records.ErrInvalid
 	}
 	definition, ok := doc["definition"].(map[string]any)
-	if !ok || len(definition) != 3 && len(definition) != 4 {
+	if !ok {
 		return records.ErrInvalid
 	}
-	if _, ok := definition["deniedBookingResources"].([]any); len(definition) == 4 && !ok {
-		return records.ErrInvalid
+	for key, value := range definition {
+		switch key {
+		case "objects", "admin", "files":
+		case "deniedBookingResources":
+			if _, ok := value.([]any); !ok {
+				return records.ErrInvalid
+			}
+		case "settings":
+			if _, ok := value.(map[string]any); !ok {
+				return records.ErrInvalid
+			}
+		default:
+			return records.ErrInvalid
+		}
 	}
 	for _, k := range []string{"objects", "admin", "files"} {
 		if _, ok := definition[k].(map[string]any); !ok {

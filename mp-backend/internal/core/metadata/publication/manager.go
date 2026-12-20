@@ -159,8 +159,7 @@ func (s *Service) SubmitAs(ctx context.Context, p access.Principal, expected str
 	})
 }
 
-// SubmitCatalogAs uses the same live metadata.update check as object
-// authoring. A shared catalog has its own source even before its first use.
+// SubmitCatalogAs publishes a standalone list under the live catalogs.update grant.
 func (s *Service) SubmitCatalogAs(ctx context.Context, p access.Principal, expected, id string, raw json.RawMessage) (string, error) {
 	if s.db.PublishObjectDefinitions == nil {
 		return "", records.ErrUnavailable

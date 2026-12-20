@@ -80,15 +80,15 @@ The importer identifies the common role by its `systemKey` of `common` or `gener
 | V1 resource | Operations transferred | Effect |
 | --- | --- | --- |
 | `crm`, `tasks` | `read` | V1 CRM entry included Tasks, so `crm.read` opens both modules. A separate `tasks.read` opens only Tasks. The two grants remain independently editable. Entering a module grants no record access. |
-| `actions`, `automations`, `apiKeys` | `read`, `create`, `update` | Each resource keeps its own grants for manual launch settings, process graphs or integration keys. |
+| `actions`, `automations`, `apiKeys` | `read`, `create`, `update` | Each resource gets its own View and Edit grants under the [settings migration rules](ACL.md#file-and-administration-permissions). |
 | `triggers`, `webhooks` | `update` | Publication and activation use the [workflow checks](GO_WORKFLOWS.md#publish-a-process), including the extra check for incoming webhook bindings. |
 | `audit` | `read` | Read the audit log. |
 | `users`, `roles` | `read` | Delegate viewing users or inspecting roles, groups and memberships. The record policies for User, Role and Group still apply. |
-| `settings` | `read` | Grant `metadata.read` for ordinary configuration. Publication, storage management, backups and privileged settings keep their own access requirements. |
+| `settings` | `read` | Grant View for Objects, Catalogs and Translations. Publication, storage management, backups and privileged settings keep their own access requirements. |
 | `sharedFilters` | `update` | Manage [shared filter presets](QUERY_API_GO.md#saved-views) on readable objects. Shared table layouts and sort orders remain administrator-only. |
 | `jobs` | `read`, `create`, `update` | Inspect jobs, defer a record update or manage [queues and schedules](GO_JOBS_API.md#operating-the-queues). Record permissions still apply to deferred changes. |
 
-Review roles with `jobs.update` or `jobs.*` before applying an archive. The importer maps `update` directly to the current job controls. This gives those roles authority over queues, group settings and schedules. In v1, the action controlled cancellation and retries. The destination's rules for cancelling an owned run still apply.
+Review roles with `jobs.create`, `jobs.update` or `jobs.*` before applying an archive. The importer maps either command to Background jobs editing. This gives those roles authority over queues, group settings and schedules. In v1, the action controlled cancellation and retries. The destination's rules for cancelling an owned run still apply.
 
 Unsupported administrative operations raise `legacy_permission_admin` with the source role and action. For example, `settings.*`, `users.*` and `roles.*` transfer the corresponding read grant and report the unsupported writes. A `jobs.*` grant transfers all three actions.
 

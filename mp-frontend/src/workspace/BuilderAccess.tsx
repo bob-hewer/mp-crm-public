@@ -1,17 +1,15 @@
-import { IconSettings } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { CrmValue } from '../ui/CrmField'
-import { SettingsDialog, SettingsDialogActions } from '../ui/SettingsDialog'
+import { SettingsDialogActions } from '../ui/SettingsDialog'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
+import { useBuilderLabels } from './BuilderFields'
 import { AccessMatrix } from './AccessMatrix'
 import { useRoleOptions } from './builder-access'
-import { caption, policy, roleScope, type FieldSummary, type Grant, type ObjectSummary, type Policy } from './builder-model'
-import { canAssign, effectiveScope, operation, roleActions, type AccessDraft, type GrantPolicy } from './access-levels'
+import { policy, type FieldSummary, type ObjectSummary, type Policy } from './builder-model'
+import type { AccessDraft } from './access-levels'
 import { quiet, useSubject } from './runtime'
 
 export type AccessSource = {
@@ -97,96 +95,4 @@ export function Permissions({ dark, csrfToken, item, revision, field, onPublishe
       </div>
     </SettingsDialogActions>
   </section>
-}
-
-export function RoleGrantFields({ dark, item, role, draft, change }: {
-  dark: boolean; item: ObjectSummary; role: string; draft: GrantPolicy; change?: (grants: Grant[]) => void
-}) {
-  const { b, action } = useBuilderLabels(dark)
-  const [editing, edit] = useState<string>()
-  return <>
-    {change && <p className="text-sm text-muted">{b('roleHint')}</p>}
-    <div className="grid gap-3 sm:grid-cols-2">
-      {roleActions.map(name => {
-        if (name === 'assign' && !canAssign(draft, item)) {
-          return <CrmValue key={name} fieldType="enum" widthUnits="full" label={b(name)} value="—" framed />
-        }
-        const { enabled, value } = operation(draft, role, name)
-        if (!enabled || !change) {
-          return <CrmValue key={name} fieldType="enum" widthUnits="full" label={b(name)} value={b(value)} framed />
-        }
-        const scope = roleScope(draft, name, role)
-        const scopes = name === 'protected_fields' ? ['all'] : draft.availableScopes
-        return <div key={name} className="flex min-w-0 items-end gap-1">
-          <div className="min-w-0 flex-1">{scope === 'custom' ?
-            <CrmValue fieldType="enum" widthUnits="full" label={b(name)} value={b('custom')} framed /> :
-            <Choice dark={dark} label={b(name)} display={key => b(effectiveScope(draft, key))} items={['none', ...scopes]} value={scope}
-              change={next => {
-                if (next === scope) return
-                const grants = draft.grants.filter(g => g.roleId !== role || g.action !== name)
-                if (next !== 'none') grants.push({ roleId: role, action: name, scope: next })
-                change(grants)
-              }} />}</div>
-          {name !== 'protected_fields' && <ButtonControl appearance={action} label={b('rules') + ' · ' + b(name)}
-            iconOnly leading={<IconSettings />} onClick={() => edit(name)} />}
-        </div>
-      })}
-    </div>
-    {editing && change && <GrantRules dark={dark} item={item} role={role} name={editing} policy={draft} close={() => edit(undefined)}
-      save={grants => { change(grants); edit(undefined) }} />}
-  </>
-}
-
-function GrantRules({ dark, item, role, name, policy, close, save }: {
-  dark: boolean; item: ObjectSummary; role: string; name: string; policy: GrantPolicy; close: () => void; save: (grants: Grant[]) => void
-}) {
-  const { b, t, primary } = useBuilderLabels(dark)
-  const [grants, set] = useState(policy.grants)
-  const [scope, choose] = useState(() => grants.find(g => g.roleId === role && g.action === name)?.scope ?? 'all')
-  const grant = grants.find(g => g.roleId === role && g.action === name && g.scope === scope)
-  const fields = item.fields?.filter(f => f.open) ?? []
-  const [key, select] = useState(fields[0]?.key ?? '')
-  const field = fields.find(f => f.key === key)
-  const display = (key: string) => b(effectiveScope(policy, key))
-  const levels = ['inherit', 'none', ...policy.availableScopes]
-  function update(next: Grant) {
-    set(grants.map(g => g === grant ? next : g))
-  }
-  function changeLevel(group: 'fieldAccess' | 'attributeAccess', key: string, value: string) {
-    if (!grant) return
-    const next = { ...grant }
-    const settings = { ...grant[group] }
-    if (value === 'inherit') delete settings[key]
-    else if (value === 'none' || value === 'all' || value === 'own' || value === 'group') settings[key] = value
-    if (Object.keys(settings).length) next[group] = settings
-    else delete next[group]
-    update(next)
-  }
-  return <SettingsDialog dark={dark} title={b('rules') + ' · ' + b(name)} onClose={close}
-    dirty={grants !== policy.grants} cancelLabel={t('cancel')}
-    actions={<ButtonControl appearance={primary} label={b('applyField')} onClick={() => save(grants)} />}>
-    <p className="text-sm text-muted">{b('scopeHint')}</p>
-    <Choice label={b('scope')} dark={dark} items={policy.availableScopes} value={scope} display={display} change={choose} />
-    <Toggle dark={dark} label={b('grantEnabled')} checked={!!grant} change={enabled => {
-      if (enabled) set([...grants, { roleId: role, action: name, scope }])
-      else set(grants.filter(g => g !== grant))
-    }} />
-    {grant && field && name !== 'delete' && <>
-      <Toggle dark={dark} label={b('allFields')} checked={!grant.fields} change={all => {
-        const next = { ...grant }
-        if (all) delete next.fields
-        else next.fields = fields.map(f => f.key)
-        update(next)
-      }} />
-      <Choice dark={dark} label={b('fieldName')} items={fields.map(f => f.key)} value={key} change={select}
-        display={id => { const entry = fields.find(f => f.key === id); return entry ? caption(entry) + ' · ' + id : id }} />
-      {grant.fields && <Toggle dark={dark} label={b('includeField')} checked={grant.fields.includes(key)}
-        change={include => update({ ...grant, fields: include ? [...grant.fields!, key] : grant.fields!.filter(f => f !== key) })} />}
-      <Choice dark={dark} label={b('fieldAccess')} items={levels} display={display} value={grant.fieldAccess?.[key] ?? 'inherit'}
-        change={next => changeLevel('fieldAccess', key, next)} />
-      {field.attributes?.filter(attr => attr.open).map(attr =>
-        <Choice key={attr.key} dark={dark} label={b('attributeAccess') + ' · ' + attr.key} items={levels} display={display}
-          value={grant.attributeAccess?.[attr.key] ?? 'inherit'} change={next => changeLevel('attributeAccess', attr.key, next)} />)}
-    </>}
-  </SettingsDialog>
 }

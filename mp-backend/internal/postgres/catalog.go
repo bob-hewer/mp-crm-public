@@ -66,9 +66,6 @@ func (s *Service) publishObjects(ctx context.Context, c *metadata.Catalog, expec
 		if prior == nil || prior.cat.Digest() != expected {
 			return records.ErrUnavailable
 		}
-		if err := requirePublishedSettings(ctx, tx, prior.cat, p, "metadata", "update", records.ErrForbidden); err != nil {
-			return err
-		}
 		if !c.HasSameACLOverrides(prior.cat) {
 			return records.ErrForbidden
 		}
@@ -81,6 +78,15 @@ func (s *Service) publishObjects(ctx context.Context, c *metadata.Catalog, expec
 // task fields to private lists and boards.
 // Check the effective catalog even when a full document omits a previous flag.
 func requireProtectionEditor(ctx context.Context, tx pgx.Tx, actor iam.Principal, active, next *metadata.Catalog) error {
+	resources := next.ChangedSettings(active)
+	if len(resources) == 0 {
+		resources = []string{"metadata"}
+	}
+	for _, resource := range resources {
+		if err := requirePublishedSettings(ctx, tx, active, actor, resource, "update", records.ErrForbidden); err != nil {
+			return err
+		}
+	}
 	if !next.HasSameAdminSettings(active) {
 		if err := lockAdministrator(ctx, tx, actor, records.ErrForbidden); err != nil {
 			return err

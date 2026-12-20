@@ -394,10 +394,18 @@ func browserSchemas() map[string]obj {
 			"required":    []string{"object", "field", "from", "to", "irreversible"},
 			"properties":  obj{"object": str, "field": str, "from": str, "to": str, "irreversible": obj{"const": true}},
 		},
-		"RoleDefinition": object([]string{"revision", "definition"}, obj{"revision": str, "definition": object([]string{"objects", "admin", "files"}, obj{
-			"objects": object([]string{"ownerField", "actions"}, obj{"ownerField": str, "actions": roleActions}),
-			"admin":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
-			"files":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
+		"RoleSection": obj{"type": "object", "additionalProperties": false, "required": []string{"read", "update"},
+			"description": "Child sections inherit these permissions unless explicitly denied. Editing requires viewing.",
+			"properties":  obj{"read": obj{"type": "boolean"}, "update": obj{"type": "boolean"}, "denyRead": stringsArray, "denyUpdate": stringsArray}},
+		"RoleDefinition": object([]string{"revision", "definition"}, obj{"revision": str, "definition": object([]string{"objects", "admin", "files", "settings"}, obj{
+			"settings": object([]string{"schema", "automation", "access", "integrations", "system"}, obj{
+				"schema": ref("RoleSection"), "automation": ref("RoleSection"), "access": ref("RoleSection"),
+				"integrations": ref("RoleSection"), "system": ref("RoleSection"),
+			}),
+			"deniedBookingResources": obj{"type": "array", "uniqueItems": true, "items": ref("RecordId")},
+			"objects":                object([]string{"ownerField", "actions"}, obj{"ownerField": str, "actions": roleActions}),
+			"admin":                  obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
+			"files":                  obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 		})}),
 		"RoleChange": obj{"allOf": []any{ref("RoleDefinition"), obj{
 			"type": "object",
@@ -431,8 +439,9 @@ func themeSchemas() map[string]obj {
 	actions := func(names ...string) obj {
 		return obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": obj{"enum": names}}
 	}
-	delegated := obj{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": obj{
-		"users": actions("read"), "roles": actions("read"), "sharedFilters": actions("update"),
+	delegated := obj{"type": "object", "additionalProperties": false, "properties": obj{
+		"catalogs": actions("read", "update"), "localization": actions("read", "update"), "outgoing": actions("read", "update"),
+		"users": actions("read"), "groups": actions("read"), "roles": actions("read"), "sharedFilters": actions("update"),
 		"audit": actions("read"), "automations": actions("read", "create", "update"),
 		"webhooks": actions("update"), "triggers": actions("update"),
 		"jobs": actions("read", "create", "update"), "storage": actions("read", "update"),

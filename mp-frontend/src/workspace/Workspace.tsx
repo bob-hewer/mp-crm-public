@@ -540,7 +540,8 @@ function WorkspaceContent({ session, appearance }: Props) {
             (object === 'integrations' || object === 'webhooks') && canVisit(object) ?
               <Integrations {...screen} key={object} outgoing={object === 'webhooks'} admin={admin}
                 canCreate={object === 'integrations' && allowed('apiKeys', 'create')}
-                canRead={allowed('apiKeys', 'read')} canManage={allowed('apiKeys', 'update')} /> :
+                canRead={allowed('apiKeys', 'read')} canManage={allowed('apiKeys', 'update')}
+                canReadHooks={allowed('outgoing', 'read')} canEditHooks={allowed('outgoing', 'update')} /> :
             object === 'storage' && canVisit(object) ?
               <Storage {...screen} canRead={allowed('storage', 'read')} canManage={allowed('storage', 'update')} /> :
             object === 'audit' && canVisit(object) ? <Audit {...screen} /> :
@@ -560,7 +561,8 @@ function WorkspaceContent({ session, appearance }: Props) {
               <Navigate replace to={'/crm/settings' + search + hash} /> :
             object === 'settings' && canVisit(currentPage ?? 'settings') ?
               <div className={sectionTabs ? 'flex-1 overflow-auto p-3' : 'flex min-h-0 flex-1 flex-col'}>
-                <Builder {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
+                <Builder {...screen} onRestored={onRestored} admin={admin} canLocalize={allowed('localization', 'update')}
+                  canManage={allowed(section === 'catalogs' || section === 'localization' ? section : 'metadata', 'update')} object={section} onSelect={selectObject}
                   onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
                   onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} />
               </div> :
