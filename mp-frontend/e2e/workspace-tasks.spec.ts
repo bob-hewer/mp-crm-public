@@ -924,16 +924,22 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
     items: [{ id: list, version: 1, values: { name: 'Studio', boardId: null } }],
   } }))
   await page.route('**/api/web/records/TaskBoard/schema', route => route.fulfill({ json: {
-    ...shared, object: 'TaskBoard', fields: { name: field('name') },
+    ...shared, object: 'TaskBoard', fields: { name: field('name'), resources: relation('resources', 'PlanningResource', true),
+      autoBooking: field('autoBooking', 'boolean') },
   } }))
   await page.route('**/api/web/records/TaskBoard/query', route => {
+    const body = route.request().postDataJSON()
+    if (body.id === primary.id) {
+      expect(body.fields).toEqual(expect.arrayContaining(['resources', 'autoBooking']))
+      return route.fulfill({ json: { items: [{ ...primary, values: { name: primary.values.name, resources: [], autoBooking: false } }] } })
+    }
     expect(route.request().postDataJSON().filter).toEqual(crm ? { field: 'crmObject', op: 'eq', value: 'Deal' } :
       { field: 'list', op: 'has', value: list })
     return route.fulfill({ json: { items: boards } })
   })
   await page.route('**/api/web/records/TaskBoard/capabilities', route => route.fulfill({ json: {
     revision: 'r', items: boards.filter(board => route.request().postDataJSON().ids.includes(board.id))
-      .map(({ id, version }) => ({ id, version, actions: ['update', 'delete'] })),
+      .map(({ id, version }) => ({ id, version, actions: ['update', 'delete', 'relate'] })),
   } }))
   await page.route('**/api/web/records/TaskBoard', route => {
     expect(route.request().method()).toBe('POST')
@@ -1025,6 +1031,31 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
     await page.keyboard.press('Escape')
   }
   await onlyBoard()
+  if (crm) {
+    await page.route('**/api/web/records/PlanningResource/schema', route => route.fulfill({ json: {
+      ...shared, object: 'PlanningResource', fields: { name: field('name') },
+    } }))
+    await page.route('**/api/web/records/PlanningResource/query', route => route.fulfill({ json: {
+      items: [{ id: member, version: 1, values: { name: 'Studio A' } }],
+    } }))
+    await page.route('**/api/web/records/TaskBoard/' + primary.id, route => {
+      const body = route.request().postDataJSON()
+      expect(body).toEqual({ version: primary.version, values: { resources: [{ id: member }], autoBooking: true } })
+      primary.version++
+      return route.fulfill({ json: { ...primary, values: { ...primary.values, ...body.values } } })
+    })
+    await button('Board settings · Production').click()
+    await page.getByRole('menuitem', { name: 'Board settings' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Boards' })
+    const resources = dialog.getByRole('combobox', { name: 'Allowed resources' })
+    await resources.click()
+    await page.getByRole('option', { name: 'Studio A' }).click()
+    await resources.press('Escape')
+    await dialog.getByRole('switch', { name: 'Automatic booking' }).click()
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(primary.version).toBe(4)
+  }
   await expect(page.getByRole('heading', { name: 'Recording', exact: true })).toBeVisible()
   if (crm) {
     const lane = page.locator('[data-column]').first()
@@ -1150,7 +1181,7 @@ test('the task menu creates a private list, separates CRM actions and applies th
   const lists: { id: string; version: number; values: { name: string; private: boolean } }[] = []
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, actions },
-    { object: 'TaskList', navigation: false, serviceOnly: true, actions: [...actions, 'delete'] },
+    { object: 'TaskList', navigation: false, serviceOnly: true, personalListsOnly: true, actions: [...actions, 'delete'] },
     { object: 'Deal', navigation: true, label: 'Contracts', tasksEnabled: true, actions },
   ] } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema,
@@ -1177,6 +1208,7 @@ test('the task menu creates a private list, separates CRM actions and applies th
   const week = page.waitForRequest(req => req.url().endsWith('/tasks/query') && req.postDataJSON().weekStart === 'today')
   await page.getByRole('menuitem', { name: 'From today' }).click()
   expect((await week).postDataJSON()).toMatchObject({ scope: 'week', timeZone: expect.any(String) })
+  await expect(group('Shared').getByRole('button', { name: /Create/ })).toHaveCount(0)
   await page.getByRole('tab', { name: 'Week' }).click()
   await expect(page.getByRole('button', { name: 'From today', pressed: true })).toBeVisible()
   await page.reload()

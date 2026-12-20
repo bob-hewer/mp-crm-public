@@ -46,7 +46,12 @@ func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes meta
 		}
 	}
 	if object == "TaskList" {
-		guest := "o." + attr("private") + " IS TRUE AND " + t.taskListOwner("o") + " IS DISTINCT FROM " + addArg(args, t.actor.SubjectID) + "::uuid"
+		personal := "o." + attr("private") + " IS TRUE AND " + t.taskListOwner("o")
+		subject := addArg(args, t.actor.SubjectID) + "::uuid"
+		guest := personal + " IS DISTINCT FROM " + subject
+		if scopes&metadata.ScopePersonalList != 0 {
+			parts = append(parts, fmt.Sprintf("CASE WHEN %s = %s THEN %d ELSE 0 END", personal, subject, metadata.ScopePersonalList))
+		}
 		parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", guest, metadata.ScopeListGuest))
 	}
 	expr := "(" + strings.Join(parts, " + ") + ")"

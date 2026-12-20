@@ -18,6 +18,7 @@ import { CurrencyControl } from '../ui/CurrencyControl'
 import { PhoneControl } from '../ui/PhoneControl'
 import { UrlControl } from '../ui/UrlControl'
 import { editableDocument } from './RecordDocument'
+import { useBoardResources } from './useBoardResources'
 import { WorkflowTargets } from './WorkflowTargets'
 import { parameterTitle } from './workflow-labels'
 import { taskBoardFilter, type Parameters } from './workflow-model'
@@ -107,7 +108,7 @@ type Props = {
   dark: boolean; csrfToken: string; label: string; field: Parameter; required?: boolean; issue?: string; disabled: boolean
   literalControl?: FieldControl
   taskTypeBoard?: string | null
-  bookPerson?: boolean
+  bookingBoard?: string | null
   value: WorkflowValue; change: (value: WorkflowValue) => void
 }
 
@@ -131,8 +132,9 @@ export function LaunchFormula({ dark, label, scope, value, disabled, change, iss
   </div>
 }
 
-export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, bookPerson, literalControl, ...props }: Props) {
+export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, bookingBoard, literalControl, ...props }: Props) {
   const { kind } = field
+  const board = useBoardResources(bookingBoard ?? undefined, csrfToken)
   const { t, i18n } = useLabels(props.dark)
   const { locale, t: calendar, feedback } = useInputLabels()
   const { timeZone, defaultCountry, availableCountries, availableCurrencies, defaultCurrency } = useContext(PreferencesContext)
@@ -141,10 +143,11 @@ export function WorkflowInput({ field, csrfToken, value, change, taskTypeBoard, 
   function entry(control: FieldControl, value: string, update: (next: string) => void, column: Parameter, ref?: Ref<HTMLInputElement>) {
     const item = column.kind.replace(/\[\]$/, '')
     if (item === 'uuid' && column.target) {
+      const bookPerson = bookingBoard !== undefined && column.target === 'PlanningResource'
       const filter = column.target === 'TaskType' ? taskBoardFilter(taskTypeBoard)
         : column.target === 'TaskStage' && taskTypeBoard ? { field: 'board', op: 'has', value: taskTypeBoard }
-        : bookPerson && column.target === 'PlanningResource' ? { field: 'kind', op: 'eq', value: 'person' } : undefined
-      return <WorkflowTargets control={control} object={column.target} filter={filter}
+        : bookPerson ? { field: 'kind', op: 'eq', value: 'person' } : undefined
+      return <WorkflowTargets control={control} object={column.target} filter={filter} candidateIds={bookPerson ? board.ids : undefined}
         dark={props.dark} csrfToken={csrfToken} value={value || undefined} multiple={false} disabled={props.disabled}
         change={ids => update(ids[0] ?? '')} />
     }

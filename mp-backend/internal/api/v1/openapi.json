@@ -5869,6 +5869,10 @@
                 "navigation": {
                   "type": "boolean"
                 },
+                "personalListsOnly": {
+                  "type": "boolean",
+                  "description": "When true on TaskList, creation requires private set to true. Check the row actions for existing lists."
+                },
                 "serviceOnly": {
                   "type": "boolean",
                   "description": "Use the dedicated workspace for this object. When true, navigation is false. Record API permissions still apply. Omitted for ordinary objects."

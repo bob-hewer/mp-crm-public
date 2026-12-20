@@ -27,6 +27,7 @@ type ObjectActions struct {
 	CreateRelatedCard string                   `json:"createRelatedCard,omitempty"`
 	TasksEnabled      bool                     `json:"tasksEnabled,omitempty"`
 	BookingEnabled    bool                     `json:"bookingEnabled,omitempty"`
+	PersonalListsOnly bool                     `json:"personalListsOnly,omitempty"`
 	Navigation        bool                     `json:"navigation"`
 	ServiceOnly       bool                     `json:"serviceOnly,omitempty"`
 	Actions           []string                 `json:"actions"`

@@ -13,6 +13,7 @@ import { PreferencesContext } from './preferences'
 import { catalogQuery, quiet, useSubject } from './runtime'
 import { taskRequests } from './schema'
 import { useCardDisplay } from './useCardRelations'
+import { bookingBoard, useBoardResources } from './useBoardResources'
 import { usePlanningResources, useSelectedResources } from './usePlanningResources'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 
@@ -35,15 +36,16 @@ function Reservation({ dark, csrfToken, dialog, close, refresh, done }: Pick<Pro
 }) {
   const { t, input, problem } = usePlanningLabels(dark)
   const { bookingId, task } = dialog
-  const ids = bookingId ? [] : requested(task)
+  const board = useBoardResources(bookingBoard(task), csrfToken)
+  const ids = bookingId ? [] : board.automatic ? [...board.ids] : requested(task).filter(id => board.ids.has(id))
   const { resources, additional, selected, byId, loading, inaccessible, sections, skippedWip } =
     usePlanningResources(csrfToken, ids.length <= 100 ? ids : [])
-  const error = resources.error ?? additional.error
+  const error = board.error ?? resources.error ?? additional.error
   if (error) return <div className="flex items-center gap-2">
     <Alert dark={dark} tone="error" title={problem(error)} />
     <ButtonControl label={t('close')} appearance={input} onClick={close} />
   </div>
-  if (loading) return <ShellLoading>{t('loading')}</ShellLoading>
+  if (loading || board.loading) return <ShellLoading>{t('loading')}</ShellLoading>
   return <BookingDialog dark={dark} csrfToken={csrfToken} resources={selected} choices={[...byId.values()]}
     sections={sections} skippedWip={skippedWip} missingResources={inaccessible || ids.length > 100}
     task={task} day={new Date()} bookingId={bookingId}

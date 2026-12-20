@@ -141,7 +141,8 @@ func TestResourceReservationPermissions(t *testing.T) {
 	}
 	// A task's current assignee may reschedule its booking. A booker
 	// outside that task cannot take it over, even on a public resource.
-	task := fCreate(t, r, admin, "Task", map[string]any{"name": "Follow-up", "assigneeId": booker.SubjectID})
+	board := fCreate(t, r, admin, "TaskBoard", map[string]any{"name": "Office", "resources": links(open.ID)})
+	task := fCreate(t, r, admin, "Task", map[string]any{"name": "Follow-up", "boardId": board.ID, "assigneeId": booker.SubjectID})
 	cmd = reservationFixture(open)
 	cmd.TaskID, cmd.TaskVersion = task.ID, task.Version
 	row, err = r.Reserve(ctx, admin, cmd)
@@ -292,7 +293,7 @@ func TestResourceTaskReservation(t *testing.T) {
 	r, _, p := recordFixture(t, nil)
 	room := fCreate(t, r, p, "PlanningResource", map[string]any{"name": "Room", "capacity": 2, "kind": "place", "timeZone": "UTC"})
 	person := fCreate(t, r, p, "PlanningResource", map[string]any{"name": "Doctor", "capacity": 1, "kind": "person", "timeZone": "UTC", "contactId": p.SubjectID})
-	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Visits", "resources": []any{map[string]any{"id": room.ID}}, "wipLimit": 1})
+	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Visits", "resources": []any{map[string]any{"id": room.ID}, map[string]any{"id": person.ID}}, "autoBooking": true, "wipLimit": 1})
 	task := fCreate(t, r, p, "Task", map[string]any{"name": "Appointment", "boardId": board.ID})
 	cmd := reservationFixture(person)
 	cmd.TaskID, cmd.TaskVersion, cmd.PerformerID = task.ID, task.Version, person.ID
@@ -344,7 +345,17 @@ func TestResourceCalendarAndBacklog(t *testing.T) {
 	ctx := t.Context()
 	r, _, p := recordFixture(t, nil)
 	room := fCreate(t, r, p, "PlanningResource", map[string]any{"name": "Room", "capacity": 2, "wipLimit": 1, "kind": "place", "timeZone": "UTC"})
-	task := fCreate(t, r, p, "Task", map[string]any{"name": "Appointment"})
+	other := fCreate(t, r, p, "PlanningResource", map[string]any{"name": "Other", "capacity": 1, "kind": "place", "timeZone": "UTC"})
+	empty := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Regular"})
+	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Visits", "resources": []any{map[string]any{"id": room.ID}, map[string]any{"id": other.ID}}})
+	task := fCreate(t, r, p, "Task", map[string]any{"name": "Appointment", "boardId": empty.ID})
+	if page, err := r.ResourceBacklog(ctx, p, planning.Backlog{}); err != nil || len(page.Items) != 0 {
+		t.Fatal("regular board", page, err)
+	}
+	task, err := r.Update(ctx, p, "Task", task.ID, records.Change{Version: task.Version, Values: map[string]any{"boardId": board.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if page, err := r.ResourceBacklog(ctx, p, planning.Backlog{}); err != nil || len(page.Items) != 1 || page.Items[0].ID != task.ID {
 		t.Fatal(page, err)
 	}
@@ -378,7 +389,6 @@ func TestResourceCalendarAndBacklog(t *testing.T) {
 
 	// A second room has no conflicting occupancy. Only the task's existing
 	// booking prevents its independent reservation for the same interval.
-	other := fCreate(t, r, p, "PlanningResource", map[string]any{"name": "Other", "capacity": 1, "kind": "place", "timeZone": "UTC"})
 	current, err := r.Get(ctx, p, "Task", task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -463,7 +473,7 @@ func TestResourceBoardWIPRollsBackReservation(t *testing.T) {
 	ctx := t.Context()
 	r, _, p := recordFixture(t, nil)
 	room := fCreate(t, r, p, "PlanningResource", map[string]any{"name": "Room", "capacity": 1, "kind": "place", "timeZone": "UTC"})
-	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Visits", "wipLimit": 1})
+	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Visits", "resources": []any{map[string]any{"id": room.ID}}, "wipLimit": 1})
 	fCreate(t, r, p, "Task", map[string]any{"name": "First", "boardId": board.ID, "status": "in_progress"})
 	task := fCreate(t, r, p, "Task", map[string]any{"name": "Next", "boardId": board.ID})
 	cmd := reservationFixture(room)

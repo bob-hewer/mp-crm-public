@@ -554,13 +554,16 @@ it('uses the primary fields and a single links section even for imported task la
     blank(0, 'taskContexts'),
     { ...blank(0), rows: [['requestedPerformers'], ['requestedResources'], ['completedAt']] },
   ] }]
-  const record = { object: 'Task', id: row.id, values: { title: 'Order', completedAt: '2026-02-13T10:15:00Z',
+  const record = { object: 'Task', id: row.id, relationAccess: { board: { canOpen: true } },
+    values: { title: 'Order', boardId: nextID, completedAt: '2026-02-13T10:15:00Z',
     isCrmRoot: true, status: 'completed',
     predecessors: [{ id: nextID, name: 'Proofread', canOpen: true }], successors: [],
     requestedPerformers: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0cd', name: 'Director', canOpen: true }],
     requestedResources: [{ id: '439d64f1-2432-4453-a3ba-911d5c9ca0ce', name: 'Studio', canOpen: true }],
   } }
   mount(url => {
+    if (url.endsWith('/TaskBoard/query')) return Response.json({ items: [{ id: nextID, version: 1,
+      values: { resources: [...record.values.requestedPerformers, ...record.values.requestedResources] } }] })
     if (url === '/api/web/tasks/contexts') return Response.json({ items: [{ id: row.id, object: 'Deal', title: 'Design' }] })
     if (url === '/api/web/records') return Response.json({ revision: model.revision, items: [] })
     if (url.endsWith('/layouts/compact')) return response(layout, 3, model)
@@ -578,7 +581,7 @@ it('uses the primary fields and a single links section even for imported task la
   expect(document.querySelectorAll('[data-placement="predecessors"]')).toHaveLength(1)
   expect(screen.queryByRole('button', { name: 'Add waiting task' })).toBeNull()
   expect(screen.queryByText('Completed')).toBeNull()
-  await userEvent.click(screen.getByRole('tab', { name: 'Resources' }))
+  await userEvent.click(await screen.findByRole('tab', { name: 'Resources' }))
   await screen.findByText('Director')
   await screen.findByText('Studio')
   for (const name of ['requestedPerformers', 'requestedResources']) {

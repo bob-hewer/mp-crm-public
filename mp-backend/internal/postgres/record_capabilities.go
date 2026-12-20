@@ -106,8 +106,9 @@ func (t *recordTx) objectCatalog(write bool) (records.ObjectCatalog, error) {
 			OpenCard: "panel", CreateCard: "dialog", OpenRelatedCard: "dialog", CreateRelatedCard: "dialog",
 			Object: object, TasksEnabled: t.cat.TasksEnabled(object),
 			Navigation: use.Navigation, ServiceOnly: use.ServiceOnly,
-			Actions: actions(d, records.Ref{Object: object}, metadata.AnyScope, write, false),
+			Actions: actions(d, records.Ref{Object: object}, metadata.PotentialScopes, write, false),
 		}
+		item.PersonalListsOnly = object == "TaskList" && write && d.Scopes("create") == metadata.ScopePersonalList
 		item.BookingEnabled = use.ManualRelationTarget && t.cat.BookingEnabled(object)
 		settings := t.defs.Objects[object].Settings
 		for key, dst := range map[string]*string{

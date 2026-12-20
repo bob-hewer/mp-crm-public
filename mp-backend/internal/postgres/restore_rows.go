@@ -117,7 +117,7 @@ func (t *recordTx) restoreRows(plan *transfer.RestorePlan, rows []transfer.Archi
 	if err := t.validateTaskChanges(); err != nil {
 		return err
 	}
-	if err := t.validateResourceTasks(); err != nil {
+	if err := t.validateResourceTasks(true); err != nil {
 		if errors.Is(err, records.ErrConflict) || errors.Is(err, records.ErrInvalid) {
 			return transfer.SectionError("legacy_planning")
 		}

@@ -331,11 +331,17 @@ test('a task move asks for a compatible type, an outcome or a person to book', a
     } : answers.length === 1 ? {
       taskMove: { field: 'outcome' }, form: { outcome: { kind: 'text', component: 'long_text', required: true } },
     } : {
-      taskMove: { field: 'resourceId' }, form: { resourceId: { kind: 'uuid', target: 'PlanningResource', required: true } },
+      taskMove: { field: 'resourceId', boardId }, form: { resourceId: { kind: 'uuid', target: 'PlanningResource', required: true } },
     }),
   }] } }))
   await targetSchema(page, 'TaskType')
   await targetSchema(page, 'PlanningResource')
+  await page.route('**/api/web/records/TaskBoard/query', route => {
+    expect(route.request().postDataJSON().id).toBe(boardId)
+    return route.fulfill({ json: { items: [{ id: boardId, version: 1, values: {
+      resources: [{ id: person.id, name: 'Olga', canOpen: true }],
+    } }] } })
+  })
   await page.route('**/api/web/records/TaskType/query', route => {
     expect(route.request().postDataJSON().filter).toEqual({ op: 'or', args: [
       { field: 'board.name', op: 'isNull' }, { field: 'board', op: 'has', value: boardId },
@@ -344,7 +350,7 @@ test('a task move asks for a compatible type, an outcome or a person to book', a
   })
   await page.route('**/api/web/records/PlanningResource/query', route => {
     expect(route.request().postDataJSON().filter).toEqual({ field: 'kind', op: 'eq', value: 'person' })
-    return route.fulfill({ json: { items: [person] } })
+    return route.fulfill({ json: { items: [person, { ...type, values: { name: 'Unrelated' } }] } })
   })
   await page.route('**/api/web/workflow-runs/' + run + '/answer', route => {
     answers.push(route.request().postDataJSON())
@@ -368,6 +374,8 @@ test('a task move asks for a compatible type, an outcome or a person to book', a
   await expect(page.getByRole('listitem').filter({ hasText: 'Reserve time for the task' })).toBeVisible()
   await open.click()
   await dialog.getByRole('combobox', { name: 'Person' }).click()
+  await expect(page.getByRole('option', { name: 'Olga' })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Unrelated' })).toHaveCount(0)
   await page.getByRole('option', { name: 'Olga' }).click()
   await dialog.getByRole('button', { name: 'Send answer' }).click()
   await expect(page.getByText('Answer sent')).toBeVisible()
