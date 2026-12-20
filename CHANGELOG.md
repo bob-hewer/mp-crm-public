@@ -6,6 +6,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Added
 
+- Find [settings by name](docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) in the sidebar search. Results show the path to each setting and take you straight to its control. Going back restores the table filters and scroll position.
 - Approve or decline [workflow requests](docs/architecture/GO_WORKFLOWS.md#workflow-assignments) and fill out forms from cards in the task inbox. Requests pending before the upgrade appear there too.
 - Administrators can see which workflow steps [await a response](docs/architecture/GO_WORKFLOWS.md#monitoring-assignments) and who should answer. Only the assignee can respond.
 - Administrators can revisit their own imports, exports and errors in [Operation history](docs/architecture/RECORD_EXCHANGE.md#operation-history). The Compose installer applies the [required database migration](docs/OPERATIONS.md#installation-diagnostics) on upgrade. History excludes earlier transfers.
@@ -17,6 +18,7 @@ Published sections describe their respective releases. For current installation 
 - Switch between users, groups and roles in **Users and access** and open records in a side panel. **Integrations** groups API keys and webhooks. **System** groups storage, audit logs and background jobs.
 - Restore archived objects from **Objects** and fields from the object editor. Search catalogs and translations in their own tabs.
 - **Automation** lists draft, inactive and published workflows together. Filter run history by process.
+- Create and edit [workflow actions](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) in a dialog over the list. Existing links open the same dialog. Saving preserves your list filters.
 - [Sidebar search](docs/architecture/QUERY_API_GO.md#global-search) finds records and accessible tasks across the workspace. Search beside the tabs filters only the current table.
 - The **Import** tab in **Data transfer** recognizes JSON packages and legacy ZIP archives. Choose objects and records for a JSON package on the **Export** tab.
 
