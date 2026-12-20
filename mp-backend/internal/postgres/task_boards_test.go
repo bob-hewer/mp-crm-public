@@ -309,7 +309,17 @@ func TestTaskBoardPlacementPermissions(t *testing.T) {
 	}
 	publish("Task")
 	publish("TaskBoard")
-	check(0) // The proposed list is unreadable.
+	check(1) // With no list grants, task readers can use an unrestricted shared list.
+
+	// An explicit scope takes precedence over navigation access. The
+	// administrator created the destination list.
+	own := records.ObjectACL{OwnerField: "createdBy", Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "own"},
+	}}
+	if err := r.publishACL(ctx, admin, "TaskList", own); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
 	publish("TaskList")
 	check(1)
 	for i := range policy.Grants {
