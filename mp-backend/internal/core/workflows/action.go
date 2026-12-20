@@ -1,0 +1,69 @@
+package workflows
+
+import (
+	"strings"
+
+	"mpcrm/internal/core/metadata"
+)
+
+// ActionSettings is the complete writable action surface. Graphs, automatic
+// triggers and publication state never cross this boundary.
+type ActionSettings struct {
+	Label      string     `json:"label"`
+	Object     string     `json:"object"`
+	Scope      string     `json:"scope"`
+	Placements []string   `json:"placements"`
+	Button     Button     `json:"button,omitzero"`
+	Parameters Parameters `json:"parameters,omitempty"`
+}
+
+type ActionEdit struct {
+	Revision int64          `json:"revision"`
+	Process  string         `json:"process"`
+	Settings ActionSettings `json:"settings"`
+}
+
+type ManagedAction struct {
+	Key       string `json:"key"`
+	Published int64  `json:"published"`
+	ActionEdit
+}
+
+func (a ActionSettings) Validate(c *metadata.Catalog) error {
+	if strings.TrimSpace(a.Label) == "" || len(a.Label) > 256 {
+		return &Issue{Input: "label"}
+	}
+	if a.Scope == "" {
+		return &Issue{Input: "scope"}
+	}
+	if len(a.Placements) == 0 {
+		return &Issue{Input: "placements"}
+	}
+	if !a.Parameters.validTargets(c) {
+		return &Issue{Input: "parameters"}
+	}
+	return (Definition{Scope: a.Scope, Button: a.Button, Placements: a.Placements, Parameters: a.Parameters, Nodes: map[string]Node{}}).ValidateDraft()
+}
+
+// An action can require extra inputs, omit optional ones, and use different
+// captions. It cannot change the type or relax constraints used by a graph.
+func (a ActionSettings) CheckTarget(d Definition) error {
+	if a.Object != d.Object {
+		return &Issue{Input: "object"}
+	}
+	if d.Scope != "object" && a.Scope != d.Scope {
+		return &Issue{Input: "scope"}
+	}
+	for key, target := range d.Parameters {
+		input, ok := a.Parameters[key]
+		if !ok && !target.Required {
+			continue
+		}
+		target.Label = input.Label
+		target.Required = target.Required || input.Required
+		if !ok || !input.Equal(target) {
+			return &Issue{Input: "parameters"}
+		}
+	}
+	return nil
+}
