@@ -1,9 +1,0 @@
-[
-  {
-    "key": "nameUnique",
-    "fields": [
-      "name"
-    ],
-    "unique": true
-  }
-]
