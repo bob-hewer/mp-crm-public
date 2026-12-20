@@ -5765,12 +5765,13 @@ test('card description shares one continuous draggable thumb with the outer view
   const editor = main.locator('[data-description-text]')
   const thumb = page.locator('[data-scroll-thumb=vertical]')
   await expect(editor.locator(':scope > p')).toHaveCount(75)
+  // Hover waits for the opening slide to settle before both edge measurements.
+  await editor.hover()
   const width = await editor.evaluate(el => el.clientWidth)
   const track = (await viewport.boundingBox())!
   const textBox = (await editor.boundingBox())!
   const cardOffset = () => viewport.evaluate(el => el.scrollTop)
   const inText = () => editor.evaluate(el => el.scrollTop)
-  await editor.hover()
   // Tracing on a busy runner can take longer than the 500 ms idle timer
   // between locating a thumb and measuring it. Advance time with the gesture.
   const now = Date.now()
