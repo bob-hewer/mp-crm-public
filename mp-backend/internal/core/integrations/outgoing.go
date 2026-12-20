@@ -43,12 +43,20 @@ type OutgoingRule struct {
 	RuleSettings
 }
 
+type DeliveryAttempt struct {
+	At         time.Time `json:"at"`
+	RetryCount int       `json:"retryCount"`
+	Status     int       `json:"status,omitempty"`
+}
+
 type Delivery struct {
-	Destination string    `json:"destination"`
-	ID          string    `json:"id"`
-	At          time.Time `json:"at"`
-	State       string    `json:"state"`
-	Status      int       `json:"status,omitempty"`
+	Attempts    []DeliveryAttempt `json:"attempts,omitempty"`
+	NextAt      *time.Time        `json:"nextAt,omitempty"`
+	Destination string            `json:"destination"`
+	ID          string            `json:"id"`
+	At          time.Time         `json:"at"`
+	State       string            `json:"state"`
+	Status      int               `json:"status,omitempty"`
 }
 
 type RuleSummary struct {
@@ -96,6 +104,7 @@ type OutgoingStore interface {
 	ListOutgoing(context.Context, access.Principal, string, int, int) (RulePage, error)
 	Outgoing(context.Context, access.Principal, string) (OutgoingRule, error)
 	ActivateOutgoing(context.Context, access.Principal, string, int64, bool) (OutgoingRule, error)
+	RecoverOutgoing(context.Context, access.Principal, string, int64, bool, string) (OutgoingRule, error)
 	DeleteOutgoing(context.Context, access.Principal, string, int64) error
 	SaveOutgoing(context.Context, access.Principal, string, int64, RuleSettings) (OutgoingRule, error)
 	OutgoingHistory(context.Context, access.Principal, string) ([]Delivery, error)

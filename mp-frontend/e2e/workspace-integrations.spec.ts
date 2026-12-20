@@ -657,3 +657,61 @@ test('an outgoing editor previews a record and explicitly tests both paused addr
   await expect(dialog.getByText(body)).toHaveCount(0)
   expect(calls).toEqual(['preview', 'test'])
 })
+
+test('webhook recovery in the administrator bell, history and address controls', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { outgoing: ['read', 'update'] })
+  const row = { id: subscription.id, revision: 3, active: false, label: 'Dispatch', object: 'Order',
+    primaryDisabled: true, additionalActive: false }
+  const notice = { id: item.id, category: 'webhook_disabled', createdAt: item.createdAt,
+    webhookId: row.id, webhookLabel: row.label }
+  await page.route('**/api/web/notifications**', route => route.fulfill({ json: { items: [notice], unread: 1 } }))
+  await page.route('**/api/web/admin/outgoing**', route => {
+    const request = route.request()
+    if (request.url().endsWith('/history')) return route.fulfill({ json: { items: [
+      { id: item.id, destination: 'primary', state: 'retrying', status: 503, at: item.createdAt,
+        nextAt: '2026-03-20T08:30:30Z', attempts: [
+          { at: item.createdAt, retryCount: 0, status: 404 },
+          { at: '2026-03-20T08:30:10Z', retryCount: 1, status: 503 },
+        ] },
+      { id: item.userId, destination: 'additional', state: 'waiting', status: 429, at: item.createdAt,
+        nextAt: '2026-03-20T10:30:00Z' },
+    ] } })
+    if (request.method() === 'GET') return route.fulfill({ json: { items: [row], more: false } })
+    expect(request.method()).toBe('PATCH')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(request.postDataJSON()).toEqual({ revision: row.revision, active: true,
+      recover: row.revision === 3 ? 'primary' : 'additional' })
+    row.additionalActive = row.revision === 4
+    row.revision++
+    row.active = true
+    row.primaryDisabled = false
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/webhooks')
+  await page.getByRole('button', { name: 'Notifications', description: 'Unread 1' }).click()
+  const inbox = page.getByRole('list', { name: 'Notifications' })
+  await expect(inbox).toContainText('Webhook disabled')
+  await inbox.getByRole('link', { name: 'Dispatch' }).click()
+  const rule = page.getByRole('article').filter({ hasText: 'Dispatch' })
+  const restore = rule.getByRole('button', { name: 'Restore and enable webhook · Primary address' })
+  await expect(restore).toBeVisible()
+  await restore.click()
+  await expect(rule.getByRole('switch')).toBeChecked()
+  await page.reload()
+  await rule.getByRole('button', { name: 'Restore · Additional address' }).click()
+  await expect(rule).toContainText('Additional address · Active')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await rule.getByRole('button', { name: 'Delivery history' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Retry scheduled · HTTP 503')
+  await expect(dialog).toContainText('Waiting for quota · HTTP 429')
+  await expect(dialog.locator('time[datetime="2026-03-20T08:30:30Z"]')).toBeVisible()
+  await dialog.getByText('Attempts · 2').click()
+  await expect(dialog).toContainText('Retry 0 · HTTP 404')
+  await expect(dialog).toContainText('Retry 1 · HTTP 503')
+  await delegate(page, { outgoing: ['read'] })
+  await page.reload()
+  await expect(rule.getByRole('button', { name: 'Delivery history' })).toBeVisible()
+  await expect(rule.getByRole('button', { name: /Restore/ })).toHaveCount(0)
+})

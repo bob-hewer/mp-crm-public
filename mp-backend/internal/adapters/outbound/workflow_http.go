@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,6 +41,9 @@ func (c *Client) Request(ctx context.Context, deliveryID string, p workflows.HTT
 	}
 	setBodyType(req, p.Body)
 	req.Header.Set("Idempotency-Key", deliveryID)
+	if p.RetryCount != nil {
+		req.Header.Set("X-MP-Retry-Count", strconv.Itoa(*p.RetryCount))
+	}
 	timeout := p.TimeoutSeconds
 	if timeout == 0 {
 		timeout = workflows.MaxRequestSeconds

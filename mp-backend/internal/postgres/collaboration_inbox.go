@@ -46,14 +46,18 @@ func (t *recordTx) personalSelection(table string, category records.Notification
 		return "", nil, err
 	}
 	args := []any{t.actor.SubjectID}
-	from := " FROM " + table + " x JOIN " + accountIdentities + " i ON i.id=x.record_id LEFT JOIN " + lifecycle + " l ON l.id=i.id WHERE x.recipient_id=$1 AND l.deleted_at IS NULL AND (i.object_key='User' OR l.version IS NOT NULL)"
+	from := " FROM " + table + " x LEFT JOIN " + accountIdentities + " i ON i.id=x.record_id LEFT JOIN " + lifecycle + " l ON l.id=i.id"
+	if table == recordInbox {
+		from += " LEFT JOIN " + outgoingRules + " w ON w.id=x.webhook_id"
+	}
+	from += " WHERE x.recipient_id=$1 AND l.deleted_at IS NULL AND (i.object_key='User' OR l.version IS NOT NULL OR x.record_id IS NULL)"
 	if table == recordInbox {
 		from += " AND x.dismissed_at IS NULL"
 		if category != "" {
 			from += " AND x.category=" + addArg(&args, category)
 		}
 	}
-	rows, err := t.Query(t.ctx, "SELECT DISTINCT i.object_key"+from, args...)
+	rows, err := t.Query(t.ctx, "SELECT DISTINCT i.object_key"+from+" AND i.object_key IS NOT NULL", args...)
 	if err != nil {
 		return "", nil, err
 	}
@@ -62,6 +66,10 @@ func (t *recordTx) personalSelection(table string, category records.Notification
 		return "", nil, err
 	}
 	filters := []string{"FALSE"}
+	if table == recordInbox {
+		// authorizePrincipal has already verified the active human account.
+		filters = append(filters, "(w.id IS NOT NULL AND EXISTS(SELECT FROM "+administrators+" WHERE user_id=$1))")
+	}
 	for _, object := range objects {
 		err := t.allow(object, "read")
 		if err == nil && table == recordInbox {
@@ -135,7 +143,7 @@ func (r *RecordRepository) Notifications(ctx context.Context, p iam.Principal, c
 		if err != nil {
 			return err
 		}
-		rows, err := t.Query(ctx, "SELECT x.id::text,i.object_key,x.record_id::text,coalesce(x.comment_id::text,''),x.category,x.created_at,x.read_at"+from+boundary+" ORDER BY x.created_at DESC,x.id DESC LIMIT "+addArg(&args, limit+1), args...)
+		rows, err := t.Query(ctx, "SELECT x.id::text,coalesce(i.object_key,''),coalesce(x.record_id::text,''),coalesce(w.id::text,''),coalesce(w.label,''),coalesce(x.comment_id::text,''),x.category,x.created_at,x.read_at"+from+boundary+" ORDER BY x.created_at DESC,x.id DESC LIMIT "+addArg(&args, limit+1), args...)
 		if err != nil {
 			return err
 		}
@@ -185,10 +193,13 @@ func (t *recordTx) visibleNotification(id string) (bool, records.NotificationCat
 	var ref records.Ref
 	var unread bool
 	var category records.NotificationCategory
-	err := t.QueryRow(t.ctx, `SELECT i.object_key,x.record_id::text,x.read_at IS NULL,x.category FROM `+recordInbox+` x
- JOIN `+accountIdentities+` i ON i.id=x.record_id WHERE x.id=$1 AND x.recipient_id=$2 AND x.dismissed_at IS NULL`, id, t.actor.SubjectID).Scan(&ref.Object, &ref.ID, &unread, &category)
+	err := t.QueryRow(t.ctx, `SELECT coalesce(i.object_key,''),coalesce(x.record_id::text,''),x.read_at IS NULL,x.category FROM `+recordInbox+` x
+ LEFT JOIN `+accountIdentities+` i ON i.id=x.record_id WHERE x.id=$1 AND x.recipient_id=$2 AND x.dismissed_at IS NULL`, id, t.actor.SubjectID).Scan(&ref.Object, &ref.ID, &unread, &category)
 	if err != nil {
 		return false, "", err
+	}
+	if category == records.WebhookDisabled {
+		return unread, category, lockAdministrator(t.ctx, t.Tx, t.actor, records.ErrNotFound)
 	}
 	if err := t.discussionAccess(ref); err != nil {
 		if hiddenCollaborationTarget(err) {
@@ -223,7 +234,7 @@ func (r *RecordRepository) CanPushNotification(ctx context.Context, recipientID,
 	var unread bool
 	err := r.run(ctx, iam.Principal{SubjectID: recipientID}, func(t *recordTx) error {
 		visible, category, err := t.visibleNotification(notificationID)
-		if err != nil || !visible {
+		if err != nil || !visible || category == records.WebhookDisabled {
 			return err
 		}
 		unread, err = pushCategoryEnabled(ctx, t.Tx, recipientID, category)

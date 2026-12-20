@@ -140,21 +140,26 @@ func TestOutgoingRuleEditing(t *testing.T) {
 	call("PATCH", path, `{"revision":1,"active":false}`, 200)
 	create()
 	call("PATCH", path, `{"revision":2,"active":true}`, 200)
-	drain := func() {
+	drain := func(done bool) {
 		t.Helper()
 		job, err := claim()
 		if err != nil {
 			t.Fatal(err)
 		}
 		step, err := f.RunOutgoing(ctx, job)
-		if err != nil || !step.Done {
-			t.Fatal(err)
+		if err != nil || step.Done != done {
+			t.Fatal("delivery status", step.Done, err)
+		}
+		if step.Committed {
+			return
 		}
 		if err := f.queue.Finish(ctx, job, step); err != nil {
 			t.Fatal(err)
 		}
 	}
-	drain()
+	if !strings.Contains(call("GET", path+"/history", "", 200), `"state":"canceled"`) {
+		t.Fatal("disabled rule retained its backlog")
+	}
 	if _, err := claim(); !errors.Is(err, jobs.ErrEmpty) || calls != 0 {
 		t.Fatal("disabled rule delivered a request", err)
 	}
@@ -171,12 +176,12 @@ func TestOutgoingRuleEditing(t *testing.T) {
 	if err := f.Delete(ctx, f.admin, "Note", removed.ID, removed.Version); err != nil {
 		t.Fatal(err)
 	}
-	drain()
+	drain(true)
 	if calls != 0 {
 		t.Fatal("sent a raw body after the record left the active set")
 	}
 	create()
-	drain()
+	drain(false)
 	if calls != 1 || !strings.Contains(call("GET", path+"/history", "", 200), `"status":503`) {
 		t.Fatal("missing failure history")
 	}
@@ -264,6 +269,7 @@ func TestOutgoingRechecksPublisher(t *testing.T) {
 	}
 	for _, req := range []struct{ method, path, body string }{
 		{"POST", outgoingPath, outgoingInput}, {"GET", path, ""}, {"PATCH", path, `{"revision":1,"active":false}`}, {"DELETE", path, `{"revision":1}`},
+		{"PATCH", path, `{"revision":1,"active":true,"recover":"primary"}`},
 		{"POST", outgoingPath + "/preview", outgoingInput}, {"POST", outgoingPath + "/test", outgoingInput},
 	} {
 		if _, _, err := h.execute(t, req.method, req.path, req.body, ""); !errors.Is(err, records.ErrForbidden) {
@@ -294,7 +300,9 @@ func TestOutgoingRuleUpgradeAndRollback(t *testing.T) {
 	db := &Service{sessionPool: pool}
 	// A preceding installation has neither standalone rules nor HTTP quotas.
 	// Reconciliation creates both once, without replacing lost tables.
-	if _, err := pool.Exec(ctx, `DROP TABLE `+outgoingRules+`,`+httpQuotas+`;
+	if _, err := pool.Exec(ctx, `ALTER TABLE `+recordInbox+` DROP COLUMN webhook_id, ALTER COLUMN record_id SET NOT NULL,
+    ADD CONSTRAINT inbox_check CHECK(category IN ('favorite','task_assignment','task_reminder','task_digest') OR comment_id IS NOT NULL);
+    DROP TABLE `+outgoingRules+`,`+httpQuotas+`;
  ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_store,DROP COLUMN http_quota_store`); err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +333,7 @@ func TestOutgoingRuleUpgradeAndRollback(t *testing.T) {
 	if rows, err := repo.List(ctx, admin, "Note", records.ListOptions{Limit: 10}); err != nil || len(rows) != 0 {
 		t.Fatal("record survived failed enqueue", err)
 	}
-	if _, err := pool.Exec(ctx, `DROP TABLE `+outgoingRules); err != nil {
+	if _, err := pool.Exec(ctx, `DROP TABLE `+outgoingRules+` CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PublishCatalog(ctx, repo.snapshot(), false); err == nil {

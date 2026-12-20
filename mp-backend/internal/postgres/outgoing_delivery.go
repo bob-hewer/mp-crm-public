@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"time"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/integrations"
@@ -61,18 +59,18 @@ func (r *RecordRepository) outgoingPayload(t *recordTx, job jobs.Job, ticket out
 		return empty, err
 	}
 	actor := pub.actor
-	if !rule.Active || rule.Revision < ticket.Revision || actor != job.SubjectID {
+	if !rule.Active || rule.Revision < ticket.Revision || actor != job.SubjectID || !pub.accepts(ticket) {
 		return empty, records.ErrForbidden
 	}
 	// Render and authorize only this recipient. Changes to the other
 	// recipient's allowlist must not interrupt a valid delivery.
 	switch ticket.Destination {
 	case "", "primary":
-		if rule.PrimaryDisabled || pub.primary == 0 || ticket.Revision < pub.primary {
+		if rule.PrimaryDisabled {
 			return empty, records.ErrForbidden
 		}
 	case "additional":
-		if rule.Additional == nil || !rule.Additional.Active || pub.additional == nil || *pub.additional == 0 || ticket.Revision < *pub.additional {
+		if rule.Additional == nil || !rule.Additional.Active {
 			return empty, records.ErrForbidden
 		}
 		rule.HTTP.Origin, rule.HTTP.URL = rule.Additional.Origin, rule.Additional.URL
@@ -99,62 +97,87 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 		!records.ValidID(ticket.RuleID) || ticket.Revision <= 0 || !ticket.validSource() {
 		return jobs.Step{}, jobs.ErrPermanent
 	}
+	var previous outgoingCheckpoint
+	if len(job.Checkpoint) > 0 && json.Unmarshal(job.Checkpoint, &previous) != nil {
+		return jobs.Step{}, jobs.ErrPermanent
+	}
 	var payload workflows.HTTPPayload
-	var until time.Time
-	err := r.runMutation(ctx, access.Principal{SubjectID: job.SubjectID}, "", func(t *recordTx) error {
-		var err error
-		payload, err = r.outgoingPayload(t, job, ticket)
-		if err == nil {
-			until, err = r.reserveHTTP(t, httpAddress(payload), payload.Interval)
-		}
-		return err
-	})
-	var issue *workflows.Issue
-	state, status := "skipped", 0
-	step := jobs.Step{Done: true}
-	switch {
-	case err == nil:
-		if !until.IsZero() {
-			return jobs.Step{NotBefore: until}, nil
-		}
-		response, sendErr := r.workflowRequests.Request(ctx, job.ID, payload)
-		if response.Status == http.StatusTooManyRequests {
-			return r.pauseOutgoing(ctx, job, httpAddress(payload), response)
-		}
-		state, status = "failed", response.Status
-		if sendErr == nil && status >= 200 && status < 300 {
-			state = "delivered"
-			step.Processed = 1
-		}
-	case errors.Is(err, records.ErrForbidden), errors.Is(err, records.ErrNotFound), errors.Is(err, access.ErrInvalidCredential):
-	case errors.Is(err, records.ErrInvalid), errors.As(err, &issue):
-		state = "failed"
-	default:
-		return jobs.Step{}, err
-	}
-	step.Checkpoint, err = json.Marshal(struct {
-		State  string `json:"state"`
-		Status int    `json:"status,omitempty"`
-	}{state, status})
-	return step, err
-}
-
-func (r *RecordRepository) pauseOutgoing(ctx context.Context, job jobs.Job, digest []byte, response workflows.HTTPResponse) (jobs.Step, error) {
-	if err := jobs.BeginAtomicStep(ctx); err != nil {
-		return jobs.Step{}, err
-	}
+	var sent outgoingCheckpoint
 	var step jobs.Step
 	err := r.runMutation(ctx, access.Principal{SubjectID: job.SubjectID}, "", func(t *recordTx) error {
-		if err := reserveJobFinish(ctx, t.Tx, job); err != nil {
-			return err
-		}
-		until, err := r.pauseHTTP(t, digest, response)
+		var err error
+		step = jobs.Step{}
+		payload, err = r.outgoingPayload(t, job, ticket)
 		if err != nil {
 			return err
 		}
-		step = jobs.Step{NotBefore: until}
-		return finishReservedJobTx(ctx, t.Tx, job, step)
+		until, err := r.reserveHTTP(t, httpAddress(payload), payload.Interval)
+		if err != nil {
+			return err
+		}
+		now, err := r.httpClock(t)
+		if err != nil {
+			return err
+		}
+		if until.IsZero() {
+			// Record admission under the live lease before I/O. Even after
+			// an unknown outcome the next sender increments this counter.
+			counter := previous.Count
+			payload.RetryCount = &counter
+			sent = previous
+			sent.Attempts = append(sent.Attempts, integrations.DeliveryAttempt{At: now, RetryCount: counter})
+			// An indefinitely throttled receiver must not grow the job
+			// without bound. Retain the latest 50 starts and total count.
+			if len(sent.Attempts) > 50 {
+				sent.Attempts = sent.Attempts[1:]
+			}
+			sent.Count++
+			checkpoint, err := json.Marshal(sent)
+			if err != nil {
+				return err
+			}
+			_, err = t.Exec(ctx, "UPDATE mpcrm_jobs.jobs SET checkpoint=$2 WHERE id=$1", job.ID, checkpoint)
+			return err
+		}
+		wait := previous
+		wait.pause(now, until)
+		step.NotBefore = until
+		step.Checkpoint, err = json.Marshal(wait)
+		if err != nil {
+			return err
+		}
+		// Publish the wait while the rule is still locked. Otherwise an
+		// edit could miss this continuation and block a replacement URL.
+		return FinishJobTx(ctx, t.Tx, job, step)
 	})
-	step.Committed = err == nil
-	return step, err
+	var issue *workflows.Issue
+	if err != nil {
+		switch {
+		case errors.Is(err, records.ErrForbidden), errors.Is(err, records.ErrNotFound), errors.Is(err, access.ErrInvalidCredential):
+			previous.State = "skipped"
+		case errors.Is(err, records.ErrInvalid), errors.As(err, &issue):
+			previous.State = "failed"
+		default:
+			return jobs.Step{}, err
+		}
+		step = jobs.Step{Done: true}
+		step.Checkpoint, err = json.Marshal(previous)
+		return step, err
+	}
+	if !step.NotBefore.IsZero() {
+		step.Committed = true
+		return step, nil
+	}
+	response, sendErr := r.workflowRequests.Request(ctx, job.ID, payload)
+	sent.Attempts[len(sent.Attempts)-1].Status = response.Status
+	sent.Status = response.Status
+	if sendErr == nil && response.Status >= 200 && response.Status < 300 {
+		sent.State = "delivered"
+		if sent.FailedSince.IsZero() && sent.DrainThrough.IsZero() {
+			step.Done, step.Processed = true, 1
+			step.Checkpoint, err = json.Marshal(sent)
+			return step, err
+		}
+	}
+	return r.finishOutgoing(ctx, job, ticket, sent, httpAddress(payload), response)
 }

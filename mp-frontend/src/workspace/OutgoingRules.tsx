@@ -22,12 +22,20 @@ const summary = z.object({
   primaryDisabled: z.boolean().optional(), additionalActive: z.boolean().optional(),
 })
 const directory = z.object({ items: summary.array(), more: z.boolean(), origins: z.string().array().optional() })
+const timestamp = z.iso.datetime({ offset: true })
 const history = z.object({ items: z.object({
-  id: z.guid(), at: z.iso.datetime({ offset: true }), status: z.int().optional(),
+  id: z.guid(), at: timestamp, status: z.int().optional(), nextAt: timestamp.optional(),
+  attempts: z.object({ at: timestamp, retryCount: z.int().nonnegative(), status: z.int().optional() }).array().optional(),
   destination: z.enum(['primary', 'additional']),
-  state: z.enum(['queued', 'running', 'skipped', 'failed', 'delivered', 'canceled']),
+  state: z.enum(['queued', 'running', 'skipped', 'failed', 'delivered', 'canceled', 'retrying', 'waiting']),
 }).array() })
 type Rule = z.infer<typeof summary>
+type Recipient = 'primary' | 'additional'
+
+function noRecipients(row: Rule) {
+  return row.primaryDisabled && !row.additionalActive
+}
+
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
 
 export function OutgoingRules({ dark, csrfToken, editable, children }: Props & { editable: boolean; children?: ReactNode }) {
@@ -39,9 +47,9 @@ export function OutgoingRules({ dark, csrfToken, editable, children }: Props & {
   const title = text('webhooks')
   const update = useMutation({
     ...quiet,
-    mutationFn: async ({ row, active }: { row: Rule; active?: boolean }) => {
+    mutationFn: async ({ row, active, recover }: { row: Rule; active?: boolean; recover?: Recipient }) => {
       await request(path + '/' + row.id, { method: active === undefined ? 'DELETE' : 'PATCH', csrfToken,
-        body: { revision: row.revision, active } })
+        body: { revision: row.revision, active, recover } })
     },
     onSuccess: (_, { active }) => {
       confirm(undefined)
@@ -49,6 +57,12 @@ export function OutgoingRules({ dark, csrfToken, editable, children }: Props & {
       else void result.refetch()
     },
   })
+  function restore(row: Rule, recover: Recipient) {
+    const enable = !row.active && noRecipients(row)
+    return <ButtonControl label={text(enable ? 'restoreAndEnable' : 'restoreAddress') + ' · ' + text(recover)}
+      appearance={{ ...action, size: 'sm' }} disabled={update.isPending || result.isFetching}
+      onClick={() => update.mutate({ row, recover, active: row.active || !!enable })} />
+  }
   const danger = { ...primary, tone: buttonTone(dark, 'red') }
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section ref={viewport} className="shell-page" aria-label={title}>
@@ -73,11 +87,17 @@ export function OutgoingRules({ dark, csrfToken, editable, children }: Props & {
                       <span>{text('primary')} · {text(item.primaryDisabled ? 'inactive' : 'active')}</span>
                       {item.additionalActive !== undefined && <span>{text('additional')} · {text(item.additionalActive ? 'active' : 'inactive')}</span>}
                     </div>}
+                  {editable && (item.primaryDisabled || item.additionalActive === false) &&
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      {item.primaryDisabled && restore(item, 'primary')}
+                      {item.additionalActive === false && restore(item, 'additional')}
+                      <span className="text-sm text-muted">{text('newEventsOnly')}</span>
+                    </div>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {editable && <>
                     <SwitchControl hideLabel label={text('active') + ' · ' + item.label} appearance={{ ...action, variant: 'none' }}
-                      checked={item.active} disabled={update.isPending || result.isFetching}
+                      checked={item.active} disabled={update.isPending || result.isFetching || (!item.active && noRecipients(item))}
                       onCheckedChange={active => update.mutate({ row: item, active })} />
                     <ButtonControl label={text('editRule')} appearance={action} leading={<IconPencil />} onClick={() => open(item)} />
                   </>}
@@ -133,9 +153,21 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
           return <div key={destination} className="grid min-w-0 gap-2">
             <h3 className="font-semibold">{text(destination)}</h3>
             <RecordList readOnly label={text(destination)} emptyLabel={text('noDeliveries')} data={rows} rowId={row => row.id}>
-              {row => <div className="flex flex-1 flex-wrap justify-between gap-2">
-                <time dateTime={row.at}>{date.format(new Date(row.at))}</time>
-                <span>{text('delivery.' + row.state)}{row.status && ' · HTTP ' + row.status}</span>
+              {row => <div className="grid min-w-0 flex-1 gap-1 whitespace-normal">
+                <div className="flex flex-wrap justify-between gap-x-2">
+                  <time dateTime={row.at}>{date.format(new Date(row.at))}</time>
+                  <span>{text('delivery.' + row.state)}{row.status && ' · HTTP ' + row.status}</span>
+                </div>
+                {row.nextAt && <span className="text-sm text-muted">{text('nextAttempt')} ·{' '}
+                  <time dateTime={row.nextAt}>{date.format(new Date(row.nextAt))}</time>
+                </span>}
+                {!!row.attempts?.length && <details className="text-sm">
+                  <summary className="cursor-pointer">{text('attempts')} · {row.attempts.length}</summary>
+                  {row.attempts.map(attempt => <div key={attempt.retryCount} className="flex flex-wrap justify-between gap-x-2">
+                    <time dateTime={attempt.at}>{date.format(new Date(attempt.at))}</time>
+                    <span>{text('retryCount')} {attempt.retryCount} · {attempt.status ? 'HTTP ' + attempt.status : text('noResponse')}</span>
+                  </div>)}
+                </details>}
               </div>}
             </RecordList>
           </div>

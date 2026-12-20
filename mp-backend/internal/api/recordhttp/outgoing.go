@@ -111,6 +111,10 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 		return Result{Status: http.StatusNoContent}, repo.DeleteOutgoing(ctx, p, path.ID, revision)
 	case "PATCH":
 		active, ok := body["active"].(bool)
+		if dest, has := body["recover"].(string); ok && has && len(body) == 2 && (dest == "primary" || dest == "additional") {
+			rule, err := repo.RecoverOutgoing(ctx, p, path.ID, revision, active, dest)
+			return Result{http.StatusOK, rule}, err
+		}
 		if len(body) != 1 || !ok {
 			return Result{}, records.ErrInvalid
 		}
