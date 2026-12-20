@@ -141,7 +141,7 @@ export function Workflows(props: Props) {
       {...props} closeAction={closeAction} source={source} template={template} />
   }
   return <FieldSet usage="admin" locale={i18n.locale}><DragDropProvider>
-    <section className={'@container min-h-0 min-w-0 flex-1 overflow-auto ' + (showList ? 'flex flex-col' : 'p-2')}
+    <section className={showList ? '@container flex min-h-0 min-w-0 flex-1 flex-col overflow-auto' : '@container shell-page'}
       aria-label={w(actionsOnly ? 'actionSettings' : 'title')}>
       {showList && <Library {...props} />}
       {editor()}

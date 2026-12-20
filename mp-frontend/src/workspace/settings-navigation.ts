@@ -57,6 +57,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
     webhooks: allowed('apiKeys', 'update'),
     backup: admin, transfer: admin, export: admin, 'transfer-history': admin,
     storage: allowed('storage', 'read') || allowed('storage', 'update'),
+    environment: admin,
     audit: allowed('audit', 'read'),
     jobs: allowed('jobs', 'read') || allowed('jobs', 'create') || allowed('jobs', 'update'),
   }
@@ -95,6 +96,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
       ]),
       entry('system', IconServer, label('systemSection'), [
         tab('storage', label('storage')), tab('audit', label('audit')), tab('jobs', label('jobs')),
+        tab('environment', label('environment')),
       ]),
     ]),
   ].filter(group => group.items.length)

@@ -70,6 +70,7 @@ const Builder = lazy(async () => ({ default: (await import('./Builder')).Builder
 const Integrations = lazy(async () => ({ default: (await import('./Integrations')).Integrations }))
 const Storage = lazy(async () => ({ default: (await import('./Storage')).Storage }))
 const Jobs = lazy(async () => ({ default: (await import('./Jobs')).Jobs }))
+const Environment = lazy(async () => ({ default: (await import('./Environment')).Environment }))
 const Audit = lazy(async () => ({ default: (await import('./Audit')).Audit }))
 const Settings = lazy(async () => ({ default: (await import('./Settings')).Settings }))
 const WorkflowActions = lazy(async () => ({ default: (await import('./Workflows')).WorkflowActions }))
@@ -494,7 +495,7 @@ function WorkspaceContent({ session, appearance }: Props) {
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <SettingsTabs section={sectionTabs} directory={sectionTabs?.id === 'access'} current={currentPage} go={go} dark={dark}
-          endActions={currentPage && sectionTabs && (currentPage === 'transfer-history' ||
+          endActions={currentPage && sectionTabs && (currentPage === 'transfer-history' || currentPage === 'environment' ||
             sectionTabs.id === 'integrations' && allowed('apiKeys', 'read'))
             ? <SettingsSearch key={currentPage} scope={currentPage} dark={dark} locale={locale} />
             : sectionTabs?.id === 'access' && admin && (currentPage === 'User' || !canVisit('User')) && <Accounts {...screen} />}>
@@ -531,6 +532,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canRead={allowed('apiKeys', 'read')} canManage={allowed('apiKeys', 'update')} /> :
             object === 'storage' && canVisit(object) ?
               <Storage {...screen} canRead={allowed('storage', 'read')} canManage={allowed('storage', 'update')} /> :
+            object === 'environment' && canVisit(object) ? <Environment dark={dark} /> :
             object === 'audit' && canVisit(object) ? <Audit {...screen} /> :
             object === 'jobs' && canVisit(object) ?
               <Jobs {...screen} canCreate={allowed('jobs', 'create')}
@@ -547,17 +549,15 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'settings' && section === 'metadata' && canVisit('settings') ?
               <Navigate replace to={'/crm/settings' + search + hash} /> :
             object === 'settings' && canVisit(currentPage ?? 'settings') ?
-              <div className={sectionTabs ? 'flex-1 overflow-auto p-3' : 'flex min-h-0 flex-1 flex-col'}>
-                <Builder {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
-                  onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
-                  onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} />
-              </div> :
+              <Builder {...screen} onRestored={onRestored} admin={admin} canManage={allowed('metadata', 'update')} object={section} onSelect={selectObject}
+                onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
+                onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} /> :
             object === 'tasks' && tasks ? <>
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={id => open('Task', id)}
                 weekStart={taskNavigation.weekStart} boardRequested={taskNavigation.boardTarget === taskScope}
                 onBoardOpened={taskNavigation.clearTarget} catalog={items} preferences={preferences} />
-            </> : inInbox ? <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
+            </> : inInbox ? <div className="shell-list flex min-h-0 flex-1 flex-col gap-2">
               {assigned ?? (assignments.query.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
                 <p role="status" className="py-6 text-center text-muted">{i18n._('workflows.noTasks')}</p>)}
             </div> : calendar ? <>

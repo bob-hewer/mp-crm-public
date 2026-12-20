@@ -211,7 +211,7 @@ function ListPage({ source, rows }: { source: Props; rows: readonly RecordRow[] 
   }
   const groups = listGrouping(schema, source.listGroupBy, i18n._('board.emptyValue'), t('listGroupUnavailable'))
   const open = (row: RecordRow) => source.open(row.id)
-  const list = { label: source.label, emptyLabel: t('empty'),
+  const list = { label: source.label, flushTree: true, emptyLabel: t('empty'),
     grouping: groups && { ...groups, expandAllLabel: t('expandGroups'), collapseAllLabel: t('collapseGroups') },
     data: schema.object === 'Task' && toggle.pending.size ? data.map(toggle.project) : data,
     rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,

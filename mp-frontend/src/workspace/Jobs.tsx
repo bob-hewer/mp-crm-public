@@ -36,8 +36,8 @@ export function Jobs({ canManage = true, canRead = true, canCreate = true, ...pr
     key === 'mine' || canRead || (key === 'schedules' && canManage))
   const tab = allowed.some(([key]) => key === selected) ? selected : canManage ? 'schedules' : 'mine'
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className="@container min-h-0 flex-1 overflow-auto p-3 sm:p-5" aria-label={op('jobs')}>
-      <Tabs.Root value={tab} onValueChange={select} className="mx-auto grid max-w-7xl gap-3">
+    <section className="@container shell-page" aria-label={op('jobs')}>
+      <Tabs.Root value={tab} onValueChange={select} className="grid max-w-7xl grid-cols-1 gap-3">
         <ViewTabList label={op('jobs')} variant="pill" dark={dark}
           endActions={canCreate && <ButtonControl label={op('newJob')} appearance={action} onClick={() => edit(true)} />}>
           {allowed.map(([key, icon]) =>

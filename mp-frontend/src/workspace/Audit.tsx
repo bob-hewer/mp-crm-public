@@ -50,8 +50,8 @@ export function Audit({ dark }: OperationsProps) {
     go([])
   }
   return <FieldSet usage="admin" locale={i18n.locale}>
-    <section className="@container min-h-0 flex-1 overflow-auto p-3 sm:p-5" aria-label={op('audit')}>
-      <div className="mx-auto grid max-w-7xl gap-3">
+    <section className="@container shell-page" aria-label={op('audit')}>
+      <div className="grid max-w-7xl grid-cols-1 gap-3">
         <form className="grid gap-2 @2xl:grid-cols-2 @6xl:grid-cols-4"
           onSubmit={event => { event.preventDefault(); if (!blocked) submit(draft) }}>
           <TextEntry dark={dark} label={op('object')} value={draft.object} required={false}

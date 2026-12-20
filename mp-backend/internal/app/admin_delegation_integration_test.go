@@ -72,6 +72,7 @@ func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish
 	writePolicy("apiKeys", grant("read"))
 	apply()
 	member.call("GET", keys, "", nil, 200, nil)
+	member.call("GET", "/api/web/admin/environment", "", nil, 403, nil)
 	issue(403, nil)
 	writePolicy("apiKeys", grant("create")+","+grant("update"))
 	apply()
