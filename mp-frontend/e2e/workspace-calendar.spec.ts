@@ -133,7 +133,13 @@ test('the calendar section uses authorized sources from Shell and opens the even
     items: [{ id: resource, version: 1, values: { name: 'Production', private: true } }],
   } }))
   await page.route('**/api/web/tasks/query', route => {
-    const { scope, object, id: list, from, fields } = route.request().postDataJSON()
+    expect(route.request().method()).toBe('POST')
+    const query = route.request().postDataJSON()
+    const { scope, object, id: list, from, fields } = query
+    if (scope === 'subtree') {
+      expect(query).toEqual({ scope: 'subtree', id, offset: 0, includeTotal: true })
+      return route.fulfill({ json: { items: [], total: 0 } })
+    }
     if (scope === 'all') return route.fulfill({ json: { items: [] } })
     if (scope === 'list') expect(list).toBe(resource)
     else expect(['Order', 'Project']).toContain(object)
@@ -166,10 +172,19 @@ test('the calendar section uses authorized sources from Shell and opens the even
     },
   }))))
   await page.route('**/api/web/tasks/contexts', route => {
+    expect(route.request().method()).toBe('POST')
     expect(route.request().postDataJSON()).toEqual({ id, offset: 0 })
     return route.fulfill({ json: { items: [] } })
   })
-  await event.click()
+  // The dialog opens before the task's own context and subtree reads finish.
+  const [contexts, subtree] = await Promise.all([
+    page.waitForResponse('**/api/web/tasks/contexts'),
+    page.waitForResponse(response => response.url().endsWith('/api/web/tasks/query') &&
+      response.request().postDataJSON().scope === 'subtree'),
+    event.click(),
+  ])
+  expect(contexts.status()).toBe(200)
+  expect(subtree.status()).toBe(200)
   await expect(page).toHaveURL('/crm/Task/record/' + id)
   await expect(page.getByRole('dialog', { name: 'Record', exact: true })).toBeVisible()
 })
