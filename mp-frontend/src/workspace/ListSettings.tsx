@@ -4,7 +4,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { Choice } from './BuilderFields'
 import { VisibleColumns } from './RecordListDialogs'
-import { listGroupFields, listModel, type ListFields } from './list-model'
+import { listGroupFields, listModel, listSumFields, type ListFields } from './list-model'
 import { parentFields, type ViewSettings } from './record-view-settings'
 import { useLabels } from './runtime'
 import { label, type Schema } from './schema'
@@ -30,6 +30,8 @@ export function ListSettings({ dark, schema, settings, hierarchy, grouping, imag
   const [parent, changeParent] = useState(settings.parentField && parents.includes(settings.parentField) ? settings.parentField : '$none')
   const groups = grouping ? listGroupFields(schema) : []
   const [group, changeGroup] = useState(settings.listGroupBy && groups.includes(settings.listGroupBy) ? settings.listGroupBy : '$none')
+  const sums = grouping ? listSumFields(schema) : []
+  const [sum, changeSum] = useState(settings.listGroupSum && sums.includes(settings.listGroupSum) ? settings.listGroupSum : '$none')
   function row(name: 'top' | 'bottom' | 'detail') {
     const title = t(name === 'detail' ? 'listDetail' : name === 'top' ? 'listTop' : 'listBottom')
     const selected = name === 'detail' ? detail ? [detail] : [] : fields[name]
@@ -75,6 +77,9 @@ export function ListSettings({ dark, schema, settings, hierarchy, grouping, imag
           change={key => setFields({ ...fields, image: key === 'avatar' || key === 'cover' ? key : 'none' })} />}
         {!!groups.length && <Choice dark={dark} label={i18n._('board.group')} items={['$none', ...groups]} value={group} change={changeGroup}
           display={key => key === '$none' ? t('noGrouping') : label(key, schema.fields[key])} />}
+        {group !== '$none' && !!sums.length && <Choice dark={dark} label={t('listGroupSum')}
+          items={['$none', ...sums]} value={sum} change={changeSum}
+          display={key => key === '$none' ? t('total.none') : label(key, schema.fields[key])} />}
         {!!parents.length && <>
           <Choice dark={dark} label={t('hierarchy')} items={['$none', ...parents]} value={parent} change={changeParent}
             display={key => key === '$none' ? t('flatList') : label(key, schema.fields[key])} />
@@ -85,6 +90,7 @@ export function ListSettings({ dark, schema, settings, hierarchy, grouping, imag
           <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} onClick={() => apply({
             listFields: fields,
             ...(grouping && (group !== '$none' || settings.listGroupBy) && { listGroupBy: group === '$none' ? null : group }),
+            ...(grouping && (sum !== '$none' || settings.listGroupSum) && { listGroupSum: group === '$none' || sum === '$none' ? null : sum }),
             ...(parents.length && (parent !== '$none' || settings.parentField) && { parentField: parent === '$none' ? null : parent }),
           })} />
         </div>

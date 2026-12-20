@@ -1621,6 +1621,32 @@ it('groups list rows by accessible single choices even without board filters or 
   expect(listGrouping(model, 'hidden', 'None', 'Unavailable')).toBeUndefined()
 })
 
+it('preserves the exact group sum of visible values and drops unavailable or mixed currency totals', () => {
+  const amount = { ...field, type: 'currency', settings: { currency: 'EUR' }, attributes: [
+    { ...field.attributes[0], kind: 'decimal', key: 'amountValue' },
+    { ...field.attributes[0], key: 'amountCurrency', role: 'currency' },
+  ] }
+  const stage = { ...field, type: 'enum', settings: { options: ['open'] }, attributes: [{ ...field.attributes[0], key: 'stage' }] }
+  const model = { ...schema, fields: { name: field, stage, amount } }
+  const view = { listGroupBy: 'stage', listGroupSum: 'amount' }
+  expect(publishedViewSettings.parse({ tabs: { list: view } })).toEqual({ tabs: { list: view } })
+  expect(shareableSettings(model, [], view)).toBe(true)
+  expect(listProjection(model, view)).toEqual(['name', 'stage', 'amount'])
+  expect(listProjection(model, { ...view, listGroupBy: null })).toEqual(['name'])
+  const sum = listGrouping(model, 'stage', 'None', 'Unavailable', { field: 'amount', locale: 'en' })!.summary!
+  const large = { id: first, version: 1, values: { stage: 'open', amountCurrency: 'EUR', amountValue: '9007199254740993.1' } }
+  const refund = { id: second, version: 1, values: { stage: 'open', amountCurrency: 'EUR', amountValue: '-0.11' } }
+  expect(sum([large, refund])).toBe('9,007,199,254,740,992.99 EUR')
+  expect(sum([refund, { ...large, ruleStates: { amount: { visible: false } } }])).toBe('-0.11 EUR')
+  expect(sum([large, { ...refund, values: { ...refund.values, amountCurrency: 'USD' } }])).toBeUndefined()
+  for (const settings of [undefined, { currency: 'USD', presentation: { list: false } }]) {
+    const restricted = { ...schema, fields: { stage, name: field, amount: { ...amount, settings } } }
+    expect(listProjection(restricted, view)).toEqual(['name', 'stage'])
+    expect(shareableSettings(restricted, [], view)).toBe(false)
+    expect(listGrouping(restricted, 'stage', 'None', 'Unavailable', { field: 'amount', locale: 'en' })!.summary).toBeUndefined()
+  }
+})
+
 it('restores list detail and badges only while their fields remain available for that role', () => {
   const dropdown = (key: string) => ({ ...field, type: 'enum', attributes: [{ ...field.attributes[0], key }] })
   const model = { ...schema, fields: {

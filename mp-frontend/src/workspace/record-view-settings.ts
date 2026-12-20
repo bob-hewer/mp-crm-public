@@ -15,7 +15,7 @@ import { boardFields, boardSelection, columnTotal, lanes, maxTableMeasures } fro
 import { summary, validSummary } from './dashboard-model'
 import { calendarDisplay, calendarMapping, canCalendar, configuredSource } from './calendar-model'
 import { taskScopes } from './task-model'
-import { listBadgeFields, listGroupFields, listSlots } from './list-model'
+import { listBadgeFields, listGroupFields, listSlots, listSumFields } from './list-model'
 
 const kind = z.enum(['table', 'list', 'gallery', 'board', 'analytics', 'calendar'])
 export type ViewKind = z.infer<typeof kind>
@@ -44,6 +44,7 @@ const tab = z.strictObject({
   }).optional(),
   listOrder: z.enum(['manual', 'automatic']).optional(),
   listGroupBy: field.nullable().optional(),
+  listGroupSum: field.nullable().optional(),
   lines: z.enum(['oneLine', 'twoLines', 'fourLines']).optional(),
   image: z.enum(['avatar', 'cover', 'none']).optional(),
   format: z.enum(['portrait', 'square']).optional(),
@@ -231,6 +232,7 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   }
   if (options.parentField && !parentFields(schema).includes(options.parentField) ||
       options.listGroupBy && !listGroupFields(schema).includes(options.listGroupBy) ||
+      options.listGroupSum && !listSumFields(schema).includes(options.listGroupSum) ||
       options.visibleFields?.some(key => !names.has(key)) ||
       options.columns?.some(column => !names.has(column.field)) ||
       options.sort?.some(term => !values.some(key => schema.fields[key].attributes.some(attr => attr.sortable && attr.key === term.field))) ||
