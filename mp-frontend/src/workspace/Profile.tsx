@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { request } from '../records'
 import { useSettingsDraft } from './AutosaveNavigation'
 import { imageVariant } from '../record-images'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { RecordImage } from '../ui/RecordImage'
 import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
@@ -81,37 +82,16 @@ function ProfileAvatar({ session, dark }: Pick<Props, 'session' | 'dark'>) {
   </section>
 }
 
-export function Profile({ dark, account, session }: Props) {
+function useSessionCredentials(dark: boolean, csrfToken: string) {
   const { i18n, t, action, primary } = useLabels(dark)
-  const target = useSettingTarget()
   const label = (id: string) => i18n._('settings.' + id)
   const button = { ...action, size: 'md' } as const
   const save = { ...primary, size: 'md' } as const
-  const { csrfToken, subjectId } = session
   const client = useQueryClient()
-  const { data, isFetching, refetch } = account.profile
-  const [edit, setEdit] = useState<{ name: string; original: string }>()
-  const [change, setChange] = useState(false)
   const [passwordEntered, markPassword] = useState(false)
-  const [confirm, setConfirm] = useState(false)
   const [issue, check] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string>()
-  const update = useMutation({
-    ...quiet,
-    mutationFn: ({ name, version }: { name: string; version: number }) => renameProfile(csrfToken, subjectId, version, name),
-    onSuccess: value => {
-      client.setQueryData<typeof value>(['web', 'profile', subjectId], current =>
-        current && current.version > value.version ? current : value)
-      setEdit(undefined)
-    },
-    onError: error => {
-      if (error instanceof IAMError && [401, 403].includes(error.status)) {
-        void client.invalidateQueries({ queryKey: ['web', 'iam', 'auth'] })
-      }
-    },
-  })
-  useSettingsDraft(passwordEntered || !!edit && edit.name !== data?.name, busy || update.isPending)
   // Passwords remain in the form until submission and never enter the mutation cache.
   async function endSessions(form?: HTMLFormElement) {
     if (busy) return
@@ -136,6 +116,60 @@ export function Profile({ dark, account, session }: Props) {
       setFailure(error instanceof IAMError && passwords && error.status === 401 ? label('invalidPassword') : t('error'))
     } finally { setBusy(false) }
   }
+  function form(onCancel: () => void) {
+    return <form className="grid gap-2"
+      onInput={event => markPassword([...event.currentTarget.querySelectorAll('input')].some(item => !!item.value))}
+      onSubmit={event => { event.preventDefault(); event.stopPropagation(); void endSessions(event.currentTarget) }}>
+      <PasswordEntry dark={dark} current />
+      <PasswordEntry dark={dark} issue={issue} />
+      <p className="text-sm text-muted">{label('passwordNotice')}</p>
+      <div className="flex flex-wrap justify-end gap-2">
+        <ButtonControl label={t('cancel')} appearance={button} disabled={busy}
+          onClick={() => { onCancel(); markPassword(false); check(undefined); setFailure(undefined) }} />
+        <ButtonControl label={i18n._('auth.savePassword')} type="submit" appearance={save} disabled={busy} />
+      </div>
+    </form>
+  }
+  return { form, passwordEntered, busy, failure, endSessions }
+}
+
+export function PasswordDialog({ dark, csrfToken, close }: { dark: boolean; csrfToken: string; close: () => void }) {
+  const { i18n } = useLabels(dark)
+  const { form, passwordEntered, busy, failure } = useSessionCredentials(dark, csrfToken)
+  return <SettingsDialog dark={dark} title={i18n._('identity.changePassword')} onClose={close} dirty={passwordEntered} busy={busy}>
+    {form(close)}
+    {failure && <Alert dark={dark} tone="error" title={failure} />}
+  </SettingsDialog>
+}
+
+export function Profile({ dark, account, session }: Props) {
+  const { i18n, t, action, primary } = useLabels(dark)
+  const target = useSettingTarget()
+  const label = (id: string) => i18n._('settings.' + id)
+  const button = { ...action, size: 'md' } as const
+  const save = { ...primary, size: 'md' } as const
+  const { csrfToken, subjectId } = session
+  const client = useQueryClient()
+  const { data, isFetching, refetch } = account.profile
+  const [edit, setEdit] = useState<{ name: string; original: string }>()
+  const [change, setChange] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const { form, passwordEntered, busy, failure, endSessions } = useSessionCredentials(dark, csrfToken)
+  const update = useMutation({
+    ...quiet,
+    mutationFn: ({ name, version }: { name: string; version: number }) => renameProfile(csrfToken, subjectId, version, name),
+    onSuccess: value => {
+      client.setQueryData<typeof value>(['web', 'profile', subjectId], current =>
+        current && current.version > value.version ? current : value)
+      setEdit(undefined)
+    },
+    onError: error => {
+      if (error instanceof IAMError && [401, 403].includes(error.status)) {
+        void client.invalidateQueries({ queryKey: ['web', 'iam', 'auth'] })
+      }
+    },
+  })
+  useSettingsDraft(passwordEntered || !!edit && edit.name !== data?.name, busy || update.isPending)
   if (account.failed) return <div className="p-4">
     <Alert dark={dark} tone="error" title={i18n._('auth.profileFailed')} />
     <ButtonControl label={t('reload')} appearance={button} disabled={isFetching} onClick={() => void refetch()} />
@@ -167,18 +201,7 @@ export function Profile({ dark, account, session }: Props) {
       </form>
       <section ref={target('security') ?? target('change') ?? target('revoke')} className="grid gap-2" aria-labelledby="profile-security">
         <h2 id="profile-security" className="font-semibold">{label('security')}</h2>
-        {change ? <form className="grid gap-2"
-          onInput={event => markPassword([...event.currentTarget.querySelectorAll('input')].some(item => !!item.value))}
-          onSubmit={event => { event.preventDefault(); void endSessions(event.currentTarget) }}>
-          <PasswordEntry dark={dark} current />
-          <PasswordEntry dark={dark} issue={issue} />
-          <p className="text-sm text-muted">{label('passwordNotice')}</p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <ButtonControl label={t('cancel')} appearance={button} disabled={busy}
-              onClick={() => { setChange(false); markPassword(false); check(undefined); setFailure(undefined) }} />
-            <ButtonControl label={i18n._('auth.savePassword')} type="submit" appearance={save} disabled={busy} />
-          </div>
-        </form> : <div className="flex flex-wrap gap-2">
+        {change ? form(() => setChange(false)) : <div className="flex flex-wrap gap-2">
           <ButtonControl label={label('change')} appearance={button} disabled={busy} onClick={() => setChange(true)} />
           <ButtonControl label={label('revoke')} appearance={button} disabled={busy} onClick={() => setConfirm(true)} />
         </div>}

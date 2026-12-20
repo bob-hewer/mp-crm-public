@@ -50,6 +50,7 @@ import { useBookingAccess } from './useBookingAccess'
 import { bookingBoard, useBoardResources } from './useBoardResources'
 import { useTaskContexts } from './task-context-model'
 import { useCardDisplay } from './useCardRelations'
+import { UserAccess, UserMembership } from './UserAccess'
 
 type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts' | 'onDraftPreview' | 'taskPlacement'> & {
   member?: { source: NonNullable<RecordInputProps['candidateSource']>; pending: boolean; inverse?: string; owner: RecordProjection }
@@ -413,8 +414,12 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   const tagAdd = tagField && layout.some(page => page.groups.some(group => group.settings?.[tagField]?.allowAdd === false))
     ? false : undefined
   const priority = disabledPriorityKey(schema) ?? priorityKey(schema)
+  const userCard = !!version && schema.object === 'User' && !editing
+  const editMembership = (name: string) => userCard && admin && row.values.userType !== 'system' &&
+    (name === 'roles' || name === 'groups') && visible(name) && fieldVisible(schema.fields[name], 'inlineEditable') &&
+    row.ruleStates?.[name]?.editable !== false
   function outsideBody(name: string) {
-    return name === tagField || name === priority || name === description || name === checklist
+    return name === tagField || name === priority || name === description || name === checklist || editMembership(name)
   }
   function visibleBodyField(name: string) {
     return !outsideBody(name) && visible(name)
@@ -536,6 +541,12 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       }
       if (rowFields.length) rows.push(fieldRow(0, 0, r, rowFields))
     }
+  }
+  if (userCard) {
+    for (const name of ['roles', 'groups'] as const) {
+      if (editMembership(name)) fields.push(<UserMembership {...props} key={name} name={name} caption={label(name, schema.fields[name])} />)
+    }
+    fields.push(<UserAccess key={row.id} {...props} />)
   }
   function widgetOrder(page: number, g: number) {
     const tab = layout[page]

@@ -44,6 +44,7 @@ type Registration interface {
 // Providers are independent so restored sessions work before account provisioning is available.
 type Providers struct {
 	Webhooks          *integrations.Outbound
+	Administrators    AdministratorService
 	Credentials       CredentialService
 	Profile           ProfileStore
 	Invitations       InvitationIssuer
@@ -72,6 +73,7 @@ type Providers struct {
 
 type Router struct {
 	webhooks          *integrations.Outbound
+	administrators    AdministratorService
 	credentials       CredentialService
 	profiles          ProfileStore
 	invitations       InvitationIssuer
@@ -111,6 +113,7 @@ func NewRouter(trustedOrigin string, p Providers) *Router {
 		records: p.RecordAPI,
 		origin:  trustedOrigin, secure: !strings.HasPrefix(trustedOrigin, "http://"), cookieSuffix: "-" + hex.EncodeToString(sum[:8]),
 		ready: p.Ready, passwords: p.Login, registration: p.Registration, sessions: p.Sessions,
+		administrators:   p.Administrators,
 		credentials:      p.Credentials,
 		metadataProvider: p.Metadata, canAccessResource: p.CanAccessResource, isAdministrator: p.IsAdministrator, recordKeys: p.RecordKeys, acl: p.RecordACL,
 	}
