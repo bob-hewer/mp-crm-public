@@ -30,7 +30,7 @@ import type { WeekStart } from './task-lists'
 import { boardFields, boardPreset, lanes, type Lane } from './board-model'
 import { maxBoardLanes, type ViewSettings } from './record-view-settings'
 import { laneAppearance } from './RecordColors'
-import { busyBookingTask, canPlanTaskField, editableTaskField, keepTaskInBacklog, taskPlan, taskScopes, taskSections, type TaskChange, type TaskGrant } from './task-model'
+import { busyBookingTask, canPlanTaskField, editableTaskField, keepTaskInBacklog, refreshTaskViews, taskPlan, taskScopes, taskSections, type TaskChange, type TaskGrant } from './task-model'
 import { canReassignTask, deadlineForDay, taskGroupingProjection, taskGroupings, taskSummaryLanes } from './task-summary'
 import { TaskDragContext } from './task-drag'
 import { taskOrder } from './task-order'
@@ -377,8 +377,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
       if (proposal) await taskPlan(proposal.changes, csrfToken, proposal.key)
     },
     onSuccess: async () => {
-      await Promise.all(['task-workspace', 'tasks', 'planning', 'calendar', 'workspace-calendar', 'kanban'].map(key =>
-        client.invalidateQueries({ queryKey: ['crm', key] })))
+      await refreshTaskViews(client)
     },
     onError: error => {
       if (error instanceof RecordRequestError && [403, 404, 409].includes(error.status)) {

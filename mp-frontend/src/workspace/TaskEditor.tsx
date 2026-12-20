@@ -22,7 +22,7 @@ import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen
 import type { FieldInfo, Schema } from './schema'
 import {
   busyBookingTask, canPlanTaskField, compatibleStage, editableTaskField, keepTaskInBacklog, listAssignees,
-  planTaskChange, taskBranch, TaskBranchLimit, taskDraft, taskName, taskPlan, taskSections,
+  planTaskChange, taskBranch, TaskBranchLimit, taskDraft, taskName, refreshTaskViews, taskPlan, taskSections,
   type TaskChange, type TaskDraft, type TaskEdit, type TaskObject,
 } from './task-model'
 
@@ -355,8 +355,8 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     onSuccess(saved, operation) {
       if (saved) {
         if (inline && typeof saved === 'object') edit.onCreated?.(saved)
-        for (const name of ['task-workspace', 'task-lists', 'task-list', 'task-type', 'task-catalog', 'tasks', 'rights',
-          'kanban', 'calendar', 'workspace-calendar', 'planning']) {
+        void refreshTaskViews(client)
+        for (const name of ['task-lists', 'task-list', 'task-type', 'task-catalog', 'rights']) {
           void client.invalidateQueries({ queryKey: ['crm', name] })
         }
       }
