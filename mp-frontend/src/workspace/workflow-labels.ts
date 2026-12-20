@@ -9,7 +9,8 @@ const issueLabels: Record<string, string> = {
   'http.origin': 'httpOrigin', 'http.url': 'httpURL', 'http.bodyMode': 'httpBodyMode',
   'http.bodyFields': 'httpFields', 'http.rawBody': 'httpRawBody', 'http.body': 'httpBody',
   'http.bodyEntries': 'httpProperties', 'http.headers': 'missingHeaders', 'http.headerEntries': 'missingHeaders',
-  'trigger.fields': 'watchFields', 'trigger.webhookKey': 'pickKey', 'trigger.dateField': 'dateField',
+  'trigger.events': 'events', 'trigger.beforeFilter': 'beforeChange', 'trigger.filter': 'filterRecords',
+  'trigger.conditions': 'conditions', 'trigger.fields': 'watchFields', 'trigger.webhookKey': 'pickKey', 'trigger.dateField': 'dateField',
 }
 
 export function workflowIssueLabel(input: string, w: Translate) {

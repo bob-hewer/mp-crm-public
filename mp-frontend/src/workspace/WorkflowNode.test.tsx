@@ -336,16 +336,19 @@ it('uses the selected board’s columns instead of statuses and resets incompati
   expect(saved().delivery).toBeUndefined()
 })
 
-it('selects HTTP fields independently of the trigger and sends only the active mode', async () => {
+it.each([
+  { events: ['update'], fields: ['status'] },
+  { conditions: [{ events: ['update'], fields: ['status'] }, { events: ['relate'] }] },
+])('selects HTTP fields independently of the trigger and sends only the active mode %#', async trigger => {
   const { saved, definition } = mount({ kind: 'http', destination: record, with: { note: { ref: 'input.note' } } },
-    undefined, first => ({ start: 'first', nodes: { first }, trigger: { events: ['update'], fields: ['status'] } }))
+    undefined, first => ({ start: 'first', nodes: { first }, trigger }))
   await click('combobox', 'Request body')
   await click('option', 'Selected fields (JSON)')
   await click('combobox', 'Fields to send')
   await click('option', 'Budget')
   await userEvent.keyboard('{Escape}')
   expect(saved()).toEqual({ kind: 'http', destination: record, http: { bodyMode: 'fields', bodyFields: ['quantity'] } })
-  expect(definition().trigger).toEqual({ events: ['update'], fields: ['status'] })
+  expect(definition().trigger).toEqual(trigger)
   await click('combobox', 'Request body')
   await click('option', 'Changes only (JSON)')
   expect(saved().http).toEqual({ bodyMode: 'changes' })

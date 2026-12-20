@@ -1,6 +1,8 @@
 package main
 
 import (
+	"maps"
+
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -187,10 +189,16 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"assignee": binding, "form": ref("WorkflowParameters"), "task": ref("WorkflowTask"),
 	}, "kind")
 	node["description"] = "A single command can stand alone. In a larger root graph connect each available output. Conditions and unrestricted approvals need both next and else. A command runs one operation and a compound command runs up to 32 atomically. A foreach runs an inline body or invokes process for a bounded collection. A missing edge in a body ends that iteration. Parallel branches run independently and share the same starting values. Only after all branches succeed does the optional next step run once. Context calls require the same object and scope. End steps can return one consistently typed result. HTTP uses either a subscription ID or an operator-approved HTTPS origin."
-	trigger := object(obj{
-		"events":    list(enum("create", "update", "restore", "delete", "purge", "relate", "unrelate", "read", "task_assigned", "task_completed", "task_cancelled", "task_reopened", "task_rescheduled")),
+	eventCondition := obj{
+		"events":    list(enum("create", "update", "restore", "delete", "purge", "relate", "unrelate", "assigned", "read", "task_assigned", "task_completed", "task_cancelled", "task_reopened", "task_rescheduled")),
 		"fields":    obj{"type": "array", "items": text, "maxItems": 200, "uniqueItems": true},
 		"fieldMode": enum("any", "all"), "filter": selection["filter"], "relationKey": text, "targetKey": text,
+		"beforeFilter": selection["filter"],
+	}
+	triggerProperties := maps.Clone(eventCondition)
+	maps.Copy(triggerProperties, obj{
+		"conditions": obj{"type": "array", "items": object(eventCondition), "maxItems": workflows.MaxEventConditions,
+			"description": "Alternative event conditions on a single trigger. Use the inline event fields for one condition or this array. Each match requires both beforeFilter (original values) and filter (final values) when present."},
 		"offsetSeconds":   obj{"type": "integer", "minimum": -31536000, "maximum": 31536000},
 		"startAt":         obj{"type": "string", "format": "date-time"},
 		"intervalSeconds": obj{"type": "integer", "minimum": 60, "maximum": 31536000},
@@ -200,7 +208,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	definition := object(obj{
 		"label": text, "object": text, "scope": enum("", "object", "record", "selection"),
 		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true},
-		"parameters": ref("WorkflowParameters"), "trigger": trigger, "start": text, "button": ref("WorkflowButton"),
+		"parameters": ref("WorkflowParameters"), "trigger": object(triggerProperties), "start": text, "button": ref("WorkflowButton"),
 		"nodes": nodes, "triggerPosition": position,
 		"suppressTriggers": flag, "compensation": key, "draftTrigger": enum("action", "schedule", "webhook", "dateField"),
 	}, "label", "object", "scope", "start", "nodes")

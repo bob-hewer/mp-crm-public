@@ -11,7 +11,7 @@ import { TypedBinding } from './WorkflowComparison'
 import { BindingField, Bindings, Entry, Multiple, TemplateField, useObjectFields, useWorkflowLabels } from './WorkflowFields'
 import { WorkflowIntegration } from './WorkflowIntegration'
 import { label } from './schema'
-import { httpMethods, type Definition, type Step } from './workflow-model'
+import { httpMethods, splitTrigger, type Definition, type Step } from './workflow-model'
 
 type Props = {
   dark: boolean; node: Step; edit: (patch: Partial<Step>) => void
@@ -85,9 +85,10 @@ const bodyLabels = {
 
 function availableBodies({ scope, trigger, placements }: Props['definition']) {
   const modes: BodyMode[] = ['none', 'raw']
-  if (scope === 'record' && !trigger?.events?.includes('purge')) {
+  const events = trigger ? splitTrigger(trigger).rows.flatMap(condition => condition.events ?? []) : []
+  if (scope === 'record' && !events.includes('purge')) {
     modes.push('record', 'fields')
-    if (trigger?.events?.length && !trigger.events.includes('read') && !placements?.length &&
+    if (trigger && events.length && !events.includes('read') && !placements?.length &&
       !trigger.dateField && !trigger.pipeline && !trigger.webhookKey) modes.push('changes')
   }
   return modes

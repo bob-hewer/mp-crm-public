@@ -24,7 +24,8 @@ import { useLocalSearch } from './local-search'
 import { useAfterAutosave, usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
 import { publishedActions, runSchema, usePublishedActions, WorkflowDialog, workflowNodeTitle } from './Actions'
 import { Choice } from './BuilderFields'
-import { describeStep, Entry, PendingParameter, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
+import { WorkflowTriggerSettings } from './WorkflowTriggerSettings'
+import { describeStep, Entry, PendingParameter, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
 import { WorkflowIntegrations } from './WorkflowIntegration'
 import { WorkflowHistory } from './WorkflowHistory'
 import { WorkflowBlockIcon } from './WorkflowBlock'
@@ -633,7 +634,7 @@ function Editor(props: Props & { source: Draft; template: string | null; closeAc
     <Entry dark={dark} label={w('key')} placeholder={w('automatic')} value={customKey} change={setKey} disabled={!!base.revision}
     issue={!validKey && key ? w('keyRules') : undefined} />
   </details>
-  const settings = <Settings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
+  const settings = <WorkflowTriggerSettings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
     actionsOnly={actionsOnly} editAction={editAction} items={items} change={edit} />
   const commands = <>
     {props.template && <span className="text-sm text-muted">{w('draft')} · {w('inactive')}</span>}

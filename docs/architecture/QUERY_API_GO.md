@@ -68,6 +68,8 @@ Browser clients can request [selected fields or a shared layout](GO_METADATA.md#
 
 Use `GET /api/web/records/{object}/schema` or `GET /api/v1/records/{object}/schema` with the same identity as the subsequent record request. The [repository](../../mp-backend/internal/postgres/record_schema.go) returns the caller's readable subset of one object. No record ID, administrator access or separate formula compilation call is needed. A key with only `records:read` receives false for both write hints.
 
+The browser schema identifies the readable responsible user relation with `assigneeField` for [workflow assignment events](GO_WORKFLOWS.md#triggers-and-human-work).
+
 The full browser schema can include `views` with [object board and calendar defaults](RECORD_VIEWS.md#object-view-defaults). The [projection](../../mp-backend/internal/postgres/object_views.go) takes field references from this reader's schema. It omits secondary schedule roles when the start is unreadable, suppresses the aggregate operation with its field, and exposes creation choices only for the matching readable grouping field with visible options. Partial editor projections and API key clients do not receive these defaults.
 
 For example, a response for Deal can include the following field. The example omits other fields and shortens the revision.

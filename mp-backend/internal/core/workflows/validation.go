@@ -248,7 +248,7 @@ func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Pl
 	if issue := tr.validate(c, d.Object, d.Scope); issue != "" {
 		return bad("trigger." + issue)
 	}
-	if len(tr.Events) > 0 || tr.DateField != "" || tr.Pipeline {
+	if len(tr.EventConditions()) > 0 || tr.DateField != "" || tr.Pipeline {
 		if d.Scope != "record" {
 			return bad("scope")
 		}
@@ -259,7 +259,7 @@ func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Pl
 			}
 		}
 	}
-	if tr.Scheduled() || len(tr.Events) > 0 || tr.Pipeline || tr.DateField != "" {
+	if tr.Scheduled() || len(tr.EventConditions()) > 0 || tr.Pipeline || tr.DateField != "" {
 		for k, p := range d.Parameters {
 			if p.Required {
 				return bad(k)
