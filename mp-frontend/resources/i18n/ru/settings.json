@@ -9,6 +9,7 @@
   "settings.dataTransfer": "Перенос данных",
   "settings.systemSection": "Система",
   "settings.administration": "Администрирование",
+  "settings.preferencesSaved": "Настройки сохранены",
   "settings.saved": "Профиль обновлён",
   "settings.save": "Сохранить",
   "settings.security": "Безопасность",
@@ -76,5 +77,7 @@
   "settings.darkPreview": "Тёмная тема",
   "settings.resetAppearance": "Сбросить размеры и цвета",
   "settings.saveAppearance": "Сохранить оформление",
+  "settings.discardChanges": "Отменить правки",
+  "settings.workspaceFailed": "Не удалось сохранить рабочие настройки. Проверьте соединение и права доступа.",
   "settings.workspaceConflict": "Настройки на сервере изменились. Ваши правки остались в форме. Загрузите настройки с сервера для отмены правок или примените их к новой версии."
 }
