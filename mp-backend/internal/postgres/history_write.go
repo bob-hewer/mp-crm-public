@@ -22,13 +22,14 @@ type historyValues struct {
 }
 
 type pendingChange struct {
-	projecting   bool
-	Object       string        `json:"object_key"`
-	ID           string        `json:"record_id"`
-	Action       string        `json:"action"`
-	PurgeVersion int64         `json:"purge_version,omitempty"`
-	Before       historyValues `json:"values_before"`
-	After        historyValues `json:"values_after"`
+	bookingBacklog bool
+	projecting     bool
+	Object         string        `json:"object_key"`
+	ID             string        `json:"record_id"`
+	Action         string        `json:"action"`
+	PurgeVersion   int64         `json:"purge_version,omitempty"`
+	Before         historyValues `json:"values_before"`
+	After          historyValues `json:"values_after"`
 }
 
 // Savepoints may extend the baseline of a record already changed by the
@@ -277,6 +278,9 @@ func (t *recordTx) flushHistory() error {
 		return nil
 	}
 	if err := t.reconcileAssignmentMemberships(); err != nil {
+		return err
+	}
+	if err := t.autoBookTasks(); err != nil {
 		return err
 	}
 	if err := t.historyColumns(t.history, false); err != nil {

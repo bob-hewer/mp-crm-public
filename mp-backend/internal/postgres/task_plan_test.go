@@ -619,10 +619,12 @@ func TestTaskRecurrenceWithRequiredResource(t *testing.T) {
 			f := workflowDB(t)
 			ctx := t.Context()
 			room := fCreate(t, f.RecordRepository, f.admin, "PlanningResource", map[string]any{"name": "Room", "capacity": 2, "kind": "place", "timeZone": "UTC"})
-			boardValues := map[string]any{"name": "Visits", "resources": []any{map[string]any{"id": room.ID}}, "autoBooking": scenario != "optional"}
+			mic := fCreate(t, f.RecordRepository, f.admin, "PlanningResource", map[string]any{"name": "Mic", "capacity": 1, "kind": "equipment", "timeZone": "UTC"})
+			boardValues := map[string]any{"name": "Visits", "resources": []any{map[string]any{"id": room.ID}, map[string]any{"id": mic.ID}}, "autoBooking": scenario != "optional"}
 			board := fCreate(t, f.RecordRepository, f.admin, "TaskBoard", boardValues)
 			cmd := reservationFixture(room)
 			cmd.Allocations[0].Quantity = 2
+			cmd.Allocations = append(cmd.Allocations, reservationFixture(mic).Allocations...)
 			period := planning.Interval{Start: cmd.Start.Add(24 * time.Hour), End: cmd.End.Add(24 * time.Hour)}
 			task := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
 				"name": "Private visit", "boardId": board.ID, "deadline": cmd.End.Format(time.RFC3339),
@@ -701,8 +703,13 @@ func TestTaskRecurrenceWithRequiredResource(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			equipment, err := f.ResourceCalendar(ctx, f.admin, planning.Calendar{Interval: period, ResourceIDs: []string{mic.ID}})
+			if err != nil || len(equipment.Items) != len(bookings.Items) || len(equipment.Items) == 1 && equipment.Items[0].Values["bookingId"] != bookings.Items[0].ID {
+				t.Fatal("partial equipment reservation", equipment, err)
+			}
 			if scenario == "occupied" || scenario == "closed" {
-				if len(bookings.Items) != 0 || next.Values["start"] != nil || next.Values["end"] != nil || next.Values["duration"] != nil {
+				if len(bookings.Items) != 0 || next.Values["start"] != period.Start.Format(time.RFC3339) ||
+					next.Values["end"] != period.End.Format(time.RFC3339) || next.Values["duration"] != int64(3600) {
 					t.Fatal(next, bookings)
 				}
 				backlog, err := f.ResourceBacklog(ctx, f.admin, planning.Backlog{})
@@ -717,7 +724,7 @@ func TestTaskRecurrenceWithRequiredResource(t *testing.T) {
 					if next.Values["deadline"] != nil || len(calendar.Items) != 0 {
 						t.Fatal(next, calendar)
 					}
-					// No deadline was available to anchor the waiting occurrence.
+					// The requested interval remains editable even without a deadline.
 					cmd.TaskID, cmd.TaskVersion = next.ID, next.Version
 					cmd.Start, cmd.End = cmd.Start.AddDate(0, 0, 7), cmd.End.AddDate(0, 0, 7)
 					if _, err = f.Reserve(ctx, f.admin, cmd); err != nil {

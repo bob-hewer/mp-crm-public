@@ -164,10 +164,6 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 		if err := t.scopeBookingBoards(&plan); err != nil {
 			return err
 		}
-		// Desired dates reserve no capacity. Even a private booking takes
-		// the task out of the queue, without exposing the reservation.
-		plan.from += " AND NOT EXISTS(SELECT FROM " + objectTable("Booking") + " b WHERE " +
-			activeKeyPredicate("Booking", "b") + "b." + attr("taskId") + "=o.id)"
 		if source.SourceObject != "" {
 			if !t.cat.BookingEnabled(source.SourceObject) {
 				return records.ErrInvalid
@@ -201,6 +197,32 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 		return err
 	})
 	return page, err
+}
+
+// A backlog confirmation must leave the task in the same queue the actor
+// can read. Recheck access and any active booking even when the board has
+// switched between manual and automatic since the availability check.
+func (t *recordTx) validateBookingBacklog(ids []string) error {
+	if err := t.allowBooking(); err != nil {
+		return err
+	}
+	if err := t.planningRead("Task", ids, "boardId", "start", "end", "status"); err != nil {
+		return err
+	}
+	plan := t.baseSelection("Task")
+	if err := t.scopeBookingBoards(&plan); err != nil {
+		return err
+	}
+	plan.from += " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[]) AND o." + attr("status") +
+		" IN ('open','in_progress') AND o." + attr("start") + "<o." + attr("end")
+	var count int
+	if err := t.QueryRow(t.ctx, "SELECT count(*)"+plan.tables+plan.from, plan.args...).Scan(&count); err != nil {
+		return err
+	}
+	if count != len(ids) {
+		return records.ErrForbidden
+	}
+	return nil
 }
 
 // The source controls which workspace the picker searches. Only a readable
@@ -240,6 +262,10 @@ func (t *recordTx) scopeBookingBoards(plan *selection) error {
 	plan.from += " AND (" + board + ") AND o." + attr("boardId") + " IN (SELECT o.id FROM " + objectTable("TaskBoard") + " o JOIN " +
 		required + " req ON req.source_id=o.id WHERE " + activeKeyPredicate("TaskBoard", "o") +
 		"(" + read + ") AND (" + resources + ") AND " + eligible + " AND " + complete + ")"
+	// Desired dates reserve no capacity. Even a private booking takes
+	// the task out of the queue, without exposing the reservation.
+	plan.from += " AND NOT EXISTS(SELECT FROM " + objectTable("Booking") + " b WHERE " +
+		activeKeyPredicate("Booking", "b") + "b." + attr("taskId") + "=o.id)"
 	return nil
 }
 

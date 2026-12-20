@@ -38,8 +38,8 @@ func (d *draftCalls) Save(_ context.Context, p iam.Principal, ref records.Ref, r
 	d.action, d.actor, d.ref, d.revision = "save", p, ref, rev
 	return records.Row{ID: ref.ID, Version: 1}, nil
 }
-func (d *draftCalls) SaveTask(ctx context.Context, p iam.Principal, ref records.Ref, rev int64, target records.Ref) (records.Row, error) {
-	d.target = target
+func (d *draftCalls) SaveTask(ctx context.Context, p iam.Principal, ref records.Ref, rev int64, options records.TaskDraftSave) (records.Row, error) {
+	d.target = options.Context
 	return d.Save(ctx, p, ref, rev)
 }
 func (d *draftCalls) Discard(_ context.Context, p iam.Principal, ref records.Ref, rev int64) error {

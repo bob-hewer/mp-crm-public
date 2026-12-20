@@ -6,7 +6,7 @@ import { readRelationMembers } from '../relations'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { BookingDialog } from './BookingDialog'
+import { BookingDialog, type BookingNotice } from './BookingDialog'
 import { isClosedTask, projectedRange, relatedRows } from './booking-model'
 import type { Interval } from './calendar-model'
 import { usePlanningLabels } from './planning-labels'
@@ -34,7 +34,7 @@ function requested(task: Props['task']) {
 
 export function TaskReservation({ dark, csrfToken, dialog, day, proposed, resourceIds, close, refresh, done }: Pick<Props, 'dark' | 'csrfToken'> & {
   dialog: Dialog; day?: Date; proposed?: Interval; resourceIds?: string[]
-  close: () => void; refresh: () => void; done: (status: 'releaseDone' | 'saved') => void
+  close: () => void; refresh: () => void; done: (status: BookingNotice) => void
 }) {
   const { t, input, problem } = usePlanningLabels(dark)
   const { bookingId, task } = dialog
@@ -91,7 +91,7 @@ export default function TaskResources({ dark, csrfToken, task, writable, pending
   const catalog = useQuery({ ...catalogQuery(useSubject(), context.locale), refetchOnMount: false })
   const read = (key: string) => !catalog.isError && !!catalog.data?.items.some(item => item.object === key && item.actions.includes('read'))
   const [dialog, show] = useState<Dialog>()
-  const [notice, setNotice] = useState<'releaseDone' | 'saved'>()
+  const [notice, setNotice] = useState<BookingNotice>()
   const assignments = useQuery({
     ...quiet, queryKey: ['crm', 'planning', 'assignments', task.id, task.version], enabled: read('Booking'),
     queryFn: async ({ signal }) => page.parse(await request('planning/assignments',

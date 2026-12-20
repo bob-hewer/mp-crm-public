@@ -4,10 +4,10 @@ import { RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
-import { TaskPlanReview, taskIssueText, type TaskPreview } from './TaskPlanReview'
+import { TaskBookingConflict, TaskPlanReview, taskIssueText, type TaskPreview } from './TaskPlanReview'
 import { quiet, useLabels } from './runtime'
 import type { Schema } from './schema'
-import { canPlanTaskField, taskPlan, type TaskChange, type TaskRights } from './task-model'
+import { busyBookingTask, canPlanTaskField, keepTaskInBacklog, taskPlan, type TaskChange, type TaskRights } from './task-model'
 import type { OrderIssue } from './task-order'
 
 type Props = {
@@ -70,14 +70,22 @@ export function useTaskPlan({ schema, dark, csrfToken, records, grants, loading,
     apply.reset()
     reload()
   }
-  function failure(error: unknown) {
+  function failure(error: unknown, changes?: TaskChange[]) {
+    const occupied = busyBookingTask(error)
+    if (occupied && changes?.some(change => change.id === occupied)) {
+      return <TaskBookingConflict inline={!!proposal} dark={dark} disabled={busy || !!stale}
+        keep={() => {
+          apply.reset()
+          preview.mutate(keepTaskInBacklog(changes, occupied))
+        }} />
+    }
     return <Alert dark={dark} tone="error" title={problem(error)}
       description={error instanceof RecordRequestError ? taskIssueText(error.issues, i18n) : undefined} />
   }
   const conflict = apply.error instanceof RecordRequestError && apply.error.status === 409
   const feedback = <>
     {notice && <Alert dark={dark} tone="warning" title={text(notice)} />}
-    {preview.error && failure(preview.error)}
+    {preview.error && failure(preview.error, preview.variables)}
     {proposal && schema && <Modal open onClose={() => {
       if (apply.isPending) return
       if (stale || conflict) refresh()
@@ -86,7 +94,7 @@ export function useTaskPlan({ schema, dark, csrfToken, records, grants, loading,
       <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3">
         {stale ? <Alert dark={dark} tone="warning" title={t('conflict')} /> :
           <TaskPlanReview schema={schema} preview={proposal} source={id => records.get(id)?.values} />}
-        {apply.error && failure(apply.error)}
+        {apply.error && failure(apply.error, proposal.changes)}
         <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
           {stale || conflict ? <ButtonControl label={t('reload')} appearance={primary} onClick={refresh} /> : <>
             <ButtonControl label={t('cancel')} appearance={input} disabled={apply.isPending} onClick={() => preview.reset()} />

@@ -30,10 +30,10 @@ import type { WeekStart } from './task-lists'
 import { boardFields, boardPreset, lanes, type Lane } from './board-model'
 import { maxBoardLanes, type ViewSettings } from './record-view-settings'
 import { laneAppearance } from './RecordColors'
-import { canPlanTaskField, editableTaskField, taskPlan, taskScopes, taskSections } from './task-model'
+import { busyBookingTask, canPlanTaskField, editableTaskField, keepTaskInBacklog, taskPlan, taskScopes, taskSections, type TaskChange } from './task-model'
 import { deadlineForDay, taskAssignee, taskGroupingProjection, taskGroupings, taskSummaryLanes } from './task-summary'
 import { taskOrder } from './task-order'
-import { taskIssueText } from './TaskPlanReview'
+import { TaskBookingConflict, taskIssueText } from './TaskPlanReview'
 import { useTaskRights } from './task-rights'
 import { useWorkspaceState } from './workspace-state'
 
@@ -356,10 +356,14 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
     else if (Object.keys(values).length) changes.push({ id: row.id, version: row.version, values })
     return changes
   }
+  const attempted = useRef<TaskChange[]>([])
   const transfer = useMutation({
     ...quiet,
-    mutationFn: async ({ row, lane, index }: { row: RecordRow; lane: BoardColumn<RecordRow>; index: number }) => {
-      const changes = dropChanges(row, lane, index)
+    mutationFn: async ({ row, lane, index, retry }: {
+      row: RecordRow; lane: BoardColumn<RecordRow>; index: number; retry?: TaskChange[]
+    }) => {
+      const changes = retry ?? dropChanges(row, lane, index)
+      attempted.current = changes
       if (!changes.length) return
       if (changes.length > 200) throw new RecordRequestError(400, 'planLimit')
       await taskPlan(changes, csrfToken)
@@ -459,7 +463,11 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   const code = transfer.error instanceof RecordRequestError ? transfer.error.code : undefined
   return <>
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
-    {transfer.isError && <Alert tone="error" dark={dark} onClick={() => open(transfer.variables.row.id)}
+    {transfer.isError && busyBookingTask(transfer.error) === transfer.variables.row.id
+      ? <TaskBookingConflict dark={dark} disabled={busy || records.get(transfer.variables.row.id)?.version !== transfer.variables.row.version ||
+        !canWrite(transfer.variables.row, 'boardId')}
+        keep={() => transfer.mutate({ ...transfer.variables, retry: keepTaskInBacklog(attempted.current, transfer.variables.row.id) })} />
+      : transfer.isError && <Alert tone="error" dark={dark} onClick={() => open(transfer.variables.row.id)}
       description={grouping && transfer.error instanceof RecordRequestError ? taskIssueText(transfer.error.issues, i18n) : undefined}
       title={grouping ? problem(transfer.error) : code && ['planLimit', 'orderUnavailable', 'orderMore'].includes(code) ? i18n._('tasks.' + code) :
         code === 'PIPELINE_CAPACITY' ? t('capacity') : b('moveFailed')} />}
