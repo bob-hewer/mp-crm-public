@@ -38,7 +38,9 @@ func (ep endpoint) symmetricTaskLink() bool {
 // directions to the owning FK or edge table and verify each supplied endpoint
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
+	listResolution  *records.AssignmentResolution
 	createCRMRoot   bool
+	mayLeaveList    bool
 	successorDelta  bool
 	transition      *pipelines.Transition
 	transitionGraph *pipelines.Model
@@ -131,7 +133,29 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 		if err != nil {
 			return err
 		}
-		result, err = t.saveChange(root, change)
+		plan := t.newGraph(root)
+		if resolution := cmd.AssignmentResolution; resolution != nil {
+			if root.Object != "TaskList" || cmd.Version < 1 || len(cmd.Related) > 0 || resolution.Revision == "" ||
+				resolution.AssigneeID != "" && !records.ValidID(resolution.AssigneeID) {
+				return records.ErrInvalid
+			}
+			plan.listResolution = resolution
+		}
+		plan.mayLeaveList = root.Object == "TaskList" && change.Version > 0 && len(change.Related) == 0 &&
+			len(change.Values) == 1 && change.Values["members"] != nil
+		if cmd.BookingBacklog && root.Object != "Task" {
+			return records.ErrInvalid
+		}
+		result, err = plan.saveChange(change)
+		if err == nil && cmd.Rebook != nil {
+			if root.Object != "Task" || cmd.Version == 0 || cmd.Values["assigneeId"] == nil || cmd.BookingBacklog {
+				return records.ErrInvalid
+			}
+			t.trackChange(root).rebook = cmd.Rebook
+		}
+		if err == nil && cmd.BookingBacklog {
+			t.trackChange(root).bookingBacklog = true
+		}
 		return err
 	})
 	if err != nil {
@@ -140,15 +164,20 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 	return result, nil
 }
 
-func (t *recordTx) saveChange(root records.Ref, cmd records.Change) (records.Row, error) {
+func (plan *recordGraph) saveChange(cmd records.Change) (records.Row, error) {
+	t, root := plan.t, plan.root
 	g, err := records.CommandGraph(t.cat, records.Node{Object: root.Object, ID: root.ID, Version: cmd.Version, Values: cmd.Values}, cmd.Related)
 	if err != nil {
 		return records.Row{}, err
 	}
-	if _, err := t.persistGraph(g); err != nil {
+	if _, err := plan.persistGraph(g); err != nil {
 		return records.Row{}, err
 	}
 	result, err := t.readRecord(root, cmd.Version > 0)
+	if plan.mayLeaveList && errors.Is(err, records.ErrNotFound) {
+		// Acknowledge only the submitted identity and its new version.
+		return records.Row{ID: root.ID, Version: cmd.Version + 1, Values: map[string]any{}}, nil
+	}
 	if err != nil {
 		return records.Row{}, err
 	}
@@ -322,8 +351,9 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 	}
 	g.touchRuleInput(e, local)
 	g.changed[owner] = true
-	if b.InverseField != "" {
-		g.touchRuleInput(endpoint{target, b.InverseField}, local)
+	binding, _ := g.t.cat.RelationBinding(owner.Object, b.OwnerField)
+	if key := binding.InverseFor(target.Object); key != "" {
+		g.touchRuleInput(endpoint{target, key}, local)
 		g.changed[target] = true
 	}
 	if b.OwnerCardinality == "one" || b.OwnerCardinality == "parent" {
@@ -409,8 +439,9 @@ func (g *recordGraph) planRelations(edits ...records.MembershipEdit) (relationPl
 	}
 	for pair := range g.edges {
 		touched[pair.owner] = true
-		if b, _ := g.t.cat.RelationBinding(pair.owner.anchor.Object, pair.owner.field); b.InverseField != "" {
-			touched[endpoint{pair.target, b.InverseField}] = true
+		b, _ := g.t.cat.RelationBinding(pair.owner.anchor.Object, pair.owner.field)
+		if key := b.InverseFor(pair.target.Object); key != "" {
+			touched[endpoint{pair.target, key}] = true
 		}
 	}
 	return relationPlan{fks: fks, touched: touched, deltas: deltas, submitted: submitted}, nil
@@ -462,8 +493,20 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 			return err
 		}
 	}
-	if err := g.writeEdges(); err != nil {
-		return err
+	// Only a standalone allowlist replacement can revoke the editor's own
+	// access. Check its full authority while the locked list is still visible,
+	// then apply the exact edges before verification and history capture.
+	if g.mayLeaveList {
+		var err error
+		g.mayLeaveList, err = g.leavesSharedList()
+		if err != nil {
+			return err
+		}
+	}
+	if !g.mayLeaveList {
+		if err := g.writeEdges(); err != nil {
+			return err
+		}
 	}
 	if err := g.loadRelationScopes(g.changed, false); err != nil {
 		return err
@@ -473,6 +516,14 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 	}
 	if err := g.checkRelationMutations(false); err != nil {
 		return err
+	}
+	if err := g.resolveListAssignments(); err != nil {
+		return err
+	}
+	if g.mayLeaveList {
+		if err := g.writeEdges(); err != nil {
+			return err
+		}
 	}
 	if err := g.bindFiles(false); err != nil {
 		return err
@@ -582,8 +633,8 @@ func (g *recordGraph) planFKs(touched map[endpoint]bool, deltas membershipDeltas
 		b, _ := t.cat.RelationBinding(ep.anchor.Object, ep.field)
 		touched[ep] = true
 		address := ep
-		if b.InverseField != "" && next.ID != "" {
-			inverse := endpoint{next, b.InverseField}
+		if key := b.InverseFor(next.Object); key != "" && next.ID != "" {
+			inverse := endpoint{next, key}
 			touched[inverse] = true
 			if _, direct := g.scopes[ep]; !direct && !deltas[ep][next] {
 				if _, ok := g.scopes[inverse]; ok {
@@ -606,8 +657,8 @@ func (g *recordGraph) planFKs(touched map[endpoint]bool, deltas membershipDeltas
 			if prior == next {
 				continue
 			}
-			if b.InverseField != "" {
-				oldEndpoint := endpoint{prior, b.InverseField}
+			if key := b.InverseFor(prior.Object); key != "" {
+				oldEndpoint := endpoint{prior, key}
 				// Changing the owning FK explicitly releases its previous target.
 				// An inverse addition alone cannot take a child from another parent.
 				if next.ID != "" && address != ep {

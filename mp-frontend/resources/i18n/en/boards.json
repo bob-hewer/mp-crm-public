@@ -20,6 +20,8 @@
   "board.taskState": "State",
   "board.weekday": "Day of week",
   "board.undated": "No date",
+  "board.noDeadline": "No deadline",
+  "board.deadlineUnavailable": "Deadline unavailable",
   "board.unassigned": "Unassigned",
   "board.deleteBoard": "Delete board",
   "board.confirmDeleteBoard": "Delete board?",

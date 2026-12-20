@@ -257,6 +257,15 @@ func TestLiveHubRoutesRecordChanges(t *testing.T) {
 	if len(task.wake) != 1 || len(other.wake) != 0 {
 		t.Fatal("a history subscription must follow its visibility sources")
 	}
+	personal := watch(records.Subscription{Sources: []string{records.SettingsSource}})
+	h.wake("Client")
+	if len(personal.wake) != 0 {
+		t.Fatal("a record hint woke the unrelated personal subscription")
+	}
+	h.wake(records.SettingsSource)
+	if len(personal.wake) != 1 || len(unrelated.wake) != 0 {
+		t.Fatal("a settings hint must reach only the personal subscription")
+	}
 	h.reselect(unrelated)
 	h.wake("Client")
 	if len(unrelated.wake) != 1 {

@@ -32,7 +32,8 @@ func (s *continuation) bookWorkflowTask(t *recordTx, repo *RecordRepository, row
 		// Milestones are instants. Invalid periods fail normal task validation.
 		return row, nil
 	}
-	required, err := t.repeatReservation(row, period)
+	board, _ := row.Values["boardId"].(string)
+	required, err := t.boardReservation(board, row.ID, period)
 	if err != nil {
 		return row, err
 	}
@@ -74,6 +75,17 @@ func (s *continuation) bookWorkflowTask(t *recordTx, repo *RecordRepository, row
 			return row, records.ErrForbidden
 		}
 		if mode == "booking" {
+			allowed, err := t.workflowBoardPerson(board, personID)
+			if err != nil {
+				return row, err
+			}
+			if !allowed {
+				if personID != "" {
+					return row, records.ErrConflict
+				}
+				// A type cannot enable booking outside the board's selection.
+				return row, nil
+			}
 			if err := t.validateTaskChanges(); err != nil {
 				return row, err
 			}
@@ -110,6 +122,28 @@ func (s *continuation) bookWorkflowTask(t *recordTx, repo *RecordRepository, row
 		return row, err
 	}
 	return repo.Get(t.ctx, t.actor, "Task", row.ID)
+}
+
+// Check both when offering a human choice and when consuming it. The
+// board may have changed while the workflow waited for an answer.
+func (t *recordTx) workflowBoardPerson(board, person string) (bool, error) {
+	if board == "" {
+		return false, nil
+	}
+	if err := t.planningRead("TaskBoard", []string{board}, "resourcesIds"); err != nil {
+		return false, err
+	}
+	if err := t.allow("PlanningResource", "read"); err != nil {
+		return false, err
+	}
+	args := []any{board, person}
+	read := "o.id IN (" + t.bookableResources(&args, "create") + ")"
+	var allowed bool
+	err := t.QueryRow(t.ctx, `SELECT EXISTS(SELECT FROM `+edgeTable("TaskBoard", "resources")+` req
+ JOIN `+objectTable("PlanningResource")+` o ON o.id=req.target_id
+ WHERE `+activeKeyPredicate("PlanningResource", "o")+` req.source_id=$1 AND ($2='' OR o.id=nullif($2,'')::uuid)
+ AND o.`+attr("kind")+`='person' AND `+read+`)`, args...).Scan(&allowed)
+	return allowed, err
 }
 
 // A reservation replaces all allocations. Read the full prior set so that

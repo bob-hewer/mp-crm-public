@@ -191,7 +191,10 @@ func (r *RecordRepository) PutLayout(ctx context.Context, p iam.Principal, objec
 		if errors.Is(err, pgx.ErrNoRows) {
 			return records.ErrConflict
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return t.advancePresentation("live.layout", "")
 	})
 	if err != nil {
 		return records.Layout{}, err
@@ -212,7 +215,7 @@ func (r *RecordRepository) DeleteLayout(ctx context.Context, p iam.Principal, ob
 		if tag.RowsAffected() != 1 {
 			return records.ErrConflict
 		}
-		return nil
+		return t.advancePresentation("live.layout", "")
 	})
 }
 

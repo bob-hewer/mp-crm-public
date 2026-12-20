@@ -337,18 +337,15 @@ func TestLegacyLayoutTaskTemplatesWithoutMainGroup(t *testing.T) {
 	}
 }
 
-func TestLegacyLayoutUnusedTaskOpening(t *testing.T) {
+func TestLegacyLayoutRetiresOpeningRules(t *testing.T) {
 	cat := entityCatalog(t, fstest.MapFS{
 		"definition/objects/Service.json": {Data: []byte(`{"fields":{"name":{"type":"short_text"}}}`)},
 	})
 	result, err := ConvertPresentation(cat, map[string][]byte{
 		"entity:Service": []byte(`{"key":"Service","ui":{"recordOpening":{"taskList":{"view":"full_modal"},"table":{"view":"standard_modal"}}}}`),
 	})
-	if err != nil || len(result.Warnings) != 0 || len(result.Preferences) != 1 {
-		t.Fatal(err, result.WarningDetails)
-	}
-	if got := string(result.Preferences[0].Values["recordOpening.Service"]); got != `{"table":{"create":"dialog","view":"dialog"}}` {
-		t.Fatal(got)
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_record_opening"}) || len(result.Preferences) != 0 {
+		t.Fatal(err, result)
 	}
 }
 

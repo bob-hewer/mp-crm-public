@@ -183,11 +183,12 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 			// Only allow known changes to the object contract. In particular,
 			// implicitName affects generated storage and is fixed at creation.
 			switch key {
-			case "pluralLabel", "translations", "color", "icon", "showNavigation", "titleField", "historyEnabled":
+			case "openCard", "createCard", "openRelatedCard", "createRelatedCard",
+				"pluralLabel", "translations", "color", "icon", "showNavigation", "titleField", "historyEnabled":
 				continue
 			case "kanbanEnabled", "kanbanField", "kanbanColorColumns", "kanbanCreateInOptions",
 				"kanbanTotalField", "kanbanTotalOperation", "priorityEnabled", "priorityField",
-				"calendarEnabled", "tasksEnabled", "bookingEnabled", "scheduleStartField",
+				"assigneeEnabled", "groupEnabled", "calendarEnabled", "tasksEnabled", "bookingEnabled", "scheduleStartField",
 				"scheduleEndField", "scheduleDurationField", "scheduleAllDayField", "taskDeadlineField":
 				// The compiler validates these bindings. Field storage and
 				// option identities are checked independently below.

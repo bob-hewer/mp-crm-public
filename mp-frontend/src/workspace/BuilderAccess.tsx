@@ -1,167 +1,98 @@
-import { IconSettings } from '@tabler/icons-react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { request } from '../records'
+import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { CrmValue } from '../ui/CrmField'
-import { SettingsDialog, SettingsDialogActions } from '../ui/SettingsDialog'
-import { Alert } from '../ui/feedback/Feedback'
-import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
+import { SettingsDialogActions } from '../ui/SettingsDialog'
+import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
+import { useBuilderLabels } from './BuilderFields'
+import { AccessMatrix } from './AccessMatrix'
 import { useRoleOptions } from './builder-access'
-import { caption, roleScope, type Grant, type ObjectSummary, type Policy } from './builder-model'
-import { quiet } from './runtime'
+import { policy, type FieldSummary, type ObjectSummary, type Policy } from './builder-model'
+import type { AccessDraft } from './access-levels'
+import { quiet, useSubject } from './runtime'
 
-type Props = {
-  dark: boolean; csrfToken: string; item: ObjectSummary; base: Policy
-  reload: () => void; onPublished: (key: string) => void; onDirty?: (dirty: boolean) => void
-  fixedRole?: string; onSaving?: (pending: boolean) => void
+export type AccessSource = {
+  item: ObjectSummary; revision: string; onPublished: (key: string) => void | Promise<void>
+}
+type Props = AccessSource & {
+  dark: boolean; csrfToken: string; field?: FieldSummary
+  onDirty: (dirty: boolean) => void; onSaving: (pending: boolean) => void
 }
 
-export const roleActions = ['create', 'read', 'update', 'delete', 'archive', 'restore', 'relate', 'assign',
-  'read_feed', 'comment', 'attach', 'protected_fields']
-const ownership = ['ownerField', 'groupField'] as const
-
-export function Permissions({ dark, csrfToken, item, onPublished, base, reload, onDirty, fixedRole, onSaving }: Props) {
+export function Permissions({ dark, csrfToken, item, revision, field, onPublished, onDirty, onSaving }: Props) {
   const { t, b, primary, action, problem } = useBuilderLabels(dark)
-  const { roles, names } = useRoleOptions(csrfToken, !fixedRole)
-  const [selection, choose] = useState(base.defaultRoleId)
-  const role = fixedRole ?? selection
-  const [changes, setDraft] = useState<Policy>()
-  const draft = changes ?? base
-  const [editing, edit] = useState<string>()
-  const choices = new Set([base.defaultRoleId, ...Object.keys(names), ...base.grants.map(g => g.roleId)])
-  const labels = Object.fromEntries((item.fields ?? []).map(f => [f.key, caption(f)]))
-  const dirty = JSON.stringify(draft) !== JSON.stringify(base)
-  function change(next: Policy) {
-    setDraft(next)
-    onDirty?.(JSON.stringify(next) !== JSON.stringify(base))
-  }
+  const subject = useSubject()
+  const client = useQueryClient()
+  const path = 'admin/acl/' + item.key
+  const acl = useQuery({
+    ...quiet, staleTime: Infinity, queryKey: ['crm', 'builder', 'acl', subject, item.key, revision],
+    queryFn: async ({ signal }) => policy.parse(await request(path, { method: 'GET' }, signal)),
+  })
+  const { roles, names } = useRoleOptions(csrfToken)
+  // Keep both the grants and their field metadata pinned to the original
+  // revision during a refresh. A full replacement cannot be rebased silently.
+  const [changes, setDraft] = useState<{ base: Policy; item: ObjectSummary; field?: FieldSummary; draft: AccessDraft }>()
+  const [discard, prompt] = useState(false)
+  const base = changes?.base ?? acl.data
+  const draft = changes ? { ...changes.base, grants: changes.draft.grants } : base
   const save = useMutation({
     ...quiet,
-    onMutate: () => onSaving?.(true),
-    mutationFn: () => request('admin/acl/' + item.key, { method: 'PUT', csrfToken, body: draft }),
+    onMutate: () => onSaving(true),
+    mutationFn: (body: Policy) => request(path, { method: 'PUT', csrfToken, body }),
     onSuccess: async () => {
       await onPublished(item.key)
       setDraft(undefined)
+      onDirty(false)
     },
-    onSettled: () => onSaving?.(false),
+    onSettled: () => onSaving(false),
   })
-  const groups = item.fields?.filter(f => f.scopeTarget === 'Group') ?? []
-  const needsGroup = groups.length > 1 && !draft.groupField && draft.grants.some(grant =>
-    grant.scope === 'group' || [grant.fieldAccess, grant.attributeAccess].some(map => Object.values(map ?? {}).includes('group')))
-  return <section className="grid gap-4">
+  const changed = base && (base.revision !== revision || acl.data && base.revision !== acl.data.revision)
+  const conflict = changed || save.error instanceof RecordRequestError && save.error.status === 409
+  function change(next: AccessDraft) {
+    if (!base || save.isPending) return
+    const dirty = JSON.stringify(next.grants) !== JSON.stringify(base.grants)
+    setDraft(dirty ? { base, item: changes?.item ?? item, field: changes?.field ?? field, draft: next } : undefined)
+    onDirty(dirty)
+  }
+  function reload() {
+    prompt(false)
+    setDraft(undefined)
+    onDirty(false)
+    save.reset()
+    void client.invalidateQueries({ queryKey: ['crm', 'builder'] })
+    void roles.refetch()
+  }
+  const error = !save.isPending && (conflict || save.isError || acl.isError) && <div className="grid gap-2">
+    <Alert dark={dark} tone="error" title={conflict ? t('conflict') : problem(save.error ?? acl.error)} />
+    <div><ButtonControl appearance={action} label={t('reload')} onClick={() => changes ? prompt(true) : reload()} /></div>
+  </div>
+  if (!base || !draft || !changes && changed) return error || <ShellLoading>{t('loading')}</ShellLoading>
+  const choices = new Set([base.defaultRoleId, ...Object.keys(names)])
+  return <section className="grid min-w-0 gap-4">
     <fieldset className="grid min-w-0 gap-4" disabled={save.isPending}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {ownership.map(key => {
-          const candidates = item.fields?.filter(field => field.scopeTarget === (key === 'ownerField' ? 'User' : 'Group')) ?? []
-          if (!candidates.length && !draft[key]) return null
-          const current = draft[key]
-          const options = new Set(['$none', ...candidates.map(f => f.key)])
-          if (current) options.add(current)
-          return <Choice dark={dark} key={key} label={b(key)} items={[...options]} value={current ?? '$none'}
-            display={name => name === '$none' || name === 'createdBy' ? b(key === 'ownerField' ? 'creator' : 'autoGroup') : labels[name] ?? name}
-            change={next => {
-              const policy = { ...draft }
-              if (next === '$none') delete policy[key]
-              else policy[key] = next
-              change(policy)
-            }} />
-        })}
-      </div>
-      {needsGroup && <Alert dark={dark} tone="warning" title={b('chooseGroup')} />}
-      {!fixedRole && <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-48 flex-1"><Choice dark={dark} label={b('pickRole')} items={[...choices]} value={role}
-          display={id => names[id] ?? (id === base.defaultRoleId ? b('role') : id)} change={choose} /></div>
-        {roles.hasNextPage && <ButtonControl label={b('moreRoles')} appearance={action} disabled={roles.isFetching}
-          onClick={() => void roles.fetchNextPage()} />}
-      </div>}
-      {!fixedRole && roles.isError && <div className="flex items-center gap-2">
+      <AccessMatrix dark={dark} heading={b('pickRole')} emptyLabel={b('noRoles')} field={changes?.field ?? field} rows={[...choices].map(role => ({
+        key: role, role, object: item.key, item: changes?.item ?? item, policy: draft, baseline: changes?.draft.baseline ?? base.grants,
+        name: names[role] ?? b('role'), change: role === base.defaultRoleId ? undefined : change,
+      }))} />
+      {roles.hasNextPage && <div><ButtonControl label={b('moreRoles')} appearance={action} disabled={roles.isFetching}
+        onClick={() => void roles.fetchNextPage()} /></div>}
+      {roles.isError && <div className="flex items-center gap-2">
         <Alert dark={dark} tone="warning" title={b('roleLoadFailed')} />
         <ButtonControl appearance={action} label={t('retry')} onClick={() => void roles.refetch()} />
       </div>}
-      <p className="text-sm text-muted">{b('roleHint')}</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {roleActions.map(name => {
-          const scope = roleScope(draft, name, role)
-          const scopes = name === 'protected_fields' ? ['all'] : base.availableScopes
-          return <div key={name} className="flex min-w-0 items-end gap-1">
-            <div className="min-w-0 flex-1">{scope === 'custom' ?
-              <CrmValue fieldType="enum" widthUnits="full" label={b(name)} value={b('custom')} framed /> :
-              <Choice dark={dark} label={b(name)} display={b} items={['none', ...scopes]} value={scope}
-                change={next => {
-                  if (next === scope) return
-                  const grants = draft.grants.filter(g => g.roleId !== role || g.action !== name)
-                  if (next !== 'none') grants.push({ roleId: role, action: name, scope: next })
-                  change({ ...draft, grants })
-                }} />}</div>
-            {name !== 'protected_fields' && <ButtonControl appearance={action} label={b('rules') + ' · ' + b(name)}
-              iconOnly leading={<IconSettings />} onClick={() => edit(name)} />}
-          </div>
-        })}
-      </div>
     </fieldset>
-    {save.isError && <div className="grid gap-2">
-      <Alert dark={dark} tone="error" title={problem(save.error)} />
-      <div><ButtonControl appearance={action} label={t('reload')} onClick={reload} /></div>
-    </div>}
+    {error}
+    {discard && <MessageDialog open dark={dark} tone="warning" title={b('discardTitle')}
+      cancelLabel={t('cancel')} onClose={() => prompt(false)}
+      confirm={{ label: b('discard'), onClick: reload }} />}
     <SettingsDialogActions>
-      <ButtonControl appearance={primary} label={b('savePermissions')} onClick={() => save.mutate()}
-        disabled={!dirty || needsGroup || save.isPending} />
+      <div className="flex flex-wrap justify-end gap-2">
+        {!field && <ButtonControl appearance={action} label={t('cancel')} onClick={() => prompt(true)}
+          disabled={!changes || save.isPending} />}
+        <ButtonControl appearance={primary} label={b('save')} onClick={() => save.mutate(draft)}
+          disabled={!changes || save.isPending || !!conflict} />
+      </div>
     </SettingsDialogActions>
-    {editing && <GrantRules dark={dark} item={item} role={role} name={editing} policy={draft} close={() => edit(undefined)}
-      save={grants => { change({ ...draft, grants }); edit(undefined) }} />}
   </section>
-}
-
-function GrantRules({ dark, item, role, name, policy, close, save }: {
-  dark: boolean; item: ObjectSummary; role: string; name: string; policy: Policy; close: () => void; save: (grants: Grant[]) => void
-}) {
-  const { b, t, primary } = useBuilderLabels(dark)
-  const [grants, set] = useState(policy.grants)
-  const [scope, choose] = useState(() => grants.find(g => g.roleId === role && g.action === name)?.scope ?? 'all')
-  const grant = grants.find(g => g.roleId === role && g.action === name && g.scope === scope)
-  const fields = item.fields?.filter(f => f.open) ?? []
-  const [key, select] = useState(fields[0]?.key ?? '')
-  const field = fields.find(f => f.key === key)
-  const levels = ['inherit', 'none', ...policy.availableScopes]
-  function update(next: Grant) {
-    set(grants.map(g => g === grant ? next : g))
-  }
-  function changeLevel(group: 'fieldAccess' | 'attributeAccess', key: string, value: string) {
-    if (!grant) return
-    const next = { ...grant }
-    const settings = { ...grant[group] }
-    if (value === 'inherit') delete settings[key]
-    else if (value === 'none' || value === 'all' || value === 'own' || value === 'group') settings[key] = value
-    if (Object.keys(settings).length) next[group] = settings
-    else delete next[group]
-    update(next)
-  }
-  return <SettingsDialog dark={dark} title={b('rules') + ' · ' + b(name)} onClose={close}
-    dirty={grants !== policy.grants} cancelLabel={t('cancel')}
-    actions={<ButtonControl appearance={primary} label={b('applyField')} onClick={() => save(grants)} />}>
-    <p className="text-sm text-muted">{b('scopeHint')}</p>
-    <Choice label={b('scope')} dark={dark} items={policy.availableScopes} value={scope} display={b} change={choose} />
-    <Toggle dark={dark} label={b('grantEnabled')} checked={!!grant} change={enabled => {
-      if (enabled) set([...grants, { roleId: role, action: name, scope }])
-      else set(grants.filter(g => g !== grant))
-    }} />
-    {grant && field && name !== 'delete' && <>
-      <Toggle dark={dark} label={b('allFields')} checked={!grant.fields} change={all => {
-        const next = { ...grant }
-        if (all) delete next.fields
-        else next.fields = fields.map(f => f.key)
-        update(next)
-      }} />
-      <Choice dark={dark} label={b('fieldName')} items={fields.map(f => f.key)} value={key} change={select}
-        display={id => { const entry = fields.find(f => f.key === id); return entry ? caption(entry) + ' · ' + id : id }} />
-      {grant.fields && <Toggle dark={dark} label={b('includeField')} checked={grant.fields.includes(key)}
-        change={include => update({ ...grant, fields: include ? [...grant.fields!, key] : grant.fields!.filter(f => f !== key) })} />}
-      <Choice dark={dark} label={b('fieldAccess')} items={levels} display={b} value={grant.fieldAccess?.[key] ?? 'inherit'}
-        change={next => changeLevel('fieldAccess', key, next)} />
-      {field.attributes?.filter(attr => attr.open).map(attr =>
-        <Choice key={attr.key} dark={dark} label={b('attributeAccess') + ' · ' + attr.key} items={levels} display={b}
-          value={grant.attributeAccess?.[attr.key] ?? 'inherit'} change={next => changeLevel('attributeAccess', attr.key, next)} />)}
-    </>}
-  </SettingsDialog>
 }

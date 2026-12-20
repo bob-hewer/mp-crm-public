@@ -51,7 +51,8 @@ export function Accounts(props: Props) {
   </>
 }
 
-export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props & {
+export function AccountDialog({ dark, csrfToken, close, selectedAccount, resetOnly }: Props & {
+  resetOnly?: boolean
   close: () => void
   selectedAccount?: { id: string; name: string; login: string }
 }) {
@@ -109,7 +110,7 @@ export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props
     check(true)
     if (!send.isPending && !issue && !grant && !completed) send.mutate()
   }
-  return <SettingsDialog dark={dark} title={a('title')} onClose={close} busy={send.isPending} footerClose
+  return <SettingsDialog dark={dark} title={resetOnly ? i18n._('identity.resetPassword') : a('title')} onClose={close} busy={send.isPending} footerClose
     dirty={!grant && !completed && value !== (selectedAccount?.login ?? '')}
     explicit={!!grant || !!target && !completed} onSubmit={!target ? submit : undefined} actions={<>
       {target && !selectedAccount && !grant && !completed && <ButtonControl appearance={dialogSecondary(dark)} label={t('back')}
@@ -131,7 +132,7 @@ export function AccountDialog({ dark, csrfToken, close, selectedAccount }: Props
       </CrmField>
       {copy && <Alert tone={copy === 'copied' ? 'success' : 'error'} dark={dark} title={a(copy)} />}
     </> : completed ? <Alert tone="success" dark={dark} title={a(mode === 'block' ? 'blocked' : 'unlocked')} description={login} /> : <>
-      {(!target || selectedAccount) && <Choice dark={dark} label={a('action')}
+      {!resetOnly && (!target || selectedAccount) && <Choice dark={dark} label={a('action')}
           items={selectedAccount ? actions.filter(key => key !== 'invitation') : actions}
           value={mode} disabled={send.isPending} display={a}
           change={key => {

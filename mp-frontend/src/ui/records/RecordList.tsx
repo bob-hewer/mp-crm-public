@@ -8,7 +8,7 @@ import { textClasses } from '../typography'
 import { recordOutline, type RecordHierarchy, type RecordReorder } from './record-outline'
 import { useRowClick } from './record-row'
 import { branchIndicator, SortableOutline, visibleBranches, type BranchDisplay } from './SortableOutline'
-import { recordPointer, SortableRecords, SurfacePointer, type RecordColumn } from './SortableRecords'
+import { recordPointer, SortableRecords, SurfacePointer, type RecordColumn, type RecordPointerDrag } from './SortableRecords'
 
 export type RecordGrouping<T> = {
   key: (record: T) => string
@@ -38,12 +38,14 @@ type ListProps<T> = {
 } & ({
   readOnly: true
   moveLabel?: never
+  onPointerDrag?: never
   canMove?: never
   onReorder?: never
   hierarchy?: Pick<RecordHierarchy<T>, 'parentId' | 'completed' | 'countLabel' | 'toggleLabel' | 'expandAllLabel' | 'collapseAllLabel'>
 } | {
   readOnly?: false
   moveLabel: (record: T) => string
+  onPointerDrag?: RecordPointerDrag<T>
   canMove?: (record: T) => boolean
   onReorder: RecordReorder<T>
   hierarchy?: RecordHierarchy<T>
@@ -206,7 +208,7 @@ export function useBranchDisclosure(labels?: { expandAllLabel: string; collapseA
   return { collapsed, toggle, controls }
 }
 
-export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, canMove, grouping, hierarchy, onReorder, children, readOnly, onVisibleOrder, onRowOpen, dragSurface, compactTree, flushTree }: ListProps<T>) {
+export function RecordList<T extends object>({ label, emptyLabel, data, rowId, moveLabel, canMove, grouping, hierarchy, onPointerDrag, onReorder, children, readOnly, onVisibleOrder, onRowOpen, dragSurface, compactTree, flushTree }: ListProps<T>) {
   const groups = useBranchDisclosure(grouping)
   const branches = useBranchDisclosure(hierarchy)
   const columns = grouping
@@ -272,7 +274,7 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
     <SortableOutline label={label} className={className} data={data} rowId={rowId}
       hierarchy={canMove ? { ...hierarchy, canMove: row => canMove(row) && hierarchy.canMove?.(row) !== false } : hierarchy}
       columns={columns} grouping={grouping} collapsedGroups={groups.collapsed} renderColumn={renderColumn}
-      collapsed={branches.collapsed} toggle={branches.toggle} onReorder={onReorder} preview={preview}
+      collapsed={branches.collapsed} toggle={branches.toggle} onPointerDrag={onPointerDrag} onReorder={onReorder} preview={preview}
       controls={ids => (
         <div className="flex flex-wrap gap-2">{groupControls}{branches.controls(ids)}</div>
       )}>
@@ -286,7 +288,7 @@ export function RecordList<T extends object>({ label, emptyLabel, data, rowId, m
   return (
     <>
       {groupControls}
-      <SortableRecords label={label} columns={columns} rowId={rowId} sensors={dragSurface ? surfaceSensors : listSensors}
+      <SortableRecords label={label} columns={columns} rowId={rowId} onPointerDrag={onPointerDrag} sensors={dragSurface ? surfaceSensors : listSensors}
         className={className} lockColumn={!!grouping && !grouping.onMove}
         onMove={(row, column, index) => {
           if (grouping && grouping.key(row) !== column.id) grouping.onMove?.(row, column.records[0])

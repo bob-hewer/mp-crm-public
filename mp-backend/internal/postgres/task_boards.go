@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"reflect"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -46,7 +47,7 @@ func (t *recordTx) readableBoardObjects() []string {
 
 // CRM quick entry inherits the root at save. Resolve existing links for the
 // same access checks as an explicit choice, without creating a root here.
-func (t *recordTx) previewCRMPlacement(task *records.Record, placement records.TaskBoardPlacement) error {
+func (t *recordTx) previewCRMPlacement(task *records.Record, placement records.TaskPlacement) error {
 	ctx := placement.Context
 	if !task.IsDraft() || !taskBoardObject(t.cat, ctx.Object) {
 		return records.ErrInvalid
@@ -105,7 +106,7 @@ func (t *recordTx) taskPlacementInputs(inputs *queryInputs, changes map[string]a
 
 // Use the task's placement, independent of the page or filter that opened
 // the picker. A list has priority over a secondary link to a CRM record.
-func (t *recordTx) scopeTaskBoardCandidates(plan *selection, source *queryInputs, placement records.TaskBoardPlacement) error {
+func (t *recordTx) scopeTaskCandidates(plan *selection, source *queryInputs, placement records.TaskPlacement, field string) error {
 	if placement.Context.ID != "" {
 		if err := t.previewCRMPlacement(source.graph.Root(), placement); err != nil {
 			return err
@@ -123,6 +124,9 @@ func (t *recordTx) scopeTaskBoardCandidates(plan *selection, source *queryInputs
 			return nil, errUnavailablePath
 		}
 		return refs, err
+	}
+	if field == "assignee" {
+		return t.scopeTaskAssignees(plan, inputs.graph, links, placement.Context)
 	}
 	types, err := links("taskType")
 	if err != nil {
@@ -228,7 +232,7 @@ func (g *recordGraph) syncTaskBoards() error {
 	if !t.hasBoardOwners() {
 		return nil
 	}
-	var lists, placements, boards []string
+	var lists, placements, branches, boards []string
 	for _, n := range g.nodes {
 		switch n.ref.Object {
 		case "TaskList":
@@ -252,7 +256,9 @@ func (g *recordGraph) syncTaskBoards() error {
 			}
 		case "Task":
 			_, parentChanged := n.data.Relations["parentTask"]
-			if len(n.data.Relations["board"]) != 0 || parentChanged {
+			if parentChanged && !n.create {
+				branches = append(branches, n.ref.ID)
+			} else if len(n.data.Relations["board"]) != 0 {
 				placements = append(placements, n.ref.ID)
 			}
 		}
@@ -265,7 +271,7 @@ func (g *recordGraph) syncTaskBoards() error {
 			return err
 		}
 	}
-	return t.checkCRMBoardPlacement(placements)
+	return t.checkCRMBoardPlacement(placements, branches)
 }
 
 func (t *recordTx) startTaskBoard(board string) error {
@@ -292,19 +298,105 @@ func (t *recordTx) startTaskBoard(board string) error {
 	}
 	plan := t.newGraph(graph.Root().Ref())
 	plan.batchRoots = ids
-	_, err = plan.persistGraph(graph)
-	return err
+	return plan.persistTaskDefaults(graph, []string{"name", "outcome", "position", "board"})
+}
+
+// Initial structure is a consequence of an authorized list or board write.
+// The temporary grants apply only to the fixed graph built by the server.
+// Callers still need their own permissions for explicit boards and columns.
+func (g *recordGraph) persistTaskDefaults(graph *records.Graph, fields []string) error {
+	t, object := g.t, g.root.Object
+	d, err := t.decision(object)
+	if err != nil {
+		return err
+	}
+	if d.AllowsObject(object, "create") {
+		_, err = g.persistGraph(graph)
+		return err
+	}
+	defer t.taskStructureGrants(object, d, fields, "read", "create", "relate")()
+	saved, err := g.persistGraph(graph)
+	if err != nil {
+		return err
+	}
+	// Save hooks must not use this authority to expand the command.
+	if len(saved.Records()) != len(graph.Records()) || len(saved.MembershipEdits()) != 0 {
+		return records.ErrForbidden
+	}
+	for _, source := range graph.Records() {
+		row, ok := saved.Lookup(source.Ref())
+		if !ok || !reflect.DeepEqual(row.Assignments(), source.Assignments()) {
+			return records.ErrForbidden
+		}
+	}
+	return nil
+}
+
+// A list or board can be archived and restored with its own
+// generated structure. Check the physical ownership links even for old tombstones.
+// No standalone board or column command goes through this path.
+func (t *recordTx) taskStructureCascade(p *lifecyclePlan, object, action string, versions map[string]int64) (func(), error) {
+	if !t.hasBoardOwners() {
+		return nil, nil
+	}
+	d, err := t.decision(object)
+	if err != nil || d.AllowsObject(object, action) {
+		return nil, err
+	}
+	parent, field := "TaskList", "listId"
+	if object == "TaskStage" {
+		parent, field = "TaskBoard", "boardId"
+	}
+	parents := sortedKeys(p.versions[parent])
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	query := "SELECT count(*) FROM " + objectTable(object) + " o WHERE o.id=ANY($1::text[]::uuid[]) AND o." + attr(field) + "=ANY($2::text[]::uuid[])"
+	var count int
+	if err := t.QueryRow(t.ctx, query, sortedKeys(versions), parents).Scan(&count); err != nil || count != len(versions) {
+		return nil, err
+	}
+	return t.taskStructureGrants(object, d, nil, "read", "delete"), nil
+}
+
+// Only the internal write uses these narrowly scoped actions. Never change
+// the role policy, override an existing field limit or cache a decision for
+// the user's next command, even when it shares the transaction.
+func (t *recordTx) taskStructureGrants(object string, original metadata.RecordAccess, fields []string, actions ...string) func() {
+	decision := original
+	decision.Grants = slices.Clone(original.Grants)
+	for _, action := range actions {
+		if decision.Scopes(action) == 0 {
+			decision.Grants = append(decision.Grants, metadata.RoleGrant{Action: action, Scope: "own", Fields: fields})
+		}
+	}
+	membership := t.membership
+	t.decisions[object] = decision
+	return func() {
+		// A graph hook can invalidate the membership cache.
+		if membership == t.membership {
+			t.decisions[object] = original
+		} else {
+			delete(t.decisions, object)
+		}
+		for key := range t.permissions {
+			if key[0] == object {
+				delete(t.permissions, key)
+			}
+		}
+	}
 }
 
 // A board never establishes a CRM link by itself. Use the same selection as
 // the workspace, including inherited links and explicit imported locations.
-func (t *recordTx) checkCRMBoardPlacement(ids []string) error {
-	if len(ids) == 0 {
+func (t *recordTx) checkCRMBoardPlacement(ids, branches []string) error {
+	if len(ids)+len(branches) == 0 {
 		return nil
 	}
 	rows, err := t.Query(t.ctx, `SELECT b.`+attr("crmObject")+`, array_agg(o.id::text)
 		FROM `+objectTable("Task")+` o JOIN `+objectTable("TaskBoard")+` b ON b.id=o.`+attr("boardId")+`
-		WHERE o.id=ANY($1::text[]::uuid[]) AND b.`+attr("crmObject")+` IS NOT NULL GROUP BY b.`+attr("crmObject"), ids)
+		WHERE `+activeKeyPredicate("Task", "o")+` o.id IN (`+affectedTaskIDs()+`)
+		AND b.`+attr("crmObject")+` IS NOT NULL GROUP BY b.`+attr("crmObject"), ids, branches)
 	if err != nil {
 		return err
 	}
@@ -378,7 +470,7 @@ func (t *recordTx) ensureTaskListBoards(lists []string) error {
 		if err != nil {
 			return err
 		}
-		if _, err = t.persistGraph(board); err != nil {
+		if err = t.newGraph(board.Root().Ref()).persistTaskDefaults(board, []string{"name", "list"}); err != nil {
 			return err
 		}
 	}

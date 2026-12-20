@@ -10,7 +10,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { describeIssue, fieldFeedback } from '../ui/feedback/messages'
 import { checkInput } from '../ui/feedback/validation'
 import { useDraftGuard } from '../unsaved'
-import { usePhoneCountry, type useFieldDisplay } from './field-display'
+import { usePhoneRegions, type useFieldDisplay } from './field-display'
 import { useInputLabels } from './input-labels'
 import { quiet, type Screen, useCapabilities, useLabels } from './runtime'
 import { fieldVisible, label, type FieldInfo } from './schema'
@@ -24,7 +24,7 @@ const inputModes = new Map<string, InputControlProps['inputMode']>([
   ['integer', 'numeric'], ['decimal', 'decimal'], ['duration', 'numeric'],
 ])
 
-function inputValue(type: string, text: string, original: string, defaultCountry: ReturnType<typeof usePhoneCountry>) {
+function inputValue(type: string, text: string, original: string, defaultCountry: ReturnType<typeof usePhoneRegions>['defaultCountry']) {
   if (type === 'url') return withUrlScheme(text.trim(), urlPrefix.exec(original)?.[1])
   if (type !== 'phone') return text
   if (!text.trim()) return ''
@@ -49,7 +49,7 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
   const { t, problem } = useLabels(dark)
   const { feedback, t: fieldText } = useInputLabels()
   const [target, select] = useState<Target>()
-  const country = usePhoneCountry(target && schema.fields[target.column])
+  const { defaultCountry: country } = usePhoneRegions(target && schema.fields[target.column])
   const [issue, report] = useState<string>()
   const value = useRef('')
   const writing = useRef(false)

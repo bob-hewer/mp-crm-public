@@ -13,6 +13,21 @@ type RelationBinding struct {
 	OwnerObject, OwnerField, OwnerCardinality string
 	InverseField, TargetObject                string
 	Reversed                                  bool
+	// Keep bindings comparable for batching storage operations. The index
+	// belongs to the immutable catalog and is never exposed to callers.
+	inverses *map[string]string
+}
+
+// InverseFor resolves the opposite field for a concrete record type.
+// Different targets can have different available keys for the same relation.
+func (b RelationBinding) InverseFor(target string) string {
+	if b.inverses != nil {
+		return (*b.inverses)[target]
+	}
+	if target == b.TargetObject {
+		return b.InverseField
+	}
+	return ""
 }
 
 func (c *Catalog) RelationBinding(object, field string) (RelationBinding, bool) {
@@ -57,14 +72,27 @@ func compileRelationBindings(d Definitions, isUnique func(string, string) bool) 
 			inverseOK := reverse.OwnerCardinality == "many" || reverse.OwnerCardinality == "one" &&
 				owner.OwnerCardinality == "one" && isUnique(physical.object, physical.field) &&
 				!isUnique(name, field)
+			link := d.Objects[physical.object].Relations[physical.field]
+			poly := owner.OwnerCardinality == "parent" || owner.OwnerCardinality == "parents"
+			expected := 2
+			if poly {
+				expected = 3
+			}
 			if !inverseOK || local == physical || !found || isAuditField(r.InverseOf) ||
-				owner.TargetObject != name || d.Objects[physical.object].Relations[physical.field].InverseOf != "" ||
-				len(d.FieldTypes[o.Fields[field].Type].Attributes) != 2 || len(d.FieldTypes[d.Objects[physical.object].Fields[physical.field].Type].Attributes) != 2 ||
-				owner.InverseField != "" {
-				err := fmt.Errorf("invalid inverseOf on %s.%s: expected one unpaired ordinary relation on the target pointing back to %s", name, field, name)
+				!slices.Contains(link.Targets, name) || link.InverseOf != "" ||
+				len(d.FieldTypes[o.Fields[field].Type].Attributes) != 2 || len(d.FieldTypes[d.Objects[physical.object].Fields[physical.field].Type].Attributes) != expected ||
+				owner.InverseFor(name) != "" {
+				err := fmt.Errorf("invalid inverseOf on %s.%s: expected one unpaired endpoint on the target pointing back to %s", name, field, name)
 				return nil, AtObjectSource(name, invalidRelation(field, "/inverseOf", "invalid_inverse", err))
 			}
-			owner.InverseField = field
+			if poly {
+				if owner.inverses == nil {
+					owner.inverses = &map[string]string{}
+				}
+				(*owner.inverses)[name] = field
+			} else {
+				owner.InverseField = field
+			}
 			bindings[physical] = owner
 			bindings[local] = RelationBinding{OwnerObject: physical.object, OwnerField: physical.field, OwnerCardinality: owner.OwnerCardinality, TargetObject: reverse.TargetObject, InverseField: physical.field, Reversed: true}
 		}

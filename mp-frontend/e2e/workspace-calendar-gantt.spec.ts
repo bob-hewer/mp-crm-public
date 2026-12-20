@@ -33,7 +33,7 @@ test('Gantt previews a real list move, applies the approved versions once and sh
     if (request.method() !== 'GET') expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     switch (request.method() + ' ' + new URL(request.url()).pathname.slice('/api/web/'.length)) {
       case 'GET records':
-        return send({ revision: 'r', items: ['Task', 'TaskList', 'PlanningResource', 'ResourceSection', 'Occupancy'].map(object =>
+        return send({ revision: 'r', items: ['Task', 'TaskList', 'PlanningResource', 'ResourceSection', 'Booking', 'Occupancy'].map(object =>
           ({ object, actions: object === 'Task' ? actions : ['read'], navigation: object === 'Task' })) })
       case 'GET records/Task/schema':
         return send({ object: 'Task', revision: 'r', maxHops: 2, fields,

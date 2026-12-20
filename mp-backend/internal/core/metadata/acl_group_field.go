@@ -19,11 +19,11 @@ func (c *Catalog) groupScopeFields(object string) []string {
 	return fields
 }
 
-// Resolve a group binding only for grants that actually use one. Browser
-// saves retain a previously selected relation unless the caller chooses a
-// different one. A stale selection must fail validation instead of silently
-// transferring the grant to an unrelated group.
+// Older sources can have group grants without a stored binding. Preserve
+// the accepted field before attempting legacy single-relation resolution.
+// New manager policies pass through PreserveOwnership first.
 func (c *Catalog) resolveGroupField(object string, p ObjectACL, previous string) (ObjectACL, error) {
+	p = c.bindOwnership(object, p)
 	if p.GroupField != "" || !slices.ContainsFunc(p.Grants, func(g RoleGrant) bool { return g.requiredScopes()&ScopeGroup != 0 }) {
 		return p, nil
 	}
@@ -41,4 +41,37 @@ func (c *Catalog) resolveGroupField(object string, p ObjectACL, previous string)
 	default:
 		return ObjectACL{}, fmt.Errorf("select groupField for %s among its relations to Group: %s", object, strings.Join(fields, ", "))
 	}
+}
+
+// PreserveOwnership keeps ACL edits separate from changing object settings.
+// Existing group grants and exceptions survive a disabled switch, but no
+// additional grant may choose that scope until the binding is active again.
+func (c *Catalog) PreserveOwnership(object string, p *ObjectACL) error {
+	prior := c.policies[object]
+	if p.OwnerField != "" && p.OwnerField != prior.OwnerField || p.GroupField != "" && p.GroupField != prior.GroupField {
+		return ErrInvalidChange
+	}
+	p.OwnerField, p.GroupField = prior.OwnerField, prior.GroupField
+	if c.activeOwnership(object, prior).GroupField != "" {
+		return nil
+	}
+	for _, g := range p.Grants {
+		if g.requiredScopes()&ScopeGroup == 0 {
+			continue
+		}
+		i, found := slices.BinarySearchFunc(prior.Grants, grantKey(g), func(g RoleGrant, k string) int { return strings.Compare(grantKey(g), k) })
+		if !found || addsGroupException(prior.Grants[i].FieldAccess, g.FieldAccess) || addsGroupException(prior.Grants[i].AttributeAccess, g.AttributeAccess) {
+			return ErrInvalidChange
+		}
+	}
+	return nil
+}
+
+func addsGroupException(before, after map[string]AccessLevel) bool {
+	for key, level := range after {
+		if level == AccessGroup && before[key] != AccessGroup {
+			return true
+		}
+	}
+	return false
 }

@@ -16,6 +16,7 @@ import (
 
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
@@ -104,14 +105,19 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	admin.call("POST", manager, object{"revision": published.Revision, "objects": map[string]json.RawMessage{"JobSample": json.RawMessage(`{"fields":{"memo":{"type":"short_text"},"limited":{"type":"short_text","settings":{"maxLength":5}}}}`)}}, 200, nil)
 	var role records.Row
 	admin.call("POST", admin.recordsPath("Role"), object{"values": object{"name": "Batch reader", "key": "batchReader", "users": []object{{"id": memberID}}}}, 201, &role)
+	admin.grantRole("batchReader", func(def *metadata.RoleTemplate) {
+		def.Admin["crm"]["read"] = true
+		def.Admin["tasks"]["read"] = true
+	}, map[string][]string{"Task": {"read", "update"}})
 	setRead := func(grant bool) {
 		t.Helper()
 		rows := []records.RoleGrant{}
 		if grant {
 			rows = append(rows, records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"})
 		}
-		var policy struct{ Revision string }
+		var policy metadata.ACLView
 		admin.call("GET", aclPath, nil, 200, &policy)
+		rows = append(rows, grantsForRole(policy.ObjectACL, metadata.GeneralRoleID)...)
 		admin.call("PUT", aclPath, object{"revision": policy.Revision, "grants": rows}, 204, nil)
 	}
 	setRead(true)
@@ -174,8 +180,7 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	member.call("GET", "/api/v1/jobs", nil, 404, nil)
 	admin.call("GET", "/api/web/jobs/"+scheduledRun, nil, 200, nil)
 	member.call("GET", "/api/web/jobs/"+scheduledRun, nil, 404, nil)
-	// Grant a different account only settings/update. It can retire a user's
-	// schedule but cannot take ownership or read administrative history.
+	// A legacy update grant without read cannot manage schedules.
 	policyDir := filepath.Join(configDir, "acl", "admin")
 	if err = os.MkdirAll(policyDir, 0700); err != nil {
 		t.Fatal(err)
@@ -187,6 +192,12 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	member.call("GET", settings+"schedules", nil, 403, nil)
+	member.call("PUT", settings+"schedules/"+saved.ID, schedule, 403, nil)
+	// A jobs manager may retire a schedule but cannot take ownership.
+	admin.grantRole("batchReader", func(def *metadata.RoleTemplate) {
+		def.Settings["system"] = metadata.SectionAccess{Read: true, Update: true, DenyRead: []string{"storage", "audit"}}
+	}, nil)
+	member.call("GET", settings+"schedules", nil, 200, nil)
 	member.call("PUT", settings+"schedules/"+saved.ID, schedule, 404, nil)
 	member.call("DELETE", settings+"schedules/"+saved.ID, nil, 204, nil)
 	admin.call("GET", ownedURL(saved.ID), nil, 200, &visible)

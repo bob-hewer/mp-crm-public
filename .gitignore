@@ -16,6 +16,8 @@
 .deploy/
 var/
 *.log
+.codex-attachments/
+.vscode/
 
 # Node.js and client tooling
 node_modules/
@@ -57,7 +59,6 @@ __pycache__/
 .pytest-tmp/
 .ruff_cache/
 .pyright/
-app/server/build/
 
 # Local tooling, backup files and credentials
 .cache/

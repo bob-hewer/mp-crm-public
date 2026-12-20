@@ -4,6 +4,7 @@ import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { SaveFeedback } from '../ui/feedback/Feedback'
 import { useBuilderLabels } from './BuilderFields'
+import { translationSource } from './builder-publication'
 import { manager, sourceFor, type Publication } from './builder-model'
 import { mergeSettings, type SettingConflict } from './merge-settings'
 import { quiet, useSubject } from './runtime'
@@ -11,6 +12,7 @@ import { quiet, useSubject } from './runtime'
 type Props = {
   dark: boolean
   csrfToken: string
+  translationsOnly?: boolean
   base: Publication
   proposal: Publication
   auto: boolean
@@ -19,21 +21,21 @@ type Props = {
   reload: () => void
 }
 
-export function BuilderConflict({ dark, csrfToken, base, proposal, auto, onReview, retry, reload }: Props) {
+export function BuilderConflict({ dark, csrfToken, translationsOnly, base, proposal, auto, onReview, retry, reload }: Props) {
   const { problem } = useBuilderLabels(dark)
   const subject = useSubject()
   const objects = Object.keys(proposal.objects)
   const catalogs = Object.keys(proposal.catalogOptions ?? {})
   const latest = useQuery({
     ...quiet, staleTime: Infinity,
-    queryKey: ['crm', 'builder', 'conflict', subject, proposal.revision, objects, catalogs],
+    queryKey: ['crm', 'builder', 'conflict', subject, proposal.revision, objects, catalogs, translationsOnly],
     queryFn: async ({ signal }): Promise<Publication> => {
-      const data = manager.parse(await request('admin/metadata', { method: 'GET' }, signal))
+      const data = manager.parse(await request(translationsOnly ? 'admin/metadata/localization' : 'admin/metadata', { method: 'GET' }, signal))
       if (data.revision === proposal.revision) throw new RecordRequestError(409)
       const definitions = await Promise.all(objects.map(async key => {
         const item = data.objects.find(entry => entry.key === key)
         if (!item?.open) throw new RecordRequestError(403)
-        const source = item.instance === false ? item.overrideSource : await sourceFor(key, csrfToken, signal)
+        const source = translationsOnly ? translationSource(item) : item.instance === false ? item.overrideSource : await sourceFor(key, csrfToken, signal)
         if (!source) throw new RecordRequestError(403)
         return [key, source] as const
       }))

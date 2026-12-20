@@ -77,9 +77,9 @@ export function useTargetRecords({ dark, csrfToken, object, ids, filter, trash =
   return { current, records, select, deleted, rows, empty, search: onSearch }
 }
 
-export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, change, label, value, values, control, filter, trash = false }: Pick<Screen, 'dark' | 'csrfToken'> & {
+export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, change, label, value, values, control, filter, candidateIds, trash = false }: Pick<Screen, 'dark' | 'csrfToken'> & {
   object: string; multiple: boolean; disabled: boolean; change: (ids: string[], version?: number) => void
-  label?: string; value?: string; values?: string[]; control?: FieldControl; trash?: boolean; filter?: object
+  label?: string; value?: string; values?: string[]; control?: FieldControl; trash?: boolean; filter?: object; candidateIds?: ReadonlySet<string>
 }) {
   const { i18n, action, t: ui } = useLabels(dark)
   const { t } = useInputLabels()
@@ -90,7 +90,8 @@ export function WorkflowTargets({ dark, csrfToken, object, multiple, disabled, c
     change(values.flatMap(value => value.id ? [value.id] : []), rows.find(row => row.id === values[0]?.id)?.version)
   }
   function entry(control: FieldControl) {
-    const props = { ...control, records, onSearch: trash ? undefined : search,
+    const props = { ...control, records: candidateIds ? records.filter((row, index) => candidateIds.has(row.id) && !rows[index]?.bookingRestricted) : records,
+      onSearch: trash ? undefined : search,
       recordHref: () => undefined,
       labels: { create: t('create'), clear: t('clear'), search: t('search'), filters: t('filters'),
         close: t('close'), apply: t('apply'), empty } }

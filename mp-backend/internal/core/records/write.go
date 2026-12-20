@@ -83,7 +83,7 @@ func WritableField(c *metadata.Catalog, p access.Principal, object, key string, 
 	return writable(c, p, object, key, f, t, create)
 }
 func writable(c *metadata.Catalog, p access.Principal, object, key string, f metadata.Field, t metadata.FieldType, create bool) bool {
-	return compileWritePolicy(c, object, key, f, t).allows(p, create)
+	return compileWritePolicy(c, object, key, f, t).allows(p.KeyID != "", create)
 }
 
 type writePolicy struct {
@@ -91,13 +91,13 @@ type writePolicy struct {
 	editability       string
 }
 
-func (policy writePolicy) allows(p access.Principal, create bool) bool {
-	if !policy.enabled || p.KeyID != "" && !policy.apiWrite {
+func (policy writePolicy) allows(api, create bool) bool {
+	if !policy.enabled || api && !policy.apiWrite {
 		return false
 	}
 	switch policy.editability {
 	case `"api_only"`:
-		return p.KeyID != ""
+		return api
 	case `"read_only_after_create"`:
 		return create
 	default:
@@ -118,7 +118,38 @@ func compileWritePolicy(c *metadata.Catalog, object, key string, f metadata.Fiel
 			return writePolicy{}
 		}
 	}
-	return writePolicy{enabled: true, apiWrite: apiAllows(f, "write"), editability: string(f.Settings["editability"])}
+	return writePolicy{
+		enabled:     true,
+		apiWrite:    apiAllows(f, "read") && apiAllows(f, "write"),
+		editability: string(f.Settings["editability"]),
+	}
+}
+
+// FieldGrantActions describes applicable selectors before any role is
+// assigned. A field with closed manager settings can still hold record data.
+// Use the published write contract without exposing those settings.
+func FieldGrantActions(c *metadata.Catalog, acl metadata.ObjectACL, object, key string) []string {
+	f, typ, ok := c.RecordField(object, key)
+	if !ok || !readable(c, access.Principal{}, object, key, f, typ) {
+		return nil
+	}
+	actions := []string{"read", "read_feed"}
+	policy := compileWritePolicy(c, object, key, f, typ)
+	canWrite := func(create bool) bool { return policy.allows(false, create) || policy.allows(true, create) }
+	if !canWrite(true) {
+		return actions
+	}
+	actions = append(actions, "create")
+	if canWrite(false) {
+		actions = append(actions, "update")
+	}
+	if typ.Relation != "" {
+		if key == acl.AssigneeField() || key == acl.GroupField {
+			return append(actions, "assign")
+		}
+		return append(actions, "relate")
+	}
+	return actions
 }
 
 // DecodeValues translates a command without a record identity (e.g. validation
@@ -234,7 +265,7 @@ func (d *CommandDecoder) decodeFields(p access.Principal, ref Ref, values map[st
 			plan = d.fields[ref.Object][key]
 		}
 		f, t := plan.field, plan.typ
-		can := plan.policy.allows(p, options.create)
+		can := plan.policy.allows(p.KeyID != "", options.create)
 		if options.restore {
 			// A historic value may be read-only today. The installation restore
 			// path still validates the published type and never admits credentials,

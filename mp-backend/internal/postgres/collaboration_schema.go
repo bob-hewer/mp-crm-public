@@ -101,23 +101,34 @@ func reconcileCollaboration(ctx context.Context, tx pgx.Tx, migrate bool) error 
 	if !valid {
 		return errors.New("collaboration storage was lost or replaced")
 	}
-	// Plain comments predate inline formatting. The nullable column leaves
-	// their bodies untouched and needs no backfill or default.
-	var compatible bool
-	err := tx.QueryRow(ctx, `SELECT atttypid='pg_catalog.jsonb'::regtype AND NOT attnotnull
- FROM pg_catalog.pg_attribute WHERE attrelid=$1::regclass AND attname='body_format' AND NOT attisdropped`, recordComments).Scan(&compatible)
-	if errors.Is(err, pgx.ErrNoRows) {
-		if !migrate {
-			return migrationNeeded("comment formatting")
+	// Keep old bodies, replies and attachments intact across both upgrades.
+	for _, column := range []struct {
+		name, sqlType, definition string
+		required                  bool
+	}{
+		{"body_format", "jsonb", "jsonb", false},
+		{"version", "int8", "bigint NOT NULL DEFAULT 1", true},
+		{"status", "text", `text NOT NULL DEFAULT 'posted' CHECK(status IN ('posted','deleted','hidden'));
+ CREATE INDEX ON ` + recordComments + `(reply_to) WHERE status <> 'hidden'`, true},
+	} {
+		var compatible bool
+		err := tx.QueryRow(ctx, `SELECT atttypid=$3::regtype AND attnotnull=$4
+ FROM pg_catalog.pg_attribute WHERE attrelid=$1::regclass AND attname=$2 AND NOT attisdropped`, recordComments, column.name, "pg_catalog."+column.sqlType, column.required).Scan(&compatible)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if !migrate {
+				return migrationNeeded("comment " + column.name)
+			}
+			if _, err = tx.Exec(ctx, "ALTER TABLE "+recordComments+" ADD COLUMN "+column.name+" "+column.definition); err != nil {
+				return err
+			}
+			continue
 		}
-		_, err = tx.Exec(ctx, "ALTER TABLE "+recordComments+" ADD COLUMN body_format jsonb")
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	if !compatible {
-		return errors.New("incompatible comment formatting storage")
+		if err != nil {
+			return err
+		}
+		if !compatible {
+			return errors.New("incompatible comment storage: " + column.name)
+		}
 	}
 	return nil
 }

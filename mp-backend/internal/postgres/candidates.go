@@ -13,7 +13,7 @@ import (
 // A picker has an owning endpoint, not just a user-provided query predicate.
 // Apply its policy before counting, seeking or projecting any target rows.
 // The write path still checks the final graph, including concurrent edits.
-func (t *recordTx) candidateFilter(target string, q records.Query, plan *selection, placement records.TaskBoardPlacement) (string, error) {
+func (t *recordTx) candidateFilter(target string, q records.Query, plan *selection, placement records.TaskPlacement) (string, error) {
 	if q.Source == nil {
 		return "", records.ErrInvalid
 	}
@@ -87,7 +87,10 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 		return "", t.ruleError
 	}
 	required := t.relationFilter(owner, key, target)
-	inverse := t.relationFilter(target, b.InverseField, owner)
+	inverse := t.relationFilter(target, b.InverseFor(target), owner)
+	if owner == "Task" && (key == "requestedPerformers" || key == "requestedResources") {
+		plan.from += " AND o.id IN (" + t.bookableResources(&plan.args, "create") + ")"
+	}
 	if owner == "Task" && (key == "relatedTasks" || key == "predecessors" || key == "successors") {
 		plan.from += " AND o.id<>" + addArg(&plan.args, ref.ID) + "::uuid"
 	}
@@ -102,8 +105,8 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	// and lets the configured rule and the ad hoc filter share bound inputs.
 	inputs := t.newQueryInputs(graph, q.Source)
 	inputs.masks[ref] = mask
-	if owner == "Task" && key == "board" && t.hasBoardOwners() {
-		if err := t.scopeTaskBoardCandidates(plan, inputs, placement); err == errUnavailablePath || hiddenCollaborationTarget(err) {
+	if owner == "Task" && (key == "assignee" || key == "board" && t.hasBoardOwners()) {
+		if err := t.scopeTaskCandidates(plan, inputs, placement, key); err == errUnavailablePath || hiddenCollaborationTarget(err) {
 			plan.from += " AND FALSE"
 		} else if err != nil {
 			return "", err
@@ -156,6 +159,9 @@ func (t *recordTx) candidateWriteScope(object, field string, plan *selection) er
 		}
 		var masks []string
 		for _, m := range []metadata.RowScopes{metadata.ScopeAll, metadata.ScopeAll | metadata.ScopeOwn, metadata.ScopeAll | metadata.ScopeGroup, metadata.AnyScope} {
+			if object == "TaskList" && t.checkFields(object, d, action, m|metadata.ScopePersonalList, []string{field}) == nil {
+				masks = append(masks, fmt.Sprint(m|metadata.ScopePersonalList))
+			}
 			if t.checkFields(object, d, action, m, []string{field}) == nil {
 				masks = append(masks, fmt.Sprint(m))
 			}
@@ -163,7 +169,7 @@ func (t *recordTx) candidateWriteScope(object, field string, plan *selection) er
 		if len(masks) == 0 {
 			return records.ErrForbidden
 		}
-		if len(masks) < 4 {
+		if len(masks) < 4 || object == "TaskList" {
 			plan.from += " AND " + t.scopeExpr(object, d, d.RequiredScopes(action), &plan.args) + " IN (" + strings.Join(masks, ",") + ")"
 		}
 	}

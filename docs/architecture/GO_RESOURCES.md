@@ -41,6 +41,12 @@ In the combined Gantt view, each role of a person with multiple roles has its ow
 
 ### Per-resource booking permissions
 
+The [role matrix](ACL.md) grants booking independently of resource administration. For each operation a direct or group role can supply the right unless that role excludes the resource. A role that only contributes read access cannot grant a reservation write. The [PostgreSQL adapter](../../mp-backend/internal/postgres/booking_access.go) combines these grants with the existing resource lists. The same checks cover people, places and equipment. They leave ongoing-work limits independent of reservation capacity.
+
+A readable `PlanningResource` may have `bookingRestricted: true`. Configuration remains governed by the resource ACL. Booking controls exclude that row from new and restored selections. The task resource picker and writes check new requests without clearing pre-existing links. The calendar and availability operations reject a request containing a restricted resource. The backlog requires at least one eligible resource on a manual board and the full set on an automatic board. Booking and occupancy queries filter out the whole reservation if one active allocation is unavailable.
+
+A restricted reservation leaves the task visible under the normal task ACL. Its projected schedule fields carry `ruleStates.editable=false`. Before applying a schedule or deadline change the task validator checks all active allocations in the transaction, including coordinated previews and edits. Unauthorized changes fail atomically. Other task edits keep their normal permissions.
+
 The standard `PlanningResource` card supports two independent lists of users. Both apply **in addition to** the [record ACL](ACL.md) for all objects involved.
 
 | Resource setting | Effect |
@@ -64,13 +70,15 @@ Send JSON with the session cookie and CSRF header to `POST /api/web/planning/` f
 | --- | --- | --- |
 | `availability` | `start`, `end`, positive `durationSeconds`, `requirements` with `resourceId` and `quantity` | Array of maximal shared free intervals at least as long as requested, in UTC |
 | `calendar` | `start`, `end`, `resourceIds` | Page of readable `Occupancy` rows overlapping the range, ordered by start |
-| `backlog` | Optional pagination and either `sourceObject` or `listId` | Page of accessible open or in-progress tasks missing either schedule endpoint |
+| `backlog` | Optional pagination and either `sourceObject` or `listId` | Page of accessible open or in-progress tasks without an active booking |
 | `assignments` | `taskId` | Page containing the accessible `Booking` for the task, or an empty page |
 | `reservations/create` | New reservation | 201 with the saved `Booking` record |
 | `reservations/change` | Complete replacement including booking `id` and `version` | 200 with the new `Booking` record |
 | `reservations/release` | Booking `id`, `version` and, for a linked task, `taskVersion` | 204 after release |
 
-With neither selector, the backlog contains all eligible tasks the actor can see. A CRM source must be readable, accept task contexts and enable both `tasksEnabled` and `bookingEnabled`. The object catalog exposes eligible sources. The filter uses the same workspace placement and visible context rules as the CRM task list. A list source must be readable with `TaskList.bookingEnabled` set to true. Cursors are specific to the source. Selecting a source does not change any resource permissions.
+With or without a source selector, the [backlog query](../../mp-backend/internal/postgres/resource_queries.go) requires a visible task board with configured resources. It checks for an active booking before pagination, including bookings the caller cannot read. Released bookings do not count. Requested dates remain visible under normal field permissions and do not affect availability. A role limited to ongoing work cannot make a board eligible.
+
+Source switches control which additional filters the user can select. A CRM source must be readable, accept task contexts and enable both `tasksEnabled` and `bookingEnabled`. The object catalog exposes eligible sources. The filter uses the same workspace placement and visible context rules as the CRM task list. A list source must be readable with `TaskList.bookingEnabled` set to true. Cursors are specific to the source. Selecting a source does not change any resource permissions.
 
 For example, to reserve two seats, send this body to `reservations/create` with a fresh `Idempotency-Key`.
 
@@ -93,17 +101,35 @@ Select 1 to 100 distinct resources for a query or booking. Each allocation creat
 
 ## Task consistency
 
+The [board editor](../../mp-frontend/src/workspace/TaskBoards.tsx) configures the set of resources allowed for tasks on that board in `TaskBoard.resources`. Without a board or with an empty set, a task cannot receive a new booking. The [card and booking dialog](../../mp-frontend/src/workspace/useBoardResources.ts) read the visible board and its accessible resource links. The task card hides the resources tab when there are no choices. Standalone bookings remain independent of boards.
+
 A task's `resources` widget groups requests with actual bookings. `requestedPerformers` accepts person resources. `requestedResources` accepts places and equipment. These are standard many-valued relations with their own field and record permissions. The same kind checks apply to imported links and later changes of resource kind. Saving requests alone leaves the assignee and calendar unchanged.
 
 The [task card](../../mp-frontend/src/workspace/TaskResources.tsx) offers a new booking for an active task after `assignments` returns a complete empty page. A failed read offers a refresh. An existing booking can be edited or released, with release alone available on a closed task. The page covers only visible reservations. The unique task index on [Booking](../../mp-backend/resources/metadata/definition/objects/Booking.json) prevents a second reservation even when the first is private or was just created by another user.
 
-Opening a new reservation preselects accessible requested resources except roles in visible ongoing-work categories. The dialog keeps the task fixed, checks availability and submits the user's chosen allocations using the task version captured at opening. Editing or releasing an existing booking uses its saved allocations and versions. The task card refreshes the visible booking and occupancy windows after a successful command.
+Manual mode (the default) permits a subset of the board’s resources. A new reservation preselects eligible requested resources except roles in visible ongoing-work categories. With `TaskBoard.autoBooking=true`, every board resource must cover the full interval. The dialog keeps the task fixed, checks availability and submits the user's chosen allocations using the task version captured at opening. Editing or releasing an existing booking uses its saved allocations and versions. The task card refreshes the visible booking and occupancy windows after a successful command.
 
-Include `taskId` and the current `taskVersion` to schedule an existing [task](GO_TASKS.md). A task may have one active booking. Its link remains fixed during edits. The command sets task start, end and whole-second duration. Optional `taskStatus` can set `open` or `in_progress`. A `performerId` identifies an allocated person resource covering the full interval. Omitting a previously selected performer on change clears the corresponding assignment.
+[Automatic scheduling](../../mp-backend/internal/postgres/reservations.go) uses the final task graph in the record transaction and in the coordinated preview. Creating an open or in-progress task, changing its start or end, or moving it to an automatic board triggers a reservation when the interval is positive, the board has resources and the task has no active booking. The transaction checks access to the full set, reserves one unit per resource under one booking and uses the readable board name to avoid exposing a private task title. Explicit reservations, [repeat occurrences](GO_TASKS.md#recurrence-and-reminders) and workflow bookings retain their own allocation choices. Existing bookings require a versioned reservation change.
 
-The [list resource settings](../../mp-frontend/src/workspace/TaskListMenu.tsx) can open the linked board for editing when its identity is visible and the user has update rights on `TaskBoard`. Changes to required resources and board limits apply to all tasks on that board.
+If the calendar cannot accommodate the set, the entire transaction rolls back. HTTP 400 carries a `task_booking_busy` issue for the affected task, without identifying competing bookings. The user can change the time or keep the requested interval in the backlog. For the latter, submit `bookingBacklog: true` beside `values` on a Task create or update, beside `revision` on draft save, or on the individual change for `/tasks/preview` and `/tasks/apply`. This choice is part of the idempotent command. The server rechecks eligibility for the booking backlog, even if the board has changed between manual and automatic. The choice cannot release an existing booking. The backlog uses the absence of a booking, with no extra task flag. Unrelated edits leave the requested dates available for later confirmation.
 
-Every resource in `TaskBoard.resources` is required for the full task interval. Use an unscheduled task in the backlog, then create its booking with all required resources. A conflicting direct change to a task schedule, board, performer identity or working hours fails atomically. Use the change command to reschedule. Release removes the schedule of an active task. A closed task retains its historical dates and cannot be rescheduled through this command.
+Include `taskId` and the current `taskVersion` to schedule an existing [task](GO_TASKS.md). A task may have one active booking. Its link remains fixed during edits. The command sets task start, end and whole-second duration. Optional `taskStatus` can set `open` or `in_progress`.
+
+The [list resource settings](../../mp-frontend/src/workspace/TaskListMenu.tsx) can open the linked board for editing when its identity is visible and the user has update rights on `TaskBoard`. Changes to the booking mode, resource selection and board limits apply to all tasks on that board.
+
+[Final graph checks](../../mp-backend/internal/postgres/resource_checks.go) reject allocations outside the allowed set when writing a booking, changing a task’s board, deleting a board or changing its booking rules. Changing a board to require resources must preserve coverage of its scheduled active tasks. A conflicting direct change to a task schedule, board, performer identity or working hours fails atomically. Use the change command to reschedule. Release removes the schedule of an active task. A closed task retains its historical dates and cannot be rescheduled through this command.
+
+The [catalog upgrade](../../mp-backend/internal/postgres/task_board_upgrade.go) marks boards with previously required resources as automatic once, without changing task dates or allocations. Archive restore also retains older bookings outside the allowed set. They remain on the calendar and can be explicitly released. Unrelated task edits preserve them. To change such a booking, first make its resources eligible.
+
+### Synchronizing the task assignee
+
+The [booking dialog](../../mp-frontend/src/workspace/BookingDialog.tsx) uses the existing `performerId` link to enable synchronization. The selected role must cover the full interval and link to a readable user eligible for the task. The command assigns that user. A booking without a performer leaves the task assignee independent. When editing a synchronized booking, send `keepAssignee: true` without `performerId` to turn synchronization off while retaining the assignment. Omitting both still clears the previous assignment. The submitted allocation set determines which resources remain booked.
+
+The [assignment check](../../mp-backend/internal/postgres/booking_assignee.go) runs in the task transaction. Replacing a synchronized assignee requires permission to manage the booking and all its resources. The initial attempt rolls back with HTTP 400 and a `task_rebook` issue identifying the task. Its `params` supply `boardId`, `bookingId` and `bookingVersion`. The [confirmation dialog](../../mp-frontend/src/workspace/TaskRebooking.tsx) offers eligible roles on the board linked to the new user. It preselects a unique match and previews the replacement. Cancellation leaves both records unchanged.
+
+For a task PATCH or a change in `/tasks/preview` or `/tasks/apply`, send `rebook` alongside `values.assigneeId` and the original task version. Its `booking` and `performer` each contain an `id` and a `version`. Use a new idempotency key for the confirmed write. The server checks the booking and role versions, board membership, access and calendar constraints again. A conflict rolls back the whole command. A retry of the identical confirmed command uses the same key. A [list access change](GO_TASKS.md#visibility-and-assignments) collects these choices per task within the list command.
+
+Clearing the assignee releases just the synchronized role. If no allocations remain, the booking closes and the task retains its desired interval. Other allocations keep their versions, quantities and windows. This also applies on automatic boards. The automatic full-set check still applies to explicit booking commands, board changes and moves. An unrelated edit or archive restore preserves a released role's vacancy. When the [last read grant is lost](GO_TASKS.md), the server releases the exact former assignee's occupancy as part of revocation, independently of the permission editor's booking rights. Both paths record changes before the replay revision is saved.
 
 ## Authorization and concurrency
 

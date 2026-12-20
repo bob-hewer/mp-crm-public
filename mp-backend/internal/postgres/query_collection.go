@@ -376,13 +376,7 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 		}
 	}
 	visible := "SELECT o.id," + member + " AS member" + tables + " WHERE " + activeClause(target) + " AND " + scope
-	from, key, value := objectTable(b.OwnerObject), "id", attr(b.OwnerField+"Id")
-	if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
-		from, key, value = edgeTable(b.OwnerObject, b.OwnerField), "source_id", "target_id"
-	}
-	if b.Reversed {
-		key, value = value, key
-	}
+	from, key, value := t.projectedRelationStorage(b, c.args)
 	return "SELECT v.member AS value FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
 		" WHERE e." + key + "=" + list.alias + ".id", nil
 }

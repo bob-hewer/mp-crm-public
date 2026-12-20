@@ -105,7 +105,7 @@ func TestInvalidInverseEndpoints(t *testing.T) {
 		{"two to-one", "relation", "relation", "owner", `["Case"]`, ""},
 		{"target does not point back", "relation_many", "relation", "owner", `["User"]`, ""},
 		{"inverse chain", "relation_many", "relation_many", "owner", `["Case"]`, `,"inverseOf":"children"`},
-		{"polymorphic owner", "relation_many", "parent", "owner", `["Case"]`, ""},
+		{"polymorphic owner without this target", "relation_many", "parent", "owner", `["User","Item"]`, ""},
 		{"polymorphic inverse", "parent_many", "relation", "owner", `["Case"]`, ""},
 	} {
 		t.Run(tc.why, func(t *testing.T) {
@@ -125,5 +125,18 @@ func TestInvalidInverseEndpoints(t *testing.T) {
 	}))
 	if err == nil {
 		t.Fatal("second inverse for one endpoint accepted")
+	}
+}
+
+func TestPolymorphicCreationRestriction(t *testing.T) {
+	for _, kind := range []string{"parent", "parent_many"} {
+		_, err := Load(resources.Factory(), sourceFiles(map[string]string{
+			"definition/objects/Case.json": `{}`,
+			"definition/objects/Item.json": `{"fields":{"owner":{"type":"` + kind + `","settings":{"disabledCreateTargets":["Project"]}}},"relations":{"owner":{"targets":["Case"]}}}`,
+		}))
+		issue, ok := ObjectChangeIssue(err)
+		if !ok || issue.Path != "/fields/owner/settings/disabledCreateTargets" {
+			t.Fatalf("expected an error on the excluded type for %s, got %+v, %v", kind, issue, err)
+		}
 	}
 }

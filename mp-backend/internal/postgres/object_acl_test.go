@@ -127,7 +127,7 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 	policy.Grants[0].FieldAccess = map[string]metadata.AccessLevel{"teams": metadata.AccessNone}
 	policy.Grants[0].AttributeAccess = map[string]metadata.AccessLevel{"createdById": metadata.AccessAll, "createdByName": metadata.AccessNone}
 	empty, ok := repo.catalog.ObjectACL("Invoice")
-	if !ok || empty.OwnerField != "createdBy" || !slices.Equal(empty.AvailableScopes, []string{"all", "own", "group"}) {
+	if !ok || empty.OwnerField != "createdBy" || empty.GroupField != "" || !slices.Equal(empty.AvailableScopes, []string{"all", "own"}) {
 		t.Fatalf("factory ownership options: %#v %v", empty, err)
 	}
 	if err := repo.publishACL(ctx, api, "Invoice", policy); !errors.Is(err, records.ErrForbidden) {

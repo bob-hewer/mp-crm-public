@@ -57,7 +57,13 @@ func (r *RecordRepository) Availability(ctx context.Context, p access.Principal,
 	}
 	result := []planning.Interval{}
 	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allowBooking(); err != nil {
+			return err
+		}
 		if err := t.planningRead("PlanningResource", ids, "timeZone", "capacity", "wipLimit"); err != nil {
+			return err
+		}
+		if err := t.requireBookable(ids, "read"); err != nil {
 			return err
 		}
 		states, err := t.resourceStates(ids, false)
@@ -136,10 +142,7 @@ func (r *RecordRepository) ResourceCalendar(ctx context.Context, p access.Princi
 }
 
 func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Principal, source planning.Backlog) (records.QueryPage, error) {
-	q := records.Query{Limit: source.Limit, Cursor: source.Cursor, Filter: json.RawMessage(`{"op":"and","args":[{"field":"status","op":"oneOf","value":["open","in_progress"]},{"op":"or","args":[{"field":"start","op":"isNull"},{"field":"end","op":"isNull"}]}]}`)}
-	if source.SourceObject == "" && source.ListID == "" {
-		return r.Query(ctx, p, "Task", q)
-	}
+	q := records.Query{Limit: source.Limit, Cursor: source.Cursor, Filter: json.RawMessage(`{"field":"status","op":"oneOf","value":["open","in_progress"]}`)}
 	if q.Limit == 0 {
 		q.Limit = records.DefaultPageSize
 	}
@@ -148,11 +151,17 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 	}
 	var page records.QueryPage
 	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allowBooking(); err != nil {
+			return err
+		}
 		if err := t.allow("Task", "read"); err != nil {
 			return err
 		}
 		plan, err := t.querySelection("Task", &q)
 		if err != nil {
+			return err
+		}
+		if err := t.scopeBookingBoards(&plan); err != nil {
 			return err
 		}
 		if source.SourceObject != "" {
@@ -162,7 +171,7 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 			if err := t.scopeCRMTasks(&plan, source.SourceObject); err != nil {
 				return err
 			}
-		} else {
+		} else if source.ListID != "" {
 			if err := t.planningRead("TaskList", []string{source.ListID}, "bookingEnabled"); err != nil {
 				return err
 			}
@@ -190,6 +199,76 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 	return page, err
 }
 
+// A backlog confirmation must leave the task in the same queue the actor
+// can read. Recheck access and any active booking even when the board has
+// switched between manual and automatic since the availability check.
+func (t *recordTx) validateBookingBacklog(ids []string) error {
+	if err := t.allowBooking(); err != nil {
+		return err
+	}
+	if err := t.planningRead("Task", ids, "boardId", "start", "end", "status"); err != nil {
+		return err
+	}
+	plan := t.baseSelection("Task")
+	if err := t.scopeBookingBoards(&plan); err != nil {
+		return err
+	}
+	plan.from += " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[]) AND o." + attr("status") +
+		" IN ('open','in_progress') AND o." + attr("start") + "<o." + attr("end")
+	var count int
+	if err := t.QueryRow(t.ctx, "SELECT count(*)"+plan.tables+plan.from, plan.args...).Scan(&count); err != nil {
+		return err
+	}
+	if count != len(ids) {
+		return records.ErrForbidden
+	}
+	return nil
+}
+
+// The source controls which workspace the picker searches. Only a readable
+// board with a nonempty resource selection can contribute tasks to a page.
+func (t *recordTx) scopeBookingBoards(plan *selection) error {
+	if err := t.allow("TaskBoard", "read"); err != nil {
+		return err
+	}
+	visible := func(object, field string) (string, error) {
+		link, err := t.cat.QueryLink(object, field)
+		if err != nil {
+			return "", records.ErrInvalid
+		}
+		return t.queryVisibility(object, link, &plan.args)
+	}
+	board, err := visible("Task", "board")
+	if err != nil {
+		return err
+	}
+	resources, err := visible("TaskBoard", "resources")
+	if err != nil {
+		return err
+	}
+	read := t.scopeFilter("TaskBoard", t.decisions["TaskBoard"], "read", &plan.args)
+	// A manual booking can use a subset. An automatic board requires
+	// every resource, even those which cannot appear in the picker.
+	allowed := t.bookableResources(&plan.args, "create")
+	if category, durationOnly := t.resourceSectionMode(); category != "" {
+		allowed += " EXCEPT SELECT r.id FROM " + objectTable("PlanningResource") + " r" + category + " WHERE " + durationOnly
+	}
+	required := edgeTable("TaskBoard", "resources")
+	eligible := "req.target_id IN (" + allowed + ")"
+	complete := "NOT EXISTS(SELECT FROM " + required + " rest WHERE rest.source_id=o.id AND rest.target_id NOT IN (" + allowed + "))"
+	if _, configured := t.defs.Objects["TaskBoard"].Fields["autoBooking"]; configured {
+		complete = "(o." + attr("autoBooking") + " IS NOT TRUE OR " + complete + ")"
+	}
+	plan.from += " AND (" + board + ") AND o." + attr("boardId") + " IN (SELECT o.id FROM " + objectTable("TaskBoard") + " o JOIN " +
+		required + " req ON req.source_id=o.id WHERE " + activeKeyPredicate("TaskBoard", "o") +
+		"(" + read + ") AND (" + resources + ") AND " + eligible + " AND " + complete + ")"
+	// Desired dates reserve no capacity. Even a private booking takes
+	// the task out of the queue, without exposing the reservation.
+	plan.from += " AND NOT EXISTS(SELECT FROM " + objectTable("Booking") + " b WHERE " +
+		activeKeyPredicate("Booking", "b") + "b." + attr("taskId") + "=o.id)"
+	return nil
+}
+
 func (r *RecordRepository) TaskAssignments(ctx context.Context, p access.Principal, id string) (records.QueryPage, error) {
 	if !records.ValidID(id) {
 		return records.QueryPage{}, records.ErrInvalid
@@ -208,7 +287,7 @@ func (r *RecordRepository) planningTargets(ctx context.Context, p access.Princip
 	}
 	var page records.QueryPage
 	err := r.run(ctx, p, func(t *recordTx) error {
-		if err := t.allow(object, "read"); err != nil {
+		if err := t.allowBooking(); err != nil {
 			return err
 		}
 		link, err := t.cat.QueryLink(object, field)
@@ -218,6 +297,11 @@ func (r *RecordRepository) planningTargets(ctx context.Context, p access.Princip
 		}
 		if err = t.planningRead(binding.TargetObject, ids); err != nil {
 			return err
+		}
+		if binding.TargetObject == "PlanningResource" {
+			if err := t.requireBookable(ids, "read"); err != nil {
+				return err
+			}
 		}
 		plan, err := t.querySelection(object, &q)
 		if err != nil {

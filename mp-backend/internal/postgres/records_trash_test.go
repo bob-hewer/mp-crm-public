@@ -145,7 +145,7 @@ func TestTrashAuthorizedBeforePaginationAndMutation(t *testing.T) {
 	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Agent", "key": "agent", "users": []any{map[string]any{"id": actor.SubjectID}}})
 	policy := records.ObjectACL{OwnerField: "owner", Grants: []records.RoleGrant{
 		{RoleID: role.ID, Action: "read", Scope: "own", Fields: []string{"name"}},
-		{RoleID: role.ID, Action: "restore", Scope: "own"},
+		{RoleID: role.ID, Action: "restore", Scope: "all"},
 		{RoleID: role.ID, Action: "archive", Scope: "own"},
 	}}
 	if err := repo.publishACL(ctx, admin, "Deal", policy); err != nil {
@@ -153,10 +153,10 @@ func TestTrashAuthorizedBeforePaginationAndMutation(t *testing.T) {
 	}
 	mine := fCreate(t, repo, admin, "Deal", map[string]any{"name": "Mine", "ownerId": actor.SubjectID})
 	other := fCreate(t, repo, admin, "Deal", map[string]any{"name": "Hidden"})
-	if err := repo.Delete(ctx, actor, "Deal", mine.ID, mine.Version); !errors.Is(err, records.ErrForbidden) {
-		t.Fatal("archive implied delete", err)
+	if err := repo.Delete(ctx, actor, "Deal", other.ID, other.Version); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("delete escaped read", err)
 	}
-	if err := repo.Archive(ctx, actor, "Deal", mine.ID, mine.Version); err != nil {
+	if err := repo.Delete(ctx, actor, "Deal", mine.ID, mine.Version); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.Archive(ctx, admin, "Deal", other.ID, other.Version); err != nil {

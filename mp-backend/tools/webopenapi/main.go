@@ -116,7 +116,7 @@ func generate(origin string, raw []byte) (obj, error) {
 	}
 	extendEditorSchemas(shared.Components["schemas"])
 	extendTagSchemas(shared.Components["schemas"])
-	// Only the board picker takes a placement. Tag and option creation
+	// Board and assignee pickers accept task placement. Tag and option creation
 	// above reuse just the saved or draft card identity.
 	source["properties"].(obj)["taskPlacement"] = ref("TaskBoardPlacement")
 	shared.Components["responses"]["RecordSchema"]["headers"] = editorHeaders()
@@ -221,6 +221,9 @@ func generate(origin string, raw []byte) (obj, error) {
 
 func sharedBrowserPath(path string) bool {
 	switch path {
+	case "/api/v1" + commentPath:
+		// The browser owns its discussion contract, including attachment-only comments.
+		return false
 	case "/api/v1/attachments", "/api/v1/expressions/functions", "/api/v1/search", "/api/v1/records", "/api/v1/actions":
 		return true
 	}
@@ -248,7 +251,7 @@ func secure(op obj, method, path string) {
 
 func verifyMethods(router http.Handler, template string, operations obj) error {
 	const uuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-	path := strings.NewReplacer("{id}", uuid, "{targetId}", uuid, "{object}", "Account", "{targetObject}", "User", "{field}", "owner", "{purpose}", "files", "{group}", "bulk", "{key}", "general").Replace(template)
+	path := strings.NewReplacer("{id}", uuid, "{targetId}", uuid, "{commentId}", uuid, "{object}", "Account", "{targetObject}", "User", "{field}", "owner", "{purpose}", "files", "{group}", "bulk", "{key}", "general").Replace(template)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("CHECK", path, nil))
 	if w.Code != 405 {
@@ -416,16 +419,33 @@ func browserSchemas() map[string]obj {
 			"required":    []string{"object", "field", "from", "to", "irreversible"},
 			"properties":  obj{"object": str, "field": str, "from": str, "to": str, "irreversible": obj{"const": true}},
 		},
-		"RoleDefinition": object([]string{"revision", "definition"}, obj{"revision": str, "definition": object([]string{"objects", "admin", "files"}, obj{
-			"objects": object([]string{"ownerField", "actions"}, obj{"ownerField": str, "actions": roleActions}),
-			"admin":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
-			"files":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
+		"RoleSection": obj{"type": "object", "additionalProperties": false, "required": []string{"read", "update"},
+			"description": "Child sections inherit these permissions unless explicitly denied. Editing requires viewing.",
+			"properties":  obj{"read": obj{"type": "boolean"}, "update": obj{"type": "boolean"}, "denyRead": stringsArray, "denyUpdate": stringsArray}},
+		"RoleDefinition": object([]string{"revision", "definition"}, obj{"revision": str, "definition": object([]string{"objects", "admin", "files", "settings"}, obj{
+			"settings": object([]string{"schema", "automation", "access", "integrations", "system"}, obj{
+				"schema": ref("RoleSection"), "automation": ref("RoleSection"), "access": ref("RoleSection"),
+				"integrations": ref("RoleSection"), "system": ref("RoleSection"),
+			}),
+			"deniedBookingResources": obj{"type": "array", "uniqueItems": true, "items": ref("RecordId")},
+			"objects":                object([]string{"ownerField", "actions"}, obj{"ownerField": str, "actions": roleActions}),
+			"admin":                  obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
+			"files":                  obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 		})}),
+		"RoleCopy": obj{"type": "object", "additionalProperties": false, "required": []string{"revision", "key", "name"},
+			"properties": obj{"revision": str, "key": str, "name": str}},
+		"RoleChange": obj{"allOf": []any{ref("RoleDefinition"), obj{
+			"type": "object",
+			"properties": obj{"policies": obj{
+				"description": "Replace only this role's grants on the specified objects. Use [] to clear the role's grants on one object. The complete request is atomic.",
+				"type":        "object", "additionalProperties": obj{"type": "array", "items": grant},
+			}},
+		}}},
 		"RoleInspection": obj{"allOf": []any{ref("RoleDefinition"), obj{
-			"type": "object", "description": "Delegated readers receive only the selected role's grants. Administrators edit full object policies separately.",
+			"type": "object", "description": "Only the selected role's grants are returned. Delegated readers cannot submit changes.",
 			"required": []string{"roleId", "policies"},
-			"properties": obj{"roleId": ref("RecordId"), "policies": obj{"type": "object", "additionalProperties": object([]string{"grants"}, obj{
-				"grants": obj{"type": "array", "items": grant}, "ownerField": str, "groupField": str,
+			"properties": obj{"roleId": ref("RecordId"), "policies": obj{"type": "object", "additionalProperties": object([]string{"grants", "availableScopes"}, obj{
+				"availableScopes": stringsArray, "grants": obj{"type": "array", "items": grant}, "ownerField": str, "groupField": str,
 			})}},
 		}}},
 		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": grant}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
@@ -446,8 +466,9 @@ func themeSchemas() map[string]obj {
 	actions := func(names ...string) obj {
 		return obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": obj{"enum": names}}
 	}
-	delegated := obj{"type": "object", "additionalProperties": false, "minProperties": 1, "properties": obj{
-		"users": actions("read"), "roles": actions("read"), "sharedFilters": actions("update"),
+	delegated := obj{"type": "object", "additionalProperties": false, "properties": obj{
+		"catalogs": actions("read", "update"), "localization": actions("read", "update"), "outgoing": actions("read", "update"),
+		"users": actions("read"), "groups": actions("read"), "roles": actions("read"), "sharedFilters": actions("update"),
 		"audit": actions("read"), "automations": actions("read", "create", "update"),
 		"webhooks": actions("update"), "triggers": actions("update"),
 		"jobs": actions("read", "create", "update"), "storage": actions("read", "update"),
@@ -463,7 +484,7 @@ func themeSchemas() map[string]obj {
 		"ThemeState":        {"type": "object", "additionalProperties": false, "required": []string{"theme", "personal", "canManage"}, "properties": obj{"theme": ref("ThemeDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}}},
 		"WorkspaceDefaults": {"type": "object", "additionalProperties": false, "required": []string{"formatVersion", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "formatVersion": obj{"type": "integer", "minimum": 1, "maximum": preferences.MaxRevision}}},
 		"WorkspaceChange":   {"type": "object", "additionalProperties": false, "required": []string{"workspaceRevision", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "workspaceRevision": revision}},
-		"WorkspaceState":    {"type": "object", "additionalProperties": false, "required": []string{"workspace", "personal", "canManage"}, "properties": obj{"workspace": ref("WorkspaceDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}, "adminActions": delegated}},
+		"WorkspaceState":    {"type": "object", "additionalProperties": false, "required": []string{"workspace", "personal", "canManage"}, "properties": obj{"workspace": ref("WorkspaceDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}, "adminActions": delegated, "aclRevision": obj{"type": "integer", "minimum": 1}}},
 	}
 }
 
@@ -473,7 +494,10 @@ func browserOperation(r endpoint) obj {
 		success["content"] = jsonContent(ref("ObjectPolicy"))
 	}
 	if r.path == "/admin/acl/roles/{key}" && r.method == "GET" {
-		success["content"] = jsonContent(obj{"anyOf": []any{ref("RoleDefinition"), ref("RoleInspection")}})
+		success["content"] = jsonContent(ref("RoleInspection"))
+	}
+	if r.path == "/admin/acl/roles/{key}/copy" {
+		success["content"] = jsonContent(obj{"type": "object", "required": []string{"id"}, "additionalProperties": false, "properties": obj{"id": ref("RecordId")}})
 	}
 	addJobOrStorageSuccess(r, success)
 	if strings.HasPrefix(r.path, "/profile/avatar") && r.method == "GET" {
@@ -527,7 +551,7 @@ func browserOperation(r endpoint) obj {
 		}
 	}
 
-	if (r.path == "/admin/acl/{object}" || r.path == "/admin/metadata" || r.path == "/admin/metadata/catalogs" || r.path == "/admin/acl/roles/{key}") && r.method != "GET" {
+	if (r.path == "/admin/acl/{object}" || r.path == "/admin/metadata" || r.path == "/admin/metadata/catalogs" || strings.HasPrefix(r.path, "/admin/acl/roles/")) && r.method != "GET" {
 		responses["409"] = webError("409")
 	}
 	if r.path == "/admin/metadata" && r.method == http.MethodPost {

@@ -9,6 +9,7 @@ import type { InterfaceLocale } from '../InterfaceSettings'
 
 function tabLabels(messages: typeof workspaceEn) {
   return {
+    back: messages['crm.back'],
     tabName: messages['crm.tabName'], tabOptions: messages['crm.tabOptions'], renameTab: messages['crm.renameView'],
     addTab: messages['crm.addTab'], newTab: messages['crm.newTab'], removeTab: messages['crm.removeTab'],
     startTab: messages['crm.startTab'], layoutSettings: messages['crm.layoutSettings'],

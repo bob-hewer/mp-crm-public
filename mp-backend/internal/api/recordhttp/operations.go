@@ -29,6 +29,8 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 	case len(parts) == 3 && records.ValidID(parts[1]):
 		route.operation, route.ID = parts[2], parts[1]
 		switch route.operation {
+		case "comments":
+			route.Methods = "GET, POST"
 		case "pipeline":
 			route.Methods = "GET"
 		case "transition", "transition-preview", "lifecycle-preview", "archive", "attachment-tree":
@@ -39,6 +41,8 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 		route.operation = "empty"
 	case len(parts) == 3 && parts[1] == "trash" && records.ValidID(parts[2]):
 		route.operation, route.Methods, route.ID = "trashed", "GET", parts[2]
+	case len(parts) == 4 && records.ValidID(parts[1]) && parts[2] == "comments" && records.ValidID(parts[3]):
+		route.operation, route.Methods, route.ID, route.commentID = "comments", "PATCH, DELETE", parts[1], parts[3]
 	case len(parts) == 4 && parts[1] == "conflicts" && records.ValidID(parts[2]) && parts[3] == "resolve":
 		route.operation, route.ID = "resolve", parts[2]
 	case len(parts) == 4 && parts[1] == "trash" && records.ValidID(parts[2]) && (parts[3] == "restore" || parts[3] == "purge"):
@@ -50,6 +54,9 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 }
 
 func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
+	if path.operation == "comments" {
+		return h.comments(w, r, p, path, q)
+	}
 	keys := r.Header.Values("Idempotency-Key")
 	if path.operation != "trash" && path.operation != "conflicts" && path.operation != "pipeline" && len(q) > 0 || r.Method == "GET" && !emptyBody(r) {
 		return Result{}, records.ErrInvalid

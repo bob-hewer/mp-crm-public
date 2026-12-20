@@ -65,33 +65,24 @@ func (g *recordGraph) initializeBookingGrants(touched map[endpoint]bool) error {
 // Resource-specific limits are additional to the graph ACL. Inspect the
 // actor's membership on the locked union, including allocations being removed.
 // No identities or individual permission lists enter the calendar response.
-func (t *recordTx) checkReservationGrants(plan *reservationPlan, ids []string) error {
+func (t *recordTx) checkReservationGrants(plan *reservationPlan, ids []string, action string) error {
 	if t.decisions["PlanningResource"].Admin {
 		return nil
 	}
-	// With no configuration at all, existing installations retain ordinary
-	// record permissions. The v1 adapter always sets both flags explicitly.
-	stmt := fmt.Sprintf(`SELECT r.id::text,
- r.%[1]s IS TRUE OR EXISTS(SELECT FROM %[3]s WHERE source_id=r.id AND target_id=$2),
- r.%[2]s IS TRUE OR r.%[5]s IS NOT DISTINCT FROM $2::uuid
- OR EXISTS(SELECT FROM %[4]s WHERE source_id=r.id AND target_id=$2)
- OR (r.%[1]s IS NULL AND r.%[2]s IS NULL
-     AND NOT EXISTS(SELECT FROM %[3]s WHERE source_id=r.id)
-     AND NOT EXISTS(SELECT FROM %[4]s WHERE source_id=r.id))
- FROM %[6]s r WHERE r.id=ANY($1::text[]::uuid[])`,
-		attr("allBookingUsers"), attr("allManagers"), edgeTable("PlanningResource", "bookingUsers"),
-		edgeTable("PlanningResource", "managers"), attr("createdById"), objectTable("PlanningResource"))
-	rows, err := t.Query(t.ctx, stmt, ids, t.actor.SubjectID)
+	args := []any{ids}
+	bookSQL, manageSQL := t.bookingGrants(&args, action)
+	stmt := "SELECT r.id::text," + bookSQL + "," + manageSQL + " FROM " + objectTable("PlanningResource") + " r WHERE r.id=ANY($1::text[]::uuid[])"
+	rows, err := t.Query(t.ctx, stmt, args...)
 	if err != nil {
 		return err
 	}
 	var id string
 	var book, manage bool
 	tag, err := pgx.ForEachRow(rows, []any{&id, &book, &manage}, func() error {
+		if !book {
+			return records.ErrForbidden
+		}
 		if !manage {
-			if !book {
-				return records.ErrForbidden
-			}
 			if _, existing := plan.prior[id]; existing {
 				plan.requireOwner = true
 			}
@@ -104,20 +95,25 @@ func (t *recordTx) checkReservationGrants(plan *reservationPlan, ids []string) e
 	return err
 }
 
+// Earlier catalogs and sections without a mode support both scheduling
+// and long-running work. The backlog and availability share this rule.
+func (t *recordTx) resourceSectionMode() (join, durationOnly string) {
+	if _, ok := t.defs.Objects["ResourceSection"].Fields["requiresPresence"]; !ok {
+		return "", "FALSE"
+	}
+	join = " LEFT JOIN " + objectTable("ResourceSection") + " s ON " +
+		activeKeyPredicate("ResourceSection", "s") + "s.id=r." + attr("sectionId")
+	return join, "r." + attr("kind") + "='person' AND s." + attr("requiresPresence") + " IS FALSE"
+}
+
 // The sorted row lock covers the union of the old and new allocations.
 // Capacity reads include hidden slots and run under the same serializable
 // snapshot as the graph write. A stale snapshot retries the whole command.
 func (t *recordTx) resourceStates(ids []string, lock bool) (map[string]*resourceState, error) {
-	// Earlier catalogs and sections without a mode support both scheduling
-	// and long-running work. A person in a WIP-only section cannot be booked.
-	durationOnly, category, limit := "FALSE", "", "r."+attr("wipLimit")
-	if _, ok := t.defs.Objects["ResourceSection"].Fields["requiresPresence"]; ok {
-		category = " LEFT JOIN " + objectTable("ResourceSection") + " s ON " +
-			activeKeyPredicate("ResourceSection", "s") + "s.id=r." + attr("sectionId")
-		durationOnly = "r." + attr("kind") + "='person' AND s." + attr("requiresPresence") + " IS FALSE"
-		if _, ok := t.defs.Objects["ResourceSection"].Fields["wipLimit"]; ok {
-			limit += ",s." + attr("wipLimit")
-		}
+	category, durationOnly := t.resourceSectionMode()
+	limit := "r." + attr("wipLimit")
+	if _, ok := t.defs.Objects["ResourceSection"].Fields["wipLimit"]; ok && category != "" {
+		limit += ",s." + attr("wipLimit")
 	}
 	stmt := fmt.Sprintf(`SELECT r.id::text,l.version,r.%s,coalesce(%s,0),r.%s,r.%s,
      coalesce(r.%s::text,''),coalesce(u.%s,''),%s

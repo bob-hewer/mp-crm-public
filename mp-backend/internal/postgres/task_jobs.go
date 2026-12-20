@@ -300,11 +300,13 @@ func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {
 	if shift == 0 {
 		return records.ErrForbidden
 	}
-	cmd, err := t.repeatReservation(row, period)
+	board, _ := row.Values["boardId"].(string)
+	cmd, err := t.boardReservation(board, row.ID, period)
 	if err != nil {
 		return err
 	}
 	pinned := RecordRepository{transaction: t}
+	backlog := false
 	if cmd != nil {
 		query := planning.Availability{Interval: period, DurationSeconds: int64(period.End.Sub(period.Start) / time.Second)}
 		for _, a := range cmd.Allocations {
@@ -317,9 +319,7 @@ func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {
 		// Only a genuine calendar miss sends the task to the backlog.
 		// Permission, validation and storage failures abort the whole job.
 		if len(free) == 0 {
-			delete(values, "start")
-			delete(values, "end")
-			delete(values, "duration")
+			backlog = true
 			cmd = nil
 		}
 	}
@@ -331,6 +331,7 @@ func (t *recordTx) repeatTask(ref records.Ref, next time.Time) error {
 	if _, err = t.persistGraph(candidate); err != nil {
 		return err
 	}
+	t.history[id].bookingBacklog = backlog
 	if cmd != nil {
 		cmd.TaskID = id
 		cmd.TaskVersion, err = t.recordVersion(records.Ref{Object: "Task", ID: id}, false)

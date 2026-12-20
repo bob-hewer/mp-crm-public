@@ -1,5 +1,5 @@
-import type { Page } from '@playwright/test'
-import { expect, test } from './iam'
+import type { Page, WebSocketRoute } from '@playwright/test'
+import { expect, registration, test } from './iam'
 
 test.use({ locale: 'en-US' })
 
@@ -8,13 +8,19 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
   const userId = '09d8cc4f-db6e-498f-a4ba-07086045fecc'
   const revision = '4'.repeat(64)
+  const studio = '39b872e7-9ef8-4a8f-a6cc-1bf43b3db027'
   const actions = ['read', 'update']
   const definition = {
+    settings: {
+      schema: { read: true, update: false }, automation: { read: false, update: false },
+      access: { read: false, update: false }, integrations: { read: true, update: true },
+      system: { read: false, update: false },
+    },
     objects: { ownerField: 'createdBy', actions: {
       create: 'none', read: 'all', update: 'own', delete: 'none', assign: 'all', relate: 'all',
-      archive: 'none', restore: 'none', read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
+      read_feed: 'own', comment: 'all', attach: 'all', protected_fields: 'none',
     } },
-    admin: { metadata: { read: true, update: false } }, files: { logs: { read: false, delete: false } },
+    admin: { metadata: { read: true, update: false }, crm: { read: true }, tasks: { read: true } }, files: { logs: { read: false, delete: false } },
   }
   const text = (key: string) => ({
     type: 'short_text', create: true, update: key === 'name', multiple: false,
@@ -70,12 +76,45 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       default: return route.fallback()
     }
   })
+  await page.route('**/api/web/records/PlanningResource/query', route => route.fulfill({ json: {
+    items: [{ id: studio, version: 1, values: { name: 'Studio' } }],
+  } }))
+  const read = { roleId: id, action: 'read', scope: 'group' }
+  const managed = ['read', 'create', 'update', 'delete', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))
+  const objects = ['Invoice', 'Delivery', 'Task', 'TaskList', 'TaskFolder', 'TaskBoard', 'TaskStage', 'TaskType',
+    'PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy', ...Array.from({ length: 10 }, (_, index) => 'Note' + index)]
+  const defaults = { ownerField: 'createdBy', availableScopes: ['all', 'own'], grants: [] }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], fieldTypes: [],
+    objects: objects.map(key => ({ key, open: true, addFields: true, addRelations: true,
+      fields: key === 'Task' ? [
+        { key: 'deadline', open: false, grantActions: ['read', 'create', 'update', 'read_feed'] },
+      ] : key === 'Delivery' ? [
+        { key: 'fee', open: true, grantActions: ['read', 'create', 'update', 'read_feed'], properties: [{ path: '/settings/label', editable: true, value: 'Shipping fee' }] },
+        { key: 'tracking', open: false, grantActions: ['read'] },
+      ] : [],
+    })),
+  } }))
   await page.route('**/api/web/admin/acl/roles/report_editor', route => {
     const req = route.request()
-    if (req.method() === 'GET') return route.fulfill({ json: { revision, definition } })
+    if (req.method() === 'GET') return route.fulfill({ json: { revision, definition, roleId: id, policies: {
+      ...Object.fromEntries(objects.map(key => [key, defaults])),
+      Invoice: { ...defaults, grants: [read] },
+      Task: { ...defaults, ownerField: 'assignee', grants: [{ roleId: id, action: 'read', scope: 'all' }] },
+      Delivery: { ...defaults, availableScopes: ['all', 'own', 'group'], groupField: 'team' },
+    } } })
     expect(req.method()).toBe('PUT')
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
-    expect(req.postDataJSON()).toEqual({ revision, definition: { ...definition, files: { logs: { read: true, delete: false } } } })
+    expect(req.postDataJSON()).toEqual({ revision, definition: { ...definition,
+      admin: { ...definition.admin, crm: { read: false }, tasks: { read: false } },
+      settings: { ...definition.settings, integrations: { read: true, update: true, denyUpdate: ['apiKeys'] } },
+      files: { logs: { read: true, delete: false } }, deniedBookingResources: [studio] },
+      policies: {
+        Task: [{ roleId: id, action: 'read', scope: 'all', fieldAccess: { deadline: 'none' } }],
+        TaskBoard: managed, Booking: managed, Occupancy: managed, PlanningResource: [managed[0]], ResourceSection: [managed[0]],
+        Invoice: [read, { roleId: id, action: 'comment', scope: 'own' }],
+        Delivery: [{ roleId: id, action: 'read', scope: 'group', fieldAccess: { fee: 'own' } }, { roleId: id, action: 'create', scope: 'all' }],
+      } })
     published = true
     return route.fulfill({ status: 204 })
   })
@@ -88,14 +127,129 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   expect(assigned).toBe(true)
   await dialog.getByRole('button', { name: 'Close' }).click()
   await card.getByRole('button', { name: 'Role permissions' }).click()
+  await expect(dialog.getByRole('tab')).toHaveText(['Settings', 'CRM', 'Tasks'])
+  await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(page.viewportSize()!.width)
+  await dialog.getByRole('button', { name: 'Back' }).click()
+  await expect(card).toBeVisible()
+  await expect(page).toHaveURL('/crm/Role/record/' + id)
+  await card.getByRole('button', { name: 'Role permissions' }).click()
   await page.setViewportSize({ width: 390, height: 420 })
-  await dialog.getByRole('checkbox', { name: 'Read · Logs' }).click()
-  const save = dialog.getByRole('button', { name: 'Save permissions' })
+  const matrix = dialog.getByRole('table', { name: 'Settings' })
+  await expect(matrix.getByRole('columnheader')).toHaveText(['Section', 'View', 'Edit'])
+  await matrix.getByRole('button', { name: 'Integrations' }).click()
+  const api = matrix.getByRole('combobox', { name: 'Edit · API' })
+  await api.click()
+  await expect(page.getByRole('option')).toHaveText(['Same as section', 'No'])
+  await page.getByRole('option', { name: 'No' }).click()
+  await expect(api).toHaveText('No')
+  const parent = matrix.getByRole('combobox', { name: 'Edit · Integrations' })
+  await parent.click()
+  await page.getByRole('option', { name: 'No' }).click()
+  await expect(api).toHaveCount(0)
+  await parent.click()
+  await page.getByRole('option', { name: 'Yes' }).click()
+  await expect(api).toHaveText('No')
+  await expect(matrix.getByRole('combobox', { name: 'Edit · Outgoing webhooks' })).toHaveText('Same as section')
+  const transfers = dialog.getByRole('table', { name: 'File transfers via API' })
+  await transfers.getByRole('combobox', { name: 'Download · Logs' }).click()
+  await page.getByRole('option', { name: 'Yes' }).click()
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
   await expect(save).toBeInViewport({ ratio: 1 })
   await page.keyboard.press('Escape')
-  await expect(dialog.getByRole('checkbox', { name: 'Read · Logs' })).toBeChecked()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(transfers.getByRole('combobox', { name: 'Download · Logs' })).toHaveText('Yes')
+  for (const tab of ['CRM', 'Tasks']) {
+    await dialog.getByRole('tab', { name: tab }).click()
+    if (tab === 'CRM') {
+      const table = dialog.getByRole('table')
+      const header = table.getByRole('columnheader', { name: 'Object' })
+      await expect(header).toBeVisible()
+      const before = await header.boundingBox()
+      await table.evaluate(node => node.parentElement!.scrollTo(500, 120))
+      await expect.poll(() => header.boundingBox()).toEqual(before)
+      const search = dialog.getByRole('textbox', { name: 'Find by name' })
+      await search.fill('invo')
+      await expect(table.getByRole('rowheader')).toHaveText(['Invoice'])
+      await expect(table.getByRole('combobox', { name: 'Read · Invoice' })).toHaveText('Own')
+      await expect(table.getByRole('combobox', { name: /Assign/ })).toHaveCount(0)
+      await table.getByRole('combobox', { name: 'Comments · Invoice' }).click()
+      await expect(page.getByRole('option')).toHaveText(['No', 'Own'])
+      await page.getByRole('option', { name: 'Own' }).click()
+      await search.fill('Delivery')
+      await expect(table.getByRole('combobox')).toHaveCount(1)
+      const readAccess = table.getByRole('combobox', { name: 'Read · Delivery' })
+      const color = () => readAccess.getByText(/No|Group/).evaluate(node => getComputedStyle(node).color)
+      const denied = await color()
+      await readAccess.click()
+      await expect(page.getByRole('option')).toHaveText(['No', 'Own', 'Group', 'All'])
+      await page.getByRole('option', { name: 'Group' }).click()
+      expect(await color()).not.toBe(denied)
+      await expect(table.getByRole('combobox', { name: 'Assign · Delivery' })).toBeVisible()
+      await table.getByRole('combobox', { name: 'Create · Delivery' }).click()
+      await expect(page.getByRole('option')).toHaveText(['No', 'Yes'])
+      await page.getByRole('option', { name: 'Yes' }).click()
+      const toggle = table.getByRole('button', { name: 'Delivery' })
+      await toggle.click()
+      await expect(table.getByRole('rowheader')).toHaveText(['Delivery', 'Shipping fee', 'tracking'])
+      await toggle.click()
+      await expect(table.getByRole('rowheader')).toHaveText(['Delivery'])
+      await search.fill('shipping')
+      await expect(table.getByRole('rowheader')).toHaveText(['Delivery', 'Shipping fee'])
+      const fee = table.getByRole('combobox', { name: 'Read · Delivery · Shipping fee' })
+      await expect(fee).toHaveText('Same as object')
+      await fee.hover()
+      await expect(page.getByRole('tooltip')).toHaveText('Group')
+      await search.hover()
+      await expect(page.getByRole('tooltip')).toHaveCount(0)
+      await page.keyboard.press('Tab')
+      await fee.focus()
+      await expect(page.getByRole('tooltip')).toHaveText('Group')
+      await fee.click()
+      await expect(page.getByRole('option')).toHaveText(['Same as object', 'Own', 'No'])
+      await page.getByRole('option', { name: 'Own' }).click()
+      await search.clear()
+      await toggle.click()
+      await expect(fee).toHaveText('Own')
+      await search.fill('Task')
+      await expect(table).toHaveCount(0)
+    } else {
+      const table = dialog.getByRole('table', { name: 'Role permissions' })
+      await expect(table.getByRole('rowheader')).toHaveText(['Task'])
+      await table.getByRole('button', { name: 'Task' }).click()
+      await table.getByRole('combobox', { name: 'Read · Task · Deadline' }).click()
+      await page.getByRole('option', { name: 'No' }).click()
+      await expect(table.getByRole('combobox', { name: 'Edit · Task · Deadline' })).toHaveCount(0)
+      const services = dialog.getByRole('table', { name: 'Management' })
+      await expect(services.getByRole('rowheader')).toHaveText([
+        'Shared lists', 'Shared folders', 'Boards', 'Board columns', 'Task types', 'Resources', 'Booking',
+      ])
+      const boards = services.getByRole('combobox', { name: 'Management · Boards' })
+      await boards.click()
+      await expect(page.getByRole('option')).toHaveText(['No', 'Yes'])
+      await page.getByRole('option', { name: 'Yes' }).click()
+      await expect(boards).toHaveText('Yes')
+      await services.getByRole('button', { name: 'Booking' }).click()
+      await expect(services.getByText('Studio')).toBeVisible()
+      const exception = services.getByRole('combobox', { name: 'Management · Studio' })
+      await expect(exception).toHaveCount(0)
+      await services.getByRole('combobox', { name: 'Management · Booking' }).click()
+      await page.getByRole('option', { name: 'Yes' }).click()
+      await exception.click()
+      await expect(page.getByRole('option')).toHaveText(['Same as section', 'No'])
+      await page.getByRole('option', { name: 'No' }).click()
+      await expect(exception).toHaveText('No')
+      await expect(services.getByRole('combobox', { name: 'Management · Resources' })).toHaveText('No')
+    }
+    await dialog.getByRole('switch').click()
+    await expect(dialog.getByRole('switch')).not.toBeChecked()
+  }
+  await dialog.getByRole('button', { name: 'Back' }).click()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog.getByRole('switch')).not.toBeChecked()
+  expect(published).toBe(false)
   await save.click()
   await expect(dialog).toHaveCount(0)
+  await expect(card).toBeVisible()
   expect(published).toBe(true)
 })
 
@@ -130,18 +284,21 @@ test('directory and settings grants open only the permitted tabs without adminis
       type: 'ready', cursor: 1, selection: 1, page: { items, order: items.map(item => item.id), total: items.length, nextCursor: '' },
     })))
   })
-  for (const [resource, visible] of Object.entries({ users: ['Users and access'], roles: ['Users and access'], metadata: ['Objects', 'Catalogs', 'Translations'] })) {
+  for (const [resource, visible] of Object.entries({
+    users: ['Users and access'], roles: ['Users and access'], groups: ['Users and access'],
+    metadata: ['Objects'], catalogs: ['Catalogs'], localization: ['Translations'],
+  })) {
     grant = resource
     await page.goto('/crm/profile')
     for (const name of visible) await expect(entry(name)).toBeVisible()
     for (const name of ['Users and access', 'Objects', 'Catalogs', 'Translations', 'Metadata', 'System', 'Data transfer']) {
       if (!visible.includes(name)) await expect(entry(name)).toHaveCount(0)
     }
-    if (resource !== 'metadata') {
+    if (visible.includes('Users and access')) {
       await entry('Users and access').click()
-      await expect(page).toHaveURL(resource === 'users' ? '/crm/User' : '/crm/Group')
+      await expect(page).toHaveURL(resource === 'users' ? '/crm/User' : resource === 'groups' ? '/crm/Group' : '/crm/Role')
       const tabs = page.getByRole('tablist', { name: 'Users and access' })
-      await expect(tabs.getByRole('tab')).toHaveText(resource === 'users' ? ['Users'] : ['Groups', 'Roles'])
+      await expect(tabs.getByRole('tab')).toHaveText(resource === 'users' ? ['Users'] : resource === 'groups' ? ['Groups'] : ['Roles'])
       await expect(page.getByRole('button', { name: /Accounts|Invitation/ })).toHaveCount(0)
       if (resource === 'users') {
         await page.getByRole('button', { name: 'Record actions · Jordan Riley' }).click()
@@ -159,22 +316,26 @@ const selfId = '452c4412-bc39-4321-885f-805a74ba8fd1'
 const groupId = '14aa0023-3b4d-46c0-90bb-005a25065ec3'
 const roleId = '78db8740-e59d-477d-870c-03a574281976'
 
-async function directories(page: Page) {
-  const revision = '4'.repeat(64)
+async function directories(page: Page, live = false) {
+  let revision = '4'.repeat(64)
+  const sockets = new Set<WebSocketRoute>()
   const actions = ['read']
   const rows = {
     User: [
-      { id: personId, version: 1, values: { name: 'Jordan Riley', login: 'jordan.riley' } },
-      { id: selfId, version: 1, values: { name: 'Alex Doe', login: 'alex.doe' } },
+      { id: personId, version: 1, values: { name: 'Jordan Riley', login: 'jordan.riley', userType: 'user', roles: [], groups: [] } },
+      { id: selfId, version: 1, values: { name: 'Alex Doe', login: 'alex.doe', userType: 'user', roles: [], groups: [] } },
     ],
     Group: [{ id: groupId, version: 1, values: { name: 'Design team' } }],
     Role: [{ id: roleId, version: 1, values: { name: 'Report editor', key: 'report_editor' } }],
   }
+  await page.route('**/api/web/admin/iam/accounts/*/administrator', route => route.fulfill({ json: {
+    administrator: route.request().url().endsWith(selfId + '/administrator'), aclRevision: 1,
+  } }))
   const saved = { id: 'e11fa976-f780-45da-870c-f644accc84a8', scope: 'personal', name: 'Old view', version: 1, editable: true }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {
       'recordOpening.Group': { table: { view: 'dialog' }, direct: { view: 'dialog' } },
-    } }, canManage: true,
+    } }, canManage: true, aclRevision: live ? Number(revision[0]) : undefined,
     personal: { revision: 1, values: { 'recordViews.User': { tabs: { [saved.id]: { mode: 'gallery' } } } } },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: {
@@ -187,7 +348,10 @@ async function directories(page: Page) {
   } }))
   await page.route('**/api/web/records/*/schema', route => {
     const object = new URL(route.request().url()).pathname.split('/').at(-2) as keyof typeof rows
-    const fields = Object.fromEntries(Object.keys(rows[object][0].values).map(key => [key, {
+    const fields = Object.fromEntries(Object.keys(rows[object][0].values).map(key => [key, key === 'roles' || key === 'groups' ? {
+      type: 'relation_many', relation: 'many', multiple: true, targets: [key === 'roles' ? 'Role' : 'Group'],
+      create: false, update: false, attributes: [],
+    } : {
       type: 'short_text', create: false, update: false, multiple: false,
       attributes: [{ key, role: 'value', kind: 'text', sortable: true }],
     }]))
@@ -207,6 +371,8 @@ async function directories(page: Page) {
     let selection = 0
     let object: keyof typeof rows
     let id: string | undefined
+    sockets.add(ws)
+    ws.onClose(() => sockets.delete(ws))
     ws.onMessage(message => {
       const request = JSON.parse(String(message))
       if (request.field) return
@@ -218,6 +384,48 @@ async function directories(page: Page) {
       ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++selection, selection,
         page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
     })
+  })
+  return (next: string) => {
+    revision = next
+    sockets.forEach(ws => ws.send(JSON.stringify({ type: 'resync', cursor: 1 })))
+  }
+}
+
+for (const source of ['table', 'card']) {
+  test('a role draft opened from the ' + source + ' survives catalog replacement', async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    const publish = await directories(page, true)
+    let revision = '4'.repeat(64)
+    const definition = {
+      settings: Object.fromEntries(['schema', 'automation', 'access', 'integrations', 'system']
+        .map(section => [section, { read: false, update: false }])),
+      objects: { ownerField: 'createdBy', actions: Object.fromEntries(['create', 'read', 'update', 'delete',
+        'assign', 'relate', 'read_feed', 'comment', 'attach', 'protected_fields'].map(action => [action, 'none'])) },
+      admin: { crm: { read: true }, tasks: { read: false } }, files: {},
+    }
+    await page.route('**/api/web/admin/acl/roles/report_editor', route => route.fulfill({ json: {
+      revision, definition, roleId, policies: {},
+    } }))
+    await page.goto('/crm/Role')
+    const link = page.getByRole('link', { name: 'Report editor', exact: true })
+    if (source === 'table') {
+      await link.hover()
+      await page.getByRole('button', { name: 'Record actions · Report editor' }).click()
+      await page.getByRole('menuitem', { name: 'Role permissions' }).click()
+    } else {
+      await link.click()
+      await page.getByRole('button', { name: 'Role permissions' }).click()
+    }
+    const editor = page.getByRole('dialog', { name: 'Role permissions · Report editor' })
+    await editor.getByRole('tab', { name: 'CRM' }).click()
+    const toggle = editor.getByRole('switch', { name: 'CRM access' })
+    await toggle.click()
+    revision = '5'.repeat(64)
+    definition.admin.tasks.read = true
+    publish(revision)
+    await expect(editor.getByRole('alert')).toContainText('The data has changed')
+    await expect(toggle).not.toBeChecked()
+    await expect(editor.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 }
 
@@ -292,12 +500,156 @@ test('directory row menus open the corresponding side card and return to that di
       await expect(card.locator('[data-card-title]')).toContainText(name)
     }
     await expect(card.getByRole('button', { name: action })).toBeVisible()
+    if (object === 'Role') await expect(card.getByRole('button', { name: 'Copy role' })).toBeVisible()
     await card.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(page).toHaveURL('/crm/' + object)
     await expect(card).toHaveCount(0)
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await expect(link).toBeVisible()
   }
+})
+
+test('an administrator copies a role from its row and edits the copy after a key conflict', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await directories(page)
+  const revision = '5'.repeat(64)
+  const id = '04bf837b-a616-4f7f-a002-6cdbde835dea'
+  const definition = {
+    settings: {
+      schema: { read: true, update: false }, automation: { read: false, update: false },
+      access: { read: false, update: false }, integrations: { read: true, update: true },
+      system: { read: false, update: false },
+    },
+    objects: { ownerField: 'createdBy', actions: Object.fromEntries(['create', 'read', 'update', 'delete',
+      'assign', 'relate', 'read_feed', 'comment', 'attach', 'protected_fields'].map(action => [action, 'none'])) },
+    admin: { crm: { read: true }, tasks: { read: false } }, files: {},
+  }
+  let saved = false
+  await page.route('**/api/web/admin/acl/roles/report_editor/copy', route => {
+    const request = route.request()
+    expect(request.method()).toBe('POST')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = request.postDataJSON()
+    expect(body).toEqual({ revision: '4'.repeat(64), key: expect.stringMatching(/^editor[12]$/), name: 'New editor' })
+    return body.key === 'editor1' ? route.fulfill({ status: 409, json: { error: 'role_key_taken' } }) :
+      route.fulfill({ status: 201, json: { id } })
+  })
+  await page.route('**/api/web/admin/acl/roles/editor2', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: { revision, definition, roleId: id, policies: {} } })
+    expect(request.method()).toBe('PUT')
+    expect(request.postDataJSON()).toEqual({ revision, definition: { ...definition,
+      admin: { crm: { read: true }, tasks: { read: true } } } })
+    saved = true
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/Role')
+  const source = page.getByRole('link', { name: 'Report editor', exact: true })
+  await source.hover()
+  await page.getByRole('button', { name: 'Record actions · Report editor' }).click()
+  await page.getByRole('menuitem', { name: 'Copy role' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Copy role · Report editor' })
+  const name = dialog.getByRole('textbox', { name: 'Name' })
+  const key = dialog.getByRole('textbox', { name: 'Role key' })
+  const create = dialog.getByRole('button', { name: 'Create copy' })
+  await expect(create).toBeDisabled()
+  await name.fill('New editor')
+  await key.fill('editor1')
+  await create.click()
+  await expect(dialog.getByText('This role key is already in use.')).toBeVisible()
+  await expect(name).toHaveValue('New editor')
+  await key.fill('editor2')
+  await create.click()
+  const editor = page.getByRole('dialog', { name: 'Role permissions · New editor' })
+  await editor.getByRole('tab', { name: 'Tasks' }).click()
+  const tasks = editor.getByRole('switch', { name: 'Task workspace access' })
+  await expect(tasks).not.toBeChecked()
+  await tasks.click()
+  await editor.getByRole('button', { name: 'Save' }).click()
+  await expect(editor).toHaveCount(0)
+  expect(saved).toBe(true)
+  await expect(source).toBeVisible()
+})
+
+test('a user card saves direct role and group tags and confirms administrator changes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.subjectId = selfId
+  await directories(page)
+  let administrator = false
+  let aclRevision = 1
+  await page.route('**/api/web/admin/iam/accounts/' + personId + '/administrator', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: { administrator, aclRevision } })
+    expect(request.method()).toBe('PUT')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(request.postDataJSON()).toEqual({ administrator: !administrator, aclRevision })
+    administrator = !administrator
+    aclRevision++
+    return route.fulfill({ status: 204 })
+  })
+  let version = 1
+  const values: Record<string, unknown> = { name: 'Jordan Riley', login: 'jordan.riley', userType: 'user', roles: [], groups: [] }
+  for (const [object, field, id, name] of [
+    ['Role', 'roles', roleId, 'Report editor'], ['Group', 'groups', groupId, 'Design team'],
+  ]) {
+    await page.route('**/api/web/records/' + object + '/query', route => route.fulfill({ json: {
+      items: [{ id, version: 1, values: { name } }],
+    } }))
+    await page.route('**/api/web/records/User/' + personId + '/relations/' + field + '/delta', route => {
+      const request = route.request()
+      expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      const add = version < 3
+      const links = [{ object, id }]
+      expect(request.postDataJSON()).toEqual({ version, add: add ? links : [], remove: add ? [] : links })
+      values[field] = add ? [{ id, name, canOpen: true }] : []
+      return route.fulfill({ json: { id: personId, version: ++version, values } })
+    })
+  }
+  await page.goto('/crm/User/record/' + personId)
+  const card = page.getByRole('region', { name: 'Record' })
+  const toggle = card.getByRole('switch', { name: 'Administrator' })
+  const dialog = page.getByRole('dialog')
+  for (const add of [true, false]) {
+    for (const [label, name] of [['Roles', 'Report editor'], ['Groups', 'Design team']]) {
+      const before = version
+      if (add) {
+        await card.getByRole('combobox', { name: label }).click()
+        await page.getByRole('option', { name }).click()
+        await page.keyboard.press('Tab')
+      } else {
+        await card.getByRole('link', { name }).hover()
+        await card.getByRole('button', { name: 'Remove ' + name }).click()
+      }
+      await toggle.focus()
+      await expect.poll(() => version).toBe(before + 1)
+    }
+  }
+  await toggle.click()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(toggle).not.toBeChecked()
+  expect(aclRevision).toBe(1)
+  for (const action of ['Make administrator', 'Remove administrator']) {
+    await toggle.click()
+    await dialog.getByRole('button', { name: action }).click()
+    await expect(toggle).toBeChecked({ checked: action === 'Make administrator' })
+  }
+  expect(aclRevision).toBe(3)
+  await card.getByRole('button', { name: 'Reset password' }).click()
+  await expect(dialog.getByRole('button', { name: 'Create reset link' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await page.goto('/crm/User/record/' + selfId)
+  await expect(card.getByRole('button', { name: 'Reset password' })).toHaveCount(0)
+  await card.getByRole('button', { name: 'Change password' }).click()
+  const passwords = { currentPassword: registration.password, newPassword: registration.password + 'New' }
+  await page.route('**/api/web/iam/password/change', route => {
+    expect(route.request().postDataJSON()).toEqual(passwords)
+    iam.state = 'login_required'
+    return route.fulfill({ status: 204 })
+  })
+  await dialog.locator('input[name="currentPassword"]').fill(passwords.currentPassword)
+  await dialog.locator('input[name="newPassword"]').fill(passwords.newPassword)
+  await dialog.getByRole('button', { name: 'Save password' }).click()
+  await expect(page).toHaveURL('/login')
 })
 
 test('an administrator invites from Users and manages another account from its row and card', async ({ page, iam }) => {
@@ -307,6 +659,7 @@ test('an administrator invites from Users and manages another account from its r
   const changes: string[] = []
   await page.route('**/api/web/admin/iam/accounts/' + personId + '/*', route => {
     const req = route.request()
+    if (req.url().endsWith('/administrator')) return route.fallback()
     expect(req.method()).toBe('POST')
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     if (req.url().endsWith('/password-reset')) {

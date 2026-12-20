@@ -13,6 +13,11 @@ const catalogSources = "mpcrm_metadata.accepted_sources"
 // The publication transaction owns both writes. The digest here only ties the
 // source bytes to the accepted catalog. publication_state remains authoritative.
 func storeCatalogSources(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
+	// Publication need not write a record. Wake readers only after the new
+	// catalog and its policy have committed together.
+	if _, err := tx.Exec(ctx, "NOTIFY mpcrm_collaboration_changes"); err != nil {
+		return err
+	}
 	var exists bool
 	if err := tx.QueryRow(ctx, "SELECT pg_catalog.to_regclass($1) IS NOT NULL", catalogSources).Scan(&exists); err != nil {
 		return err

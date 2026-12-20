@@ -277,6 +277,9 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 			if src.Definition.WipLimit != nil {
 				property(dst, "values")["wipLimit"] = *src.Definition.WipLimit
 			}
+			if len(src.Definition.AutoResourceIDs) > 0 {
+				property(dst, "values")["autoBooking"] = true
+			}
 			if err := taskLink(dst, "resources", src.Definition.AutoResourceIDs...); err != nil {
 				return err
 			}
@@ -288,8 +291,7 @@ func PrepareTaskSettings(plan *RestorePlan) error {
 			for stage, status := range statuses {
 				bindBoard(plan.taskHistory["stageId"], stage, status)
 			}
-			// Stage roles survive; arbitrary transitions and automatic allocation
-			// do not exist on the new TaskBoard contract.
+			// Stage roles survive, but arbitrary transitions need review.
 			plan.WarnAt("legacy_task_settings", WarningLocation{Object: "Task", Section: "kanban", Setting: "stages"})
 		}
 	}

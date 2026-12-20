@@ -38,6 +38,7 @@ type ManagerObjectView struct {
 	Fields         []ManagerFieldView `json:"fields,omitempty"`
 }
 type ManagerFieldView struct {
+	GrantActions    []string               `json:"grantActions,omitempty"`
 	CalculationKind string                 `json:"calculationKind,omitempty"`
 	ScopeTarget     string                 `json:"scopeTarget,omitempty"`
 	Program         *formula.Program       `json:"program,omitempty"`
@@ -155,7 +156,7 @@ func (c *Catalog) ManagerView() ManagerView {
 			if a.Open {
 				entry.Program = c.VisibleProgram(key, field)
 				entry.Properties = c.fieldProperties(f.Type, func(path string) SettingAccess { return c.FieldSetting(key, field, path) }, field, &f, obj.Relations[field])
-				// Ownership selectors use the same published binding as ACL
+				// Describe compatible endpoints using the same binding as ACL
 				// validation, including the direction of many-to-many links.
 				if access.Open && field != "createdBy" && c.FieldSetting(key, field, "/relation").Visible {
 					for _, target := range []string{"User", "Group"} {
@@ -211,6 +212,13 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 	declarations, _ := c.AvailableObjectSettings(object)
 	for key, desc := range declarations {
 		raw := o.Settings[key]
+		if raw == nil {
+			for _, r := range ownershipRelations {
+				if key == r.setting && r.field(c.policies[object]) != "" {
+					raw = json.RawMessage("true")
+				}
+			}
+		}
 		if key == "indexes" {
 			// Dropping just the hidden keys would change the constraints on save.
 			choices := desc.Shape.Properties["fields"].Items.Properties["field"].Choices
@@ -223,18 +231,11 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 				raw, _ = json.Marshal(indexes)
 			}
 		}
-		if key == "translations" && raw != nil {
-			var messages map[string]Translation
-			if json.Unmarshal(raw, &messages) != nil || !c.ObjectSetting(object, "/settings/label").Visible || !c.ObjectSetting(object, "/settings/pluralLabel").Visible {
-				raw = nil
+		if key == "translations" && !c.visibleTranslations(object, raw) {
+			if c.ObjectSetting(object, "/settings/translations").Visible {
+				properties.add(ManagerProperty{Path: "/settings/translations", Kind: desc.Kind, Declaration: &desc})
 			}
-			for _, text := range messages {
-				for field := range text.Fields {
-					if !c.translatable(object, field) {
-						raw = nil
-					}
-				}
-			}
+			continue
 		}
 		if objectFieldSetting(key) && raw != nil {
 			// A visible setting may reference a hidden field. Do not disclose its

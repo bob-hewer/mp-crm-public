@@ -51,7 +51,17 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "metadata_unavailable")
 		return
 	}
-	permitted, err := rt.canAccessResource(r.Context(), session.Principal, "admin", "metadata", settingsAction(r.Method))
+	resource := "metadata"
+	switch r.URL.Path {
+	case "/admin/metadata/catalogs":
+		resource = "catalogs"
+	case "/admin/metadata/localization":
+		resource = "localization"
+	}
+	can := func(section, action string) (bool, error) {
+		return rt.canAccessResource(r.Context(), session.Principal, "admin", section, action)
+	}
+	permitted, err := can(resource, settingsAction(r.Method))
 	if err != nil {
 		reject(w, 503, "metadata_unavailable")
 		return
@@ -75,6 +85,34 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	restrict := func(view *metadata.ManagerView) bool {
+		if admin {
+			return true
+		}
+		catalogs, translations := resource == "catalogs", resource == "localization"
+		if resource == "metadata" {
+			catalogs, err = can("catalogs", "read")
+			if err == nil {
+				translations, err = can("localization", "read")
+			}
+			if err == nil && catalogs {
+				var editable bool
+				editable, err = can("catalogs", "update")
+				if !editable {
+					for id, list := range view.OptionCatalogs {
+						list.ReadOnly = true
+						view.OptionCatalogs[id] = list
+					}
+				}
+			}
+			if err != nil {
+				reject(w, 503, "metadata_unavailable")
+				return false
+			}
+		}
+		view.RestrictSections(resource, catalogs, translations)
+		return true
+	}
 	if r.Method == http.MethodGet {
 		view, err := rt.metadataProvider.View(r.Context())
 		if err != nil {
@@ -85,19 +123,32 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 			reject(w, 503, "metadata_unavailable")
 			return
 		}
-		if !admin {
-			view.RestrictAdminSettings()
+		if !restrict(&view) {
+			return
 		}
 		reply(w, http.StatusOK, view)
 		return
 	}
 	if r.Method == http.MethodPut {
+		if resource == "localization" {
+			rt.saveTranslations(w, r, session.Principal)
+			return
+		}
 		rt.saveOptionCatalog(w, r, session.Principal)
 		return
 	}
 	change, ok := readMetadataChange(w, r)
 	if !ok {
 		return
+	}
+	if len(change.catalogOptions) != 0 {
+		if allowed, err := can("catalogs", "update"); err != nil {
+			reject(w, 503, "metadata_unavailable")
+			return
+		} else if !allowed {
+			reject(w, 403, "metadata_forbidden")
+			return
+		}
 	}
 	editor, editable := rt.metadataProvider.(metadataCatalogEditor)
 	if len(change.catalogOptions) != 0 && !editable {
@@ -139,6 +190,15 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 				reject(w, 409, "metadata_revision_conflict")
 				return
 			}
+			for _, section := range candidate.ChangedSettings(active) {
+				if allowed, err := can(section, "update"); err != nil {
+					reject(w, 503, "metadata_unavailable")
+					return
+				} else if !allowed {
+					reject(w, 403, "metadata_forbidden")
+					return
+				}
+			}
 			if !candidate.HasSameAdminSettings(active) {
 				reject(w, 403, "metadata_forbidden")
 				return
@@ -148,8 +208,8 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 		// documents nor unrelated objects belong in the preview.
 		objects := make([]metadata.ManagerObjectView, 0, len(change.objects))
 		view := candidate.ManagerView()
-		if !admin {
-			view.RestrictAdminSettings()
+		if !restrict(&view) {
+			return
 		}
 		for _, item := range view.Objects {
 			if _, selected := change.objects[item.Key]; selected {
@@ -194,6 +254,47 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, struct {
 		Revision string `json:"revision"`
 	}{revision})
+}
+
+func (rt *Router) saveTranslations(w http.ResponseWriter, r *http.Request, principal iam.Principal) {
+	provider, ok := rt.metadataProvider.(metadataPreviewer)
+	if !ok {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	var raw json.RawMessage
+	if !decodeLimitedBody(w, r, &raw, "invalid_metadata_request", maxMetadataChangeBytes) {
+		return
+	}
+	body, err := jsonutil.ParseObject(raw)
+	revision, _ := body["revision"].(string)
+	object, _ := body["object"].(string)
+	messages, ok := body["translations"].(map[string]any)
+	if err != nil || r.URL.RawQuery != "" || len(body) != 3 || !validMetadataRevision(revision) || !metadata.ValidObjectKey(object) || !ok {
+		reject(w, 400, "invalid_metadata_request")
+		return
+	}
+	active := provider.Snapshot()
+	if active == nil || active.Digest() != revision {
+		reject(w, 409, "metadata_revision_conflict")
+		return
+	}
+	doc, err := active.TranslationDocument(object, messages)
+	if err != nil {
+		metadataError(w, err, nil)
+		return
+	}
+	objects := map[string]json.RawMessage{object: doc}
+	published, err := rt.metadataProvider.SubmitAs(r.Context(), principal, revision, objects)
+	if err != nil {
+		metadataError(w, err, objects)
+		return
+	}
+	if !validMetadataRevision(published) {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	reply(w, http.StatusOK, map[string]string{"revision": published})
 }
 
 type catalogPublisher interface {

@@ -128,10 +128,33 @@ it('keeps read-only integrations free of key mutations and memberships', async (
   expect(screen.queryByRole('button', { name: /New integration|Rotate key|Revoke key|Webhooks|Roles/ })).toBeNull()
 })
 
-it('allows issuing a key without fetching the integration directory', async () => {
+it('hides issuance for an incomplete grant without key directory access', async () => {
   const { calls } = mount(() => Response.json(list), false, { admin: false, canRead: false, canCreate: true, canManage: false })
-  await userEvent.click(await screen.findByRole('button', { name: 'New integration' }))
-  expect(await screen.findByRole('dialog')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'New integration' })).toBeNull()
   expect(screen.queryByText('Albums')).toBeNull()
   expect(calls).not.toHaveBeenCalled()
+})
+
+it('keeps outgoing subscriptions independent of key editing and hides writes for a webhook reader', async () => {
+  const client = new QueryClient()
+  const rights = { admin: false, canCreate: true, canRead: true, canManage: true }
+  const calls = vi.fn(async (path: string) => {
+    if (path === hooks + '?keyId=' + id) return Response.json({ items: [
+      { id: subscription, keyId: id, object: 'Album', actions: ['create'], origin: 'https://receiver.example.org' },
+    ] })
+    if (path === '/api/web/records') return Response.json(catalog)
+    return Response.json(list)
+  })
+  vi.stubGlobal('fetch', calls)
+  const directory = (canReadHooks: boolean) =>
+    <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+      <Integrations {...props} {...rights} canReadHooks={canReadHooks} canEditHooks={false} />
+    </QueryClientProvider></I18nProvider>
+  const { rerender } = render(directory(false))
+  expect(await screen.findByRole('button', { name: 'Rotate key' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Outgoing webhooks' })).toBeNull()
+  rerender(directory(true))
+  await userEvent.click(await screen.findByRole('button', { name: 'Outgoing webhooks' }))
+  expect(await screen.findByText('https://receiver.example.org')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Add webhook|Delete webhook/ })).toBeNull()
 })

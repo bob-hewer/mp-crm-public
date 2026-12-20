@@ -23,7 +23,10 @@ test.beforeEach(async ({ iam, page }) => {
     const path = new URL(route.request().url()).pathname.slice('/api/web/records'.length)
     const send = (json: object) => route.fulfill({ json })
     switch (path) {
-      case '': return send({ revision: 'r', items: [{ object: 'Task', navigation: true, label: 'Tasks', actions }] })
+      case '': return send({ revision: 'r', items: [
+        { object: 'Task', navigation: true, label: 'Tasks', actions },
+        ...['Booking', 'PlanningResource', 'Occupancy'].map(object => ({ object, navigation: false, actions: ['read'] })),
+      ] })
       case '/Task/schema': return send(schema)
       case '/Task/views': return send({ items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false })
       case '/Task/capabilities': return send({ revision: 'r', items: [{ id, version: 3, actions }] })
@@ -62,6 +65,24 @@ test('loads the visible month, uses a source continuation and starts a fresh ran
   await expect(page.getByText('Continuation', { exact: true })).toHaveCount(0)
 })
 
+test('calendar without booking permission keeps tasks and hides resource planning', async ({ page }) => {
+  let categories = 0
+  await page.route('**/api/web/records/ResourceSection/query', route => {
+    categories++
+    return route.fulfill({ json: { items: [] } })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object: 'Task', navigation: true, actions },
+      ...['PlanningResource', 'ResourceSection'].map(object => ({ object, navigation: false, serviceOnly: true, actions: ['read'] }))],
+  } }))
+  await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: { scope, items: [], sources: [{}] } }))
+  await page.goto('/crm/Task')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Today', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Planning', exact: true })).toHaveCount(0)
+  expect(categories).toBe(0)
+})
+
 test('checks resource availability and submits a versioned booking', async ({ page }) => {
   let booking: object | undefined
   await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: { scope, items: [], sources: [{}] } }))
@@ -94,21 +115,31 @@ test('checks resource availability and submits a versioned booking', async ({ pa
 
 test('the calendar section uses authorized sources from Shell and opens the event card', async ({ page }) => {
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-    { object: 'Task', navigation: false, serviceOnly: true, label: 'Tasks', actions },
+    { object: 'Task', navigation: false, serviceOnly: true, label: 'Tasks', actions, openCard: 'dialog' },
     { object: 'TaskList', navigation: false, serviceOnly: true, actions },
     { object: 'Order', navigation: true, tasksEnabled: true, label: 'Orders', actions },
     { object: 'Project', navigation: true, tasksEnabled: true, label: 'Projects', actions },
   ] } }))
-  for (const object of ['Order', 'Project']) {
+  for (const object of ['Order', 'Project', 'TaskList']) {
     await page.route('**/api/web/records/' + object + '/schema', route => route.fulfill({ json: {
       ...schema, object, views: { calendarEnabled: false },
     } }))
   }
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/TaskList/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id: resource, version: 1, actions }],
+  } }))
   await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
     items: [{ id: resource, version: 1, values: { name: 'Production', private: true } }],
   } }))
   await page.route('**/api/web/tasks/query', route => {
-    const { scope, object, id: list, from, fields } = route.request().postDataJSON()
+    expect(route.request().method()).toBe('POST')
+    const query = route.request().postDataJSON()
+    const { scope, object, id: list, from, fields } = query
+    if (scope === 'subtree') {
+      expect(query).toEqual({ scope: 'subtree', id, offset: 0, includeTotal: true })
+      return route.fulfill({ json: { items: [], total: 0 } })
+    }
     if (scope === 'all') return route.fulfill({ json: { items: [] } })
     if (scope === 'list') expect(list).toBe(resource)
     else expect(['Order', 'Project']).toContain(object)
@@ -133,10 +164,90 @@ test('the calendar section uses authorized sources from Shell and opens the even
   await toggle.click()
   await expect(event).toBeHidden()
   await toggle.click()
-  await page.route('**/api/web/records/Task/**', route => route.fulfill({ status: 404, json: { error: 'not_found' } }))
-  await event.click()
+  await page.route('**/api/web/records/Task/layouts/compact', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Task/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
+  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({
+    type: 'ready', selection: 1, cursor: 1, page: {
+      items: [{ id, version: 3, values: { name: 'Team call' } }], order: [id], total: 1, nextCursor: '',
+    },
+  }))))
+  await page.route('**/api/web/tasks/contexts', route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({ id, offset: 0 })
+    return route.fulfill({ json: { items: [] } })
+  })
+  // The dialog opens before the task's own context and subtree reads finish.
+  const [contexts, subtree] = await Promise.all([
+    page.waitForResponse('**/api/web/tasks/contexts'),
+    page.waitForResponse(response => response.url().endsWith('/api/web/tasks/query') &&
+      response.request().postDataJSON().scope === 'subtree'),
+    event.click(),
+  ])
+  expect(contexts.status()).toBe(200)
+  expect(subtree.status()).toBe(200)
   await expect(page).toHaveURL('/crm/Task/record/' + id)
+  await expect(page.getByRole('dialog', { name: 'Record', exact: true })).toBeVisible()
 })
+
+for (const modules of [['crm', 'tasks'], ['tasks'], ['crm'], []]) {
+  const label = modules.join(', ') || 'none'
+  const crm = modules.includes('crm')
+  const tasks = modules.includes('tasks')
+  async function workspace(page: import('@playwright/test').Page) {
+    await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+      workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+      canManage: false, adminActions: Object.fromEntries(modules.map(key => [key, ['read']])),
+    } }))
+    // Even a previously loaded catalog cannot authorize disabled modules.
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+      { object: 'Task', navigation: false, serviceOnly: true, actions },
+      { object: 'TaskList', navigation: false, serviceOnly: true, actions },
+      { object: 'Meeting', navigation: true, label: 'Meetings', actions },
+    ] } }))
+  }
+  test('module grants filter menu and calendar sources · ' + label, async ({ page }) => {
+    await workspace(page)
+    await page.route('**/api/web/records/Meeting/schema', route => route.fulfill({ json: { ...schema, object: 'Meeting' } }))
+    await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
+      items: [{ id: resource, version: 1, values: { name: 'Production' } }],
+    } }))
+    await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+    await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: { scope, items: [], sources: [{}] } }))
+    const rail = page.locator('[data-shell=rail]')
+    const menu = page.locator('[data-shell=menu]')
+    const denied = page.getByText('Access denied or the item is no longer available')
+    await page.goto('/crm/calendar')
+    if (!modules.length) await expect(denied).toBeVisible()
+    else {
+      await expect(menu.getByRole('checkbox')).toHaveCount(modules.length)
+      await expect(page.getByRole('button', { name: 'Calendar settings' })).toBeVisible()
+    }
+    await expect(menu.getByRole('checkbox', { name: 'Meetings' })).toHaveCount(Number(crm))
+    await expect(menu.getByRole('checkbox', { name: 'Production' })).toHaveCount(Number(tasks))
+    await expect(rail.getByRole('button', { name: 'CRM', exact: true })).toHaveCount(Number(crm))
+    await expect(rail.getByRole('button', { name: 'Tasks', exact: true })).toHaveCount(Number(tasks))
+    await expect(rail.getByRole('button', { name: 'Calendar', exact: true })).toHaveCount(Number(crm || tasks))
+  })
+  if (tasks && !crm) test('tasks-only access rejects a direct CRM task list even with a cached catalog', async ({ page }) => {
+    await workspace(page)
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+      { object: 'Task', navigation: false, serviceOnly: true, actions: [...actions, 'create'] },
+      { object: 'Meeting', navigation: true, label: 'Meetings', actions, tasksEnabled: true },
+    ] } }))
+    await page.goto('/crm/tasks/crm-Meeting')
+    await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+    await expect(page.locator('[data-shell=menu]')).not.toContainText('Meetings')
+    await expect(page.getByRole('textbox', { name: 'Add task' })).toHaveCount(0)
+  })
+  for (const [key, path] of [['crm', '/crm/Meeting'], ['tasks', '/crm/tasks']]) {
+    if (modules.includes(key)) continue
+    test('module grants reject a direct link to ' + path + ' · ' + label, async ({ page }) => {
+      await workspace(page)
+      await page.goto(path)
+      await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+    })
+  }
+}
 
 test('a saved calendar keeps its filter, point mapping, period and option colors after reload', async ({ page }) => {
   const filter = { field: 'name', op: 'eq', value: 'Session' }
@@ -198,6 +309,27 @@ async function useMeetingCalendar(page: import('@playwright/test').Page) {
   await page.route('**/api/web/records/Meeting/capabilities', route =>
     route.fulfill({ json: { revision: 'r', items: [{ id, version: 3, actions }] } }))
 }
+
+test('the weekly calendar follows the user locale and time zone independently of the rolling task period', async ({ page }) => {
+  await useMeetingCalendar(page)
+  // UTC is already Sunday, Los Angeles is still on Saturday.
+  await page.clock.setFixedTime(new Date('2026-03-08T01:00:00Z'))
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: { firstDayOfWeek: 'monday' } },
+    personal: { revision: 3, values: { firstDayOfWeek: 'sunday', timeZone: 'America/Los_Angeles',
+      taskNavigation: { weekStart: 'today' }, calendar: { display: { period: 'week', startHour: 8, endHour: 18 } } } },
+    canManage: false,
+  } }))
+  const weeks: object[] = []
+  await page.route('**/api/web/presentation/calendar', route => {
+    weeks.push(route.request().postDataJSON())
+    return route.fulfill({ json: { scope, items: [], sources: [{}] } })
+  })
+  await page.goto('/crm/calendar')
+  await expect.poll(() => weeks.at(-1)).toMatchObject({ timeZone: 'America/Los_Angeles', from: '2026-03-01', to: '2026-03-08' })
+  await page.getByRole('button', { name: 'Next week' }).click()
+  await expect.poll(() => weeks.at(-1)).toMatchObject({ from: '2026-03-08', to: '2026-03-15' })
+})
 
 test('a calendar restored with a duration and an all-day flag shows the event in the all-day row', async ({ page }) => {
   await useMeetingCalendar(page)

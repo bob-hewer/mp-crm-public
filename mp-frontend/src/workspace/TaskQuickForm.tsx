@@ -4,7 +4,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Temporal } from 'temporal-polyfill'
 import type { RecordValues } from '../records'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
-import { rangeSeparator } from '../ui/calendar-values'
+import { rangeSeparator, startOfCalendarWeek } from '../ui/calendar-values'
 import { CardPriority } from '../ui/card/CardPriority'
 import { CardSchedule, emptySchedule, type ScheduleValue } from '../ui/card/CardSchedule'
 import { useCardChoiceLabels } from '../ui/card/card-choice-messages'
@@ -65,7 +65,7 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
   const text = (name: string) => i18n._('tasks.' + name)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const card = useCardChoiceLabels(locale)
-  const { timeZone } = useContext(PreferencesContext)
+  const { timeZone, firstDayOfWeek } = useContext(PreferencesContext)
   const [expanded, expand] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -132,7 +132,8 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
   }
   function schedule(day: string) {
     const today = Temporal.Now.plainDateISO(timeZone)
-    const date = today.add({ days: day === 'today' ? 0 : day === 'tomorrow' ? 1 : 8 - today.dayOfWeek }).toString()
+    const date = (day === 'nextWeek' ? startOfCalendarWeek(today, firstDayOfWeek).add({ weeks: 1 }) :
+      today.add({ days: day === 'today' ? 0 : 1 })).toString()
     applyDates({ ...dates, allDay: true, range: date + rangeSeparator + date })
   }
   return <div ref={host} className="min-w-0">

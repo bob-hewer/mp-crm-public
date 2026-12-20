@@ -39,12 +39,16 @@ func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 			}
 			continue
 		}
-		if key == "includeTotal" {
+		if key == "includeTotal" || key == "deadlineWeek" {
 			include, ok := v.(bool)
 			if !ok {
 				return q, records.ErrInvalid
 			}
-			q.IncludeTotal = include
+			if key == "deadlineWeek" {
+				q.DeadlineWeek = include
+			} else {
+				q.IncludeTotal = include
+			}
 			continue
 		}
 		n, ok := v.(json.Number)
@@ -73,6 +77,38 @@ func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 	return q, nil
 }
 
+func takeBookingBacklog(m map[string]any) (bool, error) {
+	raw, exists := m["bookingBacklog"]
+	if !exists {
+		return false, nil
+	}
+	value, ok := raw.(bool)
+	if !ok {
+		return false, records.ErrInvalid
+	}
+	delete(m, "bookingBacklog")
+	return value, nil
+}
+
+func takeRebooking(m map[string]any) (*records.Rebooking, error) {
+	raw, exists := m["rebook"]
+	if !exists {
+		return nil, nil
+	}
+	delete(m, "rebook")
+	return decodeRebooking(raw)
+}
+
+func decodeRebooking(raw any) (*records.Rebooking, error) {
+	choice, _ := raw.(map[string]any)
+	booking, ok := decodeVersionedID(choice["booking"])
+	performer, valid := decodeVersionedID(choice["performer"])
+	if len(choice) != 2 || !ok || !valid {
+		return nil, records.ErrInvalid
+	}
+	return &records.Rebooking{Booking: booking, Performer: performer}, nil
+}
+
 func decodeTaskChanges(body map[string]any) ([]tasks.Edit, error) {
 	raw, _ := body["changes"].([]any)
 	if len(body) != 1 || len(raw) > records.MaxRequestRecords {
@@ -84,11 +120,19 @@ func decodeTaskChanges(body map[string]any) ([]tasks.Edit, error) {
 		pair := m["values"]
 		delete(m, "values")
 		values, _ := pair.(map[string]any)
+		backlog, err := takeBookingBacklog(m)
+		if err != nil {
+			return nil, err
+		}
+		rebook, err := takeRebooking(m)
+		if err != nil {
+			return nil, err
+		}
 		who, ok := decodeVersionedID(m)
 		if !ok {
 			return nil, records.ErrInvalid
 		}
-		edits = append(edits, tasks.Edit{ID: who.ID, Version: who.Version, Values: values})
+		edits = append(edits, tasks.Edit{ID: who.ID, Version: who.Version, Values: values, BookingBacklog: backlog, Rebook: rebook})
 	}
 	if !tasks.ValidEdits(edits) {
 		return nil, records.ErrInvalid
