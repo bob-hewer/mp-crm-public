@@ -19,7 +19,7 @@ export const catalog = z.object({
   revision: z.string(),
   items: z.array(z.object({
     object: objectKey, label: z.string().optional(), navigation: z.boolean(), tasksEnabled: z.boolean().optional(),
-    bookingEnabled: z.boolean().optional(), serviceOnly: z.boolean().optional(), actions: z.string().array(),
+    personalListsOnly: z.boolean().optional(), bookingEnabled: z.boolean().optional(), serviceOnly: z.boolean().optional(), actions: z.string().array(),
     translations: z.record(z.string(), z.object({ label: z.string().optional(), pluralLabel: z.string().optional() })).optional(),
     pluralLabel: z.string().optional(), icon: z.string().optional(), color: catalogColor.optional(),
   })),

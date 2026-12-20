@@ -4372,15 +4372,20 @@ test('field and section menus edit one creation setting across placements', asyn
   let allowCreate = false
   const saved: unknown[] = []
   const owner = () => ({ ...schema, revision, fields: { ...fields,
-    people: { ...peopleField, allowCreateEditable: true, settings: { ...peopleField.settings, allowCreate } },
+    people: { ...peopleField, inverseField: 'owner', createTargets: allowCreate ? ['Person'] : [], allowCreateEditable: true, settings: { ...peopleField.settings, allowCreate } },
   } })
   const field = { type: 'relation_many', settings: { label: 'People', allowCreate, description: 'Address book' } }
-  const relations = { people: { targets: ['Person'] } }
+  const relations = { people: { targets: ['Person'], inverseOf: 'owner' } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [
     { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
   ] } }))
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
-    ...schema, revision, object: 'Person', fields: { name: fields.name },
+    ...schema, revision, object: 'Person', fields: { name: fields.name,
+      owner: { type: 'parent', relation: 'parent', targets: ['Order', 'Project'], multiple: false, create: true, update: true,
+        attributes: [{ key: 'ownerId', role: 'id', kind: 'uuid', sortable: false },
+          { key: 'ownerParentType', role: 'type', kind: 'text', sortable: false },
+          { key: 'ownerName', role: 'name', kind: 'text', sortable: false }] },
+    },
   } }))
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner() }))
   await page.route('**/api/web/admin/metadata', route => {
@@ -4442,6 +4447,10 @@ test('field and section menus edit one creation setting across placements', asyn
     people: { ...field, settings: { ...field.settings, allowCreate: true } },
   } } } }])
   await expect(section.getByRole('button', { name: 'Create', exact: true })).toBeVisible()
+  await editLayout(page)
+  await cell.hover()
+  await cell.locator('[data-layout-menu=field]').click()
+  await expect(toggle).toBeChecked()
 })
 
 for (const restriction of ['field', 'inverse'] as const) {
@@ -4682,7 +4691,7 @@ async function memberCardRoutes(page: Page, defaults = {}, object = 'Person') {
   return () => values
 }
 
-for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
+for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as const) {
   test('opens the configured related create card from ' + view, async ({ page }) => {
     const preview = await memberCardRoutes(page, { note: 'Default note', stage: 'new' })
     const single = view === 'one'
@@ -4695,7 +4704,15 @@ for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
         { key: 'personName', role: 'name', kind: 'text', sortable: false },
       ] } }
     const owner = { ...schema, fields: { ...fields, people } }
+    const polymorphic = view === 'parent' || view === 'parents'
     const orders = { ...peopleField, targets: ['Order'], settings: { label: 'Orders' }, inverseField: 'people',
+      ...polymorphic && { targets: ['Order', 'Project'], inverseField: undefined, relation: view,
+        type: view === 'parent' ? 'parent' : 'parent_many', multiple: view === 'parents',
+        attributes: [
+          { key: 'orderId', role: 'id', kind: 'uuid', sortable: false },
+          { key: 'orderName', role: 'name', kind: 'text', sortable: false },
+          { key: 'orderParentType', role: 'type', kind: 'text', sortable: false },
+        ].map(a => view === 'parent' ? a : { ...a, key: a.key + 's', kind: 'json' }) },
       ...view === 'rows' && { type: 'relation', relation: 'one', multiple: false, attributes: [
         { key: 'orderId', role: 'id', kind: 'uuid', sortable: false },
         { key: 'orderName', role: 'name', kind: 'text', sortable: false },
@@ -4714,7 +4731,7 @@ for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
     await page.route('**/api/web/records/Order/layouts/' + (draft ? 'create' : 'compact'), route => route.fulfill({ json: {
       schema: owner, layout: { revision: 'r', version: 1, fields: ['name', 'people'], content: [{
         title: 'Details', groups: [{ ...base, rows: [['name'], ['people']],
-          settings: single ? {} : { people: { units: 4, relationView: draft ? 'tags' : view } } }],
+          settings: single ? {} : { people: { units: 4, relationView: draft || polymorphic ? 'tags' : view } } }],
       }] },
     } }))
     await page.route('**/api/web/records/Person/layouts/create', route => route.fulfill({ json: {
@@ -4765,6 +4782,8 @@ for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
     await expect(modal.locator('[data-placement=other]')).toHaveCount(0)
     await expect(modal.locator('[data-placement=orders]')).toContainText('Source order')
     if (draft) expect(preview()).toEqual({ name: 'New person' })
+    else if (view === 'parent') expect(preview()).toMatchObject({ orderId: id, orderParentType: 'Order' })
+    else if (view === 'parents') expect(preview()).toMatchObject({ orders: [{ id, parentType: 'Order' }] })
     else expect(preview()).toMatchObject(view === 'rows' ? { orderId: id } : { orders: [{ id }] })
     const title = modal.getByRole('textbox', { name: 'Subject' })
     if (view === 'rows') await title.fill('New person')

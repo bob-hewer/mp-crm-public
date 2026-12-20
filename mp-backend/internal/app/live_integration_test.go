@@ -109,6 +109,9 @@ func testLiveRelationTable(t *testing.T, web recordHTTPFixture, original, replac
 		return result
 	}
 	row = switchTarget(replacement)
+	// The assignment advanced the replacement tag's inverse collection.
+	replacement = web.get("Tag", replacement.ID)
+	assertLinks(t, replacement, "lineItems", map[string]string{row.ID: "Alpha"})
 	web.call("PATCH", web.recordsPath("Tag")+"/"+replacement.ID, body{"version": replacement.Version, "values": body{"name": "Renamed"}}, 200, nil)
 	if updated := receive("update", replacement.ID, "Renamed"); updated.Version != row.Version || updated.ID != row.ID {
 		t.Fatal("renaming the target changed the source", updated)

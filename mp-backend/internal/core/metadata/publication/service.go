@@ -106,6 +106,9 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	if len(c.InlineChoiceObjects()) != 0 || len(c.UnnamedFieldCatalogs()) != 0 {
 		return fmt.Errorf("%w: choice catalog upgrade", ErrMigrationRequired)
 	}
+	if c.MissingInverseFields() {
+		return fmt.Errorf("%w: polymorphic inverse fields", ErrMigrationRequired)
+	}
 	c = c.WithSourceFiles(src.prior)
 	// Verify the exact candidate, including the semantic transition if a
 	// different definition has been prepared since the last publication.
@@ -168,6 +171,10 @@ func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error)
 	c, changes, err := src.publicationInputs()
 	if err != nil {
 		return nil, fmt.Errorf("load CRM definitions: %w", err)
+	}
+	c, err = src.completeInverses(c, nil, &changes)
+	if err != nil {
+		return nil, err
 	}
 	var expected string
 	if active := s.active.Load(); active != nil {

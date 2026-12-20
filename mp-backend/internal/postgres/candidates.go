@@ -87,7 +87,7 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 		return "", t.ruleError
 	}
 	required := t.relationFilter(owner, key, target)
-	inverse := t.relationFilter(target, b.InverseField, owner)
+	inverse := t.relationFilter(target, b.InverseFor(target), owner)
 	if owner == "Task" && (key == "relatedTasks" || key == "predecessors" || key == "successors") {
 		plan.from += " AND o.id<>" + addArg(&plan.args, ref.ID) + "::uuid"
 	}
@@ -156,6 +156,9 @@ func (t *recordTx) candidateWriteScope(object, field string, plan *selection) er
 		}
 		var masks []string
 		for _, m := range []metadata.RowScopes{metadata.ScopeAll, metadata.ScopeAll | metadata.ScopeOwn, metadata.ScopeAll | metadata.ScopeGroup, metadata.AnyScope} {
+			if object == "TaskList" && t.checkFields(object, d, action, m|metadata.ScopePersonalList, []string{field}) == nil {
+				masks = append(masks, fmt.Sprint(m|metadata.ScopePersonalList))
+			}
 			if t.checkFields(object, d, action, m, []string{field}) == nil {
 				masks = append(masks, fmt.Sprint(m))
 			}

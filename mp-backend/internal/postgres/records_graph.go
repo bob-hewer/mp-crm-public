@@ -331,8 +331,9 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 	}
 	g.touchRuleInput(e, local)
 	g.changed[owner] = true
-	if b.InverseField != "" {
-		g.touchRuleInput(endpoint{target, b.InverseField}, local)
+	binding, _ := g.t.cat.RelationBinding(owner.Object, b.OwnerField)
+	if key := binding.InverseFor(target.Object); key != "" {
+		g.touchRuleInput(endpoint{target, key}, local)
 		g.changed[target] = true
 	}
 	if b.OwnerCardinality == "one" || b.OwnerCardinality == "parent" {
@@ -418,8 +419,9 @@ func (g *recordGraph) planRelations(edits ...records.MembershipEdit) (relationPl
 	}
 	for pair := range g.edges {
 		touched[pair.owner] = true
-		if b, _ := g.t.cat.RelationBinding(pair.owner.anchor.Object, pair.owner.field); b.InverseField != "" {
-			touched[endpoint{pair.target, b.InverseField}] = true
+		b, _ := g.t.cat.RelationBinding(pair.owner.anchor.Object, pair.owner.field)
+		if key := b.InverseFor(pair.target.Object); key != "" {
+			touched[endpoint{pair.target, key}] = true
 		}
 	}
 	return relationPlan{fks: fks, touched: touched, deltas: deltas, submitted: submitted}, nil
@@ -608,8 +610,8 @@ func (g *recordGraph) planFKs(touched map[endpoint]bool, deltas membershipDeltas
 		b, _ := t.cat.RelationBinding(ep.anchor.Object, ep.field)
 		touched[ep] = true
 		address := ep
-		if b.InverseField != "" && next.ID != "" {
-			inverse := endpoint{next, b.InverseField}
+		if key := b.InverseFor(next.Object); key != "" && next.ID != "" {
+			inverse := endpoint{next, key}
 			touched[inverse] = true
 			if _, direct := g.scopes[ep]; !direct && !deltas[ep][next] {
 				if _, ok := g.scopes[inverse]; ok {
@@ -632,8 +634,8 @@ func (g *recordGraph) planFKs(touched map[endpoint]bool, deltas membershipDeltas
 			if prior == next {
 				continue
 			}
-			if b.InverseField != "" {
-				oldEndpoint := endpoint{prior, b.InverseField}
+			if key := b.InverseFor(prior.Object); key != "" {
+				oldEndpoint := endpoint{prior, key}
 				// Changing the owning FK explicitly releases its previous target.
 				// An inverse addition alone cannot take a child from another parent.
 				if next.ID != "" && address != ep {

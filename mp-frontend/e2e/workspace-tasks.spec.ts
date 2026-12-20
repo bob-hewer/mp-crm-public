@@ -1181,7 +1181,7 @@ test('the task menu creates a private list, separates CRM actions and applies th
   const lists: { id: string; version: number; values: { name: string; private: boolean } }[] = []
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, actions },
-    { object: 'TaskList', navigation: false, serviceOnly: true, actions: [...actions, 'delete'] },
+    { object: 'TaskList', navigation: false, serviceOnly: true, personalListsOnly: true, actions: [...actions, 'delete'] },
     { object: 'Deal', navigation: true, label: 'Contracts', tasksEnabled: true, actions },
   ] } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema,
@@ -1208,6 +1208,7 @@ test('the task menu creates a private list, separates CRM actions and applies th
   const week = page.waitForRequest(req => req.url().endsWith('/tasks/query') && req.postDataJSON().weekStart === 'today')
   await page.getByRole('menuitem', { name: 'From today' }).click()
   expect((await week).postDataJSON()).toMatchObject({ scope: 'week', timeZone: expect.any(String) })
+  await expect(group('Shared').getByRole('button', { name: /Create/ })).toHaveCount(0)
   await page.getByRole('tab', { name: 'Week' }).click()
   await expect(page.getByRole('button', { name: 'From today', pressed: true })).toBeVisible()
   await page.reload()

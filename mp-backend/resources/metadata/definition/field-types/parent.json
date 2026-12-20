@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 3,
+  "RevisionVersion": 4,
   "relation": "parent",
   "attributes": [
     {
@@ -79,6 +79,9 @@
     },
     "allowCreate": {
       "kind": "boolean"
+    },
+    "disabledCreateTargets": {
+      "kind": "textList"
     }
   }
 }

@@ -19,6 +19,7 @@ import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import { caption, manager, managerCaptions, policy, type Grant, type ObjectSummary } from './builder-model'
 import { quiet, useSubject } from './runtime'
 import { identityObjects } from './settings-navigation'
+import { taskManagement } from './task-management'
 import { taskModuleObjects } from './task-model'
 import { factoryCaptions, factoryFieldCaption, objectKey } from './schema'
 
@@ -99,7 +100,7 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
   const edited = Object.keys(policies).length > 0
   const dirty = edited || JSON.stringify(definition) !== JSON.stringify(snapshot.definition)
   function change(object: string, draft: AccessDraft) {
-    setDrafts({ ...drafts, [object]: draft })
+    setDrafts(current => ({ ...current, [object]: draft }))
   }
   const save = useMutation({
     ...quiet,
@@ -132,7 +133,7 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
           objects.isLoading ? <ShellLoading>{t('loading')}</ShellLoading> :
           <RoleObjects dark={dark} section={name} snapshot={snapshot} drafts={drafts} objects={objects.data}
             selected={selected[name] ?? ''} choose={key => choose({ ...selected, [name]: key })}
-            change={readOnly ? undefined : change} />)}
+            change={locked ? undefined : change} />)}
       </Tabs.Panel>)}
     </Tabs.Root>
     {save.isError && <Failure dark={dark} error={save.error} reload={() => prompt(true)} />}
@@ -192,21 +193,27 @@ function RoleObjects({ dark, section, snapshot, drafts, change, objects, selecte
   const keys = Object.keys(snapshot.policies).filter(key =>
     (identityObjects.has(key) ? 'settings' : taskModuleObjects.has(key) ? 'tasks' : 'crm') === section).sort()
   if (!keys.length) return section === 'settings' ? null : <p>{i18n._('identity.empty')}</p>
+  const items = new Map(objects?.map(item => [item.key, item]))
+  if (section !== 'settings') {
+    const management = section === 'tasks' ? taskManagement(snapshot.roleId, snapshot.policies, drafts, name =>
+      name === 'TaskList' || name === 'TaskFolder' ? i18n._('identity.matrix.' + name) :
+        factoryCaptions(name, i18n.locale)?.pluralLabel || name, change) : undefined
+    const records = section === 'tasks' ? keys.filter(key => key === 'Task') : keys
+    return <AccessMatrix dark={dark} heading={b('object')} management={management} rows={records.map(object => {
+      const item = items.get(object)
+      const policy = snapshot.policies[object]
+      return {
+        key: object, role: snapshot.roleId, object, item, baseline: drafts[object]?.baseline ?? policy.grants,
+        name: item ? caption(item) : factoryCaptions(object, i18n.locale)?.label || object,
+        policy: { ...policy, grants: drafts[object]?.grants ?? policy.grants },
+        change: change && (next => change(object, next)),
+      }
+    })} />
+  }
   const key = keys.includes(selected) ? selected : keys[0]
   const current = snapshot.policies[key]
   const grants = drafts[key]?.grants ?? current.grants
-  const items = new Map(objects?.map(item => [item.key, item]))
   const item = items.get(key)
-  if (section === 'crm') return <AccessMatrix dark={dark} heading={b('object')} rows={keys.map(object => {
-    const item = items.get(object)
-    const policy = snapshot.policies[object]
-    return {
-      key: object, role: snapshot.roleId, object, item, baseline: drafts[object]?.baseline ?? policy.grants,
-      name: item ? caption(item) : factoryCaptions(object, i18n.locale)?.label || object,
-      policy: { ...policy, grants: drafts[object]?.grants ?? policy.grants },
-      change: change && (next => change(object, next)),
-    }
-  })} />
   return <section className="grid min-w-0 gap-3">
     <Choice dark={dark} label={b('object')} items={keys} value={key} change={choose}
       display={name => {

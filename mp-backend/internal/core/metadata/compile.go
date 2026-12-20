@@ -343,6 +343,17 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 		if err := validateRelation(d.Objects, o.Relations, key, ft.Relation); err != nil {
 			return nil, fmt.Errorf("field %q: %w", key, err)
 		}
+		if disabled := field.Settings["disabledCreateTargets"]; disabled != nil && (ft.Relation == "parent" || ft.Relation == "parents") {
+			var targets []string
+			if err := json.Unmarshal(disabled, &targets); err != nil {
+				return nil, err
+			}
+			for _, target := range targets {
+				if !slices.Contains(o.Relations[key].Targets, target) {
+					return nil, AtSourcePath(settingsPath+"/disabledCreateTargets", InvalidSetting("invalid_choice", nil, fmt.Errorf("creation restriction outside relation targets")))
+				}
+			}
+		}
 		for _, template := range ft.Attributes {
 			attr := Attribute{Key: key + template.Suffix, Field: key, Role: template.Role, Kind: template.Kind, Storage: template.Storage}
 			if len(attr.Key) > maxIdentifierBytes {
