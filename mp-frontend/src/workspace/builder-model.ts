@@ -102,7 +102,7 @@ export function withSetting(settings: Settings, key: string, value: Settings[str
 export function localField(descriptor: Manager['fieldTypes'][number], name: string, settings: Settings, update: boolean): FieldInfo | undefined {
   const { key: type, composition } = descriptor
   if (!composition || !composition.attributes.length || composition.attributes.some(attr => !attr.role)) return
-  // The currency code can be incomplete while its setting is being typed. Intl only accepts three letters.
+  // A previously saved draft may have an incomplete code from the old free-text input.
   if (type === 'currency' && typeof settings.currency === 'string' && !/^[A-Za-z]{3}$/.test(settings.currency)) {
     settings = withSetting(settings, 'currency', undefined)
   }

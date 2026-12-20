@@ -407,6 +407,38 @@ async function configureOrders(page: Page, ids: string[] = []) {
   ] } }))
 }
 
+test('manual currency input in a workflow uses the shared list and can clear an optional amount', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await configureOrders(page)
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: { availableCurrencies: ['USD', 'EUR'], defaultCurrency: 'EUR' } },
+    personal: { revision: 0, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
+    { key: 'charge', label: 'Charge order', object, scope: 'object', placements: ['button'], version: 1,
+      parameters: { price: { kind: 'json', component: 'currency', label: 'Price' } } },
+  ] } }))
+  const previews: unknown[] = []
+  await page.route('**/api/web/actions/charge/preview', route => {
+    previews.push(route.request().postDataJSON())
+    return route.fulfill({ json: { version: 1 } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'Charge order' }).click()
+  const unit = page.getByRole('combobox', { name: 'Currency' })
+  const amount = page.getByRole('textbox', { name: 'Price' })
+  await expect(unit).toHaveText('€')
+  await unit.click()
+  await expect(page.getByRole('option')).toHaveCount(2)
+  await page.getByRole('option', { name: /USD/ }).click()
+  await amount.fill('6.50')
+  await page.getByRole('button', { name: 'Check inputs' }).click()
+  await expect.poll(() => previews).toEqual([{ values: { price: { value: '6.50', currency: 'USD' } } }])
+  await amount.clear()
+  await page.getByRole('button', { name: 'Check inputs' }).click()
+  await expect.poll(() => previews.at(1)).toEqual({})
+})
+
 test('a task move prompts the initiator for the destination list and stage, then reports its pinned step name', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await configureOrders(page)

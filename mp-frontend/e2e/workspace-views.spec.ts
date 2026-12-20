@@ -314,6 +314,52 @@ test('inline table editing preserves the rendered text and saves canonical conta
   }
 })
 
+test('a currency excluded from manual choices stays visible in the table and card during another edit', async ({ page }) => {
+  const price = { ...fields.name, type: 'currency', settings: { label: 'Price', defaultCurrency: 'EUR' }, attributes: [
+    { key: 'priceValue', role: 'value', kind: 'decimal', sortable: true },
+    { key: 'priceCurrency', role: 'currency', kind: 'text', sortable: true },
+  ] }
+  const row = { id, version: 1, values: { name: 'First', priceValue: '13.50', priceCurrency: 'EUR' } }
+  const writes: unknown[] = []
+  await columnWorkspace(page, { availableCurrencies: ['RUB', 'USD'], defaultCurrency: 'USD',
+    'recordViews.Order': { tabs: { table: { visibleFields: ['name', 'price'] } } } })
+  await page.route('**/api/web/records/Order/schema', route =>
+    route.fulfill({ json: { ...schema, fields: { name: fields.name, price } } }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let count = 0
+    socket.onMessage(message => {
+      if ('field' in JSON.parse(String(message))) return
+      socket.send(JSON.stringify({ type: count ? 'update' : 'ready', selection: ++count, cursor: count,
+        page: { items: [row], order: [id], total: 1, nextCursor: '' } }))
+    })
+  })
+  await page.route('**/api/web/records/Order/' + id, route => {
+    const body = route.request().postDataJSON()
+    writes.push(body)
+    row.version++
+    Object.assign(row.values, body.values)
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/Order')
+  await expect(page.getByRole('cell', { name: '13.50 EUR' })).toBeVisible()
+  await page.getByRole('link', { name: 'First' }).click()
+  const card = page.locator('[data-record-panel]')
+  const unit = card.getByRole('combobox', { name: 'Currency' })
+  await expect(card.getByRole('textbox', { name: 'Price' })).toHaveValue('13.50')
+  await expect(unit).toHaveText('€')
+  await expect(unit).toHaveAccessibleDescription(/EUR/)
+  await unit.click()
+  await expect(page.getByRole('option')).toHaveCount(2)
+  await expect(page.getByRole('option', { name: /EUR/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
+  await title.fill('Updated')
+  await title.press('Enter')
+  await expect.poll(() => writes).toEqual([{ version: 1, values: { name: 'Updated' } }])
+  await expect(card.getByRole('textbox', { name: 'Price' })).toHaveValue('13.50')
+  await expect(unit).toHaveText('€')
+})
+
 test('docking a card keeps covered phone and URL cells in the live projection', async ({ page }) => {
   await page.setViewportSize({ width: 1460, height: 900 })
   const values = { name: 'First', email: 'mail@example.org', integer: 123, phone: '+12025550129', url: 'https://example.org' }

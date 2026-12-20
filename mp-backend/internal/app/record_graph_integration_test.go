@@ -420,7 +420,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		"BatchItem": batchItemDefinition(t, 0, "memo"),
 		"BatchLink": json.RawMessage(`{"settings":{"indexes":{"groups":[{"fields":["item","name"],"unique":true}]}},"fields":{"item":{"type":"relation"}},"relations":{"item":{"targets":["BatchItem"]}}}`),
 		"Team":      json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
-		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"markers":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"markers":{"targets":["Tag"]}}}`),
+		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency","settings":{"defaultCurrency":"USD"}},"team":{"type":"relation"},"markers":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"markers":{"targets":["Tag"]}}}`),
 		"Tag":       json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"markers"}}}`),
 	}}, 200, nil)
 	groupID, revision := checkIndexManager(t, web, "memo")
@@ -472,6 +472,44 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	if _, err := db.OpenJobs(ctx); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("currency defaults only guide manual entry", func(t *testing.T) {
+		web, public := web, public
+		web.T, public.T = t, t
+		var schema struct {
+			Fields map[string]records.FieldDescription
+		}
+		web.call("GET", web.recordsPath("Ticket")+"/schema", nil, 200, &schema)
+		if got := string(schema.Fields["budget"].Settings["defaultCurrency"]); got != `"USD"` {
+			t.Fatalf("missing field default in browser schema: %q", got)
+		}
+		var publicSchema struct {
+			Fields map[string]records.FieldDescription
+		}
+		public.call("GET", public.recordsPath("Ticket")+"/schema", nil, 200, &publicSchema)
+		if publicSchema.Fields["budget"].Settings["defaultCurrency"] != nil {
+			t.Fatal("integration schema included a browser-only hint")
+		}
+		var ticket records.Row
+		path := public.recordsPath("Ticket")
+		public.call("POST", path, objectMap{"values": objectMap{"name": "Travel", "budgetValue": "4.25", "budgetCurrency": "EUR"}}, 201, &ticket)
+		web.call("PUT", "/api/web/admin/workspace", objectMap{"formatVersion": 1, "revision": 0, "values": objectMap{
+			"availableCurrencies": []string{"USD", "RUB"}, "defaultCurrency": "RUB",
+		}}, 200, nil)
+		web.call("PATCH", web.recordsPath("Ticket")+"/"+ticket.ID, objectMap{"version": ticket.Version, "values": objectMap{"name": "Trip"}}, 200, nil)
+		ticket = public.get("Ticket", ticket.ID)
+		if ticket.Values["budgetCurrency"] != "EUR" || ticket.Values["budgetValue"] != "4.25" {
+			t.Fatalf("changed stored currency and amount: %v", ticket.Values)
+		}
+		update := func(code string, status int) {
+			public.call("PATCH", path+"/"+ticket.ID, objectMap{"version": ticket.Version,
+				"values": objectMap{"budgetCurrency": code, "budgetValue": "5.75"}}, status, nil)
+		}
+		update("bad", 400)
+		update("KZT", 200)
+		if row := web.get("Ticket", ticket.ID); row.Values["budgetCurrency"] != "KZT" || row.Values["budgetValue"] != "5.75" {
+			t.Fatalf("API write outside the manual selection: %v", row.Values)
+		}
+	})
 	checkWorkflowTransports(t, web, public, key.ID)
 	checkQuoteExample(t, web, public)
 	t.Run("integration owned private list", func(t *testing.T) {
