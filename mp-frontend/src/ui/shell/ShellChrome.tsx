@@ -57,7 +57,7 @@ export function ShellAction({ action, t, children, onClick, active, badge, avata
   const iconSize = rail ? 'size-(--shell-rail-icon)' : sidebar ? avatarSize + ' shrink-0' : 'size-(--header-glyph)'
   const side = rail ? 'right' : sidebar ? 'top' : 'bottom'
   if (onClick) return <Hint content={label} hoverable={false} placement={{ side: 'right' }} trigger={
-    <Button aria-label={label} aria-current={active ? 'page' : undefined}
+    <Button aria-label={label} aria-haspopup={action === 'help' ? 'dialog' : undefined} aria-current={active ? 'page' : undefined}
       className={`${railButton} ${active
         ? 'bg-(--shell-rail-active) text-(color:--shell-rail-selected)' : railHover}`} onClick={onClick}>
       <Icon aria-hidden stroke={1.75} className="size-(--shell-rail-icon)" />
