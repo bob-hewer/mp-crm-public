@@ -76,12 +76,18 @@ const actionSource = `WITH targets AS (
 	FROM ` + workflowDrafts + ` d LEFT JOIN ` + workflowVersions + ` v ON v.key=d.key AND v.version=d.active
 	WHERE d.deleted_at IS NULL
 ), actions AS (
-	SELECT a.key,a.process,a.revision,t.active,a.settings,t.target FROM ` + workflowActions + ` a JOIN targets t ON a.process=t.key
+	SELECT a.key,a.process,a.revision,t.active,a.settings,t.target,NULL::uuid AS outgoing_id FROM ` + workflowActions + ` a JOIN targets t ON a.process=t.key
 	UNION ALL
-	SELECT t.key,t.key,t.revision,t.active,t.target,t.target FROM targets t
+	SELECT t.key,t.key,t.revision,t.active,t.target,t.target,NULL FROM targets t
 	WHERE jsonb_array_length(t.target->'placements')>0 AND NOT EXISTS(SELECT FROM ` + workflowActions + ` a WHERE a.key=t.key)
-) SELECT key,process,revision,active,settings FROM actions
-WHERE ($1::boolean OR (target->>'object'=ANY($2::text[])
+	UNION ALL
+	SELECT a.key,NULL,a.revision,CASE WHEN r.active THEN r.revision ELSE 0 END,a.settings,
+		jsonb_build_object('object',r.object_key,'label',r.label),r.id
+	FROM ` + workflowActions + ` a JOIN ` + outgoingRules + ` r ON r.id=a.outgoing_id
+	WHERE $6
+) SELECT key,coalesce(process,''),revision,active,settings,coalesce(outgoing_id::text,''),
+	CASE WHEN outgoing_id IS NOT NULL THEN target->>'label' ELSE '' END FROM actions
+WHERE ($1::boolean OR ((target->>'object'=ANY($2::text[]) OR outgoing_id IS NOT NULL AND target->>'object'='')
 	AND (settings->>'scope'='global' OR settings->>'object'=ANY($2::text[]))
 	AND coalesce(target->'trigger','{}'::jsonb)='{}'::jsonb))`
 
@@ -102,13 +108,17 @@ func (t *recordTx) managedActions(key, cursor string, limit int) ([]workflows.Ma
 			}
 		}
 	}
-	rows, err := t.Query(t.ctx, actionSource+` AND ($3='' OR key=$3) AND key>$4 ORDER BY key LIMIT $5`, admin, objects, key, cursor, limit)
+	hooks, err := checkResource(t.ctx, t.Tx, t.cat, t.actor, "admin", "outgoing", "read", "")
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.Query(t.ctx, actionSource+` AND ($3='' OR key=$3) AND key>$4 ORDER BY key LIMIT $5`, admin, objects, key, cursor, limit, admin || hooks)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.ManagedAction, error) {
 		var a workflows.ManagedAction
-		err := row.Scan(&a.Key, &a.Process, &a.Revision, &a.Published, &a.Settings)
+		err := row.Scan(&a.Key, &a.Process, &a.Revision, &a.Published, &a.Settings, &a.OutgoingID, &a.OutgoingLabel)
 		return a, err
 	})
 }
@@ -151,7 +161,9 @@ func (r *RecordRepository) ManagedAction(ctx context.Context, p access.Principal
 }
 
 func (r *RecordRepository) SaveAction(ctx context.Context, p access.Principal, key string, edit workflows.ActionEdit) (out workflows.ManagedAction, err error) {
-	if !workflows.ValidName(key) || !workflows.ValidName(edit.Process) || edit.Revision < 0 {
+	process := workflows.ValidName(edit.Process) && edit.OutgoingID == ""
+	outgoing := records.ValidID(edit.OutgoingID) && edit.Process == ""
+	if !workflows.ValidName(key) || !process && !outgoing || edit.Revision < 0 {
 		return out, records.ErrInvalid
 	}
 	err = r.runMutation(ctx, p, "", func(t *recordTx) error {
@@ -170,6 +182,11 @@ func (r *RecordRepository) SaveAction(ctx context.Context, p access.Principal, k
 			if err := t.reserveWorkflowKey(key); err != nil {
 				return err
 			}
+		}
+		if edit.OutgoingID != "" {
+			var err error
+			out, err = r.saveOutgoingAction(t, key, edit)
+			return err
 		}
 		var target workflows.Definition
 		var revision, active int64
@@ -246,9 +263,9 @@ func actionVisible(p access.Principal, placements []string) bool {
 
 // A button prompts for the published process inputs. The action's additional
 // parameters belong to integrations, even when both launch methods are enabled.
-func launchSettings(p access.Principal, d process, settings workflows.ActionSettings) workflows.ActionSettings {
+func launchSettings(p access.Principal, params workflows.Parameters, settings workflows.ActionSettings) workflows.ActionSettings {
 	if p.KeyID == "" {
-		settings.Parameters = d.Parameters
+		settings.Parameters = params
 	}
 	return settings
 }

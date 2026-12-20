@@ -549,6 +549,7 @@ function WorkspaceContent({ session, appearance }: Props) {
               <Integrations {...screen} key={object} outgoing={object === 'webhooks'} admin={admin}
                 canCreate={object === 'integrations' && allowed('apiKeys', 'create')}
                 canRead={allowed('apiKeys', 'read')} canManage={allowed('apiKeys', 'update')}
+                canAddAction={allowed('actions', 'create') && allowed('actions', 'read')}
                 canReadHooks={allowed('outgoing', 'read')} canEditHooks={allowed('outgoing', 'update')} /> :
             (object === 'storage' || object === 'storage-connections') && canVisit(object) ?
               <Storage {...screen} key={object} go={go} catalog={object === 'storage-connections'}
@@ -560,7 +561,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canRead={allowed('jobs', 'read')} canManage={allowed('jobs', 'update')} /> :
             object === 'workflow-actions' && canVisit(object) ?
               <WorkflowActions {...screen} navigation={automation} admin={admin} items={standalone} canRead={allowed('actions', 'read')}
-                canReadGraph={allowed('automations', 'read')}
+                canReadGraph={allowed('automations', 'read')} canEditOutgoing={allowed('outgoing', 'update')}
                 canCreate={allowed('actions', 'create')} canUpdate={allowed('actions', 'update')} /> :
             object === 'general' && !canVisit(object) ?
               preferences.read.isPending || !appearance.snapshot && !appearance.failed ? <ShellLoading>{t('loading')}</ShellLoading> :

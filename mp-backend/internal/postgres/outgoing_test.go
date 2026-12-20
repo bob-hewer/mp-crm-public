@@ -294,7 +294,9 @@ func TestOutgoingRuleUpgradeAndRollback(t *testing.T) {
 	db := &Service{sessionPool: pool}
 	// A preceding installation has neither standalone rules nor HTTP quotas.
 	// Reconciliation creates both once, without replacing lost tables.
-	if _, err := pool.Exec(ctx, `DROP TABLE `+outgoingRules+`,`+httpQuotas+`;
+	if _, err := pool.Exec(ctx, `ALTER TABLE `+workflowActions+` DROP COLUMN outgoing_id,ALTER COLUMN process SET NOT NULL;
+ DROP TABLE `+outgoingRules+`,`+httpQuotas+`,`+outgoingLaunches+`;
+ ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_action_store;
  ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_store,DROP COLUMN http_quota_store`); err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +327,7 @@ func TestOutgoingRuleUpgradeAndRollback(t *testing.T) {
 	if rows, err := repo.List(ctx, admin, "Note", records.ListOptions{Limit: 10}); err != nil || len(rows) != 0 {
 		t.Fatal("record survived failed enqueue", err)
 	}
-	if _, err := pool.Exec(ctx, `DROP TABLE `+outgoingRules); err != nil {
+	if _, err := pool.Exec(ctx, `ALTER TABLE `+workflowActions+` DROP CONSTRAINT workflow_actions_outgoing_id_fkey; DROP TABLE `+outgoingRules); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PublishCatalog(ctx, repo.snapshot(), false); err == nil {

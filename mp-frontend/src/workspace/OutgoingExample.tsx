@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -9,7 +9,10 @@ import { useIntegrationLabels } from './Memberships'
 import { RecordPicker } from './RecordPicker'
 import { quiet, type Screen } from './runtime'
 import { useWorkflowLabels } from './WorkflowFields'
-import { workflowIssueLabel } from './workflow-labels'
+import { PreferencesContext } from './preferences'
+import { useInputLabels } from './input-labels'
+import { readWorkflowValue, WorkflowInput, type WorkflowValue } from './WorkflowInput'
+import { parameterTitle, workflowIssueLabel } from './workflow-labels'
 import { outgoingSettings } from './workflow-model'
 
 const example = z.strictObject({
@@ -31,6 +34,16 @@ export function OutgoingExample({ dark, csrfToken, path, rule, id, revision, val
   const { w } = useWorkflowLabels(dark)
   const [record, pick] = useState<RelationRecord | null>(null)
   const needsRecord = rule.scope === 'record'
+  const [draft, setDraft] = useState<Record<string, WorkflowValue>>({})
+  const { timeZone } = useContext(PreferencesContext)
+  const { feedback } = useInputLabels()
+  const values: Record<string, unknown> = {}
+  const fields = Object.entries(rule.parameters ?? {}).map(([name, field]) => {
+    const value = Object.hasOwn(draft, name) ? draft[name] : ''
+    const parsed = value ? readWorkflowValue(field, value, timeZone, feedback, w) : undefined
+    if (parsed && !parsed.issue) values[name] = parsed.value
+    return { name, field, value, issue: parsed?.issue, missing: !value && field.required }
+  })
   const check = useMutation({
     ...quiet,
     onMutate: () => checking(true),
@@ -38,7 +51,7 @@ export function OutgoingExample({ dark, csrfToken, path, rule, id, revision, val
     mutationFn: async ({ settings, preview }: { settings: Settings; preview?: z.infer<typeof example> }) => {
       const body = z.encode(outgoingSettings, { ...settings, label: settings.label.trim() })
       return example.parse(await request(path + (preview ? '/test' : '/preview'), {
-        method: 'POST', csrfToken, body: { ...body, id, revision, recordId: record?.id,
+        method: 'POST', csrfToken, body: { ...body, id, revision, values: fields.length ? values : undefined, recordId: record?.id,
           version: preview?.version, preparedAt: preview?.preparedAt },
       }))
     },
@@ -49,9 +62,13 @@ export function OutgoingExample({ dark, csrfToken, path, rule, id, revision, val
   const result = current ? check.data : undefined
   const error = current ? check.error : undefined
   const input = error instanceof RecordRequestError && error.workflowIssue?.input
-  const disabled = !valid || needsRecord && !record || check.isPending
+  const disabled = !valid || fields.some(item => item.missing || item.issue) || needsRecord && !record || check.isPending
   return <section className="grid min-w-0 grid-cols-1 gap-2">
     <h3 className="font-semibold">{text('testRule')}</h3>
+    {fields.map(({ name, field, value, issue }) =>
+      <WorkflowInput key={name} dark={dark} csrfToken={csrfToken} field={field} value={value} required={field.required}
+        label={parameterTitle(name, field, w)} disabled={check.isPending} issue={issue}
+        change={next => { check.reset(); setDraft({ ...draft, [name]: next }) }} />)}
     {needsRecord && <RecordPicker dark={dark} csrfToken={csrfToken} object={rule.object}
       label={text('sampleRecord')} value={record} change={next => { check.reset(); pick(next) }} />}
     {rule.http.bodyMode === 'changes' && <p className="text-sm text-muted">{text('sampleChange')}</p>}

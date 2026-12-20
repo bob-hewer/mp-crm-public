@@ -1,6 +1,7 @@
 import { IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -11,16 +12,12 @@ import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { keyPageSize, useDirectoryPage } from './integration-directory'
+import { keyPageSize, outgoingPath as path, outgoingSummary as summary, useDirectoryPage } from './integration-directory'
 import { useIntegrationLabels } from './Memberships'
-import { outgoingPath as path, OutgoingEditor } from './OutgoingEditor'
+import { OutgoingEditor } from './OutgoingEditor'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useSubject } from './runtime'
 
-const summary = z.object({
-  id: z.guid(), label: z.string(), object: z.string(), active: z.boolean(), revision: z.int().positive(),
-  primaryDisabled: z.boolean().optional(), additionalActive: z.boolean().optional(),
-})
 const directory = z.object({ items: summary.array(), more: z.boolean(), origins: z.string().array().optional() })
 const history = z.object({ items: z.object({
   id: z.guid(), at: z.iso.datetime({ offset: true }), status: z.int().optional(),
@@ -30,13 +27,19 @@ const history = z.object({ items: z.object({
 type Rule = z.infer<typeof summary>
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
 
-export function OutgoingRules({ dark, csrfToken, editable, children }: Props & { editable: boolean; children?: ReactNode }) {
+export function OutgoingRules({ dark, csrfToken, editable, canAddAction, children }: Props & { editable: boolean; canAddAction?: boolean; children?: ReactNode }) {
   const { text, i18n, t, action, primary, problem } = useIntegrationLabels(dark)
   const [selected, show] = useState<Rule>()
   const [edit, open] = useState<Rule | 'new'>()
   const [remove, confirm] = useState<Rule>()
   const { term, type, select, search, offset, invalid, result, viewport } = useDirectoryPage('webhooks', path, directory)
   const title = text('webhooks')
+  const client = useQueryClient()
+  function refreshCommands() {
+    void client.invalidateQueries({ queryKey: ['crm', 'actions'] })
+    void client.invalidateQueries({ queryKey: ['crm', 'workflows'] })
+    void client.invalidateQueries({ queryKey: ['crm', 'managedAction'] })
+  }
   const update = useMutation({
     ...quiet,
     mutationFn: async ({ row, active }: { row: Rule; active?: boolean }) => {
@@ -44,6 +47,7 @@ export function OutgoingRules({ dark, csrfToken, editable, children }: Props & {
         body: { revision: row.revision, active } })
     },
     onSuccess: (_, { active }) => {
+      refreshCommands()
       confirm(undefined)
       if (active === undefined && offset && result.data?.items.length === 1) select({ search, offset: offset - keyPageSize })
       else void result.refetch()
@@ -67,7 +71,7 @@ export function OutgoingRules({ dark, csrfToken, editable, children }: Props & {
               {item => <article className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 whitespace-normal">
                 <div className="min-w-0 wrap-anywhere">
                   <h2 className="font-semibold">{item.label}</h2>
-                  <p className="text-sm text-muted">{item.object} · {text(item.active ? 'active' : 'inactive')}</p>
+                  <p className="text-sm text-muted">{item.object || i18n._('workflows.global')} · {text(item.active ? 'active' : 'inactive')}</p>
                   {(item.primaryDisabled || item.additionalActive !== undefined) &&
                     <div className="flex flex-wrap gap-x-3 text-sm text-muted">
                       <span>{text('primary')} · {text(item.primaryDisabled ? 'inactive' : 'active')}</span>
@@ -79,6 +83,9 @@ export function OutgoingRules({ dark, csrfToken, editable, children }: Props & {
                     <SwitchControl hideLabel label={text('active') + ' · ' + item.label} appearance={{ ...action, variant: 'none' }}
                       checked={item.active} disabled={update.isPending || result.isFetching}
                       onCheckedChange={active => update.mutate({ row: item, active })} />
+                    {canAddAction && <Link className="crm-link" to={'/crm/workflow-actions?new=1&outgoingId=' + item.id}>
+                      {i18n._('workflows.newAction')}
+                    </Link>}
                     <ButtonControl label={text('editRule')} appearance={action} leading={<IconPencil />} onClick={() => open(item)} />
                   </>}
                   <ButtonControl label={text('deliveryHistory')} appearance={action} leading={<IconHistory />} onClick={() => show(item)} />
@@ -98,6 +105,7 @@ export function OutgoingRules({ dark, csrfToken, editable, children }: Props & {
       </div>
       {editable && edit && <OutgoingEditor dark={dark} csrfToken={csrfToken} id={edit === 'new' ? undefined : edit.id}
         close={() => open(undefined)} origins={result.data?.origins ?? []} saved={() => {
+          refreshCommands()
           open(undefined)
           if (edit === 'new' && (term || offset)) { type(''); select({ search: '', offset: 0 }) }
           else void result.refetch()

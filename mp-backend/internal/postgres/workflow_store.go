@@ -839,7 +839,7 @@ func (t *recordTx) canStart(d process) error {
 	return nil
 }
 
-func (t *recordTx) workflowActions(projectInputs func(workflows.Parameters) workflows.Parameters) ([]workflows.Action, error) {
+func (r *RecordRepository) workflowActions(t *recordTx, projectInputs func(workflows.Parameters) workflows.Parameters) ([]workflows.Action, error) {
 	rows, err := t.Query(t.ctx, "SELECT a.key,a.process,a.settings FROM "+workflowActions+" a JOIN "+workflowDrafts+" d ON d.key=a.process WHERE d.active<>0")
 	if err != nil {
 		return nil, err
@@ -869,25 +869,29 @@ func (t *recordTx) workflowActions(projectInputs func(workflows.Parameters) work
 		return nil, err
 	}
 	out := []workflows.Action{}
-	add := func(key string, d process, settings workflows.ActionSettings) {
-		action := workflows.Action{Key: key, Object: settings.Object, Version: d.Version, Label: settings.Label, Scope: settings.Scope, Parameters: settings.Parameters, Placements: settings.Placements}
+	add := func(action workflows.Action, settings workflows.ActionSettings) {
+		action.Label, action.Object, action.Scope = settings.Label, settings.Object, settings.Scope
+		action.Parameters, action.Placements = settings.Parameters, settings.Placements
 		if t.actor.KeyID == "" {
 			action.Button = settings.Button
-			action.Inline = d.Inline
 		} else {
+			action.Inline, action.Outgoing = false, false
 			action.Parameters = projectInputs(action.Parameters)
 		}
 		out = append(out, action)
 	}
 	for _, d := range defs {
 		if !replaced[d.Key] && d.visible(t.actor, false) {
-			add(d.Key, d, workflows.ActionSettings{Label: d.Label, Object: d.Object, Scope: d.Scope, Placements: d.Placements, Button: d.Button, Parameters: d.Parameters})
+			add(workflows.Action{Key: d.Key, Version: d.Version, Inline: d.Inline}, workflows.ActionSettings{Label: d.Label, Object: d.Object, Scope: d.Scope, Placements: d.Placements, Button: d.Button, Parameters: d.Parameters})
 		}
 		for _, a := range byProcess[d.Key] {
 			if a.Settings.CheckTarget(d.Definition) == nil {
-				add(a.Key, d, launchSettings(t.actor, d, a.Settings))
+				add(workflows.Action{Key: a.Key, Version: d.Version, Inline: d.Inline}, launchSettings(t.actor, d.Parameters, a.Settings))
 			}
 		}
+	}
+	if err := r.outgoingActions(t, add); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(out, func(a, b workflows.Action) int {
 		return cmp.Or(a.Button.Position-b.Button.Position, cmp.Compare(a.Key, b.Key))
@@ -920,7 +924,7 @@ func (t *recordTx) workflowHooks() ([]string, error) {
 func (r *RecordRepository) WorkflowActions(ctx context.Context, p access.Principal) (out []workflows.Action, err error) {
 	err = r.run(ctx, p, func(t *recordTx) error {
 		var err error
-		out, err = t.workflowActions(integrationParameters)
+		out, err = r.workflowActions(t, integrationParameters)
 		return err
 	})
 	return
