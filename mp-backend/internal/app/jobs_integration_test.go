@@ -180,8 +180,7 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	member.call("GET", "/api/v1/jobs", nil, 404, nil)
 	admin.call("GET", "/api/web/jobs/"+scheduledRun, nil, 200, nil)
 	member.call("GET", "/api/web/jobs/"+scheduledRun, nil, 404, nil)
-	// Grant a different account only settings/update. It can retire a user's
-	// schedule but cannot take ownership or read administrative history.
+	// A legacy update grant without read cannot manage schedules.
 	policyDir := filepath.Join(configDir, "acl", "admin")
 	if err = os.MkdirAll(policyDir, 0700); err != nil {
 		t.Fatal(err)
@@ -193,6 +192,12 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	member.call("GET", settings+"schedules", nil, 403, nil)
+	member.call("PUT", settings+"schedules/"+saved.ID, schedule, 403, nil)
+	// A jobs manager may retire a schedule but cannot take ownership.
+	admin.grantRole("batchReader", func(def *metadata.RoleTemplate) {
+		def.Settings["system"] = metadata.SectionAccess{Read: true, Update: true, DenyRead: []string{"storage", "audit"}}
+	}, nil)
+	member.call("GET", settings+"schedules", nil, 200, nil)
 	member.call("PUT", settings+"schedules/"+saved.ID, schedule, 404, nil)
 	member.call("DELETE", settings+"schedules/"+saved.ID, nil, 204, nil)
 	admin.call("GET", ownedURL(saved.ID), nil, 200, &visible)

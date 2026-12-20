@@ -1427,9 +1427,11 @@ for (const again of [false, true]) {
   })
 }
 
-test('two object editors merge independent choices and require review before replacing a concurrent name', async ({ page, iam }) => {
+test('two object editors merge independent choices and require review before replacing a concurrent name', async ({ page, iam, browser, baseURL }) => {
   iam.canManageTheme = true
-  const other = await page.context().newPage()
+  // Independent sessions must not exchange the first publication via BroadcastChannel.
+  await using context = await browser.newContext({ baseURL })
+  const other = await context.newPage()
   await iam.attach(other)
   await other.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
   let source: Definition = { settings: { label: 'Deal', showNavigation: true, historyEnabled: true } }
