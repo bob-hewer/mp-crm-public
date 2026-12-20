@@ -764,6 +764,12 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		{"/jobs/imports", "post", "requestBody", "application/x-ndjson"}, {"/jobs/imports", "post", "requestBody", "ImportInput"}, {"/jobs/exports", "post", "responses", "Location"},
 		{"/admin/storage/connections", "post", "requestBody", "StorageConnectionInput"}, {"/admin/storage/connections", "get", "responses", "StorageConnection"},
 		{"/admin/storage/connections/{id}/status", "get", "responses", "StorageProbe"},
+		{"/admin/storage/oauth", "get", "responses", "StorageOAuthProvider"},
+		{"/admin/storage/oauth/start", "post", "requestBody", "StorageOAuthStart"},
+		{"/admin/storage/oauth/google_drive/callback", "get", "responses", "Location"},
+		{"/admin/storage/oauth/resume", "post", "responses", "StorageOAuthReturn"},
+		{"/admin/storage/oauth/save", "post", "requestBody", "StorageOAuthSave"},
+		{"/admin/storage/oauth/cancel", "post", "requestBody", "StorageOAuthCancel"},
 		{"/admin/storage/folders/list", "post", "responses", "StorageFolderPage"}, {"/admin/storage/folders/create", "post", "requestBody", "StorageFolderCreate"},
 		{"/admin/storage/assignments/{purpose}", "put", "requestBody", "StorageSelection"}, {"/admin/jobs/schedules", "post", "requestBody", "JobScheduleInput"},
 		{"/admin/jobs/schedules/{id}", "patch", "requestBody", "JobScheduleTiming"}, {"/admin/jobs/schedules/{id}", "patch", "responses", "JobSchedule"},
@@ -793,7 +799,7 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 	if got := dump(schemas["MetadataChangeError"]); !strings.Contains(got, "MetadataIssue") {
 		t.Fatalf("metadata change error lacks its issue schema: %s", got)
 	}
-	for _, name := range []string{"JobRun", "JobSchedule", "StorageConnection", "StorageProbe"} {
+	for _, name := range []string{"JobRun", "JobSchedule", "StorageConnection", "StorageProbe", "StorageOAuthReturn"} {
 		props := schemas[name]["properties"].(obj)
 		for _, private := range []string{"options", "payload", "checkpoint", "token"} {
 			if props[private] != nil {

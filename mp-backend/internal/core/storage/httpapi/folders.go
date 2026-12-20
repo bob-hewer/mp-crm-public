@@ -15,14 +15,15 @@ func (a Admin) folderSetup(w http.ResponseWriter, r *http.Request, op string, au
 		return
 	}
 	var req struct {
-		Type    string             `json:"type"`
+		DraftID *string            `json:"draftId"`
+		Type    *string            `json:"type"`
 		Options map[string]*string `json:"options"`
 		Parent  string             `json:"parent"`
 		Name    string             `json:"name"`
 		Cursor  string             `json:"cursor"`
 	}
-	required := []string{"type", "options"}
-	allowed := []string{"type", "options", "parent"}
+	required := []string{}
+	allowed := []string{"type", "options", "parent", "draftId"}
 	if op == "list" {
 		allowed = append(allowed, "cursor")
 	} else {
@@ -32,7 +33,7 @@ func (a Admin) folderSetup(w http.ResponseWriter, r *http.Request, op string, au
 	if !a.input(w, r, &req, "invalid_folder", 64<<10, required, allowed) {
 		return
 	}
-	cfg := storage.Config{Type: req.Type, Options: make(map[string]string, len(req.Options))}
+	cfg := storage.Config{Options: make(map[string]string, len(req.Options))}
 	for key, v := range req.Options {
 		if v == nil {
 			a.Error(w, 400, "invalid_folder")
@@ -45,6 +46,23 @@ func (a Admin) folderSetup(w http.ResponseWriter, r *http.Request, op string, au
 	if err := authorized(func(storage.Administration) error { return nil }); err != nil {
 		a.storageError(w, err)
 		return
+	}
+	if req.DraftID != nil {
+		if req.Type != nil || req.Options != nil || a.OAuth == nil || a.Session == nil {
+			a.Error(w, 400, "invalid_folder")
+			return
+		}
+		var err error
+		cfg, err = a.OAuth.Draft(a.Session(r), *req.DraftID)
+		if err != nil {
+			a.storageError(w, err)
+			return
+		}
+	} else if req.Type == nil || *req.Type == "" || req.Options == nil {
+		a.Error(w, 400, "invalid_folder")
+		return
+	} else {
+		cfg.Type = *req.Type
 	}
 	if a.Folders == nil {
 		a.Error(w, 503, "storage_unavailable")

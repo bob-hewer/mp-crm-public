@@ -3,6 +3,10 @@ import { watchWorkspace } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
 
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/web/admin/storage/oauth', route => route.fulfill({ json: [] }))
+})
+
 test('a delegated storage reader sees assignments without administration commands', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const id = '2e057f4e-27d2-4c1b-a741-65f997c0673c'
@@ -70,6 +74,7 @@ test('a failed probe and credential recovery affect only the selected account wi
   await page.route('**/api/web/admin/storage/**', async route => {
     const req = route.request()
     const path = new URL(req.url()).pathname.split('/storage/')[1]
+    if (path === 'oauth') return route.fulfill({ json: [] })
     if (req.method() === 'PUT') {
       expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
       writes.push({ path, data: req.postDataJSON() })
@@ -138,6 +143,7 @@ test('storage assignment changes only the chosen purpose and probes on request',
   await page.route('**/api/web/admin/storage/**', route => {
     const req = route.request()
     const path = new URL(req.url()).pathname.split('/storage/')[1]
+    if (path === 'oauth') return route.fulfill({ json: [] })
     if (path === 'connections') return route.fulfill({ json: [
       { id: 'local', name: 'Local', type: 'local' }, { id, name: 'Reserve', type: 's3' },
     ] })
@@ -190,6 +196,7 @@ test('canceling a new connection returns to the selected purpose with all choice
   let reassigned = false
   await page.route('**/api/web/admin/storage/**', route => {
     expect(route.request().method()).toBe('GET')
+    if (route.request().url().endsWith('/oauth')) return route.fulfill({ json: [] })
     if (route.request().url().endsWith('/connections')) return route.fulfill({ json: [
       { id: 'local', name: 'Local', type: 'local' }, archive,
     ] })
@@ -247,6 +254,7 @@ test('a saved connection becomes a distinct choice without replacing the pending
   const updates: unknown[] = []
   await page.route('**/api/web/admin/storage/**', route => {
     const req = route.request()
+    if (req.url().endsWith('/oauth')) return route.fulfill({ json: [] })
     if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith('/connections') ? available : assignments })
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     if (req.method() === 'POST') {
@@ -576,6 +584,7 @@ test('the empty storage catalog creates independent S3 connections without assig
   await page.route('**/api/web/admin/storage/**', route => {
     const req = route.request()
     const path = new URL(req.url()).pathname.split('/storage/')[1]
+    if (path === 'oauth') return route.fulfill({ json: [] })
     if (req.method() === 'GET') return route.fulfill({ json: path === 'connections' ? saved : [] })
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     expect(req.method()).toBe('POST')
@@ -616,6 +625,86 @@ test('the empty storage catalog creates independent S3 connections without assig
   await expect(page.getByRole('list', { name: 'Connections' }).getByRole('listitem')).toHaveCount(2)
 })
 
+test('Google Drive returns to the same setup and needs a folder and explicit save', async ({ page, iam, baseURL }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const existing = { id: crypto.randomUUID(), name: 'NAS', type: 'webdav' }
+  const saved = { id: crypto.randomUUID(), name: 'Studio', type: 'google_drive', oauth: true }
+  const writes: unknown[] = []
+  let starts = 0
+  let resumes = 0
+  const callback = baseURL + '/api/web/admin/storage/oauth/google_drive/callback'
+  await page.context().addCookies([{ name: 'browser-session', value: 'same-tab', url: callback, sameSite: 'Lax', httpOnly: true }])
+  await page.route('https://accounts.google.com/**', route => route.fulfill({ contentType: 'text/html',
+    body: '<a href="' + callback + '?state=fake&' + (starts === 1 ? 'error=access_denied' : 'code=temporary') + '">Return</a>' }))
+  await page.route('**/api/web/admin/storage/**', async route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname.split('/storage/')[1].split('?')[0]
+    if (path === 'oauth') return route.fulfill({ json: ['google_drive'] })
+    if (path === 'connections') return route.fulfill({ json: [
+      { id: 'local', name: 'Local', type: 'local' }, existing, ...(writes.length ? [saved] : []),
+    ] })
+    if (path === 'assignments') return route.fulfill({ json: [{ purpose: 'files', primaryId: 'local', replicaId: null }] })
+    if (path === 'oauth/google_drive/callback') {
+      expect(await req.headerValue('cookie')).toContain('browser-session=same-tab')
+      return route.fulfill({ status: 303,
+        headers: { Location: '/crm/storage-connections#oauth=return-' + starts, 'Referrer-Policy': 'no-referrer' } })
+    }
+    expect(req.method()).toBe('POST')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = req.postDataJSON()
+    if (path === 'oauth/start') {
+      starts++
+      expect(body).toEqual({ type: 'google_drive', name: 'Studio' })
+      return route.fulfill({ json: { url: 'https://accounts.google.com/o/oauth2/v2/auth?state=fake' } })
+    }
+    if (path === 'oauth/resume') {
+      resumes++
+      expect(body).toEqual({ returnId: 'return-' + starts })
+      return route.fulfill({ json: { name: 'Studio', type: 'google_drive',
+        ...(starts === 1 ? { result: 'cancelled' } : { result: 'ready', draftId: 'pending' }) } })
+    }
+    if (path === 'folders/list') {
+      expect(body).toEqual(body.parent ? { draftId: 'pending', parent: 'chosen' } : { draftId: 'pending' })
+      return route.fulfill({ json: { folders: body.parent ? [] : [{ id: 'old', name: 'Reports' }] } })
+    }
+    if (path === 'folders/create') {
+      expect(body).toEqual({ draftId: 'pending', name: 'Reports' })
+      return route.fulfill({ json: { id: 'chosen', name: 'Reports' }, status: 201 })
+    }
+    expect(path).toBe('oauth/save')
+    writes.push(body)
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/storage')
+  await page.getByRole('combobox', { name: 'Replica' }).click()
+  await page.getByRole('option', { name: 'NAS' }).click()
+  await page.getByRole('button', { name: 'New connection' }).click()
+  await page.getByRole('button', { name: 'Connect Google Drive' }).click()
+  const dialog = page.getByRole('dialog', { name: /Google Drive/ })
+  await expect(dialog).toContainText('folders created by this app')
+  await expect(dialog.getByLabel('Service account key (JSON)')).toBeAttached()
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Studio')
+  for (let index = 0; index < 2; index++) {
+    await dialog.getByRole('button', { name: 'Sign in with Google' }).click()
+    await page.getByRole('link', { name: 'Return' }).click()
+    await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
+    await expect(page).toHaveURL('/crm/storage-connections')
+    if (!index) await expect(dialog).toContainText('Sign-in canceled')
+    expect(writes).toHaveLength(0)
+  }
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await dialog.getByRole('textbox', { name: 'New folder name' }).fill('Reports')
+  await dialog.getByRole('button', { name: 'Create folder' }).click()
+  await dialog.getByRole('button', { name: /Reports.*chosen/ }).click()
+  await dialog.getByRole('button', { name: 'Use this folder' }).click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(page).toHaveURL('/crm/storage')
+  await expect(page.getByRole('combobox', { name: 'Replica' })).toContainText('NAS')
+  expect(resumes).toBe(2)
+  expect(writes).toEqual([{ draftId: 'pending', name: 'Studio', folder: 'chosen' }])
+})
+
 test('Google Drive links the selected folder to the uploaded service account', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
@@ -642,6 +731,7 @@ test('Google Drive links the selected folder to the uploaded service account', a
   await page.getByRole('button', { name: 'Connect Google Drive' }).click()
   const dialog = page.getByRole('dialog', { name: /Google Drive/ })
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(saved.name)
+  await expect(dialog.getByRole('button', { name: 'Sign in with Google' })).toHaveCount(0)
   const upload = (value: string) => dialog.getByLabel('Service account key (JSON)').setInputFiles({
     name: 'key.json', mimeType: 'application/json', buffer: Buffer.from(value),
   })

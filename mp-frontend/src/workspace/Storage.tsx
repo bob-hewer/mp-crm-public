@@ -1,6 +1,6 @@
 import { IconArrowUpRight, IconFolder, IconPlus, IconRefresh } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
@@ -16,6 +16,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
 import { quiet, useSubject, type Screen } from './runtime'
 import { ProviderCatalog, ProviderIcon } from './ProviderCatalog'
+import { oauthProviders, startOAuth, useOAuthReturn, type OAuthReturn } from './storage-oauth'
 import { useWorkspaceStorage } from './workspace-state'
 
 type Props = Pick<Screen, 'csrfToken' | 'dark'>
@@ -23,7 +24,7 @@ const root = 'admin/storage/'
 const adapters = ['local', 's3', 'webdav', 'google_drive', 'yandex_disk'] as const
 const purposes = ['files', 'backups', 'logs'] as const
 const id = z.union([z.literal('local'), z.guid()])
-const connection = z.object({ id, name: z.string(), type: z.enum(adapters) })
+const connection = z.object({ id, name: z.string(), type: z.enum(adapters), oauth: z.boolean().optional() })
 const assignment = z.object({ purpose: z.enum(purposes), primaryId: id, replicaId: id.nullable() })
 const selection = z.object({ original: assignment, primaryId: id, replicaId: id.nullable() })
   .refine(item => item.primaryId !== item.replicaId)
@@ -34,7 +35,7 @@ const health = z.object({
 })
 const report = z.object({ purpose: z.enum(purposes), primary: health, replica: health.nullable() })
 const folder = z.object({ id: z.string(), name: z.string() })
-const listing = z.object({ folders: folder.array(), nextCursor: z.string().optional() })
+const listing = z.object({ folders: folder.array(), readOnly: z.boolean().optional(), nextCursor: z.string().optional() })
 type Folder = z.infer<typeof folder>
 type Connection = z.infer<typeof connection>
 type Assignment = z.infer<typeof assignment>
@@ -139,13 +140,18 @@ const optionKeys: Record<Adapter, string[]> = {
 const optional = new Set(['region', 'endpoint', 'user_id'])
 const secrets = new Set(['password', 'secret_access_key', 'access_key_id', 'access_token'])
 
-function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Props & {
-  type: Adapter; current?: Connection; close: () => void; changed: () => Promise<void>
+type Editor = { type: Adapter; current?: Connection; resumed?: OAuthReturn }
+
+function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resumed, oauthReady, leave }: Props & Editor & {
+  oauthReady: boolean; leave: () => void; close: () => void; changed: () => Promise<void>
 }) {
   const { primary, action, s, t, problem } = useStorageLabels(dark)
   const client = useQueryClient()
   const subject = useSubject()
-  const [name, setName] = useState(current?.name ?? '')
+  const [name, setName] = useState(current?.name ?? resumed?.name ?? '')
+  const [draftId, setDraftId] = useState(resumed?.draftId)
+  const [selected, setSelected] = useState<Folder>()
+  const opened = useRef(false)
   const [directory, setDirectory] = useState('')
   const [options, setOptions] = useState<Record<string, string>>({})
   const [files, setFiles] = useState<File[]>([])
@@ -156,7 +162,8 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
   const [failure, setFailure] = useState<unknown>()
   const drive = type === 'google_drive'
   const browse = drive || type === 'yandex_disk'
-  const ready = optionKeys[type].every(key => optional.has(key) || options[key]?.trim())
+  const manual = !current?.oauth && !draftId
+  const ready = draftId ? !!current || !!selected : manual && optionKeys[type].every(key => optional.has(key) || options[key]?.trim())
   const title = s(current ? 'rotate' : 'add') + ' · ' + s(type)
   // Draft credentials stay in this dialog, outside the query and mutation caches.
   async function run(operation: () => Promise<void>) {
@@ -165,6 +172,19 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
     setFailure(undefined)
     try { await operation() } catch (reason) { setFailure(reason) }
     finally { setBusy(false) }
+  }
+  function signIn() {
+    void run(async () => {
+      const url = await startOAuth(csrfToken, type, name, current?.id)
+      // Drop this dialog's beforeunload guard. The server restores only
+      // the label and intended connection after the provider redirect.
+      flushSync(leave)
+      window.location.assign(url)
+    })
+  }
+  function cancel() {
+    if (draftId) void request(root + 'oauth/cancel', { method: 'POST', csrfToken, body: { draftId } }).catch(() => {})
+    close()
   }
   function changeAccount(files: File[]) {
     if (busy) return
@@ -188,7 +208,7 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
   }
   function browseFolders(path: Folder[], cursor?: string, create?: string) {
     const parent = path.at(-1)?.id
-    const input = {
+    const input = draftId ? { draftId, parent } : {
       type, parent, options: Object.fromEntries(Object.entries(options).filter(([key, value]) => key !== 'root_folder_id' && value)),
     }
     void run(async () => {
@@ -205,36 +225,62 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
       setFolderName('')
     })
   }
+  useEffect(() => {
+    if (draftId && !current && !opened.current) {
+      opened.current = true
+      browseFolders([])
+    }
+  }, [draftId, current])
   const select = (value: string) => {
-    if (drive) setOptions({ ...options, root_folder_id: value })
+    if (draftId) setSelected(stack.at(-1) ?? { id: value, name: s(type) })
+    else if (drive) setOptions({ ...options, root_folder_id: value })
     else setDirectory(value)
     setPage(undefined)
   }
   function submit() {
     if (!name.trim() || !ready || busy || page) return
     void run(async () => {
-      const body = { type, root: directory, options: Object.fromEntries(Object.entries(options).filter(([, value]) => value)) }
-      if (current) {
-        await request(root + 'connections/' + current.id + '/credentials', { method: 'PUT', csrfToken, body })
-        // Invalidate only this account, including a check still using the old credentials.
-        await client.resetQueries({ queryKey: probeKey(subject, current.id), exact: true })
-      } else connection.parse(await request(root + 'connections', { method: 'POST', csrfToken, body: { ...body, name: name.trim() } }))
+      if (draftId) {
+        const body = current ? { draftId } : { draftId, name: name.trim(), folder: selected?.id }
+        try { await request(root + 'oauth/save', { method: 'POST', csrfToken, body }) }
+        catch (reason) {
+          setDraftId(undefined)
+          setSelected(undefined)
+          throw reason
+        }
+      } else {
+        const body = { type, root: directory, options: Object.fromEntries(Object.entries(options).filter(([, value]) => value)) }
+        if (current) await request(root + 'connections/' + current.id + '/credentials', { method: 'PUT', csrfToken, body })
+        else connection.parse(await request(root + 'connections', { method: 'POST', csrfToken, body: { ...body, name: name.trim() } }))
+      }
+      // Invalidate only this account, including a check still using the old credentials.
+      if (current) await client.resetQueries({ queryKey: probeKey(subject, current.id), exact: true })
       await changed()
       close()
     })
   }
-  const dirty = name !== (current?.name ?? '') || !!files.length ||
+  const dirty = !!draftId || name !== (current?.name ?? '') || !!files.length ||
     !!directory || !!folderName || Object.values(options).some(Boolean)
-  return <SettingsDialog dark={dark} title={title} dirty={dirty} busy={busy} onClose={close} onSubmit={submit}
+  return <SettingsDialog dark={dark} title={title} dirty={dirty} busy={busy} onClose={cancel} onSubmit={submit}
     cancelLabel={t('cancel')} actions={
       <ButtonControl label={s('save')} type="submit" appearance={primary} disabled={!ready || !name.trim() || !!page} />
     }>
     <TextEntry label={s('name')} value={name} dark={dark} change={setName} disabled={!!current} />
     {current && <div className="text-sm text-muted wrap-anywhere">
       <p>{s('connectionId')} · {current.id}</p>
-      <p>{s('sameDestination')}</p>
+      <p>{s(current.oauth ? 'sameAccount' : 'sameDestination')}</p>
     </div>}
-    {optionKeys[type].map(key => {
+    {resumed?.result === 'cancelled' && <Alert inline dark={dark} tone="info" title={s('cancelled')} />}
+    {resumed?.result === 'failed' && <Alert inline dark={dark} tone="error" title={s('oauthFailed')} />}
+    {oauthReady && !draftId && (!current || current.oauth) && <div className="grid gap-1">
+      <p className="text-sm">{s(type + 'Scope')}</p>
+      <ButtonControl appearance={{ ...action, tone: 'accent' }} label={s(type + 'SignIn')} onClick={signIn}
+        disabled={!!files.length || !!directory || Object.values(options).some(Boolean)} />
+      {drive && manual && <p className="mt-2 font-semibold">{s('serviceAccount')}</p>}
+    </div>}
+    {draftId && <p className="text-sm wrap-anywhere">{selected ? selected.name + ' · ' + selected.id :
+      s(current ? 'oauthReplace' : 'chooseFolder')}</p>}
+    {manual && optionKeys[type].map(key => {
       if (key === 'service_account_credentials') return <CrmField key={key} standalone required disabled={busy}
         fieldType="files" widthUnits="full" dark={dark} label={s(key)}>
         {control => <AttachmentControl {...control} multiple={false} value={files} onValueChange={changeAccount}
@@ -249,14 +295,14 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
     })}
     {!!files.length && !busy && !options.service_account_credentials &&
       <Alert tone="error" dark={dark} title={s('invalidAccount')} />}
-    <TextEntry label={s('directory')} dark={dark} value={directory} required={false} change={setDirectory} />
-    {browse && <ButtonControl label={s('browse')} appearance={action} leading={<IconFolder />}
-      disabled={!options[drive ? 'service_account_credentials' : 'access_token']} onClick={() => browseFolders([])} />}
+    {manual && <TextEntry label={s('directory')} dark={dark} value={directory} required={false} change={setDirectory} />}
+    {browse && (manual || !!draftId && !current && !page) && <ButtonControl label={s('browse')} appearance={action} leading={<IconFolder />}
+      disabled={!draftId && !options[drive ? 'service_account_credentials' : 'access_token']} onClick={() => browseFolders([])} />}
     {page && <section className="grid gap-2">
       <div className="flex flex-wrap items-center gap-1">
         <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={!stack.length} onClick={() => browseFolders(stack.slice(0, -1))} />
         <span className="truncate">{stack.map(item => item.name).join(' / ') || s(type)}</span>
-        <ButtonControl label={s('select')} appearance={action} disabled={drive && !stack.length}
+        <ButtonControl label={s('select')} appearance={action} disabled={!!page.readOnly || drive && !stack.length}
           onClick={() => select(stack.at(-1)?.id ?? '')} />
       </div>
       <div className="grid max-h-56 grid-cols-1 gap-1 overflow-y-auto">
@@ -264,7 +310,8 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
           appearance={action} leading={<IconFolder />} className="h-auto! justify-start! whitespace-normal! text-start wrap-anywhere" onClick={() => browseFolders([...stack, item])} />)}
         {page.nextCursor && <ButtonControl label={t('more')} appearance={action} onClick={() => browseFolders(stack, page.nextCursor)} />}
       </div>
-      {(!drive || !!stack.length) && <>
+      {page.readOnly && <p className="text-sm text-muted">{s('readOnlyFolder')}</p>}
+      {!page.readOnly && (!drive || !!stack.length || !!draftId) && <>
         <div className="flex flex-wrap items-end gap-1">
           <TextEntry dark={dark} value={folderName} label={s('folder')} change={setFolderName} required={false} />
           <ButtonControl label={s('createFolder')} appearance={action} disabled={!folderName.trim()}
@@ -274,11 +321,12 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed }: Pr
       </>}
     </section>}
     {!!failure && <Alert tone="error" dark={dark} title={current && failure instanceof RecordRequestError &&
-      failure.code === 'storage_conflict' ? s('wrongDestination') : problem(failure)} />}
+      failure.code === 'storage_conflict' ? s(current.oauth ? 'wrongAccount' : 'wrongDestination') : problem(failure)} />}
   </SettingsDialog>
 }
 
-function ConnectionRow({ dark, item, assignments, duplicate, busy, rotate, remove }: {
+function ConnectionRow({ dark, item, assignments, duplicate, busy, rotate, remove, missingOAuth }: {
+  missingOAuth: boolean
   dark: boolean; item: Connection; assignments: Assignment[]; duplicate: boolean; busy: boolean
   rotate?: () => void; remove?: () => void
 }) {
@@ -293,6 +341,7 @@ function ConnectionRow({ dark, item, assignments, duplicate, busy, rotate, remov
   })
   const uses = assignments.filter(value => value.primaryId === item.id || value.replicaId === item.id)
   function result() {
+    if (missingOAuth) return { label: s('unavailable'), tone: buttonTone(dark, 'red'), detail: s('missingOAuth') }
     if (check.isFetching) return { label: s('checking') }
     if (check.error) {
       const denied = check.error instanceof RecordRequestError && check.error.status === 403
@@ -332,7 +381,16 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
   const { dark, csrfToken, catalog, canManage, canRead, go } = props
   const subject = useSubject()
   const { s, action, t, problem } = useStorageLabels(dark)
-  const [editor, edit] = useState<{ type: Adapter; current?: Connection }>()
+  const [editor, edit] = useState<Editor>()
+  const oauth = useQuery({
+    ...quiet, enabled: catalog && canRead, queryKey: ['crm', 'storage-oauth', subject],
+    queryFn: ({ signal }) => oauthProviders(signal),
+  })
+  const oauthReady = (type: Adapter) => oauth.data?.some(kind => kind === type) === true
+  const returning = useOAuthReturn(catalog && canManage, csrfToken, resumed => {
+    const { type, connectionId, name } = resumed
+    edit({ type, resumed, current: connectionId ? { type, id: connectionId, name, oauth: true } : undefined })
+  })
   const [remove, confirm] = useState<Connection>()
   const [failure, setFailure] = useState<unknown>()
   const [busy, setBusy] = useState(false)
@@ -355,7 +413,9 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
     flushSync(() => edit(undefined))
     go('/storage')
   }
-  const changed = async () => { if (canRead) await read.refetch() }
+  const changed = async () => {
+    if (canRead) await Promise.all([read.refetch(), catalog && oauth.refetch()])
+  }
   async function removeConnection(target: Connection) {
     if (busy) return
     setBusy(true)
@@ -372,7 +432,7 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
   for (const item of connections) nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1)
   const duplicate = (item: Connection) => (nameCounts.get(item.name) ?? 0) > 1
   const names = new Map(connections.map(item => [item.id, duplicate(item) ? item.name + ' · ' + item.id : item.name]))
-  const error = read.error || check.error
+  const error = read.error || check.error || oauth.error
   const removalName = remove && (names.get(remove.id) ?? remove.name)
   const returnLabel = s('assignments') + (picker.purpose ? ' · ' + s(picker.purpose) : '')
   const removalError = failure instanceof RecordRequestError && failure.status === 409
@@ -381,7 +441,8 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
     appearance={action} disabled={read.isFetching} onClick={changed} />
   const feedback = <>
     {!!error && <Alert dark={dark} tone="error" title={problem(error)} />}
-    {(read.isFetching || check.isFetching) && <ShellLoading>{t('loading')}</ShellLoading>}
+    {returning === 'failed' && <Alert dark={dark} tone="error" title={s('oauthFailed')} />}
+    {(read.isFetching || check.isFetching || returning === 'waiting') && <ShellLoading>{t('loading')}</ShellLoading>}
   </>
   if (!catalog) return <div className="shell-page">
     <div className="grid max-w-3xl grid-cols-1 gap-5">
@@ -399,7 +460,7 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
   </div>
   return <div className="shell-page">
     <div className="@container grid grid-cols-1 gap-5">
-      <ProviderCatalog dark={dark} labels={s} connections={connections}
+      <ProviderCatalog dark={dark} labels={s} connections={connections} oauthReady={oauthReady}
         add={canManage ? type => edit({ type }) : undefined} />
       <section className="grid grid-cols-1 gap-2">
         <header className="flex flex-wrap items-center gap-2 [&_button]:max-w-full [&_button]:whitespace-normal!">
@@ -418,11 +479,13 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
         {canRead && read.data && <RecordList readOnly label={s('connections')} emptyLabel={t('empty')}
           data={connections} rowId={item => item.id}>
           {item => <ConnectionRow dark={dark} item={item} assignments={assignments} duplicate={duplicate(item)} busy={busy}
-            rotate={canManage ? () => edit({ type: item.type, current: item }) : undefined}
+            missingOAuth={!!item.oauth && oauth.isSuccess && !oauthReady(item.type)}
+            rotate={canManage && (!item.oauth || oauthReady(item.type)) ? () => edit({ type: item.type, current: item }) : undefined}
             remove={canManage ? () => { setFailure(undefined); confirm(item) } : undefined} />}
         </RecordList>}
       </section>
-      {canManage && editor && <ConnectionEditor {...props} {...editor} close={closeEditor} changed={changed} />}
+      {canManage && editor && <ConnectionEditor {...props} {...editor} oauthReady={oauthReady(editor.type)}
+        leave={() => edit(undefined)} close={closeEditor} changed={changed} />}
       <MessageDialog open={canManage && !!remove} dark={dark} size="md" tone="error" title={s('delete') + ' ' + (removalName ?? '')}
         busy={busy} error={removalError}
         onClose={() => confirm(undefined)} cancelLabel={t('cancel')}
