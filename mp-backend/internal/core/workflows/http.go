@@ -60,12 +60,12 @@ func (o HTTPOptions) renderBody(f Frame) (string, error) {
 
 func (o HTTPOptions) recordIssue(c *metadata.Catalog, d Definition) string {
 	tr := d.Trigger
-	if d.Scope != "record" || slices.Contains(tr.Events, "purge") {
+	if d.Scope != "record" || tr.HasEvent("purge") {
 		return "http.bodyMode"
 	}
 	// Every possible start must supply the event. Manual actions and
 	// card opens have no journal entry to compare.
-	if o.BodyMode == "changes" && (len(d.Placements) > 0 || len(tr.Events) == 0 || slices.Contains(tr.Events, "read") ||
+	if o.BodyMode == "changes" && (len(d.Placements) > 0 || len(tr.EventConditions()) == 0 || tr.HasEvent("read") ||
 		tr.WebhookKey != "" || tr.DateField != "" || tr.Pipeline) {
 		return "http.bodyMode"
 	}

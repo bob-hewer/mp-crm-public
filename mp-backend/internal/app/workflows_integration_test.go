@@ -45,12 +45,17 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	web.call("POST", unfinished+"/publish", object{"revision": incomplete.Revision, "active": true}, 400, nil)
 	// The template editor deliberately clears literal request data. A blank
 	// binding must round-trip as a draft, never a sendable empty string.
-	copy := json.RawMessage(`{"revision":1,"definition":{"label":"Dispatch copy","scope":"object","object":"Ticket",
+	copy := json.RawMessage(`{"revision":1,"definition":{"label":"Dispatch copy","scope":"record","object":"Ticket",
+	"trigger":{"conditions":[{"events":["update"],"beforeFilter":{"field":"name","op":"eq","value":"New"},"filter":{"field":"name","op":"eq","value":"Paid"}},{}]},
 	"start":"send","nodes":{"send":{"kind":"http","next":"done","http":{"body":{"draft":{"kind":"json","source":""}}}},
 	"done":{"kind":"end"}}}}`)
 	web.call("PUT", unfinished, copy, 200, nil)
 	var restored workflows.Draft
 	web.call("GET", unfinished, nil, 200, &restored)
+	conditions := restored.Definition.Trigger.Conditions
+	if len(conditions) != 2 || len(conditions[0].BeforeFilter) == 0 || len(conditions[0].Filter) == 0 || len(conditions[1].Events) != 0 {
+		t.Fatal("lost unfinished event conditions", conditions)
+	}
 	request := restored.Definition.Nodes["send"].HTTP
 	if restored.Published != 0 || request == nil || request.Body.Draft == nil ||
 		request.Body.Draft.Kind != "json" || request.Body.Draft.Source != "" || request.Body.Literal != nil {

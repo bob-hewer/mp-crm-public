@@ -396,7 +396,11 @@ func TestPipelineHTTPWorkflowReplay(t *testing.T) {
 	call("POST", "/transition", strings.Replace(body, `"values":{}`, `"values":null`, 1), "move", 400)
 	call("POST", "/transition", body, "move", 409)
 	definition := workflows.Definition{
-		Label: "Moved", Object: "Deal", Scope: "record", Trigger: workflows.Trigger{Pipeline: true},
+		Label: "Moved", Object: "Deal", Scope: "record",
+		// A pipeline hook and a stage update describe the same transition.
+		Trigger: workflows.Trigger{Pipeline: true, Conditions: []workflows.EventCondition{
+			{Events: []string{"update"}, Fields: []string{"stage"}},
+		}},
 		Start: "load", Nodes: map[string]workflows.Node{
 			"load": {Kind: "read", Object: "Deal", ID: workflows.Binding{Ref: "context.id"}, Next: "mark"},
 			"mark": {Kind: "command", Commands: []workflows.Command{{Op: "update", Object: "Deal", ID: workflows.Binding{Ref: "load.id"}, Version: workflows.Binding{Ref: "load.version"}, Values: workflows.Bindings{"note": {Ref: "context.to"}}}}, Next: "done"},

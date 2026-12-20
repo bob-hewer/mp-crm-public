@@ -1879,3 +1879,65 @@ test('revoking administrator access clears pending steps and disallows direct an
   await expect(page.getByRole('tab', { name: 'Run history' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('tab', { name: 'Awaiting responses' })).toHaveCount(0)
 })
+
+test('one trigger keeps independent record conditions and both sides of a status change after reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1760, height: 980 })
+  await configureOrders(page)
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    object, revision: 'r1', maxHops: 1, fields: {
+      status: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Status' },
+        attributes: [{ key: 'status', kind: 'text', role: 'value', sortable: true, operators: ['eq', 'isNull'] }] },
+    },
+  } }))
+  let revision = 1
+  let definition = { label: 'Paid order', object, scope: 'record', trigger: { events: ['update'] }, start: '', nodes: {} }
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows/paid', route => {
+    if (route.request().method() === 'PUT') {
+      definition = route.request().postDataJSON().definition
+      revision++
+    }
+    return route.fulfill({ json: { definition, revision, published: 0 } })
+  })
+  await page.goto('/crm/workflows/paid')
+  const filter = async (name: string, value: string) => {
+    await page.getByRole('button', { name, exact: true }).click()
+    const dialog = page.getByRole('dialog', { name })
+    await dialog.getByRole('combobox', { name: 'Value' }).fill(value)
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+  }
+  await filter('Before change', 'New')
+  await filter('After change', 'Paid')
+  await page.getByRole('button', { name: 'Add condition' }).click()
+  const second = page.getByRole('region', { name: 'Condition 2' })
+  await second.getByRole('combobox', { name: 'Record event' }).click()
+  await page.getByRole('option', { name: 'Update record', exact: true }).click()
+  await second.getByRole('combobox', { name: 'Tracked fields' }).click()
+  await page.getByRole('option', { name: 'Status', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(second.getByRole('combobox', { name: 'Field changes' })).toContainText('Any selected field')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  expect(definition.trigger).toEqual({ conditions: [
+    { events: ['update'], beforeFilter: { field: 'status', op: 'eq', value: 'New' }, filter: { field: 'status', op: 'eq', value: 'Paid' } },
+    { events: ['update'], fields: ['status'] },
+  ] })
+  await page.reload()
+  await expect(page.locator('.react-flow__node')).toHaveCount(1)
+  await expect(second.getByRole('button', { name: 'Remove Status' })).toBeVisible()
+  const first = page.getByRole('region', { name: 'Condition 1' })
+  for (const [name, value] of [['Before change', 'New'], ['After change', 'Paid']]) {
+    await first.getByRole('button', { name }).click()
+    const dialog = page.getByRole('dialog', { name })
+    await expect(dialog.getByRole('combobox', { name: 'Value' })).toHaveValue(value)
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+  }
+  await second.getByRole('button', { name: 'Remove condition 2' }).click()
+  await expect(second).toHaveCount(0)
+  await page.getByRole('combobox', { name: 'Trigger type' }).click()
+  await page.getByRole('option', { name: 'Action', exact: true }).click()
+  await expect(page.getByRole('combobox', { name: 'Tracked fields' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Before change' })).toHaveCount(0)
+})
