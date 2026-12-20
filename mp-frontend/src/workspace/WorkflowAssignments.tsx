@@ -12,7 +12,7 @@ import { initialCardLayout } from '../ui/card/card-layout'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordList } from '../ui/records/RecordList'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { type runSchema, WorkflowDialog, workflowInboxPage, workflowTaskTitle } from './Actions'
+import { type runSchema, WorkflowDialog, workflowInboxPage, workflowNodeTitle, workflowTaskTitle } from './Actions'
 import { quiet, useLabels, useSubject } from './runtime'
 import { WorkflowRecordLink } from './WorkflowRecordLink'
 
@@ -45,6 +45,11 @@ export function WorkflowAssignments({ dark, list, open }: {
 }) {
   const { t, i18n, action, problem } = useLabels(dark)
   const w = (key: string) => i18n._('workflows.' + key)
+  function details(task: Assignment) {
+    const step = workflowNodeTitle(task, w)
+    const kind = w(task.approval ? 'approval' : 'form')
+    return [task.processLabel || task.process, step, step !== kind && kind, task.recordLabel].filter(Boolean).join(' · ')
+  }
   const { query, rows } = list
   if (query.isError) return <div className="flex flex-wrap items-center gap-2">
     <Alert tone="error" dark={dark} title={problem(query.error)} />
@@ -57,9 +62,7 @@ export function WorkflowAssignments({ dark, list, open }: {
         <IconRoute aria-hidden className="me-1 size-icon-sm shrink-0 text-accent" />
         <button type="button" className="min-w-0 flex-1 cursor-pointer text-start" onClick={() => open(task.id)}>
           <span className="block truncate font-semibold">{workflowTaskTitle(task, w)}</span>
-          <span className="block truncate text-xs text-muted">{[
-            task.processLabel || task.process, task.nodeLabel || task.node, w(task.approval ? 'approval' : 'form'), task.recordLabel,
-          ].filter(Boolean).join(' · ')}</span>
+          <span className="block truncate text-xs text-muted">{details(task)}</span>
         </button>
       </>}
     </RecordList>}
@@ -114,7 +117,7 @@ export function WorkflowAssignmentCard({ id, dark, csrfToken, close }: {
         </> : task ? <div role="group" aria-label={required}
           className="mx-3 mb-2 grid grid-cols-1 justify-items-start gap-2 rounded-lg border border-accent/30 bg-accent/5 p-3">
           <div className="flex items-center gap-2 font-semibold"><IconRoute aria-hidden className="size-icon-sm shrink-0 text-accent" />{required}</div>
-          <p className="text-sm wrap-anywhere text-muted">{[task.processLabel || task.process, task.nodeLabel].filter(Boolean).join(' · ')}</p>
+          <p className="text-sm wrap-anywhere text-muted">{[task.processLabel || task.process, workflowNodeTitle(task, w)].filter(Boolean).join(' · ')}</p>
           <WorkflowRecordLink run={task} />
           <ButtonControl appearance={{ ...primary, size: 'md' }}
             label={i18n._(task.approval ? 'tasks.reviewDecision' : 'tasks.fillForm')} onClick={() => pick(task)} />
