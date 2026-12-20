@@ -11,14 +11,14 @@ import { editThemeValues, ThemeRequestError, type ThemePatch } from '../theme'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { PreviewSizeRow } from '../ui/FloatingPreviewPanel'
-import { InterfaceSettings } from '../ui/InterfaceSettings'
+import { calendarFormats } from '../ui/calendar-values'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Alert } from '../ui/feedback/Feedback'
 import type { Tone } from '../ui/order-theme'
 import { primitiveMessages } from '../ui/primitive-preview'
 import { ShellColorRow, ShellPalettes } from '../ui/shell/ShellPalettes'
 import { colorRoles, groupsByTab, initialShell, shellColors, shellVariables, sizeBounds } from '../ui/shell/shell-theme'
-import { useBuilderLabels } from './BuilderFields'
+import { Choice, useBuilderLabels } from './BuilderFields'
 import { resetShell, resolveShell, schemes } from './appearance-model'
 
 const messages = { en: { ...primitiveMessages.en, ...en }, ru: { ...primitiveMessages.ru, ...ru satisfies typeof en } }
@@ -45,8 +45,9 @@ export function Appearance({ general, appearance, accent }: Props) {
   const text = (key: keyof typeof messages.en) => labels._(key)
   const label = (id: string) => i18n._('settings.' + id)
   const [patch, edit] = useState<ThemePatch>()
-  useDraftGuard(!!patch && Object.keys(patch).length > 0)
-  const [mode, changeMode] = useState<typeof schemes[number]>(dark ? 'dark' : 'light')
+  const dirty = !!patch && Object.keys(patch).length > 0
+  useDraftGuard(dirty)
+  const [mode, changeMode] = useState<typeof schemes[number]>()
   const layer = general ? 'shared' : 'personal'
   const draft = useMemo(() => {
     if (!snapshot || !patch || general && !snapshot.canManage) return
@@ -55,11 +56,11 @@ export function Appearance({ general, appearance, accent }: Props) {
     const values = editThemeValues(base.values, patch)
     const proposed = general ? { ...snapshot, theme: { ...snapshot.theme, values }, personal: { revision: 0, values: {} } }
       : { ...snapshot, personal: { ...base, values } }
-    return { base: base.values, values, shell: resolveShell(proposed, accent) }
+    return { values, shell: resolveShell(proposed, accent) }
   }, [snapshot, patch, general, accent])
 
   useLayoutEffect(() => {
-    if (!draft) return
+    if (!draft || !mode) return
     setPreview({
       dark: mode === 'dark', shell: draft.shell,
       setWidth: width => {
@@ -69,10 +70,14 @@ export function Appearance({ general, appearance, accent }: Props) {
     return () => setPreview(undefined)
   }, [draft, setPreview, mode, saving, issue])
 
+  function close() {
+    edit(undefined)
+    changeMode(undefined)
+  }
   async function recover(reapply: boolean) {
     if (!issue) return
     const saved = await apply(reapply ? { ...issue.edit, base: undefined } : { layer: 'personal', patch: {} })
-    if (saved && issue.edit.patch === patch) edit(undefined)
+    if (saved && issue.edit.patch === patch) close()
   }
   const conflict = issue?.error instanceof ThemeRequestError && issue.error.status === 409
   const error = issue && <div className="flex flex-wrap gap-2">
@@ -82,22 +87,48 @@ export function Appearance({ general, appearance, accent }: Props) {
       disabled={saving} onClick={() => void recover(true)} />}
   </div>
   if (!snapshot || general && !snapshot.canManage) return error ?? null
-  if (!draft || !patch) return <>
-    {error}
-    <ButtonControl label={label('customize')} appearance={action} className="justify-self-start" disabled={saving || !!issue}
-      onClick={() => { changeMode(dark ? 'dark' : 'light'); edit({}) }} />
-  </>
-
-  const { shell, values } = draft
-  const colors = shellColors(shell, mode)
+  const base = general ? snapshot.theme.values : snapshot.personal.values
+  const values = draft?.values ?? base
   function update(key: string, value: ThemePatch[string]) {
     edit(current => {
-      if (!current) return
       const next = { ...current, [key]: value }
-      if (value === draft?.base[key]) delete next[key]
+      if (value === base[key]) delete next[key]
       return next
     })
   }
+  const actions = <>
+    <ButtonControl label={t('cancel')} appearance={action} onClick={close} />
+    <ButtonControl label={label('saveAppearance')} appearance={primary} disabled={!dirty}
+      onClick={async () => { if (patch && await apply({ base: snapshot, layer, patch })) close() }} />
+  </>
+  if (!draft || !mode) {
+    const customize = <ButtonControl label={label('customize')} appearance={action} className="justify-self-start"
+      disabled={saving || !!issue || dirty} onClick={() => { changeMode(dark ? 'dark' : 'light'); edit({}) }} />
+    if (!general) return <>{error}{customize}</>
+    const browser = label('browserDefault')
+    return <>
+      {error}
+      <section className="grid gap-3" inert={saving || !!issue}>
+        <p className="text-sm text-muted">{label('defaults')}</p>
+        <h2 className="font-semibold">{label('appearance')}</h2>
+        <Choice dark={dark} label={text('themeChoice')} items={['browser', 'system', ...schemes]}
+          value={values.mode === 'light' || values.mode === 'dark' || values.mode === 'system' ? values.mode : 'browser'}
+          display={key => key === 'light' || key === 'dark' ? text(key) : key === 'system' ? text('systemTheme') : browser}
+          change={key => update('mode', key === 'browser' ? undefined : key)} />
+        {customize}
+        <h2 className="font-semibold">{label('languageRegion')}</h2>
+        <Choice dark={dark} label={text('languageChoice')} items={['browser', 'ru', 'en']}
+          value={values.locale === 'ru' || values.locale === 'en' ? values.locale : 'browser'}
+          display={key => key === 'ru' || key === 'en'
+            ? text(key === 'ru' ? 'russian' : 'english') + ' · ' + calendarFormats[key].example : browser}
+          change={key => update('locale', key === 'browser' ? undefined : key)} />
+        {dirty && <div className="flex flex-wrap justify-end gap-2">{actions}</div>}
+      </section>
+    </>
+  }
+
+  const { shell } = draft
+  const colors = shellColors(shell, mode)
   function resetButton(key: string, title: string) {
     return <ButtonControl key={key} appearance={action} label={label('reset') + ' · ' + title}
       iconOnly leading={<IconRestore />} disabled={!Object.hasOwn(values, key)} onClick={() => update(key, undefined)} />
@@ -109,19 +140,12 @@ export function Appearance({ general, appearance, accent }: Props) {
     </div>
   }
   const defaults = resetShell(values)
-  const commonMode = values.mode === 'light' || values.mode === 'dark' ? values.mode : 'system'
   // Keep the editor legible even when the draft uses identical foreground and background colors.
   return <section style={shellVariables(initialShell, mode).style}
     className="grid min-w-0 gap-3 rounded-lg bg-surface p-3 text-content">
     <h2 className="font-semibold">{label(general ? 'shared' : 'personal')} · {text('settingsTitle')}</h2>
     {error}
     <div inert={saving || !!issue} className="grid min-w-0 gap-3">
-      {general && <>
-        <p className="text-sm text-muted">{label('defaults')}</p>
-        <InterfaceSettings dark={dark} mode={commonMode} locale={values.locale === 'ru' ? 'ru' : values.locale === 'en' ? 'en' : locale}
-          onModeChange={next => update('mode', next)} onLocaleChange={next => update('locale', next)}
-          renderReset={resetButton} />
-      </>}
       <p className="text-sm text-muted">{label('themePreview')}</p>
       <div className="flex flex-wrap gap-2">
         {schemes.map(id => <ButtonControl key={id} appearance={mode === id ? primary : action}
@@ -158,9 +182,7 @@ export function Appearance({ general, appearance, accent }: Props) {
       <div className="flex flex-wrap justify-end gap-2">
         <ButtonControl label={label('resetAppearance')} appearance={action} disabled={!Object.keys(defaults).length}
           onClick={() => { for (const key of Object.keys(defaults)) update(key, undefined) }} />
-        <ButtonControl label={t('cancel')} appearance={action} onClick={() => edit(undefined)} />
-        <ButtonControl label={label('saveAppearance')} appearance={primary} disabled={!Object.keys(patch).length}
-          onClick={async () => { if (await apply({ base: snapshot, layer, patch })) edit(undefined) }} />
+        {actions}
       </div>
     </div>
   </section>
