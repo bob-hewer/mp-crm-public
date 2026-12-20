@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useState } from 'react'
 import { z } from 'zod'
+import { InstallationRestart } from '../installation-restart'
 import { RecordRequestError, requestRaw } from '../records'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
@@ -51,15 +52,28 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
   const label = (key: string) => i18n._('environment.' + key)
   // Keep unsaved secrets out of the query and mutation caches.
   const [edits, setEdits] = useState<Record<string, string | null>>({})
-  const [checking, setChecking] = useState(false)
+  const [checking, setChecking] = useState<'save' | 'refresh'>()
   const [restart, setRestart] = useState<Restart>()
   const [waiting, setWaiting] = useState(false)
   const [reload, setReload] = useState(false)
-  const busy = checking || !!restart
+  const busy = !!checking || !!restart
   const [failure, setFailure] = useState<unknown>()
   const [saved, setSaved] = useState(false)
   const dirty = Object.keys(edits).length > 0
   useSettingsDraft(dirty, busy)
+  const restarting = useContext(InstallationRestart)
+  const applying = !!restart || checking === 'save' && origins in edits
+  useLayoutEffect(() => {
+    if (!restarting || !applying) return
+    restarting.current = true
+    return () => { restarting.current = false }
+  }, [restarting, applying])
+  // The raw save and status reads bypass the normal query error listener.
+  // A denial must retire the editor and recheck the session and workspace.
+  const denied = failure instanceof RecordRequestError && [401, 403].includes(failure.status)
+  useEffect(() => {
+    if (denied) void client.resetQueries({ queryKey: ['web', 'iam', 'auth'] })
+  }, [client, denied])
   // Monitor only the authenticated read. A proxy disconnect is not evidence
   // of a failed launch, even when the PUT response itself went missing.
   useEffect(() => {
@@ -125,14 +139,14 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
     if (!conflict) setFailure(undefined)
   }
   async function refresh() {
-    setChecking(true)
+    setChecking('refresh')
     const result = await query.refetch()
     if (result.isSuccess) setFailure(undefined)
-    setChecking(false)
+    setChecking(undefined)
   }
   async function save() {
     if (busy || !dirty || !revision || conflict) return
-    setChecking(true)
+    setChecking('save')
     setWaiting(false)
     setFailure(undefined)
     try {
@@ -150,7 +164,7 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
       if (origins in edits && (!(error instanceof RecordRequestError) || !error.code && [502, 503, 504].includes(error.status))) {
         setRestart({ revision, previous })
       } else setFailure(error)
-    } finally { setChecking(false) }
+    } finally { setChecking(undefined) }
   }
 
   function editor(item: Variable) {
