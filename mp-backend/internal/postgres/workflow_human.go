@@ -61,7 +61,7 @@ func (r *RecordRepository) WorkflowRun(ctx context.Context, p access.Principal, 
 			if err := t.workflowRecordLabels(&out); err != nil {
 				return err
 			}
-			if err := t.workflowActorLabels([]string{id}, func(_ string, name string) { out.ActorLabel = name }); err != nil {
+			if err := t.workflowUserLabels(workflowActorTitle, []string{id}, func(_ string, name string) { out.ActorLabel = name }); err != nil {
 				return err
 			}
 		}
@@ -113,7 +113,7 @@ func (t *recordTx) workflowRecordLabels(runs ...*workflows.Run) error {
 		}
 	}
 	for object, ids := range grouped {
-		err := t.workflowLabels(object, ids, false, func(id, label string) { byID[id].RecordLabel = label })
+		err := t.workflowLabels(object, ids, workflowSourceTitle, func(id, label string) { byID[id].RecordLabel = label })
 		if err != nil {
 			return err
 		}
@@ -121,7 +121,15 @@ func (t *recordTx) workflowRecordLabels(runs ...*workflows.Run) error {
 	return nil
 }
 
-func (t *recordTx) workflowActorLabels(ids []string, set func(string, string)) error {
+type workflowTitle uint8
+
+const (
+	workflowSourceTitle workflowTitle = iota
+	workflowActorTitle
+	workflowAssigneeTitle
+)
+
+func (t *recordTx) workflowUserLabels(target workflowTitle, ids []string, set func(string, string)) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -131,17 +139,20 @@ func (t *recordTx) workflowActorLabels(ids []string, set func(string, string)) e
 		}
 		return err
 	}
-	return t.workflowLabels("User", ids, true, set)
+	return t.workflowLabels("User", ids, target, set)
 }
 
-func (t *recordTx) workflowLabels(object string, ids []string, actor bool, set func(string, string)) error {
+func (t *recordTx) workflowLabels(object string, ids []string, target workflowTitle, set func(string, string)) error {
 	title := t.relationTitle(object)
 	if title == "" {
 		return nil
 	}
 	join := "o.id=(r.frame->'context.id'->>'Data')::uuid AND NOT (r.frame ? 'context.purged')"
-	if actor {
+	switch target {
+	case workflowActorTitle:
 		join = "o.id=r.actor"
+	case workflowAssigneeTitle:
+		join = "o.id=r.assignee"
 	}
 	plan := t.baseSelection(object)
 	query := "SELECT r.id::text,o." + attr(title) + "," + plan.mask + plan.tables +
@@ -194,7 +205,7 @@ func (s *continuation) visibleContext(t *recordTx) error {
 	return nil
 }
 
-// Both lists must apply the current object and row scopes before the page
+// All lists must apply the current object and row scopes before the page
 // boundary. The object can differ between versions of the same process.
 func (t *recordTx) workflowVisibility(objects []string, args *[]any) (string, error) {
 	var filters []string
@@ -287,7 +298,7 @@ func (r *RecordRepository) WorkflowRuns(ctx context.Context, p access.Principal,
 			ids[i] = out.Items[i].ID
 			byID[ids[i]] = &out.Items[i]
 		}
-		return t.workflowActorLabels(ids, func(id, label string) { byID[id].ActorLabel = label })
+		return t.workflowUserLabels(workflowActorTitle, ids, func(id, label string) { byID[id].ActorLabel = label })
 	})
 	return
 }
@@ -297,63 +308,107 @@ func (r *RecordRepository) WorkflowInbox(ctx context.Context, p access.Principal
 	return page.Items, err
 }
 
-func (r *RecordRepository) WorkflowAssignments(ctx context.Context, p access.Principal, q workflows.InboxQuery) (page workflows.Page[workflows.Run], err error) {
-	if p.KeyID != "" {
-		return page, records.ErrForbidden
+// The two projections share ordering and record visibility. Only a human
+// administrator may omit the assignee predicate, even with delegated graph access.
+func (t *recordTx) assignmentRows(q workflows.InboxQuery, monitor bool, projection string) (pgx.Rows, error) {
+	if t.actor.KeyID != "" {
+		return nil, records.ErrForbidden
 	}
 	if q.Limit < 1 || q.Limit > records.MaxRequestRecords || q.ID != "" && (!records.ValidID(q.ID) || q.Cursor != "") {
-		return page, records.ErrInvalid
+		return nil, records.ErrInvalid
 	}
-	var after time.Time
-	var afterID string
-	if q.Cursor != "" {
-		var date string
-		date, afterID, _ = strings.Cut(q.Cursor, ",")
-		after, err = time.Parse(time.RFC3339Nano, date)
-		if err != nil || !records.ValidID(afterID) {
-			return page, records.ErrInvalid
+	// Only human questions set an assignee. Timers and parent joins can
+	// have the same waiting status, including in the same parallel run.
+	var args []any
+	source := ` FROM ` + workflowRuns + ` r JOIN ` + workflowVersions + ` v USING(key,version)
+		WHERE r.status='waiting' AND r.assignee IS NOT NULL`
+	if monitor {
+		if err := lockAdministrator(t.ctx, t.Tx, t.actor, records.ErrForbidden); err != nil {
+			return nil, err
 		}
+	} else {
+		if err := authorizePrincipal(t.ctx, t.Tx, t.actor, ""); err != nil {
+			return nil, err
+		}
+		source += " AND r.assignee=" + addArg(&args, t.actor.SubjectID)
 	}
+	if q.ID != "" {
+		source += " AND r.id=" + addArg(&args, q.ID)
+	}
+	if q.Cursor != "" {
+		date, afterID, _ := strings.Cut(q.Cursor, ",")
+		after, err := time.Parse(time.RFC3339Nano, date)
+		if err != nil || !records.ValidID(afterID) {
+			return nil, records.ErrInvalid
+		}
+		// The previous row may have been answered or cancelled between requests.
+		source += " AND (r.created_at,r.id)>(" + addArg(&args, after) + "," + addArg(&args, afterID) + ")"
+	}
+	rows, err := t.Query(t.ctx, `SELECT DISTINCT v.definition->>'object'`+source, args...)
+	if err != nil {
+		return nil, err
+	}
+	objects, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	visible, err := t.workflowVisibility(objects, &args)
+	if err != nil || visible == "" {
+		return nil, err
+	}
+	stmt := projection + source + " AND (" + visible + ") ORDER BY r.created_at,r.id LIMIT " + addArg(&args, q.Limit+1)
+	return t.Query(t.ctx, stmt, args...)
+}
+
+func (r *RecordRepository) WorkflowMonitor(ctx context.Context, p access.Principal, cursor string, limit int) (page workflows.Page[workflows.AssignmentSummary], err error) {
+	page.Items = []workflows.AssignmentSummary{}
+	err = r.run(ctx, p, func(t *recordTx) error {
+		const projection = `SELECT r.created_at,r.id::text,r.key,r.version,r.node,v.definition->>'label',
+			coalesce(v.definition->'nodes'->r.node->>'label',''),v.definition->'nodes'->r.node->>'kind'`
+		rows, err := t.assignmentRows(workflows.InboxQuery{Cursor: cursor, Limit: limit}, true, projection)
+		if err != nil || rows == nil {
+			return err
+		}
+		var at, last time.Time
+		var item workflows.AssignmentSummary
+		var ids []string
+		_, err = pgx.ForEachRow(rows, []any{&at, &item.ID, &item.Process, &item.Version, &item.Node, &item.ProcessLabel, &item.NodeLabel, &item.NodeKind}, func() error {
+			if len(ids) == limit {
+				page.NextCursor = last.UTC().Format(time.RFC3339Nano) + "," + ids[limit-1]
+				return nil
+			}
+			page.Items = append(page.Items, item)
+			ids = append(ids, item.ID)
+			last = at
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		byID := make(map[string]*workflows.AssignmentSummary, len(ids))
+		for i, id := range ids {
+			byID[id] = &page.Items[i]
+		}
+		return t.workflowUserLabels(workflowAssigneeTitle, ids, func(id, label string) { byID[id].AssigneeLabel = label })
+	})
+	return
+}
+
+func (r *RecordRepository) WorkflowAssignments(ctx context.Context, p access.Principal, q workflows.InboxQuery) (page workflows.Page[workflows.Run], err error) {
 	page.Items = []workflows.Run{}
 	err = r.run(ctx, p, func(t *recordTx) error {
-		if err := authorizePrincipal(ctx, t.Tx, p, ""); err != nil {
-			return err
-		}
 		// Use only the routed object, record ID, task copy and form schema. The caller never
 		// needs the execution inputs or other nodes to render a pending task.
-		args := []any{p.SubjectID}
-		source := ` FROM ` + workflowRuns + ` r JOIN ` + workflowVersions + ` v USING(key,version)
-     WHERE r.status='waiting' AND r.assignee=$1`
-		if q.ID != "" {
-			source += " AND r.id=" + addArg(&args, q.ID)
-		}
-		if q.Cursor != "" {
-			// The previous row can leave the inbox between page requests.
-			source += " AND (r.created_at,r.id)>(" + addArg(&args, after) + "," + addArg(&args, afterID) + ")"
-		}
-		rows, err := t.Query(ctx, `SELECT DISTINCT v.definition->>'object'`+source, args...)
-		if err != nil {
-			return err
-		}
-		objects, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return err
-		}
-		visible, err := t.workflowVisibility(objects, &args)
-		if err != nil || visible == "" {
-			return err
-		}
-		stmt := `SELECT r.created_at,(SELECT count(*) FROM ` + workflowHistory + ` WHERE run_id=r.id),
+		const projection = `SELECT r.created_at,(SELECT count(*) FROM ` + workflowHistory + ` WHERE run_id=r.id),
     r.id::text,r.key,r.version,r.node,r.cause,coalesce(r.parent::text,''),
     v.definition->>'object',coalesce(r.frame->'context.id'->>'Data',''),
     v.definition->>'label',coalesce(v.definition->'nodes'->r.node->>'label',''),
     v.definition->'nodes'->r.node->>'kind',v.definition->'nodes'->r.node->'form',
     coalesce(v.definition->'nodes'->r.node->'task','{}'::jsonb),
     coalesce(v.definition->'nodes'->r.node->>'delivery',''),
-    CASE WHEN v.definition->'nodes'->r.node->>'delivery'='inline' THEN coalesce(r.frame->'_root'->>'Data',r.id::text) ELSE '' END` +
-			source + " AND (" + visible + ") ORDER BY r.created_at,r.id LIMIT " + addArg(&args, q.Limit+1)
-		rows, err = t.Query(ctx, stmt, args...)
-		if err != nil {
+    CASE WHEN v.definition->'nodes'->r.node->>'delivery'='inline' THEN coalesce(r.frame->'_root'->>'Data',r.id::text) ELSE '' END`
+		rows, err := t.assignmentRows(q, false, projection)
+		if err != nil || rows == nil {
 			return err
 		}
 		var created []time.Time

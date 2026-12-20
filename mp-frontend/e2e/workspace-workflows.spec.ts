@@ -1124,7 +1124,7 @@ test('the automation list keeps its local filter when returning from the editor'
   await page.goto('/crm/profile')
   await page.locator('[data-shell=menu]').getByRole('button', { name: 'Automation', exact: true }).click()
   const tabs = page.getByRole('tablist', { name: 'Automation' })
-  await expect(tabs.getByRole('tab')).toHaveText(['Automations', 'Workflow actions', 'Run history'])
+  await expect(tabs.getByRole('tab')).toHaveText(['Automations', 'Workflow actions', 'Run history', 'Awaiting responses'])
   await expect(page.getByRole('row', { name: /Approve order/ })).toContainText('Published · 3')
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   const search = page.getByRole('textbox', { name: 'Search' })
@@ -1392,4 +1392,106 @@ test('a create-only delegate can return to automation history without reading dr
   await expect(page).toHaveURL('/crm/trash')
   await rail.getByRole('button', { name: 'Settings', exact: true }).click()
   await expect(history).toHaveAttribute('aria-selected', 'true')
+})
+
+test('an administrator monitors parallel assignments, answers only their own and cancels the root run', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const process = { process: 'review', processLabel: 'Review order', version: 1 }
+  const mine = { ...process, id: '95be477c-818b-4fac-871d-b7aa2c266e1a', node: 'accept',
+    nodeKind: 'approval', nodeLabel: 'Review price', assigneeLabel: 'Alex Doe' }
+  const other = { ...process, id: 'bdf20457-d2cb-4247-ad4b-f0711367d196', node: 'collect',
+    nodeKind: 'form', nodeLabel: 'Collect details', assigneeLabel: 'Rita' }
+  let answered = false
+  let cancelled = false
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflow-assignments', route => route.fulfill({ json: {
+    items: cancelled ? [] : answered ? [other] : [mine, other],
+  } }))
+  await page.route('**/api/web/workflow-inbox?*', route => {
+    const id = new URL(route.request().url()).searchParams.get('id')
+    return route.fulfill({ json: { items: answered || cancelled || id === other.id ? [] : [{
+      ...process, id: mine.id, node: mine.node, object, status: 'waiting', waitRevision: 1, approval: true, task: { title: 'Approve price' },
+      form: { approved: { kind: 'boolean', required: true } },
+    }] } })
+  })
+  await page.route('**/api/web/workflow-runs/' + mine.id + '/answer', route => {
+    expect(route.request().postDataJSON()).toEqual({ node: 'accept', waitRevision: 1, values: { approved: true } })
+    answered = true
+    return route.fulfill({ status: 204 })
+  })
+  const root = () => ({ ...process, id: run, node: 'split', nodeKind: 'parallel',
+    status: cancelled ? 'cancelled' : 'waiting', createdAt: '2026-03-24T11:25:00Z' })
+  await page.route('**/api/web/workflow-runs', route => route.fulfill({ json: { items: [root()] } }))
+  await page.route('**/api/web/workflow-runs/' + run, route => route.fulfill({ json: {
+    ...root(), object, canControl: true, history: [],
+  } }))
+  await page.route('**/api/web/workflow-runs/' + run + '/cancel', route => {
+    expect(route.request().method()).toBe('POST')
+    cancelled = true
+    return route.fulfill({ status: 204 })
+  })
+  const pending = page.getByRole('tab', { name: 'Awaiting responses' })
+  const mineRow = page.getByRole('row', { name: /Review price/ })
+  const otherRow = page.getByRole('row', { name: /Collect details/ })
+  await page.goto('/crm/workflows')
+  await pending.click()
+  await expect(mineRow).toContainText('Alex Doe')
+  await expect(otherRow).toContainText('Rita')
+  await otherRow.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Send answer|Fill in form|Review decision/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Search' }).fill('rita')
+  await expect(mineRow).toHaveCount(0)
+  await expect(otherRow).toBeVisible()
+  await page.getByRole('button', { name: 'Clear search' }).click()
+  await page.goto('/crm/tasks/inbox/' + other.id)
+  await expect(page.getByText('This task no longer needs your answer.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Fill in form' })).toHaveCount(0)
+  await page.goto('/crm/tasks/inbox/' + mine.id)
+  await page.getByRole('button', { name: 'Review decision' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve' }).click()
+  await expect(page.getByText('Answer sent', { exact: true })).toBeVisible()
+  await page.locator('[data-shell=rail]').getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(page).toHaveURL('/crm/workflows?tab=pending')
+  await expect(otherRow).toBeVisible()
+  await expect(mineRow).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Run history' }).click()
+  await page.getByRole('button', { name: 'Details', exact: true }).click()
+  await page.getByRole('button', { name: 'Cancel process' }).click()
+  await page.getByRole('button', { name: 'Confirm' }).click()
+  await expect(page.getByText(/Canceled/)).toBeVisible()
+  await pending.click()
+  await expect(page.getByText('No steps awaiting a response.')).toBeVisible()
+  await expect(otherRow).toHaveCount(0)
+})
+
+test('revoking administrator access clears pending steps and disallows direct and remembered links', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  let revoked = false
+  await page.route('**/api/web/admin/workflow-assignments', route => revoked ?
+    route.fulfill({ status: 403, json: { error: 'forbidden' } }) : route.fulfill({ json: { items: [
+      { id: run, process: 'review', processLabel: 'Review order', version: 1, node: 'sign', nodeKind: 'approval', assigneeLabel: 'Rita' },
+    ] } }))
+  await page.route('**/api/web/workflow-runs', route => route.fulfill({ json: { items: [] } }))
+  const pending = '/crm/workflows?tab=pending'
+  await page.goto(pending)
+  const row = page.getByRole('row', { name: /Rita/ })
+  await expect(row).toBeVisible()
+  revoked = true
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(row).toHaveCount(0)
+  iam.canManageTheme = false
+  await page.goto('/crm/Order')
+  await page.locator('[data-shell=rail]').getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(page).toHaveURL('/crm/profile')
+  await page.goto(pending)
+  await expect(page).toHaveURL('/crm/workflows?tab=history')
+  await expect(page.getByRole('tab', { name: 'Run history' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: 'Awaiting responses' })).toHaveCount(0)
 })

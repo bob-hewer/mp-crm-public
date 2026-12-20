@@ -29,6 +29,8 @@ func matchWorkflow(path string) (Route, bool) {
 		route.operation = "workflow_runs"
 	case "/actions":
 		route.operation = "actions"
+	case "/admin/workflow-assignments":
+		route.operation = "workflow_monitor"
 	case "/workflow-inbox":
 		route.operation = "workflow_inbox"
 	default:
@@ -86,7 +88,7 @@ func matchWorkflow(path string) (Route, bool) {
 }
 
 func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
-	list := path.operation == "workflow_drafts" || path.operation == "workflow_runs" || path.operation == "workflow_inbox"
+	list := path.operation == "workflow_drafts" || path.operation == "workflow_runs" || path.operation == "workflow_inbox" || path.operation == "workflow_monitor"
 	if !list && r.URL.RawQuery != "" {
 		return Result{}, records.ErrInvalid
 	}
@@ -163,7 +165,7 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 		return Result{http.StatusOK, struct {
 			Items []workflows.Action `json:"items"`
 		}{actions}}, err
-	case "workflow_inbox":
+	case "workflow_inbox", "workflow_monitor":
 		query := workflows.InboxQuery{Limit: records.MaxRequestRecords}
 		for key, values := range q {
 			if len(values) != 1 || values[0] == "" {
@@ -182,6 +184,13 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 			default:
 				return Result{}, records.ErrInvalid
 			}
+		}
+		if path.operation == "workflow_monitor" {
+			if query.ID != "" {
+				return Result{}, records.ErrInvalid
+			}
+			page, err := repo.WorkflowMonitor(ctx, p, query.Cursor, query.Limit)
+			return Result{http.StatusOK, page}, err
 		}
 		page, err := repo.WorkflowAssignments(ctx, p, query)
 		return Result{http.StatusOK, page}, err
