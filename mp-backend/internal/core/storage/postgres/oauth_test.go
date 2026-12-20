@@ -38,7 +38,7 @@ func (d *driveTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			status = 400
 			body = `{"error":"invalid_grant","error_description":"refresh-first"}`
 		} else {
-			body = fmt.Sprintf(`{"access_token":"access-%s","refresh_token":"refresh-%s","token_type":"Bearer","expires_in":3600}`, grant, grant)
+			body = fmt.Sprintf(`{"access_token":"access-%s","refresh_token":"refresh-%s","token_type":"Bearer","expires_in":3600,"scope":"https://www.googleapis.com/auth/drive"}`, grant, grant)
 		}
 	case "www.googleapis.com/drive/v3/about", "www.googleapis.com/drive/v3/files/one", "www.googleapis.com/drive/v3/files/two":
 		grant := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer access-")

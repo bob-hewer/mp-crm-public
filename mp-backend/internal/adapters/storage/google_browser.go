@@ -12,6 +12,10 @@ import (
 )
 
 const (
+	// Collection selectors cannot collide with real folder IDs. Only an
+	// unsaved Google OAuth draft can browse them.
+	sharedWithMe        = "@shared-with-me"
+	sharedDrives        = "@shared-drives"
 	driveList           = "https://www.googleapis.com/drive/v3/drives"
 	browserFolderFields = "id,name,parents,driveId,mimeType,trashed,capabilities(canListChildren,canAddChildren)"
 )
@@ -34,7 +38,8 @@ func validGoogleCursor(s string) bool {
 // The shared drive ID returned by drives.list is the file ID of its top-level
 // folder. Child pages always re-read the parent under the submitted account.
 func (p *GoogleDrive) ListFolders(ctx context.Context, c storage.Config, parent, cursor string) (storage.FolderPage, error) {
-	if !p.validSetup(c) || (parent != "" && !validGoogleFolderID(parent)) || !validGoogleCursor(cursor) {
+	collection := c.OAuth && (parent == sharedWithMe || parent == sharedDrives)
+	if !p.validSetup(c) || (parent != "" && !collection && !validGoogleFolderID(parent)) || !validGoogleCursor(cursor) {
 		return storage.FolderPage{}, storage.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -48,32 +53,29 @@ func (p *GoogleDrive) ListFolders(ctx context.Context, c storage.Config, parent,
 		params.Set("pageToken", cursor)
 	}
 	endpoint, key := driveList, "drives"
-	drive := ""
-	readOnly := false
-	if parent == "" && !c.OAuth {
+	directory := googleDirectory{readOnly: collection}
+	if parent == sharedDrives || parent == "" && !c.OAuth {
 		params.Set("fields", "nextPageToken,drives(id,name)")
 	} else {
-		if parent == "" {
-			// drive.file can list app-visible items under the root alias but does
-			// not grant drives.list or metadata access to the user's root itself.
-			parent = "root"
-		} else {
-			drive, readOnly, err = g.browserParent(ctx, parent)
+		filter := "sharedWithMe = true"
+		if parent != sharedWithMe {
+			directory, err = g.browserParent(ctx, parent)
 			if err != nil {
 				return storage.FolderPage{}, err
 			}
+			filter = "'" + directory.id + "' in parents"
 		}
 		endpoint, key = driveFiles, "files"
 		params.Set("fields", "nextPageToken,incompleteSearch,files("+browserFolderFields+")")
-		if drive != "" {
+		if directory.drive != "" {
 			params.Set("corpora", "drive")
-			params.Set("driveId", drive)
+			params.Set("driveId", directory.drive)
 		} else {
 			params.Set("corpora", "user")
 		}
 		params.Set("includeItemsFromAllDrives", "true")
 		params.Set("supportsAllDrives", "true")
-		params.Set("q", "'"+parent+"' in parents and trashed = false and mimeType = '"+driveFolderMIME+"'")
+		params.Set("q", filter+" and trashed = false and mimeType = '"+driveFolderMIME+"'")
 		params.Set("orderBy", "name_natural")
 	}
 	page, err := g.get(ctx, endpoint, params)
@@ -84,13 +86,18 @@ func (p *GoogleDrive) ListFolders(ctx context.Context, c storage.Config, parent,
 	if err != nil {
 		return storage.FolderPage{}, err
 	}
-	out := storage.FolderPage{ReadOnly: readOnly, Folders: make([]storage.Folder, 0, len(items)), NextCursor: next}
+	out := storage.FolderPage{ReadOnly: directory.readOnly, Folders: make([]storage.Folder, 0, len(items)), NextCursor: next}
 	for _, raw := range items {
 		item, ok := raw.(map[string]any)
 		if !ok {
 			return storage.FolderPage{}, storage.ErrUnavailable
 		}
-		if parent != "" && !browserChild(item, drive, parent) {
+		if parent == sharedWithMe {
+			// An invitation can grant access without visibility of the parent.
+			if !listableDriveFolder(item) {
+				continue
+			}
+		} else if key == "files" && !directory.contains(item) {
 			continue
 		}
 		folder, ok := browserFolderEntry(item)
@@ -112,61 +119,70 @@ func (p *GoogleDrive) CreateFolder(ctx context.Context, c storage.Config, parent
 	if err != nil {
 		return storage.Folder{}, err
 	}
-	drive := ""
-	if parent == "" {
-		parent = "root"
-	} else {
-		drive, err = g.writableParent(ctx, parent)
-		if err != nil {
-			return storage.Folder{}, err
-		}
+	directory, err := g.writableParent(ctx, parent)
+	if err != nil {
+		return storage.Folder{}, err
 	}
 	// Drive permits duplicate display names. Issue one create, using the folder
 	// ID as the identity returned to the caller. Never retry an ambiguous POST.
-	item, err := g.create(ctx, name, parent)
+	item, err := g.create(ctx, name, directory.id)
 	if err != nil {
 		return storage.Folder{}, err
 	}
 	folder, ok := browserFolderEntry(item)
-	if !ok || folder.Name != name || !browserChild(item, drive, parent) {
+	if !ok || folder.Name != name || !directory.contains(item) {
 		return storage.Folder{}, storage.ErrUnavailable
 	}
 	return folder, nil
 }
 
-func (g googleClient) writableParent(ctx context.Context, id string) (string, error) {
-	drive, readOnly, err := g.browserParent(ctx, id)
-	if readOnly {
-		return "", storage.ErrProviderDenied
-	}
-	return drive, err
+type googleDirectory struct {
+	id, drive string
+	readOnly  bool
 }
 
-func (g googleClient) browserParent(ctx context.Context, id string) (string, bool, error) {
+func (g googleClient) writableParent(ctx context.Context, id string) (googleDirectory, error) {
+	parent, err := g.browserParent(ctx, id)
+	if parent.readOnly {
+		return googleDirectory{}, storage.ErrProviderDenied
+	}
+	return parent, err
+}
+
+func (g googleClient) browserParent(ctx context.Context, id string) (googleDirectory, error) {
+	// Resolve the My Drive alias before comparing or writing parent IDs.
+	if id == "" && g.oauth {
+		id = "root"
+	}
 	item, err := g.folder(ctx, id, browserFolderFields)
 	if err != nil {
-		return "", false, err
+		return googleDirectory{}, err
 	}
+	actual, _ := item["id"].(string)
 	drive, _ := item["driveId"].(string)
-	if item["id"] != id || !(validGoogleFolderID(drive) || g.oauth && drive == "") || item["mimeType"] != driveFolderMIME || item["trashed"] != false {
-		return "", false, storage.ErrNotFound
+	if !validGoogleFolderID(actual) || item["mimeType"] != driveFolderMIME || item["trashed"] != false {
+		return googleDirectory{}, storage.ErrNotFound
+	}
+	if id == "root" {
+		if drive != "" {
+			return googleDirectory{}, storage.ErrNotFound
+		}
+	} else if actual != id || !(validGoogleFolderID(drive) || g.oauth && drive == "") {
+		return googleDirectory{}, storage.ErrNotFound
 	}
 	caps, _ := item["capabilities"].(map[string]any)
 	if caps["canListChildren"] != true {
-		return "", false, storage.ErrProviderDenied
+		return googleDirectory{}, storage.ErrProviderDenied
 	}
-	return drive, caps["canAddChildren"] != true, nil
+	return googleDirectory{id: actual, drive: drive, readOnly: caps["canAddChildren"] != true}, nil
 }
-func browserChild(item map[string]any, drive, parent string) bool {
+
+func (d googleDirectory) contains(item map[string]any) bool {
 	parents, _ := item["parents"].([]any)
-	driveID, _ := item["driveId"].(string)
-	if driveID != drive || len(parents) != 1 || !listableDriveFolder(item) {
-		return false
-	}
-	// The root alias resolves to a provider ID in the returned parent list.
-	parentID, _ := parents[0].(string)
-	return parentID == parent || parent == "root" && validGoogleFolderID(parentID)
+	drive, _ := item["driveId"].(string)
+	return drive == d.drive && len(parents) == 1 && parents[0] == d.id && listableDriveFolder(item)
 }
+
 func browserFolderEntry(item map[string]any) (storage.Folder, bool) {
 	id, _ := item["id"].(string)
 	name, _ := item["name"].(string)

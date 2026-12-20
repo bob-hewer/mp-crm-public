@@ -1,3 +1,4 @@
+import { Tabs } from '@base-ui/react/tabs'
 import { IconArrowUpRight, IconFolder, IconPlus, IconRefresh } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
@@ -9,6 +10,7 @@ import { AttachmentControl } from '../ui/AttachmentControl'
 import { buttonTone } from '../ui/button-preview'
 import { Tag } from '../ui/Tag'
 import { CrmField } from '../ui/CrmField'
+import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { RecordList } from '../ui/records/RecordList'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
@@ -140,6 +142,9 @@ const optionKeys: Record<Adapter, string[]> = {
 const optional = new Set(['region', 'endpoint', 'user_id'])
 const secrets = new Set(['password', 'secret_access_key', 'access_key_id', 'access_token'])
 
+const driveLocations = { '': 'myDrive', '@shared-with-me': 'sharedWithMe', '@shared-drives': 'sharedDrives' }
+type BrowseOptions = { cursor?: string; create?: string; location?: string }
+
 type Editor = { type: Adapter; current?: Connection; resumed?: OAuthReturn }
 
 function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resumed, oauthReady, leave }: Props & Editor & {
@@ -149,12 +154,14 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
   const client = useQueryClient()
   const subject = useSubject()
   const [name, setName] = useState(current?.name ?? resumed?.name ?? '')
+  const [confirmDrive, setConfirmDrive] = useState(false)
   const [draftId, setDraftId] = useState(resumed?.draftId)
   const [selected, setSelected] = useState<Folder>()
   const opened = useRef(false)
   const [directory, setDirectory] = useState('')
   const [options, setOptions] = useState<Record<string, string>>({})
   const [files, setFiles] = useState<File[]>([])
+  const [driveLocation, setDriveLocation] = useState('')
   const [stack, setStack] = useState<Folder[]>([])
   const [page, setPage] = useState<z.infer<typeof listing>>()
   const [folderName, setFolderName] = useState('')
@@ -175,6 +182,7 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
     finally { setBusy(false) }
   }
   function signIn() {
+    setConfirmDrive(false)
     void run(async () => {
       const url = await startOAuth(csrfToken, type, name, current?.id)
       // Drop this dialog's beforeunload guard. The server restores only
@@ -193,6 +201,7 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
     setFiles(files)
     setOptions({})
     setDirectory('')
+    setDriveLocation('')
     setStack([])
     setPage(undefined)
     setFolderName('')
@@ -207,8 +216,8 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
       }
     })
   }
-  function browseFolders(path: Folder[], cursor?: string, create?: string) {
-    const parent = path.at(-1)?.id
+  function browseFolders(path: Folder[], { cursor, create, location = driveLocation }: BrowseOptions = {}) {
+    const parent = path.at(-1)?.id ?? (location || undefined)
     const input = draftId ? { draftId, parent } : {
       type, parent, options: Object.fromEntries(Object.entries(options).filter(([key, value]) => key !== 'root_folder_id' && value)),
     }
@@ -222,6 +231,7 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
       }
       const result = listing.parse(await request(root + 'folders/list', { method: 'POST', csrfToken, body: { ...input, cursor } }))
       setStack(path)
+      setDriveLocation(location)
       setPage(cursor && page ? { ...result, folders: [...page.folders, ...result.folders] } : result)
       setFolderName('')
     })
@@ -262,6 +272,32 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
       close()
     })
   }
+  const collection = drive && !stack.length && (!draftId || !!driveLocation)
+  const folders = page && <section className="grid gap-2">
+    <div className="flex flex-wrap items-center gap-1">
+      <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={!stack.length} onClick={() => browseFolders(stack.slice(0, -1))} />
+      <span className="truncate">{stack.map(item => item.name).join(' / ') || s(type)}</span>
+      <ButtonControl label={s('select')} appearance={action} disabled={!!page.readOnly || drive && !stack.length}
+        onClick={() => select(stack.at(-1)?.id ?? '')} />
+    </div>
+    <div className="grid max-h-56 grid-cols-1 gap-1 overflow-y-auto">
+      {drive && draftId && !page.folders.length && !page.nextCursor && <p className="text-sm text-muted">
+        {s(collection && driveLocation === '@shared-drives' ? 'noSharedDrives' : 'noFolders')}
+      </p>}
+      {page.folders.map(item => <ButtonControl key={item.id} label={folderLabel(item)}
+        appearance={action} leading={<IconFolder />} className="h-auto! justify-start! whitespace-normal! text-start wrap-anywhere" onClick={() => browseFolders([...stack, item])} />)}
+      {page.nextCursor && <ButtonControl label={t('more')} appearance={action} onClick={() => browseFolders(stack, { cursor: page.nextCursor })} />}
+    </div>
+    {page.readOnly && !collection && <p className="text-sm text-muted">{s('readOnlyFolder')}</p>}
+    {!page.readOnly && !collection && <>
+      <div className="flex flex-wrap items-end gap-1">
+        <TextEntry dark={dark} value={folderName} label={s('folder')} change={setFolderName} required={false} />
+        <ButtonControl label={s('createFolder')} appearance={action} disabled={!folderName.trim()}
+          onClick={() => browseFolders(stack, { create: folderName.trim() })} />
+      </div>
+      <p className="text-sm text-muted">{s('immediate')}</p>
+    </>}
+  </section>
   const dirty = !!draftId || name !== (current?.name ?? '') || !!files.length ||
     !!directory || !!folderName || Object.values(options).some(Boolean)
   return <SettingsDialog dark={dark} title={title} dirty={dirty} busy={busy} onClose={cancel} onSubmit={submit}
@@ -277,8 +313,12 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
     {resumed?.result === 'failed' && <Alert inline dark={dark} tone="error" title={s('oauthFailed')} />}
     {oauthReady && !draftId && (!current || current.oauth) && <div className="grid gap-1">
       <p className="text-sm">{s(type + 'Scope')}</p>
-      <ButtonControl appearance={{ ...action, tone: 'accent' }} label={s(type + 'SignIn')} onClick={signIn}
+      <ButtonControl appearance={{ ...action, tone: 'accent' }} label={s(type + 'SignIn')}
+        onClick={drive ? () => setConfirmDrive(true) : signIn}
         disabled={!!files.length || !!directory || Object.values(options).some(Boolean)} />
+      {confirmDrive && <MessageDialog open dark={dark} tone="warning" title={s('driveWarning')}
+        description={s('drivePermissions')} cancelLabel={t('cancel')} onClose={() => setConfirmDrive(false)}
+        confirm={{ label: s('driveContinue'), onClick: signIn }} />}
       {drive && manual && <p className="mt-2 font-semibold">{s('serviceAccount')}</p>}
     </div>}
     {draftId && <p className="text-sm wrap-anywhere">{selectionLabel ?? s(current ? 'oauthReplace' : 'chooseFolder')}</p>}
@@ -300,28 +340,14 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
     {manual && <TextEntry label={s('directory')} dark={dark} value={directory} required={false} change={setDirectory} />}
     {browse && (manual || !!draftId && !current && !page) && <ButtonControl label={s('browse')} appearance={action} leading={<IconFolder />}
       disabled={!draftId && !options[drive ? 'service_account_credentials' : 'access_token']} onClick={() => browseFolders([])} />}
-    {page && <section className="grid gap-2">
-      <div className="flex flex-wrap items-center gap-1">
-        <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={!stack.length} onClick={() => browseFolders(stack.slice(0, -1))} />
-        <span className="truncate">{stack.map(item => item.name).join(' / ') || s(type)}</span>
-        <ButtonControl label={s('select')} appearance={action} disabled={!!page.readOnly || drive && !stack.length}
-          onClick={() => select(stack.at(-1)?.id ?? '')} />
-      </div>
-      <div className="grid max-h-56 grid-cols-1 gap-1 overflow-y-auto">
-        {page.folders.map(item => <ButtonControl key={item.id} label={folderLabel(item)}
-          appearance={action} leading={<IconFolder />} className="h-auto! justify-start! whitespace-normal! text-start wrap-anywhere" onClick={() => browseFolders([...stack, item])} />)}
-        {page.nextCursor && <ButtonControl label={t('more')} appearance={action} onClick={() => browseFolders(stack, page.nextCursor)} />}
-      </div>
-      {page.readOnly && <p className="text-sm text-muted">{s('readOnlyFolder')}</p>}
-      {!page.readOnly && (!drive || !!stack.length || !!draftId) && <>
-        <div className="flex flex-wrap items-end gap-1">
-          <TextEntry dark={dark} value={folderName} label={s('folder')} change={setFolderName} required={false} />
-          <ButtonControl label={s('createFolder')} appearance={action} disabled={!folderName.trim()}
-            onClick={() => browseFolders(stack, undefined, folderName.trim())} />
-        </div>
-        <p className="text-sm text-muted">{s('immediate')}</p>
-      </>}
-    </section>}
+    {drive && draftId && !current && (page || !selected) ? <Tabs.Root value={driveLocation}
+      onValueChange={location => browseFolders([], { location })} className="grid min-w-0 grid-cols-1 gap-2">
+      <ViewTabList label={s('google_drive')} variant="pill" dark={dark}>
+        {Object.entries(driveLocations).map(([location, label]) =>
+          <ViewTab key={location} value={location} name={s(label)} active={location === driveLocation} />)}
+      </ViewTabList>
+      <Tabs.Panel value={driveLocation}>{folders}</Tabs.Panel>
+    </Tabs.Root> : folders}
     {!!failure && <Alert tone="error" dark={dark} title={current && failure instanceof RecordRequestError &&
       failure.code === 'storage_conflict' ? s(current.oauth ? 'wrongAccount' : 'wrongDestination') : problem(failure)} />}
   </SettingsDialog>

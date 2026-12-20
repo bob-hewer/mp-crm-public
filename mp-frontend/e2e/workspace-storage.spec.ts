@@ -766,7 +766,17 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
         ...(starts === 1 ? { result: 'cancelled' } : { result: 'ready', draftId: 'pending' }) } })
     }
     if (path === 'folders/list') {
-      expect(body).toEqual(body.parent ? { draftId: 'pending', parent: 'chosen' } : { draftId: 'pending' })
+      expect(body).toEqual(body.parent ? { draftId: 'pending', parent: body.parent } : { draftId: 'pending' })
+      if (body.parent === '@shared-with-me') return route.fulfill({ json: {
+        readOnly: true, folders: [{ id: 'invited', name: 'Reports' }],
+      } })
+      if (body.parent === '@shared-drives') return route.fulfill({ json: {
+        readOnly: true, folders: [{ id: 'team', name: 'Studio' }],
+      } })
+      if (body.parent === 'team') return route.fulfill({ json: {
+        readOnly: true, folders: [{ id: 'nested', name: 'Reports' }],
+      } })
+      expect([undefined, 'chosen', 'invited', 'nested']).toContain(body.parent)
       return route.fulfill({ json: { folders: body.parent ? [] : [{ id: 'old', name: 'Reports' }] } })
     }
     if (path === 'folders/create') {
@@ -783,11 +793,19 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
   await page.getByRole('button', { name: 'New connection' }).click()
   await page.getByRole('button', { name: 'Connect Google Drive' }).click()
   const dialog = page.getByRole('dialog', { name: /Google Drive/ })
-  await expect(dialog).toContainText('folders created by this app')
+  await expect(dialog).toContainText('full access to Google Drive')
   await expect(dialog.getByLabel('Service account key (JSON)')).toBeAttached()
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Studio')
+  const warning = page.getByRole('dialog', { name: 'Full access to Google Drive' })
+  await dialog.getByRole('button', { name: 'Sign in with Google' }).click()
+  await expect(warning).toContainText('outside the selected folder')
+  await warning.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
+  await expect(page).toHaveURL('/crm/storage-connections')
+  expect(starts).toBe(0)
   for (let index = 0; index < 2; index++) {
     await dialog.getByRole('button', { name: 'Sign in with Google' }).click()
+    await warning.getByRole('button', { name: 'Continue to Google' }).click()
     await page.getByRole('link', { name: 'Return' }).click()
     await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
     await expect(page).toHaveURL('/crm/storage-connections')
@@ -795,6 +813,25 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
     expect(writes).toHaveLength(0)
   }
   await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await expect(dialog.getByRole('tab', { name: 'My Drive' })).toHaveAttribute('aria-selected', 'true')
+  await expect(dialog.getByRole('button', { name: /Reports.*old/ })).toBeVisible()
+  await dialog.getByRole('tab', { name: 'Shared with me' }).click()
+  await expect(dialog.getByRole('button', { name: /Reports.*invited/ })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Create folder' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: /Reports.*invited/ }).click()
+  await expect(dialog).toContainText('No folders here')
+  await expect(dialog.getByRole('button', { name: 'Use this folder' })).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Back' }).click()
+  await expect(dialog.getByRole('button', { name: /Reports.*invited/ })).toBeVisible()
+  await dialog.getByRole('tab', { name: 'Shared drives' }).click()
+  await dialog.getByRole('button', { name: /Studio.*team/ }).click()
+  await expect(dialog).toContainText('This folder is read-only')
+  await expect(dialog.getByRole('button', { name: 'Use this folder' })).toBeDisabled()
+  await dialog.getByRole('button', { name: /Reports.*nested/ }).click()
+  await dialog.getByRole('button', { name: 'Use this folder' }).click()
+  await expect(dialog).toContainText('Reports · nested')
+  await dialog.getByRole('button', { name: 'Browse folders' }).click()
+  await dialog.getByRole('tab', { name: 'My Drive' }).click()
   await dialog.getByRole('textbox', { name: 'New folder name' }).fill('Reports')
   await dialog.getByRole('button', { name: 'Create folder' }).click()
   await dialog.getByRole('button', { name: /Reports.*chosen/ }).click()
@@ -804,6 +841,14 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
   await expect(page.getByRole('combobox', { name: 'Replica' })).toContainText('NAS')
   expect(resumes).toBe(2)
   expect(writes).toEqual([{ draftId: 'pending', name: 'Studio', folder: 'chosen' }])
+  await page.goto('/crm/storage-connections')
+  const row = page.getByRole('listitem').filter({ hasText: 'Studio' })
+  await row.getByRole('button', { name: 'Replace credentials' }).click()
+  await dialog.getByRole('button', { name: 'Sign in with Google' }).click()
+  await expect(warning).toContainText('view, create, edit and delete')
+  await warning.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toContainText('The folder will stay the same')
+  expect(starts).toBe(2)
 })
 
 test('Google Drive links the selected folder to the uploaded service account', async ({ page, iam }) => {
