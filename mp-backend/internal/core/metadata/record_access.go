@@ -46,7 +46,9 @@ func (d RecordAccess) Permits(action string, matched RowScopes, field string) bo
 }
 func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attribute string) bool {
 	if d.Admin {
-		return true
+		// Additional row restrictions such as task list privacy can exclude
+		// the row even when all ordinary object actions are allowed.
+		return matched != 0
 	}
 	if d.restricted != nil && d.restricted[field] {
 		return false
