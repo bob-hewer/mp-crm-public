@@ -44,33 +44,43 @@ func (s *continuation) httpRecord(t *recordTx, options *workflows.HTTPOptions) (
 		if err != nil {
 			return nil, records.ErrInvalid
 		}
-		// Match the linked journal ID exactly. A newer edit of this row cannot
-		// replace the original change, even when it fired the same workflow.
-		const event = ` FROM ` + recordChanges + ` WHERE event_id=$1 AND object_key=$2 AND record_id=$3`
-		if options.BodyMode == "changes" {
-			var row historyRow
-			row.EventID, row.Object, row.ID = eventID, body.Object, body.ID
-			err = t.QueryRow(t.ctx, `SELECT action,changed_at,actor_id::text,values_before,values_after`+event, eventID, body.Object, body.ID).
-				Scan(&row.Action, &row.At, &row.ActorID, &row.before, &row.after)
-			if err != nil {
-				return nil, err
-			}
-			item, visible, err := t.projectHistoryEvent(row)
-			if err != nil {
-				return nil, err
-			}
-			if !visible {
-				return nil, records.ErrForbidden
-			}
-			body.Event, body.Timestamp = item.Action, item.At
-			body.Data = map[string]any{"before": item.Before, "after": item.After}
-			return body, nil
-		}
-		err = t.QueryRow(t.ctx, `SELECT action,changed_at`+event, eventID, body.Object, body.ID).Scan(&body.Event, &body.Timestamp)
+		return t.httpEvent(body, options, eventID)
+	}
+	return t.httpRecordValues(body, options)
+}
+
+func (t *recordTx) httpEvent(body *workflows.HTTPRecord, options *workflows.HTTPOptions, eventID int64) (*workflows.HTTPRecord, error) {
+	// Match the linked journal ID exactly. A newer edit of this row cannot
+	// replace the original change, even when it fired the same workflow.
+	const event = ` FROM ` + recordChanges + ` WHERE event_id=$1 AND object_key=$2 AND record_id=$3`
+	if options.BodyMode == "changes" {
+		var row historyRow
+		row.EventID, row.Object, row.ID = eventID, body.Object, body.ID
+		err := t.QueryRow(t.ctx, `SELECT action,changed_at,actor_id::text,values_before,values_after`+event, eventID, body.Object, body.ID).
+			Scan(&row.Action, &row.At, &row.ActorID, &row.before, &row.after)
 		if err != nil {
 			return nil, err
 		}
+		item, visible, err := t.projectHistoryEvent(row)
+		if err != nil {
+			return nil, err
+		}
+		if !visible {
+			return nil, records.ErrForbidden
+		}
+		body.Event, body.Timestamp = item.Action, item.At
+		body.Data = map[string]any{"before": item.Before, "after": item.After}
+		return body, nil
 	}
+	err := t.QueryRow(t.ctx, `SELECT action,changed_at`+event, eventID, body.Object, body.ID).Scan(&body.Event, &body.Timestamp)
+	if err != nil {
+		return nil, err
+	}
+
+	return t.httpRecordValues(body, options)
+}
+
+func (t *recordTx) httpRecordValues(body *workflows.HTTPRecord, options *workflows.HTTPOptions) (*workflows.HTTPRecord, error) {
 	body.Timestamp = body.Timestamp.UTC()
 	query := records.Query{ID: body.ID, Fields: options.BodyFields, Limit: 1}
 	plan, err := t.querySelection(body.Object, &query)

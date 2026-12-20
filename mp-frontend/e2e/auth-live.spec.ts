@@ -21,6 +21,23 @@ async function enterCredential(field: Locator, value: string) {
   }, value)
 }
 
+async function checkOutgoingEditor(page: Page) {
+  await page.goto('/crm/webhooks')
+  const title = /^(New webhook|Создать вебхук)$/
+  await page.getByRole('button', { name: title }).click()
+  const dialog = page.getByRole('dialog', { name: title })
+  await expect(dialog.getByRole('textbox', { name: /Webhook name|Название вебхука/ })).toBeEditable()
+  await expect(dialog.getByText(/WORKFLOW_HTTP_ORIGINS/)).toBeVisible()
+  await dialog.getByRole('combobox', { name: /^(Request body|Тело запроса)$/ }).click()
+  for (const name of [/Custom body|Произвольное тело/, /Entire record|Вся запись/, /Selected fields|Выбранные поля/, /Changes only|Только изменения/]) {
+    await expect(page.getByRole('option', { name })).toBeVisible()
+  }
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByRole('button', { name: /^(Save|Сохранить)$/ })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+}
+
 async function checkWorkflowPublication(page: Page) {
   const button = (name: RegExp) => page.getByRole('button', { name })
   const save = button(/^(Save|Сохранить)$/)
@@ -264,6 +281,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await title.click()
           await expect(page).toHaveURL(path)
           await expect(name).toHaveValue(value)
+          await checkOutgoingEditor(page)
           await checkWorkflowPublication(page)
         } finally {
           await page.goto('/')

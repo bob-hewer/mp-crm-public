@@ -70,10 +70,10 @@ function Compensation({ dark, current, value, change }: Editable<string> & { dar
   </div>
 }
 
-export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRead, value: d, change, editAction = true, source, selectSource }: Editable<Definition> & {
-  dark: boolean; csrfToken: string; items: CatalogItem[]; current: string; canRead: boolean; editAction?: boolean; source: string; selectSource: (kind: string) => void
+export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRead, value: d, change, editAction = true, source, selectSource, outgoing }: Editable<Definition> & {
+  dark: boolean; csrfToken: string; items: CatalogItem[]; current: string; canRead: boolean; editAction?: boolean; outgoing?: boolean; source: string; selectSource: (kind: string) => void
 }) {
-  const { w, problem } = useWorkflowLabels(dark)
+  const { w, problem, i18n } = useWorkflowLabels(dark)
   const { t, locale } = useInputLabels()
   const { timeZone } = useContext(PreferencesContext)
   const tr = d.trigger ?? {}
@@ -89,7 +89,7 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
   const edit = (patch: Partial<Definition>) => change({ ...d, ...patch })
   const trigger = (patch: Definition['trigger']) => edit({ trigger: { ...tr, ...patch } })
   const eventName = (key: string) => w(key === 'read' ? 'viewRecord' : key)
-  const availableEvents = recordEvents(d.object, schema.data)
+  const availableEvents = outgoing ? ['create'] : recordEvents(d.object, schema.data)
   function select(kind: string) {
     selectSource(kind)
     if (kind === 'combined') return
@@ -111,10 +111,10 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
   }
   return <div className={inspectorGrid}>
     <div className="col-span-full!">
-      <Entry dark={dark} label={w('label')} required value={d.label} change={label => edit({ label })} />
+      <Entry dark={dark} label={outgoing ? i18n._('integrations.ruleName') : w('label')} required value={d.label} change={label => edit({ label })} />
     </div>
     {!keepAction && <Choice dark={dark} label={w('triggerType')} value={source} change={select} display={eventName}
-      items={[...editAction ? ['action'] : [], 'subworkflow', ...availableEvents, 'conditions', 'pipeline', 'webhook', 'schedule', 'dateField', 'combined']} />}
+      items={outgoing ? [...availableEvents, 'conditions'] : [...editAction ? ['action'] : [], 'subworkflow', ...availableEvents, 'conditions', 'pipeline', 'webhook', 'schedule', 'dateField', 'combined']} />}
     <fieldset className="contents" disabled={keepAction}>
       <ObjectChoice dark={dark} items={items} value={d.object} change={object => {
         if (source === 'assigned' || taskEvents.includes(source) && object !== 'Task') selectSource('combined')
@@ -140,7 +140,7 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
       <Toggle dark={dark} label={w('pipeline')} value={!!tr.pipeline} change={pipeline => trigger({ pipeline })} />}
     {(watch || byDate) && schema.error && <Alert tone="error" dark={dark} title={problem(schema.error)} />}
     {watch && <WorkflowEventConditions dark={dark} csrfToken={csrfToken} items={items} schema={schema.data}
-      object={d.object} value={tr} combined={combined} change={next => {
+      object={d.object} value={tr} combined={combined} availableEvents={availableEvents} change={next => {
         if (!combined && next.conditions?.length) selectSource('conditions')
         edit({ trigger: next })
       }} />}
@@ -175,13 +175,15 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
       items={tr.zone && !zones.includes(tr.zone) ? [tr.zone, ...zones] : zones} change={zone => trigger({ zone })} />}
     {(combined || source === 'webhook') && <WorkflowIntegration dark={dark} value={tr.webhookKey}
       change={webhookKey => trigger({ webhookKey })} />}
-    <Toggle dark={dark} label={w('suppress')} value={!!d.suppressTriggers}
-      change={suppressTriggers => edit({ suppressTriggers })} />
-    {canRead && <Compensation dark={dark} current={current} value={d.compensation ?? ''}
-      change={key => edit({ compensation: key || undefined })} />}
-    <h3 className="col-span-full! mt-1 text-sm font-semibold">{w('parameters')}</h3>
-    <fieldset className="col-span-full! min-w-0" disabled={keepAction}>
-      <ParameterFields dark={dark} objects={items} value={d.parameters ?? {}} change={parameters => edit({ parameters })} />
-    </fieldset>
+    {!outgoing && <>
+      <Toggle dark={dark} label={w('suppress')} value={!!d.suppressTriggers}
+        change={suppressTriggers => edit({ suppressTriggers })} />
+      {canRead && <Compensation dark={dark} current={current} value={d.compensation ?? ''}
+        change={key => edit({ compensation: key || undefined })} />}
+      <h3 className="col-span-full! mt-1 text-sm font-semibold">{w('parameters')}</h3>
+      <fieldset className="col-span-full! min-w-0" disabled={keepAction}>
+        <ParameterFields dark={dark} objects={items} value={d.parameters ?? {}} change={parameters => edit({ parameters })} />
+      </fieldset>
+    </>}
   </div>
 }

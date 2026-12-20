@@ -126,6 +126,9 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileRecordFolders(ctx, tx); err != nil {
 		return err
 	}
+	if err := checkOutgoingRules(ctx, tx, migrate); err != nil {
+		return err
+	}
 	if err := reconcileWebhooks(ctx, tx); err != nil {
 		return err
 	}
@@ -136,6 +139,7 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 }
 
 type RecordRepository struct {
+	outgoing         *integrations.Outbound
 	workflowHTTP     workflows.Transport
 	workflowRequests integrations.WorkflowRequests
 	draftExpiry      func(context.Context, string, records.Ref) (time.Time, error)

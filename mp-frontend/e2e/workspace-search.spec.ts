@@ -501,7 +501,7 @@ test('settings suggestions and all results follow the only delegated tab and rej
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
     canManage: false, adminActions: allowed ? { outgoing: ['read'] } : {},
   } }))
-  await page.route('**/api/web/admin/api-keys?*', route => route.fulfill({ json: { items: [], more: false } }))
+  await page.route('**/api/web/admin/outgoing?*', route => route.fulfill({ json: { items: [], more: false } }))
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/profile')
   const start = page.getByRole('button', { name: 'Global search' })

@@ -17,7 +17,7 @@ export function recordEvents(object: string, schema?: Schema) {
 }
 
 type Trigger = NonNullable<Definition['trigger']>
-type Context = { dark: boolean; csrfToken: string; schema?: Schema; object: string; items: CatalogItem[] }
+type Context = { availableEvents?: string[]; dark: boolean; csrfToken: string; schema?: Schema; object: string; items: CatalogItem[] }
 
 export function WorkflowEventConditions({ value, combined, change, ...context }: Context & {
   value: Trigger; combined: boolean; change: (next: Trigger) => void
@@ -44,7 +44,10 @@ export function WorkflowEventConditions({ value, combined, change, ...context }:
       </section>
     })}
     {rows.length < maxEventConditions && <ButtonControl label={w('addCondition')} leading={<IconPlus />} appearance={action}
-      onClick={() => replace(!conditions && !events?.length ? [{}] : [...rows, {}])} />}
+      onClick={() => {
+        const next = context.availableEvents?.length === 1 ? { events: context.availableEvents } : {}
+        replace(!conditions && !events?.length ? [next] : [...rows, next])
+      }} />}
   </>
 }
 
@@ -52,13 +55,13 @@ function supportsBefore(events: string[]) {
   return events.length > 0 && events.every(key => !['create', 'read', 'restore', 'delete', 'purge'].includes(key))
 }
 
-function ConditionFields({ dark, csrfToken, schema, object, items, value, eventPicker, change }: Context & {
+function ConditionFields({ availableEvents, dark, csrfToken, schema, object, items, value, eventPicker, change }: Context & {
   value: EventCondition; eventPicker?: 'single' | 'multiple'; change: (next: EventCondition) => void
 }) {
   const { w, action } = useWorkflowLabels(dark)
   const [editing, edit] = useState<'filter' | 'beforeFilter'>()
   const selected = value.events ?? []
-  const choices = recordEvents(object, schema)
+  const choices = availableEvents ?? recordEvents(object, schema)
   const eventName = (key: string) => w(key === 'read' ? 'viewRecord' : key)
   const patch = (next: EventCondition) => change({ ...value, ...next })
   const fields = schema?.fields ?? {}

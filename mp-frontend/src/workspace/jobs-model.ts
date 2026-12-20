@@ -46,7 +46,7 @@ export function useRefreshJobs() {
 const handlers = new Set([
   'record_import', 'record_export', 'record_batch', 'trash_retention', 'publish_imported_roles', 'schema_plan',
   'workflow_step', 'workflow_occurrence', 'attachment_placement', 'storage.repair', 'upload_cleanup',
-  'reservation_cleanup', 'replay_cleanup', 'task_timer', 'inbox_push', 'expire_push_subscription', 'record_webhook',
+  'reservation_cleanup', 'replay_cleanup', 'task_timer', 'inbox_push', 'expire_push_subscription', 'record_webhook', 'outgoing_webhook',
 ])
 
 export function handler(key: string, op: (key: string) => string) {

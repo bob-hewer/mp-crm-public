@@ -513,7 +513,7 @@ function WorkspaceContent({ session, appearance }: Props) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <SettingsTabs section={sectionTabs} directory={sectionTabs?.id === 'access'} current={currentPage} go={go} dark={dark}
           endActions={currentPage && sectionTabs && (currentPage === 'transfer-history' || currentPage === 'environment' ||
-            (currentPage === 'integrations' || currentPage === 'webhooks') && allowed('apiKeys', 'read'))
+            currentPage === 'integrations' && allowed('apiKeys', 'read') || currentPage === 'webhooks' && allowed('outgoing', 'read'))
             ? <SettingsSearch key={currentPage} scope={currentPage} dark={dark} locale={locale} />
             : sectionTabs?.id === 'access' && admin && (currentPage === 'User' || !canVisit('User')) && <Accounts {...screen} />}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>

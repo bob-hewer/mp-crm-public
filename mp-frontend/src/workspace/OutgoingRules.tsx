@@ -1,0 +1,128 @@
+import { IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useContext, useState, type ReactNode } from 'react'
+import { z } from 'zod'
+import { request } from '../records'
+import { ButtonControl } from '../ui/ActionControls'
+import { SwitchControl } from '../ui/ValueControls'
+import { buttonTone } from '../ui/button-preview'
+import { Alert } from '../ui/feedback/Feedback'
+import { FieldSet } from '../ui/field-presentation'
+import { RecordList } from '../ui/records/RecordList'
+import { SettingsDialog } from '../ui/SettingsDialog'
+import { ShellLoading } from '../ui/shell/ShellLoading'
+import { keyPageSize, useDirectoryPage } from './integration-directory'
+import { useIntegrationLabels } from './Memberships'
+import { outgoingPath as path, OutgoingEditor } from './OutgoingEditor'
+import { PreferencesContext } from './preferences'
+import { quiet, type Screen, useSubject } from './runtime'
+
+const summary = z.object({ id: z.guid(), label: z.string(), object: z.string(), active: z.boolean(), revision: z.int().positive() })
+const directory = z.object({ items: summary.array(), more: z.boolean(), origins: z.string().array().optional() })
+const history = z.object({ items: z.object({
+  id: z.guid(), at: z.iso.datetime({ offset: true }), status: z.int().optional(),
+  state: z.enum(['queued', 'running', 'skipped', 'failed', 'delivered', 'canceled']),
+}).array() })
+type Rule = z.infer<typeof summary>
+type Props = Pick<Screen, 'dark' | 'csrfToken'>
+
+export function OutgoingRules({ dark, csrfToken, editable, children }: Props & { editable: boolean; children?: ReactNode }) {
+  const { text, i18n, t, action, primary, problem } = useIntegrationLabels(dark)
+  const [selected, show] = useState<Rule>()
+  const [edit, open] = useState<Rule | 'new'>()
+  const [remove, confirm] = useState<Rule>()
+  const { term, type, select, search, offset, invalid, result, viewport } = useDirectoryPage('webhooks', path, directory)
+  const title = text('webhooks')
+  const update = useMutation({
+    ...quiet,
+    mutationFn: async ({ row, active }: { row: Rule; active?: boolean }) => {
+      await request(path + '/' + row.id, { method: active === undefined ? 'DELETE' : 'PATCH', csrfToken,
+        body: { revision: row.revision, active } })
+    },
+    onSuccess: (_, { active }) => {
+      confirm(undefined)
+      if (active === undefined && offset && result.data?.items.length === 1) select({ search, offset: offset - keyPageSize })
+      else void result.refetch()
+    },
+  })
+  const danger = { ...primary, tone: buttonTone(dark, 'red') }
+  return <FieldSet usage="admin" locale={i18n.locale}>
+    <section ref={viewport} className="shell-page" aria-label={title}>
+      <div className="grid max-w-5xl min-w-0 grid-cols-1 gap-3">
+        <header className="flex flex-wrap items-center justify-end gap-2">
+          <ButtonControl label={t('reload')} iconOnly appearance={action} leading={<IconRefresh />}
+            onClick={() => void result.refetch()} disabled={result.isFetching || invalid} />
+          {editable && result.isSuccess && <ButtonControl label={text('newRule')} appearance={primary} leading={<IconPlus />}
+            onClick={() => open('new')} />}
+        </header>
+        {!remove && update.isError && <Alert tone="error" dark={dark} title={problem(update.error)} />}
+        {invalid ? <Alert tone="error" dark={dark} title={text('invalidName')} /> :
+          result.isError ? <Alert tone="error" dark={dark} title={problem(result.error)} /> :
+          result.isPending || term.trim() !== search ? <ShellLoading>{t('loading')}</ShellLoading> : <>
+            <RecordList readOnly label={title} emptyLabel={text('emptyRules')} data={result.data.items} rowId={item => item.id}>
+              {item => <article className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 whitespace-normal">
+                <div className="min-w-0 wrap-anywhere">
+                  <h2 className="font-semibold">{item.label}</h2>
+                  <p className="text-sm text-muted">{item.object} · {text(item.active ? 'active' : 'inactive')}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {editable && <>
+                    <SwitchControl hideLabel label={text('active') + ' · ' + item.label} appearance={{ ...action, variant: 'none' }}
+                      checked={item.active} disabled={update.isPending || result.isFetching}
+                      onCheckedChange={active => update.mutate({ row: item, active })} />
+                    <ButtonControl label={text('editRule')} appearance={action} leading={<IconPencil />} onClick={() => open(item)} />
+                  </>}
+                  <ButtonControl label={text('deliveryHistory')} appearance={action} leading={<IconHistory />} onClick={() => show(item)} />
+                  {editable && <ButtonControl label={text('unsubscribe') + ' · ' + item.label} iconOnly appearance={action}
+                    leading={<IconTrash className="text-danger" />} onClick={() => { update.reset(); confirm(item) }} />}
+                </div>
+              </article>}
+            </RecordList>
+            {(offset > 0 || result.data.more) && <footer className="flex justify-between gap-2">
+              <ButtonControl label={t('back')} appearance={action} disabled={offset === 0}
+                onClick={() => select({ search, offset: offset - keyPageSize })} />
+              <ButtonControl label={t('forward')} appearance={action} disabled={!result.data.more}
+                onClick={() => select({ search, offset: offset + keyPageSize })} />
+            </footer>}
+          </>}
+        {children && <details><summary className="cursor-pointer text-sm text-muted">{text('signedSubscriptions')}</summary>{children}</details>}
+      </div>
+      {editable && edit && <OutgoingEditor dark={dark} csrfToken={csrfToken} id={edit === 'new' ? undefined : edit.id}
+        close={() => open(undefined)} origins={result.data?.origins ?? []} saved={() => {
+          open(undefined)
+          if (edit === 'new' && (term || offset)) { type(''); select({ search: '', offset: 0 }) }
+          else void result.refetch()
+        }} />}
+      {editable && remove && <SettingsDialog dark={dark} title={text('unsubscribe')} cancelLabel={t('cancel')}
+        busy={update.isPending} onClose={() => { update.reset(); confirm(undefined) }}
+        actions={<ButtonControl label={text('unsubscribe')} appearance={danger} onClick={() => update.mutate({ row: remove })} />}>
+        <Alert tone="warning" dark={dark} title={remove.label} description={text('removeRuleHint')} />
+        {update.isError && <Alert tone="error" dark={dark} title={problem(update.error)} />}
+      </SettingsDialog>}
+      {selected && <DeliveryHistory dark={dark} rule={selected} close={() => show(undefined)} />}
+    </section>
+  </FieldSet>
+}
+
+function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; close: () => void }) {
+  const { text, i18n, t, action, problem } = useIntegrationLabels(dark)
+  const subject = useSubject()
+  const { timeZone } = useContext(PreferencesContext)
+  const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'medium' })
+  const result = useQuery({
+    ...quiet, queryKey: ['crm', path, subject, 'history', rule.id],
+    queryFn: async ({ signal }) => history.parse(await request(path + '/' + rule.id + '/history', { method: 'GET' }, signal)),
+  })
+  return <SettingsDialog dark={dark} title={text('deliveryHistory') + ' · ' + rule.label} onClose={close} footerClose
+    actions={<ButtonControl label={t('reload')} appearance={action} leading={<IconRefresh />} disabled={result.isFetching}
+      onClick={() => void result.refetch()} />}>
+    {result.isError ? <Alert dark={dark} tone="error" title={problem(result.error)} /> :
+      result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+        <RecordList readOnly label={text('deliveryHistory')} emptyLabel={text('noDeliveries')} data={result.data.items} rowId={row => row.id}>
+          {row => <div className="flex flex-1 flex-wrap justify-between gap-2">
+            <time dateTime={row.at}>{date.format(new Date(row.at))}</time>
+            <span>{text('delivery.' + row.state)}{row.status && ' · HTTP ' + row.status}</span>
+          </div>}
+        </RecordList>}
+  </SettingsDialog>
+}

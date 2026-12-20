@@ -118,7 +118,7 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 		stopSessions()
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
-	store = store.WithWorkflowTransport(hooks).WithWorkflowRequests(integrations.WorkflowRequests{Origins: cfg.WorkflowHTTPOrigins, Send: client.Request})
+	store = store.WithOutgoingRules(hooks).WithWorkflowTransport(hooks).WithWorkflowRequests(integrations.WorkflowRequests{Origins: cfg.WorkflowHTTPOrigins, Send: client.Request})
 	adminJobs, handlers := jobServices(queue, store, catalog.Snapshot, store.FileRepair(files))
 	handlers.Register(integrations.OutboundGroup, integrations.OutboundKind, hooks.Run, nil)
 	handlers.Register(bulk.Group, postgres.UploadCleanupKind, store.UploadCleanup(files), nil)
