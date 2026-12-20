@@ -333,8 +333,8 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
     <Tabs.Root value={current} onValueChange={next => {
       const mode = viewKeys.find(key => key === next)
       if (mode) setView(mode)
-    }} className="flex min-h-0 min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    }} className={`flex min-h-0 min-w-0 flex-col ${current === 'kanban' ? 'flex-1' : ''}`}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         {!view && (
           <Tabs.List aria-label={t('views')} className="flex max-w-full gap-1 overflow-x-auto rounded-lg bg-surface p-1">
             {viewKeys.map(key => {
@@ -387,7 +387,9 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
         </div>
       </div>
       {view ? content(view) : viewKeys.map(key => (
-        <Tabs.Panel key={key} value={key} className="min-w-0 outline-none">{key === current && content(key)}</Tabs.Panel>
+        <Tabs.Panel key={key} value={key} className={`min-w-0 outline-none ${key === 'kanban' ? 'min-h-0 flex-1' : ''}`}>
+          {key === current && content(key)}
+        </Tabs.Panel>
       ))}
       {selectedOrder && <OrderDialog order={selectedOrder} t={t} dark={dark}
         amount={amount(selectedOrder.budget)} date={new Date(selectedOrder.deadline).toLocaleDateString(locale, { dateStyle: 'long', timeZone: 'UTC' })}

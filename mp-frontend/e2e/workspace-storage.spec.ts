@@ -169,6 +169,8 @@ test('system keeps the authorized tab on direct links, Back, Forward and reload'
   await expect(tabs.getByRole('tab')).toHaveText(['Storage', 'Audit log', 'Background jobs'])
   const audit = tabs.getByRole('tab', { name: 'Audit log' })
   await expect(audit).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('table', { name: 'Audit log' })).toBeVisible()
+  await expect(page.getByTestId('work-area').getByRole('heading', { level: 1 })).toHaveText(['System'])
   await tabs.getByRole('tab', { name: 'Storage' }).click()
   await expect(page).toHaveURL('/crm/storage')
   await page.goBack()
@@ -177,4 +179,40 @@ test('system keeps the authorized tab on direct links, Back, Forward and reload'
   await expect(page).toHaveURL('/crm/storage')
   await page.reload()
   await expect(tabs.getByRole('tab', { name: 'Storage' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('a jobs monitor finds status and authorized commands in System without opening adjacent settings', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { jobs: ['read'] },
+  } }))
+  const job = { id: '87581744-fc40-4e03-bc8e-dfd34f388f11', group: 'bulk', kind: 'record_export',
+    state: 'running', attempts: 1, processed: 24, createdAt: '2026-04-03T08:00:00Z', canCancel: true }
+  await page.route('**/api/web/admin/jobs/groups', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/jobs/runs?*', route => route.fulfill({ json: [job,
+    { ...job, id: '67581744-fc40-4e03-bc8e-dfd34f388f11', kind: 'record_import', canCancel: undefined },
+  ] }))
+  await page.goto('/crm/jobs')
+  const menu = page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })
+  await expect(menu.getByRole('button')).toHaveText(['System'])
+  const tabs = page.getByRole('tablist', { name: 'System' })
+  await expect(tabs.getByRole('tab')).toHaveText(['Background jobs'])
+  const area = page.getByTestId('work-area')
+  const run = area.getByRole('row', { name: /Record export/ })
+  await expect(run).toContainText('Running')
+  await expect(area.getByRole('heading', { level: 1 })).toHaveText(['System'])
+  await expect(run.getByRole('button', { name: 'Cancel job' })).toBeVisible()
+  await expect(area.getByRole('row', { name: /Record import/ }).getByRole('button', { name: 'Cancel job' })).toHaveCount(0)
+  await expect(area.getByRole('button', { name: 'Update one record' })).toHaveCount(0)
+  await run.getByRole('button', { name: 'Details' }).click()
+  await expect(page.getByRole('dialog')).toContainText(job.id)
+  await page.keyboard.press('Escape')
+  for (const screen of ['audit', 'storage', 'integrations', 'webhooks']) {
+    await page.goto('/crm/' + screen)
+    await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+    await expect(menu.getByRole('button')).toHaveText(['System'])
+  }
+  await menu.getByRole('button', { name: 'System' }).click()
+  await expect(run).toContainText('Running')
 })

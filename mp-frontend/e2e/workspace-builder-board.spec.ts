@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { catalogColors } from '../src/ui/catalog-colors'
 import { expect, test } from './iam'
+import { expectBoardFit } from './board-layout'
 import { saveDeal, savedDealEntry } from './object-save'
 import type { Definition } from '../src/workspace/builder-model'
 
@@ -1012,6 +1013,59 @@ test('the board field picker shows related fields in a submenu and persists thei
   await expect(lane.getByText('Parent deal')).toBeVisible()
   await expect.poll(() => iam.requests.find(req => req.url().endsWith('/workspace/preferences'))?.postDataJSON())
     .toMatchObject({ values: { 'recordViews.Deal': { tabs: { 'pipeline:': { extra: ['parent.name'] } } } } })
+})
+
+test('Kanban fills the tab and scrolls a long column independently through its final page', async ({ page }) => {
+  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', boardOrder: 'manual' } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  const deals = Array.from({ length: 21 }, (_, index) => ({
+    id: index.toString().padStart(8, '0') + id.slice(8), version: 1, values: { name: 'Deal ' + (index + 1), phase: 'new' },
+  }))
+  let boardVersion = 1
+  const won = { id, version: 1, values: { name: 'Closed', phase: 'won' } }
+  await page.route('**/api/web/presentation/kanban', route => {
+    const columns = route.request().postDataJSON().columns.map(({ value, cursor }: { value: string | null; cursor?: string }) => {
+      if (value === 'won') return { items: [won], total: 1 }
+      if (value !== 'new') return { items: [], total: 0 }
+      return cursor === 'next' ? { items: deals.slice(20), total: 21 } : { items: deals.slice(0, 20), total: 21, nextCursor: 'next' }
+    })
+    return route.fulfill({ json: { scope, columns, boardVersion } })
+  })
+  await page.route('**/api/web/presentation/kanban/move', route => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      id: deals[20].id, value: 'new', position: { boardVersion: 1, before: deals[19].id },
+    })
+    const moved = deals.pop()!
+    deals.splice(19, 0, moved)
+    boardVersion++
+    return route.fulfill({ json: moved })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  const panel = page.getByRole('tabpanel')
+  const lane = panel.getByRole('region', { name: 'New', exact: true })
+  const closed = panel.getByRole('button', { name: 'Closed', exact: true })
+  await expect(closed).toBeInViewport()
+  await expect(panel.getByRole('region', { name: 'Lost', exact: true })).toBeVisible()
+  await expectBoardFit(panel)
+  await page.setViewportSize({ width: 1140, height: 460 })
+  await expectBoardFit(panel)
+  const before = await closed.boundingBox()
+  const last = lane.getByRole('button', { name: 'Deal 21' })
+  const more = lane.getByRole('button', { name: 'Load more' })
+  await more.click()
+  await expect(last).toBeAttached()
+  await expect(last).not.toBeInViewport()
+  await lane.getByRole('article').first().hover()
+  await page.mouse.wheel(0, 4000)
+  await expect(last).toBeInViewport()
+  expect(await closed.boundingBox()).toEqual(before)
+  await expectBoardFit(panel)
+  await last.dragTo(lane.getByRole('button', { name: 'Deal 20' }), { steps: 12, targetPosition: { x: 8, y: 1 } })
+  await expect.poll(() => boardVersion).toBe(2)
 })
 
 test('an automatic board places a drop by its decimal sort before the server replies', async ({ page }) => {
@@ -2060,6 +2114,8 @@ test('adding Kanban without a single select stages a field until the named board
   await expect(reopened.getByRole('textbox', { name: 'Value', exact: true }).first()).toHaveValue('To review')
   await reopened.getByRole('textbox', { name: 'Field name', exact: true }).fill('Discard changes')
   await reopened.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+    .getByRole('button', { name: 'Discard changes' }).click()
   await expect(picker).toHaveText('Progress')
   await submit.click()
   await expect(page.getByRole('region', { name: 'To review', exact: true })).toBeVisible()

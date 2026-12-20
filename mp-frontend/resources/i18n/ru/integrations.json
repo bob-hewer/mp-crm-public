@@ -1,5 +1,7 @@
 {
   "integrations.title": "Интеграции",
+  "integrations.api": "API",
+  "integrations.noRecordAccess": "Для подписок нужен ключ с правом чтения записей.",
   "integrations.create": "Новая интеграция",
   "integrations.issue": "Выпустить ключ API",
   "integrations.search": "Поиск интеграций",
