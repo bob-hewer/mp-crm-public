@@ -102,6 +102,7 @@ it('reads the selected role only without requesting the metadata manager or edit
       Task: { availableScopes: ['all', 'own'], grants: [] },
     },
   }), userId, reader)
+  expect(screen.queryByRole('button', { name: 'Copy role' })).toBeNull()
   await click('Role permissions')
   const checkbox = await screen.findByRole('checkbox', { name: 'Read · Roles and groups' })
   expect(checkbox).toBeChecked()
@@ -118,6 +119,23 @@ it('reads the selected role only without requesting the metadata manager or edit
   await userEvent.click(screen.getByRole('tab', { name: 'Tasks' }))
   expect(screen.queryByText(/costCurrency/)).toBeNull()
   expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([['/api/web/admin/acl/roles/report_editor', 'GET']])
+})
+
+it('copies General without submitting its members and opens the new editable permissions', async () => {
+  const general = { ...role, values: { key: 'general', name: 'General', users: [{ id: userId }] } }
+  const calls = mount('Role', (_url, init) => init.method === 'POST'
+    ? Response.json({ id: roleId }, { status: 201 })
+    : Response.json({ revision, definition, roleId, policies: {} }), 'admin', { admin: true, canReadRoles: true }, general)
+  await click('Copy role')
+  await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'Reviewers')
+  await userEvent.type(screen.getByRole('textbox', { name: 'Role key' }), 'reviewers')
+  await click('Create copy')
+  expect(await screen.findByRole('dialog', { name: 'Role permissions · Reviewers' })).toBeVisible()
+  expect(await screen.findByRole('checkbox', { name: 'Read · Logs' })).toBeEnabled()
+  expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+    ['/api/web/admin/acl/roles/general/copy', 'POST'], ['/api/web/admin/acl/roles/reviewers', 'GET'],
+  ])
+  expect(JSON.parse(String(calls.mock.calls[0][1].body))).toEqual({ revision, key: 'reviewers', name: 'Reviewers' })
 })
 
 it('keeps General read-only for administrators in the role editor', async () => {

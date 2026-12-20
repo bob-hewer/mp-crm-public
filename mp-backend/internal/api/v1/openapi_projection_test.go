@@ -193,6 +193,10 @@ func TestOpenAPICommentDiscovery(t *testing.T) {
 			}
 			group, _ := objectAt(t, doc, "paths")[path].(apiMap)
 			schemas := objectAt(t, doc, "components", "schemas")
+			item, _ := objectAt(t, doc, "paths")[path+"/{commentId}"].(apiMap)
+			if (item["patch"] != nil) != tc.post || (item["delete"] != nil) != tc.post || (schemas["CommentEdit"] != nil) != tc.post {
+				t.Fatal("unexpected comment mutation rights", item)
+			}
 			if (group["get"] != nil) != tc.get || (schemas["CommentPage"] != nil) != tc.get ||
 				(group["post"] != nil) != tc.post || (schemas["CommentInput"] != nil) != tc.post {
 				t.Fatal("unexpected comment operations or schemas", group)

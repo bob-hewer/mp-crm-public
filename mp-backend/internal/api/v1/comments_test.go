@@ -25,9 +25,9 @@ type commentStore struct {
 	input  records.CommentInput
 }
 
-func (s *commentStore) Comments(_ context.Context, p iam.Principal, ref records.Ref, before string, limit int) (records.CollaborationPage[records.Comment], error) {
+func (s *commentStore) Comments(_ context.Context, p iam.Principal, ref records.Ref, before string, limit int) (records.CommentPage, error) {
 	s.actor, s.ref, s.before, s.limit = p, ref, before, limit
-	return records.CollaborationPage[records.Comment]{Items: []records.Comment{}, NextCursor: "older"}, nil
+	return records.CommentPage{CollaborationPage: records.CollaborationPage[records.Comment]{Items: []records.Comment{}, NextCursor: "older"}}, nil
 }
 
 func (s *commentStore) router(scopes ...string) http.Handler {
@@ -39,7 +39,7 @@ func TestRecordCommentsPage(t *testing.T) {
 	store := new(commentStore)
 	h := store.router(iam.RecordReadScope)
 	w := call(t, h, "GET", commentsPath+"?limit=7&before=cursor", "Bearer valid")
-	var page records.CollaborationPage[records.Comment]
+	var page records.CommentPage
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || page.NextCursor != "older" ||
 		store.before != "cursor" || store.limit != 7 || store.actor.SubjectID != "owner" || store.actor.KeyID != "key" ||
 		store.ref != (records.Ref{Object: "Task", ID: commentRecordID}) {
@@ -119,5 +119,51 @@ func TestPostRecordComment(t *testing.T) {
 	}
 	if w := call(t, h, "DELETE", commentsPath, "Bearer valid"); w.Code != 405 || w.Header().Get("Allow") != "GET, POST" {
 		t.Fatal(w.Code, w.Header())
+	}
+}
+
+func (s *commentStore) EditComment(_ context.Context, _ iam.Principal, _ records.Ref, id string, edit records.CommentEdit) error {
+	s.input = records.CommentInput{ID: id, Text: edit.Text, Format: edit.Format}
+	return nil
+}
+
+func (s *commentStore) DeleteComment(_ context.Context, _ iam.Principal, _ records.Ref, id string, version int64) error {
+	s.input = records.CommentInput{ID: id}
+	return nil
+}
+
+func TestRecordCommentChangeValidation(t *testing.T) {
+	path := commentsPath + "/" + records.NewID()
+	store := new(commentStore)
+	h := store.router(iam.RecordReadScope, iam.RecordWriteScope)
+	for _, scope := range []string{iam.RecordReadScope, iam.RecordWriteScope} {
+		for _, method := range []string{"PATCH", "DELETE"} {
+			if w := call(t, store.router(scope), method, path, "Bearer valid"); w.Code != 403 {
+				t.Fatal(method, scope, w.Code)
+			}
+		}
+	}
+	for _, body := range []string{
+		`{"text":"Hello"}`, `{"version":1,"text":"  "}`, `{"version":1,"text":"hello","mentions":[]}`,
+		`{"version":1,"text":"Hi","format":[{"from":0,"to":3,"bold":true}]}`,
+		`{"version":1,"text":"Hi","format":[{"from":0,"to":2,"href":"bad"}]}`,
+		`{"version":1,"text":"Hi","format":[{"from":0,"to":1,"bold":true,"bold":true}]}`,
+	} {
+		r := httptest.NewRequest("PATCH", path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer valid")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 400 {
+			t.Errorf("invalid edit %s returned %d", body, w.Code)
+		}
+	}
+	for _, query := range []string{"", "?version=0", "?version=2&version=1", "?version=3&force=true"} {
+		if w := call(t, h, "DELETE", path+query, "Bearer valid"); w.Code != 400 {
+			t.Fatal(query, w.Code)
+		}
+	}
+	if store.input.ID != "" {
+		t.Fatal("invalid comment mutation reached storage")
 	}
 }

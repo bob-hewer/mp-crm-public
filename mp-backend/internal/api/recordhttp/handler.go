@@ -35,7 +35,7 @@ type Route struct {
 	returnRepresentation             bool
 	workflow                         bool
 	presentation                     bool
-	operation                        string
+	operation, commentID             string
 	Object, ID, Field, Methods       string
 	Target                           records.Ref
 	draft, saveDraft                 bool

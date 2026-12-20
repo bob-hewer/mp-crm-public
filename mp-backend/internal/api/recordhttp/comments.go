@@ -15,13 +15,15 @@ import (
 const MaxCommentBody = 128 << 10
 
 type CommentRepository interface {
-	Comments(context.Context, iam.Principal, records.Ref, string, int) (records.CollaborationPage[records.Comment], error)
+	Comments(context.Context, iam.Principal, records.Ref, string, int) (records.CommentPage, error)
 	PostComment(context.Context, iam.Principal, records.Ref, records.CommentInput) (records.Comment, error)
+	EditComment(context.Context, iam.Principal, records.Ref, string, records.CommentEdit) error
+	DeleteComment(context.Context, iam.Principal, records.Ref, string, int64) error
 }
 
 func (h *Handler) comments(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
-	if !slices.Contains(p.KeyScopes, iam.RecordReadScope) ||
-		r.Method == http.MethodPost && !slices.Contains(p.KeyScopes, iam.RecordWriteScope) {
+	if p.KeyID != "" && (!slices.Contains(p.KeyScopes, iam.RecordReadScope) ||
+		r.Method != http.MethodGet && !slices.Contains(p.KeyScopes, iam.RecordWriteScope)) {
 		return Result{}, records.ErrForbidden
 	}
 	if len(r.Header.Values("Idempotency-Key")) != 0 {
@@ -32,13 +34,27 @@ func (h *Handler) comments(w http.ResponseWriter, r *http.Request, p iam.Princip
 		return Result{}, records.ErrUnavailable
 	}
 	ref := records.Ref{Object: path.Object, ID: path.ID}
-	if r.Method == http.MethodPost {
+	if r.Method == http.MethodDelete {
+		version, valid := number(q, "version", 0, 1, records.MaxSafeInteger)
+		if !valid || version == 0 || !onlyQuery(q, "version") || !emptyBody(r) {
+			return Result{}, records.ErrInvalid
+		}
+		return Result{Status: http.StatusNoContent}, repo.DeleteComment(r.Context(), p, ref, path.commentID, version)
+	}
+	if r.Method == http.MethodPost || r.Method == http.MethodPatch {
 		if len(q) != 0 {
 			return Result{}, records.ErrInvalid
 		}
 		raw, err := readJSONBody(w, r, MaxCommentBody)
 		if err != nil {
 			return Result{}, err
+		}
+		if r.Method == http.MethodPatch {
+			edit, err := decodeCommentEdit(path.commentID, raw)
+			if err != nil {
+				return Result{}, records.ErrInvalid
+			}
+			return Result{Status: http.StatusNoContent}, repo.EditComment(r.Context(), p, ref, path.commentID, edit)
 		}
 		var in records.CommentInput
 		if err := DecodeComment(raw, &in, false); err != nil {
@@ -115,4 +131,27 @@ func DecodeComment(raw []byte, in *records.CommentInput, browser bool) error {
 		return err
 	}
 	return in.Validate()
+}
+
+func decodeCommentEdit(id string, raw []byte) (records.CommentEdit, error) {
+	var edit records.CommentEdit
+	fields, err := jsonutil.ParseObject(raw)
+	if err != nil {
+		return edit, records.ErrInvalid
+	}
+	for key, value := range fields {
+		switch key {
+		case "version", "text":
+		case "format":
+			if !validCommentFormatJSON(value) {
+				return edit, records.ErrInvalid
+			}
+		default:
+			return edit, records.ErrInvalid
+		}
+	}
+	if err := json.Unmarshal(raw, &edit); err != nil {
+		return edit, records.ErrInvalid
+	}
+	return edit, edit.Validate(id)
 }

@@ -422,12 +422,70 @@ test('directory row menus open the corresponding side card and return to that di
       await expect(card.locator('[data-card-title]')).toContainText(name)
     }
     await expect(card.getByRole('button', { name: action })).toBeVisible()
+    if (object === 'Role') await expect(card.getByRole('button', { name: 'Copy role' })).toBeVisible()
     await card.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(page).toHaveURL('/crm/' + object)
     await expect(card).toHaveCount(0)
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await expect(link).toBeVisible()
   }
+})
+
+test('an administrator copies a role from its row and edits the copy after a key conflict', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await directories(page)
+  const revision = '5'.repeat(64)
+  const id = '04bf837b-a616-4f7f-a002-6cdbde835dea'
+  const definition = {
+    objects: { ownerField: 'createdBy', actions: Object.fromEntries(['create', 'read', 'update', 'delete',
+      'assign', 'relate', 'read_feed', 'comment', 'attach', 'protected_fields'].map(action => [action, 'none'])) },
+    admin: { crm: { read: true }, tasks: { read: false } }, files: {},
+  }
+  let saved = false
+  await page.route('**/api/web/admin/acl/roles/report_editor/copy', route => {
+    const request = route.request()
+    expect(request.method()).toBe('POST')
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = request.postDataJSON()
+    expect(body).toEqual({ revision: '4'.repeat(64), key: expect.stringMatching(/^editor[12]$/), name: 'New editor' })
+    return body.key === 'editor1' ? route.fulfill({ status: 409, json: { error: 'role_key_taken' } }) :
+      route.fulfill({ status: 201, json: { id } })
+  })
+  await page.route('**/api/web/admin/acl/roles/editor2', route => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: { revision, definition, roleId: id, policies: {} } })
+    expect(request.method()).toBe('PUT')
+    expect(request.postDataJSON()).toEqual({ revision, definition: { ...definition,
+      admin: { crm: { read: true }, tasks: { read: true } } } })
+    saved = true
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/crm/Role')
+  const source = page.getByRole('link', { name: 'Report editor', exact: true })
+  await source.hover()
+  await page.getByRole('button', { name: 'Record actions · Report editor' }).click()
+  await page.getByRole('menuitem', { name: 'Copy role' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Copy role · Report editor' })
+  const name = dialog.getByRole('textbox', { name: 'Name' })
+  const key = dialog.getByRole('textbox', { name: 'Role key' })
+  const create = dialog.getByRole('button', { name: 'Create copy' })
+  await expect(create).toBeDisabled()
+  await name.fill('New editor')
+  await key.fill('editor1')
+  await create.click()
+  await expect(dialog.getByText('This role key is already in use.')).toBeVisible()
+  await expect(name).toHaveValue('New editor')
+  await key.fill('editor2')
+  await create.click()
+  const editor = page.getByRole('dialog', { name: 'Role permissions · New editor' })
+  await editor.getByRole('tab', { name: 'Tasks' }).click()
+  const tasks = editor.getByRole('switch', { name: 'Task workspace access' })
+  await expect(tasks).not.toBeChecked()
+  await tasks.click()
+  await editor.getByRole('button', { name: 'Save' }).click()
+  await expect(editor).toHaveCount(0)
+  expect(saved).toBe(true)
+  await expect(source).toBeVisible()
 })
 
 test('an administrator invites from Users and manages another account from its row and card', async ({ page, iam }) => {

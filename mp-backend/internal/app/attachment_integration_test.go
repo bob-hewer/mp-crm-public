@@ -27,6 +27,7 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string
 		"Poster": obj{"fields": obj{"banner": obj{"type": "image", "settings": obj{"mode": "cover"}}}},
 		"Order":  obj{"fields": obj{"asset": obj{"type": "relation"}, "assets": obj{"type": "relation_many"}, "poster": obj{"type": "relation"}}, "relations": obj{"asset": obj{"targets": []string{"Asset"}}, "assets": obj{"targets": []string{"Asset"}}, "poster": obj{"targets": []string{"Poster"}}}},
 	}}, 200, nil)
+	web.grantRole("imageReader", nil, map[string][]string{"Asset": {"read"}, "Poster": {"read"}, "Order": {"read"}})
 	transfer := func(method, path string, data []byte, want int) []byte {
 		t.Helper()
 		r, err := http.NewRequestWithContext(t.Context(), method, web.addr+path, bytes.NewReader(data))
