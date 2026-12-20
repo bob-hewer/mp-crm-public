@@ -827,7 +827,7 @@ test('selects a field type from the available options and tries local choices wi
 })
 
 test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {
-  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64)]
+  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64)]
   const types = ['relation', 'relation_many', 'parent', 'parent_many'].map(key => ({
     key, instanceOpen: true,
     properties: ['description', 'required', 'hidden', 'protected', 'showInFeed', 'allowCreate', 'editability']
@@ -866,13 +866,19 @@ test('configures a relation from both objects, retaining manual captions and end
             { path: '/type', editable: false, value: field.type },
             { path: '/settings/label', editable: true, value: field.settings?.label },
             { path: '/relation', editable: true, value: doc.relations?.[key] },
+            { path: '/settings/allowCreate', editable: true, value: field.settings?.allowCreate },
+            { path: '/settings/rules', editable: true, declaration: { shape: { properties: { visible: {}, validation: {} } } } },
+            { path: '/settings/filters', editable: true },
           ],
         })),
       })),
     } })
   })
   await page.route('**/records/*/schema', route => route.fulfill({ json: {
-    object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {},
+    object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Название' },
+        attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['isNull'] }] },
+    },
   } }))
   const dialog = page.getByRole('dialog', { name: /^(Добавить|Изменить) связь$/ })
   const left = dialog.getByRole('region', { name: 'Текущий объект' })
@@ -881,7 +887,7 @@ test('configures a relation from both objects, retaining manual captions and end
   const key = 'Ключ поля'
   const name = 'Название поля'
   const cascade = 'Каскадное удаление'
-  const creation = 'Разрешить создание связанных записей'
+  const creation = 'Разрешить создание'
   const apply = dialog.getByRole('button', { name: 'Применить изменения' })
   const save = page.getByRole('button', { name: 'Сохранить', exact: true })
   await page.goto('/crm/settings/Invoice')
@@ -906,6 +912,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(left.getByRole('switch', { name: creation })).toBeChecked()
   await left.getByRole('switch', { name: creation }).click()
   await expect(right.getByRole('switch', { name: creation })).toBeChecked()
+  await expect(left.getByRole('switch', { name: cascade })).not.toBeChecked()
   await left.getByRole('switch', { name: cascade }).click()
   await expect(right.getByRole('switch', { name: cascade })).not.toBeChecked()
   await apply.click()
@@ -924,15 +931,20 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(dialog).toHaveCount(0)
   expect(saves).toBe(1)
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: true } })
-  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBe(false)
+  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBeUndefined()
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts' } })
   expect(objects.Contact.fields).toEqual({ code: { type: 'integer' },
-    invoices: { type: 'relation_many', settings: { label: 'Документы' } } })
+    invoices: { type: 'relation_many', settings: { label: 'Документы', allowCreate: false } } })
   await page.goto('/crm/settings/Contact')
   await page.getByRole('tab', { name: 'Связи', exact: true }).click()
   await page.getByRole('cell', { name: 'Документы', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Условия и проверка' })).toHaveCount(0)
   await expect(left.getByRole('heading', { name: 'Контакты' })).toBeVisible()
   await expect(right.getByRole('heading', { name: 'Счета' })).toBeVisible()
+  await expect(left.getByRole('switch', { name: creation })).toBeChecked()
+  await expect(right.getByRole('switch', { name: creation })).not.toBeChecked()
+  await right.getByRole('switch', { name: creation }).click()
+  await left.getByRole('switch', { name: creation }).click()
   await expect(right.getByRole('switch', { name: cascade })).toBeChecked()
   await expect(dialog.getByRole('textbox', { name: key })).toHaveCount(0)
   await right.getByRole('switch', { name: cascade }).click()
@@ -948,6 +960,27 @@ test('configures a relation from both objects, retaining manual captions and end
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts', cascadeDelete: true } })
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: false } })
   expect(objects.Invoice.settings?.translations).toMatchObject({ ru: { fields: { contacts: 'Получатели' } } })
+  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBe(false)
+  expect(objects.Contact.fields?.invoices.settings?.allowCreate).toBe(true)
+  const predicate = [{ field: 'name', op: 'isNull' }]
+  const rules = { visible: predicate, validation: { invalidWhen: predicate, message: 'Укажите название' } }
+  const filters = { Contact: predicate }
+  Object.assign(objects.Invoice.fields!.contacts.settings!, { rules, filters })
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/crm/settings/Invoice')
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click()
+  await page.getByRole('cell', { name: 'Получатели', exact: true }).click()
+  const field = page.getByRole('dialog', { name: 'Получатели' })
+  await expect(field.getByRole('switch', { name: creation })).toHaveCount(0)
+  await field.getByRole('button', { name: 'Условия и проверка' }).click()
+  await expect(field.getByRole('heading', { name: 'Показывать, когда' })).toBeVisible()
+  await expect(field.getByRole('heading', { name: 'Доступные записи для связи · Contact' })).toBeVisible()
+  await field.getByRole('textbox', { name: 'Сообщение об ошибке' }).fill('Заполните название')
+  await field.getByRole('button', { name: 'Применить изменения' }).click()
+  await expect.poll(() => saves).toBe(3)
+  expect(objects.Invoice.fields?.contacts.settings).toMatchObject({
+    filters, allowCreate: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
+  })
 })
 
 test('currency fields open with an empty unit and save a selected default', async ({ page }) => {

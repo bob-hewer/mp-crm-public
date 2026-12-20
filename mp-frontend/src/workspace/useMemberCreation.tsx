@@ -65,6 +65,7 @@ type Props = Screen & {
   issues: RecordRequestError['issues']
   disabled?: boolean
   writable: boolean
+  canRelate?: boolean
 }
 
 type Draft = {
@@ -115,10 +116,13 @@ export function useMemberCreation(props: Props) {
     const version = onPatchMember ? revision : editor?.snapshot?.version
     const source = schema.fields[field]
     const hints = row?.ruleStates?.[field]
-    if (!row || !version || !source || !(onPatchMember ? source.create : writable && source.update && fieldVisible(source, 'inlineEditable')) ||
-      !relationCreationAllowed(source.settings?.allowCreate) || !source.targets?.includes(target.object) ||
+    if (!row || !version || !source) return
+    const canLink = onPatchMember ? source.create :
+      writable && props.canRelate && source.update && fieldVisible(source, 'inlineEditable')
+    if (!canLink || !relationCreationAllowed(source.settings?.allowCreate) || !source.targets?.includes(target.object) ||
+      (source.createTargets && !source.createTargets.includes(target.object)) ||
       hints?.visible === false || hints?.editable === false || target.revision !== schema.revision ||
-      !catalogData?.items.some(item => item.object === target.object && item.actions.includes('create')) ||
+      !catalogData?.items.some(item => item.object === target.object && item.actions.includes('read') && item.actions.includes('create')) ||
       !existing && (props.relatedInputs?.length ?? 0) >= 127) return
     if (source.relation === 'one' || source.relation === 'parent') {
       const binding = relationBinding(field, { ...source, relation: source.relation })

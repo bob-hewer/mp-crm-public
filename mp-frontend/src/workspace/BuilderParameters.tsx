@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { CrmField } from '../ui/CrmField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { RecordInput } from './RecordInput'
-import { display, relationCreationAllowed } from './schema'
+import { display } from './schema'
 import { BuilderCalculation } from './BuilderCalculation'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { optionRecord } from './BuilderOptions'
@@ -150,7 +150,7 @@ export function BuilderParameters(props: FieldParameters) {
   const { b } = useBuilderLabels(dark)
   const can = (name: string) => setting(field, name)?.editable
   const write = (key: string, value?: Settings[string]) => update(withSetting(settings, key, value))
-  const flags = ['nullable', 'allowCreate', 'relativeDisplay', 'preserveEmpty'].filter(can)
+  const flags = ['nullable', 'relativeDisplay', 'preserveEmpty'].filter(can)
   const service = objectValue(settings.workflowService)
   const ints = ['start', 'digits', 'precision', ...(creating ? ['minLength', 'maxLength', 'minItems', 'maxItems'] : [])]
   const limits = ['min', 'max', ...ints].filter(can)
@@ -186,8 +186,7 @@ export function BuilderParameters(props: FieldParameters) {
       })}
       {flags.map(key => {
         const value = settings[key] ?? setting(field, key)?.value
-        const checked = key === 'allowCreate' ? relationCreationAllowed(value) :
-          (value ?? (key === 'nullable' || key === 'preserveEmpty')) === true
+        const checked = (value ?? (key === 'nullable' || key === 'preserveEmpty')) === true
         return <Toggle key={key} label={b(key)} dark={dark} checked={checked} change={next => write(key, next)} />
       })}
       {can('workflowService') && Object.hasOwn(declaredMembers(field, 'workflowService'), 'publishExternal') &&

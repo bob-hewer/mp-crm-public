@@ -438,7 +438,43 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		}
 		out.Attributes = append(out.Attributes, info)
 	}
+	if t.actor.KeyID == "" && len(out.Targets) > 0 {
+		// Empty means no eligible target. Keep readable candidates separate
+		// so disabling creation never hides the existing-record picker.
+		out.EditCreation = d.Admin && t.cat.FieldSetting(object, key, "/key").Visible &&
+			t.cat.FieldSetting(object, key, "/settings/allowCreate").Editable
+		out.CreateTargets = []string{}
+		if (out.Create || out.Update) && string(f.Settings["allowCreate"]) != "false" {
+			ep := endpoint{anchor: records.Ref{Object: object}, field: key}
+			for _, target := range out.Targets {
+				allowed, err := t.canCreateRelated(ep, target)
+				if err != nil {
+					return out, err
+				}
+				if allowed {
+					out.CreateTargets = append(out.CreateTargets, target)
+				}
+			}
+		}
+	}
 	return out, nil
+}
+
+// An inverse link writes the new record's owning field. Use the same
+// endpoint as graph authorization without disclosing a hidden field name.
+// The final graph still checks the actual rows and their matching scopes.
+func (t *recordTx) canCreateRelated(ep endpoint, target string) (bool, error) {
+	d := t.decisions[target] // Already resolved by the target read check.
+	if reservationObject(target) || !d.AllowsObject(target, "create") {
+		return false, nil
+	}
+	field, err := t.oppositeWriteField(ep, records.Ref{Object: target})
+	if err != nil || field == "" {
+		return err == nil, err
+	}
+	return records.WritableField(t.cat, t.actor, target, field, true) &&
+		t.checkFields(target, d, "create", metadata.AnyScope, []string{field}) == nil &&
+		t.checkFields(target, d, relationAction(d, field), metadata.AnyScope, []string{field}) == nil, nil
 }
 
 func (t *recordTx) visiblePairedEndpoint(object, field string) bool {
