@@ -16,6 +16,7 @@ const property = z.object({
   }).optional(),
 })
 const managerField = z.object({
+  grantActions: z.string().array().optional(),
   key: z.string(), open: z.boolean(), properties: property.array().optional(),
   attributes: z.object({
     key: z.string(), role: z.string(), open: z.boolean(), kind: z.string().optional(), storage: z.string().optional(),
