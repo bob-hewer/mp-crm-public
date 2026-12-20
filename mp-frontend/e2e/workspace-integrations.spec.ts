@@ -433,3 +433,86 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   await dialog.getByRole('button', { name: 'Delete webhook' }).click()
   await expect(empty).toBeVisible()
 })
+
+test('an outgoing rule keeps tracked fields separate from the fields to send across multiple conditions', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await delegate(page, { outgoing: ['read', 'update'] })
+  const origin = 'https://receiver.example.test'
+  const { id } = subscription
+  const row = { id, revision: 1, label: 'Order dispatch', active: false, object: 'Order' }
+  const trigger = { conditions: [{ events: ['update'], fields: ['status'] }, { events: ['restore'] }] }
+  const http = { origin, method: 'POST', bodyMode: 'fields', bodyFields: ['number', 'address'] }
+  const detail = { ...row, trigger, scope: 'record', http, keepURL: true }
+  let saved = false
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, actions: ['read'] }, { object: 'Task', navigation: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/*/schema', route => route.fulfill({ json: {
+    object: route.request().url().split('/').at(-2), revision: 'r', maxHops: 1, titleField: 'number',
+    fields: Object.fromEntries(['number', 'address', 'status'].map(key => [key, { type: 'short_text', create: true, update: true,
+      multiple: false, attributes: [{ key, kind: 'text', role: 'value', sortable: true }] }])),
+  } }))
+  await page.route('**/api/web/admin/outgoing**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id) ? detail
+      : { items: saved ? [row] : [], more: false, origins: [origin] } })
+    expect(req.method()).toBe('POST')
+    expect(req.postDataJSON()).toEqual({ label: row.label, object: 'Order', active: false, scope: 'record',
+      trigger, http: { ...http, url: { literal: '/dispatch' } } })
+    saved = true
+    return route.fulfill({ status: 201, json: detail })
+  })
+  await page.goto('/crm/webhooks')
+  await page.getByRole('button', { name: 'New webhook' }).click()
+  const dialog = page.getByRole('dialog')
+  const choice = (name: string) => dialog.getByRole('combobox', { name, exact: true })
+  const pick = (name: string) => page.getByRole('option', { name, exact: true }).click()
+  const source = choice('Trigger type')
+  await source.click()
+  for (const name of ['Create record', 'View record', 'Delete record', 'Restore record', 'Link added', 'Link removed',
+    'Start on a pipeline transition', 'Schedule', 'Schedule by date field', 'Multiple launch methods']) {
+    await expect(page.getByRole('option', { name, exact: true })).toBeAttached()
+  }
+  await pick('Update record')
+  await expect(dialog.getByRole('button', { name: 'Before change' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'After change' })).toBeVisible()
+  await choice('Tracked fields').click()
+  await pick('Status')
+  await page.keyboard.press('Escape')
+  await dialog.getByRole('button', { name: 'Add condition' }).click()
+  await choice('Record event').last().click()
+  await pick('Restore record')
+  await dialog.getByRole('switch', { name: 'Active' }).click()
+  await dialog.getByRole('textbox', { name: /Webhook name/ }).fill(row.label)
+  await dialog.getByRole('textbox', { name: /Path starting/ }).fill('/dispatch')
+  await choice('Request body').click()
+  await pick('Selected fields (JSON)')
+  await choice('Fields to send').click()
+  await pick('number')
+  await pick('address')
+  await page.keyboard.press('Escape')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('heading', { name: row.label })).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: 'Edit webhook' }).click()
+  await expect(source).toContainText('Record conditions')
+  await expect(choice('Record event')).toHaveText(['Update record', 'Restore record'])
+  for (const name of ['Status', 'number', 'address']) {
+    await expect(dialog.getByRole('button', { name: 'Remove ' + name, exact: true })).toBeVisible()
+  }
+  await source.click()
+  await pick('Schedule')
+  await expect(choice('Schedule type')).toBeVisible()
+  await expect(choice('Tracked fields')).toHaveCount(0)
+  await choice('Request body').click()
+  await expect(page.getByRole('option', { name: /JSON/ })).toHaveCount(0)
+  await pick('No body')
+  await source.click()
+  await pick('Schedule by date field')
+  await expect(choice('Schedule by date field')).toBeVisible()
+  await choice('Object').click()
+  await pick('Task')
+  await source.click()
+  await pick('Task assigned')
+  await expect(choice('Tracked fields')).toHaveCount(0)
+})

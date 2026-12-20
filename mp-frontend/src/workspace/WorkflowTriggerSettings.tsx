@@ -90,19 +90,22 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
   const [schedule, setSchedule] = useState(tr.startAt ? 'calendarSchedule' : 'cronSchedule')
   const combined = source === 'combined'
   const keepAction = !editAction && !!d.placements?.length
-  const manual = combined || source === 'action'
+  const manual = !outgoing && (combined || source === 'action')
   const byDate = combined && d.scope === 'record' || source === 'dateField'
   const watch = !!tr.events?.length || !!tr.conditions?.length || combined && d.scope === 'record'
-  const schema = useObjectFields(watch || byDate || canRead ? d.object : '')
+  const schema = useObjectFields(watch || byDate || canRead || outgoing ? d.object : '')
   const fields = schema.data?.fields ?? {}
   const dates = Object.keys(fields).filter(key => ['date', 'datetime'].includes(fields[key].type))
   const edit = (patch: Partial<Definition>) => change({ ...d, ...patch })
   const trigger = (patch: Definition['trigger']) => edit({ trigger: { ...tr, ...patch } })
   const eventName = (key: string) => w(key === 'read' ? 'viewRecord' : key)
-  const availableEvents = outgoing ? ['create'] : recordEvents(d.object, schema.data)
+  const availableEvents = recordEvents(d.object, schema.data)
   function select(kind: string) {
     selectSource(kind)
-    if (kind === 'combined') return
+    if (kind === 'combined') {
+      if (outgoing && d.scope !== 'record') edit({ scope: 'record', trigger: {} })
+      return
+    }
     if (kind === 'schedule') setSchedule('cronSchedule')
     const event = availableEvents.includes(kind)
     const record = event || kind === 'conditions' || kind === 'pipeline' || kind === 'dateField'
@@ -124,7 +127,8 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
       <Entry dark={dark} label={outgoing ? i18n._('integrations.ruleName') : w('label')} required value={d.label} change={label => edit({ label })} />
     </div>
     {!keepAction && <Choice dark={dark} label={w('triggerType')} value={source} change={select} display={eventName}
-      items={outgoing ? [...availableEvents, 'conditions'] : [...editAction ? ['action'] : [], 'subworkflow', ...availableEvents, 'conditions', 'pipeline', 'webhook', 'schedule', 'dateField', 'combined']} />}
+      items={[...editAction ? ['action'] : [], ...outgoing ? [] : ['subworkflow'], ...availableEvents, 'conditions',
+        'pipeline', ...outgoing ? [] : ['webhook'], 'schedule', 'dateField', 'combined']} />}
     <fieldset className="contents" disabled={keepAction}>
       <ObjectChoice dark={dark} items={items} value={d.object} change={object => {
         if (source === 'assigned' || taskEvents.includes(source) && object !== 'Task') selectSource('combined')
@@ -183,7 +187,7 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
     </>}
     {(tr.dateField || tr.cron) && <Choice dark={dark} label={w('zone')} value={tr.zone || 'UTC'}
       items={tr.zone && !zones.includes(tr.zone) ? [tr.zone, ...zones] : zones} change={zone => trigger({ zone })} />}
-    {(combined || source === 'webhook') && <WorkflowIntegration dark={dark} value={tr.webhookKey}
+    {!outgoing && (combined || source === 'webhook') && <WorkflowIntegration dark={dark} value={tr.webhookKey}
       change={webhookKey => trigger({ webhookKey })} />}
     {!outgoing && <>
       <Toggle dark={dark} label={w('suppress')} value={!!d.suppressTriggers}
