@@ -139,6 +139,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	}
 	call("GET", "/api/v1/admin/metadata", "", nil, 404, nil)
 	call("GET", "/api/v1/admin/environment", "", nil, 404, nil)
+	call("PUT", "/api/v1/admin/environment", session.CSRFToken, []byte(`{}`), 404, nil)
 	initial := getView()
 	if len(initial.Revision) != 64 || !hasObject(initial, "User") || hasObject(initial, "ProjectSite") {
 		t.Fatalf("unexpected initial metadata at %s", initial.Revision)
@@ -441,6 +442,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	call("GET", manager, "", nil, 403, nil)
 	call("GET", transfers, "", nil, 403, nil)
 	call("GET", "/api/web/admin/environment", "", nil, 403, nil)
+	call("PUT", "/api/web/admin/environment", session.CSRFToken, []byte(`{}`), 403, nil)
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "UnpublishedByMember", spec), 403, nil)
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)
@@ -558,7 +560,7 @@ type browserIAMClient struct {
 	client                *http.Client
 }
 
-func (b *browserIAMClient) call(method, path, csrf string, body []byte, want int, out any) {
+func (b *browserIAMClient) call(method, path, csrf string, body []byte, want int, out any) http.Header {
 	b.t.Helper()
 	req, err := http.NewRequestWithContext(b.ctx, method, b.base+path, bytes.NewReader(body))
 	if err != nil {
@@ -587,6 +589,7 @@ func (b *browserIAMClient) call(method, path, csrf string, body []byte, want int
 	} else if _, err := io.Copy(io.Discard, resp.Body); err != nil {
 		b.t.Fatal(err)
 	}
+	return resp.Header
 }
 
 func TestResourcePolicySourcesSurvivePublisherRestart(t *testing.T) {

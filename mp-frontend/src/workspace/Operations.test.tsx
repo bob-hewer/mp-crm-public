@@ -34,6 +34,44 @@ function fill(name: string, value: string) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps a failed OAuth batch for correction and clears the secret after a single save', async () => {
+  const id = 'GOOGLE_OAUTH_CLIENT_ID'
+  const secret = 'GOOGLE_OAUTH_CLIENT_SECRET'
+  const state = (saved: boolean) => {
+    const common = { source: saved ? 'override' : 'default', apply: 'live', pending: null, oauthReady: saved }
+    return Response.json([
+      { ...common, name: id, default: '', value: saved ? 'example' : '' },
+      { ...common, name: secret, configured: saved },
+    ], { headers: { ETag: saved ? '"second"' : '"first"' } })
+  }
+  const writes: unknown[] = []
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return state(false)
+    expect(path).toBe('PUT admin/environment')
+    writes.push(JSON.parse(String(init.body)))
+    if (writes.length === 1) return Response.json({ error: 'invalid_environment',
+      issues: [{ code: 'invalid_oauth_credential', field: secret }] }, { status: 400 })
+    return state(true)
+  })
+  const replacement = await screen.findByLabelText(secret)
+  expect(replacement).toHaveAttribute('type', 'password')
+  expect(replacement).toHaveValue('')
+  fill(id, 'example')
+  fireEvent.change(replacement, { target: { value: 'invalid private' } })
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent(secret)
+  expect(screen.getByLabelText(id)).toHaveValue('example')
+  expect(replacement).toHaveValue('invalid private')
+  fireEvent.change(replacement, { target: { value: 'new-private' } })
+  await click('Save')
+  expect(await screen.findByText('OAuth configured')).toBeVisible()
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toEqual({ revision: 'first', changes: [{ name: id, value: 'example' }, { name: secret, value: 'new-private' }] })
+  expect(screen.getByLabelText(secret)).toHaveValue('')
+  expect(document.body.innerHTML).not.toContain('new-private')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+})
+
 it('reads active installation values, units and secret presence without edit commands', async () => {
   const fetch = mount(Environment, path => {
     expect(path).toBe('GET admin/environment')

@@ -217,6 +217,69 @@ test('a jobs monitor finds status and authorized commands in System without open
   await expect(run).toContainText('Running')
 })
 
+test('OAuth replacements survive a conflict and reset independently without a page reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} }, canManage: true,
+  } }))
+  const id = 'YANDEX_OAUTH_CLIENT_ID'
+  const secret = 'YANDEX_OAUTH_CLIENT_SECRET'
+  const writes: unknown[] = []
+  let reads = 0
+  await page.route('**/api/web/admin/environment', route => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+      writes.push(request.postDataJSON())
+      if (writes.length === 1) return route.fulfill({ status: 409, json: { error: 'environment_conflict' } })
+    } else reads++
+    const n = writes.length
+    const configured = n === 2 || n === 3
+    const status = { apply: 'live', pending: null, oauthReady: configured }
+    return route.fulfill({ headers: { ETag: '"v' + n + '"' }, json: [
+      { ...status, name: id, source: n ? 'override' : 'default', default: '', value: n === 0 ? '' : n === 1 ? 'concurrent' : 'mine' },
+      { ...status, name: secret, source: configured ? 'override' : 'default', configured },
+    ] })
+  })
+  await page.goto('/crm/environment')
+  const area = page.getByTestId('work-area')
+  const save = area.getByRole('button', { name: 'Save', exact: true })
+  const control = area.getByLabel(secret, { exact: true })
+  const secretRow = area.getByRole('row').filter({ has: page.getByText(secret, { exact: true }) })
+  await area.getByLabel(id, { exact: true }).pressSequentially('mine')
+  const initialReads = reads
+  await control.fill('synthetic')
+  await save.click()
+  await expect(area.getByRole('alert')).toContainText('The data has changed')
+  await expect(save).toBeDisabled()
+  await area.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(area.getByText('concurrent', { exact: true })).toBeVisible()
+  await expect(area.getByLabel(id, { exact: true })).toHaveValue('mine')
+  await expect(control).toHaveValue('synthetic')
+  await save.click()
+  await expect(area.getByText('OAuth configured', { exact: true })).toBeVisible()
+  await expect(control).toHaveValue('')
+  await expect(secretRow).toContainText('Configured')
+  await control.fill('rotated')
+  await save.click()
+  await expect(control).toHaveValue('')
+  await page.setViewportSize({ width: 390, height: 760 })
+  await secretRow.getByRole('button', { name: 'Use original source' }).click()
+  await expect(secretRow).toContainText('Return to original source')
+  await expect(secretRow).toContainText('Configured')
+  await save.click()
+  await expect(area.getByText('OAuth not configured', { exact: true })).toBeVisible()
+  await expect(secretRow).toContainText('Not configured')
+  expect(writes).toEqual([
+    { revision: 'v0', changes: [{ name: id, value: 'mine' }, { name: secret, value: 'synthetic' }] },
+    { revision: 'v1', changes: [{ name: id, value: 'mine' }, { name: secret, value: 'synthetic' }] },
+    { revision: 'v2', changes: [{ name: secret, value: 'rotated' }] },
+    { revision: 'v3', changes: [{ name: secret, reset: true }] },
+  ])
+  expect(reads).toBe(initialReads + 1)
+})
+
 test('only an administrator can open and search the installation variables in System', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true

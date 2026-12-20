@@ -72,6 +72,8 @@ A reader can see an authorized [relation label](architecture/RECORDS.md#relation
 
 Only a human administrator can inspect [installation variables](ARCHITECTURE.md#installation-variables) under Administration → System or through the browser API. Include all supported application and deployment settings, even when absent from the installation file. Let the administrator search by exact name and see each purpose, unit, default, source, active value, pending value and application method. Report secret presence only. Keep unrelated host variables private.
 
+Let the administrator set shared Google and Yandex OAuth client IDs and secrets in that same table. These settings are optional. Stage replacements and resets independently. Save the complete validated change in one operation, keep other secrets intact and show provider readiness immediately. Preserve edits on validation failures and require review after a concurrent change. Keep accepted settings across restarts in private installation state outside the database. Encrypt stored secrets with a separate key. Exclude secrets from responses, logs, audit, notifications and configuration exports.
+
 File content and administrative settings must have separate role grants. A role can independently allow viewing the user directory, viewing roles, groups, memberships and permissions, or reading ordinary CRM settings. These grants must respect record visibility and leave administrative changes restricted. The [resource ACL contract](architecture/ACL.md#file-and-administration-permissions) defines the built-in grants, independent storage purposes and administrative operations that may be delegated.
 
 ### Record queries in the Go backend

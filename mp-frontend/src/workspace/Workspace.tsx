@@ -532,7 +532,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canRead={allowed('apiKeys', 'read')} canManage={allowed('apiKeys', 'update')} /> :
             object === 'storage' && canVisit(object) ?
               <Storage {...screen} canRead={allowed('storage', 'read')} canManage={allowed('storage', 'update')} /> :
-            object === 'environment' && canVisit(object) ? <Environment dark={dark} /> :
+            object === 'environment' && canVisit(object) ? <Environment {...screen} /> :
             object === 'audit' && canVisit(object) ? <Audit {...screen} /> :
             object === 'jobs' && canVisit(object) ?
               <Jobs {...screen} canCreate={allowed('jobs', 'create')}

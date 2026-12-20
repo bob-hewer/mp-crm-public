@@ -328,15 +328,31 @@ func browserSchemas() map[string]obj {
 	grant["then"] = obj{"properties": obj{"scope": obj{"const": "all"}}, "maxProperties": 3, "description": "Unlock protected fields for ordinary authorized operations on this object. Omit the grant to disable it."}
 	roleActions := obj{"type": "object", "additionalProperties": str, "properties": obj{metadata.ProtectedFieldsAction: obj{"type": "string", "enum": []string{"none", "all"}, "default": "none"}}}
 	return map[string]obj{
+		"InstallationChanges": {
+			"type": "object", "additionalProperties": false, "required": []string{"revision", "changes"},
+			"properties": obj{
+				"revision": obj{"type": "string", "description": "Opaque revision from the current ETag without quotes."},
+				"changes": obj{"type": "array", "minItems": 1, "maxItems": 4, "items": obj{
+					"type": "object", "additionalProperties": false, "required": []string{"name"},
+					"properties": obj{
+						"name":  obj{"enum": []string{"GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "YANDEX_OAUTH_CLIENT_ID", "YANDEX_OAUTH_CLIENT_SECRET"}},
+						"value": obj{"type": "string", "writeOnly": true, "pattern": `^[!-~]{1,1024}$`},
+						"reset": obj{"const": true},
+					},
+					"oneOf": []obj{{"required": []string{"value"}}, {"required": []string{"reset"}}},
+				}},
+			},
+		},
 		"InstallationVariable": {
 			"type": "object", "additionalProperties": false,
-			"description": "Startup snapshot. A secret only reports whether it is configured. There is no pending change in read-only mode.",
+			"description": "Active settings. A secret only reports presence. The browser stages changes locally.",
 			"required":    []string{"name", "source", "apply", "pending"},
 			"properties": obj{
-				"name": str, "source": obj{"enum": []string{"default", "file", "process", "argument"}},
-				"apply":   obj{"enum": []string{"restart", "deployment", "address"}},
-				"unit":    obj{"enum": []string{"minutes", "attempts", "MiB"}},
-				"default": str, "value": str, "pending": obj{"type": "null"}, "configured": obj{"type": "boolean"},
+				"name": str, "source": obj{"enum": []string{"default", "file", "process", "argument", "override"}},
+				"apply":      obj{"enum": []string{"restart", "deployment", "address", "live"}},
+				"oauthReady": obj{"type": "boolean", "description": "The installation has both a client ID and a secret for the provider."},
+				"unit":       obj{"enum": []string{"minutes", "attempts", "MiB"}},
+				"default":    str, "value": str, "pending": obj{"type": "null"}, "configured": obj{"type": "boolean"},
 			},
 			"oneOf": []obj{
 				{"required": []string{"value", "default"}, "not": obj{"required": []string{"configured"}}},
@@ -477,6 +493,12 @@ func browserOperation(r endpoint) obj {
 	responses := obj{r.status: success, "default": webError("default")}
 	if r.path == "/admin/environment" {
 		success["content"] = jsonContent(obj{"type": "array", "items": ref("InstallationVariable")})
+		success["headers"] = obj{"ETag": obj{"required": true, "schema": obj{"type": "string"}}}
+		if r.method == "PUT" {
+			for _, code := range []string{"400", "409", "413", "415"} {
+				responses[code] = webError(code)
+			}
+		}
 		for _, code := range []string{"401", "403", "503"} {
 			responses[code] = webError(code)
 		}
