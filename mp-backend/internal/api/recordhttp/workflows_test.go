@@ -165,6 +165,15 @@ func TestWorkflowCommandBodies(t *testing.T) {
 	if string(bindings["a"].Literal) != "null" || string(bindings["b"].Literal) != "9007199254740993" {
 		t.Fatal(bindings)
 	}
+	const unfinished = `{"revision":1,"definition":{"label":"A","object":"Ticket","scope":"object","start":"send","nodes":{"send":{"kind":"http","http":{"method":"POST","body":{"draft":{"kind":"json","source":"["}},"headerEntries":[{"key":{"draft":{"kind":"json","source":""}},"value":{"draft":{"kind":"expression","source":""}}}]}}}}}`
+	if err := call("PUT", draft, unfinished); err != nil {
+		t.Fatal(err)
+	}
+	http := probe.draft.Definition.Nodes["send"].HTTP
+	if http == nil || http.Body.Draft == nil || http.Body.Draft.Source != "[" || len(http.HeaderEntries) != 1 ||
+		http.HeaderEntries[0].Key.Draft == nil || http.HeaderEntries[0].Value.Draft == nil || http.HeaderEntries[0].Value.Draft.Kind != "expression" {
+		t.Fatal("lost an unfinished request binding", http)
+	}
 	for _, subst := range [][2]string{
 		{`"revision":0`, `"revision":null`},
 		{`"revision":0`, `"revision":1.1`},
@@ -177,6 +186,10 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		{`"literal":null`, `"unexpected":null`},
 		{`"literal":null`, `"literal":null,"ref":""`},
 		{`"literal":null`, `"expression":""`},
+		{`"literal":null`, `"draft":{"kind":"json"}`},
+		{`"literal":null`, `"draft":{"kind":"json","source":null}`},
+		{`"literal":null`, `"draft":{"kind":"json","source":"","other":1}`},
+		{`"literal":null`, `"draft":{"kind":"json","source":""},"literal":null`},
 		{`"kind":"end"`, `"kind":"wait","seconds":0`},
 		{`"kind":"end"`, `"kind":"foreach","limit":0`},
 		{`"kind":"end"`, `"kind":"form","assignee":{}`},

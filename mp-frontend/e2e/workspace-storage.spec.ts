@@ -9,7 +9,10 @@ test('a delegated storage reader sees assignments without administration command
     canManage: false, adminActions: { storage: ['read'] },
   } }))
   await page.route('**/api/web/admin/storage/connections', route =>
-    route.fulfill({ json: [{ id: 'local', name: 'Local', type: 'local' }] }))
+    route.fulfill({ json: [
+      { id: 'local', name: 'Local', type: 'local' },
+      { id: '2e057f4e-27d2-4c1b-a741-65f997c0673c', name: 'Office', type: 'yandex_disk' },
+    ] }))
   await page.route('**/api/web/admin/storage/assignments', route =>
     route.fulfill({ json: [{ purpose: 'backups', primaryId: 'local', replicaId: null }] }))
   await page.goto('/crm/general')
@@ -20,6 +23,15 @@ test('a delegated storage reader sees assignments without administration command
   await expect(page.getByRole('button', { name: 'New connection' })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Replica' })).toHaveCount(0)
   await expect(menu.getByRole('button', { name: 'Users and access', exact: true })).toHaveCount(0)
+  await menu.getByRole('button', { name: 'Integrations', exact: true }).click()
+  await expect(page.getByRole('tablist', { name: 'Integrations' }).getByRole('tab')).toHaveText(['Storage'])
+  await expect(page).toHaveURL('/crm/storage-connections')
+  const list = page.getByRole('list', { name: 'Connections' })
+  await expect(list.getByRole('listitem')).toHaveCount(2)
+  await expect(list).toContainText('Local disk')
+  await expect(list).toContainText('Office')
+  await expect(list).toContainText('Yandex Disk')
+  await expect(page.getByRole('button', { name: /Connect |Add another|Replace credentials|Remove|Add local/ })).toHaveCount(0)
 })
 
 test('storage assignment changes only the chosen purpose and probes on request', async ({ page, iam }) => {
@@ -49,14 +61,20 @@ test('storage assignment changes only the chosen purpose and probes on request',
     calls.push({ path, data: req.postDataJSON() })
     return route.fulfill({ status: 204 })
   })
-  await page.goto('/crm/storage')
-  const backup = page.getByRole('group', { name: 'Backup archives' })
-  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  await page.goto('/crm/storage-connections')
+  const list = page.getByRole('list', { name: 'Connections' })
+  await expect(list.getByRole('listitem').filter({ hasText: 'Local' }).getByRole('button')).toHaveCount(0)
+  const remove = list.getByRole('button', { name: 'Remove', exact: true })
+  await remove.click()
   const confirmation = page.getByRole('dialog', { name: /Remove connection/ })
   await expect(confirmation.getByRole('button', { name: 'Remove' })).toHaveCSS('height', '32px')
   await confirmation.getByRole('button', { name: 'Cancel' }).click()
   await expect(confirmation).toBeHidden()
   expect(calls).toEqual([])
+  await page.getByRole('button', { name: 'Storage assignments' }).click()
+  await expect(page).toHaveURL('/crm/storage')
+  await expect(list).toHaveCount(0)
+  const backup = page.getByRole('group', { name: 'Backup archives' })
   await backup.getByRole('combobox', { name: 'Replica' }).click()
   await page.getByRole('option', { name: 'Reserve' }).click()
   await backup.getByRole('button', { name: 'Save' }).click()
@@ -66,6 +84,8 @@ test('storage assignment changes only the chosen purpose and probes on request',
   await page.getByRole('button', { name: 'Test connections' }).click()
   await expect(backup).toContainText('Healthy')
   expect(probes).toBe(1)
+  await page.getByRole('button', { name: 'Storage connections' }).click()
+  await expect(remove).toBeDisabled()
 })
 
 test('removing a connection requires one explicit confirmation and allows retry after an error', async ({ page, iam }) => {
@@ -85,7 +105,7 @@ test('removing a connection requires one explicit confirmation and allows retry 
     await response
     await route.fulfill({ status: requests === 1 ? 503 : 204 })
   })
-  await page.goto('/crm/storage')
+  await page.goto('/crm/storage-connections')
   const trigger = page.getByRole('button', { name: 'Remove', exact: true })
   await trigger.click()
   const dialog = page.getByRole('dialog', { name: /Remove connection/ })
@@ -110,6 +130,23 @@ test('removing a connection requires one explicit confirmation and allows retry 
   expect(requests).toBe(2)
 })
 
+test('a destination still used by older files stays in the catalog after a removal conflict', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const item = { id: crypto.randomUUID(), name: 'Former archive', type: 'local' }
+  await page.route('**/api/web/admin/storage/connections', route => route.fulfill({ json: [item] }))
+  await page.route('**/api/web/admin/storage/assignments', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/storage/connections/' + item.id, route =>
+    route.fulfill({ status: 409, json: { error: 'storage_conflict' } }))
+  await page.goto('/crm/storage-connections')
+  await page.getByRole('button', { name: 'Remove' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Remove' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('This connection is still in use')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('list', { name: 'Connections' })).toContainText(item.name)
+})
+
 test('connection editor keeps actions on screen and preserves the draft for a corrected submission', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
@@ -125,8 +162,8 @@ test('connection editor keeps actions on screen and preserves the draft for a co
     if (names.length === 1) return route.fulfill({ status: 400 })
     await route.fulfill({ status: 201, json: saved })
   })
-  await page.goto('/crm/storage')
-  const trigger = page.getByRole('button', { name: 'New connection' })
+  await page.goto('/crm/storage-connections')
+  const trigger = page.getByRole('button', { name: 'Add local folder' })
   await trigger.click()
   const dialog = page.getByRole('dialog', { name: 'New connection' })
   const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
@@ -208,7 +245,7 @@ test('a jobs monitor finds status and authorized commands in System without open
   await run.getByRole('button', { name: 'Details' }).click()
   await expect(page.getByRole('dialog')).toContainText(job.id)
   await page.keyboard.press('Escape')
-  for (const screen of ['audit', 'storage', 'environment', 'integrations', 'webhooks']) {
+  for (const screen of ['audit', 'storage', 'storage-connections', 'environment', 'integrations', 'webhooks']) {
     await page.goto('/crm/' + screen)
     await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
     await expect(menu.getByRole('button')).toHaveText(['System'])
@@ -327,4 +364,153 @@ test('only an administrator can open and search the installation variables in Sy
   await expect(tab).toHaveCount(0)
   await expect(table).toHaveCount(0)
   expect(reads).toBe(authorizedReads)
+})
+
+test('the empty storage catalog creates independent S3 connections without assigning them', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const saved: { name: string; id: string; type: string }[] = []
+  const writes: unknown[] = []
+  await page.route('**/api/web/admin/storage/**', route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname.split('/storage/')[1]
+    if (req.method() === 'GET') return route.fulfill({ json: path === 'connections' ? saved : [] })
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    expect(req.method()).toBe('POST')
+    expect(path).toBe('connections')
+    const data = req.postDataJSON()
+    writes.push(data)
+    const added = { id: crypto.randomUUID(), name: data.name, type: data.type }
+    saved.push(added)
+    return route.fulfill({ status: 201, json: added })
+  })
+  await page.goto('/crm/storage-connections')
+  const tabs = page.getByRole('tablist', { name: 'Integrations' })
+  await expect(tabs.getByRole('tab')).toHaveText(['API', 'Outgoing webhooks', 'Storage'])
+  const catalog = page.getByRole('region', { name: 'Catalog' })
+  const buttons = catalog.getByRole('button')
+  await expect(buttons).toHaveCount(3)
+  const rows = await buttons.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top))
+  expect(new Set(rows).size).toBe(1)
+  for (const name of ['First', 'Second']) {
+    await catalog.getByRole('button', { name: name === 'First' ? 'Connect S3' : 'Add another account S3' }).click()
+    const dialog = page.getByRole('dialog', { name: /S3/ })
+    await expect(dialog.getByRole('combobox')).toHaveCount(0)
+    await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
+    await dialog.getByRole('textbox', { name: 'Bucket', exact: true }).fill(name.toLowerCase())
+    await dialog.getByLabel('Access key ID').fill('access')
+    const save = dialog.getByRole('button', { name: 'Save' })
+    await expect(save).toBeDisabled()
+    await dialog.getByLabel('Secret access key').fill('fixture')
+    await save.click()
+    const list = page.getByRole('list', { name: 'Connections' })
+    await expect(list).toContainText(name)
+    await expect(list).not.toContainText('fixture')
+  }
+  expect(writes).toEqual(['First', 'Second'].map(name => ({
+    name, type: 's3', root: '', options: { bucket: name.toLowerCase(), access_key_id: 'access', secret_access_key: 'fixture' },
+  })))
+  await page.reload()
+  await expect(page.getByRole('list', { name: 'Connections' }).getByRole('listitem')).toHaveCount(2)
+})
+
+test('Google Drive links the selected folder to the uploaded service account', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const options = { service_account_credentials: JSON.stringify({ type: 'service_account', client_email: 'crm@example.test' }) }
+  const saved = { id: crypto.randomUUID(), name: 'Studio', type: 'google_drive' }
+  const created: unknown[] = []
+  await page.route('**/api/web/admin/storage/assignments', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/storage/connections', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: created.length ? [saved] : [] })
+    created.push(route.request().postDataJSON())
+    return route.fulfill({ status: 201, json: saved })
+  })
+  await page.route('**/api/web/admin/storage/folders/list', route => {
+    const req = route.request()
+    expect(req.method()).toBe('POST')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const { parent, ...body } = req.postDataJSON()
+    expect(body).toEqual({ type: 'google_drive', options })
+    const folders = !parent ? [{ id: 'drive', name: 'Shared drive' }] : parent === 'drive' ?
+      [{ id: 'archive', name: 'Projects' }, { id: 'active', name: 'Projects' }] : []
+    return route.fulfill({ json: { folders } })
+  })
+  await page.goto('/crm/storage-connections')
+  await page.getByRole('button', { name: 'Connect Google Drive' }).click()
+  const dialog = page.getByRole('dialog', { name: /Google Drive/ })
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(saved.name)
+  const upload = (value: string) => dialog.getByLabel('Service account key (JSON)').setInputFiles({
+    name: 'key.json', mimeType: 'application/json', buffer: Buffer.from(value),
+  })
+  const browse = dialog.getByRole('button', { name: 'Browse folders' })
+  const save = dialog.getByRole('button', { name: 'Save' })
+  await upload('not json')
+  await expect(dialog).toContainText('Choose a service account JSON file')
+  await expect(browse).toBeDisabled()
+  await upload(options.service_account_credentials)
+  await browse.click()
+  await dialog.getByRole('button', { name: 'Shared drive' }).click()
+  await dialog.getByRole('button', { name: /Projects.*active/ }).click()
+  await dialog.getByRole('button', { name: 'Use this folder' }).click()
+  await expect(save).toBeEnabled()
+  await upload(options.service_account_credentials)
+  await expect(save).toBeDisabled()
+  await browse.click()
+  await dialog.getByRole('button', { name: 'Shared drive' }).click()
+  await dialog.getByRole('button', { name: /Projects.*active/ }).click()
+  await dialog.getByRole('button', { name: 'Use this folder' }).click()
+  await save.click()
+  await expect(page.getByRole('list', { name: 'Connections' })).toContainText('Studio')
+  expect(created).toEqual([{ type: 'google_drive', name: 'Studio', root: '', options: { ...options, root_folder_id: 'active' } }])
+})
+
+test.describe('narrow storage catalog', () => {
+  test.use({ locale: 'ru-RU' })
+  test('WebDAV can be added alongside an existing Yandex Disk and local folder', async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    iam.canManageTheme = true
+    const list = [
+      { id: 'local', name: 'Local', type: 'local' },
+      { id: crypto.randomUUID(), name: 'Архив', type: 'local' },
+      { id: crypto.randomUUID(), name: 'Рабочий диск', type: 'yandex_disk' },
+    ]
+    const writes: unknown[] = []
+    await page.route('**/api/web/admin/storage/assignments', route => route.fulfill({ json: [
+      { purpose: 'files', primaryId: list[2].id, replicaId: list[1].id },
+    ] }))
+    await page.route('**/api/web/admin/storage/connections', route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: list })
+      expect(route.request().method()).toBe('POST')
+      writes.push(route.request().postDataJSON())
+      const added = { id: crypto.randomUUID(), name: 'Документы', type: 'webdav' }
+      list.push(added)
+      return route.fulfill({ status: 201, json: added })
+    })
+    await page.goto('/crm/storage-connections')
+    const rows = page.getByRole('list', { name: 'Подключения' }).getByRole('listitem')
+    await expect(rows).toHaveCount(3)
+    await page.setViewportSize({ width: 360, height: 720 })
+    await expect(page.getByRole('button', { name: 'Локальная папка' })).toBeInViewport({ ratio: 1 })
+    await page.getByRole('button', { name: 'Подключить WebDAV' }).click()
+    const dialog = page.getByRole('dialog', { name: /WebDAV/ })
+    await dialog.getByRole('textbox', { name: 'Название', exact: true }).fill('Документы')
+    await dialog.getByLabel('Адрес коллекции').fill('https://dav.example.test/collection')
+    await dialog.getByLabel('Пользователь').fill('crm')
+    await dialog.getByLabel('Пароль').fill('example')
+    await dialog.getByLabel('Путь к папке').fill('reports')
+    await dialog.getByRole('button', { name: 'Сохранить' }).click()
+    await expect(rows).toHaveCount(4)
+    expect(writes).toEqual([{ name: 'Документы', type: 'webdav', root: 'reports',
+      options: { url: 'https://dav.example.test/collection', user: 'crm', password: 'example' } }])
+    const previous = rows.filter({ hasText: 'Рабочий диск' })
+    await expect(previous).toContainText('Яндекс Диск')
+    await expect(previous.getByRole('button', { name: 'Удалить' })).toBeDisabled()
+    await expect(rows.filter({ hasText: 'Архив' }).getByRole('button', { name: 'Удалить' })).toBeDisabled()
+    await rows.last().scrollIntoViewIfNeeded()
+    await expect(rows.last().getByRole('button', { name: 'Удалить' })).toBeInViewport({ ratio: 1 })
+    await previous.getByRole('button', { name: 'Обновить доступ' }).click()
+    await expect(page.getByRole('dialog', { name: /Яндекс Диск/ }).getByLabel('Название')).toHaveValue('Рабочий диск')
+    await expect(page.getByLabel('Токен доступа')).toHaveValue('')
+  })
 })
