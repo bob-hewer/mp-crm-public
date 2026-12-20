@@ -67,8 +67,9 @@ const soloArtist = { ...artistField, relation: 'one', type: 'relation', multiple
 function artistInput(options: Partial<RecordInputProps> = {}) {
   const client = new QueryClient()
   client.setQueryData(['crm', 'catalog', undefined], { revision: 'r', items: [
-    { object: 'Artist', label: 'Artist', navigation: true, actions: ['create'] },
-    { object: 'Company', label: 'Label', navigation: true, actions: ['create'] },
+    { object: 'Artist', label: 'Artist', navigation: true, actions: ['read', 'create'] },
+    { object: 'Company', label: 'Label', navigation: true, actions: ['read', 'create'] },
+    { object: 'Contributor', navigation: false, actions: ['create'] },
     { object: 'Person', label: 'Person', navigation: true, actions: ['read'] },
   ] })
   const fetch = vi.fn(async (url: string) => {
@@ -122,28 +123,37 @@ it('allows creation in the picker only when it would not discard pending selecti
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 
-it('only offers authorized polymorphic targets and uses the selected type', async () => {
+it('offers one creation command and starts with the selected permitted type', async () => {
   const { create } = artistInput({ field: { ...artistField, type: 'parent_many', relation: 'parents',
     targets: ['Artist', 'Company', 'Person'], attributes: [...field.attributes, { ...field.attributes[0], key: 'parentType', role: 'type' }] } })
   const user = userEvent.setup()
   await user.click(screen.getByRole('combobox'))
-  const label = await screen.findByRole('option', { name: 'Create · Label' })
-  expect(screen.queryByRole('option', { name: 'Create · Person' })).toBeNull()
-  await user.click(label)
-  expect(create).toHaveBeenCalledWith('Company', '')
+  const command = await screen.findByRole('option', { name: 'Create' })
+  expect(screen.getAllByRole('option', { name: /^Create/ })).toHaveLength(1)
+  await user.click(command)
+  expect(create).toHaveBeenCalledWith('Artist', '')
   await user.click(screen.getByRole('button', { name: 'Search' }))
   const picker = within(await screen.findByRole('dialog'))
   await user.click(await picker.findByRole('button', { name: 'Create' }))
-  await user.click(await screen.findByRole('menuitem', { name: 'Create · Artist' }))
   expect(create).toHaveBeenLastCalledWith('Artist', '')
   await user.click(screen.getByRole('button', { name: 'Search' }))
   const second = within(await screen.findByRole('dialog'))
   await user.click(second.getByRole('tab', { name: 'Person' }))
   expect(second.queryByRole('button', { name: 'Create' })).toBeNull()
-  await user.click(second.getByRole('tab', { name: 'Artist' }))
+  await user.click(second.getByRole('tab', { name: 'Label' }))
   await user.click(await second.findByRole('button', { name: 'Create' }))
-  expect(create).toHaveBeenLastCalledWith('Artist', '')
+  expect(create).toHaveBeenLastCalledWith('Company', '')
   expect(create).toHaveBeenCalledTimes(3)
+})
+
+it('only requests creation forms for readable, creatable types enabled on the originating field', async () => {
+  const { fetch } = artistInput({ field: { ...artistField, type: 'parent_many', relation: 'parents',
+    targets: ['Artist', 'Company', 'Person', 'Contributor'], createTargets: ['Artist', 'Person', 'Contributor'],
+    attributes: [...field.attributes, { ...field.attributes[0], key: 'parentType', role: 'type' }] } })
+  await userEvent.click(screen.getByRole('combobox'))
+  await screen.findByRole('option', { name: 'Create' })
+  const schemas = fetch.mock.calls.map(([url]) => url).filter(url => url.endsWith('/schema'))
+  expect(schemas).toEqual(['/api/web/records/Artist/schema'])
 })
 
 it('keeps the previous saved link until creation commits its replacement', async () => {

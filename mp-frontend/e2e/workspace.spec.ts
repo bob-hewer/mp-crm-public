@@ -4901,6 +4901,136 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
   })
 }
 
+async function polymorphicCreation(page: Page, createTargets: string[], table = false) {
+  const targets = ['Person', 'Company', 'Place']
+  const contact = { ...peopleField, type: table ? 'parent_many' : 'parent', relation: table ? 'parents' : 'parent',
+    multiple: table, targets, createTargets, settings: { label: 'Contact' }, attributes: [
+      { key: 'contactId', role: 'id', kind: 'uuid', sortable: false },
+      { key: 'contactName', role: 'name', kind: 'text', sortable: false },
+      { key: 'contactParentType', role: 'type', kind: 'text', sortable: false },
+    ].map(attr => table ? { ...attr, key: attr.key + 's', kind: 'json' } : attr) }
+  const owner = { ...schema, fields: { name: fields.name, contact } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, actions },
+    { object: 'Person', label: 'Individual', navigation: false, actions, createRelatedCard: 'dialog' },
+    { object: 'Company', label: 'Business', navigation: false, actions, createRelatedCard: 'panel' },
+    { object: 'Place', label: 'Office', navigation: false, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  const group = { title: '', style: 'linear', labelWidth: 160, width: 'full' }
+  await page.route('**/api/web/records/Order/layouts/create', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['name', 'contact'], content: [{
+      title: 'Details', groups: [{ ...group, widget: 'fields', rows: [['name']] },
+        { ...group, widget: table ? 'relations' : 'fields', rows: [['contact']],
+          settings: table ? { contact: { relationView: 'table' } } : {} }],
+    }] },
+  } }))
+  for (const object of targets) {
+    await memberCardRoutes(page, {}, object)
+    const title = object === 'Person' ? 'Full name' : 'Trading name'
+    await page.route('**/api/web/records/' + object + '/schema', route => route.fulfill({ json: {
+      ...schema, object, fields: { name: { ...fields.name, settings: { label: title } },
+        orders: { ...peopleField, targets: ['Order'], inverseField: 'contact', settings: { label: 'Orders' } } },
+    } }))
+    await page.route('**/api/web/records/' + object + '/query', route => route.fulfill({ json: {
+      items: [{ id: crypto.randomUUID(), object, version: 1, values: { name: 'Existing ' + object } }],
+    } }))
+  }
+  const path = '**/api/web/records/Order/drafts/' + id
+  const values = { name: 'Original', ...table && { contact: [] } }
+  await page.route(path, route => route.fulfill({ json: { id, revision: 1, values } }))
+  await page.goto('/crm/Order/draft/' + id)
+  const parent = page.getByRole('dialog', { name: 'Record', exact: true })
+  const subject = parent.getByRole('textbox', { name: 'Subject' })
+  await subject.fill('Unsaved parent')
+  return { parent, subject, path, values }
+}
+
+test('the related creation header switches the permitted type, form and mode without saving the parent', async ({ page }) => {
+  const { parent, subject, path, values } = await polymorphicCreation(page, ['Person', 'Company'])
+  await page.route(path, route => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ revision: 1, values: { contactId: body.related[0].id, contactParentType: 'Company' },
+      related: [{ id: expect.any(String), object: 'Company', values: { name: 'Acme' } }] })
+    return route.fulfill({ json: { id, revision: 2, values: { ...values, ...body.values }, related: body.related } })
+  })
+  await parent.getByRole('combobox', { name: 'Contact', exact: true }).fill('Acme')
+  await page.getByRole('option', { name: 'Create', exact: true }).click()
+  const first = page.getByRole('dialog', { name: 'Add to draft' })
+  const fullName = first.getByRole('textbox', { name: 'Full name' })
+  await expect(fullName).toHaveValue('Acme')
+  await fullName.fill('Sam')
+  const type = first.locator('header').getByRole('combobox', { name: 'Object type' })
+  await expect(type).toHaveText('Individual')
+  await type.click()
+  await expect(page.getByRole('option')).toHaveText(['Individual', 'Business'])
+  await page.getByRole('option', { name: 'Business' }).click()
+  const second = page.getByRole('region', { name: 'Add to draft' })
+  await expect(second.getByRole('textbox', { name: 'Trading name' })).toHaveValue('Acme')
+  await second.locator('header').getByRole('combobox', { name: 'Object type' }).click()
+  await page.getByRole('option', { name: 'Individual' }).click()
+  await expect(fullName).toHaveValue('Sam')
+  await type.click()
+  await page.getByRole('option', { name: 'Business' }).click()
+  await expect(second.locator('[data-placement=orders]')).toContainText('Unsaved parent')
+  await second.getByRole('button', { name: 'Add to draft' }).click()
+  await expect(subject).toHaveValue('Unsaved parent')
+  await parent.getByRole('button', { name: 'Acme', exact: true }).click()
+  const edit = page.getByRole('region', { name: 'Edit', exact: true })
+  await expect(edit.getByRole('textbox', { name: 'Trading name' })).toHaveValue('Acme')
+  await expect(edit.locator('header').getByRole('combobox')).toHaveCount(0)
+})
+
+test('an unfiltered polymorphic table opens its only eligible creation form directly', async ({ page }) => {
+  const { parent, subject, path, values } = await polymorphicCreation(page, ['Company'], true)
+  await page.route(path, route => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ revision: 1, values: { contact: [{ id: body.related[0].id, parentType: 'Company' }] },
+      related: [{ id: expect.any(String), object: 'Company', values: { name: 'Acme' } }] })
+    return route.fulfill({ json: { id, revision: 2, values: { ...values, ...body.values }, related: body.related } })
+  })
+  await parent.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }).click()
+  const child = page.getByRole('region', { name: 'Add to draft' })
+  await child.getByRole('textbox', { name: 'Trading name' }).fill('Acme')
+  await expect(child.locator('header').getByRole('combobox')).toHaveCount(0)
+  await child.getByRole('button', { name: 'Add to draft' }).click()
+  await expect(subject).toHaveValue('Unsaved parent')
+  await expect(parent.getByRole('button', { name: 'Acme', exact: true })).toBeVisible()
+})
+
+test('a revoked related creation grant leaves the child and parent input available', async ({ page }) => {
+  const { parent, subject, path } = await polymorphicCreation(page, ['Person', 'Company'])
+  await page.route(path, route => route.fulfill({ status: 403, json: { error: 'forbidden' } }))
+  await parent.getByRole('button', { name: 'Search', exact: true }).click()
+  const picker = page.getByRole('dialog', { name: 'Contact' })
+  await picker.getByRole('tab', { name: 'Business' }).click()
+  await picker.getByRole('button', { name: 'Create', exact: true }).click()
+  const child = page.getByRole('region', { name: 'Add to draft' })
+  const title = child.getByRole('textbox', { name: 'Trading name' })
+  await title.fill('Acme')
+  const save = child.getByRole('button', { name: 'Add to draft' })
+  await save.click()
+  await expect(page.getByRole('alert').first()).toContainText('Access denied')
+  await expect(title).toHaveValue('Acme')
+  await expect(save).toBeDisabled()
+  await child.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(subject).toHaveValue('Unsaved parent')
+  await expect(parent.getByRole('button', { name: 'Acme' })).toHaveCount(0)
+})
+
+test('a polymorphic field with no creation targets can still select an existing record', async ({ page }) => {
+  const { parent, subject } = await polymorphicCreation(page, [])
+  await parent.getByRole('button', { name: 'Search', exact: true }).click()
+  const picker = page.getByRole('dialog', { name: 'Contact' })
+  const existing = picker.getByRole('checkbox', { name: 'Existing Place, Office' })
+  await expect(existing).toBeVisible()
+  await expect(picker.getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
+  await existing.click()
+  await picker.getByRole('button', { name: 'Apply' }).click()
+  await expect(parent.getByRole('link', { name: 'Existing Place' })).toBeVisible()
+  await expect(subject).toHaveValue('Unsaved parent')
+})
+
 async function memberForm(page: Page, draft: boolean, companyMode?: 'panel' | 'dialog') {
   await memberCardRoutes(page)
   const owner = { ...schema, fields: { ...fields, people: peopleField } }

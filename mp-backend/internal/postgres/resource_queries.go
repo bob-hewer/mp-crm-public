@@ -142,7 +142,7 @@ func (r *RecordRepository) ResourceCalendar(ctx context.Context, p access.Princi
 }
 
 func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Principal, source planning.Backlog) (records.QueryPage, error) {
-	q := records.Query{Limit: source.Limit, Cursor: source.Cursor, Filter: json.RawMessage(`{"op":"and","args":[{"field":"status","op":"oneOf","value":["open","in_progress"]},{"op":"or","args":[{"field":"start","op":"isNull"},{"field":"end","op":"isNull"}]}]}`)}
+	q := records.Query{Limit: source.Limit, Cursor: source.Cursor, Filter: json.RawMessage(`{"field":"status","op":"oneOf","value":["open","in_progress"]}`)}
 	if q.Limit == 0 {
 		q.Limit = records.DefaultPageSize
 	}
@@ -164,6 +164,10 @@ func (r *RecordRepository) ResourceBacklog(ctx context.Context, p access.Princip
 		if err := t.scopeBookingBoards(&plan); err != nil {
 			return err
 		}
+		// Desired dates reserve no capacity. Even a private booking takes
+		// the task out of the queue, without exposing the reservation.
+		plan.from += " AND NOT EXISTS(SELECT FROM " + objectTable("Booking") + " b WHERE " +
+			activeKeyPredicate("Booking", "b") + "b." + attr("taskId") + "=o.id)"
 		if source.SourceObject != "" {
 			if !t.cat.BookingEnabled(source.SourceObject) {
 				return records.ErrInvalid
@@ -224,6 +228,9 @@ func (t *recordTx) scopeBookingBoards(plan *selection) error {
 	// A manual booking can use a subset. An automatic board requires
 	// every resource, even those which cannot appear in the picker.
 	allowed := t.bookableResources(&plan.args, "create")
+	if category, durationOnly := t.resourceSectionMode(); category != "" {
+		allowed += " EXCEPT SELECT r.id FROM " + objectTable("PlanningResource") + " r" + category + " WHERE " + durationOnly
+	}
 	required := edgeTable("TaskBoard", "resources")
 	eligible := "req.target_id IN (" + allowed + ")"
 	complete := "NOT EXISTS(SELECT FROM " + required + " rest WHERE rest.source_id=o.id AND rest.target_id NOT IN (" + allowed + "))"

@@ -63,6 +63,15 @@ export function collectionLimit({ settings }: FieldInfo) {
 export function relationCreationAllowed(value: unknown) {
   return value === undefined || value === true
 }
+
+// The field's server projection includes per-type exclusions and inverse
+// write permissions. An empty list differs from a legacy, absent hint.
+export function canCreateRelated(field: FieldInfo, item?: CatalogItem) {
+  return !!item && item.actions.includes('read') && item.actions.includes('create') &&
+    relationCreationAllowed(field.settings?.allowCreate) && !!field.targets?.includes(item.object) &&
+    (!field.createTargets || field.createTargets.includes(item.object))
+}
+
 export const recordSchema = z.object({
   schedule: scheduleParts.optional(),
   taskFieldScopes: z.record(z.string(), z.string()).optional(),

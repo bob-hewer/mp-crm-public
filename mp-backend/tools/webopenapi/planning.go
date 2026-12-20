@@ -11,7 +11,7 @@ func planningEndpoints() []endpoint {
 	return []endpoint{
 		{"POST", "/planning/availability", "Find shared free intervals without holding capacity", "200", "ResourceAvailability"},
 		{"POST", "/planning/calendar", "Page authorized occupancies overlapping a time range", "200", "ResourceCalendar"},
-		{"POST", "/planning/backlog", "Page open or in-progress tasks without a complete schedule", "200", "ResourceBacklog"},
+		{"POST", "/planning/backlog", "Page open or in-progress tasks awaiting a booking, including those with requested dates", "200", "ResourceBacklog"},
 		{"POST", "/planning/assignments", "Read the accessible reservation linked to a task", "200", "ResourceAssignments"},
 		{"POST", "/planning/reservations/create", "Book resources and schedule an optional task atomically", "201", "ReservationCreate"},
 		{"POST", "/planning/reservations/change", "Replace all allocations of a versioned booking", "200", "ReservationChange"},
