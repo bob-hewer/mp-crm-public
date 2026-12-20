@@ -358,9 +358,11 @@ An installation marker outside PostgreSQL prevents silently initializing an empt
 
 #### Browser object builder
 
-The [object manager](../../mp-frontend/src/workspace/Builder.tsx) lists [active and archived objects](#archiving-and-restoring-definitions) separately at `/crm/settings`. Search by label or technical key. `instance` on a manager object identifies an installation-defined object, including one in the archive. A factory override remains a factory object. The manager still enforces the separate listing, opening, addition and property permissions.
+The [object manager](../../mp-frontend/src/workspace/Builder.tsx) lists [active and archived objects](#archiving-and-restoring-definitions) separately at `/crm/settings`. The old `/crm/settings/metadata` link opens this directory with the same access check. The browser uses the publication revision internally. Source recovery, offline migration and permanent retirement remain operator commands.
 
-[Object settings](../../mp-frontend/src/workspace/BuilderSettings.tsx) open first. Fields, Relations, Indexes, [Pipelines](GO_PIPELINES.md) and Permissions follow when available. Localization stays in its own directory. Fields and Relations share one draft but filter the type selector and the rows independently. Compound contact channels remain readable on existing definitions and are excluded from the creation menu.
+The [directory tab strip](../../mp-frontend/src/workspace/BuilderCatalog.tsx) hosts [local search](CLIENT_RUNTIME.md#search-favorites-and-notifications) and the permitted commands. Search by technical key, base caption or English or Russian translation. Active objects and archived objects keep independent queries. Select **Archived** and confirm **Restore object** on an eligible row. `instance` on a manager object identifies an installation-defined object, including one in the archive. A factory override remains a factory object. The manager still enforces the separate listing, opening, addition and property permissions.
+
+[Object settings](../../mp-frontend/src/workspace/BuilderSettings.tsx) open first. Fields, Relations, Indexes, [Pipelines](GO_PIPELINES.md) and Permissions follow when available. Localization stays in its own directory. Fields and Relations share one draft but filter the type selector and the rows independently. On either tab, turn on **Show archived fields** to search the archive of that object and restore an eligible field. The editor remembers the tab and archive selection for each object. Search terms stay in memory separately for each list and archive. Restoration preserves the authored settings and uses normal [publication checks](#object-autosave). Compound contact channels remain readable on existing definitions and are excluded from the creation menu.
 
 For multiple relations the Relations tab exposes [related table sections](LAYOUTS.md#related-tables) to administrators with layout access. The card layout owns each placement.
 
@@ -412,11 +414,10 @@ For an existing object the [permissions tab](../../mp-frontend/src/workspace/Bui
 
 The following administrative routes share the same catalog and authorization rules.
 
-* `/crm/settings/catalogs` lists [shared choices](FIELD_VALUES_GO.md#contacts-and-shared-choices) and [system tags](FIELD_VALUES_GO.md#system-tags). Search by name, UUID, option key, label or a visible field that uses the list. The use count includes only visible references. Opening a list and returning to the directory both stay in this section.
+* `/crm/settings/catalogs` lists [shared choices](FIELD_VALUES_GO.md#contacts-and-shared-choices) and [system tags](FIELD_VALUES_GO.md#system-tags). Search by list name, key, UUID, option key, translated caption or a visible field that uses the list. The use count includes only visible references. Opening a list and returning to the directory both stay in this section.
   The [editor](../../mp-frontend/src/workspace/BuilderOptions.tsx) creates a standalone list with a key and a name. Its UUID disambiguates equal names. Saving publishes additions, translations, appearance changes, reordering and deletions for all consumers. Recreating a removed key restores its display on records that still hold the key.
-* `/crm/settings/localization` edits [installation captions](LOCALIZATION.md#installation-captions) by object.
+* `/crm/settings/localization` edits [installation captions](LOCALIZATION.md#installation-captions) by object. The directory and the field translations within each object have independent searches.
 * [Data transfer](RECORD_EXCHANGE.md#portable-configuration) opens Import at `/crm/settings/transfer` and Export at `/crm/settings/export`.
-* `/crm/settings/metadata` reloads the published revision and lists archived objects and fields. Selecting an entry opens its owner. Reading this screen never applies pending files. Source recovery, offline migration and permanent retirement remain operator commands.
 
 #### Relation authoring in React
 

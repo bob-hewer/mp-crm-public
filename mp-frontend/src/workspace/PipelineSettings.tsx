@@ -64,7 +64,7 @@ export function PipelineSettings(props: PipelineProps) {
       {graph.selector && <Alert dark={dark} tone="info" title={t('sharedStages')} />}
       <Editor key={row.key} {...props} graph={graph} />
     </div> : <>
-      <PipelineDirectory dark={dark} rows={rows} open={select} add={canAdd ? () => show('new') : undefined}
+      <PipelineDirectory object={object} dark={dark} rows={rows} open={select} add={canAdd ? () => show('new') : undefined}
         rename={root && (!selector || selector.editable) ? show : undefined} />
       {!root && !canAdd && <Alert dark={dark} tone="info" title={t('noFields')} />}
       {selector && !selector.editable && <Alert dark={dark} tone="info" title={t('shared')} />}

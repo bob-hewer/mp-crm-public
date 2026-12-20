@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useBlocker } from 'react-router'
 import type { useEntryPreferences } from '../entry-preferences'
 import { useDraftGuard } from '../unsaved'
@@ -44,17 +44,28 @@ export function AutosaveNavigation({ theme, children }: {
   const discarded = action?.discardPage && page === 'failed'
   const failed = !!theme.draft?.failure || page === 'failed' && !discarded
   const pending = theme.pending || page !== 'idle' && !discarded
-  const blocker = useBlocker(pending)
+  // The router changes state synchronously, but React can still render an
+  // older blocker. Match the latest request and consume it before reset or
+  // proceed so a correction cannot resume a cancelled navigation.
+  const route = useRef<{ key: string; cancelled: boolean }>(undefined)
+  const blocker = useBlocker(({ nextLocation }) => {
+    route.current = pending ? { key: nextLocation.key, cancelled: failed } : undefined
+    setAction(undefined)
+    return pending
+  })
   function defer(next: Destination) {
-    if (blocker.state === 'blocked') blocker.reset()
+    if (route.current) route.current.cancelled = true
     setAction(next)
   }
   useEffect(() => {
-    if (blocker.state === 'blocked') {
-      setAction(undefined)
-      if (failed) blocker.reset()
-      else if (!pending) blocker.proceed()
-    } else if (action && (failed || !pending)) {
+    const request = route.current
+    if (request && failed) request.cancelled = true
+    if (request && blocker.state === 'blocked' && blocker.location.key === request.key && (request.cancelled || !pending)) {
+      route.current = undefined
+      if (request.cancelled) blocker.reset()
+      else blocker.proceed()
+    }
+    if (action && (failed || !pending)) {
       setAction(undefined)
       if (!failed) action.run()
     }
