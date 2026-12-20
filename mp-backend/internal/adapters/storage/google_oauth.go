@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"maps"
 	"net/url"
 	"time"
@@ -43,14 +42,6 @@ func (p *GoogleDrive) OAuthURL(redirect, state, verifier string) (string, error)
 	return client.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent select_account"), oauth2.S256ChallengeOption(verifier)), nil
 }
 
-func googleOAuthError(err error) error {
-	var e *oauth2.RetrieveError
-	if errors.As(err, &e) && e.Response != nil && (e.Response.StatusCode == 400 || e.Response.StatusCode == 401 || e.Response.StatusCode == 403) {
-		return storage.ErrProviderDenied
-	}
-	return storage.ErrUnavailable
-}
-
 // Only a refresh token and Drive's stable account ID enter the encrypted
 // connection. The installation's client pair is resolved on each use.
 func (p *GoogleDrive) ExchangeOAuth(ctx context.Context, redirect, code, verifier string) (storage.Config, error) {
@@ -63,7 +54,7 @@ func (p *GoogleDrive) ExchangeOAuth(ctx context.Context, redirect, code, verifie
 	httpClient := providerAPIClient(p.transport)
 	token, err := client.Exchange(context.WithValue(ctx, oauth2.HTTPClient, httpClient), code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return storage.Config{}, googleOAuthError(err)
+		return storage.Config{}, providerOAuthError(err)
 	}
 	granted, _ := token.Extra("scope").(string)
 	if !token.Valid() || token.RefreshToken == "" || granted != "" && granted != client.Scopes[0] {
@@ -107,7 +98,7 @@ func (p *GoogleDrive) oauthClient(ctx context.Context, c storage.Config) (google
 	if !g.token.Valid() {
 		token, err := client.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, g.client), &oauth2.Token{RefreshToken: refresh}).Token()
 		if err != nil {
-			return googleClient{}, googleOAuthError(err)
+			return googleClient{}, providerOAuthError(err)
 		}
 		if !token.Valid() {
 			return googleClient{}, storage.ErrUnavailable

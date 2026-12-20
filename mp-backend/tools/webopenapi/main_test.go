@@ -264,11 +264,12 @@ func TestWebContract(t *testing.T) {
 			}
 		}
 		for name, keys := range map[string][]string{
-			"LiveSubscribe": {"csrfToken", "after", "query"},
-			"LiveQuery":     {"fields", "relatedFields", "cursor", "offset", "includeTotal"},
-			"LiveReselect":  {"query"},
-			"LiveFrame":     {"cursor", "changes", "relations", "selection", "page"},
-			"LivePage":      {"items", "order", "extend", "nextCursor", "total"},
+			"LiveSubscribe":    {"csrfToken", "after", "query"},
+			"ListContinuation": {"fields", "cursor", "includeRuleStates", "sort", "filter"},
+			"LiveQuery":        {"fields", "relatedFields", "cursor", "offset", "includeTotal", "watchContinuation"},
+			"LiveReselect":     {"query"},
+			"LiveFrame":        {"cursor", "changes", "relations", "selection", "page"},
+			"LivePage":         {"items", "order", "extend", "nextCursor", "total"},
 		} {
 			props, _ := schemas[name]["properties"].(obj)
 			for _, key := range keys {
@@ -293,6 +294,11 @@ func TestWebContract(t *testing.T) {
 		}
 		if schemas["RecordQuery"]["properties"].(obj)["offset"] != nil {
 			t.Error("live offset leaked into HTTP queries")
+		}
+		query := dump(op("/records/{object}/query", "post")["requestBody"])
+		if !strings.Contains(query, dump(ref("ListContinuation"))) || !strings.Contains(query, dump(ref("RecordQuery"))) ||
+			schemas["RecordQuery"]["properties"].(obj)["includeRuleStates"] != nil {
+			t.Error("only the browser continuation can request rule states", query)
 		}
 	})
 	for _, path := range []string{"availability", "calendar", "backlog", "assignments", "reservations/create", "reservations/change", "reservations/release"} {
@@ -781,6 +787,7 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		{"/admin/storage/oauth", "get", "responses", "StorageOAuthProvider"},
 		{"/admin/storage/oauth/start", "post", "requestBody", "StorageOAuthStart"},
 		{"/admin/storage/oauth/google_drive/callback", "get", "responses", "Location"},
+		{"/admin/storage/oauth/yandex_disk/callback", "get", "responses", "Location"},
 		{"/admin/storage/oauth/resume", "post", "responses", "StorageOAuthReturn"},
 		{"/admin/storage/oauth/save", "post", "requestBody", "StorageOAuthSave"},
 		{"/admin/storage/oauth/cancel", "post", "requestBody", "StorageOAuthCancel"},
@@ -793,6 +800,14 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	if !strings.Contains(dump(schemas["StorageOAuthProvider"]), "yandex_disk") {
+		t.Fatal("missing Yandex sign-in")
+	}
+	for _, name := range []string{"StorageFolderList", "StorageFolderCreate"} {
+		if !strings.Contains(dump(schemas[name]), "draftId") {
+			t.Fatal("missing OAuth folder request", name)
+		}
+	}
 	if got := dump(schemas["OwnedJobRun"]); !strings.Contains(got, "ImportRowFailure") || strings.Contains(dump(schemas["JobRun"]), "rowFailure") {
 		t.Fatalf("wrong owner-only diagnostic schema: %s", got)
 	}

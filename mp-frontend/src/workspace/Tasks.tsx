@@ -1,6 +1,6 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconCalendar, IconCalendarWeek, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconPlus, IconRefresh, IconSettings, IconTrash, IconUserCheck, IconUsers } from '@tabler/icons-react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues } from '../records'
@@ -26,6 +26,8 @@ import { weekPeriods, type WeekPeriod, type WeekStart } from './task-lists'
 export { useTaskLists } from './task-lists'
 import { taskBoardViewKey, usePersonalDocument, useRecordImage, useViewSettings, type WorkspacePreferences } from './record-view-settings'
 import { calendarFields, taskCalendarSource } from './calendar-model'
+import { ListQueries } from './local-search'
+import { listAccessLost, ListViewport } from './ListViewport'
 import { ListLine } from './ListLine'
 import { ListSettings } from './ListSettings'
 import { VisibleColumns } from './RecordListDialogs'
@@ -39,7 +41,7 @@ import { bookingAccess } from './useBookingAccess'
 import { canPlanTaskField, editableTaskField, subtaskInitial, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
 import { TaskDragContext } from './task-drag'
 import { taskOrder } from './task-order'
-import { useTaskRights } from './task-rights'
+import { usePageRights } from './page-rights'
 import { useTaskPlan } from './task-plan'
 import { useWorkspaceState } from './workspace-state'
 
@@ -64,6 +66,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const primitive = usePrimitiveLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const text = (key: string) => i18n._('tasks.' + key)
   const subject = useSubject()
+  const memory = useContext(ListQueries)
   const client = useQueryClient()
   const item = catalog.find(entry => entry.object === 'Task')
   const schema = useQuery({ ...schemaQuery(subject, 'Task', i18n.locale), enabled: !!item })
@@ -165,13 +168,14 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     },
     getNextPageParam: page => page.nextOffset,
   })
-  const pages = result.data?.pages ?? []
+  const data = listAccessLost(result.error) ? undefined : result.data
+  const pages = data?.pages ?? []
   // Rows can cross an offset between reads. Render each ID only once and
   // attach a child only when its parent is present in the loaded projection.
   const { records, rows, unseen } = useMemo(() => {
     const records = new Map<string, RecordRow>()
     const unseen = new Set<string>()
-    for (const page of result.data?.pages ?? []) {
+    for (const page of data?.pages ?? []) {
       for (const row of page.items) {
         records.set(row.id, row)
         if (page.unseen?.includes(row.id)) unseen.add(row.id)
@@ -179,8 +183,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       }
     }
     return { records, rows: [...records.values()], unseen }
-  }, [result.data])
-  const { rights, grants } = useTaskRights(item?.actions.some(action => action === 'update' || action === 'delete')
+  }, [data])
+  const { rights, grants } = usePageRights(item?.actions.some(action => action === 'update' || action === 'delete')
     ? descriptor : undefined, pages, csrfToken)
   const completion = useTaskToggle({ schema: descriptor, csrfToken, show: editor.show,
     current: id => ({ row: records.get(id), grant: grants.get(id) }) })
@@ -230,7 +234,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const plan = useTaskPlan({ schema: descriptor, dark, csrfToken, records, grants,
     loading: result.isFetching, reload: () => void result.refetch() })
   const reload = plan.refresh
-  const more = () => void result.fetchNextPage()
+  const more = () => void result.fetchNextPage({ cancelRefetch: false })
   const initial = useMemo(() => {
     const values: RecordValues = {}
     if (byList) values.listId = scope
@@ -244,10 +248,11 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     }
     return values
   }, [scope, byList, subject, descriptor, timeZone, fixedGroup])
-  const loadState = result.isError ? <>
+  const retryPage = result.isFetchNextPageError && !!data
+  const loadState = result.isError && (timeline || !retryPage) ? <>
     <Alert dark={dark} tone="error" title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={action} disabled={result.isFetching}
-      onClick={result.isFetchNextPageError ? more : reload} />
+      onClick={retryPage ? more : reload} />
   </> : result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : null
   const error = seen.error ?? schema.error ?? rights.find(page => page.isError)?.error
   const order = taskOrder(descriptor, records, grants, hierarchical, result.hasNextPage)
@@ -382,8 +387,10 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       {completion.error && <Alert dark={dark} tone="error" title={completion.error instanceof RecordRequestError && completion.error.issues.length
         ? taskIssueText(completion.error.issues, i18n) : problem(completion.error)} />}
       {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
-      {loadState ?? <>
-        {(!assignments || !!rows.length) && <RecordList {...listProps} workspace compactTree onRowOpen={openTask} key={scope} label={t('tasks')} emptyLabel={text('empty')}
+      {loadState ?? <ListViewport scroll={memory?.tasks} criteria={hashKey([memory?.entry, scope, descriptor?.revision, dates, projection])}
+        key={'list:' + scope} dark={dark} pages={pages.length} loading={result.isFetching}
+        error={result.isFetchNextPageError ? result.error : undefined} more={result.hasNextPage ? more : undefined}>
+        {(!assignments || !!rows.length) && <RecordList {...listProps} workspace compactTree onRowOpen={openTask} label={t('tasks')} emptyLabel={text('empty')}
           data={completion.pending.size ? rows.map(completion.project) : rows} rowId={row => row.id}>
           {(row, branch) => {
             const actions = commands(row)
@@ -404,8 +411,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
             </>
           }}
         </RecordList>}
-        {result.hasNextPage && <ButtonControl label={t('more')} appearance={action} disabled={result.isFetching} onClick={more} />}
-      </>}
+      </ListViewport>}
     </Tabs.Panel>
   </Tabs.Root>
 }

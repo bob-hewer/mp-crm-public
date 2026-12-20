@@ -46,6 +46,9 @@ func (s Subscription) Valid() bool {
 		return s.ID == "" && s.After == nil && s.Query == nil
 	}
 	if q := s.Query; q != nil {
+		if q.LiveList && (s.ID != "" || q.LiveOffset != 0 || q.Cursor != "") {
+			return false
+		}
 		if q.LiveOffset < 0 || q.LiveOffset > 1<<31-1 || q.LiveOffset != 0 && (s.ID != "" || q.Cursor != "") {
 			return false
 		}

@@ -787,6 +787,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	checkRelatedDisplay(t, public, otherTag)
 	checkNumericQuery(t, web)
 	checkNumericQuery(t, public)
+	t.Run("list continuation", func(t *testing.T) { testListContinuation(t, web, public) })
 	checkRecordActions(t, web, groupID)
 	checkRecordActions(t, public, groupID)
 	checkMatchingCommands(t, web, public, groupID)

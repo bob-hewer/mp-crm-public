@@ -1,9 +1,11 @@
 package storageadapter
 
 import (
+	"errors"
 	"io"
 	"net/http"
 
+	"golang.org/x/oauth2"
 	"mpcrm/internal/core/storage"
 	"mpcrm/internal/utils/jsonutil"
 )
@@ -23,4 +25,12 @@ func boundedJSON(r io.Reader) (map[string]any, error) {
 
 func providerAPIClient(transport http.RoundTripper) *http.Client {
 	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func providerOAuthError(err error) error {
+	var e *oauth2.RetrieveError
+	if errors.As(err, &e) && e.Response != nil && (e.Response.StatusCode == 400 || e.Response.StatusCode == 401 || e.Response.StatusCode == 403) {
+		return storage.ErrProviderDenied
+	}
+	return storage.ErrUnavailable
 }

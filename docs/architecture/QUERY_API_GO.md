@@ -212,6 +212,8 @@ For a deferred count send `{"filterText":"rank >= 2","countOnly":true}`. The exa
 
 Follow `nextCursor` until absent, even on a short page. Restart from the beginning after changing the query or catalog. A cursor represents a position in the current ordering. Concurrent edits can move rows across that boundary between requests. Refresh by ID and version when reconciling changes. Separate page requests do not provide a frozen export snapshot.
 
+For a [live list](LIVE_UPDATES.md#live-pages), the browser can send `includeRuleStates: true` in `POST /api/web/records/{object}/query` with explicit `fields` and a continuation `cursor`. Repeat the selection, order and projection of the live page. The server uses the same rule evaluation for the projected fields and keeps auxiliary rule inputs out of the response. The option applies only to browser list continuations. Integration requests, searches through the search endpoint, source and candidate queries, counts and nested selections reject it.
+
 ## Related display fields
 
 The browser can keep a [live window](LIVE_UPDATES.md#live-pages) of this projection over WebSocket. Both transports use the [same page reader](../../mp-backend/internal/postgres/records_query.go). Within a selection, rows with identical access masks reuse the same field and attribute decisions. Each linked target still has its own visibility checks. When a large page needs several SQL batches, the reader reuses authorized target outputs along identical paths in that snapshot. It checks navigation and cycles for each source and discards these results at the page boundary.

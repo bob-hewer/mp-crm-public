@@ -13,6 +13,7 @@ export type LiveQuery = {
   filter?: object
   filterText?: string
   includeTotal?: boolean
+  watchContinuation?: true
   limit?: number
 } & ({ offset?: number; cursor?: never } | { cursor?: string; offset?: never })
 

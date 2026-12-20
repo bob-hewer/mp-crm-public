@@ -23,7 +23,7 @@ import { display, label } from './schema'
 import { localDateTime, useFieldDisplay } from './field-display'
 import { canPlanTaskField, subtaskInitial } from './task-model'
 import { taskCompletion, useTaskToggle } from './task-completion'
-import { useTaskRights } from './task-rights'
+import { usePageRights } from './page-rights'
 import { taskIssueText } from './TaskPlanReview'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 
@@ -165,7 +165,7 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
   const editable = hasState && !!actions?.includes('update')
   const taskSchema = useQuery({ ...schemaQuery(subject, 'Task', i18n.locale), enabled: editable && !child, refetchOnMount: false })
   const model = child ? schema : taskSchema.data
-  const { rights, grants } = useTaskRights(editable ? model : undefined, pages, csrfToken)
+  const { rights, grants } = usePageRights(editable ? model : undefined, pages, csrfToken)
   const editor = useTaskEditor({ dark, csrfToken })
   const rows = new Map(pages.flatMap(page => page.items.map(task => [task.id, task] as const)))
   if (child) rows.delete(id)
