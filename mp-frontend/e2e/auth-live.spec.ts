@@ -21,6 +21,26 @@ async function enterCredential(field: Locator, value: string) {
   }, value)
 }
 
+async function checkTaskList(page: Page, name: string) {
+  await page.goto('/crm/tasks/all')
+  const entry = page.getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
+  await entry.fill(name)
+  await page.locator('form').filter({ has: entry }).getByRole('button', { name: /^(Add|Добавить)$/ }).click()
+  const task = page.getByRole('listitem').filter({ hasText: name })
+  const badges = task.getByText(/^(Open|Открыта)$/)
+  await expect(badges).toHaveCount(1)
+  await page.getByRole('button', { name: /^(View options|Настройки представления)$/ }).click()
+  await page.getByRole('menuitem', { name: /^(View settings|Настройки представления)$/ }).click()
+  const dialog = page.getByRole('dialog', { name: /^(View settings|Настройки представления)$/ })
+  await dialog.getByRole('combobox', { name: /^(Badge on the right|Бейдж справа)$/ }).click()
+  await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
+  const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/workspace/preferences'))
+  await dialog.getByRole('button', { name: /^(Apply|Применить)$/ }).click()
+  expect((await saved).status()).toBe(200)
+  await page.reload()
+  await expect(badges).toHaveCount(2)
+}
+
 async function checkWorkflowPublication(page: Page) {
   const button = (name: RegExp) => page.getByRole('button', { name })
   const save = button(/^(Save|Сохранить)$/)
@@ -289,6 +309,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await title.click()
           await expect(page).toHaveURL(path)
           await expect(name).toHaveValue(value)
+          await checkTaskList(page, 'list-' + marker)
           await checkWorkflowPublication(page)
         } finally {
           await page.goto('/')

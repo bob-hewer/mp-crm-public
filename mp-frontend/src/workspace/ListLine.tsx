@@ -1,6 +1,9 @@
 import { useContext, type ComponentProps } from 'react'
 import type { RecordRow } from '../records'
+import { recordAvatar } from '../record-images'
 import { CatalogIcon } from '../ui/CatalogIcon'
+import { ControlAvatar } from '../ui/ControlAvatar'
+import { Hint } from '../ui/Hint'
 import { Tag } from '../ui/Tag'
 import { PriorityTag } from '../ui/card/CardPriority'
 import { calendarFormats } from '../ui/calendar-values'
@@ -12,9 +15,10 @@ import { displayValues } from './display-path'
 import { localDateTime, useFieldDisplay } from './field-display'
 import { listModel, type ListFields } from './list-model'
 import { PreferencesContext } from './preferences'
+import type { galleryImage } from './record-view-settings'
 import { useLabels } from './runtime'
 import { RecordInput } from './RecordInput'
-import { catalogOnly, options, type FieldInfo, type Schema } from './schema'
+import { catalogOnly, label, options, type FieldInfo, type Schema } from './schema'
 import { useCardDisplay } from './useCardRelations'
 
 type Props = Pick<ComponentProps<typeof RecordLine>, 'layout' | 'title' | 'onOpen' | 'branch' | 'selection' | 'completion'> & {
@@ -22,6 +26,7 @@ type Props = Pick<ComponentProps<typeof RecordLine>, 'layout' | 'title' | 'onOpe
   dark: boolean
   schema?: Schema
   fields?: ListFields
+  image?: ReturnType<typeof galleryImage>
   csrfToken: string
   access: 'checking' | 'granted' | 'denied'
   onTagsSaved?: () => void
@@ -57,24 +62,26 @@ export function RecordPriority({ dark, raw, field }: { dark: boolean; raw: unkno
     label={choice?.label} color={choice?.color} icon={choice?.icon} />
 }
 
-export function ListLine({ row, dark, schema, fields, csrfToken, access, onTagsSaved, ...line }: Props) {
+export function ListLine({ row, dark, schema, fields, image, csrfToken, access, onTagsSaved, ...line }: Props) {
   const { i18n } = useLabels(dark)
   const display = useFieldDisplay()
   const { timeZone } = useContext(PreferencesContext)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   // The task inbox can supply its fixed summary before the object schema loads.
   const model = schema ? listModel(schema, fields) : {
-    status: 'status', tags: undefined, priority: undefined, top: ['assignee'], bottom: ['deadline', 'list'],
+    status: 'status', endBadge: undefined, detail: undefined, tags: undefined, priority: undefined,
+    top: ['assignee'], bottom: ['deadline', 'list'],
   }
-  const visible = (key: string) => row.ruleStates?.[key]?.visible !== false
-  function content(key: string) {
-    if (!visible(key)) return null
+  const visible = (key: string) => row.ruleStates?.[key]?.visible !== false && row.ruleStates?.[key.split('.')[0]]?.visible !== false
+  function content(key?: string | null, badge = false) {
+    if (!key || !visible(key)) return null
     const field = schema?.fields[key]
     const values = displayValues(row, key, field)
     const raw = values[key]
-    if (key === model.priority && field) return <RecordPriority dark={dark} field={field} raw={raw} />
     let text = field && display(field, values, key)
-    if ((!schema || schema.object === 'Task' && text === raw) && key === 'status' && typeof raw === 'string' &&
+    if (field && model.priority === key && raw === null) {
+      text = options(field).find(item => item.key === 'normal')?.label ?? i18n._('tasks.normal')
+    } else if ((!schema || schema.object === 'Task' && text === raw) && key === 'status' && typeof raw === 'string' &&
       ['open', 'in_progress', 'completed', 'cancelled'].includes(raw)) {
       text = i18n._('tasks.' + raw)
     } else if (!schema) {
@@ -86,16 +93,30 @@ export function ListLine({ row, dark, schema, fields, csrfToken, access, onTagsS
       }
     }
     if (!text) return null
-    if (key === model.status) {
-      const item = field && options(field).find(option => option.key === raw)
+    if (badge) {
+      const item = field && options(field).find(option => option.key === (model.priority === key && raw === null ? 'normal' : raw))
       return <Tag label={text} shape="badge" accent={item?.color}
-        leading={item?.icon ? <CatalogIcon name={item.icon} /> : undefined}
+        leading={item?.icon ? <CatalogIcon name={item.icon} /> : item?.color && <span className="m-auto block size-1.5 rounded-full bg-current" />}
         appearance={{ dark, border: defaultAppearance.border, size: 'xs', variant: 'soft', tone: 'accent' }} />
     }
-    return key === 'deadline' && typeof raw === 'string' ? <time dateTime={raw}>{text}</time> : text
+    const caption = field ? label(key, field) : i18n._('tasks.field.' + key)
+    return <Hint onlyOverflow content={caption + ' ' + text} trigger={
+      <span className="flex min-w-0 items-baseline gap-1.5 leading-5">
+        <span className="max-w-1/2 truncate text-xs text-muted">{caption}</span>
+        <span className="min-w-0 truncate font-medium text-record-ink tabular-nums">
+          {key === 'deadline' && typeof raw === 'string' ? <time dateTime={raw}>{text}</time> : text}
+        </span>
+      </span>
+    } />
   }
-  return <RecordLine {...line} status={model.status && content(model.status)}
-    tags={line.layout === 'twoLines' && schema && model.tags && visible(model.tags) && Object.hasOwn(row.values, model.tags) &&
+  const showTags = line.layout === 'twoLines' && model.detail === model.tags
+  const thumbnail = image && fields?.image && fields.image !== 'none' && visible(image.field)
+    ? recordAvatar(line.title, row[image.mode]) : undefined
+  return <RecordLine {...line} workspace status={content(model.status, true)} endBadge={content(model.endBadge, true)}
+    icon={thumbnail && <ControlAvatar avatar={thumbnail}
+      className={`size-[36px] text-(color:--shell-avatar) ${fields?.image === 'cover' ? 'rounded-md!' : ''}`} />}
+    detail={!showTags && line.layout === 'twoLines' && content(model.detail)}
+    tags={showTags && schema && model.tags && visible(model.tags) && Object.hasOwn(row.values, model.tags) &&
       <ListTags schema={schema} row={row} name={model.tags} dark={dark} csrfToken={csrfToken} access={access} onTagsSaved={onTagsSaved} />}
-    topRight={model.top.map(content)} bottomRight={line.layout === 'twoLines' ? model.bottom.map(content) : undefined} />
+    topRight={model.top.map(key => content(key))} bottomRight={line.layout === 'twoLines' ? model.bottom.map(key => content(key)) : undefined} />
 }

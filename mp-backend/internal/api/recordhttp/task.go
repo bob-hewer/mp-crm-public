@@ -39,14 +39,19 @@ func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 			}
 			continue
 		}
-		if key == "includeTotal" || key == "deadlineWeek" {
+		if key == "includeTotal" || key == "deadlineWeek" || key == "includeAvatar" || key == "includeCover" {
 			include, ok := v.(bool)
 			if !ok {
 				return q, records.ErrInvalid
 			}
-			if key == "deadlineWeek" {
+			switch key {
+			case "deadlineWeek":
 				q.DeadlineWeek = include
-			} else {
+			case "includeAvatar":
+				q.IncludeAvatar = &include
+			case "includeCover":
+				q.IncludeCover = include
+			default:
 				q.IncludeTotal = include
 			}
 			continue

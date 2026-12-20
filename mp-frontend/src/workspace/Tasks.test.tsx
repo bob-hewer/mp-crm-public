@@ -215,6 +215,20 @@ it('loads the inbox in server order, opens cards by click or Enter and starts ea
   ].map(body => ({ url: '/api/web/tasks/query', body })))
 })
 
+it('keeps hidden task names and status values out of the row and its controls', async () => {
+  const { wrapper, fetch } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ items: [
+    { ...task, ruleStates: { name: { visible: false }, status: { visible: false } } },
+    { id: second, version: 2, values: { name: 'Child', parentTaskId: task.id }, ruleStates: { parentTask: { visible: false } } },
+  ] }))
+  render(<Tasks {...props} scope="all" open={vi.fn()} />, { wrapper })
+  expect((await screen.findByText('Child')).closest('li')).not.toHaveAttribute('data-parent')
+  expect(screen.queryByText('Prepare notes')).toBeNull()
+  expect(screen.queryByText('In progress')).toBeNull()
+  expect(screen.getByRole('button', { name: task.id })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Prepare notes/ })).toBeNull()
+})
+
 it('nests visible tasks across pages and changes hierarchy through the list tab without offering drag or selection', async () => {
   const { wrapper, fetch } = setup()
   fetch.mockResolvedValueOnce(Response.json({ items: [

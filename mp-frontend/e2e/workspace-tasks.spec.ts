@@ -404,6 +404,69 @@ test('the task list adds a related display field to a free slot and restores it 
   await expect(page.getByText('Product team')).toBeVisible()
 })
 
+test('nested tasks use only visible list thumbnails and keep the chosen appearance after reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const photo = { ...field('photo', 'image'), settings: { mode: 'cover' } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] }],
+  } }))
+  const model = { ...schema, fields: { ...schema.fields, photo, parentTask: relation('parentTask', 'Task') } }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: model }))
+  await page.route('**/api/web/records/Task/layouts/compact', route => route.fulfill({ json: {
+    schema: model, layout: { revision: 'r', version: 1, fields: ['photo'], content: [{ title: '', groups: [
+      { title: '', widget: 'fields', style: 'tile', labelWidth: 160, width: 'full', rows: [['photo']] },
+    ] }] },
+  } }))
+  const images: string[] = []
+  await page.route('**/api/web/attachments/*', route => {
+    images.push(route.request().url().split('/').at(-1)!)
+    return route.fulfill({ contentType: 'image/png',
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') })
+  })
+  const query = '**/api/web/tasks/query'
+  await page.route(query, route => {
+    const body = route.request().postDataJSON()
+    const cover = (id: string) => body.includeCover ? { id, width: 1, height: 1 } : undefined
+    return route.fulfill({ json: { items: [
+      { id: task, version: 1, values: { name: 'Print', status: 'open' }, cover: cover(member) },
+      { id: previous, version: 1, values: { name: 'Review', parentTaskId: task, status: 'open' },
+        ruleStates: { photo: { visible: false }, status: { visible: false } }, cover: cover(folder) },
+      { id: list, version: 1, values: { name: 'Ship' } },
+    ] } })
+  })
+  await page.goto('/crm/tasks/all')
+  const rows = page.locator('li[data-record]')
+  await expect(rows).toHaveCount(3)
+  await expect(rows.locator('img')).toHaveCount(0)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'View settings' })
+  await dialog.getByRole('combobox', { name: 'Row image' }).click()
+  await page.getByRole('option', { name: 'Cover', exact: true }).click()
+  const request = page.waitForRequest(query)
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  expect((await request).postDataJSON()).toMatchObject({
+    fields: expect.arrayContaining(['photo', 'parentTask']), includeCover: true, includeAvatar: false,
+  })
+  await expect(rows.first().locator('img')).toBeVisible()
+  await page.reload()
+  await expect(rows.first().locator('img')).toBeVisible()
+  expect(new Set(images)).toEqual(new Set([member]))
+  await expect(rows.first().getByRole('checkbox')).toBeDisabled()
+  await expect(rows.nth(1)).toHaveAttribute('aria-level', '2')
+  await expect(rows.nth(1).getByRole('checkbox')).toHaveCount(0)
+  await expect(rows.nth(1).locator('img')).toHaveCount(0)
+  for (const [index, title] of ['Review', 'Ship'].entries()) {
+    const row = rows.nth(index + 1)
+    const button = row.getByRole('button', { name: title, exact: true })
+    expect((await button.boundingBox())!.x - (await row.boundingBox())!.x).toBe(15)
+  }
+  await page.setViewportSize({ width: 375, height: 800 })
+  await expect(rows.nth(1)).toBeInViewport({ ratio: 1 })
+  await rows.first().getByRole('button', { expanded: true }).click()
+  await expect(rows).toHaveCount(2)
+})
+
 test('the task board inherits manual order and can return to the saved automatic sort', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const record = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }

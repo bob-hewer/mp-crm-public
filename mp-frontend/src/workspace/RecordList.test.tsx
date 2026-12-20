@@ -1357,8 +1357,8 @@ function live() {
       const frame = { type: selection === 1 && version === 1 ? 'ready' : 'update', selection, cursor: selection + version, page }
       act(() => this.onmessage?.({ data: JSON.stringify(frame) }))
     }
-    page(selection: number, title: string, nextCursor = '', version = 1, image?: Pick<RecordRow, 'avatar' | 'cover' | 'ruleStates'>) {
-      const row = { version, id: first, values: { name: title }, ...image }
+    page(selection: number, title: string, nextCursor = '', version = 1, data?: Partial<Pick<RecordRow, 'avatar' | 'cover' | 'ruleStates' | 'values'>>) {
+      const row = { version, id: first, values: { name: title }, ...data }
       this.publish(selection, version, { order: [first], items: [row], total: 2, nextCursor })
     }
     window(selection: number, offset: number, count: number, total: number, version = 1) {
@@ -1621,6 +1621,25 @@ it('groups list rows by accessible single choices even without board filters or 
   expect(listGrouping(model, 'hidden', 'None', 'Unavailable')).toBeUndefined()
 })
 
+it('restores list detail and badges only while their fields remain available for that role', () => {
+  const dropdown = (key: string) => ({ ...field, type: 'enum', attributes: [{ ...field.attributes[0], key }] })
+  const model = { ...schema, fields: {
+    name: field, detail: field, state: dropdown('state'), rank: dropdown('rank'),
+    photos: { ...field, type: 'image' }, many: { ...dropdown('many'), multiple: true },
+  } }
+  const listFields = { top: [], bottom: [], detail: 'detail', badge: 'rank', endBadge: 'state' }
+  const view = { listFields }
+  expect(publishedViewSettings.parse({ tabs: { list: view } })).toEqual({ tabs: { list: view } })
+  expect(listProjection(model, view)).toEqual(['name', 'rank', 'state', 'detail'])
+  expect(shareableSettings(model, [], view)).toBe(true)
+  const stale = { listFields: { ...listFields, detail: 'photos', badge: 'many', endBadge: 'detail' } }
+  expect(listProjection(model, stale)).toEqual(['name'])
+  expect(shareableSettings(model, [], stale)).toBe(false)
+  const restricted = { ...model, fields: { name: field, state: dropdown('state') } }
+  expect(listProjection(restricted, view)).toEqual(['name', 'state'])
+  expect(shareableSettings(restricted, [], view)).toBe(false)
+})
+
 it('uses fixed list slots and selectable pairs independently of table columns and unrelated enums', async () => {
   const phase = { ...field, type: 'enum', attributes: [{ ...field.attributes[0], key: 'phase' }] }
   const hidden = { ...field, settings: { presentation: { list: false } } }
@@ -1644,6 +1663,8 @@ it('uses fixed list slots and selectable pairs independently of table columns an
   list.page(1, 'First')
   expect(await screen.findByRole('listitem', { name: 'Move record First' })).toHaveAttribute('tabindex', '0')
   expect(screen.queryByText('Normal')).toBeNull()
+  list.page(1, 'First', '', 2, { values: { name: 'First', priority: null } })
+  expect(await screen.findByText('Normal')).toBeVisible()
   await option('View settings')
   const dialog = within(await screen.findByRole('dialog', { name: 'View settings' }))
   const top = within(dialog.getByRole('group', { name: 'Top row' }))
@@ -1729,6 +1750,30 @@ it('requires a visible card image field with an enabled mode before offering a g
 const compactPath = '/api/web/records/Order/layouts/compact'
 const photo = { ...field, type: 'image', attributes: [{ ...field.attributes[0], key: 'photo', kind: 'json' }] }
 const withPhoto = { ...schema, titleField: 'name', fields: { name: field, photo: { ...photo, settings: { mode: 'avatar' } } } }
+
+it('requests an avatar only after enabling list images and drops it when a row rule hides the field', async () => {
+  const connect = live()
+  const { calls } = await open(data, withPhoto)
+  await option('List · for me')
+  const list = connect()
+  expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: false } })
+  list.page(1, 'First')
+  calls.mockResolvedValueOnce(new Response(null, { status: 404 }))
+  await option('View settings')
+  const dialog = within(await screen.findByRole('dialog', { name: 'View settings' }))
+  await userEvent.click(await dialog.findByRole('combobox', { name: 'Row image' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Avatar' }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(list.sent.at(-1)).toMatchObject({
+    query: { fields: ['name', 'photo'], includeAvatar: true, includeCover: false },
+  }))
+  const avatar = { id: second, width: 100, height: 100 }
+  list.page(2, 'First', '', 1, { avatar })
+  const row = within(await screen.findByRole('listitem'))
+  expect(row.getByText('F')).toBeVisible()
+  list.page(2, 'First', '', 2, { avatar, ruleStates: { photo: { visible: false } } })
+  expect(row.queryByText('F')).toBeNull()
+})
 
 it.each(['avatar', 'cover'])('shows only authorized gallery %ss, dropping the projection while hidden', async mode => {
   const connect = live()
