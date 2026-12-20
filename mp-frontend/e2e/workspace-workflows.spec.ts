@@ -1192,6 +1192,125 @@ test('parallel branches keep their own steps, join on the canvas and survive rel
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
+test('an automation template creates a separate inactive draft only on save', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const definition = { label: 'Review order', object, scope: 'object', start: 'check',
+    parameters: { urgent: { kind: 'boolean' } },
+    nodes: {
+      check: { kind: 'condition', condition: { left: { ref: 'input.urgent' }, operator: 'eq', right: { literal: true } },
+        next: 'end', else: 'later' },
+      later: { kind: 'wait', label: 'Defer', seconds: 60, next: 'end' }, end: { kind: 'end' },
+    } }
+  const original = { key: 'review', object, label: definition.label, revision: 6, published: 4 }
+  let copy: { key: string; definition: typeof definition } | undefined
+  const writes: unknown[] = []
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: {
+    items: [original, ...copy ? [{ key: copy.key, object, label: copy.definition.label, revision: 1, published: 0 }] : []],
+  } }))
+  await page.route('**/api/web/admin/workflows/**', route => {
+    const request = route.request()
+    const key = request.url().split('/').at(-1)!
+    if (request.method() !== 'GET') {
+      writes.push({ method: request.method(), key, body: request.postDataJSON() })
+      copy = { key, definition: request.postDataJSON().definition }
+    }
+    if (key === 'review') return route.fulfill({ json: { definition, revision: 6, published: 4 } })
+    if (key === copy?.key) return route.fulfill({ json: { definition: copy.definition, revision: 1, published: 0 } })
+    return route.fulfill({ status: 404 })
+  })
+  await page.goto('/crm/workflows')
+  const row = page.getByRole('row', { name: /Review order/ })
+  const menu = row.getByRole('button', { name: 'Actions · Review order' })
+  const create = page.getByRole('menuitem', { name: 'Create from template' })
+  const back = page.getByRole('button', { name: 'Back', exact: true })
+  const name = page.getByLabel('Process name')
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(menu).toBeInViewport()
+  await menu.click()
+  await expect(create).toBeInViewport()
+  await create.click()
+  await expect(name).toHaveValue('Copy of Review order')
+  await expect(page.getByRole('button', { name: 'Run history' })).toHaveCount(0)
+  await expect(save).toBeEnabled()
+  await name.fill('Discard this change')
+  await back.click()
+  await page.getByRole('button', { name: 'Leave without saving' }).click()
+  await expect(row.getByRole('switch')).toBeChecked()
+  expect(writes).toEqual([])
+  await page.setViewportSize({ width: 1680, height: 960 })
+  await menu.press('Enter')
+  await create.click()
+  await expect(name).toHaveValue('Copy of Review order')
+  await name.fill('Delayed review')
+  await page.locator('.react-flow__node').filter({ hasText: 'Defer' }).click()
+  await page.getByLabel('Seconds', { exact: true }).fill('80')
+  await save.click()
+  await expect(page).toHaveURL(/\/crm\/workflows\/wf[a-z0-9]+$/)
+  expect(writes).toEqual([{ method: 'PUT', key: expect.stringMatching(/^wf[a-z0-9]+$/), body: {
+    revision: 0, definition: { ...definition, label: 'Delayed review', nodes: {
+      ...definition.nodes, later: { ...definition.nodes.later, seconds: 80 },
+    } },
+  } }])
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Delayed review' })).toBeVisible()
+  await back.click()
+  await expect(page.getByRole('row', { name: /Delayed review/ }).getByRole('switch')).not.toBeChecked()
+  await expect(row.getByRole('switch')).toBeChecked()
+  await row.getByRole('link').click()
+  await page.locator('.react-flow__node').filter({ hasText: 'Defer' }).click()
+  await expect(page.getByLabel('Seconds', { exact: true })).toHaveValue('60')
+})
+
+test('a template identifies missing integration settings before publication and after reopening', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const origin = 'https://receiver.example.org'
+  const source = { label: 'Send order', object, scope: 'object', placements: ['button'], trigger: { webhookKey: run },
+    start: 'send', nodes: {
+      send: { kind: 'http', label: 'Dispatch', next: 'end', http: {
+        method: 'POST', origin, url: { literal: '/private' }, body: { literal: { note: 'private' } },
+      } },
+      end: { kind: 'end' },
+    } }
+  let draft: unknown
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows/http-origins', route => route.fulfill({ json: { origins: [origin] } }))
+  await page.route('**/api/web/admin/workflows/ship', route => route.fulfill({ json: {
+    definition: source, revision: 1, published: 1, publishedWebhook: true,
+  } }))
+  await page.route('**/api/web/admin/workflows/dispatch', route => {
+    if (route.request().method() === 'PUT') draft = route.request().postDataJSON().definition
+    return route.fulfill({ json: { definition: draft, revision: 1, published: 0 } })
+  })
+  await page.goto('/crm/workflows?new=1&template=ship')
+  const trigger = page.getByRole('combobox', { name: 'Trigger type' })
+  const webhook = page.getByRole('button', { name: 'Trigger · Choose incoming webhook' })
+  const request = page.getByRole('button', { name: /Dispatch · Approved origin.*URL.*Request body/ })
+  await expect(webhook).toBeVisible()
+  await expect(request).toBeVisible()
+  await expect(trigger).toContainText('Multiple launch methods')
+  await page.getByText('For integrations').click()
+  await page.getByLabel('Process key').fill('dispatch')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page).toHaveURL('/crm/workflows/dispatch')
+  expect(draft).toMatchObject({ placements: ['button'], draftTrigger: 'webhook' })
+  expect(JSON.stringify(draft)).not.toMatch(/private|receiver|webhookKey/)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled()
+  await webhook.click()
+  await expect(trigger).toContainText('Multiple launch methods')
+  await trigger.click()
+  await page.getByRole('option', { name: 'Action', exact: true }).click()
+  await expect(webhook).toHaveCount(0)
+  await request.click()
+  await expect(page.getByRole('combobox', { name: 'HTTP method' })).toContainText('POST')
+  await expect(page.getByRole('textbox', { name: 'Path starting with / or full URL on the selected server' })).toHaveValue('')
+})
+
 test('the automation list keeps its local filter when returning from the editor', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true

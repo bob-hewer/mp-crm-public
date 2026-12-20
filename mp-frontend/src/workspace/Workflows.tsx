@@ -1,6 +1,6 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { DragDropProvider, PointerSensor, useDraggable } from '@dnd-kit/react'
-import { IconArrowLeft, IconHistory, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
+import { IconArrowLeft, IconCopy, IconHistory, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type UseInfiniteQueryResult } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
@@ -9,6 +9,8 @@ import { SettingsTabs } from './SettingsTabs'
 import { workflowTab, type SettingsItem } from './settings-navigation'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { ActionMenu } from '../ui/ActionMenu'
+import { MoreButton } from '../ui/MoreButton'
 import { SwitchControl } from '../ui/ValueControls'
 import { Alert, MessageDialog, SaveFeedback } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
@@ -28,6 +30,7 @@ import { WorkflowHistory } from './WorkflowHistory'
 import { WorkflowBlockIcon } from './WorkflowBlock'
 import { WorkflowNode } from './WorkflowNode'
 import { spliceStep } from './workflow-splice'
+import { draftFromTemplate, missingIntegrations } from './workflow-template'
 import { serviceFieldsQuery, stepSchema } from './WorkflowServiceFields'
 import { quiet, schemaQuery, type Screen, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
@@ -50,6 +53,11 @@ function canPublishWorkflow(props: Props, webhook?: boolean) {
 
 function readsGraph(props: Props) {
   return props.admin || !!(props.actionsOnly ? props.canReadGraph : props.canRead)
+}
+
+function canCopyWorkflow(props: Props, source: Pick<Definition, 'placements' | 'object'>) {
+  return props.admin || !!(props.canRead && props.canCreate && (!source.placements?.length ||
+    props.canAddAction && props.items.some(item => item.object === source.object && item.actions.includes('read'))))
 }
 
 const Canvas = lazy(async () => ({ default: (await import('./WorkflowCanvas')).WorkflowCanvas }))
@@ -84,24 +92,32 @@ export function Workflows(props: Props) {
   const readable = props.admin || !!props.canRead
   const creatable = props.admin || !!props.canCreate
   const create = creatable && !key && params.has('new')
+  const template = create && !actionsOnly ? params.get('template') : null
+  const sourceKey = template ?? key
   const pipeline = !actionsOnly && props.items.find(item => item.object === params.get('pipelineObject'))
-  const names = useWorkflowCatalog(create && !actionsOnly && readable, readsGraph(props))
+  const names = useWorkflowCatalog(create && !template && !actionsOnly && readable, readsGraph(props))
   const highest = Math.max(0, ...names.data?.pages.flatMap(page =>
     page.items.map(item => Number(/^Untitled-(\d{1,9})$/.exec(item.label)?.[1] ?? 0))) ?? [])
   const subject = useSubject()
   const draft = useQuery({
-    ...quiet, queryKey: ['crm', 'workflow', subject, key, readsGraph(props)], enabled: readable && !!key, staleTime: Infinity,
-    queryFn: async ({ signal }) => draftSchema.parse(await request(endpoint + '/' + workflowKey.parse(key), { method: 'GET' }, signal)),
+    ...quiet, queryKey: ['crm', template ? 'workflowTemplate' : 'workflow', subject, sourceKey, readsGraph(props)],
+    enabled: readable && !!sourceKey, staleTime: Infinity,
+    queryFn: async ({ signal }) => {
+      const draft = draftSchema.parse(await request(endpoint + '/' + workflowKey.parse(sourceKey), { method: 'GET' }, signal))
+      if (!template) return draft
+      const label = i18n._('workflows.templateName', { name: draft.definition.label || w('noLabel') })
+      return draftFromTemplate(draft.definition, label)
+    },
   })
   const showList = actionsOnly ? readable || creatable : !create && !key
   useEffect(() => {
     if (create || key) notify(undefined)
   }, [create, key])
   function editor() {
-    if (!readable && (key || actionsOnly && !creatable)) return <Alert tone="error" dark={dark} title={t('denied')} />
+    if (!readable && (sourceKey || actionsOnly && !creatable)) return <Alert tone="error" dark={dark} title={t('denied')} />
     if (!key && !create) return notice && <SaveFeedback dark={dark} tone="success" title={w(notice + 'Done')} />
-    if (create && !actionsOnly && readable && names.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
-    if (key && (draft.isError || !draft.data)) {
+    if (create && !template && !actionsOnly && readable && names.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
+    if (sourceKey && (draft.isError || !draft.data)) {
       const status = draft.isError ? <Alert inline={actionsOnly} tone="error" dark={dark} title={problem(draft.error)} />
         : <ShellLoading>{t('loading')}</ShellLoading>
       const retry = draft.isError && <ButtonControl label={t('retry')} appearance={action} onClick={() => void draft.refetch()} />
@@ -114,13 +130,14 @@ export function Workflows(props: Props) {
         {retry}
       </div>
     }
-    const source = key && draft.data ? draft.data : newDraft(
+    const source = sourceKey && draft.data ? draft.data : newDraft(
       pipeline ? pipeline.object : props.items.find(item => item.navigation)?.object || props.items[0]?.object || '',
       !!pipeline, actionsOnly ? '' : 'Untitled-' + String(highest + 1).padStart(2, '0'),
       props.admin || !!actionsOnly || !!props.canAddAction,
     )
-    return <Editor key={key ? 'edit:' + key + ':' + readsGraph(props) : pipeline ? pipeline.object : 'create'}
-      {...props} closeAction={closeAction} source={source} />
+    if (template && !canCopyWorkflow(props, source.definition)) return <Alert tone="error" dark={dark} title={t('denied')} />
+    return <Editor key={template ? 'template:' + template : key ? 'edit:' + key + ':' + readsGraph(props) : pipeline ? pipeline.object : 'create'}
+      {...props} closeAction={closeAction} source={source} template={template} />
   }
   return <FieldSet usage="admin" locale={i18n.locale}><DragDropProvider>
     <section className={'@container min-h-0 min-w-0 flex-1 overflow-auto ' + (showList ? 'flex flex-col' : 'p-2')}
@@ -309,6 +326,14 @@ function List(props: Props & { tab: string }) {
         appearance={action} leading={<IconTrash className="text-danger" />} disabled={busy}
         onClick={() => confirm({ row: row.original, operation: 'delete' })} />}
     </div> })
+  function templateMenu(row: Row) {
+    if (!canCopyWorkflow(props, row)) return null
+    const label = w('actions') + ' · ' + title(row)
+    return <ActionMenu label={label} appearance={action} placement={{ side: 'right', align: 'start' }}
+      trigger={<MoreButton aria-label={label} disabled={busy} />}
+      items={[{ id: 'template', label: w('fromTemplate'), icon: <IconCopy />,
+        onClick: () => void navigate('?new=1&template=' + row.key) }]} />
+  }
   const controls = <>
     {readable && <LocalSearch dark={dark} locale={locale} value={query} onSearch={search} />}
     {readable && <ButtonControl appearance={action} label={t('reload')} iconOnly leading={<IconRefresh />}
@@ -322,6 +347,7 @@ function List(props: Props & { tab: string }) {
       description={issue ? change.variables?.row.label : undefined} />}
     {!readable ? actionsOnly && <p>{w('delegatedActionHelp')}</p> : list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : rows.length ? <div className="overflow-auto rounded-lg border border-divider">
       <RecordTable label={w(actionsOnly ? 'actionSettings' : 'title')} emptyLabel={w('empty')} data={rows}
+        rowActions={!actionsOnly && (admin || canCreate) ? { label: w('actions'), render: templateMenu } : undefined}
         rowId={row => row.key} columns={columns} lineCount={2} onRowOpen={row => void navigate(path(row))}
         renderCell={(row, column, value) => column === 'name' ? <Link to={path(row)} className="crm-link">{value}</Link> : value} />
     </div> : list.isSuccess && <p className="py-8 text-center text-muted">{term ? hasNextPage ? t('loading') : searchLabels(locale)('empty') :
@@ -339,23 +365,36 @@ function List(props: Props & { tab: string }) {
   </WorkflowTabs>
 }
 
-function Editor(props: Props & { source: Draft; closeAction: (result?: ActionResult) => void }) {
+function editorTrigger(definition: Definition) {
+  const source = triggerKind(definition)
+  // A template can keep other launch methods while its incoming key is unset.
+  if (definition.draftTrigger === 'webhook' && source !== 'subworkflow') return 'combined'
+  return definition.draftTrigger ?? source
+}
+
+function unfinishedTrigger(definition: Definition, source: string, actionsOnly?: boolean) {
+  if (actionsOnly) return definition.draftTrigger === 'action' && definition.placements?.length ? undefined : definition.draftTrigger
+  if (source === 'combined') return definition.draftTrigger === 'webhook' && !definition.trigger?.webhookKey ? 'webhook' : undefined
+  return triggerKind(definition) === source ? undefined : source
+}
+
+function Editor(props: Props & { source: Draft; template: string | null; closeAction: (result?: ActionResult) => void }) {
   const { dark, csrfToken, items, workflowKey: initial, source, actionsOnly, admin, canRead, canCreate, canUpdate } = props
   const writable = admin || !!(initial ? canUpdate : canCreate)
   const { w, t, problem, primary, action, i18n } = useWorkflowLabels(dark)
   const navigate = useNavigate()
   const client = useQueryClient()
   const subject = useSubject()
-  const [customKey, setKey] = useState(initial || '')
   const [generatedKey] = useState(() => initial || newProcessKey())
+  const [customKey, setKey] = useState(initial || (props.template ? generatedKey : ''))
   const key = customKey || generatedKey
   const [base, saved] = useState(source)
   const [definition, set] = useState(source.definition)
   const editAction = admin || !!actionsOnly || !!(base.revision && base.definition.placements?.length ? props.canEditAction : props.canAddAction)
   // An empty schedule, date or webhook has no wire representation yet.
-  const [launchSource, selectSource] = useState(() => source.definition.draftTrigger ?? triggerKind(source.definition))
+  const [launchSource, selectSource] = useState(() => editorTrigger(source.definition))
   const [dialog, show] = useState<'history' | 'run' | 'stop' | 'reload' | 'deleteGroup'>()
-  const [selected, select] = useState(definition.start || triggerId)
+  const [selected, select] = useState(props.template ? triggerId : definition.start || triggerId)
   const [branch, choose] = useState<Branch>('next')
   const [invalid, report] = useState<ReturnType<typeof graphProblem>>()
   const locations = stepLocations(definition)
@@ -379,10 +418,11 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
     count(previous => previous + 1)
     return () => count(previous => previous - 1)
   }, [])
-  const changed = base.definition !== definition || !base.revision && !!customKey || unfinished > 0
-  const validKey = workflowKey.safeParse(key).success
+  const changed = base.definition !== definition || !base.revision && key !== generatedKey || unfinished > 0
+  const validKey = key !== props.template && workflowKey.safeParse(key).success
   const ready = validKey && !unfinished && (!actionsOnly || admin || !!definition.placements?.length)
-  const incompleteTrigger = !actionsOnly && launchSource !== 'combined' && triggerKind(definition) !== launchSource
+  const incompleteTrigger = unfinishedTrigger(definition, launchSource, actionsOnly)
+  const missing = missingIntegrations(locations, incompleteTrigger === 'webhook')
   const canInsert = writable && nodeKeys.length < 64
   const edge = innerGraph(node, branch) ? branch : branch === 'else' && node && branching(node.kind) ? 'else' : 'next'
   const canFinish = isInner(edge) ? !innerGraph(node, edge)?.start : node ? node.kind !== 'end' && !node[edge] : !definition.start
@@ -420,7 +460,7 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
       let revision = base
       if (dirty) {
         revision = draftSchema.parse(await request(path, {
-          method: 'PUT', body: { revision: base.revision, definition: saveDefinition(definition, incompleteTrigger ? launchSource : undefined) }, csrfToken,
+          method: 'PUT', body: { revision: base.revision, definition: saveDefinition(definition, incompleteTrigger) }, csrfToken,
         }))
         if (operation === 'save') return revision
         // If publication is refused, retry against this exact saved revision.
@@ -439,7 +479,7 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
         return
       }
       report(undefined)
-      selectSource(next.definition.draftTrigger ?? triggerKind(next.definition))
+      selectSource(editorTrigger(next.definition))
       if (!atTrigger && !stepLocations(next.definition).has(selected)) focusStep(next.definition.start)
     },
     onError: error => {
@@ -560,6 +600,15 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
   const steps = { ...definition, nodes: Object.fromEntries([...locations].map(([id, entry]) => [id, entry.step])) }
   const stepLabel = (key: string) => describeStep(steps, key, w)
   const feedback = <>
+    {missing.size > 0 && <Alert inline tone="warning" dark={dark} title={w('missingIntegrations')}
+      description={<span className="grid max-h-32 gap-1 overflow-auto">
+        {[...missing].map(([id, fields]) => {
+          const label = [id === triggerId ? w('trigger') : stepLabel(id), ...fields.map(w)].join(' · ')
+          return actionsOnly ? <span key={id}>{label}</span> : <ButtonControl key={id} appearance={{ ...action, variant: 'ghost' }}
+            className="h-auto! min-h-control-sm justify-start! text-start whitespace-normal!"
+            label={label} onClick={() => focusStep(id)} />
+        })}
+      </span>} />}
     {error && <Alert inline={!actionsOnly} tone="error" dark={dark} title={message ? w('invalid') : problem(error)} description={message} />}
     {invalid && <Alert inline tone="error" dark={dark} title={[
       locations.has(invalid.node) && stepTitle(locations.get(invalid.node)!.step, w), w(invalid.kind),
@@ -574,6 +623,7 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
   const settings = <Settings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
     actionsOnly={actionsOnly} editAction={editAction} items={items} change={edit} />
   const commands = <>
+    {props.template && <span className="text-sm text-muted">{w('draft')} · {w('inactive')}</span>}
     {!!base.revision && <>
       <span className="text-sm text-muted">{w('revision')} {base.revision} · {base.published ? w('active') + ' ' + base.published : w('inactive')}</span>
       <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy || withdraw.isPending || unfinished > 0}
@@ -586,8 +636,8 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
       appearance={action} onClick={() => execute.mutate('save')} />}
     {active && mayUnpublish && <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || withdraw.isPending}
       onClick={() => dirty ? withdraw.mutate() : show('stop')} />}
-    {!active && canPublishWorkflow(props, !!definition.trigger?.webhookKey) &&
-      <ButtonControl label={w('publish')} disabled={busy || !ready || incompleteTrigger || dirty && !writable}
+    {!active && !props.template && canPublishWorkflow(props, !!definition.trigger?.webhookKey) &&
+      <ButtonControl label={w('publish')} disabled={busy || !ready || !!incompleteTrigger || missing.size > 0 || dirty && !writable}
         appearance={primary} onClick={publish} />}
   </>
   const dialogs = <>
