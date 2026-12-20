@@ -131,7 +131,7 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	if _, _, err := src.roleDefinitions(c, &changes, roles, true); err != nil {
 		return err
 	}
-	if len(roles) != 0 || changes.count() != 0 {
+	if len(roles) != 0 || changes.count() != 0 || src.instance.HasCustom() && !c.HasFactoryGeneral() {
 		return fmt.Errorf("%w: pending role changes", ErrMigrationRequired)
 	}
 	if err = src.verifyObserved(); err != nil {
@@ -227,7 +227,7 @@ func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error)
 		if err != nil {
 			return nil, err
 		}
-		onlyRoleACL = baseline != nil && reflect.DeepEqual(*baseline, shipped) && changes.count() == 0
+		onlyRoleACL = baseline != nil && reflect.DeepEqual(*baseline, shipped) && changes.count() == 0 && c.HasFactoryGeneral()
 		for key := range src.roles {
 			if pending[key] == "" && src.prior[metadata.RoleDefinitionPath(key)] == nil {
 				onlyRoleACL = false
