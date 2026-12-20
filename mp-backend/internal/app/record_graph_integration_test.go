@@ -929,6 +929,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	t.Run("protected fields and discovery", func(t *testing.T) { checkProtectedAPI(t, web, public, role.ID) })
 	t.Run("browser lifecycle and autosave", func(t *testing.T) { checkLifecycleAPI(t, web) })
 	t.Run("task plan replay", func(t *testing.T) { testTaskPlanReplay(t, web, public) })
+	t.Run("task title search", func(t *testing.T) { testTaskTitleSearch(t, web, public) })
 	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
 	t.Run("native transfer", func(t *testing.T) { testNativeTransfer(t, web, credentials) })
 	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })

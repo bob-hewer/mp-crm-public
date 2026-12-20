@@ -276,7 +276,7 @@ func TestPrivateTaskListAppliesBeyondWorkspace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	list := fCreate(t, repo.RecordRepository, p, "TaskList", map[string]any{"name": "Private", "private": true})
+	list := fCreate(t, repo.RecordRepository, p, "TaskList", map[string]any{"name": "Secret list", "private": true})
 	task := fCreate(t, repo.RecordRepository, p, "Task", map[string]any{"name": "Secret", "listId": list.ID})
 	for obj, id := range map[string]string{"Task": task.ID, "TaskList": list.ID} {
 		if _, err := repo.Get(ctx, actor, obj, id); !errors.Is(err, records.ErrNotFound) {
@@ -292,6 +292,17 @@ func TestPrivateTaskListAppliesBeyondWorkspace(t *testing.T) {
 	if _, err := repo.Get(ctx, actor, "Task", task.ID); err != nil {
 		t.Fatal(err)
 	}
+	// Both principals can read the list and task. Only the browser searches
+	// task titles, and the matching service-only list must stay out of results.
+	search := records.Search{Search: "eCrE"}
+	page, err := repo.Search(ctx, reader, search)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Object != "Task" ||
+		page.Items[0].Row.ID != task.ID || !reflect.DeepEqual(page.Items[0].Row.Values, map[string]any{"name": "Secret"}) {
+		t.Fatalf("expected a single task title for a list member: %+v, %v", page, err)
+	}
+	if page, err := repo.Search(ctx, actor, search); err != nil || len(page.Items) != 0 {
+		t.Fatalf("public title search included a service object: %+v, %v", page, err)
+	}
 	sub := records.Subscription{Object: "Task", ID: task.ID}
 	state, err := repo.LiveState(ctx, reader, sub, "", nil)
 	if err != nil || !slices.Contains(state.Sources, "TaskList") {
@@ -299,6 +310,12 @@ func TestPrivateTaskListAppliesBeyondWorkspace(t *testing.T) {
 	}
 	if _, err := repo.Update(ctx, p, "TaskList", list.ID, records.Change{Version: list.Version + 1, Values: map[string]any{"members": members[:1]}}); err != nil {
 		t.Fatal(err)
+	}
+	if page, err := repo.Search(ctx, reader, search); err != nil || len(page.Items) != 0 {
+		t.Fatalf("task still searchable after list removal: %+v, %v", page, err)
+	}
+	if _, err := repo.Get(ctx, reader, "Task", task.ID); !errors.Is(err, records.ErrNotFound) {
+		t.Fatalf("old card link after list removal: %v", err)
 	}
 	sub.Sources, sub.After = state.Sources, &state.Cursor
 	if _, err := repo.LiveState(ctx, reader, sub, "", nil); !errors.Is(err, records.ErrNotFound) {

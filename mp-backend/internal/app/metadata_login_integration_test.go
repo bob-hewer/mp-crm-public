@@ -427,9 +427,10 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	}
 	client.Jar = memberJar
 	memberPassword := rand.Text()
+	memberLogin := marshal(map[string]string{"login": invitedLogin, "password": memberPassword})
 	call("POST", auth+"register", "", marshal(map[string]string{"login": invitedLogin, "password": memberPassword, "invitationKey": key}), 201, nil)
 	call("POST", auth+"login/challenge", "", nil, 200, &challenge)
-	call("POST", auth+"login", challenge.CSRFToken, marshal(map[string]string{"login": invitedLogin, "password": memberPassword}), 200, &session)
+	call("POST", auth+"login", challenge.CSRFToken, memberLogin, 200, &session)
 	call("GET", auth+"session", "", nil, 200, &who)
 	if who.SubjectID == "" || who.SubjectID == uid || who.SubjectID == iam.SystemUserID {
 		t.Fatal("invited account did not receive its own browser session")
@@ -515,6 +516,12 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		testBrowserPush(t, admin, member)
 		testBrowserProfiles(t, admin, member)
 	})
+	t.Run("CRM and personal time zones across sessions", func(t *testing.T) {
+		admin, member := *browser, *browser
+		admin.t, member.t = t, t
+		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+		testBrowserTimeZones(t, admin, member, credentials, memberLogin)
+	})
 	t.Run("delegated administrative settings", func(t *testing.T) {
 		admin, member := *browser, *browser
 		admin.t, member.t = t, t
@@ -527,7 +534,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
 		member := *browser
 		member.t = t
-		testLoginRestrictions(t, admin, member, credentials, marshal(map[string]string{"login": invitedLogin, "password": memberPassword}), uid)
+		testLoginRestrictions(t, admin, member, credentials, memberLogin, uid)
 	})
 	// An existing browser cookie cannot continue authenticating a User whose
 	// stored identity type no longer permits browser login.
