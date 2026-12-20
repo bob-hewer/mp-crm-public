@@ -74,6 +74,8 @@ Open a row for its record card. A pencil opens the common field editor in an eli
 
 The shared [table footer](TABLES.md#column-totals) uses [membership metrics](GO_PRESENTATION.md#totals-for-a-relation-table) for saved cards. One request covers all configured operations for the selected target and the confirmed source version. Supplying the visible row IDs or summing the mounted values would produce incomplete totals. The footer follows the same [change notifications](LIVE_UPDATES.md#linked-tables-on-a-saved-card) as the table. The two responses can arrive at different times. Drafts have no committed membership to aggregate.
 
+The [field and section menus](../../mp-frontend/src/workspace/LayoutTools.tsx) use the browser’s `allowCreateEditable` hint for **Allow creation**. Every placement of a field shares [one pending value](../../mp-frontend/src/workspace/layout-creation.ts) across templates and cards. Cancel discards the changes. Save publishes changed layout documents first, then submits the shared settings as a single [metadata change](GO_METADATA.md#relation-authoring-in-react) against the original revision. A setting-only change skips the layout write. A failed save leaves pending changes available for retry and keeps previously accepted documents. On a revision conflict reopen the current settings before editing again.
+
 The placement setting `allowAdd: false` disables membership changes in that presentation. It grants no permissions elsewhere. The [card write path](RECORD_CARDS.md#editing-and-leaving) handles links and creation.
 
 ## Editing a card

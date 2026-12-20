@@ -4,7 +4,8 @@ import { ButtonControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
-import { Choice, FieldDialogFrame, useBuilderLabels } from './BuilderFields'
+import { Choice, FieldDialogFrame, Toggle, useBuilderLabels } from './BuilderFields'
+import { relationCreationAllowed } from './schema'
 import { BuilderRelationSide } from './BuilderRelationSide'
 import {
   caption, conditionChoices, creationTypes, multipleRelation, newField, pluralCaption, setting, translation, typeOf,
@@ -46,7 +47,7 @@ function active(field: FieldSummary) {
 export function BuilderRelationDialog({ dark, csrfToken, data, object, name, draft, drafts, targets,
   initial, published, edits, tables, admin, apply, close }: Props) {
   const { b, action, problem, t, i18n: { locale } } = useBuilderLabels(dark)
-  const { objects, fieldTypes, optionCatalogs, revision } = data
+  const { objects, fieldTypes, revision } = data
   const item = objects.find(o => o.key === object)
   const types = creationTypes(fieldTypes, true)
   const previous = edits?.get(published?.key ?? initial?.key ?? '')
@@ -179,7 +180,28 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
     chooseMode(undefined)
     chooseKind(next)
   }
-  const side = { dark, csrfToken, objects, fieldTypes, catalogs: optionCatalogs, revision, tables: !!tables }
+  function changeLeft(patch: Partial<DraftField>) {
+    patchLeft({ ...leftPatch, ...patch })
+  }
+  function changeRight(patch: Partial<DraftField>) {
+    patchRight(new Map(rightPatches).set(rightId, { ...rightPatch, ...patch }))
+  }
+  // The switch belongs under the object being created. The setting lives
+  // on the field from which the user starts creation, across the relation.
+  function creation(from: DraftField, field: FieldSummary | undefined, enabled: boolean, change: typeof changeLeft) {
+    const descriptor = field ?? { key: from.key, open: true, properties: fieldTypes.find(item => item.key === from.type)?.properties }
+    const property = setting(descriptor, 'allowCreate')
+    if (!property?.editable || !enabled) return
+    return <div className="grid gap-1">
+      <Toggle dark={dark} label={b('allowCreate')} checked={relationCreationAllowed(from.settings.allowCreate ?? property.value)}
+        change={allowCreate => change({ settings: { ...from.settings, allowCreate } })} />
+      <p className="wrap-anywhere text-sm text-muted">{b('createFrom')} · {from.label} ({from.key})</p>
+    </div>
+  }
+  function heading(name: string, field: DraftField) {
+    return self && showRight ? [name, field.label, field.key].filter(Boolean).join(' · ') : name
+  }
+  const side = { dark, objects, revision, tables: !!tables }
   const panel = '@container grid min-w-0 content-start gap-2.5'
   const title = b(published || initial ? 'editRelation' : 'addRelation')
   const targetLabel = poly ? b('targets') : b('target')
@@ -192,12 +214,13 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
     save={apply && (editable || rightEditable || changedTable) ? save : undefined} blocked={blocked}>
     <div className="grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[52rem]:grid-cols-3">
       <section className={panel} aria-label={b('sourceSide')}>
-        <h3 className="truncate font-semibold">{label(object) || b('sourceSide')}</h3>
+        <h3 className="wrap-anywhere font-semibold">{heading(label(object) || b('sourceSide'), left)}</h3>
+        {showRight && creation(right, existing, rightEditable, changeRight)}
+        {poly && creation(left, published, editable, changeLeft)}
         <BuilderRelationSide {...side} object={object} value={left} published={published} editable={editable}
-          scope={object === 'Task' && !!setting(item, 'taskFieldScopes')?.editable}
           cascade={canCascade(object, published) && (!published || !!draft.relations?.[published.key])}
-          conditions={leftConditions} drafts={leftDrafts} local={[...leftKeys]} issue={checked && leftIssue || undefined}
-          change={patch => patchLeft({ ...leftPatch, ...patch })} />
+          issue={checked && leftIssue || undefined}
+          change={changeLeft} />
       </section>
       <section className={panel + ' order-first @min-[52rem]:order-none'} aria-label={b('relationSettings')}>
         <h3 className="font-semibold">{b('relationSettings')}</h3>
@@ -221,15 +244,16 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
         {checked && issue && <Alert dark={dark} tone="error" title={b(issue)} />}
       </section>
       <section className={panel} aria-label={b('targetSide')}>
-        <h3 className="truncate font-semibold">{!poly && target ? label(target) : b('targetSide')}</h3>
+        <h3 className="wrap-anywhere font-semibold">{!poly && target ? heading(label(target), right) : b('targetSide')}</h3>
+        {!poly && target && creation(left, published, editable, changeLeft)}
         {loading ? <p>{t('loading')}</p> : failed ? <>
           <Alert dark={dark} tone="error" title={problem(query.error)} />
           <ButtonControl label={t('reload')} appearance={action} onClick={() => void query.refetch()} />
         </> : showRight ? <BuilderRelationSide {...side} key={rightId} object={target} value={right} published={existing}
-          editable={rightEditable} scope={target === 'Task' && !!setting(opposite, 'taskFieldScopes')?.editable}
+          editable={rightEditable}
           cascade={canCascade(target, existing) && (!existing || !!source?.relations?.[existing.key])}
-          conditions={rightConditions} drafts={rightDrafts} local={[...rightKeys]} issue={checked && rightIssue || undefined}
-          change={patch => patchRight(new Map(rightPatches).set(rightId, { ...rightPatch, ...patch }))} /> :
+          issue={checked && rightIssue || undefined}
+          change={changeRight} /> :
           <p className="text-sm text-muted">{b(poly ? 'polyInverse' : !target ? 'missingTarget' :
             canAdd ? 'noInverse' : 'inverseUnavailable')}</p>}
       </section>

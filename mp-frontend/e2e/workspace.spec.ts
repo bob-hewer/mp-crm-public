@@ -3733,7 +3733,7 @@ test('filter switches between the literal, a compatible field and two independen
 async function liveCard(page: Page, snapshot: () => { version: number }) {
   const frames = new Set<(relations?: string[]) => void>()
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
-    json: { revision: 'r', items: [{ id, version: snapshot().version, actions }] },
+    json: { revision: 'r', items: [{ id, version: snapshot().version, actions: [...actions, 'relate'] }] },
   }))
   await page.routeWebSocket('**/api/web/live', socket => {
     let selection = 0
@@ -3973,16 +3973,25 @@ test('related table menus save personal columns independently and preview shared
   const expand = page.getByRole('button', { name: 'Expand People' })
   const close = modal.getByRole('button', { name: 'Close', exact: true })
   const columns = table.getByRole('columnheader').filter({ hasText: /\S/ })
+  const choices = page.locator('[data-visible-fields]')
+  const visibleFields = page.getByRole('menuitem', { name: 'Visible fields' })
+  async function closeChoices() {
+    // Wait for focus to return to the parent before dismissing that menu.
+    // A second Escape while the submenu unmounts can close the table dialog.
+    await page.keyboard.press('Escape')
+    await expect(choices).toBeHidden()
+    await expect(visibleFields).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(visibleFields).toBeHidden()
+  }
   async function hide(name: string) {
     await expect(page.getByRole('menuitem', { name: /^(Columns|Include columns from)$/ })).toHaveCount(0)
-    await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
-    const choices = page.locator('[data-visible-fields]')
+    await visibleFields.hover()
     await expect(choices.getByRole('button', { name: 'Private' })).toHaveCount(0)
     await choices.getByRole('textbox').fill(name.slice(0, 3))
     await choices.getByRole('button', { name, pressed: true }).click()
     await expect(choices.getByRole('button', { name, pressed: false })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
+    await closeChoices()
   }
   await expect(columns).toHaveText(['Subject', 'Stage'])
   await menu.click()
@@ -3994,8 +4003,7 @@ test('related table menus save personal columns independently and preview shared
   await hide('Subject')
   await expect(columns).toHaveText(['Stage'])
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
-  const choices = page.locator('[data-visible-fields]')
+  await visibleFields.hover()
   const employer = choices.getByRole('menuitem', { name: 'Employer' })
   await expect(employer).toBeVisible()
   expect(schemaReads).toBe(0)
@@ -4006,8 +4014,9 @@ test('related table menus save personal columns independently and preview shared
   await expect(choices.getByRole('button', { pressed: true })).toHaveText(['Stage', 'Employer.Company'])
   await expect(choices.getByRole('button', { name: 'Company', exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
+  await expect(related).toBeHidden()
+  await expect(employer).toBeFocused()
+  await closeChoices()
   await expect(columns).toHaveText(['Stage', 'Employer.Company'])
   await expect(columns.last()).toHaveCSS('width', '218px')
   await close.click()
@@ -4358,32 +4367,112 @@ test('a related table edits authorized cells in place and totals the complete sa
   expect(totals).toBe(2)
 })
 
-test('a to-many table respects the field restriction on creation independently of linking', async ({ page }) => {
-  const people = { ...peopleField, settings: { ...peopleField.settings, allowCreate: false } }
-  const owner = { ...schema, fields: { ...fields, people } }
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+test('field and section menus edit one creation setting across placements', async ({ page }) => {
+  let revision = 'a'.repeat(64)
+  let allowCreate = false
+  const saved: unknown[] = []
+  const owner = () => ({ ...schema, revision, fields: { ...fields,
+    people: { ...peopleField, allowCreateEditable: true, settings: { ...peopleField.settings, allowCreate } },
+  } })
+  const field = { type: 'relation_many', settings: { label: 'People', allowCreate, description: 'Address book' } }
+  const relations = { people: { targets: ['Person'] } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [
     { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
   ] } }))
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
-    ...schema, object: 'Person', fields: { name: fields.name },
+    ...schema, revision, object: 'Person', fields: { name: fields.name },
   } }))
-  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
-  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
-    schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
-      title: 'Details', groups: [{
-        title: 'Team', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']],
-        settings: { people: { relationView: 'table' } },
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner() }))
+  await page.route('**/api/web/admin/metadata', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision, fieldTypes: [], relationTargets: ['Person'], objects: [{
+        key: 'Order', open: true, instance: true, addRelations: true, addFields: true,
+        fields: [{ key: 'people', open: true, properties: [
+          { path: '/settings/allowCreate', editable: true, value: allowCreate },
+        ] }],
       }],
-    }] },
+    } })
+    const body = route.request().postDataJSON()
+    saved.push(body)
+    allowCreate = body.objects.Order.fields.people.settings.allowCreate
+    revision = 'b'.repeat(64)
+    return route.fulfill({ json: { revision } })
+  })
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { fields: { people: field }, relations } },
   } }))
-  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: [] } }))
+  const base = { title: '', style: 'linear', labelWidth: 160, width: 'full', rows: [['people']] }
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { schema: owner(), layout: { revision, version: 1, fields: ['people'], content: [{
+      title: 'Details', sections: [{ title: '', columns: 1 }, { title: 'Contacts', columns: 1 }],
+      groups: [{ ...base, widget: 'fields' }, { ...base, section: 1, widget: 'relations',
+        settings: { people: { relationView: 'table' } } }],
+    }] } } })
+  })
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', people: [] } }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
+    revision, items: [{ id, version: 1, actions: [...actions, 'relate'] }],
+  } }))
   await page.goto('/crm/Order/record/' + id)
-  const widget = page.locator('[data-widget=relations]')
-  await expect(widget.getByRole('table', { name: 'Team' }).getByText('Subject')).toBeVisible()
-  await expect(widget.getByRole('button', { name: 'Attach', exact: true })).toBeVisible()
-  await expect(widget.getByRole('button', { name: 'More relation actions' })).toHaveCount(0)
-  await expect(widget.getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
+  const cell = page.locator('[data-card-block=main] [data-placement=people]')
+  const section = page.locator('[data-section-kind=table]')
+  const toggle = page.getByRole('menuitemcheckbox', { name: 'Allow creation' })
+  const add = page.getByRole('menuitemcheckbox', { name: 'Allow adding records' })
+  await expect(section.getByRole('button', { name: 'Attach', exact: true })).toBeVisible()
+  await editLayout(page)
+  await cell.hover()
+  await cell.locator('[data-layout-menu=field]').click()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(add).toBeChecked()
+  await page.keyboard.press('Escape')
+  await section.locator('[data-layout-menu=section]').click()
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await finishLayout(page, 'Cancel')
+  expect(saved).toEqual([])
+  await editLayout(page)
+  await section.locator('[data-layout-menu=section]').click()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await page.keyboard.press('Escape')
+  await finishLayout(page)
+  expect(saved).toEqual([{ revision: 'a'.repeat(64), objects: { Order: { relations, fields: {
+    people: { ...field, settings: { ...field.settings, allowCreate: true } },
+  } } } }])
+  await expect(section.getByRole('button', { name: 'Create', exact: true })).toBeVisible()
 })
+
+for (const restriction of ['field', 'inverse'] as const) {
+  test('a to-many table respects the ' + restriction + ' restriction on creation independently of linking', async ({ page }) => {
+    const people = restriction === 'field' ? { ...peopleField, settings: { ...peopleField.settings, allowCreate: false } } :
+      { ...peopleField, createTargets: [] }
+    const owner = { ...schema, fields: { ...fields, people } }
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+      { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
+    ] } }))
+    await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+      ...schema, object: 'Person', fields: { name: fields.name },
+    } }))
+    await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+    await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+      schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
+        title: 'Details', groups: [{
+          title: 'Team', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']],
+          settings: { people: { relationView: 'table' } },
+        }],
+      }] },
+    } }))
+    await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: [] } }))
+    await page.goto('/crm/Order/record/' + id)
+    const widget = page.locator('[data-widget=relations]')
+    await expect(widget.getByRole('table', { name: 'Team' }).getByText('Subject')).toBeVisible()
+    await expect(widget.getByRole('button', { name: 'Attach', exact: true })).toBeVisible()
+    await expect(widget.getByRole('button', { name: 'More relation actions' })).toHaveCount(0)
+    await expect(widget.getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
+  })
+}
 
 test('adds a to-many table and creates a linked record with the version of the open card', async ({ page, iam }) => {
   await memberCardRoutes(page)
