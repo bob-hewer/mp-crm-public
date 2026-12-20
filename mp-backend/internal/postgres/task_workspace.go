@@ -36,9 +36,13 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		plan.skipHints = true
 		var required []string
 		switch q.Scope {
-		case "inbox", "digest", "mine":
+		case "inbox", "digest", "mine", "unassigned":
 			required = []string{"assigneeId"}
-			plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID)
+			if q.Scope == "unassigned" {
+				plan.from += " AND o." + attr("assigneeId") + " IS NULL"
+			} else {
+				plan.from += " AND o." + attr("assigneeId") + "=" + addArg(&plan.args, p.SubjectID)
+			}
 			if q.Scope != "mine" {
 				required = append(required, "status")
 				plan.from += " AND o." + attr("status") + " NOT IN ('cancelled','completed')"

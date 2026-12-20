@@ -1,4 +1,4 @@
-import { IconCalendarDue, IconCalendarWeek, IconClockExclamation, IconCheck, IconInbox, IconList, IconListCheck, IconUserCheck } from '@tabler/icons-react'
+import { IconCalendarDue, IconCalendarWeek, IconClockExclamation, IconCheck, IconInbox, IconList, IconListCheck, IconUserCheck, IconUserMinus } from '@tabler/icons-react'
 import { hashKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { getRecordFields, recordRow, request, type RecordValues } from '../records'
@@ -24,7 +24,7 @@ import type { CatalogItem } from './schema'
 import { saveTaskListOrder, taskNavigation, weekStarts, type ListEntry, type useTaskLists } from './task-lists'
 
 const filterIcons = new Map([
-  ['inbox', IconInbox], ['all', IconListCheck], ['mine', IconUserCheck],
+  ['inbox', IconInbox], ['all', IconListCheck], ['mine', IconUserCheck], ['unassigned', IconUserMinus],
   ['today', IconCalendarDue], ['week', IconCalendarWeek], ['overdue', IconClockExclamation],
 ])
 const sections = {
@@ -72,7 +72,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     const actions = commandGroups(
       crm || update ? [edit('listAppearance', t('renameView') + ' · ' + text('iconColor'))] : [],
       crm || !update ? [] : [edit('listAccess'), edit('listFolder'), edit('listResources')],
-      board ? [{ id: 'boards', label: text('boardView'), onClick: () => {
+      board ? [{ id: 'boards', label: text('boards'), onClick: () => {
         setTarget(entry.id)
         go('/tasks/' + entry.id)
       } }] : [],

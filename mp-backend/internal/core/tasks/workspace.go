@@ -38,7 +38,7 @@ func (q Query) Valid() bool {
 		return false
 	}
 	switch q.Scope {
-	case "inbox", "all", "digest", "mine", "today", "week", "overdue":
+	case "inbox", "all", "digest", "mine", "unassigned", "today", "week", "overdue":
 		return q.ID == "" && q.Object == ""
 	case "list", "children", "subtree", "board":
 		return records.ValidID(q.ID) && q.Object == ""
