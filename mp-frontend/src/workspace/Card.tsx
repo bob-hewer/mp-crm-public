@@ -206,8 +206,8 @@ function CardSession(props: Props & {
       }
     },
   })
-  useCardRelations(schema, live)
-  const highlight = useLiveHighlight(editing ? undefined : live, object)
+  const memberVersions = useCardRelations(schema, live)
+  const highlight = useLiveHighlight(editing ? undefined : live, object, memberVersions)
   const stage = schema.pipelines?.[0]?.field
   useLayoutEffect(() => { if (retry) remount(false) }, [retry])
   const paused = live.status === 'reconnecting'
