@@ -1179,6 +1179,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	t.Run("task column pages", func(t *testing.T) { testTaskColumnPages(t, web, login(t, false)) })
 	t.Run("task completion", func(t *testing.T) { testTaskCompletion(t, web, login(t, false)) })
 	t.Run("task title search", func(t *testing.T) { testTaskTitleSearch(t, web, public) })
+	t.Run("search documents", func(t *testing.T) { testSearchDocuments(t, web, public) })
 	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
 	t.Run("native transfer", func(t *testing.T) { testNativeTransfer(t, web, credentials) })
 	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })

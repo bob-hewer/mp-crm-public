@@ -385,6 +385,7 @@ async function checkTaskMenu(page: Page, marker: string) {
     await expect(button(peer, false, renamed)).toBeVisible()
     await expect(button(peer, false, name)).toHaveCount(0)
     await test.step('Inbox across sessions', () => checkTaskInbox(page, peer, reader, list.id, marker))
+    await test.step('Configure task search fields', () => checkSearchFields(page, peer, session.csrfToken, marker))
   } finally {
     await peer.close()
   }
@@ -525,6 +526,64 @@ async function checkSidebarSearch(page: Page, marker: string) {
   await expect(table.locator('time')).toHaveCount(1)
   await page.goBack()
   await expect(page).toHaveURL('/crm/ContainerSave')
+}
+
+async function checkSearchFields(page: Page, peer: Page, token: string, marker: string) {
+  const term = 'description-' + marker
+  const name = 'minutes-' + marker
+  const origin = new URL(baseURL).origin
+  const headers = { origin, 'x-csrf-token': token }
+  // Create before changing the object so this also checks existing rows.
+  const description = { schemaVersion: 1, doc: { type: 'doc', content: [{ type: 'paragraph', content: [
+    { type: 'text', text: 'Excerpt ' }, { type: 'text', text: term, marks: [{ type: 'bold' }] },
+  ] }] } }
+  const created = await page.request.post('/api/web/records/Task', { headers, data: { values: { name, description } } })
+  expect(created.status()).toBe(201)
+  const publish = () => page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/web/admin/metadata'))
+  const fields = page.getByRole('combobox', { name: /^(Global search fields|Поля глобального поиска)$/ })
+  const remove = page.getByRole('button', { name: /^(Remove option|Удалить вариант) .*description$/i })
+  await page.goto('/crm/settings/Task')
+  await fields.click()
+  const saved = publish()
+  await page.getByRole('option', { name: /description$/i }).click()
+  expect((await saved).status()).toBe(200)
+  await page.reload()
+  await expect(remove).toBeVisible()
+  const input = page.getByRole('combobox', { name: /^(Global search|Глобальный поиск)$/ })
+  await input.fill(term)
+  await expect(page.getByRole('option').filter({ hasText: name }).locator('mark')).toHaveText(term)
+  await input.press('Enter')
+  await page.getByRole('tab', { name: /^(Tasks|Задачи)$/ }).click()
+  const table = page.getByRole('table', { name: /^(Tasks|Задачи)$/ })
+  await expect(table.getByRole('link', { name, exact: true })).toBeVisible()
+  await expect(table.locator('mark')).toHaveText(term)
+
+  const endpoint = '/api/web/admin/acl/roles/taskReader'
+  const { definition, revision, roleId } = await (await page.request.get(endpoint)).json()
+  const { csrfToken } = await (await peer.request.get('/api/web/iam/auth')).json()
+  async function readerResults(search: string) {
+    const response = await peer.request.post('/api/web/search', {
+      headers: { origin, 'x-csrf-token': csrfToken }, data: { search, group: 'all', limit: 1 },
+    })
+    expect(response.status()).toBe(200)
+    return response.json()
+  }
+  expect(await readerResults(term)).toMatchObject({ items: [{ snippet: { match: term } }], totals: { tasks: 1 } })
+  const changed = await page.request.put(endpoint, { headers, data: {
+    definition, revision, policies: { Task: [{ roleId, action: 'read', scope: 'all', fieldAccess: { description: 'none' } }] },
+  } })
+  expect(changed.status()).toBe(204)
+  expect(await readerResults(term)).toMatchObject({ items: [], totals: { tasks: 0 } })
+  expect(await readerResults(name)).toMatchObject({ items: [{ row: { values: { name } } }], totals: { tasks: 1 } })
+
+  await page.goto('/crm/settings/Task')
+  const cleared = publish()
+  await remove.click()
+  expect((await cleared).status()).toBe(200)
+  await page.reload()
+  const result = page.waitForResponse('**/api/web/search')
+  await input.fill(term)
+  expect(await (await result).json()).toMatchObject({ items: [], totals: { records: 0, tasks: 0 } })
 }
 
 async function checkTaskColumns(page: Page) {

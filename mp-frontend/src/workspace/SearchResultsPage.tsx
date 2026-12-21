@@ -2,7 +2,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { useQuery } from '@tanstack/react-query'
 import { useContext, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
-import { searchRecordPage, type RecordProjection } from '../records'
+import { searchRecordPage, type RecordProjection, type SearchHit } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { SelectControl } from '../ui/ChoiceControls'
 import { Tag } from '../ui/Tag'
@@ -11,6 +11,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable, RecordTitleLink, type RecordColumns } from '../ui/records/RecordTable'
 import type { TableScroll } from '../ui/records/table-window'
 import { maxPageOffset, pageBefore, tablePageSize, type Pagination } from '../ui/records/TablePagination'
+import { SearchSnippet } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { usePersonalLabels } from './Personal'
 import { useLinkedCard } from './card-navigation'
@@ -57,9 +58,9 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   found?: SettingResults
 }
 
-export function searchMatch({ object, id, values }: RecordProjection) {
+export function searchMatch({ object, id, values, snippet }: SearchHit) {
   const title = Object.entries(values).find(([key]) => key !== 'updatedAt')?.[1]
-  return { object, id, title: typeof title === 'string' && title || id }
+  return { object, id, snippet, title: typeof title === 'string' && title || id }
 }
 
 export function searchRecordPath(row: Pick<RecordProjection, 'object' | 'id'>) {
@@ -105,11 +106,14 @@ export function SearchResultsPage({ dark, csrfToken, items, selection, change, f
     if (total !== undefined && position.offset && position.offset >= total) move(first(position.size))
   }, [total, position])
   const open = (row: RecordProjection) => requestLeave(() => void navigate(searchRecordPath(row), { state: entry }))
-  const columns: RecordColumns<RecordProjection>[number][] = [{
+  const columns: RecordColumns<SearchHit>[number][] = [{
     id: 'title', header: labels('name'), cell: ({ row: { original } }) =>
-      <RecordTitleLink href={searchRecordPath(original)} onOpen={() => open(original)}>
-        {searchMatch(original).title}
-      </RecordTitleLink>,
+      <>
+        <RecordTitleLink href={searchRecordPath(original)} onOpen={() => open(original)}>
+          {searchMatch(original).title}
+        </RecordTitleLink>
+        {original.snippet && <SearchSnippet {...original.snippet} />}
+      </>,
   }]
   if (tab === 'records') columns.push({
     id: 'object', header: labels('object'), cell: ({ row: { original } }) => {

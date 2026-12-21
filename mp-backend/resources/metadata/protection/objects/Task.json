@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 13,
+  "RevisionVersion": 14,
   "visible": true,
   "open": true,
   "addFields": true,
@@ -19,6 +19,10 @@
       "editable": true
     },
     "/settings/createRelatedCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/searchFields": {
       "visible": true,
       "editable": true
     },

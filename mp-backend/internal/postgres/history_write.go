@@ -304,6 +304,9 @@ func (t *recordTx) flushHistory() error {
 	if err := t.historyColumns(t.history, false); err != nil {
 		return err
 	}
+	if err := t.updateSearchDocuments(); err != nil {
+		return err
+	}
 	if err := t.scheduleTitleChanges(); err != nil {
 		return err
 	}

@@ -26,13 +26,13 @@ func (c *Catalog) RecordField(object, key string) (Field, FieldType, bool) {
 }
 
 type recordFieldIndex struct {
-	tagField              string
-	keys, required        []string
-	input                 map[string]string
-	schedule              RecordSchedule
-	scheduleRoles         map[string]string
-	protected             map[string]bool
-	imageField, imageMode string
+	tagField               string
+	keys, required, search []string
+	input                  map[string]string
+	schedule               RecordSchedule
+	scheduleRoles          map[string]string
+	protected              map[string]bool
+	imageField, imageMode  string
 }
 
 // RecordImage returns the configured preview field and mode for a collection.
@@ -128,6 +128,12 @@ func (t FieldType) RecordInputKeys(key string) iter.Seq[string] {
 			}
 		}
 	}
+}
+
+// SearchFields returns the selected additional fields in snippet priority order.
+// The title remains independent. Readers must authorize each attribute per row.
+func (c *Catalog) SearchFields(object string) []string {
+	return slices.Clone(c.recordFields[object].search)
 }
 
 func (c *Catalog) RecordObjects() iter.Seq[string] { return maps.Keys(c.recordFields) }
