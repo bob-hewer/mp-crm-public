@@ -651,6 +651,13 @@ test('nested tasks use only visible list thumbnails and keep the chosen appearan
   await expect(rows.nth(1)).toBeInViewport({ ratio: 1 })
   await rows.first().getByRole('button', { expanded: true }).click()
   await expect(rows).toHaveCount(2)
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  const cards = page.getByRole('article')
+  await cards.filter({ hasText: 'Print' }).scrollIntoViewIfNeeded()
+  await expect(cards.filter({ hasText: 'Print' }).locator('img')).toBeVisible()
+  await expect(cards.filter({ hasText: 'Review' })).toBeVisible()
+  await expect(cards.filter({ hasText: 'Review' }).locator('img')).toHaveCount(0)
+  expect(new Set(images)).toEqual(new Set([member]))
 })
 
 test('task board scope follows the board display across reloads without changing the source', async ({ page, iam }) => {
@@ -1776,10 +1783,14 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
   const extra = { id: previous, version: 2, values: { name: 'Proofreading' } }
   const boards = [primary]
   const row = { id: task, version: 4, values: { name: 'Check the mix', status: 'open', stageId: null as string | null,
-    brief: 'Check lyrics', take: 'Take 42' } }
+    brief: 'Check lyrics', take: 'Take 42', tags: [], deadline: null } }
   const custom = (key: string, label: string) => ({ ...field(key), settings: { label } })
   let assigned: string | null = null
   let backlogReads = 0
+  let requested: string[] = []
+  await page.route('**/api/web/tags', route => route.fulfill({ json: {
+    version: 1, items: [{ key: 'red', label: 'Red', color: 'red', active: true }],
+  } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, actions },
     { object: 'TaskBoard', navigation: false, serviceOnly: true, actions: [...actions, 'delete'] },
@@ -1788,9 +1799,11 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
       { object: 'TaskList', navigation: false, serviceOnly: true, actions: ['read'] },
   ] } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
-    ...schema, taskFieldScopes: { brief: crm ? 'crm:Deal' : 'list:' + list, take: 'board:' + extra.id,
+    ...schema, tagField: 'tags', schedule: { deadline: 'deadline' },
+    taskFieldScopes: { brief: crm ? 'crm:Deal' : 'list:' + list, take: 'board:' + extra.id,
       elsewhere: 'board:' + primary.id, concealed: 'hidden' },
     fields: { ...schema.fields, board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage'),
+      tags: { ...field('tags', 'multi_enum'), multiple: true }, deadline: { ...field('deadline', 'datetime'), componentOnly: true },
       brief: custom('brief', 'Client brief'), take: custom('take', 'Take'), elsewhere: custom('elsewhere', 'Other board'),
       concealed: custom('concealed', 'Private field') },
   } }))
@@ -1843,6 +1856,7 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
     expect(query).toMatchObject(selection)
     expect(query.fields).not.toContain('concealed')
     if (query.boardId !== extra.id) expect(query.fields).not.toContain('take')
+    else requested = query.fields
     if (query.boardId !== primary.id) expect(query.fields).not.toContain('elsewhere')
     if (query.boardId === 'none') {
       backlogReads++
@@ -1958,7 +1972,7 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
   await expect(popup.getByRole('button', { name: /Private field|Other board/ })).toHaveCount(0)
   const boardSaved = page.waitForRequest('**/api/web/workspace/preferences')
   await popup.getByRole('button', { name: 'Take', exact: true }).click()
-  expect((await boardSaved).postDataJSON().values['recordViews.Task'].tabs[extra.id].extra).toEqual(['take'])
+  expect((await boardSaved).postDataJSON().values['recordViews.Task'].tabs[extra.id].extra).toEqual(['schedule', 'take'])
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   expect(backlogReads).toBe(0)
@@ -1970,10 +1984,19 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
   await expect(backlog).toContainText(row.values.name)
   await expect(backlog).not.toContainText(row.values.take)
   await expect(card).toHaveAttribute('tabindex', '0')
+  await expect(card.getByRole('button', { name: 'Add tag' })).toBeVisible()
+  await expect(card.locator('footer [data-card-schedule]')).toBeEnabled()
+  await expect(card.locator('footer')).not.toContainText(/\d/)
   await card.getByRole('button', { name: row.values.name }).dragTo(lane.locator('[data-items]'), { steps: 20 })
   await expect.poll(() => assigned).toBe(extra.id)
   await expect(lane).toContainText(row.values.name)
   await expect(lane).toContainText(row.values.take)
+  expect(requested).toEqual(expect.arrayContaining(['take', 'tags', 'deadline']))
+  await expect(card.locator('dt')).toHaveText(['Take'])
+  await expect(card.locator('dd')).toHaveText(['Take 42'])
+  await expect(card).not.toContainText(/Open|Review/)
+  await expect(card.locator('footer [data-card-schedule]')).toBeEnabled()
+  await expect(card.getByRole('button', { name: 'Add tag' })).toBeVisible()
   await expect(backlog).not.toContainText(row.values.name)
   await page.reload()
   await expect(button(extra.values.name)).toHaveAttribute('aria-pressed', 'true')
@@ -1997,7 +2020,7 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
   const allBoardsSaved = page.waitForRequest('**/api/web/workspace/preferences')
   await brief.click()
   const tabs = (await allBoardsSaved).postDataJSON().values['recordViews.Task'].tabs
-  expect(tabs['task:boards:' + (crm ? 'crm-Deal' : list)].extra).toEqual(['brief'])
+  expect(tabs['task:boards:' + (crm ? 'crm-Deal' : list)].extra).toEqual(['schedule', 'brief'])
   expect(tabs.board).toBeUndefined()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')

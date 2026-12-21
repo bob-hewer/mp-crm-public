@@ -3,6 +3,21 @@ import type { RecordRow } from '../records'
 import { quiet, readCapabilities } from './runtime'
 import type { Schema } from './schema'
 
+export function useBoardRights(schema: Schema | undefined, rows: RecordRow[], csrfToken: string) {
+  const pages = []
+  if (schema) for (let index = 0; index < rows.length; index += 200) pages.push({ items: rows.slice(index, index + 200) })
+  const { rights, grants } = usePageRights(schema, pages, csrfToken)
+  const checking = rights.some(page => page.isFetching)
+  return {
+    rights, grants,
+    access(row: RecordRow): 'checking' | 'granted' | 'denied' {
+      const grant = grants.get(row.id)
+      if (grant?.version !== row.version) return checking ? 'checking' : 'denied'
+      return grant.actions.includes('update') ? 'granted' : 'denied'
+    },
+  }
+}
+
 // Keep grants tied to the versions of the rows shown on each page. The
 // capabilities endpoint accepts at most one page of 200 IDs per request.
 export function usePageRights(schema: Schema | undefined, pages: { items: RecordRow[] }[], csrfToken: string) {

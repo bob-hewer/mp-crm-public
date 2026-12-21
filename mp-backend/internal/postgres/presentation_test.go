@@ -19,6 +19,38 @@ import (
 	"mpcrm/internal/iam"
 )
 
+func TestKanbanCardFieldRules(t *testing.T) {
+	ctx := t.Context()
+	repo, _, user := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
+		"fields":{
+			"phase":{"type":"enum","settings":{"options":["new","done"]}},
+			"closed":{"type":"boolean"},
+			"note":{"type":"short_text","settings":{"rules":{"visible":[{"field":"closed","op":"eq","value":true}]}}},
+			"due":{"type":"date","settings":{"rules":{"editable":[{"field":"closed","op":"eq","value":true}]}}}
+		}}`)}})
+	for _, name := range []string{"One", "Two"} {
+		fCreate(t, repo, user, "Deal", map[string]any{"name": name, "phase": "new", "closed": true})
+	}
+	board := presentation.Board{Object: "Deal", GroupBy: "phase", Columns: []presentation.Column{{Value: "new"}},
+		Query: records.Query{Fields: []string{"note", "due"}, Limit: 1}}
+	for i := 0; i < 2; i++ {
+		response, err := repo.Kanban(ctx, user, board)
+		if err != nil || len(response.Columns) != 1 || len(response.Columns[0].Items) != 1 {
+			t.Fatal(response, err)
+		}
+		column := response.Columns[0]
+		row := column.Items[0]
+		hidden, locked := row.RuleStates["note"].Visible, row.RuleStates["due"].Editable
+		if hidden == nil || *hidden || locked == nil || *locked || len(row.Values) != 2 {
+			t.Fatal("expected card rules without the unrequested predicate field", row)
+		}
+		if (i == 0) != (column.NextCursor != "") {
+			t.Fatal("unexpected continuation", column.NextCursor)
+		}
+		board.Columns[0].Cursor = column.NextCursor
+	}
+}
+
 func TestPresentationBoardAndAnalytics(t *testing.T) {
 	ctx := t.Context()
 	r, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{

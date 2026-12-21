@@ -4304,7 +4304,7 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   const filter = { field: 'name', op: 'ne', value: 'Hidden' }
   const settings = { people: { relationView: 'table', tables: { Person: {
     columns: ['name'], expandedColumns: ['name', 'stage'], expandedWidths: { name: 280 }, preference: person, filter,
-    views: ['calendar', 'kanban', 'table'], boardFields: ['name'], calendarFields: ['name', 'stage'],
+    views: ['calendar', 'kanban', 'table'], boardFields: ['name', 'day', 'stage'], calendarFields: ['name', 'stage'],
   } } } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 3, values: { kanbanColumnWidth: 340, 'recordViews.Person': { tabs: {
@@ -4345,11 +4345,12 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await page.route('**/api/web/presentation/kanban', route => {
     const body = route.request().postDataJSON()
     expect(body).toMatchObject({ object: 'Person', groupBy: 'stage', manual: true, membersOf, query: { filter, search: 'Ann' } })
+    expect(body.query.fields).toContain('day')
     const columns = body.columns.map(({ value, cursor }: { value: string; cursor?: string }) => {
       if (value !== 'new') return { items: [], total: 0 }
       if (!cursor) return { items: [item], total: 2, nextCursor: 'more' }
       expect(body.columns).toEqual([{ value: 'new', cursor: 'more' }])
-      return { items: [second], total: 2 }
+      return { items: [{ ...second, values: { ...second.values, day: '2026-10-22' } }], total: 2 }
     })
     return route.fulfill({ json: { scope, columns, boardVersion: 1 } })
   })
@@ -4374,6 +4375,7 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await modal.getByRole('button', { name: 'Kanban', exact: true }).click()
   await expect(modal.getByText('Anna', { exact: true })).toBeVisible()
   await expect(modal.getByText('Annette', { exact: true })).toBeVisible()
+  await expect(modal.getByRole('article').filter({ hasText: 'Annette' }).locator('dd')).toHaveText(['10/22/2026'])
   const lane = modal.locator('[data-column]').first()
   await expect(lane.locator('header').getByText('2', { exact: true })).toHaveCount(2)
   await expect(lane).toHaveCSS('width', '340px')

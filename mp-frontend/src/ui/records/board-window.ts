@@ -25,7 +25,14 @@ export function useBoardWindow<T>(
     // when a tab or its parent is temporarily hidden.
     initialRect: { width: 0, height: 1 },
     observeElementRect: (instance, notify) => observeElementRect(instance, rect => {
-      if (rect.height) notify(rect)
+      if (!rect.height) return
+      // An inline retry can take more height than a title-only card.
+      // Keep the last loaded card visible if the user scrolled to the end.
+      const element = instance.scrollElement
+      const previous = instance.scrollRect?.height
+      if (element && previous && previous > rect.height && element.scrollTop > 0 &&
+        element.scrollTop + previous >= element.scrollHeight - 1) element.scrollTop = element.scrollHeight
+      notify(rect)
     }),
   })
 
