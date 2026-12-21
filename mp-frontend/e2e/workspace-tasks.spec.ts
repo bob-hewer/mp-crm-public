@@ -2278,6 +2278,9 @@ test('a private list uses real task drafts, eligible members, predecessor previe
         return send({ items: [{ id: list, version: 3, values: { name: 'Production', private: true } }] })
       case 'GET ' + path + '/TaskFolder/schema': return send({ ...shared, object: 'TaskFolder', fields: { name: field('name') } })
       case 'POST ' + path + '/TaskFolder/query': return send({ items: [{ id: folder, version: 1, values: { name: 'Art studio' } }] })
+      case 'POST ' + path + '/TaskFolder/capabilities':
+        expect(req.postDataJSON()).toEqual({ ids: [folder] })
+        return send({ revision: 'r', items: [{ id: folder, version: 1, actions }] })
       case 'POST ' + path + '/Task/drafts':
         expect(key).toBeTruthy()
         return send({ id: task, revision: 1, values: {} })

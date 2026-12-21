@@ -450,12 +450,27 @@ async function checkTaskList(page: Page, name: string) {
   await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
   await dialog.getByRole('combobox', { name: /^(Badge on the right|Бейдж справа)$/ }).click()
   await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
-  const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/workspace/preferences'))
+  const saved = page.waitForResponse(response => {
+    const request = response.request()
+    if (request.method() !== 'PUT' || !response.url().endsWith('/api/web/workspace/preferences')) return false
+    const list = request.postDataJSON().values?.['recordViews.Task']?.tabs?.list
+    return list?.listGroupBy === 'status' && list.listFields?.endBadge === 'status'
+  })
   await dialog.getByRole('button', { name: /^(Apply|Применить)$/ }).click()
-  expect((await saved).status()).toBe(200)
-  await page.reload()
-  await expect(badges).toHaveCount(2)
+  const response = await saved
+  expect(response.status()).toBe(200)
+  expect((await response.json()).personal.values['recordViews.Task'].tabs.list).toMatchObject({
+    listGroupBy: 'status', listFields: { endBadge: 'status' },
+  })
   const group = page.getByRole('region', { name: /^(Open|Открыта)$/ })
+  await expect(dialog).toBeHidden()
+  await expect(group).toContainText(name)
+  await expect(badges).toHaveCount(2)
+  await page.reload()
+  await expect(page.getByRole('tab', { name: /^(List|Список)$/, selected: true })).toBeVisible()
+  await expect(task).toBeVisible()
+  await expect(group).toContainText(name)
+  await expect(badges).toHaveCount(2)
   await group.getByRole('button', { expanded: true, name: /^(Open|Открыта) / }).click()
   await expect(task).toHaveCount(0)
   await group.getByRole('button', { expanded: false, name: /^(Open|Открыта) / }).click()
