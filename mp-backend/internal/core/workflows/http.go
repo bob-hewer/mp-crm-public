@@ -1,7 +1,10 @@
 package workflows
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
@@ -19,6 +22,8 @@ const (
 	MaxRequestBytes       = 100_000
 	MaxRequestsPerPeriod  = 1_000_000
 )
+
+var ErrHTTPRecordTooLarge = errors.New("HTTP record exceeds the request size limit")
 
 type HTTPEntry struct {
 	Key   Binding `json:"key"`
@@ -52,6 +57,7 @@ func (limit *HTTPRateLimit) Interval() time.Duration {
 // A direct request has a fixed operator-approved origin. A subscription
 // instead owns its URL, HTTP method and signature, even for an old draft.
 type HTTPOptions struct {
+	BatchSize      *int           `json:"batchSize,omitempty"`
 	RateLimit      *HTTPRateLimit `json:"rateLimit,omitempty"`
 	Origin         string         `json:"origin,omitempty"`
 	Method         string         `json:"method,omitempty"`
@@ -88,7 +94,8 @@ func (o HTTPOptions) renderBody(f Frame) (string, error) {
 
 func (o HTTPOptions) recordSourceIssue(d Definition) string {
 	tr := d.Trigger
-	if d.Scope != "record" || tr.HasEvent("purge") {
+	selection := d.Scope == "selection" && o.BodyMode != "changes"
+	if (d.Scope != "record" && !selection) || tr.HasEvent("purge") {
 		return "http.bodyMode"
 	}
 	// Every possible start must supply the event. Manual actions and
@@ -116,6 +123,7 @@ func (o HTTPOptions) recordIssue(c *metadata.Catalog, d Definition) string {
 }
 
 type HTTPPayload struct {
+	BatchDigest         string
 	RetryCount          *int
 	Interval            time.Duration
 	Origin, Method, URL string
@@ -211,6 +219,9 @@ func ValidRequestHeader(name, value string) bool {
 
 func (n Node) validHTTP() bool {
 	o := n.HTTP
+	if o.BatchSize != nil && (!n.NeedsHTTPRecord() || *o.BatchSize < 1 || *o.BatchSize > records.MaxRequestRecords) {
+		return false
+	}
 	if o.RateLimit != nil && o.RateLimit.Interval() == 0 {
 		return false
 	}
@@ -336,7 +347,7 @@ func (o HTTPOptions) headers(f Frame, check bool) (map[string]string, error) {
 
 // HTTPPayload resolves the request before the durable sending event. Failures
 // here cannot be mistaken for an ambiguous transport failure and retried.
-func (n Node) HTTPPayload(f Frame, record *HTTPRecord) (HTTPPayload, error) {
+func (n Node) HTTPPayload(f Frame, items ...*HTTPRecord) (HTTPPayload, error) {
 	var payload HTTPPayload
 	var body any
 	var err error
@@ -378,10 +389,18 @@ func (n Node) HTTPPayload(f Frame, record *HTTPRecord) (HTTPPayload, error) {
 		}
 	}
 	if n.NeedsHTTPRecord() {
-		if record == nil || record.Data == nil || record.ID == "" || record.Event == "" || record.Object == "" || record.Timestamp.IsZero() {
+		for _, record := range items {
+			if record == nil || record.Data == nil || record.ID == "" || record.Event == "" || record.Object == "" || record.Timestamp.IsZero() {
+				return payload, records.ErrInvalid
+			}
+		}
+		if size := n.HTTP.BatchSize; size != nil && len(items) > 0 && len(items) <= *size {
+			body = items
+		} else if size == nil && len(items) == 1 {
+			body = items[0]
+		} else {
 			return payload, records.ErrInvalid
 		}
-		body = record
 	} else if n.HTTP != nil && !n.HTTP.Body.empty() {
 		body, err = n.HTTP.Body.Value(f, "json")
 	} else if n.DirectHTTP() && len(n.HTTP.BodyEntries) > 0 {
@@ -396,7 +415,16 @@ func (n Node) HTTPPayload(f Frame, record *HTTPRecord) (HTTPPayload, error) {
 	}
 	payload.Body, err = json.Marshal(body)
 	if n.DirectHTTP() && len(payload.Body) > MaxRequestBytes {
+		if n.NeedsHTTPRecord() {
+			return payload, ErrHTTPRecordTooLarge
+		}
 		return payload, records.ErrInvalid
+	}
+	if err == nil && n.HTTP != nil && n.HTTP.BatchSize != nil {
+		// Persist only the fingerprint. A retry must first reconstruct the
+		// entire batch under current permissions, then match its exact bytes.
+		digest := sha256.Sum256(payload.Body)
+		payload.BatchDigest = hex.EncodeToString(digest[:])
 	}
 	return payload, err
 }

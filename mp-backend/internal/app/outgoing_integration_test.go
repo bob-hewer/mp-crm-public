@@ -37,9 +37,13 @@ func withOutgoingReceiver(t *testing.T, store *postgres.RecordRepository) (*post
 	resume := sync.OnceFunc(func() { close(release) })
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d := delivery{id: r.Header.Get("Idempotency-Key")}
-		if strings.HasPrefix(r.URL.Path, "/private-") {
+		if strings.HasPrefix(r.URL.Path, "/private-") || r.URL.Path == "/step" {
 			body, err := io.ReadAll(r.Body)
-			if err != nil || r.Method != "POST" || !records.ValidID(d.id) {
+			identity := d.id
+			if r.URL.Path == "/step" {
+				identity = strings.TrimSuffix(d.id, ":send:0")
+			}
+			if err != nil || r.Method != "POST" || !records.ValidID(identity) {
 				t.Error("invalid example")
 			}
 			examples <- example{r.URL.Path, string(body), d.id, r.Header.Get("X-Workflow-Region")}
@@ -83,7 +87,7 @@ func withOutgoingReceiver(t *testing.T, store *postgres.RecordRepository) (*post
 		t.Fatal(err)
 	}
 	send := func(ctx context.Context, id string, p workflows.HTTPPayload) (workflows.HTTPResponse, error) {
-		if p.URL != origin+"/accept" && p.URL != origin+"/unavailable" && p.URL != origin+"/private-dispatch" && p.URL != origin+"/private-primary" && p.URL != origin+"/private-secondary" {
+		if p.URL != origin+"/step" && p.URL != origin+"/accept" && p.URL != origin+"/unavailable" && p.URL != origin+"/private-dispatch" && p.URL != origin+"/private-primary" && p.URL != origin+"/private-secondary" {
 			t.Error("unexpected destination")
 			return workflows.HTTPResponse{}, records.ErrInvalid
 		}
@@ -180,7 +184,7 @@ func withOutgoingReceiver(t *testing.T, store *postgres.RecordRepository) (*post
 		}
 		admin.call("DELETE", path, object{"revision": rule.Revision}, 204, nil)
 
-		t.Run("selection action sends once per row and recipient", func(t *testing.T) {
+		t.Run("selection action sends per row or in batches per recipient", func(t *testing.T) {
 			web := admin
 			web.T = t
 			var saved integrations.OutgoingRule
@@ -254,6 +258,60 @@ func withOutgoingReceiver(t *testing.T, store *postgres.RecordRepository) (*post
 			web.call("GET", root+"/"+saved.ID+"/history", nil, 200, &history)
 			if len(history.Items) != 4 {
 				t.Fatal("duplicate delivery", history)
+			}
+			// Switch the same rule to batches, keeping both private URLs.
+			web.call("PUT", root+"/"+saved.ID, object{
+				"revision": saved.Revision, "label": saved.Label, "active": true, "scope": "record", "object": "JobSample", "trigger": object{},
+				"http":    object{"origin": origin, "method": "POST", "bodyMode": "fields", "bodyFields": []string{"name"}, "batchSize": 10},
+				"keepURL": true, "additional": saved.Additional,
+			}, 200, &saved)
+			if saved.HTTP.BatchSize == nil || *saved.HTTP.BatchSize != 10 || !saved.KeepURL {
+				t.Fatal("missing safe batch setting")
+			}
+			settings["placements"] = []string{"api", "button"}
+			action["revision"] = 2
+			web.call("PUT", edit, action, 200, nil)
+			api.idempotencyKey = "send-batch"
+			api.call("POST", command+"/run", input, 202, &receipt)
+			api.call("POST", command+"/run", input, 202, &replay)
+			if receipt != replay {
+				t.Fatal("batch replay changed its identity")
+			}
+			const draftPath = "/api/web/admin/workflows/batchStep"
+			web.call("PUT", draftPath, object{"revision": 0, "definition": object{
+				"label": "Batch step", "object": "JobSample", "scope": "selection", "placements": []string{"button"}, "start": "send",
+				"nodes": object{"send": object{"kind": "http", "next": "done", "http": object{
+					"origin": origin, "method": "POST", "url": object{"literal": "/step"}, "bodyMode": "fields", "bodyFields": []string{"name"}, "batchSize": 10,
+				}}, "done": object{"kind": "end"}},
+			}}, 200, nil)
+			web.call("POST", draftPath+"/publish", object{"revision": 1, "active": true}, 200, nil)
+			web.idempotencyKey = "send-step"
+			var step workflows.Receipt
+			web.call("POST", "/api/web/actions/batchStep/run", input, 202, &step)
+			web.idempotencyKey = ""
+			want := map[string]string{"/private-dispatch": "action", "/private-secondary": "action", "/step": "button"}
+			deadline = time.After(10 * time.Second)
+			for len(want) > 0 {
+				select {
+				case got := <-examples:
+					var items []workflows.HTTPRecord
+					if seen[got.id] || want[got.path] == "" || json.Unmarshal([]byte(got.body), &items) != nil || len(items) != 2 {
+						t.Fatal("unexpected batch delivery")
+					}
+					if got.path == "/step" && got.id != step.ID+":send:0" {
+						t.Fatal("wrong step delivery key")
+					}
+					for i, wantRow := range []records.Row{next, row} {
+						item := items[i]
+						if item.ID != wantRow.ID || item.Event != want[got.path] || len(item.Data) != 1 || item.Data["name"] != wantRow.Values["name"] {
+							t.Fatal("wrong batch projection or order")
+						}
+					}
+					seen[got.id] = true
+					delete(want, got.path)
+				case <-deadline:
+					t.Fatal("missing batch delivery", want)
+				}
 			}
 			web.call("DELETE", root+"/"+saved.ID, object{"revision": saved.Revision}, 204, nil)
 		})

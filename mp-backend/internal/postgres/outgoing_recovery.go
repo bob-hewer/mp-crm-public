@@ -19,6 +19,7 @@ import (
 )
 
 type outgoingCheckpoint struct {
+	BatchDigest  string                         `json:"batchDigest,omitempty"`
 	Attempts     []integrations.DeliveryAttempt `json:"attempts,omitempty"`
 	Count        int                            `json:"count,omitempty"`
 	State        string                         `json:"state"`

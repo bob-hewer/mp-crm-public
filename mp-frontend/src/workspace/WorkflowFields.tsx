@@ -57,7 +57,7 @@ export function Entry({ value, change, multiline, placeholder, maxLength, ...pro
   </CrmField>
 }
 
-export function Toggle({ value, change, ...props }: Props & Editable<boolean>) {
+export function Toggle({ value, change, ...props }: Props & Editable<boolean> & { disabled?: boolean }) {
   return <CrmField {...props} standalone hideLabel widthUnits="full" fieldType="boolean">
     {control => <SwitchControl {...control} checked={value} onCheckedChange={change}
       appearance={{ ...control.appearance, variant: 'none' }} />}

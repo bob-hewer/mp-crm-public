@@ -128,6 +128,7 @@ func TestOutgoingActionAccess(t *testing.T) {
 	}
 	s := watchOutgoing(&workflowFixture{t, r.RecordRepository, pool, admin, queue})
 	row := fCreate(t, r, admin, "Note", map[string]any{"name": "Current"})
+	second := fCreate(t, r, admin, "Note", map[string]any{"name": "Second"})
 	rule := s.createRule(outgoingInput)
 	edit := workflows.ActionEdit{OutgoingID: rule.ID, Settings: workflows.ActionSettings{Label: "Send", Object: "Note", Scope: "record", Placements: []string{"button"}}}
 	if _, err := s.SaveAction(ctx, caller, "send", edit); !errors.Is(err, records.ErrForbidden) {
@@ -145,6 +146,16 @@ func TestOutgoingActionAccess(t *testing.T) {
 	}
 	s.receive(1)
 	if _, err := s.StartWorkflow(ctx, caller, "send", "run", input, "queued"); err != nil {
+		t.Fatal(err)
+	}
+	// Revocation while a batch is queued also invalidates every member.
+	batched := s.createRule(strings.Replace(outgoingInput, `"method"`, `"batchSize":10,"method"`, 1))
+	edit.OutgoingID, edit.Settings.Scope = batched.ID, "selection"
+	if _, err := s.SaveAction(ctx, admin, "dispatch", edit); err != nil {
+		t.Fatal(err)
+	}
+	selection := workflows.Input{IDs: []string{row.ID, second.ID}}
+	if _, err := s.StartWorkflow(ctx, caller, "dispatch", "run", selection, "queued-selection"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {

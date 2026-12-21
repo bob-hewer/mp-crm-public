@@ -163,7 +163,7 @@ func (r OutgoingRule) Redacted() OutgoingRule {
 	}
 	r.KeepHeaders = len(h.HeaderEntries) > 0
 	r.KeepBody = h.BodyMode == "raw" || h.BodyMode == "" && (len(h.BodyEntries) > 0 || !emptyBinding(h.Body))
-	r.HTTP = workflows.HTTPOptions{Origin: h.Origin, Method: h.Method, TimeoutSeconds: h.TimeoutSeconds, RateLimit: h.RateLimit, BodyMode: h.BodyMode, BodyFields: h.BodyFields}
+	r.HTTP = workflows.HTTPOptions{Origin: h.Origin, Method: h.Method, TimeoutSeconds: h.TimeoutSeconds, BatchSize: h.BatchSize, RateLimit: h.RateLimit, BodyMode: h.BodyMode, BodyFields: h.BodyFields}
 	if r.KeepBody {
 		r.HTTP.BodyMode = ""
 	}

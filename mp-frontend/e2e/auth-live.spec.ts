@@ -127,7 +127,9 @@ async function previewDisabledWebhook(page: Page, marker: string) {
   await dialog.getByRole('button', { name: /^(Preview request|Предпросмотр запроса)$/ }).click()
   const preview = await response
   expect(preview.status()).toBe(200)
-  expect((await preview.json()).items).toEqual([{ destination: 'primary' }, { destination: 'additional' }])
+  const sample = await preview.json()
+  expect(JSON.parse(sample.body)).toEqual([expect.objectContaining({ object: 'ContainerSave', event: 'test' })])
+  expect(sample.items).toEqual([{ destination: 'primary' }, { destination: 'additional' }])
   await expect(dialog.getByRole('button', { name: /^(Send test request|Отправить тестовый запрос)$/ })).toBeEnabled()
   await expect(dialog).not.toContainText('/disabled')
 }
@@ -152,6 +154,13 @@ async function checkDisabledOutgoingRule(page: Page, origin: string, marker: str
   const additional = dialog.getByRole('group', { name: /^(Additional address|Дополнительный адрес)$/ })
   await additional.getByRole('textbox').fill('/disabled-other')
   await additional.getByRole('switch').click()
+  await dialog.getByRole('combobox', { name: /^(Request body|Тело запроса)$/ }).click()
+  await page.getByRole('option', { name: /^(Entire record|Вся запись) / }).click()
+  const batch = dialog.getByRole('switch', { name: /^(Batch delivery|Пакетная отправка)$/ })
+  const size = dialog.getByRole('textbox', { name: /^(Batch size|Размер пакета)$/ })
+  await expect(batch).not.toBeChecked()
+  await batch.click()
+  await size.fill('12')
   const rate = dialog.getByRole('switch', { name: /^(Rate limit|Ограничение частоты)$/ })
   const requests = dialog.getByRole('textbox', { name: /^(Requests|Число запросов)$/ })
   await expect(rate).not.toBeChecked()
@@ -165,7 +174,7 @@ async function checkDisabledOutgoingRule(page: Page, origin: string, marker: str
   expect(saved.status()).toBe(201)
   const rule = await saved.json()
   expect(rule).toMatchObject({ label, active: false, object: 'ContainerSave', trigger: { events: ['update'] },
-    http: { origin, rateLimit: { requests: 7, period: 'minute' } },
+    http: { origin, bodyMode: 'record', batchSize: 12, rateLimit: { requests: 7, period: 'minute' } },
     additional: { origin, active: false, keepURL: true } })
   expect(rule.additional).not.toHaveProperty('url')
   await expect(dialog).toHaveCount(0)
@@ -173,6 +182,8 @@ async function checkDisabledOutgoingRule(page: Page, origin: string, marker: str
   const row = page.getByRole('article').filter({ hasText: label })
   await row.getByRole('button', { name: /^(Edit webhook|Изменить вебхук)$/ }).click()
   await expect(trigger).toHaveText(update)
+  await expect(batch).toBeChecked()
+  await expect(size).toHaveValue('12')
   await expect(rate).toBeChecked()
   await expect(requests).toHaveValue('7')
   await expect(additional.getByRole('switch')).not.toBeChecked()

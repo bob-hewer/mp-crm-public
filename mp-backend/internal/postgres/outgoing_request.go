@@ -11,6 +11,9 @@ import (
 )
 
 func (ticket outgoingTicket) validSource() bool {
+	if len(ticket.Batch) > 0 && (ticket.Source != "action" || ticket.Batch[0] != ticket.RecordID || !validRecordIDs(ticket.Batch)) {
+		return false
+	}
 	if ticket.Source == "action" {
 		return records.ValidID(ticket.LaunchID) && ticket.EventID == 0 && (ticket.RecordID == "" && ticket.Version == 0 || records.ValidID(ticket.RecordID) && ticket.Version > 0)
 	}
@@ -40,20 +43,39 @@ func (t *recordTx) renderOutgoing(rule integrations.OutgoingRule, actor string, 
 			return empty, err
 		}
 	}
-	var caller *recordTx
 	switch ticket.Source {
 	case "test":
 		if rule.Scope != "record" {
 			return node.HTTPPayload(f, nil)
 		}
 	case "action":
-		var err error
-		caller, f, err = t.outgoingActionFrame(ticket, rule)
+		if !ticket.Started.IsZero() {
+			started = ticket.Started
+		}
+		caller, frame, err := t.outgoingActionFrame(ticket, rule)
+		f = frame
 		if err != nil {
 			return empty, err
 		}
 		if rule.Scope != "record" {
 			return node.HTTPPayload(f, nil)
+		}
+		if node.NeedsHTTPRecord() {
+			ids := ticket.Batch
+			if len(ids) == 0 {
+				ids = []string{ticket.RecordID}
+			}
+			var items []*workflows.HTTPRecord
+			for _, id := range ids {
+				item, err := t.outgoingActionRecord(caller, rule, id, started)
+				if err != nil {
+					return empty, err
+				}
+				items = append(items, item)
+			}
+			f.Put("context.id", "uuid", ticket.RecordID)
+			f.Put("context.version", "integer", ticket.Version)
+			return node.HTTPPayload(f, items...)
 		}
 		if err := caller.checkOutgoingRecord(records.Ref{Object: rule.Object, ID: ticket.RecordID}, "action", rule); err != nil {
 			return empty, err
@@ -115,25 +137,37 @@ func (t *recordTx) renderOutgoing(rule integrations.OutgoingRule, actor string, 
 			body, err = t.httpEvent(body, node.HTTP, ticket.EventID)
 		} else {
 			body, err = t.httpRecordValues(body, node.HTTP)
-			if err == nil && caller != nil && caller.actor.SubjectID != actor {
-				visible, err := caller.httpRecordValues(&workflows.HTTPRecord{Object: ref.Object, ID: ref.ID, Event: event, Timestamp: started}, node.HTTP)
-				if err != nil {
-					return empty, err
-				}
-				// A relationship or composite value can have different
-				// visible members even when both users see the same key.
-				for k, value := range body.Data {
-					if other, ok := visible.Data[k]; !ok || !reflect.DeepEqual(value, other) {
-						delete(body.Data, k)
-					}
-				}
-			}
 		}
 		if err != nil {
 			return empty, err
 		}
 	}
 	return node.HTTPPayload(f, body)
+}
+
+func (t *recordTx) outgoingActionRecord(caller *recordTx, rule integrations.OutgoingRule, id string, started time.Time) (*workflows.HTTPRecord, error) {
+	ref := records.Ref{Object: rule.Object, ID: id}
+	for _, reader := range []*recordTx{caller, t} {
+		if err := reader.checkOutgoingRecord(ref, "action", rule); err != nil {
+			return nil, err
+		}
+	}
+	item := workflows.HTTPRecord{Object: ref.Object, ID: id, Event: "action", Timestamp: started}
+	body, err := t.httpRecordValues(&item, &rule.HTTP)
+	if err != nil || caller.actor.SubjectID == t.actor.SubjectID {
+		return body, err
+	}
+	visible, err := caller.httpRecordValues(&workflows.HTTPRecord{Object: ref.Object, ID: id, Event: "action", Timestamp: started}, &rule.HTTP)
+	if err != nil {
+		return nil, err
+	}
+	// Relationships can have different visible members for caller and publisher.
+	for k, value := range body.Data {
+		if other, ok := visible.Data[k]; !ok || !reflect.DeepEqual(value, other) {
+			delete(body.Data, k)
+		}
+	}
+	return body, nil
 }
 
 // Even a custom body or a request with no body can identify the record.

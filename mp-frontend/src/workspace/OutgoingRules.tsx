@@ -24,7 +24,7 @@ const history = z.object({ items: z.object({
   id: z.guid(), at: timestamp, status: z.int().optional(), nextAt: timestamp.optional(),
   attempts: z.object({ at: timestamp, retryCount: z.int().nonnegative(), status: z.int().optional() }).array().optional(),
   destination: z.enum(['primary', 'additional']),
-  state: z.enum(['queued', 'running', 'skipped', 'failed', 'delivered', 'canceled', 'retrying', 'waiting']),
+  state: z.enum(['queued', 'running', 'skipped', 'failed', 'delivered', 'canceled', 'retrying', 'waiting', 'httpRecordTooLarge', 'httpBatchChanged']),
 }).array() })
 type Rule = z.infer<typeof summary>
 type Recipient = 'primary' | 'additional'
@@ -145,6 +145,8 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
   const { text, i18n, t, action, problem } = useIntegrationLabels(dark)
   const subject = useSubject()
   const { timeZone } = useContext(PreferencesContext)
+  const stateLabel = (state: string) => state === 'httpRecordTooLarge' || state === 'httpBatchChanged'
+    ? i18n._('workflows.' + state) : text('delivery.' + state)
   const date = new Intl.DateTimeFormat(i18n.locale, { timeZone, dateStyle: 'medium', timeStyle: 'medium' })
   const result = useQuery({
     ...quiet, queryKey: ['crm', path, subject, 'history', rule.id],
@@ -164,7 +166,7 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
               {row => <div className="grid min-w-0 flex-1 gap-1 whitespace-normal">
                 <div className="flex flex-wrap justify-between gap-x-2">
                   <time dateTime={row.at}>{date.format(new Date(row.at))}</time>
-                  <span>{text('delivery.' + row.state)}{row.status && ' · HTTP ' + row.status}</span>
+                  <span>{stateLabel(row.state)}{row.status && ' · HTTP ' + row.status}</span>
                 </div>
                 {row.nextAt && <span className="text-sm text-muted">{text('nextAttempt')} ·{' '}
                   <time dateTime={row.nextAt}>{date.format(new Date(row.nextAt))}</time>
