@@ -403,6 +403,45 @@ func TestOutgoingDestinationQueues(t *testing.T) {
 	s.expectRecipients("private-path second")
 }
 
+func (s *outgoingScenario) renameRule(rule integrations.OutgoingRule) integrations.OutgoingRule {
+	s.Helper()
+	rule.Label = "Renamed"
+	updated, err := s.SaveOutgoing(s.Context(), s.admin, rule.ID, rule.Revision, rule.RuleSettings)
+	if err != nil || updated.Label != rule.Label || updated.Revision != rule.Revision+1 {
+		s.Fatal("rename failed", err)
+	}
+	return updated
+}
+
+func TestOutgoingRenamePreservesBothProbesAndBacklogs(t *testing.T) {
+	s := pacedRequests(t)
+	rule := s.createRule(twoDestinations())
+	s.reply = func(a httpAttempt) (workflows.HTTPResponse, error) {
+		return workflows.HTTPResponse{Status: 503}, nil
+	}
+	for _, name := range []string{"first", "second"} {
+		fCreate(t, s.RecordRepository, s.admin, "Note", map[string]any{"name": name})
+	}
+	s.drainReady()
+	s.renameRule(rule)
+	s.reply = nil
+	s.advance(10 * time.Second)
+	if len(s.attempts) != 4 {
+		t.Fatal("lost sleeping probe", s.attempts)
+	}
+	for _, before := range s.attempts[:2] {
+		if !slices.ContainsFunc(s.attempts[2:], func(after httpAttempt) bool {
+			return after.id == before.id && after.address == before.address && *after.retry == 1
+		}) {
+			t.Fatal("probe identity changed", s.attempts)
+		}
+	}
+	s.advance(time.Second)
+	if len(s.attempts) != 6 || s.attempts[4].address == s.attempts[5].address {
+		t.Fatal("lost queued requests", s.attempts)
+	}
+}
+
 func TestOutgoingAddressSwitches(t *testing.T) {
 	ctx := t.Context()
 	s := watchOutgoing(workflowDB(t))

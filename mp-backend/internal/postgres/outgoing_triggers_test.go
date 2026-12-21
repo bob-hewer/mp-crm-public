@@ -227,6 +227,7 @@ func TestOutgoingSchedule(t *testing.T) {
 	if err != nil || j.SubjectID != s.admin.SubjectID || rule.Revision != 1 {
 		t.Fatal("missing occurrence", err)
 	}
+	rule = s.renameRule(rule)
 	step, err := s.RunOutgoingOccurrence(t.Context(), j)
 	if err != nil || !step.Committed {
 		t.Fatal("occurrence not committed", err)
@@ -253,7 +254,7 @@ func TestOutgoingSchedule(t *testing.T) {
 func TestOutgoingDateField(t *testing.T) {
 	ctx := t.Context()
 	s := watchOutgoing(workflowDB(t))
-	s.createRule(strings.Replace(outgoingInput, `"events":["create"]`, `"dateField":"due","zone":"Pacific/Honolulu","offsetSeconds":-3600`, 1))
+	rule := s.createRule(strings.Replace(outgoingInput, `"events":["create"]`, `"dateField":"due","zone":"Pacific/Honolulu","offsetSeconds":-3600`, 1))
 	row := fCreate(t, s.RecordRepository, s.admin, "Note", map[string]any{"name": "Order", "due": "2020-03-04T10:00:00Z"})
 	setDue := func(when any) {
 		t.Helper()
@@ -285,6 +286,7 @@ func TestOutgoingDateField(t *testing.T) {
 	if _, err := s.Restore(ctx, s.admin, "Note", row.ID, row.Version+1); err != nil {
 		t.Fatal(err)
 	}
+	s.renameRule(rule)
 	j, err := claim()
 	if err != nil {
 		t.Fatal("expected restored appointment to be due after applying the offset", err)
