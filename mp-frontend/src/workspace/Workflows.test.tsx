@@ -359,7 +359,7 @@ it('a template keeps data references but clears inbound and nested outbound inte
       } } } },
       { start: 'selected', nodes: { selected: { kind: 'http', label: 'Export owner', http: {
         method: 'POST', origin: 'https://receiver.example.org', url: { literal: '/private' }, timeoutSeconds: 7,
-        bodyMode: 'fields', bodyFields: ['owner'],
+        bodyMode: 'fields', bodyFields: ['owner'], batchSize: 12,
       } } } },
       { start: 'custom', nodes: { custom: { kind: 'http', label: 'Send text', destination: record,
         http: { bodyMode: 'raw', rawBody: 'private {{context.id}}', timeoutSeconds: 6 },
@@ -406,7 +406,7 @@ it('a template keeps data references but clears inbound and nested outbound inte
         bodyEntries: [{ key: missing, value: { ref: 'context.actor' } }],
       } } } },
       { start: 'selected', nodes: { selected: { kind: 'http', label: 'Export owner', http: {
-        method: 'POST', timeoutSeconds: 7, bodyMode: 'fields', bodyFields: ['owner'],
+        method: 'POST', timeoutSeconds: 7, bodyMode: 'fields', bodyFields: ['owner'], batchSize: 12,
       } } } },
       { start: 'custom', nodes: { custom: { kind: 'http', label: 'Send text',
         http: { bodyMode: 'raw', timeoutSeconds: 6 },

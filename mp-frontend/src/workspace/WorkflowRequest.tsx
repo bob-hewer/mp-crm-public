@@ -13,7 +13,7 @@ import { TypedBinding } from './WorkflowComparison'
 import { BindingField, Bindings, Entry, Multiple, TemplateField, Toggle, useObjectFields, useWorkflowLabels } from './WorkflowFields'
 import { WorkflowIntegration } from './WorkflowIntegration'
 import { label } from './schema'
-import { httpMethods, httpPeriods, maxHTTPRequests, splitTrigger, type Definition, type Step } from './workflow-model'
+import { httpMethods, httpPeriods, maxHTTPBatchSize, maxHTTPRequests, splitTrigger, type Definition, type Step } from './workflow-model'
 
 type Props = {
   dark: boolean; node: Step; edit: (patch: Partial<Step>) => void
@@ -26,12 +26,28 @@ const policy = z.strictObject({ origins: z.string().array() })
 
 const requestHeaders = ['Accept-Language', 'Content-Language', 'X-Correlation-ID', 'X-Request-ID']
 
-function RequestDelivery({ dark, node, edit }: Props) {
+function RequestDelivery({ dark, node, edit, definition }: Props) {
   const { w } = useWorkflowLabels(dark)
+  const batch = node.http?.batchSize
+  const automatic = automaticBody(node.http?.bodyMode)
+  const resize = (batchSize?: number) => edit({ http: { ...node.http, batchSize } })
   const rate = node.http?.rateLimit
   const update = (rateLimit: Options['rateLimit']) => edit({ http: { ...node.http, rateLimit } })
   return <section className="col-span-full! grid min-w-0 gap-2" aria-label={w('httpDelivery')}>
     <h3 className="font-semibold">{w('httpDelivery')}</h3>
+    <Toggle dark={dark} label={w('httpBatch')} value={!!batch} disabled={!automatic}
+      change={active => resize(active ? 10 : undefined)} />
+    {!automatic && <p className="text-sm text-muted">{w('httpBatchRequiresRecord')}</p>}
+    {batch && <>
+      <CrmField standalone dark={dark} fieldType="integer" widthUnits="full" label={w('httpBatchSize')}>
+        {control => <NumberControl {...control} min={1} max={maxHTTPBatchSize} step={1} value={batch}
+          decrease={w('decrease')} increase={w('increase')}
+          onValueChange={value => resize(value ?? 1)} />}
+      </CrmField>
+      <p className="text-sm text-muted">{w('httpBatchHelp')}</p>
+    </>}
+    {automatic && definition.scope === 'selection' && node.http?.method &&
+      <p className="text-sm text-muted">{w('httpSelectionResult')}</p>}
     <Toggle dark={dark} label={w('httpRateLimit')} value={!!rate}
       change={active => update(active ? { requests: 1, period: 'second' } : undefined)} />
     {rate && <>
@@ -109,12 +125,16 @@ const bodyLabels = {
   none: 'httpNoBody', raw: 'httpCustom', record: 'httpRecord', fields: 'httpSelected', changes: 'httpChanges',
 }
 
+function automaticBody(mode: Options['bodyMode']) {
+  return mode === 'record' || mode === 'fields' || mode === 'changes'
+}
+
 function availableBodies({ scope, trigger, placements }: Props['definition']) {
   const modes: BodyMode[] = ['none', 'raw']
   const events = trigger ? splitTrigger(trigger).rows.flatMap(condition => condition.events ?? []) : []
-  if (scope === 'record' && !events.includes('purge')) {
+  if ((scope === 'record' || scope === 'selection') && !events.includes('purge')) {
     modes.push('record', 'fields')
-    if (trigger && events.length && !events.includes('read') && !placements?.length &&
+    if (scope === 'record' && trigger && events.length && !events.includes('read') && !placements?.length &&
       !trigger.dateField && !trigger.pipeline && !trigger.webhookKey) modes.push('changes')
   }
   return modes
@@ -149,7 +169,7 @@ function RequestBody({ dark, node, edit, definition, kinds }: Props) {
     edit({
       with: properties && !direct ? buffers.properties : undefined,
       http: {
-        ...http, bodyMode: legacy ? undefined : next,
+        ...http, bodyMode: legacy ? undefined : next, batchSize: automaticBody(next) ? http.batchSize : undefined,
         rawBody: next === 'raw' && !legacy ? buffers.rawBody ?? '' : undefined,
         bodyFields: next === 'fields' ? buffers.bodyFields ?? [] : undefined,
         body: next === 'raw' && kind === 'httpJson' ? buffers.body ?? { json: '{}' } : undefined,

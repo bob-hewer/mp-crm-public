@@ -357,7 +357,7 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   const id = subscription.id
   const row = () => ({ id, revision, label, active, object: 'Order' })
   const rateLimit = { requests: 12, period: 'minute' }
-  const http = { method: 'POST', origin, bodyMode: 'fields', bodyFields: ['name'], rateLimit }
+  const http = { method: 'POST', origin, bodyMode: 'fields', bodyFields: ['name'], batchSize: 8, rateLimit }
   const trigger = { events: ['create'] }
   const detail = () => ({ ...row(), scope: 'record', trigger, keepURL: true,
     ...revision === 2 ? { http: { origin, method: 'POST', rateLimit }, keepHeaders: true, keepBody: true } : { http } })
@@ -400,6 +400,11 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   await expect(dialog.getByRole('combobox', { name: 'Trigger type' })).toContainText('Create record')
   await dialog.getByRole('textbox', { name: /Path starting/ }).fill('/orders')
   const sending = dialog.getByRole('region', { name: 'Sending' })
+  const batch = sending.getByRole('switch', { name: 'Batch delivery' })
+  const size = sending.getByRole('textbox', { name: 'Batch size' })
+  await expect(batch).not.toBeChecked()
+  await expect(batch).toBeDisabled()
+  await expect(size).toHaveCount(0)
   const limit = sending.getByRole('switch', { name: 'Rate limit' })
   const count = sending.getByRole('textbox', { name: 'Requests' })
   const period = sending.getByRole('combobox', { name: 'Period' })
@@ -415,6 +420,9 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   await dialog.getByRole('combobox', { name: 'Fields to send' }).click()
   await page.getByRole('option', { name: /^name$/i }).click()
   await page.keyboard.press('Escape')
+  await batch.click()
+  await size.fill('8')
+  await expect(count).toHaveValue('12')
   const save = dialog.getByRole('button', { name: 'Save', exact: true })
   await save.click()
   await expect(page.getByRole('heading', { name: 'Notify' })).toBeVisible()
@@ -423,6 +431,8 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   await expect(dialog.getByRole('button', { name: 'Replace URL' })).toBeVisible()
   await expect(body).toContainText('Selected fields (JSON)')
   await expect(dialog.getByRole('button', { name: /^Remove name$/i })).toBeVisible()
+  await expect(batch).toBeChecked()
+  await expect(size).toHaveValue('8')
   await expect(count).toHaveValue('12')
   await expect(period).toContainText('Minute')
   await name.fill('Dispatch')
@@ -674,6 +684,8 @@ test('webhook recovery in the administrator bell, history and address controls',
         ] },
       { id: item.userId, destination: 'additional', state: 'waiting', status: 429, at: item.createdAt,
         nextAt: '2026-03-20T10:30:00Z' },
+      { id: subscription.id, destination: 'primary', state: 'httpRecordTooLarge', at: item.createdAt },
+      { id: '0600c6c9-7413-4cab-a9e4-23cdfd85d50a', destination: 'primary', state: 'httpBatchChanged', at: item.createdAt },
     ] } })
     if (request.method() === 'GET') return route.fulfill({ json: { items: [row], more: false } })
     expect(request.method()).toBe('PATCH')
@@ -702,6 +714,8 @@ test('webhook recovery in the administrator bell, history and address controls',
   await page.setViewportSize({ width: 390, height: 844 })
   await rule.getByRole('button', { name: 'Delivery history' }).click()
   const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('A record exceeds the HTTP request size limit')
+  await expect(dialog).toContainText('Batch contents changed')
   await expect(dialog).toContainText('Retry scheduled · HTTP 503')
   await expect(dialog).toContainText('Waiting for quota · HTTP 429')
   await expect(dialog.locator('time[datetime="2026-03-20T08:30:30Z"]')).toBeVisible()

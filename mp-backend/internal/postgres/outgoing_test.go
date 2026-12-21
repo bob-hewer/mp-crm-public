@@ -226,6 +226,10 @@ func TestOutgoingRechecksPublisher(t *testing.T) {
 	r.publishAdminPolicy(t, "outgoing", edit)
 	for _, input := range []string{
 		strings.Replace(outgoingInput, "receiver.example.test", "elsewhere.example.test", 1),
+		strings.Replace(outgoingInput, `"method"`, `"batchSize":0,"method"`, 1),
+		strings.Replace(outgoingInput, `"method"`, `"batchSize":201,"method"`, 1),
+		strings.Replace(outgoingInput, `"method"`, `"batchSize":2.5,"method"`, 1),
+		strings.Replace(outgoingInput, `"bodyMode":"fields","bodyFields":["name"]`, `"bodyMode":"raw","rawBody":"text","batchSize":10`, 1),
 		strings.Replace(outgoingInput, "/private-path", "/private-path?query", 1),
 		strings.Replace(outgoingInput, `"bodyMode"`, `"headerEntries":[{"key":{"literal":"Authorization"},"value":{"literal":"disabled"}}],"bodyMode"`, 1),
 		strings.Replace(outgoingInput, `"events"`, `"Events"`, 1),

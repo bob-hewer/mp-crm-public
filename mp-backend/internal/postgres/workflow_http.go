@@ -1,16 +1,136 @@
 package postgres
 
 import (
+	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
 )
 
-func (s *continuation) httpRecord(t *recordTx, options *workflows.HTTPOptions) (*workflows.HTTPRecord, error) {
-	if s.RecordID == "" || s.frame["context.purged"].Data == true || options.BodyMode == "fields" && len(options.BodyFields) == 0 {
+// Plan the entire selection before any send. Count the actual encoded bytes,
+// including array brackets and separators. Only boundaries survive a wait.
+func httpBatchEnds(n workflows.Node, count int, project func(int) (*workflows.HTTPRecord, error)) ([]int, error) {
+	limit := integrations.MaxDeliveryBytes
+	if n.DirectHTTP() {
+		limit = workflows.MaxRequestBytes
+	}
+	size, overhead := 1, 0
+	if n.HTTP.BatchSize != nil {
+		size, overhead = *n.HTTP.BatchSize, 2
+	}
+	if size < 1 || size > records.MaxRequestRecords || count < 1 {
+		return nil, records.ErrInvalid
+	}
+	var ends []int
+	start, used := 0, 0
+	for i := range count {
+		record, err := project(i)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(record)
+		if err != nil {
+			return nil, records.ErrInvalid
+		}
+		if len(raw)+overhead > limit {
+			return nil, workflows.ErrHTTPRecordTooLarge
+		}
+		if i > start && (i-start == size || used+1+len(raw) > limit) {
+			ends = append(ends, i)
+			start = i
+		}
+		if i == start {
+			used = overhead + len(raw)
+		} else {
+			used += 1 + len(raw)
+		}
+	}
+	return append(ends, count), nil
+}
+
+const httpPlan = "_httpBatchEnds"
+const httpBatchDigest = "_httpBatchDigest"
+
+var errHTTPBatchChanged = errors.New("HTTP batch changed before retry")
+
+// One HTTP step reuses the workflow iteration counter for its batch number.
+// Pin every boundary on the first pass. Only the current iteration is ever
+// reprojected on a retry, so earlier responses cannot change the grouping.
+func (s *continuation) httpSelection(t *recordTx, n workflows.Node) ([]string, bool, error) {
+	selection, _ := s.frame["context.ids"].Data.([]any)
+	ids := make([]string, len(selection))
+	for i, value := range selection {
+		ids[i], _ = value.(string)
+	}
+	if !validRecordIDs(ids) || len(ids) == 0 {
+		return nil, false, records.ErrInvalid
+	}
+	var ends []int
+	if raw, ok := s.frame[httpPlan].Data.(string); ok {
+		if json.Unmarshal([]byte(raw), &ends) != nil {
+			return nil, false, records.ErrInvalid
+		}
+	} else {
+		var err error
+		ends, err = httpBatchEnds(n, len(ids), func(i int) (*workflows.HTTPRecord, error) { return s.httpRecord(t, n.HTTP, ids[i]) })
+		if err != nil {
+			return nil, false, err
+		}
+		raw, err := json.Marshal(ends)
+		if err != nil {
+			return nil, false, err
+		}
+		s.frame.Put(httpPlan, "text", string(raw))
+	}
+	if s.iteration < 0 || s.iteration >= len(ends) {
+		return nil, false, records.ErrInvalid
+	}
+	start, end := 0, ends[s.iteration]
+	if s.iteration > 0 {
+		start = ends[s.iteration-1]
+	}
+	if start < 0 || start >= end || end > len(ids) {
+		return nil, false, records.ErrInvalid
+	}
+	return ids[start:end], s.iteration+1 < len(ends), nil
+}
+
+func (s *continuation) httpPayload(t *recordTx, n workflows.Node) (workflows.HTTPPayload, bool, error) {
+	var empty workflows.HTTPPayload
+	if !n.NeedsHTTPRecord() {
+		payload, err := n.HTTPPayload(s.frame)
+		return payload, false, err
+	}
+	ids, more := []string{s.RecordID}, false
+	if s.RecordID == "" {
+		var err error
+		ids, more, err = s.httpSelection(t, n)
+		if err != nil {
+			return empty, false, err
+		}
+	}
+	var items []*workflows.HTTPRecord
+	for _, id := range ids {
+		record, err := s.httpRecord(t, n.HTTP, id)
+		if err != nil {
+			return empty, false, err
+		}
+		items = append(items, record)
+	}
+	payload, err := n.HTTPPayload(s.frame, items...)
+	if len(payload.Body) > integrations.MaxDeliveryBytes {
+		return empty, false, workflows.ErrHTTPRecordTooLarge
+	}
+	return payload, more, err
+}
+
+func (s *continuation) httpRecord(t *recordTx, options *workflows.HTTPOptions, id string) (*workflows.HTTPRecord, error) {
+	if id == "" || s.frame["context.purged"].Data == true || options.BodyMode == "fields" && len(options.BodyFields) == 0 {
 		return nil, records.ErrInvalid
 	}
 	// Parallel branches and loop bodies have their own durable continuations.
@@ -28,7 +148,7 @@ func (s *continuation) httpRecord(t *recordTx, options *workflows.HTTPOptions) (
 		}
 	}
 	kind, details, _ := strings.Cut(cause, ":")
-	body := &workflows.HTTPRecord{Object: s.Object, ID: s.RecordID, Timestamp: started, Event: kind}
+	body := &workflows.HTTPRecord{Object: s.Object, ID: id, Timestamp: started, Event: kind}
 	if options.BodyMode == "changes" && kind != "event" {
 		return nil, records.ErrInvalid
 	}
