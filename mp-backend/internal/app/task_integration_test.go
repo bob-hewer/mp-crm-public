@@ -54,6 +54,24 @@ func testTaskTitleSearch(t *testing.T, web, public recordHTTPFixture) {
 		browser.Items[1].Object != "Team" || browser.Items[1].Row.ID != team.ID {
 		t.Fatal("browser search across tasks and CRM records", browser)
 	}
+	for group, object := range map[string]string{"tasks": "Task", "records": "Team", "all": "Task"} {
+		table := body{"search": "delivery", "group": group, "limit": 1}
+		var page struct {
+			Items  []records.SearchItem
+			Totals struct{ Records, Tasks int }
+		}
+		web.call("POST", "/api/web/search", table, 200, &page)
+		if len(page.Items) != 1 || page.Items[0].Object != object || page.Totals.Records != 1 || page.Totals.Tasks != 1 ||
+			group != "all" && page.Items[0].Row.Values["updatedAt"] == nil {
+			t.Fatal("browser search groups", group, page)
+		}
+		public.call("POST", "/api/v1/search", table, 400, nil)
+	}
+	var empty records.SearchPage
+	web.call("POST", "/api/web/search", body{"group": "records", "search": "delivery", "object": "Team", "offset": 1}, 200, &empty)
+	if len(empty.Items) != 0 || empty.Totals == nil || empty.Totals.Records != 1 || empty.Totals.Tasks != 1 {
+		t.Fatal("missing counts at the end of the filtered group", empty)
+	}
 	// Both transports can open the task, but only the browser includes
 	// service-only tasks alongside the regular object in title searches.
 	for _, client := range []recordHTTPFixture{web, public} {

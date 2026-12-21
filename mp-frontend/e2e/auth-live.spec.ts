@@ -218,6 +218,110 @@ async function checkDisabledOutgoingRule(page: Page, origin: string, marker: str
   expect(await unchanged.json()).toEqual(rule)
 }
 
+// Use a separate cookie jar and an invited reader on the disposable installation.
+async function taskReader(page: Page, peer: Page, token: string) {
+  const origin = new URL(baseURL).origin
+  const credentials = { login: 'reader-' + crypto.randomUUID() + '@example.com', password: crypto.randomUUID() }
+  const headers = { origin, 'x-csrf-token': token }
+  const invitation = await page.request.post('/api/web/admin/iam/invitations', {
+    headers, data: { login: credentials.login },
+  })
+  expect(invitation.status()).toBe(201)
+  const key = new URLSearchParams(new URL((await invitation.json()).url).hash.slice(1)).get('invitationKey')
+  const registered = await peer.request.post('/api/web/iam/register', {
+    headers: { origin }, data: { ...credentials, invitationKey: key },
+  })
+  expect(registered.status()).toBe(201)
+  const challenge = await peer.request.post('/api/web/iam/login/challenge', { headers: { origin } })
+  expect(challenge.status()).toBe(200)
+  const signedIn = await peer.request.post('/api/web/iam/login', {
+    headers: { origin, 'x-csrf-token': (await challenge.json()).csrfToken }, data: credentials,
+  })
+  expect(signedIn.status()).toBe(200)
+  const { subjectId } = await (await peer.request.get('/api/web/iam/auth')).json()
+  // A new account starts without roles. Give it task reading only so that
+  // folder visibility uses the built-in navigation grants.
+  const role = await page.request.post('/api/web/records/Role', { headers, data: {
+    values: { key: 'taskReader', name: 'Task reader', users: [{ id: subjectId }] },
+  } })
+  expect(role.status()).toBe(201)
+  const endpoint = '/api/web/admin/acl/roles/taskReader'
+  const { definition, revision, roleId } = await (await page.request.get(endpoint)).json()
+  definition.admin.tasks.read = true
+  const saved = await page.request.put(endpoint, { headers, data: {
+    definition, revision, policies: { Task: [{ roleId, action: 'read', scope: 'all' }] },
+  } })
+  expect(saved.status()).toBe(204)
+  await peer.goto('/crm/tasks/all')
+  await expect(peer.getByRole('button', { name: /^(Add · Personal|Добавить · Личные)$/ })).toBeVisible()
+  await expect(peer.getByRole('button', { name: /^(Add · Shared|Добавить · Общие)$/ })).toHaveCount(0)
+}
+
+async function checkTaskMenu(page: Page, marker: string) {
+  const session = await (await page.request.get('/api/web/iam/auth')).json()
+  const peer = await page.context().browser()!.newPage({ baseURL })
+  const section = (tab: Page, personal: boolean) => tab.locator('[data-shell=menu]').getByRole('group', {
+    name: personal ? /^(Personal|Личные)$/ : /^(Shared|Общие)$/,
+  })
+  const button = (tab: Page, personal: boolean, name: string) => section(tab, personal).getByRole('button', { name, exact: true })
+  async function create(tab: Page, personal: boolean, folder: boolean, name: string) {
+    const group = section(tab, personal)
+    await group.getByRole('button', { name: /^(Add|Добавить) · / }).click()
+    await tab.getByRole('menuitem', { name: folder ? /^(Folder|Папка)$/ : /^(List|Список)$/ }).click()
+    const input = group.getByRole('textbox', { name: /^(Menu label|Название в меню)$/ })
+    await expect(input).toBeFocused()
+    await input.fill(name)
+    const saved = tab.waitForResponse(personal && folder ? '**/workspace/preferences' :
+      folder ? '**/records/TaskFolder' : '**/records/TaskList')
+    await input.press('Enter')
+    const response = await saved
+    expect(response.status()).toBe(personal && folder ? 200 : 201)
+    await expect(button(tab, personal, name)).toBeVisible()
+    return response.json()
+  }
+  try {
+    await taskReader(page, peer, session.csrfToken)
+    await page.goto('/crm/tasks/all')
+    const personal = 'personal-' + marker
+    const common = 'shared-' + marker
+    const name = 'team-' + marker
+    const privateList = 'private-' + marker
+    await create(peer, true, false, privateList)
+    await create(page, true, true, personal)
+    const folder = await create(page, false, true, common)
+    await expect(button(peer, false, common)).toBeVisible()
+    const list = await create(page, false, false, name)
+    await page.reload()
+    await peer.reload()
+    await expect(button(page, true, personal)).toBeVisible()
+    await expect(button(page, false, common)).toBeVisible()
+    await expect(button(page, false, name)).toBeVisible()
+    await expect(button(peer, false, common)).toBeVisible()
+    await expect(button(peer, false, name)).toBeVisible()
+    await expect(button(peer, true, personal)).toHaveCount(0)
+    await expect(button(peer, true, privateList)).toBeVisible()
+    await expect(button(page, true, privateList)).toHaveCount(0)
+    async function update(values: object) {
+      const result = await page.request.patch('/api/web/records/TaskList/' + list.id, {
+        headers: { origin: new URL(baseURL).origin, 'x-csrf-token': session.csrfToken, 'idempotency-key': crypto.randomUUID() },
+        data: { values, version: list.version },
+      })
+      expect(result.status()).toBe(200)
+      list.version = (await result.json()).version
+    }
+    await update({ folderId: folder.id })
+    await update({ members: [{ id: session.subjectId }] })
+    await expect(button(peer, false, name)).toHaveCount(0)
+    await expect(button(peer, false, common)).toHaveCount(0)
+    await expect(button(page, false, common)).toBeVisible()
+    await update({ folderId: null })
+    await expect(button(peer, false, common)).toBeVisible()
+    await expect(button(peer, false, name)).toHaveCount(0)
+  } finally {
+    await peer.close()
+  }
+}
+
 async function checkTaskList(page: Page, name: string) {
   await page.goto('/crm/tasks/all')
   const entry = page.getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
@@ -245,6 +349,44 @@ async function checkTaskList(page: Page, name: string) {
   await expect(badges).toHaveCount(2)
 }
 
+async function checkSavedCardLeave(page: Page, marker: string, created: string) {
+  const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
+  const title = card.locator('[data-placement=name]').getByRole('textbox')
+  const table = page.getByRole('table')
+  const path = '**/api/web/records/ContainerSave/' + created
+  const original = 'browser-' + marker
+  const updated = 'edited-' + marker
+  // Hold the real acknowledgement until the list sees its live update.
+  // The selected row can move while the write is still pending.
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route(path, async route => {
+    const response = await route.fetch()
+    await held
+    await route.fulfill({ response })
+  }, { times: 1 })
+  const accepted = page.waitForResponse(path)
+  try {
+    await title.fill(updated)
+    await table.getByRole('link', { name: marker, exact: true }).click()
+    await expect(table.getByRole('link', { name: updated, exact: true })).toBeVisible()
+    await expect(title).toHaveValue(updated)
+  } finally {
+    release()
+  }
+  expect((await accepted).status()).toBe(200)
+  await expect(title).toHaveValue(marker)
+  await table.getByRole('link', { name: updated, exact: true }).click()
+  await expect(title).toHaveValue(updated)
+  await title.fill(original)
+  const restored = page.waitForResponse(path)
+  await card.getByRole('button', { name: /^(Close|Закрыть)$/ }).click()
+  expect((await restored).status()).toBe(200)
+  await expect(card).toBeHidden()
+  await page.reload()
+  await expect(table.getByRole('link', { name: original, exact: true })).toBeVisible()
+}
+
 async function checkSidebarSearch(page: Page, marker: string) {
   const search = page.getByRole('combobox', { name: /^(Global search|Глобальный поиск)$/ })
   const response = page.waitForResponse('**/api/web/search')
@@ -262,6 +404,16 @@ async function checkSidebarSearch(page: Page, marker: string) {
   await expect(page).toHaveURL('/crm/ContainerSave')
   await expect(card).toHaveCount(0)
   await expect(search).toHaveValue(marker)
+  const full = page.waitForResponse(response => response.url().endsWith('/api/web/search') &&
+    response.request().postDataJSON().group === 'records' && response.status() === 200)
+  await search.press('Enter')
+  await expect(page).toHaveURL('/crm/search')
+  expect(await (await full).json()).toMatchObject({ totals: { records: 1, tasks: 0 } })
+  const table = page.getByRole('table', { name: /^(Records|Записи)$/ })
+  await expect(table.getByRole('link', { name: marker, exact: true })).toBeVisible()
+  await expect(table.locator('time')).toHaveCount(1)
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/ContainerSave')
 }
 
 async function checkTaskColumns(page: Page) {
@@ -690,9 +842,11 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await title.click()
           await expect(page).toHaveURL(path)
           await expect(name).toHaveValue(value)
+          await test.step('Switch and close while saving a field', () => checkSavedCardLeave(page, marker, row.id))
           await test.step('Standalone outgoing webhook', () => checkOutgoingEditor(page))
           await test.step('Task list preferences', () => checkTaskList(page, 'list-' + marker))
           await test.step('Task completion', () => checkTaskCompletion(page, marker))
+          await test.step('Task menu in two sessions', () => checkTaskMenu(page, marker))
           await test.step('Workflow publication', () => checkWorkflowPublication(page, marker, row.id))
         }, async () => {
           await page.goto('/')

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -150,6 +151,9 @@ func ValidSearchTag(tag string, byName bool) bool {
 }
 
 type Search struct {
+	Object        string `json:"object,omitempty"`
+	Offset        int    `json:"offset,omitempty"`
+	Group         string `json:"group,omitempty"`
 	IncludeAvatar *bool  `json:"includeAvatar,omitempty"`
 	IncludeCover  bool   `json:"includeCover,omitempty"`
 	Search        string `json:"search,omitempty"`
@@ -158,9 +162,26 @@ type Search struct {
 	Limit         int    `json:"limit,omitempty"`
 }
 
+// Grouped pages belong to the workspace. Existing title and tag queries
+// on either transport keep their original response and continuation rules.
+func (q Search) ValidPage(browser bool) bool {
+	if q.Group == "" {
+		return q.Object == "" && q.Offset == 0 && (q.Cursor == "" || q.Tag != "")
+	}
+	return browser && q.Cursor == "" && q.Offset >= 0 && q.Offset <= math.MaxInt32 &&
+		(q.Group == "records" || q.Group == "tasks" || q.Group == "all") &&
+		(q.Object == "" || q.Group == "records" && q.Object != "Task" && metadata.ValidObjectKey(q.Object))
+}
+
+type SearchTotals struct {
+	Records int64 `json:"records"`
+	Tasks   int64 `json:"tasks"`
+}
+
 type SearchPage struct {
-	Items      []SearchItem `json:"items"`
-	NextCursor string       `json:"nextCursor,omitempty"`
+	Totals     *SearchTotals `json:"totals,omitempty"`
+	Items      []SearchItem  `json:"items"`
+	NextCursor string        `json:"nextCursor,omitempty"`
 }
 type SearchItem struct {
 	Object string `json:"object"`

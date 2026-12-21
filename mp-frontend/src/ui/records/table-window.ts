@@ -119,6 +119,26 @@ function columnGeometry(columns: Entry[], layout: ColumnLayout, width: number | 
   return { styles, pinned, total, overflow: total - available, signature: styles.map(item => item.width).join(',') }
 }
 
+export function useTableScroll(viewport: RefObject<HTMLDivElement | null>, populated: boolean, memory?: TableScroll, criteria?: string, pageOffset?: number) {
+  // The subscription starts with no rows. Restore only after it has enough
+  // geometry to scroll, and only for the same query and page.
+  useLayoutEffect(() => {
+    const element = viewport.current
+    if (!element || !memory || !populated) return
+    const saved = memory.position
+    if (saved && saved.criteria === criteria && saved.page === pageOffset) {
+      element.scrollTop = saved.top
+      element.scrollLeft = saved.left
+    }
+    const remember = () => {
+      memory.position = { criteria, page: pageOffset, top: element.scrollTop, left: element.scrollLeft }
+    }
+    remember()
+    element.addEventListener('scroll', remember)
+    return () => element.removeEventListener('scroll', remember)
+  }, [viewport, memory, populated, criteria, pageOffset])
+}
+
 export function useTableWindow(
   options: VirtualTable | undefined, rows: Entry[], columns: Entry[], flat: boolean, startInset = 0,
 ) {
@@ -164,26 +184,6 @@ export function useTableWindow(
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = 0
   }, [options?.criteria, pageOffset])
-  // The subscription starts with no rows. Restore only after it has enough
-  // geometry to scroll, and only for the same query and page.
-  const memory = options?.scroll
-  const criteria = options?.criteria
-  const populated = rows.length > 0
-  useLayoutEffect(() => {
-    const element = viewport.current
-    if (!element || !memory || !populated) return
-    const saved = memory.position
-    if (saved && saved.criteria === criteria && saved.page === pageOffset) {
-      element.scrollTop = saved.top
-      element.scrollLeft = saved.left
-    }
-    const remember = () => {
-      memory.position = { criteria, page: pageOffset, top: element.scrollTop, left: element.scrollLeft }
-    }
-    remember()
-    element.addEventListener('scroll', remember)
-    return () => element.removeEventListener('scroll', remember)
-  }, [memory, populated, criteria, pageOffset])
   const [focus, setFocus] = useState<{ row?: string; column: string }>()
   const [margin, setMargin] = useState(0)
   const header = useCallback((element: HTMLTableSectionElement | null) => {

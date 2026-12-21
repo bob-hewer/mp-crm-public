@@ -112,9 +112,12 @@ export const page = z.object({
   total: z.int().nonnegative().optional(),
 })
 const results = z.object({
+  totals: z.object({ records: z.int().nonnegative(), tasks: z.int().nonnegative() }).optional(),
   items: z.array(z.object({ object: record.shape.object, row: recordRow })),
   nextCursor: z.string().optional(),
 })
+
+const searchTable = results.required({ totals: true })
 
 type RequestOptions =
   | { method: 'GET' }
@@ -250,12 +253,16 @@ export async function queryCardTasks(root: CardSource, query: OffsetQuery & { fi
 }
 
 type SearchQuery = ImageOptions & { limit?: number } & (
-  | { search: string; tag?: never; cursor?: never }
-  | { tag: string; cursor?: string; search?: never }
+  | { search: string; tag?: never; cursor?: never; group?: never }
+  | { tag: string; cursor?: string; search?: never; group?: never }
+  | (({ search: string; tag?: never } | { tag: string; search?: never }) & {
+      group: 'all' | 'records' | 'tasks'; offset?: number; object?: string; cursor?: never
+    })
 )
 
 export async function searchRecordPage(query: SearchQuery, csrfToken: string, signal?: AbortSignal) {
-  const result = results.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
+  const schema = query.group === 'records' || query.group === 'tasks' ? searchTable : results
+  const result = schema.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
   return { ...result, items: result.items.map(({ object, row }) => ({ ...row, object })) }
 }
 

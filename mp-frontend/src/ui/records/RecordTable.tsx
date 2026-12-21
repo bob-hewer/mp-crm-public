@@ -16,7 +16,7 @@ import { textClasses } from '../typography'
 import { compactPageSize, TablePagination, tablePageSize, type Pagination } from './TablePagination'
 import { useRowClick } from './record-row'
 import { useColumnResize } from './table-resize'
-import { useTableWindow, type VirtualTable } from './table-window'
+import { useTableScroll, useTableWindow, type VirtualTable } from './table-window'
 
 export type { VirtualTable, TableWindow } from './table-window'
 
@@ -39,7 +39,7 @@ function RowControl<T>({ row, page, render }: { row: T; page: T[]; render: RowAc
 const StableRowControl = memo(RowControl) as typeof RowControl
 
 export function RecordTitleLink({ href, onOpen, children }: { href: string; onOpen: () => void; children: ReactNode }) {
-  return <a href={href} className={textClasses('link', 'sm')} onClick={event => {
+  return <a href={href} data-record-open="" className={textClasses('link', 'sm')} onClick={event => {
     if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     event.preventDefault()
     onOpen()
@@ -167,6 +167,8 @@ export function RecordTable<T extends object>({
   useLayoutEffect(() => {
     if ((local || !viewport) && view.viewport.current) view.viewport.current.scrollTop = 0
   }, [page.offset, size, pagination?.size, criteria])
+  useTableScroll(view.viewport, rows.length > 0, virtual?.scroll ?? pagination?.scroll, virtual?.criteria ?? criteria,
+    virtual ? virtual.pageOnly ? virtual.offset : undefined : page.offset)
   const hint = useId()
   const { locale: fieldLocale } = useFieldPresentation()
   const locale = pagination?.locale ?? fieldLocale
