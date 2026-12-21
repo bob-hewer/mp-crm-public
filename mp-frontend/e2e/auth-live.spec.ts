@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import product from '../../package.json' with { type: 'json' }
 import { openUserMenu } from './user-menu'
 import { checkCardSources } from './card-sources-live'
+import { checkCalendarCreation } from './calendar-create-live'
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? ''
 const login = process.env.MPCRM_E2E_LOGIN?.trim() ?? ''
@@ -1097,4 +1098,13 @@ if (cardMarker) test('task cards reopen on the selected board and in the global 
   await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
   expect((await profile).status()).toBe(200)
   await checkCardSources(page, cardMarker)
+})
+
+if (cardMarker) test('calendar creation preserves local time and task placement after reload', async ({ page }) => {
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  await expect(page.getByTestId('work-area')).toBeVisible()
+  await checkCalendarCreation(page, cardMarker)
 })

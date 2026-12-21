@@ -28,6 +28,7 @@ import { AutosaveNavigation, useAfterAutosave } from './AutosaveNavigation'
 import { PreferenceFeedback } from './PreferenceFeedback'
 import { resolveShell } from './appearance-model'
 import { calendarSourceKey, defaultCalendarSource, taskCalendarSource, type CalendarSource } from './calendar-model'
+import { calendarTargets, discardAlternatives, type CalendarCreation, type CalendarPicker } from './calendar-creation'
 import { useCalendarFilters } from './useCalendarFilters'
 import { WorkspaceStorageContext, useWorkspaceStorage, workspaceStorage } from './workspace-state'
 import { destination, sectionPath, type Area } from './section-destinations'
@@ -173,7 +174,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const [opening, setOpening] = useState(false)
   const [failed, setFailed] = useState(false)
   const [accounts, showAccounts] = useState(false)
-  const openingKey = useRef<string>(undefined)
+  const openingKey = useRef<{ key: string; object: string; pending: boolean }>(undefined)
   const viewSource = useRef<ViewSource>('table')
   const account = useAccount(session)
   const profile = account.failed ? undefined : account.profile.data
@@ -270,11 +271,23 @@ function WorkspaceContent({ session, appearance }: Props) {
   const calendars: CalendarSource[] = sources.flatMap(({ data }, index): CalendarSource[] => {
     if (!data) return []
     const item = calendarItems[index]
-    if (item === tasks) return lists.lists.flatMap(({ id, label, color, icon }) =>
-      taskCalendarSource(data, id) ? [{ schema: data, label, color, icon, taskScope: id }] : [])
+    if (item === tasks) {
+      if (!taskCalendarSource(data, 'inbox')) return []
+      return [
+        { schema: data, label: i18n._('tasks.inbox'), taskScope: 'inbox' },
+        ...lists.lists.flatMap(({ id, label, color, icon }) =>
+          taskCalendarSource(data, id) ? [{ schema: data, label, color, icon, taskScope: id }] : []),
+      ]
+    }
     if (!defaultCalendarSource(data)) return []
     return [{ schema: data, label: pluralName(item), color: item.color, icon: item.icon }]
   })
+  const targets = calendarTargets(calendars, items, preferences.values.timeZone, calendarPreferences.current)
+  const [creation, setCreation] = useState<CalendarCreation>()
+  const calendarDraft = calendar && cards[0]?.section === 'draft' ? cards[0] : undefined
+  useEffect(() => {
+    if (!calendarDraft) setCreation(undefined)
+  }, [calendarDraft?.key])
   const crm = crmEnabled ? visible.filter(item => !taskMenu(item.object)) : []
   const navigation = useNavigation({ preferences, items: crm, current: object, go, iconFor, label: labels('objects'),
     enabled: crmEnabled && !inTasks && !settings && !calendar && !trash, dark })
@@ -395,15 +408,18 @@ function WorkspaceContent({ session, appearance }: Props) {
     })
   }
   const createItem = categoryRoute ? category && resourceItem : object === 'tasks' ? tasks : current
-  async function create(values?: RecordValues, source?: 'calendar' | 'board') {
-    if (!createItem || opening) return
-    const name = createItem.object
+  async function create(values?: RecordValues, source?: 'calendar' | 'board', selection?: CalendarCreation & { target: string }) {
+    const name = selection?.target ?? createItem?.object
+    if (!name || opening || openingKey.current?.pending) return
     const origin = source ?? (category ? 'other' : object === 'tasks' ? 'taskList' : viewSource.current)
     setFailed(false)
     setOpening(true)
+    // A pointer release may notify both selection and click before React
+    // renders the pending state. Only a retry for the same target reuses a key.
+    if (openingKey.current?.object !== name) openingKey.current = { key: crypto.randomUUID(), object: name, pending: false }
+    const attempt = openingKey.current
+    attempt.pending = true
     try {
-      openingKey.current ??= crypto.randomUUID()
-      const key = openingKey.current
       const path = 'records/' + name + '/drafts'
       const preset: RecordValues = { ...values }
       if (category) {
@@ -419,15 +435,28 @@ function WorkspaceContent({ session, appearance }: Props) {
           preset.showInCalendar = category.values.requiresPresence !== false
         }
       }
-      const result = await request(path, { method: 'POST', csrfToken, idempotencyKey: key })
-      const { id } = recordRow.pick({ id: true }).parse(result)
-      if (category || values) {
-        const { revision } = recordDraft.parse(result)
-        recordDraft.parse(await request(path + '/' + id, { method: 'PATCH', csrfToken, body: { revision, values: preset } }))
+      let id = selection?.forms.get(name)?.id
+      if (!id) {
+        const result = await request(path, { method: 'POST', csrfToken, idempotencyKey: attempt.key })
+        id = recordRow.pick({ id: true }).parse(result).id
+        if (category || values) {
+          const { revision } = recordDraft.parse(result)
+          recordDraft.parse(await request(path + '/' + id, { method: 'PATCH', csrfToken, body: { revision, values: preset } }))
+        }
       }
-      if (openingKey.current === key) visit('/' + name + '/draft/' + id,
-        category || object === 'tasks' || cards.length ? linkedCard(origin, location) : cardEntry(origin))
-    } catch { setFailed(true) } finally { setOpening(false) }
+      if (openingKey.current !== attempt) return
+      const next = '/' + name + '/draft/' + id
+      if (selection) setCreation(selection)
+      if (selection && calendarDraft) {
+        // Replacing a choice keeps Back pointed at the same calendar.
+        void navigate('/crm' + next, { replace: true, state })
+      } else visit(next, category || object === 'tasks' || selection || cards.length ? linkedCard(origin, location) : cardEntry(origin))
+    } catch {
+      if (openingKey.current === attempt) setFailed(true)
+    } finally {
+      attempt.pending = false
+      setOpening(false)
+    }
   }
   const currentPage = trash ? section : object && settingId(object, section)
   const directory = current && identityObjects.has(current.object)
@@ -442,6 +471,18 @@ function WorkspaceContent({ session, appearance }: Props) {
   function startCreate(preset?: RecordValues, source?: 'calendar' | 'board') {
     leaveCard(() => void create(preset, source))
   }
+  const picker: CalendarPicker | undefined = creation && calendarDraft ? {
+    choices: targets.filter(target => target.preset(creation.range)),
+    initial: creation.forms.get(calendarDraft.object), switching: opening, failed,
+    select(key, current) {
+      const target = targets.find(item => item.key === key)
+      const values = target?.preset(creation.range)
+      if (!values || key === calendarDraft.object || opening) return
+      const forms = new Map(creation.forms).set(calendarDraft.object, current)
+      void create(values, 'calendar', { range: creation.range, forms, target: key })
+    },
+    discardOthers: () => discardAlternatives(creation.forms, calendarDraft.object, csrfToken),
+  } : undefined
   const createAction = canCreate ? <ShellActions context={{ t: labels, dark }} creating={opening}
     createLabel={category ? planning('newResource') : t('new')}
     onCreate={() => startCreate()} /> : undefined
@@ -582,6 +623,7 @@ function WorkspaceContent({ session, appearance }: Props) {
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={(id, source) => open('Task', id, source)}
                 createInLane={canCreate && !opening ? values => startCreate(values, 'board') : undefined}
+                createAt={canCreate && !opening ? values => startCreate(values, 'calendar') : undefined}
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
                 boardRequested={taskNavigation.boardTarget === taskScope}
                 onBoardOpened={taskNavigation.clearTarget} catalog={items} preferences={preferences} />
@@ -593,6 +635,12 @@ function WorkspaceContent({ session, appearance }: Props) {
                 onClick={() => sourceErrors.forEach(item => void item.refetch())} />}
               {preferences.read.isPending || sources.some(item => item.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
                 <WorkspaceCalendar {...screen} preferences={preferences} available={calendars} open={open} settings={calendarPreferences.current ?? {}}
+                  createAt={!opening && !cards.length && targets.length ? range => {
+                    for (const target of targets) {
+                      const values = target.preset(range)
+                      if (values) return void create(values, 'calendar', { range, forms: new Map(), target: target.key })
+                    }
+                  } : undefined}
                   update={calendarPreferences.setDraft} failure={calendarPreferences.failure ?? preferences.read.error}
                   reload={calendarPreferences.reload} />}
             </> :
@@ -610,6 +658,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                   address={page} covered={!!cards.length} keepPanel={panelIndex < 0} createAction={createAction}
                   requestLeave={cards.length ? backgroundLeave : requestLeave}
                   createInLane={canCreate && !opening ? startCreate : undefined}
+                  createAt={canCreate && !opening ? values => startCreate(values, 'calendar') : undefined}
                   preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} item={current} />
               </ListDimensionsProvider> :
             <div className="m-auto grid justify-items-center gap-3 text-muted">
@@ -634,7 +683,8 @@ function WorkspaceContent({ session, appearance }: Props) {
           </div>
           return <ObjectPage key={index + ':' + item.object} {...screen} item={item} catalogRevision={result.data.revision}
             tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
-            address={address} taskOwner={taskOwner} covered={covered} keepPanel={index === panelIndex} close={close} showList={false} viewSource={viewSource}
+            address={address} calendarPicker={index === 0 ? picker : undefined} taskOwner={taskOwner}
+            covered={covered} keepPanel={index === panelIndex} close={close} showList={false} viewSource={viewSource}
             requestLeave={covered ? backgroundLeave : requestLeave}
             preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
         })}</AnimatePresence>}
@@ -666,8 +716,10 @@ function CardOutlet({ start, children }: {
   return <AnimatePresence>{children(pending)}</AnimatePresence>
 }
 
-function ObjectPage({ taskOwner, tasksEnabled, catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, createInLane, requestLeave, address, covered, keepPanel, close }: {
+function ObjectPage({ calendarPicker, taskOwner, tasksEnabled, catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList,
+  createAction, createInLane, createAt, requestLeave, address, covered, keepPanel, close }: {
   address: Partial<WorkspaceAddress>
+  calendarPicker?: CalendarPicker
   taskOwner?: string
   covered?: boolean
   keepPanel?: boolean
@@ -676,6 +728,7 @@ function ObjectPage({ taskOwner, tasksEnabled, catalogRevision, preferences, kan
   catalogRevision: string
   createAction?: React.ReactNode
   createInLane?: (preset: RecordValues) => void
+  createAt?: (preset: RecordValues) => void
   requestLeave: RefObject<((proceed: () => void) => void) | null>
   showList: boolean
   preferences: ReturnType<typeof useWorkspacePreferences>
@@ -741,7 +794,7 @@ function ObjectPage({ taskOwner, tasksEnabled, catalogRevision, preferences, kan
     const policy = target?.opening ?? opening
     if (!id || !policy || !data.data) return null
     const index = draft ? -1 : order.indexOf(id)
-    return <Card taskOwner={taskOwner} tasksEnabled={tasksEnabled} covered={covered}
+    return <Card calendarPicker={calendarPicker} taskOwner={taskOwner} tasksEnabled={tasksEnabled} covered={covered}
       defaultSize={{
         expanded: cardExpanded === true,
         change: base && !save.isPending ? expanded => save.mutate({
@@ -765,7 +818,7 @@ function ObjectPage({ taskOwner, tasksEnabled, catalogRevision, preferences, kan
       <Suspense fallback={<PendingRecordList item={item} schema={data.data} admin={admin} createAction={createAction} dark={dark} />}>
         {/* Restart the list on publication without discarding the card's local draft. */}
         <RecordList catalogRevision={catalogRevision} panelOpen={opening?.mode === 'panel'} createAction={createAction} dark={dark} csrfToken={csrfToken} schema={data.data} preferences={preferences} kanbanWidth={kanbanWidth} item={item} refresh={refresh} admin={admin} viewSource={viewSource}
-          listPane={listPane} createInLane={createInLane} openRecordId={section === 'record' ? key : undefined}
+          listPane={listPane} createInLane={createInLane} createAt={createAt} openRecordId={section === 'record' ? key : undefined}
           onConfigure={admin ? () => void navigate('/crm/settings/' + object) : undefined}
           onVisibleOrder={visibleOrder} open={open} />
       </Suspense>

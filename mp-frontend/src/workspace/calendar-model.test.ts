@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { Schema } from './schema'
 import { reservation } from './booking-model'
 import {
-  calendarFields, calendarEntry, calendarMove, calendarStreams, calendarTerms, canCalendar, defaultCalendarSource, defaultMapping, loadCalendar,
+  calendarFields, calendarEntry, calendarMove, calendarPreset, calendarStreams, calendarTerms, canCalendar, defaultCalendarSource, defaultMapping, loadCalendar,
   loadCalendarStreams, resourcePage, workspaceEntries, configuredSource, calendarDisplay, globalCalendar,
   calendarSourceKey, taskCalendarSource,
 } from './calendar-model'
@@ -59,6 +59,21 @@ it('converts only the mapped inclusive date end to an exclusive calendar boundar
   expect(calendarFields({ ...model, schedule: undefined }, 'starts')).not.toContain('ends')
 })
 
+it('keeps the same all-day selection across date, instant and duration calendars on a short day', () => {
+  const zone = 'America/New_York'
+  const selection = { date: new Date('2026-03-08T05:00Z'), end: new Date('2026-03-09T04:00Z'), allDay: true }
+  expect(calendarPreset(schema, { ...source, inclusiveDateEnd: true }, zone)?.(selection))
+    .toEqual({ starts: '2026-03-08', ends: '2026-03-08' })
+  const model = { ...schema, fields: { starts: field('starts', 'datetime'), ends: field('ends', 'datetime'),
+    seconds: field('seconds', 'integer'), day: field('day', 'boolean') } }
+  const schedule = { ...source, durationField: 'seconds', allDayField: 'day' }
+  expect(calendarPreset(model, schedule, zone)?.(selection)).toEqual({
+    starts: '2026-03-08T05:00:00.000Z', ends: '2026-03-09T04:00:00.000Z', seconds: 82800, day: true,
+  })
+  expect(calendarPreset(model, { ...schedule, endField: undefined }, zone)?.(selection))
+    .toEqual({ starts: '2026-03-08T05:00:00.000Z', seconds: 86400, day: true })
+})
+
 it('selects only sortable local dates with the required filter operators', () => {
   const hidden = { ...field('hidden'), attributes: [{ ...field('hidden').attributes[0], operators: ['eq'] }] }
   expect(calendarFields({ ...schema, fields: { ...schema.fields, hidden } })).toEqual(['starts', 'ends', 'createdAt'])
@@ -101,7 +116,7 @@ it('allows explicit point mappings, and rejects stale fields, invalid hours and 
   expect(globalCalendar.safeParse({ resources: [id] }).success).toBe(false)
 })
 
-it('keeps task lists and CRM scopes independent in filters, paging and moves', async () => {
+it('keeps Inbox, task lists and CRM scopes independent in filters, paging and moves', async () => {
   const task = { ...schema, object: 'Task', titleField: 'name', fields: {
     name: field('name', 'text'), start: field('start', 'datetime'), end: field('end', 'datetime'),
     duration: field('duration', 'integer'), allDay: field('allDay', 'boolean'),
@@ -110,11 +125,13 @@ it('keeps task lists and CRM scopes independent in filters, paging and moves', a
     { schema: task, label: 'Orders', taskScope: 'crm-Order' }].map(calendarSourceKey)
   expect(globalCalendar.parse({ hidden }).hidden).toEqual(['Order', id, 'crm-Order'])
   expect(globalCalendar.safeParse({ hidden: ['crm-'] }).success).toBe(false)
-  expect(taskCalendarSource(task, 'inbox')).toBeUndefined()
+  expect(globalCalendar.parse({ hidden: ['inbox'] }).hidden).toEqual(['inbox'])
+  expect(taskCalendarSource(task, 'mine')).toBeUndefined()
+  const inbox = { ...taskCalendarSource(task, 'inbox')!, label: 'Inbox' }
   expect(taskCalendarSource({ ...task, fields: { start: task.fields.start } }, id)).toBeUndefined()
   const list = { ...taskCalendarSource(task, id)!, label: 'List' }
   const crm = { ...taskCalendarSource(task, 'crm-Order')!, label: 'Orders' }
-  const sources = [list, source, crm]
+  const sources = [list, source, crm, inbox]
   const calls: object[] = []
   const values = { name: 'Private', start: '2026-03-08T00:00:00Z', duration: 86400, allDay: true }
   const item = { ...row, values, ruleStates: { name: { visible: false } } }
@@ -131,10 +148,11 @@ it('keeps task lists and CRM scopes independent in filters, paging and moves', a
   }))
   const first = await loadCalendarStreams(sources, calendarStreams(sources), range, 'csrf')
   const second = await loadCalendarStreams(sources, first.next, range, 'csrf', undefined, first.scope)
-  const span = { from: range.start.toISOString(), to: range.end.toISOString(), limit: 66,
+  const span = { from: range.start.toISOString(), to: range.end.toISOString(), limit: 50,
     fields: ['start', 'end', 'duration', 'allDay', 'name'] }
   expect(calls).toEqual([{ scope: 'list', id, offset: 0, ...span },
-    { scope: 'crm', object: 'Order', offset: 0, ...span }, { scope: 'crm', object: 'Order', offset: 1, ...span }])
+    { scope: 'crm', object: 'Order', offset: 0, ...span }, { scope: 'inbox', offset: 0, ...span },
+    { scope: 'crm', object: 'Order', offset: 1, ...span }])
   expect(second.scope).toEqual(first.scope)
   const entries = workspaceEntries(sources, [first, second], 'UTC')
   expect(entries).toHaveLength(2)
