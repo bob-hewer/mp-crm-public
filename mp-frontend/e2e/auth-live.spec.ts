@@ -294,7 +294,10 @@ async function checkTaskMenu(page: Page, marker: string) {
     const saved = tab.waitForResponse('**/workspace/preferences')
     await tab.getByRole('menuitem', { name: folder, exact: true }).click()
     expect((await saved).status()).toBe(200)
+    const collapsed = tab.waitForResponse('**/workspace/preferences')
     await button(tab, true, folder).click()
+    expect((await collapsed).status()).toBe(200)
+    await expect(button(tab, true, folder)).toHaveAttribute('aria-expanded', 'false')
     await expect(button(tab, true, list)).toBeHidden()
   }
   try {
@@ -330,6 +333,8 @@ async function checkTaskMenu(page: Page, marker: string) {
     await placePersonal(peer, invitation, guestFolder)
     await page.reload()
     await peer.reload()
+    await expect(button(page, true, personal)).toHaveAttribute('aria-expanded', 'false')
+    await expect(button(peer, true, guestFolder)).toHaveAttribute('aria-expanded', 'false')
     await expect(button(page, true, guestFolder)).toHaveCount(0)
     await expect(button(peer, true, personal)).toHaveCount(0)
     await button(page, true, personal).click()
