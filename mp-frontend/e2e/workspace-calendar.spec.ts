@@ -770,9 +770,10 @@ test('a click in the object calendar opens one private draft at local time and c
   await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: { scope, items: [], sources: [{}] } }))
   await page.route('**/api/web/records/Meeting/layouts/*', route => route.fulfill({ status: 404 }))
   const writes: string[] = []
-  const draft = { id, revision: 1, values: {} }
+  let draft = { id, revision: 1, values: {} }
   await page.route('**/api/web/records/Meeting/drafts**', route => {
     const request = route.request()
+    if (request.method() === 'POST') draft = { id: crypto.randomUUID(), revision: 1, values: {} }
     if (request.method() !== 'GET') writes.push(request.method())
     if (request.method() === 'PATCH') {
       draft.revision++
@@ -791,6 +792,7 @@ test('a click in the object calendar opens one private draft at local time and c
   expect(draft.values).toEqual({ start: '2026-02-18T18:00:00.000Z', end: '2026-02-18T18:50:00.000Z' })
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page).toHaveURL('/crm/Meeting')
+  await expect(panel).toHaveCount(0)
   await expect(page.locator('.calendar-event')).toHaveCount(0)
   expect(writes).toEqual(['POST', 'PATCH'])
   // A short horizontal drag begins and ends in the same slot. FullCalendar
@@ -800,6 +802,7 @@ test('a click in the object calendar opens one private draft at local time and c
   await page.mouse.move(x + width / 2 + 10, y + height / 2, { steps: 4 })
   await page.mouse.up()
   await expect(panel.locator('[data-card-title]').getByRole('textbox')).toBeVisible()
+  await expect(page).toHaveURL('/crm/Meeting/draft/' + draft.id)
   expect(writes).toEqual(['POST', 'PATCH', 'POST', 'PATCH'])
 })
 
