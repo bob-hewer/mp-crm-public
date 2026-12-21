@@ -28,6 +28,18 @@ func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 		!optionalText(body, "weekStart", &q.WeekStart) || !optionalText(body, "from", &q.From) || !optionalText(body, "to", &q.To) {
 		return q, records.ErrInvalid
 	}
+	criteria := make(map[string]any)
+	for _, key := range []string{"filter", "search"} {
+		if value, ok := body[key]; ok {
+			criteria[key] = value
+			delete(body, key)
+		}
+	}
+	selection, err := decodeQuery(criteria, false)
+	if err != nil {
+		return q, err
+	}
+	q.Filter, q.Search = selection.Filter, selection.Search
 	for key, v := range body {
 		if key == "measure" {
 			item, _ := v.(map[string]any)

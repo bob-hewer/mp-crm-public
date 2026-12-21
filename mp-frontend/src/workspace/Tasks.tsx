@@ -30,6 +30,8 @@ import { savedDisplay, useViewDisplayWrites } from './useViewDisplayWrites'
 import { taskBoardViewKey, type ViewSettings, usePersonalDocument, useRecordImage, useViewSettings, type WorkspacePreferences } from './record-view-settings'
 import { calendarFields, taskCalendarSource } from './calendar-model'
 import { ListQueries } from './local-search'
+import { useListActions } from './Actions'
+import { useTaskFilters } from './useTaskFilters'
 import { listAccessLost, ListViewport } from './ListViewport'
 import { ListLine, useListGrouping } from './ListLine'
 import { ListSettings } from './ListSettings'
@@ -97,7 +99,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const fixedGroup = view === 'assignee' ? 'assignee' : view === 'week' ? 'deadline' : undefined
   const boardKey = fixedGroup ? 'task:' + view + ':' + scope : taskBoardViewKey(scope, boardSelection?.id)
   const settingsKey = summary || fixedGroup ? boardKey : 'board'
-  const catalogViews = useSavedViews('Task', view === 'board' && !!scoped)
+  const catalogViews = useSavedViews('Task', !!scoped)
   const writes = useViewDisplayWrites('Task', csrfToken)
   const definition = view === 'board' ? catalogViews.data?.items.find(item => item.taskBoard === boardKey) : undefined
   const pending = definition && writes.drafts.get(definition.id)
@@ -151,6 +153,13 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   }
   const available = choices.filter(option => option.enabled && !active.includes(option.id))
   const timeline = selected === 'gantt' || selected === 'planning'
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
+  const calendarBar = selected === 'calendar' || timeline
+  const filters = useTaskFilters({ dark, csrfToken, schema: scoped, catalog: catalogViews, view: scope + '.' + selected,
+    calendarRef: calendarBar ? setToolbar : undefined,
+    delegate: preferences?.read.data?.adminActions?.sharedFilters?.includes('update') === true })
+  const workflows = useListActions({ dark, csrfToken, schema: scoped, ready: !!scoped })
+  const { criteria } = filters
   const dates = scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
   const slots = listSettings.listFields
   const related = useRelatedFields(scoped, selected === 'list' ? listSlots(slots) : [])
@@ -173,13 +182,13 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   }, [listSchema, timeline, selected, listSettings, image])
   const editor = useTaskEditor({ dark, csrfToken, fields: projection?.fields })
   const result = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'task-workspace', subject, scope, dates, projection, timeline], initialPageParam: 0,
-    enabled: (selected === 'list' || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending && !related.loading &&
+    ...quiet, queryKey: ['crm', 'task-workspace', subject, scope, dates, projection, timeline, criteria], initialPageParam: 0,
+    enabled: !filters.blocked && (selected === 'list' || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending && !related.loading &&
       !(showImage && preview.pending),
     queryFn: async ({ pageParam: offset, signal }) => {
       if (!source && !byList && !scopes.includes(scope)) throw new RecordRequestError(404)
       const selection = source ? { scope: 'crm', object: source.object } : byList ? { scope: 'list', id: scope } : { scope }
-      const body = { ...selection, ...dates, ...projection, limit: 50, offset, includeTotal: timeline && offset === 0 || undefined }
+      const body = { ...selection, ...dates, ...criteria, ...projection, limit: 50, offset, includeTotal: timeline && offset === 0 || undefined }
       const page = taskPage.parse(await request('tasks/query', { method: 'POST', csrfToken, body }, signal))
       if (page.nextOffset !== undefined && page.nextOffset <= offset) throw new RecordRequestError(409)
       return page
@@ -311,8 +320,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     onReorder: (row: RecordRow, siblings: readonly RecordRow[], index: number, parent?: RecordRow) =>
       plan.propose(order.change(row, siblings, index, parent)),
   } : { readOnly: true as const, hierarchy }
-  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
-  const calendarBar = selected === 'calendar' || timeline
+  if (filters.blocked) return filters.blocked
   const addItems = available.map(({ id, label, icon: Icon }) =>
     ({ id, label, icon: <Icon />, onClick: () => addView(id) }))
   const viewCommands = commandGroups<ActionMenuEntry>(
@@ -349,12 +357,14 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   }
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-    <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} calendarRef={calendarBar ? setToolbar : undefined}
-      label={t('tasks')} reveal={selected} endActions={selected === 'list' && !source ? createAction : undefined}
+    <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} tools={workflows.buttons}
+      label={t('tasks')} reveal={selected} endActions={!source ? createAction : undefined}
       menu={viewCommands.length ? { label: t('viewOptions'), items: viewCommands } : undefined}>
       <ViewTab ref={tabTarget('list')} active={selected === 'list'} value="list" name={text('list')} icon={IconList} />
       {tabs.map(({ id, label, icon }) => <ViewTab key={id} ref={tabTarget(id)} active={selected === id} value={id} name={label} icon={icon} />)}
     </ViewTabList>
+    {filters.toolbar}
+    {workflows.controls}
     {scopeChange.isError && <Alert dark={dark} tone="error" title={problem(scopeChange.error)} />}
     {!!pending?.error && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(pending.error)}
       onClick={async () => { await catalogViews.refetch(); writes.discard(pending.value.id) }} />}
@@ -395,7 +405,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       <CalendarToolbarContext value={calendarBar ? toolbar : undefined}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {boardTab ? <TaskBoards key={scope + selected} fixedGroup={fixedGroup} dark={dark} csrfToken={csrfToken} schema={descriptor}
-            scope={scope} weekStart={weekStart} open={id => open(id, 'board')} catalog={catalog} initial={canCreate ? initial : undefined}
+            scope={scope} criteria={criteria} weekStart={weekStart} open={id => open(id, 'board')} catalog={catalog} initial={canCreate ? initial : undefined}
             createInLane={canCreate && createInLane ? values => createInLane({ ...initial, ...values }) : undefined}
             onSelection={setBoardSelection} options={stored || summary || fixedGroup ? boardSettings : personal.tabs.board}
             boardSettings={id => stored && taskBoardViewKey(scope, id) === boardKey ? boardSettings : personal.tabs[taskBoardViewKey(scope, id)]}
@@ -404,7 +414,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
             selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
               <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={id => open(id, 'calendar')}
                 createAt={canCreate && createAt ? values => createAt({ ...initial, ...values }) : undefined}
-                calendarKey={'tasks.' + scope} taskScope={scope} options={personal.tabs.calendar} /> :
+                calendarKey={'tasks.' + scope} taskScope={scope} criteria={criteria} options={personal.tabs.calendar} /> :
             loadState ?? <TaskGantt key={scope + selected} scope={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
               catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}
               total={pages[0]?.total} more={result.hasNextPage ? more : undefined} />}
@@ -419,7 +429,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       {plan.feedback}
       {completion.failure && <TaskTransitionAlert {...completion.failure} dark={dark} csrfToken={csrfToken} open={open} />}
       {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
-      {loadState ?? <ListViewport scroll={memory?.tasks} criteria={hashKey([memory?.entry, scope, descriptor?.revision, dates, projection])}
+      {loadState ?? <ListViewport scroll={memory?.tasks} criteria={hashKey([memory?.entry, scope, descriptor?.revision, dates, projection, criteria])}
         key={'list:' + scope} dark={dark} pages={pages.length} loading={result.isFetching}
         error={result.isFetchNextPageError ? result.error : undefined} more={result.hasNextPage ? more : undefined}>
         {(!assignments || !!rows.length) && <RecordList {...listProps} grouping={grouping} workspace compactTree onRowOpen={openTask} label={t('tasks')} emptyLabel={text('empty')}

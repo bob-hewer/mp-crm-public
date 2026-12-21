@@ -1054,8 +1054,8 @@ test('imported table defaults and creation form use the current schema', async (
   const bounds = (await frame.boundingBox())!
   expect(bounds.y + bounds.height).toBeCloseTo(panel.y + panel.height, 0)
   expect(bounds.y + bounds.height).toBeLessThan(box.y + box.height - 5)
-  const tabs = (await page.locator('[data-shell=views]').boundingBox())!
-  expect(bounds.y).toBe(tabs.y + tabs.height + 5)
+  const filters = (await page.locator('[data-shell=filters]').boundingBox())!
+  expect(bounds.y).toBe(filters.y + filters.height + 5)
   for (const side of ['left', 'right']) {
     await expect(frame).toHaveCSS('border-top-' + side + '-radius', '8px')
     await expect(frame).toHaveCSS('border-bottom-' + side + '-radius', '8px')
@@ -2655,7 +2655,7 @@ test('quick filters combine saved conditions without changing columns and save o
   await page.getByRole('button', { name: 'View options' }).click()
   await expect(page.getByRole('menuitem', { name: 'Save view' })).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Filter applied', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const modal = page.getByRole('dialog')
   await modal.getByRole('button', { name: 'Save as…' }).click()
   await modal.getByRole('textbox', { name: 'Filter name' }).fill('Paired')
@@ -2697,7 +2697,7 @@ test('a shared filter delegate saves only a filter and cannot edit a shared view
   await expect(page.getByRole('menuitemcheckbox', { name: 'Shared' })).toHaveCount(0)
   for (const name of ['Save view', 'Update view', 'Delete view']) await expect(page.getByRole('menuitem', { name })).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Filter applied', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const modal = page.getByRole('dialog')
   await modal.getByRole('button', { name: 'New smart filter' }).click()
   await modal.getByRole('textbox', { name: 'Filter name' }).fill('Team filter')
@@ -3651,7 +3651,7 @@ test('uses Shell navigation, menu sizing and view tabs directly in the authentic
   await expect(page.locator('[data-shell=header]')).toHaveCount(0)
   expect((await views.boundingBox())!.y).toBe(0)
   await expect(views.getByRole('button', { name: 'New record' })).toBeVisible()
-  await expect(views.getByRole('button', { name: 'Search', exact: true })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Filters and search' }).getByRole('button', { name: 'Search', exact: true })).toBeVisible()
   await expect(rail.getByRole('button', { name: 'Notifications' })).toBeVisible()
   await menu.getByRole('button', { name: 'Collapse menu' }).click()
   await expect(menu).toHaveCSS('width', '48px')
@@ -3703,7 +3703,7 @@ test('dynamic filter combines the current user with a saved comparison to a rela
   })
   await page.goto('/crm/Order')
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Filter' })
   const value = modal.getByRole('group', { name: 'Value', exact: true })
   const fx = value.getByRole('button', { name: 'Expression mode' })
@@ -3754,7 +3754,7 @@ test('Russian filter labels distinguish dates from numbers and keep compact grou
     },
   } }))
   await page.goto('/crm/Order')
-  await page.getByRole('button', { name: 'Фильтр', exact: true }).click()
+  await page.getByRole('button', { name: 'Фильтры', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Фильтр' })
   const choose = async (label: string, value: string) => {
     await modal.getByRole('combobox', { name: label, exact: true }).last().click()
@@ -3803,7 +3803,7 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
     })
   })
   await page.goto('/crm/Order')
-  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Filter' })
   async function choose(label: string, value: string) {
     await modal.getByRole('combobox', { name: label, exact: true }).last().click()
@@ -3859,7 +3859,7 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
       { field: 'lines.name', op: 'notContains', value: 'Draft' }] },
   ] }
   await expect.poll(() => filter).toEqual(expected)
-  await page.getByRole('button', { name: 'Filter applied', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   await expect(modal.getByRole('combobox', { name: 'Value' }).nth(1)).toHaveValue('Lines.Artist.Plays')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(() => modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -3894,7 +3894,7 @@ test('filter switches between the literal, a compatible field and two independen
   })
   await page.goto('/crm/Order')
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Filter' })
   const operands = modal.locator('[data-field-type=dynamicFilter]')
   const lhs = operands.first()

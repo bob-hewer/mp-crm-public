@@ -2,7 +2,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { useMutation } from '@tanstack/react-query'
 import {
   IconCalendarMonth, IconChartBar, IconChecks, IconFilter, IconLayoutKanban, IconList, IconPhoto,
-  IconPencil, IconPlus, IconTable, IconX,
+  IconPencil, IconPlus, IconSortAscending, IconTable, IconX,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -14,7 +14,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
 import { CalendarToolbarContext, nextViewName, useViewRename, viewAfterRemoval, ViewTab, ViewTabList, ViewTabMenu } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../ui/SortableViewTab'
-import { LocalSearch } from '../ui/shell/ShellSearch'
+import { ViewQueryToolbar } from './ViewQueryToolbar'
 import { searchLabels, searchTerm } from '../ui/shell/search-data'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
@@ -48,9 +48,9 @@ import { ViewScope } from './ViewScope'
 import { SortDialog, VisibleColumns } from './RecordListDialogs'
 import { DirectoryToolbar } from './SettingsTabs'
 import { ListQueries, useLocalSearch } from './local-search'
-import { PendingRecordList, useViewBarHeight, ViewQueryActions } from './PendingRecordList'
+import { PendingRecordList, useViewBarHeight } from './PendingRecordList'
 import { RecordViewShare } from './RecordViewShare'
-import { SmartFilters, type SmartFilterWrite } from './RecordListFilters'
+import { adjustViews, saveSmartFilter, SmartFilters, toggleFavorite, type SmartFilterWrite } from './RecordListFilters'
 import { useSavedViews, view, type Saved, type Views } from './saved-views'
 import { RecordColors } from './RecordColors'
 import { colorPlan } from './record-colors'
@@ -373,14 +373,8 @@ function RecordViews(props: Props & {
     if (quick.some(item => item.id === id)) setDraft({ ...current, checked: undefined })
   }
   const adjust = useMutation({
-    mutationFn: async (change: { remove: Saved; next?: string } | { preferences: Views['preferences'] }) => {
-      if ('remove' in change) {
-        const { id, version } = change.remove
-        await request(path + '/' + id + '?version=' + version, { method: 'DELETE', csrfToken })
-      } else {
-        await request(path + '/preferences', { method: 'PUT', csrfToken, body: change.preferences })
-      }
-    },
+    mutationFn: (change: { remove: Saved; next?: string } | { preferences: Views['preferences'] }) =>
+      adjustViews(path, csrfToken, change),
     onSettled: async (_, error, change) => {
       confirmRemove(undefined)
       if (!error && 'remove' in change) {
@@ -393,12 +387,7 @@ function RecordViews(props: Props & {
   })
   const save = useMutation({
     mutationFn: async (change: ViewWrite) => {
-      if ('smart' in change) {
-        const { id, ...body } = change.smart
-        return view.parse(await request(id ? path + '/' + id : path, {
-          method: id ? 'PUT' : 'POST', csrfToken, body: { ...body, smartFilter: true },
-        }))
-      }
+      if ('smart' in change) return saveSmartFilter(path, csrfToken, change.smart)
       if ('rename' in change || 'view' in change || 'target' in change) {
         // Updating the name or base filter must not publish the viewer's
         // temporary selection, column layout or order.
@@ -552,8 +541,7 @@ function RecordViews(props: Props & {
   }
   function editBase() { save.reset(); adjust.reset(); show('viewFilter') }
   function favorite(id: string) {
-    const next = favorites.includes(id) ? favorites.filter(key => key !== id) : [...favorites, id]
-    adjust.mutate({ preferences: { ...preferences, favorites: next } })
+    adjust.mutate({ preferences: toggleFavorite(preferences, id) })
   }
   function toggleTabFavorite(id: string) {
     const next = localStars.includes(id) ? localStars.filter(key => key !== id) : [...localStars, id]
@@ -566,7 +554,7 @@ function RecordViews(props: Props & {
       const add = patch.quick.filter(item => !quick.some(prev => prev.id === item.id))
       const keep = (item: Preset) => currentIds.has(item.id) || item.id === reference || item.id === selected?.id
       setTabTags({ ...tabTags, [active]: [...localTags.filter(keep), ...add.filter(addHere)] })
-      setGlobal({ ...global, quick: [...globalTags.filter(keep), ...add.filter(item => !addHere(item))] })
+      setGlobal({ ...global, ...patch, quick: [...globalTags.filter(keep), ...add.filter(item => !addHere(item))] })
     } else setGlobal({ ...global, ...patch })
     change({ checked: undefined })
   }
@@ -584,8 +572,8 @@ function RecordViews(props: Props & {
     save={(smart, done) => save.mutate({ smart }, { onSuccess: done })}
     remove={(remove, done) => adjust.mutate({ remove }, { onSuccess: done })}
     close={() => { if (!busy) { save.reset(); adjust.reset(); close() } }}
-    value={global.filter} active={globalTags} baseFilter={baseFilter}
-    apply={(filter, quick) => { setGlobal({ filter, quick }); change({ checked: undefined }) }}
+    value={global.filter} active={quick} baseFilter={baseFilter}
+    apply={(filter, quick = []) => changeFilters({ filter, quick })}
     tab={inTab ? { source: selected, filterId: reference, required: !!selected && selected.scope === 'shared' && !canCreateShared,
       save: filter => { if (selected) save.mutate({ view: selected, filter }) }, select: setReference } : undefined} />
   if (reference && !referenced) return <div className="flex flex-wrap items-center gap-2 shell-inset">
@@ -620,6 +608,8 @@ function RecordViews(props: Props & {
   const sortable = !!(rows || presentation === 'board') &&
     (!!order?.length || valueFields(schema).some(key => schema.fields[key].attributes.some(attr => attr.sortable)))
   if (canQuery) {
+    if (sortable) displayCommands.push({ id: 'sortOrder', label: t('sortOrder'), icon: <IconSortAscending />,
+      onClick: () => show('sort') })
     if (canEditBase) displayCommands.push({ id: 'viewFilter', label: t('viewFilter'), icon: <IconFilter />,
       disabled: busy, onClick: editBase })
     if (selected) {
@@ -689,13 +679,10 @@ function RecordViews(props: Props & {
   // Tables expose checkboxes directly. Lists and galleries need an explicit
   // selection mode so opening a record remains the default row action.
   const toggleSelection = canQuery && rows && rows !== 'table' && (exchange || bulk || workflows.canSelect || checked)
-  const viewActions = (canQuery || rowExchange || props.createAction) && <>
+  const viewActions = (toggleSelection || rowExchange || props.createAction) && <>
     {toggleSelection && <ButtonControl label={t(checked ? 'stopSelecting' : 'selectRows')} iconOnly
       leading={checked ? <IconX /> : <IconChecks />} appearance={action}
       onClick={() => change({ checked: checked ? undefined : { items: new Map() } })} />}
-    {canQuery && <ViewQueryActions dark={dark} filterActive={!!filter} sortable={sortable} open={show}
-      search={<LocalSearch key={key} dark={dark} locale={locale}
-        value={typed} onSearch={searchView} />} />}
     {rowExchange && <ExchangeActions t={labels} dark={dark} onImport={rowExchange.onImport} onExport={rowExchange.onExport} />}
     {props.createAction}
   </>
@@ -734,16 +721,19 @@ function RecordViews(props: Props & {
           label={item.label || item.object} status={setStatus} checked={checked} check={checked =>
             change({ checked: rows === 'table' && !checked.all && !checked.items.size ? undefined : checked })} />}
     </>
-  const panel = <CalendarToolbarContext value={presentation === 'calendar' ? toolbar : undefined}>{content}</CalendarToolbarContext>
+  const panel = <CalendarToolbarContext value={canQuery && presentation === 'calendar' ? toolbar : undefined}>{content}</CalendarToolbarContext>
   const inset = rows === 'list' ? 'shell-list' : 'shell-inset shell-inset-top'
   const panelStyle = `${inset} flex min-h-0 min-w-0 flex-1 flex-col outline-none`
   const body = <>
     {invalidSearch === key && <Alert tone="warning" dark={dark} title={searchLabels(locale)('limit')}
       dismiss={{ label: t('close'), onClick: () => setInvalidSearch(undefined) }} />}
-    {canQuery && <FilterTags dark={dark} schema={schema} active={quick} value={global.filter}
-      baseFilter={baseFilter} editBase={canEditBase ? editBase : undefined}
-      favorites={[...new Set([...favorites, ...localStars])].flatMap(id => presets.filter(item => item.id === id))}
-      edit={() => show('filter')} change={changeFilters} />}
+    {canQuery && <ViewQueryToolbar dark={dark} calendarRef={presentation === 'calendar' ? setToolbar : undefined}
+      query={{ key, filtered: !!filter, open: () => show('filter'), search: typed, onSearch: searchView }}>
+      <FilterTags toolbar dark={dark} schema={schema} active={quick} value={global.filter}
+        baseFilter={baseFilter} editBase={canEditBase ? editBase : undefined}
+        favorites={[...new Set([...favorites, ...localStars])].flatMap(id => presets.filter(item => item.id === id))}
+        edit={() => show('filter')} change={changeFilters} />
+    </ViewQueryToolbar>}
     {!unavailable && workflows.controls}
     {!unavailable && decoration.invalid && <Alert dark={dark} tone="warning" title={t('invalidColor')} />}
     {remove && editable && selected?.id === remove.id && remove.version === selected.version && <MessageDialog open dark={dark}
@@ -803,8 +793,7 @@ function RecordViews(props: Props & {
   return <Tabs.Root value={active} onValueChange={select} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <SortableViewTabs moveTab={moveTab}>
       <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" label={t('views')} reveal={active} tools={!unavailable && workflows.buttons} endActions={viewActions}
-        calendarRef={presentation === 'calendar' ? setToolbar : undefined} dark={dark}
-        overflow={overflow} menu={menu}>
+        dark={dark} overflow={overflow} menu={menu}>
         {visible.map((tab, index) => <SortableViewTab key={tab.value} {...tab}
           index={index} moveTab={moveTab} active={active === tab.value} editor={rename.editor} />)}
         {unavailable && <ViewTab value={active} active name={t('missingView')} />}

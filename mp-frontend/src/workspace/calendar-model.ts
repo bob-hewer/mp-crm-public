@@ -232,7 +232,7 @@ async function taskWindow(source: Source, { index, limit, offset = 0 }: Stream, 
     : value.startsWith('crm-') ? { scope: 'crm', object: value.slice(4) } : { scope: 'list', id: value }
   const fields = [source.startField, source.endField, source.durationField, source.allDayField, source.titleField, source.colorField]
     .filter(field => field !== undefined)
-  const body = { ...selection, fields, limit, offset, from: range.start.toISOString(), to: range.end.toISOString() }
+  const body = { ...selection, ...source.criteria, fields, limit, offset, from: range.start.toISOString(), to: range.end.toISOString() }
   const result = taskPage.parse(await request('tasks/query', { method: 'POST', body, csrfToken }, signal))
   if (result.nextOffset !== undefined && result.nextOffset <= offset) throw new RecordRequestError(409)
   const key = source.allDayField

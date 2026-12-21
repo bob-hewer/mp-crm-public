@@ -47,6 +47,8 @@ func taskSchemas() map[string]obj {
 		}, "items"),
 		"TaskContext": object(obj{"id": id, "version": version, "object": text, "recordId": id, "remove": obj{"type": "boolean"}}, "id", "version", "object", "recordId", "remove"),
 		"TaskQuery": object(obj{
+			"filter":        ref("QueryFilter"),
+			"search":        obj{"type": "string", "minLength": 1, "maxLength": 256, "description": "Case-insensitive substring of the readable task title. Whitespace alone is invalid."},
 			"fields":        obj{"type": "array", "items": text, "uniqueItems": true, "maxItems": 1000, "description": "Logical Task fields. Omit for all readable values, use [] for no direct values."},
 			"relatedFields": ref("RelatedFields"),
 			"includeAvatar": obj{"type": "boolean", "default": true, "description": "Include authorized avatar thumbnails."},
