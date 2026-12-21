@@ -214,7 +214,11 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 		}
 		var edit workflows.ActionEdit
 		raw, err := json.Marshal(body)
-		if len(body) != 3 || body["revision"] == nil || body["settings"] == nil || err != nil || jsonv2.Unmarshal(raw, &edit, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
+		if body["revision"] == nil || body["settings"] == nil || err != nil || jsonv2.Unmarshal(raw, &edit, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
+			return Result{}, records.ErrInvalid
+		}
+		// A standalone action omits both legacy target fields entirely.
+		if len(body) > 3 || len(body) == 3 && edit.Process == "" && edit.OutgoingID == "" {
 			return Result{}, records.ErrInvalid
 		}
 		action, err := repo.SaveAction(ctx, p, path.ID, edit)
@@ -393,7 +397,7 @@ var workflowMembers = jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, dst any
 // identifiers and zero limits before those distinctions are lost on save.
 func checkWorkflowMembers(def map[string]any, typed workflows.Definition) error {
 	trigger, _ := def["trigger"].(map[string]any)
-	if trigger["webhookKey"] == "" || def["compensation"] == "" {
+	if trigger["webhookKey"] == "" || def["compensation"] == "" || def["actionKey"] == "" {
 		return records.ErrInvalid
 	}
 	if !completePosition(def["triggerPosition"]) {

@@ -194,7 +194,7 @@ The active metadata catalog keeps separate policies for [storage purposes](../..
 | `admin/audit` | `read` opens the [cross-object audit log](GO_HISTORY.md#administrative-audit). Each entry still requires record and history access. |
 | `admin/storage` | A role can be granted `read` for connection and assignment settings and `update` to change them. Responses never include connection credentials. |
 | `admin/crm`, `admin/tasks` | General receives both module entry grants. Each module has an independent `read` action. |
-| `admin/actions` | `read`, `create` and `update` govern [manual action settings](GO_WORKFLOWS.md#editing-and-running-in-the-browser). Graph editors also need the corresponding action grant to add or change a manual launch option. |
+| `admin/actions` | `read`, `create` and `update` govern [manual action settings](GO_WORKFLOWS.md#editing-and-running-in-the-browser). Selecting or changing a standalone action on a graph requires `actions.read` and `actions.update`. These grants also apply when publishing or withdrawing a subscribed graph and when saving, switching or deleting a subscribed [outgoing rule](GO_WEBHOOKS.md#named-actions). Creating an action in the trigger editor additionally needs `actions.create`. |
 | `admin/automations` | `read` exposes complete workflow drafts. `create` starts a draft and `update` edits an existing one. |
 | `admin/triggers`, `admin/webhooks` | [Publishing or deactivating a workflow](GO_WORKFLOWS.md#publish-a-process) requires `automations.read`, `automations.update` and `triggers.update`. A live or newly activated inbound webhook also requires `webhooks.update`. |
 | `admin/apiKeys` | `read` lists [keys](INTEGRATIONS.md#api-key-lifecycle), `create` issues a key and `update` rotates or revokes one. |

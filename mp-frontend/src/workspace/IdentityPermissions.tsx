@@ -4,9 +4,9 @@ import { useLayoutEffect, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { SettingsDialog } from '../ui/SettingsDialog'
+import { ChangesDialog, SettingsDialog } from '../ui/SettingsDialog'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { useSettingsDraft } from './AutosaveNavigation'
@@ -120,9 +120,11 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
   // Browser history goes through the workspace's dirty-form confirmation.
   // The editor's own arrow and Escape use the standard dialog confirmation.
   useSettingsDraft(dirty, save.isPending)
+  const submit = () => save.mutate()
+  const disabled = !dirty || locked || conflict
   return <SettingsDialog dark={dark} title={title} onClose={close} busy={save.isPending} dirty={dirty} fullScreen
-    actions={!readOnly && <ButtonControl appearance={primary} label={b('save')} onClick={() => save.mutate()}
-      disabled={!dirty || locked || conflict} />}>
+    onSave={readOnly || conflict ? undefined : submit} saveDisabled={disabled}
+    actions={!readOnly && <ButtonControl appearance={primary} label={b('save')} onClick={submit} disabled={disabled} />}>
     <Tabs.Root value={section} className="@container grid min-w-0 grid-cols-1 gap-3" onValueChange={select}>
       <ViewTabList label={title} variant="pill" dark={dark}>
         {sections.map(name => <ViewTab key={name} value={name} name={label(name)} active={section === name} />)}
@@ -145,9 +147,7 @@ function RoleEditor({ dark, title, close, initial, readOnly: delegated, roleKey,
       </Tabs.Panel>)}
     </Tabs.Root>
     {(save.isError || changed) && <Failure dark={dark} error={changed ? new RecordRequestError(409) : save.error} reload={() => prompt(true)} />}
-    {discard && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
-      cancelLabel={t('cancel')} onClose={() => prompt(false)}
-      confirm={{ label: b('discard'), onClick: reload }} />}
+    {discard && <ChangesDialog dark={dark} onClose={() => prompt(false)} onDiscard={reload} />}
   </SettingsDialog>
 }
 

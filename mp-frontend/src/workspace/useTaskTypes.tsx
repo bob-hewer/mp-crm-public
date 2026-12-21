@@ -177,6 +177,6 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
     {types.hasNextPage && <ButtonControl label={t('more')} appearance={action}
       disabled={types.isFetching} onClick={() => void types.fetchNextPage()} />}
   </div>
-  return { content, editing: !!editing, dirty, busy: save.isPending, submit, close,
+  return { content, editing: !!editing, dirty, busy: save.isPending, submit, disabled, close,
     actions: editing && <ButtonControl type="submit" label={text(creating ? 'create' : 'save')} appearance={{ ...primary, size: 'md' }} disabled={disabled} /> }
 }

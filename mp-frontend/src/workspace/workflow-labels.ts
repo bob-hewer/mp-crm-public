@@ -5,7 +5,7 @@ import { stepTitle, type Definition, type Graph, type Location, type Step } from
 type Translate = (key: string) => string
 
 const issueLabels: Record<string, string> = {
-  process: 'publishChildFirst', result: 'returnValue', destination: 'pickDestination',
+  actionKey: 'action', process: 'publishChildFirst', result: 'returnValue', destination: 'pickDestination',
   'http.origin': 'httpOrigin', 'http.url': 'httpURL', 'http.bodyMode': 'httpBodyMode',
   'http.bodyFields': 'httpFields', 'http.rawBody': 'httpRawBody', 'http.body': 'httpBody',
   'http.bodyEntries': 'httpProperties', 'http.headers': 'missingHeaders', 'http.headerEntries': 'missingHeaders',

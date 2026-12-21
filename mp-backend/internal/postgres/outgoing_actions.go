@@ -13,9 +13,10 @@ import (
 )
 
 const outgoingLaunches = recordNamespace + ".outgoing_launches"
+const actionTargetCheck = "CONSTRAINT workflow_actions_target CHECK (process IS NULL OR outgoing_id IS NULL)"
 
-// An action has one fixed target in the shared namespace. Receipts outlive
-// both the rule and its action so replay cannot reach a replacement target.
+// Legacy fixed targets retain their foreign keys. Standalone actions have
+// neither target and can be referenced by independently configured triggers.
 func checkOutgoingActions(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=$1::regclass AND attname='outgoing_action_store' AND NOT attisdropped)`, accountRegistration).Scan(&installed); err != nil {
@@ -27,7 +28,7 @@ func checkOutgoingActions(ctx context.Context, tx pgx.Tx, migrate bool) error {
 		}
 		if _, err := tx.Exec(ctx, `ALTER TABLE `+workflowActions+` ALTER COLUMN process DROP NOT NULL,
     ADD COLUMN outgoing_id uuid REFERENCES `+outgoingRules+` ON DELETE CASCADE,
-    ADD CHECK ((process IS NULL) <> (outgoing_id IS NULL));
+    ADD `+actionTargetCheck+`;
     CREATE INDEX workflow_actions_outgoing ON `+workflowActions+`(outgoing_id) WHERE outgoing_id IS NOT NULL;
     CREATE TABLE `+outgoingLaunches+` (
      id uuid PRIMARY KEY, rule_id uuid NOT NULL, version bigint NOT NULL,
@@ -46,8 +47,30 @@ func checkOutgoingActions(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	if !valid {
 		return errors.New("outgoing action receipts were lost or replaced")
 	}
-	_, err := tx.Exec(ctx, "SELECT a.outgoing_id,r.rule_id,r.version,r.frame,r.settings FROM "+workflowActions+" a,"+outgoingLaunches+" r LIMIT 0")
-	return err
+	if _, err := tx.Exec(ctx, "SELECT a.outgoing_id,r.rule_id,r.version,r.frame,r.settings FROM "+workflowActions+" a,"+outgoingLaunches+" r LIMIT 0"); err != nil {
+		return err
+	}
+	// Upgrade only the original exclusive-or check. A missing or changed
+	// invariant on an installed store is not evidence of an older version.
+	var prior, current bool
+	if err := tx.QueryRow(ctx, `SELECT
+		EXISTS (SELECT FROM pg_constraint WHERE conrelid=$1::regclass AND conname='workflow_actions_check'
+			AND contype='c' AND convalidated AND pg_get_expr(conbin,conrelid)='((process IS NULL) <> (outgoing_id IS NULL))'),
+		EXISTS (SELECT FROM pg_constraint WHERE conrelid=$1::regclass AND conname='workflow_actions_target'
+			AND contype='c' AND convalidated AND pg_get_expr(conbin,conrelid)='((process IS NULL) OR (outgoing_id IS NULL))')`, workflowActions).Scan(&prior, &current); err != nil {
+		return err
+	}
+	if prior == current {
+		return errors.New("invalid workflow action target constraint")
+	}
+	if prior {
+		if !migrate {
+			return migrationNeeded("standalone workflow actions")
+		}
+		_, err := tx.Exec(ctx, "ALTER TABLE "+workflowActions+" DROP CONSTRAINT workflow_actions_check, ADD "+actionTargetCheck)
+		return err
+	}
+	return nil
 }
 
 func checkOutgoingTarget(rule integrations.OutgoingRule, settings workflows.ActionSettings) error {

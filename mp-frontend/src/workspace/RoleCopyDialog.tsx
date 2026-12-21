@@ -47,9 +47,10 @@ export function RoleCopyDialog({ dark, csrfToken, source, revision, close, open 
   const taken = roleKey === source.key || roleKey === 'general' ||
     copy.error instanceof RecordRequestError && copy.error.code === 'role_key_taken'
   const ready = !!title && !!roleKey && !invalid && !taken
+  const submit = () => { if (ready) copy.mutate() }
   return <SettingsDialog dark={dark} title={text('copyRole') + ' · ' + source.title} onClose={close}
     dirty={!!name || !!key} busy={copy.isPending} cancelLabel={t('cancel')}
-    onSubmit={() => { if (ready) copy.mutate() }}
+    onSubmit={submit} onSave={submit} saveDisabled={!ready}
     actions={<ButtonControl appearance={primary} type="submit" label={text('createCopy')} disabled={!ready} />}>
     <p className="text-sm text-muted">{text('copyRoleHint')}</p>
     <TextEntry dark={dark} label={text('name')} value={name} change={rename} />

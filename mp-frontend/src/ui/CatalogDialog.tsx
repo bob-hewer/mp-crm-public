@@ -296,6 +296,7 @@ export function CatalogDialog({ identityRef, source, dark, creating, system, rea
   }
   const cells = 'grid min-w-0 grid-cols-1 gap-2.5 @min-[26rem]:grid-cols-2'
   return <SettingsDialog dark={dark} title={title} dirty={!readOnly && (edited || blocked)} busy={saving} onClose={onClose}
+    onSave={readOnly || onReload ? undefined : submit} saveDisabled={cannotSave}
     cancelLabel={readOnly ? undefined : t('cancel')} actions={!readOnly && <>
       {onReload && <ButtonControl label={t('reload')} appearance={{ ...action, size: 'md' }} onClick={onReload} />}
       <ButtonControl label={b('saveList')} appearance={primary} disabled={cannotSave} onClick={submit} />

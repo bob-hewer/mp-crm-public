@@ -278,6 +278,11 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 		if err := input.ApplySaved(rule); err != nil {
 			return err
 		}
+		if rule.ActionKey != "" || input.ActionKey != "" {
+			if err := t.subscriptionGrant(); err != nil {
+				return err
+			}
+		}
 		next := pub.next(actor, rule, input)
 		rule.RuleSettings = input
 		rule.Revision++
@@ -285,10 +290,26 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 			if err := t.validateOutgoing(rule, r.workflowRequests); err != nil {
 				return err
 			}
+			if rule.ActionKey != "" {
+				settings, err := t.subscriptionSettings(rule.ActionKey)
+				if err != nil {
+					return err
+				}
+				if err := checkOutgoingSubscriber(settings, rule); err != nil {
+					return err
+				}
+			}
 		}
 		return r.storeOutgoing(t, rule, pub, next, previousStart)
 	})
 	return rule.Redacted(), err
+}
+
+// Discover subscriptions without opening every rule's sealed request.
+// Keep the command and response shapes independent of the storage layout.
+type storedOutgoingTrigger struct {
+	workflows.Trigger
+	ActionKey string `json:"actionKey,omitempty"`
 }
 
 func (r *RecordRepository) storeOutgoing(t *recordTx, rule integrations.OutgoingRule, pub, next outgoingPublication, previousStart string) error {
@@ -306,7 +327,8 @@ func (r *RecordRepository) storeOutgoing(t *recordTx, rule integrations.Outgoing
    additional_started=CASE WHEN additional_since IS NOT DISTINCT FROM $11 THEN additional_started ELSE clock_timestamp() END
    WHERE id=$1`
 	}
-	_, err = t.Exec(ctx, statement, rule.ID, rule.Revision, next.actor, rule.Label, rule.Active, rule.Object, rule.Scope, rule.Trigger, sealed, next.primary, next.additional, next.trigger)
+	trigger := storedOutgoingTrigger{Trigger: rule.Trigger, ActionKey: rule.ActionKey}
+	_, err = t.Exec(ctx, statement, rule.ID, rule.Revision, next.actor, rule.Label, rule.Active, rule.Object, rule.Scope, trigger, sealed, next.primary, next.additional, next.trigger)
 	if err != nil {
 		return err
 	}
@@ -335,9 +357,13 @@ func (r *RecordRepository) DeleteOutgoing(ctx context.Context, p access.Principa
 		if err := t.outgoingAccess("update"); err != nil {
 			return err
 		}
-		tag, err := t.Exec(ctx, "DELETE FROM "+outgoingRules+" WHERE id=$1 AND revision=$2", id, revision)
-		if err == nil && tag.RowsAffected() != 1 {
+		var subscribed bool
+		err := t.QueryRow(ctx, "DELETE FROM "+outgoingRules+" WHERE id=$1 AND revision=$2 RETURNING trigger ? 'actionKey'", id, revision).Scan(&subscribed)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return records.ErrConflict
+		}
+		if err == nil && subscribed {
+			return t.subscriptionGrant()
 		}
 		return err
 	})

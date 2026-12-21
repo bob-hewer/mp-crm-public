@@ -135,6 +135,9 @@ func TestWorkflowDraftShape(t *testing.T) {
 	// Empty editors, incomplete actions and unresolved targets are valid drafts.
 	for _, raw := range []string{
 		`{"nodes":{}}`,
+		`{"nodes":{},"actionKey":"check"}`,
+		`{"nodes":{},"button":{"placement":"toolbar"}}`,
+		`{"nodes":{},"button":{"placement":"menu"}}`,
 		`{"nodes":{"each":{"kind":"foreach","label":"Line items","body":{"start":"","nodes":{}}}}}`,
 		`{"nodes":{"stage":{"kind":"command","next":"missing"}}}`,
 		`{"nodes":{"move":{"kind":"command","delivery":"inline","commands":[{"op":"update","object":"Task","values":{"boardId":{"literal":null}}}]}}}`,
@@ -154,6 +157,10 @@ func TestWorkflowDraftShape(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"nodes":{},"scope":"all"}`,
+		`{"nodes":{},"button":{"placement":"sidebar"}}`,
+		`{"nodes":{},"actionKey":"Invalid"}`,
+		`{"nodes":{},"actionKey":"check","placements":["button"]}`,
+		`{"nodes":{},"actionKey":"check","button":{"label":"Check"}}`,
 		`{"nodes":{},"draftTrigger":"unknown"}`,
 		`{"nodes":{"step":{"kind":"end","result":{"draft":{"kind":"json","source":"["},"literal":true}}}}`,
 		`{"nodes":{"item":{"kind":"end","body":{"nodes":{}}}}}`,

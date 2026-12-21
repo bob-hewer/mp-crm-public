@@ -71,6 +71,8 @@ func (t *recordTx) actionGrant(action string) (bool, error) {
 
 // Until independently edited, an embedded action follows the active graph.
 // A withdrawn process remains configurable from its saved definition.
+// Standalone actions expose their own revision when a visible handler is
+// active. The list never reveals which restricted handlers use an action.
 const actionSource = `WITH targets AS (
 	SELECT d.key,d.revision,d.active,coalesce(v.definition,d.draft) AS target
 	FROM ` + workflowDrafts + ` d LEFT JOIN ` + workflowVersions + ` v ON v.key=d.key AND v.version=d.active
@@ -85,9 +87,15 @@ const actionSource = `WITH targets AS (
 		jsonb_build_object('object',r.object_key,'label',r.label),r.id
 	FROM ` + workflowActions + ` a JOIN ` + outgoingRules + ` r ON r.id=a.outgoing_id
 	WHERE $6
+	UNION ALL
+	SELECT a.key,NULL,a.revision,CASE WHEN EXISTS (
+		SELECT FROM (` + activeActionSubscribers + `) s WHERE s.action_key=a.key AND
+		($1 OR ((s.process<>'' AND $7 OR s.outgoing_id<>'' AND $6) AND (s.object_key='' OR s.object_key=ANY($2::text[]))))
+	) THEN a.revision ELSE 0 END,a.settings,NULL,NULL
+	FROM ` + workflowActions + ` a WHERE a.process IS NULL AND a.outgoing_id IS NULL
 ) SELECT key,coalesce(process,''),revision,active,settings,coalesce(outgoing_id::text,''),
 	CASE WHEN outgoing_id IS NOT NULL THEN target->>'label' ELSE '' END FROM actions
-WHERE ($1::boolean OR ((target->>'object'=ANY($2::text[]) OR outgoing_id IS NOT NULL AND target->>'object'='')
+WHERE ($1::boolean OR ((target IS NULL OR target->>'object'=ANY($2::text[]) OR outgoing_id IS NOT NULL AND target->>'object'='')
 	AND (settings->>'scope'='global' OR settings->>'object'=ANY($2::text[]))
 	AND coalesce(target->'trigger','{}'::jsonb)='{}'::jsonb))`
 
@@ -112,7 +120,11 @@ func (t *recordTx) managedActions(key, cursor string, limit int) ([]workflows.Ma
 	if err != nil {
 		return nil, err
 	}
-	rows, err := t.Query(t.ctx, actionSource+` AND ($3='' OR key=$3) AND key>$4 ORDER BY key LIMIT $5`, admin, objects, key, cursor, limit, admin || hooks)
+	graphs, err := checkResource(t.ctx, t.Tx, t.cat, t.actor, "admin", "automations", "read", "")
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.Query(t.ctx, actionSource+` AND ($3='' OR key=$3) AND key>$4 ORDER BY key LIMIT $5`, admin, objects, key, cursor, limit, admin || hooks, graphs)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +175,8 @@ func (r *RecordRepository) ManagedAction(ctx context.Context, p access.Principal
 func (r *RecordRepository) SaveAction(ctx context.Context, p access.Principal, key string, edit workflows.ActionEdit) (out workflows.ManagedAction, err error) {
 	process := workflows.ValidName(edit.Process) && edit.OutgoingID == ""
 	outgoing := records.ValidID(edit.OutgoingID) && edit.Process == ""
-	if !workflows.ValidName(key) || !process && !outgoing || edit.Revision < 0 {
+	standalone := edit.Process == "" && edit.OutgoingID == ""
+	if !workflows.ValidName(key) || !process && !outgoing && !standalone || edit.Revision < 0 {
 		return out, records.ErrInvalid
 	}
 	err = r.runMutation(ctx, p, "", func(t *recordTx) error {
@@ -182,6 +195,11 @@ func (r *RecordRepository) SaveAction(ctx context.Context, p access.Principal, k
 			if err := t.reserveWorkflowKey(key); err != nil {
 				return err
 			}
+		}
+		if standalone {
+			var err error
+			out, err = r.saveStandaloneAction(t, key, edit, admin)
+			return err
 		}
 		if edit.OutgoingID != "" {
 			var err error
@@ -252,6 +270,62 @@ func (r *RecordRepository) SaveAction(ctx context.Context, p access.Principal, k
 		return err
 	})
 	return
+}
+
+func (r *RecordRepository) saveStandaloneAction(t *recordTx, key string, edit workflows.ActionEdit, admin bool) (workflows.ManagedAction, error) {
+	var out workflows.ManagedAction
+	if edit.Settings.Scope != "global" {
+		if err := t.allow(edit.Settings.Object, "read"); err != nil {
+			return out, err
+		}
+	}
+	raw, err := json.Marshal(edit.Settings)
+	if err != nil || len(raw) > workflows.MaxBytes {
+		return out, records.ErrInvalid
+	}
+	if edit.Revision == 0 {
+		err = t.QueryRow(t.ctx, "INSERT INTO "+workflowActions+" (key,settings,revision) VALUES ($1,$2,1) ON CONFLICT DO NOTHING RETURNING revision", key, raw).Scan(&out.Revision)
+	} else {
+		// Moving an action to another object or to global scope cannot
+		// bypass access to the original object or remove a legacy target.
+		var oldObject string
+		err = t.QueryRow(t.ctx, "SELECT settings->>'object' FROM "+workflowActions+`
+			WHERE key=$1 AND revision=$2 AND process IS NULL AND outgoing_id IS NULL FOR UPDATE`, key, edit.Revision).Scan(&oldObject)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, records.ErrConflict
+		}
+		if err != nil {
+			return out, err
+		}
+		if !admin && oldObject != "" && oldObject != edit.Settings.Object {
+			if err := t.allow(oldObject, "read"); err != nil {
+				return out, err
+			}
+		}
+		if err := r.checkActionSubscribers(t, key, edit.Settings); err != nil {
+			return out, err
+		}
+		err = t.QueryRow(t.ctx, "UPDATE "+workflowActions+" SET settings=$2,revision=revision+1 WHERE key=$1 RETURNING revision", key, raw).Scan(&out.Revision)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, records.ErrConflict
+	}
+	if err != nil {
+		return out, err
+	}
+	out.Key, out.Settings = key, edit.Settings
+	if edit.Revision != 0 {
+		// Report activation exactly as a subsequent read by this editor
+		// would, without disclosing a subscriber the editor cannot see.
+		items, err := t.managedActions(key, "", 1)
+		if err != nil && !errors.Is(err, records.ErrForbidden) {
+			return out, err
+		}
+		if len(items) > 0 {
+			out.Published = items[0].Published
+		}
+	}
+	return out, nil
 }
 
 func actionVisible(p access.Principal, placements []string) bool {

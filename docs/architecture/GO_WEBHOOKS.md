@@ -42,32 +42,39 @@ A human session with [`admin/outgoing`](ACL.md#file-and-administration-permissio
 
 The primary address uses `http.origin` and `http.url`. Set `primaryDisabled` to true to pause just that recipient. The optional `additional` address has its own approved origin, URL and explicit `active` switch. Omit it on replacement to remove the address. Both recipients use the same method, timeout, headers, body, [batch size](#batch-delivery) and [rate setting](#address-rate-limits). The rule's `active` switch governs automatic and manual delivery to both. Directory rows include `primaryDisabled` when set and `additionalActive` when a second address exists.
 
-Use a literal path or a full URL at the chosen origin. The [rule service](../../mp-backend/internal/core/integrations/outgoing.go) encrypts the whole HTTP configuration with the [installation key](#recovery). It binds the ciphertext to the rule ID, revision, publisher and object. Saved settings omit the path, all header entries and custom bodies. On edit, keep the indicated `keepURL`, `keepHeaders` or `keepBody` flags to reuse the corresponding stored values. Omit a flag when supplying a replacement. An additional address has its own `keepURL` flag. Each saved URL stays bound to its slot and origin. Adding or replacing either URL requires supplying any private headers or custom body again, even when the new recipient starts disabled. Stale revisions return 409.
+Use a literal path or a full URL at the chosen origin. The [rule service](../../mp-backend/internal/core/integrations/outgoing.go) encrypts the whole HTTP configuration with the [installation key](#recovery). It binds the ciphertext to the rule ID, revision, publisher, object and any subscribed action key. Saved settings omit the path, all header entries and custom bodies. On edit, keep the indicated `keepURL`, `keepHeaders` or `keepBody` flags to reuse the corresponding stored values. Omit a flag when supplying a replacement. An additional address has its own `keepURL` flag. Each saved URL stays bound to its slot and origin. Adding or replacing either URL requires supplying any private headers or custom body again, even when the new recipient starts disabled. Stale revisions return 409.
 
 ## Named actions
 
-A rule can be the target of several [named actions](GO_WORKFLOWS.md#named-actions). To start only on demand choose **Action** as the trigger and save the rule with an empty `trigger` object. A compatible automatic rule can also receive manual commands. Watched fields and filters apply only to the automatic trigger. A button click never signals a record change.
+Choose **Action** in the rule's trigger settings. Select a [named action](GO_WORKFLOWS.md#named-actions) or use **Add action** to create one in a nested dialog. The new command is available immediately. Saving the rule registers the subscription. Other rules and automations can use the same key. Watched fields and filters apply to automatic triggers. A button click supplies no journal event.
 
-Choose **Add action** in the webhook list or select **Outgoing webhook** in **Workflow actions**. Saving requires permission to create or update the action and edit the rule. It takes effect immediately and preserves the rule revision, addresses and activation. A disabled rule, a rule without enabled recipients or a later incompatible edit prevents discovery and new launches. Use `outgoingId` in place of `process` on the [action settings API](GO_WORKFLOWS.md#named-actions). For example, submit this to `PUT /api/web/admin/workflow-actions/sendInvoices` for a saved record rule.
+For example, to send invoices from a selection, first define a `sendInvoices` action on `Invoice` with `scope: "selection"` and `placements: ["button", "api"]`. Then submit the following record rule to `POST /api/web/admin/outgoing`. The action key sits alongside `trigger`. Leave `trigger` empty to start only on demand.
 
 ```json
 {
-  "revision": 0,
-  "outgoingId": "f65c3888-3750-4b13-b142-022dab91952c",
-  "settings": {
-    "label": "Send invoices",
-    "scope": "selection",
-    "object": "Invoice",
-    "placements": ["button", "api"]
+  "label": "Send invoices",
+  "active": true,
+  "actionKey": "sendInvoices",
+  "object": "Invoice",
+  "scope": "record",
+  "trigger": {},
+  "http": {
+    "origin": "https://events.example.org",
+    "method": "POST",
+    "url": {"literal": "/invoices"},
+    "bodyMode": "fields",
+    "bodyFields": ["name"]
   }
 }
 ```
+
+A subscribed rule requires [action editing rights](ACL.md#file-and-administration-permissions) in addition to webhook permissions. The [repository](../../mp-backend/internal/postgres/outgoing.go) stores the reference with the trigger so it can enumerate active subscribers without opening every encrypted request. Pausing or removing a rule, or disabling its last address, stops new starts for that rule. Existing commands with a fixed `outgoingId` keep their [earlier binding](GO_WORKFLOWS.md#existing-commands).
 
 A record rule accepts a record or an explicit selection on its object. By default each request receives one record, including `context.id`, `context.version` and any selected fields. For a [batch](#batch-delivery), header bindings use the first record’s ID and version. The automatic JSON envelope uses `event: "action"`. **Changes only** requires a journal event and cannot be used here. Object scope supplies no record. For a command independent of any object, set `scope` to `global` and `object` to `""` on both the rule and the action. Global buttons appear in the navigation rail and never inherit an open record.
 
 Action-only rules can declare `parameters`. For instance, declare a required text input named `region` and include `{{input.region}}` in a custom body. A caller supplies `{"values":{"region":"north"}}`. For a manual launch `context.actor` identifies the caller. Before sending, the worker rechecks the publisher's rights and the caller's current access, including the API credential and input references.
 
-The [launch API](GO_WORKFLOWS.md#discover-and-invoke-actions) checks the placement, scopes, inputs and access to the entire selection before queuing any work. The [repository](../../mp-backend/internal/postgres/outgoing_actions.go) records one receipt and enqueues deliveries in selection order, one per record or batch and enabled address, in the same transaction. Each address retains its own queue. Repeating the accepted request returns the same receipt, even after changing the action. The receipt identifies the command. Each individual delivery has its own idempotency key and appears in the rule's history.
+The [launch API](GO_WORKFLOWS.md#discover-and-invoke-actions) checks the placement, scopes, inputs and access to the entire selection before queuing any work. The [repository](../../mp-backend/internal/postgres/outgoing_actions.go) records one receipt and enqueues deliveries in selection order, one per record or batch and enabled address, in the same transaction. Each address retains its own queue. Repeating the accepted request returns the same receipt, even after changing the action. Each webhook start in the receipt identifies the queued work for one rule. Each individual delivery has its own idempotency key and appears in the rule's history.
 
 ## Preview and test
 

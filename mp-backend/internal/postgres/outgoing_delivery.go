@@ -39,16 +39,18 @@ func (r *RecordRepository) loadOutgoing(t *recordTx, id string, edit bool) (inte
 	var rule integrations.OutgoingRule
 	var pub outgoingPublication
 	var sealed []byte
+	var trigger storedOutgoingTrigger
 	rule.ID = id
 	lock := " FOR SHARE"
 	if edit {
 		lock = " FOR UPDATE"
 	}
 	err := t.QueryRow(t.ctx, "SELECT revision,actor::text,label,active,object_key,scope,trigger,sealed,primary_since,additional_since,trigger_since FROM "+outgoingRules+" WHERE id=$1"+lock, id).Scan(
-		&rule.Revision, &pub.actor, &rule.Label, &rule.Active, &rule.Object, &rule.Scope, &rule.Trigger, &sealed, &pub.primary, &pub.additional, &pub.trigger)
+		&rule.Revision, &pub.actor, &rule.Label, &rule.Active, &rule.Object, &rule.Scope, &trigger, &sealed, &pub.primary, &pub.additional, &pub.trigger)
 	if err != nil {
 		return rule, pub, err
 	}
+	rule.Trigger, rule.ActionKey = trigger.Trigger, trigger.ActionKey
 	err = r.outgoing.OpenRule(&rule, pub.actor, sealed)
 	return rule, pub, err
 }

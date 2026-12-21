@@ -300,6 +300,13 @@ func TestOpenAPIWorkflowContracts(t *testing.T) {
 		!reflect.DeepEqual(objectAt(t, schemas, "WorkflowReceipt")["required"], []any{"id", "version"}) {
 		t.Fatal("only accepted runs have an identity")
 	}
+	launches := objectAt(t, schemas, "WorkflowReceipt", "properties", "launches")
+	launch := objectAt(t, schemas, "WorkflowLaunch")
+	if launches["minItems"] != float64(2) || objectAt(t, launches, "items")["$ref"] != "#/components/schemas/WorkflowLaunch" ||
+		!reflect.DeepEqual(launch["required"], []any{"id", "version"}) || objectAt(t, launch, "properties", "outgoing")["type"] != "boolean" ||
+		objectAt(t, launch, "properties")["inline"] != nil {
+		t.Fatal("unexpected action launch schema", launches, launch)
+	}
 	if objectAt(t, schemas, "Error", "properties", "issue")["$ref"] != "#/components/schemas/WorkflowIssue" ||
 		objectAt(t, doc, "paths", "/api/v1/webhooks/{key}", "post")["x-integration-only"] != true {
 		t.Fatal("missing workflow error or integration boundary")

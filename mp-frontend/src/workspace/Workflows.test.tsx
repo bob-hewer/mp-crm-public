@@ -100,10 +100,12 @@ it('offers templates to graph creators only when they can also create the source
     return Response.json({ items: [
       { ...action, revision: 3, published: 2 },
       { key: 'archive', label: 'Archive', object: 'Album', revision: 2, published: 0 },
+      { key: 'sync', label: 'Sync', object: 'Album', revision: 2, published: 1, actionKey: 'notify', publishedAction: true },
     ] })
   }, '/crm/workflows', { canRead: true, canCreate: true })
   await screen.findByRole('button', { name: 'Actions · Archive' })
   expect(screen.queryByRole('button', { name: 'Actions · Review album' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Actions · Sync' })).toBeNull()
   await click('Actions · Archive')
   expect(await screen.findByRole('menuitem', { name: 'Create from template' })).toBeEnabled()
 })
@@ -233,11 +235,14 @@ it('allows unfinished drafts and identifies the broken step only on publish', as
 })
 
 it('creates an automation, saves a connected graph and publishes only the saved revision', async () => {
-  const connected = { ...definition, start: 'wait', nodes: { wait: definition.nodes.later, end: definition.nodes.end } }
+  const connected = { ...definition, placements: undefined, actionKey: 'review', start: 'wait', nodes: { wait: definition.nodes.later, end: definition.nodes.end } }
   const calls: string[] = []
   mount(true, (path, init) => {
     calls.push(path)
     if (path === 'GET admin/workflows') return Response.json({ items: [] })
+    if (path === 'GET admin/workflow-actions') return Response.json({ items: [{
+      key: 'review', revision: 1, published: 0, settings: { label: action.label, scope: action.scope, object: 'Album', placements: ['button'] },
+    }] })
     if (path === 'PUT admin/workflows/review') {
       expect(JSON.parse(String(init.body))).toEqual({ revision: 0, definition: connected })
       return Response.json({ revision: 1, published: 0, definition: connected })
@@ -252,6 +257,8 @@ it('creates an automation, saves a connected graph and publishes only the saved 
   fireEvent.click(screen.getByText('For integrations'))
   fill('Process key', 'review')
   fill('Process name', action.label)
+  await click('Action', 'combobox')
+  await click('Review album · review', 'option')
   await click('Finish')
   expect(screen.queryByLabelText('Step key')).toBeNull()
   await click('Wait')
@@ -633,15 +640,15 @@ it('allows creation of an action without listing or reading other drafts', async
   expect(fetch).not.toHaveBeenCalled()
 })
 
-it('lets an action editor save a global command by process key without a graph read or object', async () => {
+it('lets an action editor save a standalone global command without a graph read or object', async () => {
   const settings = { label: 'Refresh', object: '', scope: 'global', placements: ['button'] }
-  const row = { key: 'refresh', process: 'sync', revision: 1, published: 1, settings }
+  const row = { key: 'refresh', revision: 1, published: 0, settings }
   let saved = false
   const fetch = mount(false, (path, init) => {
     if (path === 'GET admin/workflow-actions') return Response.json({ items: saved ? [row] : [] })
     if (path === 'GET admin/workflow-actions/refresh') return Response.json(row)
     expect(path).toBe('PUT admin/workflow-actions/refresh')
-    expect(JSON.parse(String(init.body))).toEqual({ revision: 0, process: 'sync', settings })
+    expect(JSON.parse(String(init.body))).toEqual({ revision: 0, settings })
     saved = true
     return Response.json(row)
   }, '/crm/workflow-actions?new=1', { canRead: true, canCreate: true })
@@ -649,7 +656,7 @@ it('lets an action editor save a global command by process key without a graph r
   for (const name of ['Object', 'Run for']) expect(screen.queryByRole('combobox', { name })).toBeNull()
   fill('Name', 'Refresh')
   fill('Key', 'refresh')
-  fill('Process key', 'sync')
+  expect(screen.queryByLabelText('Process key')).toBeNull()
   await click('Save')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await click('Refresh', 'link')
@@ -694,7 +701,7 @@ it('applies action settings independently of the active workflow and sibling act
   }, '/crm/workflow-actions')
   await click('Review', 'link')
   expect(await screen.findByLabelText('Button text')).toHaveValue('Review items')
-  expect(screen.getByLabelText('Process key')).toHaveValue('process')
+  expect(screen.queryByLabelText('Process key')).toBeNull()
   expect(screen.queryByLabelText('Step key')).toBeNull()
   fill('Button text', 'Check items')
   for (const name of ['Publish', 'Unpublish']) expect(screen.queryByRole('button', { name })).toBeNull()

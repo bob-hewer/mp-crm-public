@@ -141,6 +141,39 @@ async function previewDisabledWebhook(page: Page, marker: string) {
   await expect(dialog).not.toContainText('/disabled')
 }
 
+const actionField = /^(Action|Экшен)$/
+const addAction = /^(Add action|Добавить экшен)$/
+
+async function createAction(page: Page, key: string, label: string, scope: 'record' | 'global' | 'selection') {
+  const dialog = page.getByRole('dialog', { name: addAction })
+  await dialog.getByRole('textbox', { name: /^(Name|Название)$/ }).fill(label)
+  await dialog.getByRole('textbox', { name: /^(Key|Ключ)$/ }).fill(key)
+  await expect(dialog.getByRole('combobox', { name: /^(Automation|Автоматизация)$/ })).toHaveCount(0)
+  if (scope === 'global') {
+    await dialog.getByRole('switch', { name: /^(Global action|Глобальный экшен)$/ }).click()
+    await expect(dialog.getByRole('combobox', { name: /^(Object|Объект|Run for|Область запуска)$/ })).toHaveCount(0)
+  }
+  if (scope === 'selection') {
+    await dialog.getByRole('combobox', { name: /^(Run for|Область запуска)$/ }).click()
+    await page.getByRole('option', { name: /^(Selected records|Выбранные записи)$/ }).click()
+    await dialog.getByRole('textbox', { name: /^(Button text|Текст кнопки)$/ }).fill('Review selected')
+    await dialog.getByRole('button', { name: /^(Choose icon|Выбрать иконку)$/ }).click()
+    await page.getByRole('option', { name: /^(Check|Галочка)$/ }).click()
+  }
+  const write = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/workflow-actions/' + key))
+  await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+  const applied = await write
+  expect(applied.status()).toBe(200)
+  const command = await applied.json()
+  expect(command).toMatchObject({ key, revision: 1, published: 0, settings: {
+    label, scope, placements: ['button'], object: scope === 'global' ? '' : 'ContainerSave',
+    ...scope === 'selection' && { button: { label: 'Review selected', icon: 'check' } },
+  } })
+  expect(command).not.toHaveProperty('process')
+  expect(command).not.toHaveProperty('outgoingId')
+  await expect(dialog).toHaveCount(0)
+}
+
 async function checkDisabledOutgoingRule(page: Page, origin: string, marker: string) {
   await page.goto('/crm/webhooks')
   const label = 'Disabled order rule ' + crypto.randomUUID()
@@ -203,26 +236,24 @@ async function checkDisabledOutgoingRule(page: Page, origin: string, marker: str
   const history = await page.request.get('/api/web/admin/outgoing/' + rule.id + '/history')
   expect(history.status()).toBe(200)
   expect((await history.json()).items).toEqual([])
-  await page.keyboard.press('Escape')
-  await expect(dialog).toHaveCount(0)
-
   const key = 'send' + crypto.randomUUID().replaceAll('-', '')
-  await row.getByRole('link', { name: /^(Add action|Добавить экшен)$/ }).click()
-  await dialog.getByRole('textbox', { name: /^(Name|Название)$/ }).fill(label)
-  await dialog.getByRole('textbox', { name: /^(Key|Ключ)$/ }).fill(key)
-  const write = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/workflow-actions/' + key))
-  await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
-  const applied = await write
-  expect(applied.status()).toBe(200)
-  expect(await applied.json()).toMatchObject({ key, outgoingId: rule.id, published: 0,
-    settings: { object: 'ContainerSave', scope: 'record', placements: ['button'] } })
-  await expect(dialog).toHaveCount(0)
-  const catalog = await page.request.get('/api/web/actions')
-  expect(catalog.status()).toBe(200)
-  expect((await catalog.json()).items).not.toContainEqual(expect.objectContaining({ key }))
+  await trigger.click()
+  await page.getByRole('option', { name: actionField }).click()
+  await dialog.getByRole('button', { name: addAction }).click()
+  await createAction(page, key, label, 'record')
+  await expect(dialog.getByRole('combobox', { name: actionField })).toContainText(key)
   const unchanged = await page.request.get('/api/web/admin/outgoing/' + rule.id)
   expect(unchanged.status()).toBe(200)
   expect(await unchanged.json()).toEqual(rule)
+  const subscribe = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/outgoing/' + rule.id))
+  await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+  const updated = await subscribe
+  expect(updated.status()).toBe(200)
+  expect(await updated.json()).toMatchObject({ id: rule.id, actionKey: key, active: false, object: 'ContainerSave', scope: 'record' })
+  await expect(dialog).toHaveCount(0)
+  const catalog = await page.request.get('/api/web/actions')
+  expect(catalog.status()).toBe(200)
+  expect((await catalog.json()).items).toContainEqual(expect.objectContaining({ key, disabled: true }))
 }
 
 // Use a separate cookie jar and an invited reader on the disposable installation.
@@ -683,31 +714,36 @@ async function checkActionLaunch(page: Page, dialog: Locator, process: string, k
   expect(receipt.request().headers()['idempotency-key']).toBeTruthy()
   await expect(dialog).toContainText(/Process started|Процесс запущен/)
   const { id, version } = await receipt.json()
+  expect(version).toBe((await preview.json()).version)
+  const workflow = await page.request.get('/api/web/admin/workflows/' + process)
+  expect(workflow.status()).toBe(200)
+  const { published, definition } = await workflow.json()
+  expect(definition.actionKey).toBe(key)
   const run = await page.request.get('/api/web/workflow-runs/' + id)
   expect(run.status()).toBe(200)
   const state = await run.json()
-  expect(state).toMatchObject({ id, process, version })
+  expect(state).toMatchObject({ id, process, version: published })
   return state
 }
 
-async function checkGlobalButton(page: Page, process: string, key: string, created: string) {
+async function checkGlobalButton(page: Page, key: string, created: string) {
   const label = 'Review globally'
   const bolt = page.locator('[data-shell=rail]').getByRole('button', { name: /^(Global actions|Глобальные экшены)$/ })
   await page.goto('/crm/workflow-actions?new=1')
-  const dialog = page.getByRole('dialog', { name: /^(Add action|Добавить экшен)$/ })
-  await dialog.getByRole('textbox', { name: /^(Name|Название)$/ }).fill(label)
-  await dialog.getByRole('textbox', { name: /^(Key|Ключ)$/ }).fill(key)
-  await dialog.getByRole('switch', { name: /^(Global action|Глобальный экшен)$/ }).click()
-  await dialog.getByRole('combobox', { name: /^(Automation|Автоматизация)$/ }).click()
-  await page.getByRole('option', { name: 'Review order · ' + process, exact: true }).click()
-  await expect(dialog.getByRole('combobox', { name: /^(Object|Объект|Run for|Область запуска)$/ })).toHaveCount(0)
-  const write = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/workflow-actions/' + key))
-  await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
-  const applied = await write
-  expect(applied.status()).toBe(200)
-  expect(await applied.json()).toMatchObject({ key, process, settings: { label, object: '', scope: 'global', placements: ['button'] } })
-  await expect(dialog).toHaveCount(0)
-  await expect(bolt).toBeVisible()
+  await createAction(page, key, label, 'global')
+  await bolt.click()
+  await expect(page.getByRole('button', { name: label, exact: true })).toBeDisabled()
+
+  await page.goto('/crm/workflows?new=1')
+  await page.getByRole('textbox', { name: /^(Process name|Название процесса)$/ }).fill('Global review')
+  await page.getByRole('combobox', { name: /^(Object|Объект)$/ }).click()
+  await page.getByRole('option', { name: 'ContainerSave', exact: true }).click()
+  await page.getByRole('combobox', { name: actionField }).click()
+  await page.getByRole('option', { name: label + ' · ' + key, exact: true }).click()
+  await page.getByRole('region', { name: /^(Add step|Добавить шаг)$/ }).getByRole('button', { name: /^(Finish|Завершение)$/ }).click()
+  await page.getByRole('button', { name: /^(Publish|Опубликовать)$/ }).click()
+  await expect(page).toHaveURL(/\/crm\/workflows\/wf[a-z0-9]+$/)
+  const process = new URL(page.url()).pathname.split('/').at(-1)!
 
   const path = '/crm/ContainerSave/record/' + created
   await page.goto(path)
@@ -727,7 +763,6 @@ async function checkWorkflowPublication(page: Page, marker: string, created: str
   const button = (name: RegExp) => page.getByRole('button', { name })
   const save = button(/^(Save|Сохранить)$/)
   const publish = button(/^(Publish|Опубликовать)$/)
-  const launch = button(/^(Run active version|Запустить активную версию)$/)
   const seconds = page.getByLabel(/^(Seconds|Секунды)$/)
   const palette = page.getByRole('region', { name: /^(Add step|Добавить шаг)$/ })
   const name = page.getByRole('textbox', { name: /^(Process name|Название процесса)$/ })
@@ -743,9 +778,13 @@ async function checkWorkflowPublication(page: Page, marker: string, created: str
   await name.fill('Review order')
   await page.getByRole('combobox', { name: /^(Object|Объект)$/ }).click()
   await page.getByRole('option', { name: 'ContainerSave', exact: true }).click()
+  const alias = 'review' + crypto.randomUUID().replaceAll('-', '')
+  await button(addAction).click()
+  await createAction(page, alias, 'Second review', 'selection')
+  await expect(page.getByRole('combobox', { name: actionField })).toContainText(alias)
   await palette.getByRole('button', { name: /^(Wait|Ожидание)$/ }).click()
   await seconds.fill('65')
-  expect(await saveDraft()).toMatchObject({ published: 0, definition: { nodes: { wait: { seconds: 65 } } } })
+  expect(await saveDraft()).toMatchObject({ published: 0, definition: { actionKey: alias, nodes: { wait: { seconds: 65 } } } })
   const key = new URL(page.url()).pathname.split('/').at(-1)!
   await page.reload()
   await expect(seconds).toHaveValue('65')
@@ -754,9 +793,8 @@ async function checkWorkflowPublication(page: Page, marker: string, created: str
   await palette.getByRole('button', { name: /^(Finish|Завершение)$/ }).click()
   await publish.click()
   await expect(publish).toHaveAccessibleDescription(/Published version is current|Опубликована текущая версия/)
-  await expect(launch).toBeEnabled()
   await page.reload()
-  await expect(launch).toBeEnabled()
+  await expect(publish).toHaveAccessibleDescription(/Published version is current|Опубликована текущая версия/)
 
   // Check the actual launch catalog before saving the first edit.
   const actions = () => page.evaluate(async () => {
@@ -764,48 +802,27 @@ async function checkWorkflowPublication(page: Page, marker: string, created: str
     if (!response.ok) throw new Error('Cannot read the launch catalog')
     return (await response.json()).items
   })
-  expect(await actions()).toContainEqual(expect.objectContaining({ key }))
-  const alias = 'review' + key
-  await page.goto('/crm/workflow-actions?new=1')
-  const dialog = page.getByRole('dialog', { name: /^(Add action|Добавить экшен)$/ })
-  await dialog.getByRole('textbox', { name: /^(Name|Название)$/ }).fill('Second review')
-  await dialog.getByRole('textbox', { name: /^(Key|Ключ)$/ }).fill(alias)
-  await dialog.getByRole('combobox', { name: /^(Automation|Автоматизация)$/ }).click()
-  await page.getByRole('option', { name: 'Review order · ' + key, exact: true }).click()
-  await dialog.getByRole('combobox', { name: /^(Run for|Область запуска)$/ }).click()
-  await page.getByRole('option', { name: /^(Selected records|Выбранные записи)$/ }).click()
-  await dialog.getByRole('textbox', { name: /^(Button text|Текст кнопки)$/ }).fill('Review selected')
-  await dialog.getByRole('button', { name: /^(Choose icon|Выбрать иконку)$/ }).click()
-  await page.getByRole('option', { name: /^(Check|Галочка)$/ }).click()
-  const write = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/workflow-actions/' + alias))
-  await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
-  const action = await write
-  expect(action.status()).toBe(200)
-  const applied = await action.json()
-  expect(applied).toMatchObject({ process: key, key: alias, revision: 1, settings: {
-    object: 'ContainerSave', scope: 'selection', placements: ['button'], button: { label: 'Review selected', icon: 'check' },
-  } })
-  expect(applied.published).toBeGreaterThan(0)
-  await expect(dialog).toHaveCount(0)
-  await page.reload()
+  expect(await actions()).toContainEqual(expect.objectContaining({ key: alias, version: 1, scope: 'selection' }))
+  await page.goto('/crm/workflow-actions')
   await expect(page.getByRole('link', { name: 'Second review', exact: true })).toBeVisible()
   await test.step('Run action for selected records', () => checkSelectionButton(page, key, alias, marker, created))
   const globalKey = 'global' + key
-  await test.step('Run a global action over a saved card', () => checkGlobalButton(page, key, globalKey, created))
+  await test.step('Run a global action over a saved card', () => checkGlobalButton(page, globalKey, created))
   await page.goto('/crm/workflows/' + key)
   await expect(seconds).toHaveValue('65')
-  await expect(launch).toBeEnabled()
   await expect(publish).toHaveAccessibleDescription(/Published version is current|Опубликована текущая версия/)
   const beforeEdit = await actions()
-  for (const name of [key, alias, globalKey]) {
-    expect(beforeEdit).toContainEqual(expect.objectContaining({ key: name, version: applied.published }))
+  for (const name of [alias, globalKey]) {
+    expect(beforeEdit).toContainEqual(expect.objectContaining({ key: name, version: 1 }))
+    expect(beforeEdit).not.toContainEqual(expect.objectContaining({ key: name, disabled: true }))
   }
   const withdrawal = page.waitForResponse('**/api/web/admin/workflows/' + key + '/publish')
   await seconds.fill('70')
   expect(await (await withdrawal).json()).toMatchObject({ published: 0 })
-  await expect(launch).toBeHidden()
   const afterEdit = await actions()
-  for (const name of [key, alias, globalKey]) expect(afterEdit).not.toContainEqual(expect.objectContaining({ key: name }))
+  expect(afterEdit).toContainEqual(expect.objectContaining({ key: alias, disabled: true }))
+  expect(afterEdit).not.toContainEqual(expect.objectContaining({ key: globalKey, disabled: true }))
+  expect(afterEdit).toContainEqual(expect.objectContaining({ key: globalKey, version: 1 }))
 
   // A template clears the example HTTP body. Saving that empty binding
   // must work through the same browser API as a partially typed value.

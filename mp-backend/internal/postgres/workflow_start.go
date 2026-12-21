@@ -37,7 +37,8 @@ func (t *recordTx) queueStep(id, node string, iteration int, due time.Time) erro
 }
 
 type acceptedWorkflow struct {
-	action *workflows.ActionSettings
+	dispatch *acceptedAction
+	action   *workflows.ActionSettings
 	workflows.Receipt
 	outgoingID  string
 	key         string
@@ -50,8 +51,8 @@ func (a acceptedWorkflow) matches(key string, fingerprint []byte) bool {
 
 func (t *recordTx) workflowReceipt(request string) (acceptedWorkflow, error) {
 	var a acceptedWorkflow
-	err := t.QueryRow(t.ctx, "SELECT id::text,version,key,fingerprint,action_settings,'' FROM "+workflowRuns+
-		" WHERE actor=$1 AND request_key=$2 UNION ALL SELECT id::text,version,'',fingerprint,settings,rule_id::text FROM "+outgoingLaunches+" WHERE actor=$1 AND request_key=$2", t.actor.SubjectID, request).Scan(&a.ID, &a.Version, &a.key, &a.fingerprint, &a.action, &a.outgoingID)
+	err := t.QueryRow(t.ctx, "SELECT id::text,version,key,fingerprint,action_settings,'',action_settings->'dispatch' FROM "+workflowRuns+
+		" WHERE actor=$1 AND request_key=$2 UNION ALL SELECT id::text,version,'',fingerprint,settings,rule_id::text,settings->'dispatch' FROM "+outgoingLaunches+" WHERE actor=$1 AND request_key=$2", t.actor.SubjectID, request).Scan(&a.ID, &a.Version, &a.key, &a.fingerprint, &a.action, &a.outgoingID, &a.dispatch)
 	return a, err
 }
 
@@ -146,131 +147,192 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 				return lookupErr
 			}
 		}
-		var version int64
-		var outgoingID string
-		processKey := key
+		call := workflowRequest{input: input, mode: mode, key: request, fingerprint: fp[:]}
+		var target actionSubscriber
 		var settings *workflows.ActionSettings
+		var version int64
 		if previous.ID != "" && bytes.Equal(previous.fingerprint, fp[:]) {
-			processKey, version, settings, outgoingID = previous.key, previous.Version, previous.action, previous.outgoingID
-		} else if mode != "webhook" {
-			err := t.QueryRow(ctx, "SELECT coalesce(process,''),settings,coalesce(outgoing_id::text,'') FROM "+workflowActions+" WHERE key=$1", key).Scan(&processKey, &settings, &outgoingID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
+			if previous.dispatch != nil {
+				return r.replaySubscribers(t, previous, &call, &out)
 			}
-		}
-		var rule integrations.OutgoingRule
-		var pub outgoingPublication
-		var d process
-		var err error
-		if outgoingID != "" {
-			if version == 0 {
-				rule, pub, err = r.loadOutgoing(t, outgoingID, false)
-				if err != nil {
+			target.process, target.outgoingID = previous.key, previous.outgoingID
+			version, settings = previous.Version, previous.action
+		} else {
+			target.process = key
+			if mode != "webhook" {
+				var revision int64
+				err := t.QueryRow(ctx, "SELECT coalesce(process,''),settings,coalesce(outgoing_id::text,''),revision FROM "+workflowActions+" WHERE key=$1", key).Scan(&target.process, &settings, &target.outgoingID, &revision)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 					return err
 				}
-				if !rule.Active || rule.PrimaryDisabled && (rule.Additional == nil || !rule.Additional.Active) || checkOutgoingTarget(rule, *settings) != nil {
-					return records.ErrNotFound
+				if err == nil && target.process == "" && target.outgoingID == "" {
+					if previous.ID != "" {
+						return records.ErrReplayKeyConflict
+					}
+					return r.dispatchAction(t, key, revision, *settings, &call, &out)
 				}
-				d.Definition = rule.Definition()
-				d.Version = rule.Revision
-			} else {
-				d.Version = version
-				d.Object = settings.Object
-			}
-		} else {
-			d, err = t.process(processKey, version)
-			if err != nil {
-				return err
 			}
 		}
-		params := d.Parameters
-		if settings != nil {
-			if outgoingID == "" && settings.CheckTarget(d.Definition) != nil {
-				return records.ErrNotFound
-			}
-			// A replay uses the exact input contract captured on acceptance.
-			if previous.ID == "" {
-				*settings = launchSettings(p, d.Parameters, *settings)
-			}
-			d.Scope, d.Placements, params = settings.Scope, settings.Placements, settings.Parameters
-		}
-		if !d.visible(p, mode == "webhook") {
-			return records.ErrNotFound
-		}
-		if outgoingID != "" {
-			if err := t.outgoingLaunchAccess(d.Object); err != nil {
-				return err
-			}
-		} else if err := t.canStart(d); err != nil {
+		dst, err := r.launchDestination(t, target, version, settings, false, mode == "webhook")
+		if err != nil {
 			return err
 		}
-		if previous.ID != "" && !previous.matches(d.Key, fp[:]) {
+		if previous.ID != "" && !previous.matches(dst.graph.Key, fp[:]) {
 			return records.ErrReplayKeyConflict
 		}
-		f := d.InitialFrame()
-		if input.InputBindings != nil && (p.KeyID != "" || mode == "webhook") {
-			return records.ErrInvalid
+		out = previous.Receipt
+		return call.execute(t, dst, request, &out)
+	})
+	return
+}
+
+type workflowDestination struct {
+	graph     process
+	rule      integrations.OutgoingRule
+	publisher string
+	settings  *workflows.ActionSettings
+}
+
+// Resolve the same compatible and authorized destination for discovery,
+// preview and launch. A pinned version is only used to replay a receipt.
+func (r *RecordRepository) launchDestination(t *recordTx, target actionSubscriber, version int64, settings *workflows.ActionSettings, subscribed, webhook bool) (dst workflowDestination, err error) {
+	d := &dst.graph
+	if target.outgoingID != "" {
+		if version == 0 {
+			var pub outgoingPublication
+			dst.rule, pub, err = r.loadOutgoing(t, target.outgoingID, false)
+			if err != nil {
+				return dst, err
+			}
+			rule := dst.rule
+			if !rule.Active || rule.PrimaryDisabled && (rule.Additional == nil || !rule.Additional.Active) {
+				return dst, records.ErrNotFound
+			}
+			if subscribed {
+				err = checkOutgoingSubscriber(*settings, rule)
+			} else {
+				err = checkOutgoingTarget(rule, *settings)
+			}
+			if err != nil {
+				return dst, records.ErrNotFound
+			}
+			d.Definition = rule.Definition()
+			d.Version = rule.Revision
+			dst.publisher = pub.actor
+		} else {
+			d.Version = version
+			d.Object = settings.Object
 		}
-		f.Put("context.actor", "uuid", t.actor.SubjectID)
-		if d.Scope != "record" && input.ID != "" || d.Scope != "selection" && input.IDs != nil {
-			return records.ErrInvalid
+	} else {
+		*d, err = t.process(target.process, version)
+		if err != nil {
+			return dst, err
 		}
-		var selection []records.Row
-		repo := &RecordRepository{transaction: t}
-		switch d.Scope {
-		case "record":
-			row, err := repo.Get(ctx, p, d.Object, input.ID)
+		if settings != nil {
+			if subscribed {
+				err = checkWorkflowSubscriber(*settings, d.Definition)
+			} else {
+				err = settings.CheckTarget(d.Definition)
+			}
+			if err != nil {
+				return dst, records.ErrNotFound
+			}
+		}
+	}
+	if settings != nil {
+		// Only legacy named commands inherit a published browser form.
+		if version == 0 && !subscribed {
+			*settings = launchSettings(t.actor, d.Parameters, *settings)
+		}
+		d.Scope, d.Placements = settings.Scope, settings.Placements
+		dst.settings = settings
+	}
+	if !d.visible(t.actor, webhook) {
+		return dst, records.ErrNotFound
+	}
+	if target.outgoingID != "" {
+		return dst, t.outgoingLaunchAccess(d.Object)
+	}
+	return dst, t.canStart(*d)
+}
+
+type workflowRequest struct {
+	input       workflows.Input
+	mode, key   string
+	fingerprint []byte
+	selection   []records.Row
+}
+
+func (call *workflowRequest) execute(t *recordTx, dst workflowDestination, request string, out *workflows.Receipt) error {
+	d, settings, input := dst.graph, dst.settings, call.input
+	f := d.InitialFrame()
+	if input.InputBindings != nil && (t.actor.KeyID != "" || call.mode == "webhook") {
+		return records.ErrInvalid
+	}
+	f.Put("context.actor", "uuid", t.actor.SubjectID)
+	if d.Scope != "record" && input.ID != "" || d.Scope != "selection" && input.IDs != nil {
+		return records.ErrInvalid
+	}
+	// All subscribers see the same selected records, read and authorized once.
+	repo := &RecordRepository{transaction: t}
+	switch d.Scope {
+	case "record":
+		if call.selection == nil {
+			row, err := repo.Get(t.ctx, t.actor, d.Object, input.ID)
 			if err != nil {
 				return err
 			}
-			selection = []records.Row{row}
-			f.Put("context.id", "uuid", input.ID)
-			f.Put("context.version", "integer", row.Version)
-		case "selection":
+			call.selection = []records.Row{row}
+		}
+		f.Put("context.id", "uuid", input.ID)
+		f.Put("context.version", "integer", call.selection[0].Version)
+	case "selection":
+		if call.selection == nil {
 			if len(input.IDs) == 0 || !validRecordIDs(input.IDs) {
 				return records.ErrInvalid
 			}
-			rows, err := repo.GetMany(ctx, p, d.Object, input.IDs)
+			rows, err := repo.GetMany(t.ctx, t.actor, d.Object, input.IDs)
 			if err != nil {
 				return err
 			}
 			if len(rows) != len(input.IDs) {
 				return records.ErrForbidden
 			}
-			selection = rows
-			f.Put("context.ids", "uuid[]", input.IDs)
+			call.selection = rows
 		}
-		var ends []int
-		if outgoingID != "" && version == 0 && len(selection) > 0 {
-			ends, err = t.outgoingActionBatches(rule, pub.actor, selection)
-			if err != nil {
-				return err
-			}
-		}
-		if settings != nil {
-			// Declare optional inputs omitted by the action for graph evaluation.
-			d.Parameters.DeclareInputs(f)
-		}
-		if err := params.BindInput(f, input); err != nil {
+		f.Put("context.ids", "uuid[]", input.IDs)
+	}
+	var ends []int
+	var err error
+	if dst.rule.ID != "" && len(call.selection) > 0 {
+		ends, err = t.outgoingActionBatches(dst.rule, dst.publisher, call.selection)
+		if err != nil {
 			return err
 		}
-		if err := t.checkWorkflowTargets(params, f, "input"); err != nil {
-			return err
-		}
-		if mode == "preview" {
-			out = workflows.Receipt{Version: d.Version}
-			return nil
-		}
-		if previous.ID != "" {
-			out = previous.Receipt
-			return nil
-		}
-		if outgoingID != "" {
-			out, err = t.beginOutgoingAction(rule, *settings, f, selection, ends, request, fp[:])
-			return err
-		}
-		out, err = t.beginProcess(d, f, launch{Action: settings, Cause: mode, Key: request, Fingerprint: fp[:]})
+	}
+	params := d.Parameters
+	if settings != nil {
+		// Declare optional inputs omitted by the action for graph evaluation.
+		d.Parameters.DeclareInputs(f)
+		params = settings.Parameters
+	}
+	if err := params.BindInput(f, input); err != nil {
 		return err
-	})
-	return
+	}
+	if err := t.checkWorkflowTargets(params, f, "input"); err != nil {
+		return err
+	}
+	if call.mode == "preview" {
+		*out = workflows.Receipt{Version: d.Version}
+		return nil
+	}
+	if out.ID != "" {
+		return nil
+	}
+	if dst.rule.ID != "" {
+		*out, err = t.beginOutgoingAction(dst.rule, *settings, f, call.selection, ends, request, call.fingerprint)
+		return err
+	}
+	*out, err = t.beginProcess(d, f, launch{Action: settings, Cause: call.mode, Key: request, Fingerprint: call.fingerprint})
+	return err
 }

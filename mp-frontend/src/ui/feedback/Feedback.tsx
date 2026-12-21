@@ -141,18 +141,20 @@ export function NotificationProvider({ children, ...props }: Notifications & { c
   )
 }
 
-export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel, busy, error }: ToneProps & Message & {
+export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel, onCancel, busy, error }: ToneProps & Message & {
   open: boolean
   size?: TextSize
   onClose: () => void
-  confirm: { label: string; onClick: () => void }
+  confirm: { label: string; onClick: () => void; disabled?: boolean }
   discard?: { label: string; onClick: () => void }
   cancelLabel?: string
+  onCancel?: () => void
   busy?: boolean
   error?: string
 }) {
-  const cancel = cancelLabel && <Dialog.Close render={<ButtonControl label={cancelLabel} disabled={busy}
-    appearance={dialogSecondary(dark, size)} />} />
+  const secondary = cancelLabel && <ButtonControl label={cancelLabel} disabled={busy}
+    appearance={dialogSecondary(dark, size)} onClick={onCancel} />
+  const cancel = !secondary || onCancel ? secondary : <Dialog.Close render={secondary} />
   return (
     <Modal open={open} title={null} onClose={onClose} initialFocus="dialog" dismissal={busy ? 'explicit' : 'escape'}>
       <div className="flex min-h-0 w-96 max-w-full flex-col gap-3 p-3">

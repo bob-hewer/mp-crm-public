@@ -48,18 +48,20 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   canRead?: boolean; canCreate?: boolean; canUpdate?: boolean
   canEditOutgoing?: boolean; canReadGraph?: boolean; canPublish?: boolean; canWebhook?: boolean; canAddAction?: boolean; canEditAction?: boolean
 }
-// Removing a webhook from the draft must not bypass the active version's grant.
-function canPublishWorkflow(props: Props, webhook?: boolean) {
-  return props.admin || !!(!props.actionsOnly && props.canRead && props.canUpdate && props.canPublish && (!webhook || props.canWebhook))
+// Publication can disconnect the live trigger even if it has already been removed from the draft.
+function canPublishWorkflow(props: Props, webhook?: boolean, subscribed?: boolean) {
+  return props.admin || !!(!props.actionsOnly && props.canRead && props.canUpdate && props.canPublish &&
+    (!webhook || props.canWebhook) && (!subscribed || props.canEditAction))
 }
 
 function readsGraph(props: Props) {
   return props.admin || !!(props.actionsOnly ? props.canReadGraph : props.canRead)
 }
 
-function canCopyWorkflow(props: Props, source: Pick<Definition, 'placements' | 'object'>) {
-  return props.admin || !!(props.canRead && props.canCreate && (!source.placements?.length ||
-    props.canAddAction && props.items.some(item => item.object === source.object && item.actions.includes('read'))))
+function canCopyWorkflow(props: Props, source: Pick<Definition, 'placements' | 'object' | 'actionKey'>) {
+  return props.admin || !!(props.canRead && props.canCreate && (!source.actionKey || props.canEditAction) &&
+    (!source.placements?.length ||
+      props.canAddAction && props.items.some(item => item.object === source.object && item.actions.includes('read'))))
 }
 
 const Canvas = lazy(async () => ({ default: (await import('./WorkflowCanvas')).WorkflowCanvas }))
@@ -118,7 +120,7 @@ export function Workflows(props: Props) {
     if (!readable && (sourceKey || actionsOnly && !creatable)) return <Alert tone="error" dark={dark} title={t('denied')} />
     if (!key && !create) return actionSaved && <SaveFeedback dark={dark} tone="success" title={w('actionSaved')} />
     if (actionsOnly) return <WorkflowActionEditor key={key || 'new-action'} dark={dark} csrfToken={props.csrfToken} items={props.items}
-      initial={key} outgoingId={create ? z.guid().safeParse(params.get('outgoingId')).data : undefined}
+      initial={key}
       canEditOutgoing={props.admin || !!props.canEditOutgoing} writable={props.admin || !!(key ? props.canUpdate : props.canCreate)} canReadGraph={readsGraph(props)}
       close={() => closeAction()} saved={() => closeAction(true)} />
     if (create && !template && readable && names.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
@@ -135,7 +137,7 @@ export function Workflows(props: Props) {
     const source = sourceKey && draft.data ? draft.data : newDraft(
       pipeline ? pipeline.object : props.items.find(item => item.navigation)?.object || props.items[0]?.object || '',
       !!pipeline, 'Untitled-' + String(highest + 1).padStart(2, '0'),
-      props.admin || !!props.canAddAction,
+      props.admin || !!props.canEditAction,
     )
     if (template && !canCopyWorkflow(props, source.definition)) return <Alert tone="error" dark={dark} title={t('denied')} />
     return <Editor key={template ? 'template:' + template : key ? 'edit:' + key + ':' + readsGraph(props) : pipeline ? pipeline.object : 'create'}
@@ -312,9 +314,10 @@ function List(props: Props & { tab: string }) {
   ]
   if (actionsOnly) columns.push(
     { id: 'key', header: w('actionKey'), cell: ({ row }) => row.original.key },
-    { id: 'process', header: w('actionTarget'), cell: ({ row }) => row.original.process || row.original.outgoingLabel || w('outgoing') },
     { id: 'scope', header: w('scope'), cell: ({ row }) => row.original.scope && w(row.original.scope) },
     { id: 'placements', header: w('actionPlacement'), cell: ({ row }) => row.original.placements?.map(w).join(' · ') },
+    { id: 'buttonPlacement', header: w('buttonPlacement'), cell: ({ row }) => row.original.placements?.includes('button')
+      ? w(row.original.button?.placement === 'menu' ? 'menuPlacement' : 'toolbarPlacement') : null },
     { id: 'position', header: w('position'), cell: ({ row }) => row.original.placements?.includes('button') ? row.original.button?.position ?? 0 : null },
   )
   else columns.push({ id: 'revision', header: w('revision'), cell: ({ row }) => row.original.revision })
@@ -322,7 +325,8 @@ function List(props: Props & { tab: string }) {
   if (!actionsOnly && canPublishWorkflow(props)) columns.push(
     { id: 'activity', header: w('activity'), cell: ({ row: { original: row } }) => {
       const webhook = row.published ? row.publishedWebhook : row.previousVersion ? row.previousWebhook : row.webhook
-      if (!canPublishWorkflow(props, webhook)) return null
+      const subscribed = row.published ? row.publishedAction : row.previousVersion ? row.previousAction : !!row.actionKey
+      if (!canPublishWorkflow(props, webhook, subscribed)) return null
       const operation = activity(row)
       return <SwitchControl hideLabel label={w(operation)} appearance={{ ...action, variant: 'none' }}
         checked={!!row.published} disabled={busy} onCheckedChange={() => operation === 'publish'
@@ -431,7 +435,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   const canFinish = isInner(edge) ? !innerGraph(node, edge)?.start : node ? node.kind !== 'end' && !node[edge] : !definition.start
   const path = endpoint + '/' + key
   const active = !!base.published
-  const mayUnpublish = canPublishWorkflow(props, base.publishedWebhook)
+  const mayUnpublish = canPublishWorkflow(props, base.publishedWebhook, base.publishedAction)
   function remember(next: Draft, updateActions: boolean) {
     client.setQueryData(['crm', 'workflow', subject, key, readsGraph(props)], next)
     void client.invalidateQueries({ queryKey: ['crm', 'workflows'] })
@@ -609,7 +613,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   const currentPublication = active && base.published === base.revision && !changed
   const publicationState = invalidPublication ? 'validationFailed' : currentPublication ? 'publicationCurrent' : 'publicationPending'
   const mayPublish = !props.template &&
-    canPublishWorkflow(props, !!definition.trigger?.webhookKey || base.publishedWebhook)
+    canPublishWorkflow(props, !!definition.trigger?.webhookKey || base.publishedWebhook, !!definition.actionKey || base.publishedAction)
   const feedback = <>
     {missing.size > 0 && <Alert inline tone="warning" dark={dark} title={w('missingIntegrations')}
       description={<span className="grid max-h-32 gap-1 overflow-auto">
@@ -634,7 +638,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
     issue={!validKey && key ? w('keyRules') : undefined} />
   </details>
   const settings = <WorkflowTriggerSettings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
-    editAction={editAction} items={items} change={edit} />
+    editAction={editAction} subscribe={admin || props.canEditAction} createAction={admin || props.canAddAction} items={items} change={edit} />
   const commands = <>
     {props.template && <span className="text-sm text-muted">{w('draft')} · {w('inactive')}</span>}
     {!!base.revision && <>

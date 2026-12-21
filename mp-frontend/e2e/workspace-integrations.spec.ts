@@ -85,7 +85,7 @@ test('opening a protected dialog cancels Back while a menu resize is still savin
   await expect(page.getByText('Settings saved')).toBeVisible()
   await expect(name).toHaveValue(item.name)
   await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Yes' }).click()
   await expect(name).toHaveCount(0)
   await expect(page).toHaveURL('/crm/integrations')
   await page.goBack()
@@ -742,19 +742,19 @@ test('a webhook action can send selected fields without watching a change', asyn
   await outgoingCatalog(page)
   const id = subscription.id
   const origin = 'https://receiver.example.test'
-  const rule = { id, label: 'On demand', object: 'Order', active: true, scope: 'record', revision: 1, trigger: {}, keepURL: true,
+  const rule = { id, label: 'On demand', actionKey: 'sendOrders', object: 'Order', active: true, scope: 'record', revision: 1, trigger: {}, keepURL: true,
     http: { method: 'POST', origin, bodyMode: 'fields', bodyFields: ['name'] } }
   let created = false
   let saved = false
   const settings = { label: 'Send orders', scope: 'selection', object: 'Order', placements: ['button', 'api'] }
-  const command = { key: 'sendOrders', outgoingId: id, settings, revision: 1, published: 1 }
+  const command = { key: 'sendOrders', settings, revision: 1, published: 0 }
   await page.route('**/api/web/admin/outgoing**', route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id) ? rule
       : { items: created ? [rule] : [], more: false, origins: [origin] } })
     expect(req.method()).toBe('POST')
     expect(req.postDataJSON()).toEqual({ label: rule.label, object: rule.object, active: true, scope: 'record',
-      trigger: {}, http: { ...rule.http, url: { literal: '/dispatch' } } })
+      actionKey: command.key, trigger: {}, http: { ...rule.http, url: { literal: '/dispatch' } } })
     created = true
     return route.fulfill({ status: 201, json: rule })
   })
@@ -762,7 +762,7 @@ test('a webhook action can send selected fields without watching a change', asyn
   await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: saved ? [command] : [] } }))
   await page.route('**/api/web/admin/workflow-actions/sendOrders', route => {
     if (route.request().method() === 'PUT') {
-      expect(route.request().postDataJSON()).toEqual({ revision: 0, outgoingId: id, settings })
+      expect(route.request().postDataJSON()).toEqual({ revision: 0, settings })
       saved = true
     }
     return route.fulfill({ json: command })
@@ -782,23 +782,26 @@ test('a webhook action can send selected fields without watching a change', asyn
   await page.getByRole('option', { name: /^name$/i }).click()
   await page.keyboard.press('Escape')
   const save = dialog.getByRole('button', { name: 'Save', exact: true })
-  await save.click()
-  await page.getByRole('link', { name: 'Add action' }).click()
-  await expect(dialog.getByRole('combobox', { name: 'Outgoing webhook' })).toContainText(rule.label)
-  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(settings.label)
-  await dialog.getByRole('textbox', { name: 'Key', exact: true }).fill(command.key)
-  await dialog.getByRole('combobox', { name: 'Run for' }).click()
-  await expect(page.getByRole('option')).toHaveText(['Record', 'Selected records'])
+  await expect(save).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Add action' }).click()
+  const action = page.getByRole('dialog', { name: 'Add action' })
+  await action.getByRole('textbox', { name: 'Name', exact: true }).fill(settings.label)
+  await action.getByRole('textbox', { name: 'Key', exact: true }).fill(command.key)
+  await action.getByRole('combobox', { name: 'Run for' }).click()
+  await expect(page.getByRole('option')).toHaveText(['Record', 'Selected records', 'Object'])
   await page.getByRole('option', { name: 'Selected records' }).click()
-  await dialog.getByRole('combobox', { name: 'Launch via' }).click()
+  await action.getByRole('combobox', { name: 'Launch via' }).click()
   await page.getByRole('option', { name: 'Integration API' }).click()
   await page.keyboard.press('Escape')
+  await action.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(action).toHaveCount(0)
+  await expect(dialog.getByRole('combobox', { name: 'Action', exact: true })).toContainText(settings.label)
+  await expect(dialog.getByRole('textbox', { name: /Path starting/ })).toHaveValue('/dispatch')
   await save.click()
   await expect(dialog).toHaveCount(0)
   await page.reload()
-  await page.getByRole('link', { name: settings.label }).click()
-  await expect(dialog.getByRole('combobox', { name: 'Run for' })).toContainText('Selected records')
-  await expect(dialog.getByRole('link', { name: 'Edit steps' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Edit webhook' }).click()
+  await expect(dialog.getByRole('combobox', { name: 'Action', exact: true })).toContainText(command.key)
 })
 
 test('a global webhook previews explicit inputs and launches from the rail without a record', async ({ page, iam }) => {
@@ -808,11 +811,11 @@ test('a global webhook previews explicit inputs and launches from the rail witho
   const id = subscription.id
   const origin = 'https://receiver.example.test'
   const parameters = { region: { kind: 'text', label: 'Region', required: true } }
-  const settings = { label: 'Sync now', scope: 'global', object: '', placements: ['button'] }
-  const command = { key: 'syncNow', outgoingId: id, settings, revision: 1, published: 1 }
+  const settings = { label: 'Sync now', scope: 'global', object: '', placements: ['button', 'api'], parameters }
+  const command = { key: 'syncNow', settings, revision: 1, published: 1 }
   let active = true
   let saved = false
-  const rule = () => ({ id, label: 'Region sync', object: '', active, scope: 'global', revision: 1, trigger: {}, keepURL: true,
+  const rule = () => ({ id, ...saved ? { actionKey: command.key } : {}, label: 'Region sync', object: '', active, scope: 'global', revision: 1, trigger: {}, keepURL: true,
     parameters, keepBody: true, http: { method: 'POST', origin } })
   await page.route('**/api/web/admin/outgoing**', route => {
     const req = route.request()
@@ -820,21 +823,20 @@ test('a global webhook previews explicit inputs and launches from the rail witho
       expect(req.postDataJSON()).toEqual({ ...rule(), values: { region: 'sample' } })
       return route.fulfill({ json: { items: [{ destination: 'primary' }], method: 'POST', preparedAt: '2026-05-01T00:00:00Z' } })
     }
-    if (req.method() === 'PATCH') {
+    if (req.method() === 'PUT') {
+      const { id: _, ...body } = rule()
+      expect(req.postDataJSON()).toEqual({ ...body, actionKey: command.key })
+      saved = true
+    } else if (req.method() === 'PATCH') {
       expect(req.postDataJSON()).toEqual({ active: false, revision: 1 })
       active = false
     } else expect(req.method()).toBe('GET')
     return route.fulfill({ json: req.url().endsWith(id) ? rule() : { items: [rule()], more: false, origins: [origin] } })
   })
   await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
-  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: saved ? [command] : [] } }))
-  await page.route('**/api/web/admin/workflow-actions/syncNow', route => {
-    expect(route.request().postDataJSON()).toEqual({ revision: 0, outgoingId: id, settings })
-    saved = true
-    return route.fulfill({ json: command })
-  })
-  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: active && saved
-    ? [{ key: command.key, version: 1, ...settings, parameters, outgoing: true }] : [] } }))
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: [command] } }))
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: saved
+    ? [{ key: command.key, version: 1, ...settings, disabled: !active, outgoing: true }] : [] } }))
   await page.route('**/api/web/actions/syncNow/*', route => {
     expect(route.request().postDataJSON()).toEqual({ values: { region: 'north' } })
     if (route.request().url().endsWith('/preview')) return route.fulfill({ json: { version: 1 } })
@@ -852,15 +854,10 @@ test('a global webhook previews explicit inputs and launches from the rail witho
   await region.fill('sample')
   await dialog.getByRole('button', { name: 'Preview request' }).click()
   await expect(dialog.getByRole('button', { name: 'Send test request' })).toBeEnabled()
-  await page.keyboard.press('Escape')
-  await page.goto('/crm/workflow-actions?new=1')
-  await dialog.getByRole('combobox', { name: 'Target', exact: true }).click()
-  await page.getByRole('option', { name: 'Outgoing webhook' }).click()
-  await dialog.getByRole('combobox', { name: 'Outgoing webhook' }).click()
-  await page.getByRole('option', { name: 'Region sync' }).click()
-  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(settings.label)
-  await dialog.getByRole('textbox', { name: 'Key', exact: true }).fill(command.key)
+  await dialog.getByRole('combobox', { name: 'Action', exact: true }).click()
+  await page.getByRole('option', { name: 'Sync now · syncNow' }).click()
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
   const bolt = page.getByRole('button', { name: 'Global actions', exact: true })
   await bolt.click()
   await dialog.getByRole('button', { name: settings.label }).click()
@@ -873,5 +870,9 @@ test('a global webhook previews explicit inputs and launches from the rail witho
   await page.goto('/crm/webhooks')
   await expect(bolt).toBeVisible()
   await page.getByRole('switch', { name: /Active.*Region sync/ }).click()
-  await expect(bolt).toHaveCount(0)
+  await bolt.click()
+  const inactive = dialog.getByRole('button', { name: settings.label })
+  await expect(inactive).toBeDisabled()
+  await inactive.hover()
+  await expect(page.getByRole('tooltip')).toContainText('No active automation or webhook uses this action.')
 })

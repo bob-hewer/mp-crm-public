@@ -146,9 +146,12 @@ function TimingEditor({ dark, csrfToken, target, close }: Dialog & { target: Gro
     onSuccess: () => { close(); void refresh() },
   })
   const title = group ? op('editGroup') + ' · ' + groupLabel(target.id, op) : op('editTiming') + ' · ' + target.id
+  const disabled = !group && !value.cron.trim()
+  const submit = () => save.mutate()
   return <SettingsDialog dark={dark} title={title} onClose={close} busy={save.isPending} dirty={useDialogChanges(value)}
+    onSave={submit} saveDisabled={disabled}
     footerClose actions={
-      <ButtonControl label={op('save')} appearance={primary} disabled={!group && !value.cron.trim()} onClick={() => save.mutate()} />
+      <ButtonControl label={op('save')} appearance={primary} disabled={disabled} onClick={submit} />
     }>
     <p className="text-sm text-muted">{op(group ? 'groupTimingHelp' : 'timingHelp')}</p>
     <div className="grid gap-3" inert={save.isPending}><TimingFields dark={dark} group={group} value={value} change={set} /></div>
@@ -234,9 +237,11 @@ export function ExportEditor({ dark, csrfToken, existing, manual, close }: Dialo
     (selected && (!ids.length || ids.length > 200)) || (!manual && !settings.cron.trim())
   const title = op(manual ? 'exportNow' : existing ? 'editSchedule' : 'newSchedule')
   const dirty = useDialogChanges(settings, current, batchSize, selected, ids)
+  const submit = () => save.mutate()
   return <SettingsDialog dark={dark} title={title} onClose={close} busy={save.isPending} dirty={!save.data && dirty}
+    onSave={manual ? undefined : submit} saveDisabled={blocked || !objects.data?.length}
     footerClose actions={!save.data && !!objects.data?.length &&
-      <ButtonControl label={op(manual ? 'export' : 'save')} appearance={primary} disabled={blocked} onClick={() => save.mutate()} />}>
+      <ButtonControl label={op(manual ? 'export' : 'save')} appearance={primary} disabled={blocked} onClick={submit} />}>
     {save.data ? <Alert dark={dark} tone="success" title={op('scheduled')} description={save.data} /> :
       objects.isError ? <Alert dark={dark} tone="error" title={problem(objects.error)} /> :
       objects.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !objects.data.length ? <p>{t('denied')}</p> :

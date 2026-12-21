@@ -14,7 +14,7 @@ func workflowEndpoints() []endpoint {
 		{"POST", "/admin/workflow-fields", "Publish a hidden scalar field for workflow steps as an administrator", "200", "CreateWorkflowField"},
 		{"POST", "/records/{object}/{id}/view", "Signal a single card opening for enabled view workflows. Reuse the opening key on retries.", "204", ""},
 		{"GET", "/admin/workflow-actions", "List launch settings without exposing workflow drafts", "200", ""},
-		{"GET", "/admin/workflow-actions/{key}", "Read an action and the active version of its workflow or outgoing webhook", "200", ""},
+		{"GET", "/admin/workflow-actions/{key}", "Read action settings and visible publication status", "200", ""},
 		{"PUT", "/admin/workflow-actions/{key}", "Apply an action at its expected revision without changing its target", "200", "SaveAction"},
 		{"GET", "/admin/workflows", "List authorized workflow or manual action summaries in key order", "200", ""},
 		{"GET", "/admin/workflows/http-origins", "List approved direct HTTPS origins for an administrator", "200", ""},
@@ -108,7 +108,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"label": caption, "icon": enum("bolt", "play", "check", "send", "edit", "copy", "clock", "mail", "file", "user", "star", "flag"),
 		"color":   enum("blue", "green", "teal", "orange", "red", "purple", "pink", "slate"),
 		"variant": enum("outline", "solid", "soft", "ghost", "link"), "iconOnly": flag,
-		"position": obj{"type": "integer", "minimum": -100, "maximum": 100, "default": 0},
+		"position": obj{"type": "integer", "minimum": -100, "maximum": 100, "default": 0}, "placement": enum("toolbar", "menu"),
 	})
 	task := object(obj{
 		"template": flag,
@@ -123,6 +123,11 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	shared["WorkflowAction"]["properties"].(obj)["button"] = ref("WorkflowButton")
 	shared["WorkflowAction"]["properties"].(obj)["inline"] = flag
 	shared["WorkflowAction"]["properties"].(obj)["outgoing"] = flag
+	shared["WorkflowAction"]["properties"].(obj)["disabled"] = flag
+	shared["WorkflowLaunch"]["properties"].(obj)["inline"] = flag
+	launches := shared["WorkflowReceipt"]["properties"].(obj)["launches"].(obj)
+	launches["minItems"] = 1
+	launches["description"] = "Accepted standalone action destinations, including the first one identified by id."
 	for _, projection := range []string{"WorkflowEntry", "WorkflowRun"} {
 		fields := shared[projection]["properties"].(obj)
 		fields["nodeLabel"], fields["nodeKind"] = text, text
@@ -230,12 +235,14 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	actionSettings["else"] = obj{"required": []string{"object"}}
 	definition := object(obj{
 		"label": text, "object": text, "scope": enum("", "object", "record", "selection"),
-		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true},
+		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true}, "actionKey": key,
 		"parameters": ref("WorkflowParameters"), "trigger": object(triggerProperties), "start": text, "button": ref("WorkflowButton"),
 		"nodes": nodes, "triggerPosition": position,
 		"suppressTriggers": flag, "compensation": key, "draftTrigger": enum("action", "schedule", "webhook", "dateField"),
 	}, "label", "object", "scope", "start", "nodes")
 	definition["description"] = "A draft can be incomplete. Publishing checks the graph, field bindings, input types, trigger compatibility, child versions and configured HTTP destinations."
+	definition["if"] = obj{"required": []string{"actionKey"}}
+	definition["then"] = obj{"properties": obj{"placements": obj{"maxItems": 0}}}
 	answer := object(obj{"node": key, "waitRevision": ref("RecordVersion"), "values": obj{"type": "object", "propertyNames": key}}, "node", "values")
 	answer["description"] = "Submit the pending node and values declared by its form. Include waitRevision from the assignment to reject answers to earlier questions on the same node. Approval requires the boolean approved."
 	answer["examples"] = []any{obj{"node": "review", "values": obj{"approved": true}}}
@@ -247,6 +254,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"publishedLabel": text, "publishedObject": text, "pipeline": flag, "scope": enum("object", "record", "selection"),
 		"hasPublishedInputs": flag, "publishedScope": enum("object", "record", "selection"), "button": ref("WorkflowButton"),
 		"webhook": flag, "publishedWebhook": flag, "combined": flag,
+		"actionKey": key, "publishedAction": flag, "previousAction": flag,
 		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true}},
 		"key", "label", "object", "revision", "published")
 	runSummary := object(obj{"id": ref("RecordId"), "process": key, "version": ref("RecordVersion"), "status": enum("pending", "running", "waiting", "completed", "failed", "cancelled"),
@@ -271,9 +279,11 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	managedAction := object(obj{"outgoingLabel": text, "key": key, "process": key, "outgoingId": ref("RecordId"), "published": revision, "revision": ref("RecordVersion"), "settings": ref("ActionSettings")}, "key", "published", "revision", "settings")
 	saveAction := object(obj{"revision": revision, "process": key, "outgoingId": ref("RecordId"), "settings": ref("ActionSettings")}, "revision", "settings")
 	for _, schema := range []obj{managedAction, saveAction} {
-		schema["oneOf"] = []obj{{"required": []string{"process"}}, {"required": []string{"outgoingId"}}}
+		schema["not"] = obj{"required": []string{"process", "outgoingId"}}
 	}
-	createRule := obj{"label": text, "active": flag, "object": text, "scope": enum("record", "object", "global"), "parameters": ref("WorkflowParameters"), "trigger": ruleTrigger,
+	managedAction["description"] = "A standalone action omits both target fields. Its published value is the action revision when at least one active subscriber is visible, otherwise zero. Legacy actions report the active version of their fixed target."
+	saveAction["description"] = "Omit process and outgoingId for a standalone action. Set actionKey on each subscribing workflow or outgoing rule. An existing fixed target must be preserved."
+	createRule := obj{"label": text, "active": flag, "object": text, "scope": enum("record", "object", "global"), "actionKey": key, "parameters": ref("WorkflowParameters"), "trigger": ruleTrigger,
 		"http": object(direct, "origin", "method", "url"), "primaryDisabled": flag,
 		"additional": object(obj{"active": flag, "origin": text, "url": direct["url"]}, "active", "origin", "url")}
 	editRule := maps.Clone(createRule)
@@ -323,7 +333,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 			object(obj{"draft": object(obj{"kind": enum("json", "expression"), "source": text}, "kind", "source")}, "draft"),
 		}, "description": "A frame reference, typed JSON literal or expression. Unfinished draft inputs cannot run. Only outputs available along every incoming path are in scope."},
 		"WorkflowCommand": command, "WorkflowNode": node, "WorkflowDefinition": definition,
-		"WorkflowDraft": object(obj{"revision": ref("RecordVersion"), "published": revision, "publishedWebhook": flag,
+		"WorkflowDraft": object(obj{"revision": ref("RecordVersion"), "published": revision, "publishedWebhook": flag, "publishedAction": flag,
 			"integrationLabels": obj{"type": "object", "additionalProperties": text}, "publishedInputs": object(obj{"label": text, "scope": enum("object", "record", "selection"), "parameters": ref("WorkflowParameters")}, "label", "scope"),
 			"previousVersion": ref("RecordVersion"), "previousWebhook": flag, "definition": ref("WorkflowDefinition")}, "revision", "published", "definition"),
 		"SaveWorkflow":   object(obj{"revision": revision, "published": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),

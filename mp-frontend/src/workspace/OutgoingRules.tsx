@@ -1,7 +1,6 @@
 import { IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -34,7 +33,7 @@ function noRecipients(row: Rule) {
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
 
-export function OutgoingRules({ dark, csrfToken, editable, canAddAction, children }: Props & { editable: boolean; canAddAction?: boolean; children?: ReactNode }) {
+export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEditAction, children }: Props & { editable: boolean; canAddAction?: boolean; canEditAction?: boolean; children?: ReactNode }) {
   const { text, i18n, t, action, primary, problem } = useIntegrationLabels(dark)
   const [selected, show] = useState<Rule>()
   const [edit, open] = useState<Rule | 'new'>()
@@ -101,9 +100,6 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, childre
                     <SwitchControl hideLabel label={text('active') + ' · ' + item.label} appearance={{ ...action, variant: 'none' }}
                       checked={item.active} disabled={update.isPending || result.isFetching || (!item.active && noRecipients(item))}
                       onCheckedChange={active => update.mutate({ row: item, active })} />
-                    {canAddAction && <Link className="crm-link" to={'/crm/workflow-actions?new=1&outgoingId=' + item.id}>
-                      {i18n._('workflows.newAction')}
-                    </Link>}
                     <ButtonControl label={text('editRule')} appearance={action} leading={<IconPencil />} onClick={() => open(item)} />
                   </>}
                   <ButtonControl label={text('deliveryHistory')} appearance={action} leading={<IconHistory />} onClick={() => show(item)} />
@@ -121,7 +117,7 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, childre
           </>}
         {children && <details><summary className="cursor-pointer text-sm text-muted">{text('signedSubscriptions')}</summary>{children}</details>}
       </div>
-      {editable && edit && <OutgoingEditor dark={dark} csrfToken={csrfToken} id={edit === 'new' ? undefined : edit.id}
+      {editable && edit && <OutgoingEditor dark={dark} csrfToken={csrfToken} canEditAction={canEditAction} canAddAction={canAddAction} id={edit === 'new' ? undefined : edit.id}
         close={() => open(undefined)} origins={result.data?.origins ?? []} saved={() => {
           refreshCommands()
           open(undefined)

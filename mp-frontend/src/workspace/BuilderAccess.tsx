@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
-import { SettingsDialogActions } from '../ui/SettingsDialog'
-import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { ChangesDialog, SettingsDialogActions } from '../ui/SettingsDialog'
+import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useBuilderLabels } from './BuilderFields'
 import { AccessMatrix } from './AccessMatrix'
@@ -15,12 +15,14 @@ import { quiet, useSubject } from './runtime'
 export type AccessSource = {
   item: ObjectSummary; revision: string; onPublished: (key: string) => void | Promise<void>
 }
+export type AccessSave = { save: (done: () => void) => void }
 type Props = AccessSource & {
   dark: boolean; csrfToken: string; field?: FieldSummary
   onDirty: (dirty: boolean) => void; onSaving: (pending: boolean) => void
+  onCommand: (command?: AccessSave) => void
 }
 
-export function Permissions({ dark, csrfToken, item, revision, field, onPublished, onDirty, onSaving }: Props) {
+export function Permissions({ dark, csrfToken, item, revision, field, onPublished, onDirty, onSaving, onCommand }: Props) {
   const { t, b, primary, action, problem } = useBuilderLabels(dark)
   const subject = useSubject()
   const client = useQueryClient()
@@ -33,7 +35,7 @@ export function Permissions({ dark, csrfToken, item, revision, field, onPublishe
   // Keep both the grants and their field metadata pinned to the original
   // revision during a refresh. A full replacement cannot be rebased silently.
   const [changes, setDraft] = useState<{ base: Policy; item: ObjectSummary; field?: FieldSummary; draft: AccessDraft }>()
-  const [discard, prompt] = useState(false)
+  const [prompt, ask] = useState<'cancel' | 'reload'>()
   const base = changes?.base ?? acl.data
   const draft = changes ? { ...changes.base, grants: changes.draft.grants } : base
   const save = useMutation({
@@ -49,6 +51,14 @@ export function Permissions({ dark, csrfToken, item, revision, field, onPublishe
   })
   const changed = base && (base.revision !== revision || acl.data && base.revision !== acl.data.revision)
   const conflict = changed || save.error instanceof RecordRequestError && save.error.status === 409
+  const { mutate, isPending } = save
+  // The owner can leave the tab or close its dialog only after this
+  // independent policy write succeeds. A conflict can only be reset.
+  useLayoutEffect(() => {
+    if (!changes || conflict || isPending) return
+    onCommand({ save: done => mutate({ ...changes.base, grants: changes.draft.grants }, { onSuccess: done }) })
+    return () => onCommand(undefined)
+  }, [changes, conflict, isPending, mutate, onCommand])
   function change(next: AccessDraft) {
     if (!base || save.isPending) return
     const dirty = JSON.stringify(next.grants) !== JSON.stringify(base.grants)
@@ -56,7 +66,6 @@ export function Permissions({ dark, csrfToken, item, revision, field, onPublishe
     onDirty(dirty)
   }
   function reload() {
-    prompt(false)
     setDraft(undefined)
     onDirty(false)
     save.reset()
@@ -65,7 +74,7 @@ export function Permissions({ dark, csrfToken, item, revision, field, onPublishe
   }
   const error = !save.isPending && (conflict || save.isError || acl.isError) && <div className="grid gap-2">
     <Alert dark={dark} tone="error" title={conflict ? t('conflict') : problem(save.error ?? acl.error)} />
-    <div><ButtonControl appearance={action} label={t('reload')} onClick={() => changes ? prompt(true) : reload()} /></div>
+    <div><ButtonControl appearance={action} label={t('reload')} onClick={() => changes ? ask('reload') : reload()} /></div>
   </div>
   if (!base || !draft || !changes && changed) return error || <ShellLoading>{t('loading')}</ShellLoading>
   const choices = new Set([base.defaultRoleId, ...Object.keys(names)])
@@ -83,12 +92,11 @@ export function Permissions({ dark, csrfToken, item, revision, field, onPublishe
       </div>}
     </fieldset>
     {error}
-    {discard && <MessageDialog open dark={dark} tone="warning" title={b('discardTitle')}
-      cancelLabel={t('cancel')} onClose={() => prompt(false)}
-      confirm={{ label: b('discard'), onClick: reload }} />}
+    {prompt && <ChangesDialog dark={dark} onClose={() => ask(undefined)} onDiscard={reload}
+      onSave={prompt === 'cancel' && !conflict ? () => save.mutate(draft) : undefined} busy={isPending} />}
     <SettingsDialogActions>
       <div className="flex flex-wrap justify-end gap-2">
-        {!field && <ButtonControl appearance={action} label={t('cancel')} onClick={() => prompt(true)}
+        {!field && <ButtonControl appearance={action} label={t('cancel')} onClick={() => ask('cancel')}
           disabled={!changes || save.isPending} />}
         <ButtonControl appearance={primary} label={b('save')} onClick={() => save.mutate(draft)}
           disabled={!changes || save.isPending || !!conflict} />

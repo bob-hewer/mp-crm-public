@@ -100,7 +100,7 @@ func (o HTTPOptions) recordSourceIssue(d Definition) string {
 	}
 	// Every possible start must supply the event. Manual actions and
 	// card opens have no journal entry to compare.
-	if o.BodyMode == "changes" && (len(d.Placements) > 0 || len(tr.EventConditions()) == 0 || tr.HasEvent("read") ||
+	if o.BodyMode == "changes" && (d.ActionKey != "" || len(d.Placements) > 0 || len(tr.EventConditions()) == 0 || tr.HasEvent("read") ||
 		tr.WebhookKey != "" || tr.DateField != "" || tr.Pipeline) {
 		return "http.bodyMode"
 	}

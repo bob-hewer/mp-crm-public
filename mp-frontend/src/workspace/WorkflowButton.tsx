@@ -24,12 +24,13 @@ export function ActionIcon({ button }: { button?: WorkflowButton }) {
   return <Icon />
 }
 
-export function LaunchButton({ dark, button, label, onClick, disabled }: {
-  dark: boolean; button?: WorkflowButton; label: string; disabled?: boolean; onClick?: () => void
+export function LaunchButton({ dark, button, label, onClick, disabled, hint }: {
+  dark: boolean; button?: WorkflowButton; label: string; disabled?: boolean; hint?: string; onClick?: () => void
 }) {
   const title = button?.label || label
   const control = <ButtonControl label={title} iconOnly={button?.iconOnly} leading={<ActionIcon button={button} />}
     appearance={{ ...defaultAppearance, dark, tone: buttonTone(dark, button?.color), variant: button?.variant ?? 'outline' }}
-    disabled={disabled || !onClick} className={onClick ? undefined : 'data-disabled:opacity-100!'} onClick={onClick} />
+    focusableWhenDisabled={!!hint} disabled={disabled || !onClick} className={onClick ? undefined : 'data-disabled:opacity-100!'} onClick={onClick} />
+  if (hint) return <Hint content={button?.iconOnly ? title + ' · ' + hint : hint} trigger={control} />
   return button?.iconOnly ? <Hint content={title} trigger={control} /> : control
 }

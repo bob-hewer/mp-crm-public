@@ -40,12 +40,13 @@ type Parameter struct {
 // Presentation is frozen with the definition. It does not participate in
 // binding, placement checks or choosing the branch of an approval.
 type Button struct {
-	Label    string `json:"label,omitempty"`
-	Icon     string `json:"icon,omitempty"`
-	Color    string `json:"color,omitempty"`
-	Variant  string `json:"variant,omitempty"`
-	IconOnly bool   `json:"iconOnly,omitempty"`
-	Position int    `json:"position,omitempty"`
+	Placement string `json:"placement,omitempty"`
+	Label     string `json:"label,omitempty"`
+	Icon      string `json:"icon,omitempty"`
+	Color     string `json:"color,omitempty"`
+	Variant   string `json:"variant,omitempty"`
+	IconOnly  bool   `json:"iconOnly,omitempty"`
+	Position  int    `json:"position,omitempty"`
 }
 
 type Task struct {
@@ -175,6 +176,7 @@ type Trigger struct {
 
 type Definition struct {
 	DraftTrigger     string          `json:"draftTrigger,omitempty"`
+	ActionKey        string          `json:"actionKey,omitempty"`
 	Label            string          `json:"label"`
 	Object           string          `json:"object"`
 	Scope            string          `json:"scope"`
@@ -208,6 +210,7 @@ type Draft struct {
 	PublishedWebhook  bool              `json:"publishedWebhook,omitempty"`
 	PreviousVersion   int64             `json:"previousVersion,omitempty"`
 	PreviousWebhook   bool              `json:"previousWebhook,omitempty"`
+	PublishedAction   bool              `json:"publishedAction,omitempty"`
 }
 
 // Publication uses the same optimistic preconditions as a draft update.
@@ -258,6 +261,9 @@ type DraftSummary struct {
 	PreviousVersion    int64    `json:"previousVersion,omitempty"`
 	PreviousWebhook    bool     `json:"previousWebhook,omitempty"`
 	HasPublishedInputs bool     `json:"hasPublishedInputs,omitempty"`
+	ActionKey          string   `json:"actionKey,omitempty"`
+	PublishedAction    bool     `json:"publishedAction,omitempty"`
+	PreviousAction     bool     `json:"previousAction,omitempty"`
 }
 
 // AssignmentSummary exposes the pending step without the assignee's task,
@@ -287,6 +293,7 @@ type RunSummary struct {
 }
 
 type Action struct {
+	Disabled   bool       `json:"disabled,omitempty"`
 	Outgoing   bool       `json:"outgoing,omitempty"`
 	Key        string     `json:"key"`
 	Label      string     `json:"label"`
@@ -306,9 +313,17 @@ type Input struct {
 	Values        map[string]any `json:"values,omitempty"`
 }
 
+type ActionLaunch struct {
+	ID       string `json:"id"`
+	Version  int64  `json:"version"`
+	Outgoing bool   `json:"outgoing,omitempty"`
+	Inline   bool   `json:"inline,omitempty"`
+}
+
 type Receipt struct {
-	ID      string `json:"id,omitempty"`
-	Version int64  `json:"version"`
+	ID       string          `json:"id,omitempty"`
+	Version  int64           `json:"version"`
+	Launches *[]ActionLaunch `json:"launches,omitempty"`
 }
 
 type Entry struct {

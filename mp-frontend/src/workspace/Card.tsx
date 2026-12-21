@@ -12,7 +12,7 @@ import {
 } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
-import type { Command } from '../ui/ActionMenu'
+import { commandGroups, type Command } from '../ui/ActionMenu'
 import { CardCommandRow, type CardCommandSlot } from '../ui/card/CardCommandRow'
 import { RecordFields, type RecordPending } from '../ui/field-edit'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
@@ -82,12 +82,16 @@ function SavedCardCommands(props: Screen & {
     const slots = [...props.directory]
     if (resource) slots.push(resource)
     slots.push(favorite)
-    for (const command of buttons) slots.push({
-      position: command.button?.position, commands: [command],
-      control: <LaunchButton dark={dark} {...command} />,
-    })
+    const menu: Command[] = []
+    for (const command of buttons) {
+      if (command.button?.placement === 'menu') menu.push(command)
+      else slots.push({
+        position: command.button?.position, commands: [command],
+        control: <LaunchButton dark={dark} {...command} />,
+      })
+    }
     slots.sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-    return <CardCommandRow dark={dark} layout={layout} label={t('recordActions')} disabled={disabled} slots={slots} more={more} />
+    return <CardCommandRow dark={dark} layout={layout} label={t('recordActions')} disabled={disabled} slots={slots} more={commandGroups(menu, more)} />
   }
   return props.schema.object === 'PlanningResource'
     ? <ResourceSchedule dark={dark} csrfToken={props.csrfToken} row={props.row} disabled={disabled}>{row}</ResourceSchedule>

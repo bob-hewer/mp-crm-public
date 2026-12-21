@@ -20,6 +20,9 @@ func (d Definition) ValidateDraft() error {
 	if !slices.Contains([]string{"", "webhook", "dateField", "schedule", "action"}, d.DraftTrigger) {
 		return bad("trigger")
 	}
+	if d.ActionKey != "" && (!ValidName(d.ActionKey) || len(d.Placements) != 0 || d.Button != (Button{})) {
+		return bad("actionKey")
+	}
 	if !d.TriggerPosition.valid() {
 		return bad("triggerPosition")
 	}
@@ -31,6 +34,9 @@ func (d Definition) ValidateDraft() error {
 	}
 	if d.Button.Position < -100 || d.Button.Position > 100 {
 		return bad("button.position")
+	}
+	if !slices.Contains([]string{"", "toolbar", "menu"}, d.Button.Placement) {
+		return bad("button.placement")
 	}
 	if !slices.Contains([]string{"", "bolt", "play", "check", "send", "edit", "copy", "clock", "mail", "file", "user", "star", "flag"}, d.Button.Icon) {
 		return bad("button.icon")

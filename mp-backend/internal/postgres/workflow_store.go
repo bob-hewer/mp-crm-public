@@ -178,7 +178,7 @@ func actionSettings(d workflows.Definition) workflows.Definition {
 const workflowDraftSource = ` FROM ` + workflowDrafts + ` d
 	LEFT JOIN ` + workflowVersions + ` v ON d.key=v.key AND d.active=v.version
 	LEFT JOIN LATERAL (
-		SELECT version,definition->'trigger'->>'webhookKey' AS webhook
+		SELECT version,definition->'trigger'->>'webhookKey' AS webhook,definition->>'actionKey' AS action_key
 		FROM ` + workflowVersions + ` WHERE key=d.key AND d.active=0 ORDER BY version DESC LIMIT 1
 	) previous ON true`
 
@@ -214,7 +214,8 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 			coalesce(v.definition->'trigger'->>'webhookKey','')<>'',
 			coalesce(jsonb_array_length(d.draft->'placements'),0)>0 AND coalesce(d.draft->'trigger','{}'::jsonb)<>'{}'::jsonb,
 			coalesce(previous.version,0),coalesce(previous.webhook,'')<>'',
-      coalesce(v.definition->'parameters','{}'::jsonb)<>'{}'::jsonb`+workflowDraftSource+`
+			coalesce(v.definition->'parameters','{}'::jsonb)<>'{}'::jsonb,
+			coalesce(d.draft->>'actionKey',''),coalesce(v.definition->>'actionKey','')<>'',coalesce(previous.action_key,'')<>''`+workflowDraftSource+`
 			WHERE d.deleted_at IS NULL AND d.key>$1 AND ($3::boolean OR (d.draft->>'object'=ANY($4::text[])
 			 AND jsonb_array_length(d.draft->'placements')>0 AND coalesce(d.draft->'trigger','{}'::jsonb)='{}'::jsonb))
 			ORDER BY d.key LIMIT $2`, cursor, limit+1, editor != actionEditor, objects)
@@ -228,6 +229,7 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 				item.PublishedLabel, item.PublishedObject, item.PublishedScope, item.Pipeline = "", "", "", false
 				item.PublishedWebhook, item.HasPublishedInputs = false, false
 				item.PreviousVersion, item.PreviousWebhook = 0, false
+				item.ActionKey, item.PublishedAction, item.PreviousAction = "", false, false
 			}
 		}
 		if len(out.Items) > limit {
@@ -241,13 +243,13 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 
 func (t *recordTx) workflowDraft(key string, lock bool) (workflows.Draft, error) {
 	query := `SELECT d.revision,d.active,d.draft,coalesce(v.definition->'trigger'->>'webhookKey','')<>'',
-		coalesce(previous.version,0),coalesce(previous.webhook,'')<>''` + workflowDraftSource + `
+		coalesce(previous.version,0),coalesce(previous.webhook,'')<>'',coalesce(v.definition->>'actionKey','')<>''` + workflowDraftSource + `
 		WHERE d.key=$1 AND d.deleted_at IS NULL`
 	if lock {
 		query += " FOR UPDATE OF d"
 	}
 	var d workflows.Draft
-	err := t.QueryRow(t.ctx, query, key).Scan(&d.Revision, &d.Published, &d.Definition, &d.PublishedWebhook, &d.PreviousVersion, &d.PreviousWebhook)
+	err := t.QueryRow(t.ctx, query, key).Scan(&d.Revision, &d.Published, &d.Definition, &d.PublishedWebhook, &d.PreviousVersion, &d.PreviousWebhook, &d.PublishedAction)
 	return d, err
 }
 
@@ -268,6 +270,7 @@ func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal
 			}
 			d.Definition = actionSettings(d.Definition)
 			d.PublishedWebhook = false
+			d.PublishedAction = false
 			d.PreviousVersion, d.PreviousWebhook = 0, false
 		} else if d.Published != 0 && d.Published != d.Revision {
 			var inputs workflows.PublishedInputs
@@ -299,6 +302,13 @@ func actionChanged(before, after workflows.Definition) bool {
 }
 
 func (t *recordTx) checkActionEdit(before, after workflows.Definition) error {
+	// A draft can refer to a not-yet-complete action. Check compatibility
+	// only when publishing the graph that will actually receive launches.
+	if before.ActionKey != after.ActionKey {
+		if err := t.subscriptionGrant(); err != nil {
+			return err
+		}
+	}
 	if !actionChanged(before, after) {
 		return nil
 	}
@@ -421,6 +431,7 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 		d.PublishedInputs = nil
 		d.Definition = submitted
 		d.PublishedWebhook = readGraph && current.PublishedWebhook
+		d.PublishedAction = readGraph && current.PublishedAction
 		d.PreviousVersion, d.PreviousWebhook = 0, false
 		if readGraph {
 			d.Definition = def
@@ -520,6 +531,11 @@ func (t *recordTx) workflowPublication(key string, change workflows.Publication,
 		}
 		source.bindings = pinned.Children
 	}
+	if lock && (!active || d.Published != d.Revision) {
+		if err := t.checkWorkflowSubscription(key, d.Published, source.graph, active); err != nil {
+			return nil, err
+		}
+	}
 	if editor != workflowAdmin {
 		// Check this before probing the operator's destination list, even
 		// during the first, unlocked publication preflight.
@@ -618,6 +634,7 @@ func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.
 			}
 			out.Published = 0
 			out.PublishedWebhook = false
+			out.PublishedAction = false
 			return t.QueryRow(ctx, "UPDATE "+workflowDrafts+" SET active=0,revision=revision+1 WHERE key=$1 RETURNING revision", key).Scan(&out.Revision)
 		}
 		if out.Published == revision {
@@ -706,6 +723,7 @@ func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.
 		out.PreviousVersion, out.PreviousWebhook = 0, false
 		out.Published = revision
 		out.PublishedWebhook = d.Trigger.WebhookKey != ""
+		out.PublishedAction = d.ActionKey != ""
 		if d.Trigger.Scheduled() {
 			if resumeVersion != 0 && d.Trigger.StartAt != "" && d.Trigger.IntervalSeconds == 0 {
 				due, err := d.Trigger.Next(t.evaluationTime)
@@ -904,6 +922,9 @@ func (r *RecordRepository) workflowActions(t *recordTx, projectInputs func(workf
 		}
 	}
 	if err := r.outgoingActions(t, add); err != nil {
+		return nil, err
+	}
+	if err := r.standaloneActions(t, add); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(out, func(a, b workflows.Action) int {

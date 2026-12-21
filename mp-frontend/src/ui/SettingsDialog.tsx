@@ -31,7 +31,32 @@ export function SettingsDialogActions({ children }: { children: ReactNode }) {
   return host && createPortal(children, host)
 }
 
-type Props = {
+type SaveCommand = {
+  // Only an ordinary save belongs here. Enter may have other effects,
+  // including issuing a credential or enqueuing a job.
+  onSave?: () => void
+  saveDisabled?: boolean
+}
+
+export function ChangesDialog({ dark, onClose, onDiscard, onSave, saveDisabled, busy }: SaveCommand & {
+  dark: boolean; onClose: () => void; onDiscard: () => void; busy?: boolean
+}) {
+  const { i18n } = useLingui()
+  // A background conflict can revoke the save command while the question
+  // is visible. Never turn a pending Yes into permission to discard.
+  const [offerSave] = useState(!!onSave)
+  const confirm = offerSave ? onSave : onDiscard
+  function choose(command: () => void) {
+    onClose()
+    command()
+  }
+  return <MessageDialog open dark={dark} busy={busy} tone="warning" onClose={onClose}
+    title={i18n._(offerSave ? 'builder.saveTitle' : 'builder.discardTitle')}
+    cancelLabel={i18n._('crm.no')} onCancel={offerSave ? () => choose(onDiscard) : onClose}
+    confirm={{ label: i18n._('crm.yes'), disabled: !confirm || offerSave && saveDisabled, onClick: () => confirm && choose(confirm) }} />
+}
+
+type Props = SaveCommand & {
   dark: boolean
   title: string
   onClose: () => void
@@ -48,7 +73,7 @@ type Props = {
 }
 
 export function SettingsDialog({ dark, title, onClose, wide, fullScreen, dirty = false, busy = false, explicit,
-  onSubmit, cancelLabel, footerClose, actions, children }: Props) {
+  onSubmit, onSave, saveDisabled, cancelLabel, footerClose, actions, children }: Props) {
   const { i18n } = useLingui()
   const [confirm, ask] = useState(false)
   const [footer, setFooter] = useState<HTMLElement | null>(null)
@@ -95,9 +120,8 @@ export function SettingsDialog({ dark, title, onClose, wide, fullScreen, dirty =
           if (!busy) onSubmit()
         }}>{content}</form> : <div className={panel}>{content}</div>}
       </ControlDisabledContext.Provider>
-      {confirm && <MessageDialog open dark={dark} tone="warning" title={i18n._('builder.discardTitle')}
-        cancelLabel={i18n._('crm.cancel')} onClose={() => ask(false)}
-        confirm={{ label: i18n._('builder.discard'), onClick: () => { ask(false); onClose() } }} />}
+      {confirm && <ChangesDialog dark={dark} busy={busy} onClose={() => ask(false)} onDiscard={onClose}
+        onSave={onSave} saveDisabled={saveDisabled} />}
     </FieldSet>
   </Modal>
 }

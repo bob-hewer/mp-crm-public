@@ -2,7 +2,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { useState, type ReactNode } from 'react'
 import { IconArchive, IconArchiveOff, IconTrash } from '@tabler/icons-react'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { useDialogChanges } from '../ui/SettingsDialog'
+import { ChangesDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { Hint } from '../ui/Hint'
 import { MessageDialog } from '../ui/feedback/Feedback'
 import { optionLabel, type CatalogOption } from '../ui/catalog-model'
@@ -11,7 +11,7 @@ import { CrmValue } from '../ui/CrmField'
 import { RecordTable } from '../ui/records/RecordTable'
 import { filterCatalog } from './BuilderCatalog'
 import { FieldDialogFrame, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
-import { Permissions, type AccessSource } from './BuilderAccess'
+import { Permissions, type AccessSave, type AccessSource } from './BuilderAccess'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
 import { pairedField, related } from './builder-relations'
 import { BuilderParameters, FieldBasics, FileSelection, type FieldParameters } from './BuilderParameters'
@@ -228,6 +228,7 @@ function FieldDialog({ dark, csrfToken, access, item, objects, backgroundControl
   </>
   const [tab, select] = useState('settings')
   const [permissionsDirty, setPermissionsDirty] = useState(false)
+  const [accessCommand, setAccessCommand] = useState<AccessSave>()
   const [saving, setSaving] = useState(false)
   const [discard, prompt] = useState(false)
   // A field can disappear from the writable projection while its draft
@@ -235,8 +236,14 @@ function FieldDialog({ dark, csrfToken, access, item, objects, backgroundControl
   const published = access?.item.fields?.find(f => f.key === key && f.grantActions?.includes('read')) ??
     (permissionsDirty ? field : undefined)
   const permissions = tab === 'permissions' && !!published
+  function leaveAccess() {
+    setPermissionsDirty(false)
+    select('settings')
+  }
+  const applyField = dirty && editable ? save : undefined
+  const saveOnClose = permissionsDirty ? accessCommand && (() => accessCommand.save(applyField ?? close)) : applyField
   return <FieldDialogFrame dirty={dirty || permissionsDirty} dark={dark} title={caption(field)} close={close} busy={saving}
-    wide={permissions} save={editable && !permissions ? save : undefined}
+    wide={permissions} save={editable && !permissions ? save : undefined} saveOnClose={saveOnClose}
     blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings) || !!scopeIssue}>
     {access && published ? <Tabs.Root value={tab} className="grid min-w-0 grid-cols-1 gap-2.5"
       onValueChange={(next, { event }) => {
@@ -251,11 +258,10 @@ function FieldDialog({ dark, csrfToken, access, item, objects, backgroundControl
       <Tabs.Panel value="settings" keepMounted className="flex min-w-0 flex-col gap-2.5">{content}</Tabs.Panel>
       <Tabs.Panel value="permissions">
         {permissions && <Permissions {...access} dark={dark} csrfToken={csrfToken} field={published}
-          onDirty={setPermissionsDirty} onSaving={setSaving} />}
+          onDirty={setPermissionsDirty} onSaving={setSaving} onCommand={setAccessCommand} />}
       </Tabs.Panel>
-      {discard && <MessageDialog open dark={dark} tone="warning" title={b('discardTitle')}
-        cancelLabel={i18n._('crm.cancel')} onClose={() => prompt(false)}
-        confirm={{ label: b('discard'), onClick: () => { prompt(false); setPermissionsDirty(false); select('settings') } }} />}
+      {discard && <ChangesDialog dark={dark} onClose={() => prompt(false)} onDiscard={leaveAccess}
+        onSave={accessCommand && (() => accessCommand.save(leaveAccess))} busy={saving} />}
     </Tabs.Root> : content}
   </FieldDialogFrame>
 }

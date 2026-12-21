@@ -24,6 +24,7 @@ type AdditionalDestination struct {
 }
 
 type RuleSettings struct {
+	ActionKey       string                 `json:"actionKey,omitempty"`
 	Parameters      workflows.Parameters   `json:"parameters,omitempty"`
 	PrimaryDisabled bool                   `json:"primaryDisabled,omitempty"`
 	Additional      *AdditionalDestination `json:"additional,omitempty"`
@@ -115,7 +116,7 @@ type OutgoingStore interface {
 // Reuse exactly the trigger, binding and body checks of a direct HTTP step.
 // No workflow is created or executed on behalf of this rule.
 func (r RuleSettings) Definition() workflows.Definition {
-	return workflows.Definition{Label: r.Label, Object: r.Object, Scope: r.Scope, Trigger: r.Trigger, Parameters: r.Parameters,
+	return workflows.Definition{Label: r.Label, Object: r.Object, Scope: r.Scope, Trigger: r.Trigger, Parameters: r.Parameters, ActionKey: r.ActionKey,
 		Start: "send", Nodes: map[string]workflows.Node{"send": {Kind: "http", HTTP: &r.HTTP, Next: "done"}, "done": {Kind: "end"}}}
 }
 
@@ -214,7 +215,13 @@ func (r *RuleSettings) ApplySaved(previous OutgoingRule) error {
 // All request bindings may carry private material. Bind them to the publication
 // and its authority, independently of the signed subscription format.
 func (r OutgoingRule) associatedData(actor string) []byte {
-	return fmt.Appendf(nil, "mpcrm-outgoing/1/%s/%d/%s/%s", r.ID, r.Revision, actor, r.Object)
+	data := fmt.Appendf(nil, "mpcrm-outgoing/1/%s/%d/%s/%s", r.ID, r.Revision, actor, r.Object)
+	// Bind the request to its public trigger key while keeping the exact
+	// original associated data for existing rules without a subscription.
+	if r.ActionKey != "" {
+		data = fmt.Appendf(data, "/action/%s", r.ActionKey)
+	}
+	return data
 }
 
 // Embed the original request to read installations with one recipient.

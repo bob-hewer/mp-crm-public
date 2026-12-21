@@ -44,6 +44,7 @@
   "flow.choose": "Choose a value",
   "flow.start": "Run process",
   "flow.started": "Process started",
+  "flow.launches": "Accepted launches · {count}",
   "flow.preview": "Check inputs",
   "flow.ready": "Inputs checked. Version {version}.",
   "flow.answer": "Send answer",

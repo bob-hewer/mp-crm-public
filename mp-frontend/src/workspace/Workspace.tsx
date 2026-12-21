@@ -601,7 +601,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canRead={allowed('automations', 'read')} canCreate={allowed('automations', 'create')}
                 canUpdate={allowed('automations', 'update')} canPublish={allowed('triggers', 'update')}
                 canWebhook={allowed('webhooks', 'update')} canAddAction={allowed('actions', 'create')}
-                canEditAction={allowed('actions', 'update')} /> :
+                canEditAction={allowed('actions', 'read') && allowed('actions', 'update')} /> :
             object === 'navigation' ? <Navigate replace to="/crm" /> :
             object === 'backup' && canVisit('transfer') ? <Navigate replace to={'/crm/settings/transfer' + search + hash} /> :
             (object === 'integrations' || object === 'webhooks') && canVisit(object) ?
@@ -609,6 +609,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canCreate={object === 'integrations' && allowed('apiKeys', 'create')}
                 canRead={allowed('apiKeys', 'read')} canManage={allowed('apiKeys', 'update')}
                 canAddAction={allowed('actions', 'create') && allowed('actions', 'read')}
+                canEditAction={allowed('actions', 'read') && allowed('actions', 'update')}
                 canReadHooks={allowed('outgoing', 'read')} canEditHooks={allowed('outgoing', 'update')} /> :
             (object === 'storage' || object === 'storage-connections') && canVisit(object) ?
               <Storage {...screen} key={object} go={go} catalog={object === 'storage-connections'}

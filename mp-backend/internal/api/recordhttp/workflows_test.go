@@ -122,6 +122,13 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		t.Fatal(probe.view, probe.key, err)
 	}
 	const draft = "/admin/workflows/testAction"
+	const action = `{"revision":0,"definition":{"label":"Review","object":"Ticket","scope":"record","actionKey":"review","start":"","nodes":{}}}`
+	if err := call("PUT", draft, action); err != nil || probe.draft.Definition.ActionKey != "review" {
+		t.Fatal("lost action subscription", probe.draft.Definition, err)
+	}
+	if err := call("PUT", draft, strings.Replace(action, `"review"`, `""`, 1)); err == nil {
+		t.Fatal("accepted an empty action key")
+	}
 	for _, bad := range []string{`{"revision":3}`, `{"revision":3,"published":4}`, `{"revision":3,"published":null}`, `{"revision":1,"published":0,"other":true}`} {
 		if err := call("DELETE", draft, bad); err == nil {
 			t.Fatal("accepted invalid delete", bad)

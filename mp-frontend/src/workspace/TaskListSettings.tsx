@@ -157,8 +157,9 @@ export function TaskListSettings({ edit, close, done, dark, csrfToken, alias, ty
       onDismiss={close} done={() => done(true)} />
   }
   const retry = save.error instanceof RecordRequestError && save.error.status === 409
+  const saveDisabled = disabled || !!review && !review.replacement
   const submit = () => {
-    if (disabled || review && !review.replacement) return
+    if (saveDisabled) return
     save.mutate(review?.replacement?.id)
   }
   const settings = <>
@@ -210,12 +211,14 @@ export function TaskListSettings({ edit, close, done, dark, csrfToken, alias, ty
   return <>
     <SettingsDialog title={title} dark={dark} onClose={typeEditor.editing ? typeEditor.close : close}
       busy={save.isPending || typeEditor.busy} cancelLabel={t('cancel')} onSubmit={showTypes ? typeEditor.submit : submit}
+      onSave={typeEditor.editing ? typeEditor.submit : submit}
+      saveDisabled={typeEditor.editing ? typeEditor.disabled : saveDisabled}
       dirty={typeEditor.editing ? typeEditor.dirty : !!Object.keys(patch).length || Object.values(invalid).some(Boolean)}
       actions={showTypes ? typeEditor.actions : <>
         {review && ready && editable && <ButtonControl label={text('unassignTasks')} appearance={dialogSecondary(dark)}
           disabled={disabled} onClick={() => save.mutate(null)} />}
         {ready && editable && <ButtonControl type="submit" label={retry ? i18n._('settings.retry') : text('save')}
-          appearance={{ ...primary, size: 'md' }} disabled={disabled || !!review && !review.replacement} />}
+          appearance={{ ...primary, size: 'md' }} disabled={saveDisabled} />}
       </>}>
       {typeTab ? <Tabs.Root value={showTypes ? 'types' : 'list'} onValueChange={select} className="grid min-w-0 gap-2">
         {!typeEditor.editing && <ViewTabList label={title} variant="pill" dark={dark}>

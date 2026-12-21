@@ -51,7 +51,8 @@ function Editor({ dark, title, apply, close, remove, detail, dirty, children }: 
 }) {
   const { t, action, primary } = usePipelineLabels(dark)
   const [confirm, ask] = useState(false)
-  return <SettingsDialog dark={dark} title={title} dirty={dirty} onClose={close} cancelLabel={t('cancel')} actions={<>
+  return <SettingsDialog dark={dark} title={title} dirty={dirty} onClose={close} cancelLabel={t('cancel')}
+    onSave={() => apply?.()} saveDisabled={!apply} actions={<>
     {remove && <ButtonControl className="order-first me-auto" label={t('remove')} appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />}
       onClick={() => ask(true)} />}
     <ButtonControl label={t('apply')} appearance={primary} disabled={!apply} onClick={apply} />

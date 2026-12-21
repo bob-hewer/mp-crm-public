@@ -3146,7 +3146,7 @@
     "/api/v1/actions/{key}/run": {
       "post": {
         "operationId": "startWorkflowAction",
-        "summary": "Start a published action",
+        "summary": "Start all permitted active handlers for an action",
         "security": [
           {
             "apiKeyBearer": []
@@ -3622,7 +3622,7 @@
               "$ref": "#/components/schemas/WorkflowKey"
             },
             "maxProperties": 128,
-            "description": "Parameters declared by the published process. Omitted optional parameters are null."
+            "description": "Parameters declared by the action. Omitted optional parameters are null."
           }
         },
         "not": {
@@ -3654,6 +3654,34 @@
           },
           "version": {
             "$ref": "#/components/schemas/RecordVersion"
+          },
+          "launches": {
+            "description": "For multiple handlers, all accepted launches in order, including the first one identified by id. Each version is the pinned version of that handler.",
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "$ref": "#/components/schemas/WorkflowLaunch"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ]
+      },
+      "WorkflowLaunch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "outgoing": {
+            "type": "boolean",
+            "description": "True for a queued outgoing webhook. Only workflow runs support status and control operations."
           }
         },
         "required": [
@@ -8062,7 +8090,7 @@
         }
       },
       "WorkflowPreview": {
-        "description": "Validated input and active definition version. Preview creates no run.",
+        "description": "Validated input and action revision or directly invoked definition version. Preview creates no run.",
         "content": {
           "application/json": {
             "schema": {
@@ -8072,7 +8100,7 @@
         }
       },
       "WorkflowReceipt": {
-        "description": "Accepted run ID and pinned definition version. Check the run for execution status.",
+        "description": "First accepted launch ID and action revision or directly invoked definition version. An idempotent replay returns the original launches.",
         "content": {
           "application/json": {
             "schema": {

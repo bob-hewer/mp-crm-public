@@ -9,13 +9,13 @@ import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
 import { ModalActivity } from '../ui/Modal'
-import { SettingsDialog } from '../ui/SettingsDialog'
+import { ChangesDialog, SettingsDialog } from '../ui/SettingsDialog'
 import { Alert, MessageDialog, NotificationProvider, SaveFeedback, useNotification } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { SwitchControl } from '../ui/ValueControls'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
-import { Permissions } from './BuilderAccess'
+import { Permissions, type AccessSave } from './BuilderAccess'
 import { BuilderCatalog, canArchive, canDelete, useBuilderSearch } from './BuilderCatalog'
 import { BuilderLocalization, TranslationDirectory } from './BuilderLocalization'
 import { BuilderConflict, BuilderReview } from './BuilderConflict'
@@ -117,6 +117,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
   const [generation, reset] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [permissionsDirty, setPermissionsDirty] = useState(false)
+  const [accessCommand, setAccessCommand] = useState<AccessSave>()
   const [permissionsSaving, setPermissionsSaving] = useState(false)
   const notify = useNotification()
   async function saved(key: string, notifySuccess = true) {
@@ -204,20 +205,20 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
               reload={() => leave(() => { closeCatalog(); void result.refetch() })} />}
           </> :
           !current ? <Alert dark={dark} tone="error" title={t('denied')} /> :
-            <Existing {...props} onPermissionsDirty={setPermissionsDirty} onPermissionsSaving={setPermissionsSaving} paused={!!pending} onPublished={saved} onAutosaved={key => saved(key, false)}
+            <Existing {...props} onPermissionsDirty={setPermissionsDirty} onPermissionsSaving={setPermissionsSaving}
+              onCommand={setAccessCommand} paused={!!pending} onPublished={saved} onAutosaved={key => saved(key, false)}
               onReopen={async key => { await saved(key); reset(value => value + 1) }} leave={leaveEditor} onDirty={setDirty}
               key={[selected, generation, admin, canManage].join(':')} data={data} item={current}
               localization={Boolean(languageObject)} reload={reload} />}
         {target && operation && data && <ObjectActionDialog key={data.revision} {...props} item={target} revision={data.revision}
           deleting={operation.deleting} close={() => setOperation(undefined)} reload={reload} />}
-        {pending && <MessageDialog open dark={dark} tone="warning" size="md" title={b('discardTitle')}
-          cancelLabel={t('cancel')} onClose={() => prompt(undefined)}
-          confirm={{ label: b('discard'), onClick: () => {
-            prompt(undefined)
+        {pending && <ChangesDialog dark={dark} onClose={() => prompt(undefined)} busy={permissionsSaving}
+          onSave={accessCommand && (() => accessCommand.save(pending))}
+          onDiscard={() => {
             setDirty(false)
             setPermissionsDirty(false)
             pending()
-          } }} />}
+          }} />}
       </div>
     </section>
   </FieldSet>
@@ -268,6 +269,7 @@ function ObjectActionDialog({ item, revision, dark, csrfToken, close, reload, on
 function Existing(props: EditorProps & {
   item: ObjectSummary; leave: (next: () => void) => void
   onPermissionsDirty: (dirty: boolean) => void; onPermissionsSaving: (saving: boolean) => void
+  onCommand: (command?: AccessSave) => void
 }) {
   const { dark, item, data, csrfToken, reload, admin, canManage } = props
   const { b, t, i18n, action } = useBuilderLabels(dark)
@@ -300,7 +302,7 @@ function Existing(props: EditorProps & {
     if (definition) setLoaded({ source: definition, item, data })
   }, [definition, item, data])
   return <Tabs.Root value={tab} onValueChange={(next, { event }) => {
-    // The discard dialog restores focus to the proposed tab on Cancel.
+    // Returning focus from a confirmation must not reopen the prompt.
     if (access !== (next === 'permissions') && event instanceof FocusEvent) return
     // Permissions publish independently. Switching between object tabs
     // keeps the shared draft alive, crossing the boundary needs consent.

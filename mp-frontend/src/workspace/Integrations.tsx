@@ -33,14 +33,14 @@ type Reveal = { value: string; keyId: string } & (
 
 type IntegrationProps = Props & {
   outgoing?: boolean; admin: boolean; canRead: boolean; canCreate: boolean; canManage: boolean
-  canReadHooks?: boolean; canEditHooks?: boolean; canAddAction?: boolean
+  canReadHooks?: boolean; canEditHooks?: boolean; canAddAction?: boolean; canEditAction?: boolean
 }
 
 export function Integrations(props: IntegrationProps) {
   const { outgoing, admin, canReadHooks = admin, canEditHooks = admin } = props
   if (!outgoing) return <APIKeys {...props} />
   if (!canReadHooks) return null
-  return <OutgoingRules {...props} editable={canEditHooks}>
+  return <OutgoingRules {...props} editable={canEditHooks} canEditAction={admin || props.canEditAction} canAddAction={admin || props.canAddAction}>
     {!props.canRead && <KnownKeyWebhooks {...props} editable={canEditHooks} />}
   </OutgoingRules>
 }
@@ -249,13 +249,15 @@ function Webhooks({ dark, csrfToken, item, close, editable }: Props & {
     endpoint.trim().length <= 2048 && /^https:\/\/[a-z\d.-]+\.[a-z]+(?:\/[^\s?#]*)?$/.test(endpoint.trim())
   const actionName = (key: string) => text(key + 'Record')
   const error = result.error ?? save.error ?? catalog.error
+  const submit = () => save.mutate()
   return <SettingsDialog dark={dark} title={text('webhooks') + ' · ' + (item.name ?? item.id)} busy={save.isPending} onClose={close}
     dirty={!reveal && (!!endpoint || !!object || !!events.length)} explicit={!!reveal || !!remove} footerClose
+    onSave={editable && adding && !remove ? submit : undefined} saveDisabled={!valid}
     actions={!editable ? undefined : reveal ? <CopyValue dark={dark} data={reveal} /> : adding || remove ? <>
       <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')}
         onClick={() => { add(false); confirm(undefined); save.reset() }} />
       <ButtonControl appearance={remove ? { ...primary, tone: 'danger' } : primary} label={text(remove ? 'unsubscribe' : 'newWebhook')}
-        disabled={!remove && !valid} onClick={() => save.mutate()} />
+        disabled={!remove && !valid} onClick={submit} />
     </> : <ButtonControl appearance={primary} label={text('newWebhook')}
       disabled={!choices.length || !result.isSuccess || result.data.items.length >= 64} onClick={() => add(true)} />}>
     {reveal ? <OneTimeValue dark={dark} data={reveal} /> : <>

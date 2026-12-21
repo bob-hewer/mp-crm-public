@@ -2,15 +2,10 @@ import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { ButtonControl } from '../ui/ActionControls'
 import { CalendarControl } from '../ui/CalendarControl'
-import { ColorIconField } from '../ui/ColorIconField'
-import { buttonTone } from '../ui/button-preview'
-import { color } from '../ui/order-theme'
 import { CrmField } from '../ui/CrmField'
 import { NumberControl } from '../ui/ValueControls'
-import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
 import { Choice } from './BuilderFields'
-import { ActionIcon, buttonIcon, LaunchButton } from './WorkflowButton'
 import { WorkflowEventConditions, recordEvents, taskEvents, events } from './WorkflowEventConditions'
 import {
   Entry, inspectorGrid, Multiple, ObjectChoice, OptionalChoice, ParameterFields, Toggle,
@@ -22,46 +17,9 @@ import { parseFilterTime } from './filter-model'
 import { useInputLabels } from './input-labels'
 import { PreferencesContext, zones } from './preferences'
 import { label, type CatalogItem } from './schema'
-import { buttonSchema, scopes, splitTrigger, type Definition, type WorkflowButton } from './workflow-model'
-
-export function ButtonSettings({ dark, fallback, value, change, expanded }: Editable<WorkflowButton> & {
-  dark: boolean; fallback: string; expanded?: boolean
-}) {
-  const { w } = useWorkflowLabels(dark)
-  const set = (patch: WorkflowButton) => change({ ...value, ...patch })
-  const variants = buttonSchema.shape.variant.unwrap()
-  const icons = buttonSchema.shape.icon.unwrap()
-  const colors = buttonSchema.shape.color.unwrap()
-  return <CardSection title={w('appearance')} dark={dark} expanded={expanded}>
-    <div className="@container/button grid min-w-0 gap-2.5 pt-1.25">
-      <div className="flex min-w-0 items-end gap-2.5">
-        <Entry dark={dark} label={w('buttonLabel')} value={value.label ?? ''} maxLength={120}
-          change={label => set({ label: label || undefined })} />
-        <ColorIconField dark={dark} label={w('colorIcon')} color={value.color ?? 'blue'} icon={buttonIcon(value)}
-          colors={colors.options.map(name => ({ name, label: w('color.' + name), accent: color(buttonTone(dark, name)) }))}
-          icons={icons.options.map(name => ({ name, label: w('icon.' + name), glyph: <ActionIcon button={{ icon: name }} /> }))}
-          onChange={next => set({ icon: icons.parse(next.icon), color: colors.parse(next.color) })} />
-      </div>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_7rem] items-end gap-2.5 @min-[420px]/button:grid-cols-[minmax(0,1fr)_auto_7rem]">
-        <Choice dark={dark} label={w('variant')} items={variants.options} display={key => w(key === 'link' ? 'linkStyle' : key)}
-          value={value.variant ?? 'outline'} change={key => set({ variant: variants.parse(key) })} />
-        <div className="row-start-2 @min-[420px]/button:row-start-auto">
-          <Toggle dark={dark} label={w('iconOnly')} value={!!value.iconOnly} change={iconOnly => set({ iconOnly })} />
-        </div>
-        <CrmField standalone dark={dark} fieldType="integer" widthUnits="full" label={w('position')}>
-          {control => <NumberControl {...control} min={-100} max={100} value={value.position ?? 0}
-            decrease={w('decrease')} increase={w('increase')} onValueChange={position => set({ position: position ?? 0 })} />}
-        </CrmField>
-      </div>
-      <div role="group" aria-label={w('preview')} className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <span className="text-sm text-muted">{w('preview')} · {w('position')} · {value.position ?? 0}</span>
-        <div className="max-w-full overflow-x-auto">
-          <LaunchButton dark={dark} button={value} label={fallback} />
-        </div>
-      </div>
-    </div>
-  </CardSection>
-}
+import { ActionTrigger } from './ActionTrigger'
+import { ButtonSettings } from './ButtonSettings'
+import { scopes, splitTrigger, type Definition } from './workflow-model'
 
 function Compensation({ dark, current, value, change }: Editable<string> & { dark: boolean; current: string }) {
   const { w, action, problem, t } = useWorkflowLabels(dark)
@@ -80,8 +38,8 @@ function Compensation({ dark, current, value, change }: Editable<string> & { dar
   </div>
 }
 
-export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRead, value: d, change, editAction = true, source, selectSource, outgoing }: Editable<Definition> & {
-  dark: boolean; csrfToken: string; items: CatalogItem[]; current: string; canRead: boolean; editAction?: boolean; outgoing?: boolean; source: string; selectSource: (kind: string) => void
+export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRead, value: d, change, editAction = true, subscribe, createAction, source, selectSource, outgoing }: Editable<Definition> & {
+  dark: boolean; csrfToken: string; items: CatalogItem[]; current: string; canRead: boolean; editAction?: boolean; subscribe?: boolean; createAction?: boolean; outgoing?: boolean; source: string; selectSource: (kind: string) => void
 }) {
   const { w, problem, i18n } = useWorkflowLabels(dark)
   const { t, locale } = useInputLabels()
@@ -89,7 +47,12 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
   const tr = d.trigger ?? {}
   const [schedule, setSchedule] = useState(tr.startAt ? 'calendarSchedule' : 'cronSchedule')
   const combined = source === 'combined'
-  const keepAction = !editAction && !!d.placements?.length
+  const embedded = !!d.placements?.length
+  const keepAction = !editAction && embedded || !subscribe && !!d.actionKey
+  const pickAction = !!subscribe && !embedded && (source === 'action' || combined && !!d.actionKey)
+  const actions = useWorkflowCatalog(pickAction, true, true)
+  const globalAction = pickAction && !!d.actionKey && actions.data?.pages.some(page =>
+    page.items.some(row => row.key === d.actionKey && row.scope === 'global'))
   const onDemand = outgoing && source === 'action'
   const manual = !outgoing && (combined || source === 'action')
   const byDate = combined && d.scope === 'record' || source === 'dateField'
@@ -105,7 +68,7 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
     selectSource(kind)
     const object = outgoing && !d.object && kind !== 'action' ? items[0]?.object ?? '' : d.object
     if (kind === 'combined') {
-      if (outgoing && d.scope !== 'record') edit({ object, scope: 'record', trigger: {} })
+      if (outgoing) edit({ object, scope: 'record', actionKey: undefined, trigger: {} })
       return
     }
     if (kind === 'schedule') setSchedule('cronSchedule')
@@ -120,7 +83,9 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
       kind === 'webhook' ? { webhookKey: tr.webhookKey } : undefined
     edit({
       object, scope: record ? 'record' : kind === 'action' || kind === 'webhook' ? d.scope || 'object' : 'object',
-      placements: kind === 'action' ? d.placements?.length ? d.placements : ['button'] : undefined,
+      actionKey: kind === 'action' ? d.actionKey : undefined,
+      placements: kind === 'action' ? d.placements : undefined,
+      button: kind === 'action' ? d.button : undefined,
       trigger: nextTrigger,
     })
   }
@@ -129,12 +94,13 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
       <Entry dark={dark} label={outgoing ? i18n._('integrations.ruleName') : w('label')} required value={d.label} change={label => edit({ label })} />
     </div>
     {!keepAction && <Choice dark={dark} label={w('triggerType')} value={source} change={select} display={eventName}
-      items={[...editAction || outgoing ? ['action'] : [], ...outgoing ? [] : ['subworkflow'], ...availableEvents, 'conditions',
+      items={[...subscribe || embedded && editAction || onDemand ? ['action'] : [], ...outgoing ? [] : ['subworkflow'], ...availableEvents, 'conditions',
         'pipeline', ...outgoing ? [] : ['webhook'], 'schedule', 'dateField', 'combined']} />}
+    {pickAction && <ActionTrigger list={actions} dark={dark} csrfToken={csrfToken} items={items} value={d} outgoing={outgoing} create={createAction} change={edit} />}
     <fieldset className="contents" disabled={keepAction}>
       {(!onDemand || !!d.object) && <ObjectChoice dark={dark} items={items} value={d.object} change={object => {
         if (source === 'assigned' || taskEvents.includes(source) && object !== 'Task') selectSource('combined')
-        edit({ object, trigger: !d.trigger ? d.trigger :
+        edit({ object, actionKey: globalAction && !outgoing ? d.actionKey : undefined, trigger: !d.trigger ? d.trigger :
           { ...tr, dateField: undefined, offsetSeconds: undefined, fields: undefined, fieldMode: undefined,
             relationKey: undefined, targetKey: undefined, filter: undefined, beforeFilter: undefined,
             events: tr.events?.filter(key => events.includes(key)),
@@ -142,13 +108,13 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
       }} />}
       {onDemand && <Choice dark={dark} label={w('scope')} items={['record', 'object', 'global']} display={w}
         value={d.object ? d.scope : 'global'} change={scope => edit({
-          object: scope === 'global' ? '' : d.object || items[0]?.object || '', scope: scope === 'record' ? 'record' : 'object',
+          actionKey: undefined, object: scope === 'global' ? '' : d.object || items[0]?.object || '', scope: scope === 'record' ? 'record' : 'object',
         })} />}
       {(manual || source === 'webhook') &&
         <Choice dark={dark} label={w('scope')} items={scopes} display={w} value={d.scope}
-          change={scope => edit({ scope: scopes.find(key => key === scope)!, trigger: { webhookKey: tr.webhookKey } })} />}
+          change={scope => edit({ actionKey: undefined, scope: scopes.find(key => key === scope)!, trigger: { webhookKey: tr.webhookKey } })} />}
     </fieldset>
-    {manual && (editAction || keepAction) && <fieldset className="contents" disabled={keepAction}>
+    {manual && embedded && (editAction || keepAction) && <fieldset className="contents" disabled={keepAction}>
       <Multiple dark={dark} label={w('placements')} items={['button', 'api']} value={d.placements ?? []}
         change={placements => edit({ placements })} display={w} />
       {d.placements?.includes('button') && <div className="col-span-full!">

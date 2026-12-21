@@ -9,6 +9,7 @@ export const parameters = z.record(workflowKey, parameter.extend({
   columns: z.record(workflowKey, parameter).optional(),
 }))
 export const buttonSchema = z.strictObject({
+  placement: z.enum(['toolbar', 'menu']).optional(),
   label: z.string().optional(), iconOnly: z.boolean().optional(), position: z.int().min(-100).max(100).optional(),
   color: z.enum(['blue', 'green', 'teal', 'orange', 'red', 'purple', 'pink', 'slate']).optional(),
   icon: z.enum(['bolt', 'play', 'check', 'send', 'edit', 'copy', 'clock', 'mail', 'file', 'user', 'star', 'flag']).optional(),
@@ -137,12 +138,13 @@ const trigger = eventCondition.extend({
   zone: z.string().optional(), pipeline: z.boolean().optional(), webhookKey: z.guid().optional(),
 })
 const definition = z.strictObject({
+  actionKey: workflowKey.optional(),
   draftTrigger: z.enum(['schedule', 'webhook', 'dateField', 'action']).optional(),
   label: z.string(), object: z.string(), scope: z.enum([...scopes, '']), placements: z.string().array().optional(),
   parameters: parameters.optional(), trigger: trigger.optional(), button: buttonSchema.optional(), start: z.string(), nodes: z.record(workflowKey, node),
   triggerPosition: position.optional(), suppressTriggers: z.boolean().optional(), compensation: workflowKey.optional(),
 })
-export const outgoingSettings = definition.pick({ label: true, object: true, parameters: true }).extend({
+export const outgoingSettings = definition.pick({ label: true, object: true, parameters: true, actionKey: true }).extend({
   scope: z.enum(['record', 'object', 'global']),
   trigger, http: stepFields.shape.http.unwrap(), active: z.boolean(),
   primaryDisabled: z.boolean().optional(),
@@ -156,14 +158,14 @@ export const outgoingSettings = definition.pick({ label: true, object: true, par
 export const draftSchema = z.object({
   integrationLabels: z.record(z.string(), z.string()).optional(),
   publishedInputs: z.object({ label: z.string(), scope: z.enum(scopes), parameters: parameters.optional() }).optional(),
-  revision: z.int().positive(), published: z.int().nonnegative(), publishedWebhook: z.boolean().optional(), definition,
+  revision: z.int().positive(), published: z.int().nonnegative(), publishedWebhook: z.boolean().optional(), publishedAction: z.boolean().optional(), definition,
   previousVersion: z.int().positive().optional(), previousWebhook: z.boolean().optional(),
 })
 export const managedAction = z.strictObject({
   key: workflowKey, process: workflowKey.optional(), outgoingId: z.guid().optional(), outgoingLabel: z.string().optional(), revision: z.int().positive(), published: z.int().nonnegative(),
   settings: definition.pick({ label: true, object: true, placements: true, parameters: true, button: true })
     .extend({ scope: z.enum([...actionScopes, '']) }),
-}).refine(item => !!item.process !== !!item.outgoingId)
+}).refine(item => !(item.process && item.outgoingId))
 export const actionCatalog = z.object({
   items: managedAction.transform(({ settings, ...row }) => ({ ...row, ...settings, scope: settings.scope || undefined })).array(),
   nextCursor: workflowKey.optional(),
@@ -172,6 +174,7 @@ export const catalog = z.object({
   items: draftSchema.omit({ definition: true, publishedInputs: true, integrationLabels: true }).extend({
     process: workflowKey.optional(), outgoingId: z.guid().optional(), outgoingLabel: z.string().optional(), hasPublishedInputs: z.boolean().optional(),
     key: workflowKey, object: z.string(), label: z.string(),
+    actionKey: workflowKey.optional(), previousAction: z.boolean().optional(),
     publishedLabel: z.string().optional(), publishedObject: z.string().optional(), pipeline: z.boolean().optional(),
     scope: z.enum(actionScopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
     publishedScope: z.enum(scopes).optional(), webhook: z.boolean().optional(), combined: z.boolean().optional(),
@@ -202,7 +205,7 @@ export function splitTrigger(trigger: NonNullable<Definition['trigger']>) {
 export function triggerKind(d: Definition) {
   const tr = d.trigger
   const sources = [
-    ...d.placements?.length ? ['action'] : [],
+    ...d.actionKey || d.placements?.length ? ['action'] : [],
     ...tr?.conditions?.length ? ['conditions'] : tr?.events ?? [],
     ...tr?.pipeline ? ['pipeline'] : [],
     ...tr?.cron || tr?.startAt ? ['schedule'] : [],
@@ -216,10 +219,10 @@ export function newProcessKey() {
   return 'wf' + crypto.randomUUID().replaceAll('-', '')
 }
 
-export function newDraft(object: string, pipeline = false, label = 'Untitled-01', manual = true): Draft {
+export function newDraft(object: string, pipeline = false, label = 'Untitled-01', manual = false): Draft {
   return { revision: 0, published: 0, definition: {
     object, label, start: '', nodes: {},
-    ...pipeline ? { scope: 'record', trigger: { pipeline: true } } as const : { scope: 'object' as const, placements: manual ? ['button'] : undefined },
+    ...pipeline ? { scope: 'record', trigger: { pipeline: true } } as const : { scope: 'object' as const, draftTrigger: manual ? 'action' : undefined },
   } }
 }
 

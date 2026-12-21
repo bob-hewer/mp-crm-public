@@ -126,6 +126,9 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 			return Result{}, records.ErrInvalid
 		}
 	}
+	if body["actionKey"] == "" {
+		return Result{}, records.ErrInvalid
+	}
 	if raw, present := body["additional"]; present {
 		destination, ok := raw.(map[string]any)
 		if !ok || destination["active"] == nil || destination["origin"] == nil {

@@ -2,8 +2,9 @@ import { expect, it } from 'vitest'
 import { addNode, availableReferences, canConnect, changeGraph, draftSchema, moveSteps, stepLocations, graphProblem, newDraft, removeNode, saveDefinition } from './workflow-model'
 
 it('inserts a branch before the end, edits one path and reconnects its successor on removal', () => {
-  const draft = newDraft('Album').definition
-  expect(draft).toMatchObject({ start: '', placements: ['button'], nodes: {} })
+  const draft = newDraft('Album', false, 'Review', true).definition
+  expect(draft).toMatchObject({ start: '', draftTrigger: 'action', nodes: {} })
+  expect(draft.placements).toBeUndefined()
   const terminal = addNode(draft, '', 'next', 'end', 'end')
   const branch = addNode(terminal, 'end', 'next', 'review', 'approval')
   expect(branch.start).toBe('review')

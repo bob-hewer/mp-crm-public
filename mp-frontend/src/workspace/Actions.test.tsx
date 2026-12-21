@@ -9,6 +9,8 @@ import { CardActionWidget } from './CardActionWidget'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const processId = 'cfc61e51-75c5-45a1-9ae3-e87d793cd3f9'
+const otherRun = '58dbb38a-cf57-49bd-9608-1a1847553672'
+const webhookId = '52a99a1b-7ee9-40a5-8700-67e0e302777d'
 const schema = { object: 'Album', revision: 'r1', maxHops: 1, fields: {} }
 const action = { key: 'quote', object: 'Album', label: 'Make offer', scope: 'record', version: 3, placements: ['button'],
   parameters: { quantity: { kind: 'integer', required: true }, amount: { kind: 'decimal', required: true } } }
@@ -106,6 +108,78 @@ it('only sends an explicit decision for the selected assignment using its curren
   await userEvent.click(reject)
   await waitFor(() => expect(screen.getByText('Answer sent')).toBeVisible())
   expect(attempts).toBe(2)
+})
+
+it('shows mixed launch results and retries only the failed process without repeating the action', async () => {
+  let retried = false
+  const mock = await open(url => {
+    if (url.endsWith('/preview')) return Response.json({ version: 3 })
+    if (url.endsWith('/run')) return Response.json({ id: processId, version: 3, launches: [
+      { id: processId, version: 8 }, { id: otherRun, version: 1 }, { id: webhookId, version: 4, outgoing: true },
+    ] }, { status: 202 })
+    if (url.endsWith('/' + processId)) return Response.json({ ...assignment, processLabel: 'Review', status: 'completed',
+      nodeLabel: 'Offer approved', canControl: true })
+    if (url.endsWith('/' + otherRun)) return Response.json({ ...assignment, id: otherRun, processLabel: 'Delivery',
+      status: retried ? 'running' : 'failed', nodeLabel: 'Email customer', canControl: true })
+    if (url.endsWith('/' + otherRun + '/retry')) {
+      retried = true
+      return new Response(null, { status: 204 })
+    }
+    throw new Error('Unexpected request ' + url)
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Make offer' }))
+  await userEvent.type(await screen.findByLabelText('Quantity'), '3')
+  await userEvent.type(screen.getByLabelText('Amount'), '59.30')
+  await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Run process' }))
+  expect(await screen.findByText('Accepted launches · 3')).toBeVisible()
+  expect(await screen.findByText('Completed · Offer approved')).toBeVisible()
+  expect(await screen.findByText('Failed · Email customer')).toBeVisible()
+  expect(screen.getByText('Webhook queued')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Retry failed step' }))
+  expect(await screen.findByText('Running · Email customer')).toBeVisible()
+  expect(mock.mock.calls.map(([url]) => url).filter(url => url.includes(webhookId))).toEqual([])
+  expect(mock.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(1)
+  expect(mock.mock.calls.filter(([url]) => url.endsWith('/' + processId))).toHaveLength(1)
+})
+
+it('serializes concurrent forms from one click and leaves unrelated assignments untouched', async () => {
+  const answered: string[] = []
+  const items = [id, processId, otherRun].map((root, index) => ({
+    ...assignment, root, id: root, delivery: 'inline', task: { title: ['Unrelated', 'Review price', 'Review address'][index] },
+  }))
+  const mock = vi.fn(async (url: string) => {
+    if (url.endsWith('/actions')) return Response.json({ items: [{ ...action, parameters: undefined, inline: true }] })
+    if (url.endsWith('/preview')) return Response.json({ version: 3 })
+    if (url.endsWith('/run')) return Response.json({ id: processId, version: 3, launches: [
+      { id: processId, version: 8, inline: true }, { id: otherRun, version: 1, inline: true },
+    ] }, { status: 202 })
+    if (url.endsWith('/workflow-inbox')) return Response.json({ items: items.filter(item => !answered.includes(item.id)) })
+    if (url.endsWith('/answer')) {
+      answered.push(url.split('/').at(-2)!)
+      return new Response(null, { status: 204 })
+    }
+    if (url.endsWith('/' + processId) || url.endsWith('/' + otherRun)) return Response.json({ ...assignment,
+      id: url.endsWith('/' + processId) ? processId : otherRun, status: 'completed', processLabel: 'Review' })
+    throw new Error('Unexpected request ' + url)
+  })
+  vi.stubGlobal('fetch', mock)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.click(await screen.findByRole('button', { name: 'Make offer' }))
+  for (const name of ['Review price', 'Review address']) {
+    expect(await screen.findByRole('dialog', { name })).toBeVisible()
+    expect(screen.getAllByRole('dialog', { hidden: true })).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  }
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(answered).toEqual([processId, otherRun])
+  expect(screen.getByText('Accepted launches · 2')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Check status' }))
+  expect(await screen.findByRole('dialog', { name: 'Make offer' })).toBeVisible()
+  expect(await screen.findAllByText(/^Completed · /)).toHaveLength(2)
+  expect(mock.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(1)
 })
 
 it('checks and runs a ready record button once without editor or queue grants, reusing the key after response loss', async () => {

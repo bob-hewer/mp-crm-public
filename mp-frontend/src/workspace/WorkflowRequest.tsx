@@ -17,7 +17,7 @@ import { httpMethods, httpPeriods, maxHTTPBatchSize, maxHTTPRequests, splitTrigg
 
 type Props = {
   dark: boolean; node: Step; edit: (patch: Partial<Step>) => void
-  definition: Pick<Definition, 'object' | 'scope' | 'placements' | 'trigger'>
+  definition: Pick<Definition, 'object' | 'scope' | 'placements' | 'trigger' | 'actionKey'>
   kinds: ReadonlyMap<string, string>
 }
 type Options = NonNullable<Step['http']>
@@ -129,12 +129,12 @@ function automaticBody(mode: Options['bodyMode']) {
   return mode === 'record' || mode === 'fields' || mode === 'changes'
 }
 
-function availableBodies({ scope, trigger, placements }: Props['definition']) {
+function availableBodies({ scope, trigger, placements, actionKey }: Props['definition']) {
   const modes: BodyMode[] = ['none', 'raw']
   const events = trigger ? splitTrigger(trigger).rows.flatMap(condition => condition.events ?? []) : []
   if ((scope === 'record' || scope === 'selection') && !events.includes('purge')) {
     modes.push('record', 'fields')
-    if (scope === 'record' && trigger && events.length && !events.includes('read') && !placements?.length &&
+    if (scope === 'record' && trigger && events.length && !events.includes('read') && !placements?.length && !actionKey &&
       !trigger.dateField && !trigger.pipeline && !trigger.webhookKey) modes.push('changes')
   }
   return modes

@@ -489,7 +489,7 @@ func TestWebContract(t *testing.T) {
 	for _, name := range []string{"CreateOutgoing", "EditOutgoing", "OutgoingRule", "PreviewOutgoing", "TestOutgoing"} {
 		fields := schemas[name]["properties"].(obj)
 		trigger := dump(fields["trigger"])
-		if strings.Contains(trigger, "webhookKey") || !strings.Contains(dump(fields["scope"]), `"object"`) || !strings.Contains(dump(fields["scope"]), `"global"`) || fields["parameters"] == nil {
+		if strings.Contains(trigger, "webhookKey") || !strings.Contains(dump(fields["scope"]), `"object"`) || !strings.Contains(dump(fields["scope"]), `"global"`) || fields["parameters"] == nil || dump(fields["actionKey"]) != dump(ref("WorkflowKey")) {
 			t.Errorf("wrong launch scope in %s", name)
 		}
 		for _, key := range []string{"conditions", "beforeFilter", "relationKey", "assigned", "task_completed", "pipeline", "dateField", "cron", "startAt"} {
@@ -500,7 +500,8 @@ func TestWebContract(t *testing.T) {
 	}
 	// Browser workflow projections add controls for human interaction.
 	for name, extra := range map[string]obj{
-		"WorkflowEntry": {"nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}},
+		"WorkflowEntry":  {"nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}},
+		"WorkflowLaunch": {"inline": obj{"type": "boolean"}},
 		"WorkflowRun": {"waitRevision": ref("RecordVersion"), "task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}, "result": obj{}, "root": ref("RecordId"), "delivery": obj{"type": "string", "enum": []string{"task", "inline"}},
 			"processLabel": obj{"type": "string"}, "nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}, "recordLabel": obj{"type": "string"},
 			"actorLabel": obj{"type": "string"}, "canControl": obj{"type": "boolean"},
@@ -511,7 +512,7 @@ func TestWebContract(t *testing.T) {
 			"additionalProperties": obj{"type": "object", "additionalProperties": false, "required": []string{"expression"},
 				"properties": obj{"expression": obj{"type": "string", "minLength": 1}}},
 		}},
-		"WorkflowAction": {"button": ref("WorkflowButton"), "inline": obj{"type": "boolean"}, "outgoing": obj{"type": "boolean"}},
+		"WorkflowAction": {"button": ref("WorkflowButton"), "inline": obj{"type": "boolean"}, "outgoing": obj{"type": "boolean"}, "disabled": obj{"type": "boolean"}},
 		"WorkflowParameter": {"label": obj{"type": "string", "maxLength": 120}, "target": obj{"type": "string"},
 			"component": obj{"type": "string", "enum": []string{"currency", "duration", "email", "long_text", "multi_email", "multi_phone", "multi_url", "phone", "rich_text", "short_text", "string_array", "url"}},
 			"options":   obj{"type": "array", "maxItems": 100, "uniqueItems": true, "items": obj{"type": "string", "maxLength": 200}},
@@ -532,10 +533,25 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("inconsistent workflow projection %s", name)
 		}
 	}
-	for _, name := range []string{"WorkflowIssue", "WorkflowActions", "WorkflowReceipt", "WorkflowPreview"} {
+	receipt := schemas["WorkflowReceipt"]["properties"].(obj)["launches"].(obj)
+	if dump(receipt["minItems"]) != "1" || dump(receipt["items"]) != dump(ref("WorkflowLaunch")) {
+		t.Fatal("browser must know the actual destination of a single launch")
+	}
+	for _, name := range []string{"WorkflowIssue", "WorkflowActions", "WorkflowPreview"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Errorf("inconsistent workflow schema %s", name)
 		}
+	}
+	for _, name := range []string{"ManagedAction", "SaveAction"} {
+		if schemas[name]["oneOf"] != nil || dump(schemas[name]["not"]) != `{"required":["process","outgoingId"]}` {
+			t.Errorf("%s must allow independent actions and reject simultaneous fixed targets", name)
+		}
+	}
+	if dump(schemas["WorkflowButton"]["properties"].(obj)["placement"]) != dump(obj{"type": "string", "enum": []string{"toolbar", "menu"}}) {
+		t.Fatal("workflow button must describe supported placements")
+	}
+	if dump(schemas["WorkflowDefinition"]["properties"].(obj)["actionKey"]) != dump(ref("WorkflowKey")) {
+		t.Error("missing action trigger in workflow definition")
 	}
 	for _, name := range []string{"WorkflowDefinition", "WorkflowNode", "WorkflowButton", "WorkflowTask", "WorkflowCommand", "WorkflowBinding", "WorkflowDraft", "WorkflowDraftPage", "WorkflowRunPage", "WorkflowInbox", "WorkflowAnswer", "ManagedAction", "ManagedActionPage", "SaveAction", "SaveWorkflow", "PublishWorkflow"} {
 		if schemas[name] == nil || public.Components.Schemas[name] != nil {

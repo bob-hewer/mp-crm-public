@@ -21,6 +21,7 @@ import type { CatalogItem } from './schema'
 const stored = outgoingSettings.extend({ id: z.guid(), revision: z.int().positive() })
 type Settings = z.infer<typeof outgoingSettings>
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
+  canAddAction?: boolean; canEditAction?: boolean
   id?: string; origins: string[]; close: () => void; saved: () => void
 }
 
@@ -45,7 +46,7 @@ export function OutgoingEditor(props: Props) {
   return <RuleForm {...props} objects={objects.map(item => ({ ...item, label: item.label || item.object }))} title={title} savedRule={result.data} />
 }
 
-function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, savedRule }: Props & {
+function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfToken, objects, close, saved, savedRule }: Props & {
   title: string; objects: CatalogItem[]; savedRule?: z.infer<typeof stored>
 }) {
   const { text, action, primary, t, problem } = useIntegrationLabels(dark)
@@ -71,7 +72,7 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
   const dirty = useDialogChanges(rule) || !!unfinished
   const patch = (change: Partial<Settings>) => set(current => ({ ...current, ...change }))
   const { http, label, object, trigger, scope } = rule
-  const definition: Definition = { label, object, trigger, scope: scope === 'global' ? 'object' : scope, parameters: rule.parameters, start: '', nodes: {} }
+  const definition: Definition = { label, object, trigger, actionKey: rule.actionKey, scope: scope === 'global' ? 'object' : scope, parameters: rule.parameters, start: '', nodes: {} }
   const [source, select] = useState(() => triggerKind(definition) === 'subworkflow' ? 'action' : triggerKind(definition))
   const kinds = new Map([['context.actor', 'uuid'], ['context.id', 'uuid'], ['context.version', 'integer'],
     ['context.from', 'text'], ['context.to', 'text']])
@@ -93,11 +94,12 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
   }
   const valid = label.trim() && !unfinished && (scope === 'global' ? source === 'action' : objects.some(item => item.object === object)) &&
     (source === 'action' || triggerKind(definition) !== 'subworkflow') &&
-    (source !== 'action' || http.bodyMode !== 'changes') &&
+    (source !== 'action' || http.bodyMode !== 'changes' && (rule.actionKey || savedRule && !savedRule.actionKey && !Object.keys(savedRule.trigger).length)) &&
     (scope === 'record' || !['record', 'fields', 'changes'].includes(http.bodyMode ?? '')) &&
     validAddress(http.origin, rule.keepURL, url) && (!additional ||
       validAddress(additional.origin, additional.keepURL, additional.url?.literal)) &&
     (http.bodyMode !== 'fields' || !!http.bodyFields?.length) && (http.bodyMode !== 'raw' || !!http.rawBody)
+  function submit() { if (valid && !checking && !save.isPending) save.mutate() }
   function replace(property: 'keepBody' | 'keepHeaders', caption: string) {
     if (!rule[property]) return
     return <div className="col-span-full! flex flex-wrap items-center gap-2">
@@ -141,19 +143,18 @@ function RuleForm({ id, title, origins, dark, csrfToken, objects, close, saved, 
   </div>
   const issue = save.error instanceof RecordRequestError ? save.error.workflowIssue : undefined
   return <SettingsDialog title={title} dark={dark} wide busy={save.isPending || checking} dirty={dirty} onClose={close}
-    cancelLabel={t('cancel')} onSubmit={() => { if (valid) save.mutate() }}
+    cancelLabel={t('cancel')} onSubmit={submit} onSave={submit} saveDisabled={!valid}
     actions={<ButtonControl type="submit" label={w('save')} disabled={!valid} appearance={primary} />}>
     <div className="@container/inspector grid gap-2">
       <Toggle dark={dark} label={text('active')} value={rule.active} change={active => patch({ active })} />
       <h3 className="font-semibold">{w('triggerSettings')}</h3>
       <WorkflowTriggerSettings outgoing dark={dark} csrfToken={csrfToken} items={objects} current="" value={definition}
-        canRead={false} editAction={false} source={source} selectSource={select} change={d => patch({
+        canRead={false} editAction={false} subscribe={canEditAction} createAction={canAddAction} source={source} selectSource={select} change={d => patch({
           label: d.label, object: d.object, scope: !d.object ? 'global' : d.scope === 'record' ? 'record' : 'object',
-          trigger: d.trigger ?? {}, parameters: !d.trigger || triggerKind(d) === 'subworkflow' ? rule.parameters : undefined,
+          actionKey: d.actionKey, trigger: d.trigger ?? {}, parameters: d.actionKey || !d.trigger || triggerKind(d) === 'subworkflow' ? d.parameters : undefined,
           ...d.object !== object && http.bodyFields ? { http: { ...http, bodyFields: [] } } : {},
         })} />
       {source === 'action' && <PendingParameter value={register}>
-        <p className="text-sm text-muted">{w('manualRule')}</p>
         <h3 className="font-semibold">{w('parameters')}</h3>
         <ParameterFields dark={dark} objects={objects} value={rule.parameters ?? {}} change={parameters => patch({ parameters })} />
       </PendingParameter>}

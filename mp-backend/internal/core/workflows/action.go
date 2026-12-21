@@ -19,7 +19,9 @@ type ActionSettings struct {
 }
 
 type ActionEdit struct {
-	Revision   int64          `json:"revision"`
+	Revision int64 `json:"revision"`
+	// Fixed targets are retained only for older commands. A standalone
+	// action's key is referenced from its subscribers instead.
 	Process    string         `json:"process,omitempty"`
 	OutgoingID string         `json:"outgoingId,omitempty"`
 	Settings   ActionSettings `json:"settings"`
@@ -38,6 +40,9 @@ func (a ActionSettings) Validate(c *metadata.Catalog) error {
 	}
 	if !slices.Contains([]string{"object", "record", "selection", "global"}, a.Scope) {
 		return &Issue{Input: "scope"}
+	}
+	if (a.Scope == "global") != (a.Object == "") {
+		return &Issue{Input: "object"}
 	}
 	if len(a.Placements) == 0 {
 		return &Issue{Input: "placements"}
@@ -84,7 +89,13 @@ func (a ActionSettings) CheckTarget(d Definition) error {
 	if !slices.Contains(a.Placements, "api") {
 		return nil
 	}
-	for key, target := range d.Parameters {
+	return a.CheckInputs(d.Parameters)
+}
+
+// Standalone actions own one input contract for every subscriber, including
+// subscribers reached from a button with no API placement.
+func (a ActionSettings) CheckInputs(parameters Parameters) error {
+	for key, target := range parameters {
 		input, ok := a.Parameters[key]
 		if !ok && !target.Required {
 			continue

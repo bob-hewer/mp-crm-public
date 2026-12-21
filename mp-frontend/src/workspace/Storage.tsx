@@ -300,9 +300,11 @@ function ConnectionEditor({ dark, csrfToken, current, type, close, changed, resu
   </section>
   const dirty = !!draftId || name !== (current?.name ?? '') || !!files.length ||
     !!directory || !!folderName || Object.values(options).some(Boolean)
+  const disabled = !ready || !name.trim() || !!page
   return <SettingsDialog dark={dark} title={title} dirty={dirty} busy={busy} onClose={cancel} onSubmit={submit}
+    onSave={submit} saveDisabled={disabled}
     cancelLabel={t('cancel')} actions={
-      <ButtonControl label={s('save')} type="submit" appearance={primary} disabled={!ready || !name.trim() || !!page} />
+      <ButtonControl label={s('save')} type="submit" appearance={primary} disabled={disabled} />
     }>
     <TextEntry label={s('name')} value={name} dark={dark} change={setName} disabled={!!current} />
     {current && <div className="text-sm text-muted wrap-anywhere">
