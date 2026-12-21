@@ -189,8 +189,11 @@ test('an expired profile request leaves the protected page and sign-in restores 
   iam.state = 'authenticated'
   const destination = '/crm/preferences?mode=all#appearance'
   // These independent reads can arrive after the profile's 401.
-  const concurrent = /\/api\/web\/(theme|workspace|notifications)(?:\?.*)?$/
-  await page.route(concurrent, route => route.fulfill({ status: 401, json: { error: 'unauthorized' } }))
+  const concurrent = /\/api\/web\/(theme|workspace|notifications|actions)(?:\?.*)?$/
+  await page.route(concurrent, route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ status: 401, json: { error: 'unauthorized' } })
+  })
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [] } }))
   await page.route('**/api/web/profile', async route => {
     iam.state = 'login_required'
