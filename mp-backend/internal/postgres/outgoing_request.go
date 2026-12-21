@@ -90,15 +90,21 @@ func (t *recordTx) renderOutgoing(rule integrations.OutgoingRule, actor string, 
 	version, event := ticket.Version, ticket.Source
 	var from, to string
 	var err error
-	if ticket.Source == "pipeline" {
+	pipeline := ticket.Source == "pipeline" || ticket.Source == "test" && ticket.EventID > 0 && rule.Trigger.Pipeline
+	if pipeline {
 		m := t.pipelines[rule.Object]
 		if !rule.Trigger.Pipeline || m == nil {
 			return empty, records.ErrForbidden
 		}
+		var changedAt time.Time
+		var eventVersion int64
 		err = t.QueryRow(t.ctx, `SELECT record_id::text,version,changed_at,values_before->'columns'->>$3,values_after->'columns'->>$3
-		  FROM `+recordChanges+` WHERE event_id=$1 AND object_key=$2 AND action='update' FOR SHARE`, ticket.EventID, ref.Object, m.Field).Scan(&ref.ID, &version, &started, &from, &to)
+		  FROM `+recordChanges+` WHERE event_id=$1 AND object_key=$2 AND action='update' FOR SHARE`, ticket.EventID, ref.Object, m.Field).Scan(&ref.ID, &eventVersion, &changedAt, &from, &to)
 		if err != nil {
 			return empty, err
+		}
+		if ticket.Source == "pipeline" {
+			version, started = eventVersion, changedAt
 		}
 		view, err := t.historyView(ref)
 		if err != nil {
@@ -126,7 +132,7 @@ func (t *recordTx) renderOutgoing(rule integrations.OutgoingRule, actor string, 
 	}
 	f.Put("context.id", "uuid", ref.ID)
 	f.Put("context.version", "integer", version)
-	if ticket.Source == "pipeline" {
+	if pipeline {
 		f.Put("context.from", "text", from)
 		f.Put("context.to", "text", to)
 	}

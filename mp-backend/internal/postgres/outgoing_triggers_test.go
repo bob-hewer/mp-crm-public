@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -214,6 +215,21 @@ func TestOutgoingPipelineTransitionOnce(t *testing.T) {
 	var preview integrations.OutgoingExample
 	if err != nil || code != 200 || json.Unmarshal([]byte(raw), &preview) != nil || preview.Body != "new to work" || len(s.got) != 1 {
 		t.Fatal("preview lost the transition context or sent a request", err)
+	}
+	for _, mode := range []string{`"bodyMode":"record"`, `"bodyMode":"fields","bodyFields":["name"]`} {
+		sample := strings.Replace(example, `"bodyMode":"raw","rawBody":"{{context.from}} to {{context.to}}"`, mode, 1)
+		code, raw, err := s.server.execute(t, "POST", outgoingPath+"/preview", sample, "")
+		var record workflows.HTTPRecord
+		if err != nil || code != 200 || json.Unmarshal([]byte(raw), &preview) != nil || json.Unmarshal([]byte(preview.Body), &record) != nil ||
+			record.Event != "test" || !record.Timestamp.Equal(preview.PreparedAt) || record.ID != row.ID || record.Data["name"] != "Invoice" {
+			t.Fatal("pipeline preview did not use the test envelope", mode, record, err)
+		}
+		count := len(s.got)
+		send := strings.Replace(sample, "{", fmt.Sprintf(`{"version":%d,"preparedAt":"%s",`, preview.Version, preview.PreparedAt.Format(time.RFC3339Nano)), 1)
+		code, _, err = s.server.execute(t, "POST", outgoingPath+"/test", send, "")
+		if err != nil || code != 200 || len(s.got) != count+1 || string(s.got[count].Body) != preview.Body {
+			t.Fatal("pipeline test differed from preview", mode, err)
+		}
 	}
 }
 
