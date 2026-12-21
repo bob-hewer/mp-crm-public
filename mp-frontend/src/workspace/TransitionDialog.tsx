@@ -9,18 +9,25 @@ import type { Edge } from './pipeline'
 import { usePipelineLabels } from './pipeline-labels'
 import { type Screen, useLabels } from './runtime'
 import { RecordInput } from './RecordInput'
+import { taskIssueText } from './TaskPlanReview'
 
-export function TransitionFailure({ dark, error }: { dark: boolean; error: unknown }) {
+export function TransitionFailure({ dark, error, fallback, onClick }: {
+  dark: boolean; error: unknown; fallback?: string; onClick?: () => void
+}) {
   const { i18n, problem } = useLabels(dark)
   const { t } = usePipelineLabels(dark)
   if (!error) return null
-  const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const code = error instanceof RecordRequestError ? error.code : undefined
   const issues = error instanceof RecordRequestError ? error.issues : []
-  return <Alert tone="error" dark={dark}
-    title={code === 'PIPELINE_CAPACITY' ? t('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? t('stale') : problem(error)}
-    description={issues.map(issue => issue.code === 'pipeline_entry' ? t('entryFailed') :
-      issue.code === 'pipeline_exit' ? t('exitFailed') : describeIssue(issue, labels)).join(' ')} />
+  const reason = issues.map(issue => {
+    if (issue.code === 'pipeline_entry') return t('entryFailed')
+    if (issue.code === 'pipeline_exit') return t('exitFailed')
+    if (issue.code === 'task_parent') return t('taskParentFailed')
+    return taskIssueText([issue], i18n)
+  }).join(' ')
+  const title = code === 'PIPELINE_CAPACITY' ? t('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? t('stale') :
+    reason || fallback || problem(error)
+  return <Alert tone="error" dark={dark} title={title} onClick={onClick} />
 }
 
 type Props = Screen & {

@@ -83,6 +83,69 @@ func TestTaskCRMRoot(t *testing.T) {
 	}
 }
 
+func TestTaskCRMRootPipelineSubtasks(t *testing.T) {
+	ctx := t.Context()
+	r, _, actor := recordFixture(t, pipelineFiles(scheduledDeal))
+	type values = map[string]any
+	for _, target := range []struct{ stage, status string }{{"won", "completed"}, {"lost", "cancelled"}} {
+		t.Run(target.stage, func(t *testing.T) {
+			deal := fCreate(t, r, actor, "Deal", values{"name": "Session"})
+			ref := records.Ref{Object: "Deal", ID: deal.ID}
+			page, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "root", Object: "Deal", ID: deal.ID})
+			if err != nil || len(page.Items) != 1 {
+				t.Fatal(page, err)
+			}
+			root := page.Items[0]
+			child := fCreate(t, r, actor, "Task", values{"name": "Private work", "parentTaskId": root.ID, "deadline": "2026-03-05T10:00:00Z"})
+			state, err := r.Pipeline(ctx, actor, ref, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := pipelines.Command{Version: state.Version, ModelRevision: state.ModelRevision, To: target.stage}
+			blocked := func(code string) {
+				t.Helper()
+				for _, preview := range []bool{true, false} {
+					_, err := r.Transition(ctx, actor, ref, cmd, preview)
+					if err == nil {
+						t.Fatalf("preview=%v: transition accepted despite %s", preview, code)
+					}
+					failure := recordhttp.Failure(err)
+					if failure.Status != 400 || len(failure.Issues) != 1 {
+						t.Fatalf("preview=%v: expected %s, got %+v", preview, code, failure)
+					}
+					issue := failure.Issues[0]
+					if issue.Code != code || issue.Object != "Task" || issue.ID != "" || len(issue.Params) != 0 || len(issue.CausedBy) != 0 {
+						t.Fatalf("preview=%v: expected only %s, got %+v", preview, code, issue)
+					}
+				}
+			}
+			blocked("task_open_subtasks")
+			if _, err := r.Update(ctx, actor, "Task", child.ID, records.Change{Version: child.Version, Values: values{"status": target.status}}); err != nil {
+				t.Fatal(err)
+			}
+			// A closed child can still be outside the proposed parent deadline.
+			cmd.Values = values{"due": "2026-03-04T10:00:00Z"}
+			blocked("task_parent")
+			cmd.Values = nil
+			if _, err := r.Transition(ctx, actor, ref, cmd, true); err != nil {
+				t.Fatal(err)
+			}
+			if current, err := r.Pipeline(ctx, actor, ref, 0); err != nil || current.Version != state.Version || current.Stage != "new" || len(current.History) != 1 {
+				t.Fatal("blocked or previewed transition persisted", current, err)
+			}
+			if task, err := r.Get(ctx, actor, "Task", root.ID); err != nil || task.Values["status"] != "open" || task.Values["deadline"] != nil {
+				t.Fatal("root changed before commit", task, err)
+			}
+			if _, err := r.Transition(ctx, actor, ref, cmd, false); err != nil {
+				t.Fatal(err)
+			}
+			if task, err := r.Get(ctx, actor, "Task", root.ID); err != nil || task.Values["status"] != target.status {
+				t.Fatal(task, err)
+			}
+		})
+	}
+}
+
 func TestTaskCRMRootWithoutReopenTransition(t *testing.T) {
 	ctx := t.Context()
 	spec := strings.Replace(scheduledDeal, `,{"from":"won","to":"new"}`, "", 1)

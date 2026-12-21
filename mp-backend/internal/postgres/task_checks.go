@@ -165,7 +165,7 @@ func (t *recordTx) validateTaskGraph(restoring bool) error {
 		return err
 	}
 	var hierarchy, dependencies, schedules []string
-	var schedule, parent, predecessor, destination, assignment, outcome taskScope
+	var schedule, parent, pipelineClose, predecessor, destination, assignment, outcome taskScope
 	var wipTasks, wipBoards []string
 	var needed bool
 	for id, c := range t.history {
@@ -185,6 +185,9 @@ func (t *recordTx) validateTaskGraph(restoring bool) error {
 			include(&schedule.direct, "start", "end", "deadline", "milestone", "duration")
 			include(&parent.direct, "parentTask", "start", "end", "deadline", "status", "list")
 			include(&parent.childrenOf, "start", "end", "deadline", "status", "list")
+			if c.closedByPipeline {
+				include(&pipelineClose.childrenOf, "status")
+			}
 			include(&predecessor.direct, "predecessors", "start", "status")
 			include(&predecessor.successorsOf, "end", "status")
 			include(&destination.direct, "board", "list", "taskType")
@@ -279,11 +282,15 @@ func (t *recordTx) validateTaskGraph(restoring bool) error {
  OR starts=ends AND milestone IS NOT TRUE
  OR milestone AND (starts IS NULL OR ends IS DISTINCT FROM starts)
  OR duration IS NOT NULL AND (starts IS NULL OR ends IS NULL OR extract(epoch FROM ends-starts)<>duration))`)
+	// CRM transitions need a precise refusal without revealing private children.
+	// Ordinary task commands keep the existing task_parent contract.
+	const openChild = `p.state IN ('completed','cancelled') AND x.state NOT IN ('completed','cancelled')`
+	check(pipelineClose, "task_open_subtasks", `SELECT EXISTS(SELECT FROM affected x JOIN task p ON p.id=x.parent WHERE `+openChild+`)`)
 	check(parent, "task_parent", `SELECT EXISTS(SELECT FROM affected x LEFT JOIN task p ON p.id=x.parent
  WHERE x.parent IS NOT NULL AND (p.id IS NULL OR x.list IS DISTINCT FROM p.list
  OR x.starts<p.starts OR x.starts>p.ends OR x.ends<p.starts OR x.ends>p.ends
  OR x.deadline<p.starts OR x.deadline>p.deadline OR x.ends>p.deadline OR x.starts>p.deadline
- OR p.state IN ('completed','cancelled') AND x.state NOT IN ('completed','cancelled')))`)
+ OR `+openChild+`))`)
 	check(predecessor, "task_dependency", `SELECT EXISTS(SELECT FROM affected x JOIN `+edges+` e ON x.id=e.source_id LEFT JOIN task p ON p.id=e.target_id
  WHERE p.id IS NULL OR x.starts<p.ends OR x.state IN ('in_progress','completed') AND p.state NOT IN ('completed','cancelled'))`)
 	boardScope := "l." + attr("boardId") + " IS NOT NULL AND x.board<>l." + attr("boardId")

@@ -29,7 +29,7 @@ import { useBoardPages } from './useBoardPages'
 import { laneAppearance, useColumnColors, type ColumnColorEditor } from './RecordColors'
 import { VisibleColumns } from './RecordListDialogs'
 import type { Edge } from './pipeline'
-import { TransitionDialog } from './TransitionDialog'
+import { TransitionDialog, TransitionFailure } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
 import { quiet, type Screen, useLabels } from './runtime'
@@ -331,12 +331,17 @@ function Columns(props: Props & {
     ({ ...row, values: { ...row.values, ...values, [groupBy]: group.value } })
   const taskStatus = schema.object === 'Task' && groupBy === 'status'
   const pipelineStages = new Set(schema.pipelines?.flatMap(graph => graph.field === groupBy ? graph.stages : []))
+  // A stage change can also close a CRM task. Keep its confirmed column
+  // while the server checks subtasks, including ones hidden from this user.
+  const drop = move.isPending && move.variables
+  const changesTaskStage = drop && props.item?.tasksEnabled && pipelineStages.size > 0 &&
+    groups[drop.index].value !== drop.row.values[groupBy]
+  const optimistic = !taskStatus && !changesTaskStage && drop
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
     const records = [...first.items]
     const page = pages.get(index)
     // Keep the cache authoritative. A failed operation simply drops this overlay.
-    const optimistic = !taskStatus && move.isPending && move.variables
     if (optimistic && current.boardVersion === optimistic.position?.boardVersion && current.scope.acl === optimistic.acl) {
       const source = records.findIndex(item => item.id === optimistic.row.id)
       if (source !== -1) records.splice(source, 1)
@@ -404,8 +409,8 @@ function Columns(props: Props & {
       submit={values => move.mutate({ ...prompt.drop, values })} />}
     {totalError && <LoadError error={totals.error ?? new RecordRequestError(409)} dark={dark}
       reload={() => { reload(); refreshTotals() }} />}
-    {move.isError && !prompt && <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
-        ? t('capacity') : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
+    {move.isError && !prompt && <TransitionFailure dark={dark} error={move.error}
+      fallback={b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
       {taskStatus ? <TaskStatusBoard schema={schema} csrfToken={csrfToken} dark={dark} open={open}
         board={board} groups={groups} acl={current.scope.acl} boardVersion={current.boardVersion}

@@ -87,6 +87,8 @@ The [stage field](../../mp-frontend/src/ui/card/CardStages.tsx) takes the earlie
 
 The row above the arrows places history on the left and separate success and failure actions on the right. All three use the same control height. A terminal card shows its status across the strip and any permitted reopening choices. Required inputs open in a form before preview. The [board](../../mp-frontend/src/workspace/board-model.ts) and the strip preview the same command they submit.
 
+For objects with tasks enabled, the board keeps the card in its confirmed column while a stage change is pending. The [transition alert](../../mp-frontend/src/workspace/TransitionDialog.tsx) on the board, card and input form explains when [open subtasks block the transition](GO_TASKS.md#synchronizing-a-crm-record-and-its-root-task). A failed preview stops the write. After closing the subtasks, retry the transition to check the current state.
+
 The strip checks the record version and schema revision before using the offered moves. A conflict requires a reload. Capacity, entry, exit and field errors remain visible in the command dialog so that the user can correct the input.
 
 Append these routes to `/api/web/records/{object}/{id}` for a browser session or `/api/v1/records/{object}/{id}` for a scoped API key.

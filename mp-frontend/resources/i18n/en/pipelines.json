@@ -111,5 +111,6 @@
   "capacity": "Work in progress limit reached. Move another card first or try again later.",
   "entryFailed": "The destination stage conditions are not met.",
   "exitFailed": "The current stage exit conditions are not met.",
+  "taskParentFailed": "Check the parent task’s list and dates.",
   "stale": "The card or pipeline has changed. Refresh the card before moving it."
 }

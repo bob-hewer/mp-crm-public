@@ -905,6 +905,9 @@ test('Kanban defaults to a dialog and restores the last loaded card and column',
 test('drags a pipeline card through preview and opens the corresponding analytics group', async ({ page }) => {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   let preview: string | null = null
+  let attempts = 0
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
   await savedTab(page, 'Analytics')
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
@@ -913,8 +916,8 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
   } }))
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
-  await page.route('**/api/web/records/Deal/' + id + '/*', route => {
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [{ ...object, tasksEnabled: true }] } }))
+  await page.route('**/api/web/records/Deal/' + id + '/*', async route => {
     const req = route.request()
     if (req.url().endsWith('/pipeline')) return route.fulfill({ json: {
       modelRevision: candidate, version: row.version, field: 'phase', stage: 'new', kind: 'start',
@@ -928,6 +931,12 @@ test('drags a pipeline card through preview and opens the corresponding analytic
     expect(req.url()).toMatch(/\/transition$/)
     expect(req.postData()).toBe(preview)
     expect(req.headers()['idempotency-key']).toBeTruthy()
+    // Another session can reopen a child between the preview and the write.
+    preview = null
+    await pending
+    if (++attempts === 1) return route.fulfill({ status: 400, json: {
+      error: 'invalid_record', issues: [{ object: 'Task', code: 'task_open_subtasks' }],
+    } })
     row.values.phase = 'won'
     row.version++
     return route.fulfill({ json: row })
@@ -951,9 +960,21 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await page.goto('/crm/Deal')
   await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
   const won = page.getByRole('region', { name: 'Won', exact: true })
-  await page.getByRole('button', { name: 'Acme' }).dragTo(won.locator('[data-items]'), { steps: 12 })
+  const move = () => page.getByRole('button', { name: 'Acme' }).dragTo(won.locator('[data-items]'), { steps: 12 })
+  const from = page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })
+  const commit = page.waitForRequest('**/api/web/records/Deal/' + id + '/transition')
+  try {
+    await move()
+    await commit
+    await expect(from).toBeVisible()
+    await expect(won.getByRole('button', { name: 'Acme' })).toHaveCount(0)
+  } finally { release() }
+  await expect(page.getByRole('alert')).toHaveText('There are open subtasks.')
+  await expect(from).toBeVisible()
+  await move()
   await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
   await expect.poll(() => row.version).toBe(2)
+  await expect(page.getByRole('alert')).toHaveCount(0)
   await page.getByRole('tab', { name: 'Analytics', exact: true }).click()
   await page.getByRole('button', { name: /Won.*1/ }).click()
   await expect(page.getByRole('dialog').getByText('Acme')).toBeVisible()

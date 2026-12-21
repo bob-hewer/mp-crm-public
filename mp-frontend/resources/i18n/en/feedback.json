@@ -125,5 +125,6 @@
   "resource_category_kind": "Choose a category of the same type as this resource.",
   "task_performer_wip": "The selected person has reached their limit of tasks in progress.",
   "task_pipeline_reopen": "No pipeline transition is available to reopen this task.",
+  "task_open_subtasks": "There are open subtasks.",
   "relation_filtered": "Choose an eligible record from the list."
 }

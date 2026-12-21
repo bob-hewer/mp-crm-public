@@ -106,6 +106,8 @@ The source title maps to the root's `name`, with the object key as the fallback 
 
 With a source pipeline, success completes the root and failure cancels it. Reopening the record reopens a finished task. A change between active stages preserves work in progress. Completing, cancelling or reopening the root requires exactly one authorized transition to the corresponding result or a reopen transition. Missing or ambiguous transitions fail the change. Without a pipeline, the task keeps its own status. The optional `outcome` text holds the user's result and does not determine the pipeline stage.
 
+When a pipeline would close the root, both the [transition preview and the write](GO_PIPELINES.md#read-and-transition-a-card) check its direct subtasks. An active child that is still open or in progress blocks completion and cancellation. The response contains only the reason on `Task`, without any child names, IDs or counts. A child can reopen between requests, so a successful preview cannot guarantee that the write will succeed.
+
 If the caller can update the source stage but has no available reopen transition, the server returns `task_pipeline_reopen` on `Task.status`. The checkbox restores its previous state and reports that the pipeline has no available transition. The message is the same for absent and role-restricted transitions to keep private rules hidden.
 
 The two writes share the record transaction, caller permissions and preview rollback. The second graph cannot recursively mirror the first. Submitting both ends of a synchronized edit in one graph fails with a conflict. A change to shared fields requires the corresponding access on both sides. A hidden value cannot erase its counterpart. Unrelated edits to an already linked CRM record do not resave the task. A legacy root whose source is in the trash cannot write through to that source.
@@ -272,6 +274,7 @@ PostgreSQL batches these checks in the writing transaction. A WIP check locks th
 | `task_schedule` | Start, end and deadline must be ordered. A supplied `duration` equals elapsed seconds from start to end. Only a milestone has equal start and end. |
 | `task_cycle` | The combined graph of child-to-parent and predecessor-to-successor edges must be acyclic. |
 | `task_parent` | Parent and child share a list. A child's scheduled interval and deadline must respect the parent's available bounds. Finish or cancel children before closing their parent. |
+| `task_open_subtasks` | A CRM pipeline cannot complete or cancel its [root task](#synchronizing-a-crm-record-and-its-root-task) while a subtask remains open. Direct task commands retain `task_parent`. |
 | `task_dependency` | A successor starts no earlier than the predecessor's end. Starting work or completing requires all predecessors to be completed or cancelled. A conflict can involve a private task. |
 | `task_destination` | The selected list, board and type must be active and compatible. |
 | `task_stage` | A selected column must belong to the board and agree with the resulting task status. Entering a board with columns requires a matching destination. |

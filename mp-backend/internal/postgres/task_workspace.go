@@ -221,6 +221,24 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 
 var errTaskPreview = errors.New("discard task preview")
 
+// Previews roll back before flushHistory, including when a CRM transition
+// changes its owning task. Check the final task graph before that rollback.
+func (t *recordTx) previewTaskChanges() error {
+	if err := t.syncBookingAssignees(); err != nil {
+		return err
+	}
+	if err := t.autoBookTasks(); err != nil {
+		return err
+	}
+	if err := t.validateTaskChanges(); err != nil {
+		return err
+	}
+	if err := t.scheduleTasks(true); err != nil {
+		return err
+	}
+	return t.validateResourceTasks(false)
+}
+
 // Apply the complete user-selected resolution in one transaction. Each
 // participant has its own record version, permissions and normal graph hooks.
 // The candidate can temporarily violate a dependency between two edits.
@@ -268,19 +286,7 @@ func (r *RecordRepository) TaskPlan(ctx context.Context, p access.Principal, edi
 			}
 		}
 		if preview {
-			if err := t.syncBookingAssignees(); err != nil {
-				return err
-			}
-			if err := t.autoBookTasks(); err != nil {
-				return err
-			}
-			if err := t.validateTaskChanges(); err != nil {
-				return err
-			}
-			if err := t.scheduleTasks(true); err != nil {
-				return err
-			}
-			if err := t.validateResourceTasks(false); err != nil {
+			if err := t.previewTaskChanges(); err != nil {
 				return err
 			}
 		}

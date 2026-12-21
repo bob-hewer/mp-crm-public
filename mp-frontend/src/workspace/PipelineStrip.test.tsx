@@ -53,12 +53,12 @@ it('keeps the same visible stage inert while refreshing a card version and clear
   await waitFor(() => expect(move).not.toBeInTheDocument())
 })
 
-function mount(reply: () => Response, state: unknown = base, source = schema) {
+function mount(reply: () => Response, state: unknown = base, source = schema, locale = 'en') {
   const calls = vi.fn(async (_url: string, init: RequestInit) =>
     init.method === 'GET' ? Response.json(state) : reply())
   vi.stubGlobal('fetch', calls)
   const refresh = vi.fn()
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+  render(<I18nProvider i18n={createI18n([locale])}><QueryClientProvider client={new QueryClient()}>
     <PipelineStrip schema={source} dark={false} csrfToken="token" row={row} version={3} paused={false} refresh={refresh} />
   </QueryClientProvider></I18nProvider>)
   return { calls, refresh }
@@ -84,6 +84,26 @@ it('shows entry and exit guard failures rather than a generic invalid stage valu
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('The destination stage conditions are not met.')
   expect(alert).toHaveTextContent('The current stage exit conditions are not met.')
+})
+
+it.each(['Завершить', 'Отмена'])('explains why open subtasks block %s without sending a write', async label => {
+  const { calls } = mount(() => Response.json({ error: 'invalid_record', issues: [
+    { object: 'Task', code: 'task_open_subtasks' },
+  ] }, { status: 400 }), { ...base, stage: 'review', kind: 'normal',
+    transitions: [{ from: 'review', to: 'won', kind: 'complete' }, { from: 'review', to: 'lost', kind: 'cancel' }],
+  }, schema, 'ru')
+  fireEvent.click(await screen.findByRole('button', { name: label }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/^Есть незакрытые подзадачи\.$/)
+  expect(screen.getByRole('button', { name: 'review' })).toHaveAttribute('aria-current', 'step')
+  expect(calls).toHaveBeenCalledTimes(2)
+  expect(calls.mock.calls[1][0]).toMatch(/\/transition-preview$/)
+})
+
+it('keeps a parent list or date conflict distinct from an open subtask', async () => {
+  mount(() => Response.json({ error: 'invalid_record', issues: [{ object: 'Task', code: 'task_parent' }] },
+    { status: 400 }), base, schema, 'ru')
+  fireEvent.click(await screen.findByRole('button', { name: 'review' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/^Проверьте список и сроки родительской задачи\.$/)
 })
 
 const visit = { stage: 'start', enteredAt: '2026-03-20T08:30:00Z', durationSeconds: 3781 }
