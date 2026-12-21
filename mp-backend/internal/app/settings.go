@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"log"
 	"net"
 	"strings"
 	"time"
@@ -188,7 +187,8 @@ func (a *App) restartSettings(next installation, admin web.EnvironmentAdmin) {
 		}
 		a.setState("restoring_settings", nil)
 		if saveErr := a.settings.Reject(id, settingsFailure(err)); saveErr != nil {
-			log.Print("Could not persist the settings rollback reason")
+			a.setState(drainFailed, operatorError("MAINTENANCE_FAILED", "Cannot verify settings rollback. Check the accepted settings and storage before restarting CRM.", saveErr))
+			return
 		}
 		runtime, err = a.control.launch(a.ordinary)
 		if err != nil {
@@ -215,7 +215,7 @@ func settingsFailure(err error) string {
 		return "sessions_unavailable"
 	case errors.Is(err, errLogin):
 		return "login_unavailable"
-	case errors.Is(err, config.ErrSettingsConflict):
+	case errors.Is(err, config.ErrSettingsConflict), errors.Is(err, config.ErrSettingsRollback):
 		return "settings_unavailable"
 	case errors.As(err, &listen):
 		return "listener_unavailable"
