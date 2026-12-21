@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import product from '../../package.json' with { type: 'json' }
 import { checkSearchContacts } from './search-contacts-live'
+import { checkSearchTags } from './search-tags-live'
 import { openUserMenu } from './user-menu'
 import { checkCardSources } from './card-sources-live'
 
@@ -1057,14 +1058,17 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
   }
 })
 
-const contactMarker = process.env.MPCRM_E2E_RECORD_MARKER
-if (contactMarker) test('global search finds a national number in the second contact', async ({ page }) => {
+const searchMarker = process.env.MPCRM_E2E_RECORD_MARKER
+if (searchMarker) for (const [title, check] of [
+  ['global search finds a national number in the second contact', checkSearchContacts],
+  ['list and card tags find the same records and tasks', checkSearchTags],
+] as const) test(title, async ({ page }) => {
   await page.goto(baseURL)
   await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
   await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
   await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
   await expect(page.getByTestId('work-area')).toBeVisible()
-  await checkSearchContacts(page, contactMarker)
+  await check(page, searchMarker)
 })
 
 // Only the disposable installation may change defaults shared by all accounts.

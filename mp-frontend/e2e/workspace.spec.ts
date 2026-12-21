@@ -1394,14 +1394,19 @@ test('tag choices stay open and catalog changes reach a second card without losi
   expect(writes).toEqual([])
 
   await page.route('**/api/web/search', route => {
-    expect(route.request().postDataJSON()).toEqual({ tag: 'design', limit: 200, includeAvatar: false, includeCover: false })
-    return route.fulfill({ json: { items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }] } })
+    expect(route.request().postDataJSON()).toEqual({
+      tag: 'design', group: 'records', offset: 0, limit: 50, includeAvatar: false, includeCover: false,
+    })
+    return route.fulfill({ json: { totals: { records: 1, tasks: 0 },
+      items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }] } })
   })
   await renamed.click()
-  const matches = page.getByRole('dialog', { name: /Design department/ })
-  await expect(matches.getByRole('link', { name: 'First' })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(matches).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/search')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Search by tag · Design department' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Records' }).getByRole('link', { name: 'First' })).toBeVisible()
+  await page.goBack()
+  await expect(renamed).toBeVisible()
 
   await peer.getByRole('button', { name: 'Add tag' }).click()
   const input = peer.getByRole('combobox')
