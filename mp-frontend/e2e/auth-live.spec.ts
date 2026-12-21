@@ -264,6 +264,21 @@ async function checkSidebarSearch(page: Page, marker: string) {
   await expect(search).toHaveValue(marker)
 }
 
+async function checkTaskColumns(page: Page) {
+  for (const [group, tab] of [['assignee', /^(By assignee|По исполнителю)$/], ['deadline', /^(Week|Неделя)$/]] as const) {
+    const reply = page.waitForResponse(r => r.url().endsWith('/api/web/tasks/query') && r.request().postDataJSON().groupBy === group)
+    await page.getByRole('tab', { name: tab }).click()
+    const response = await reply
+    expect(response.status()).toBe(200)
+    const { columns } = await response.json() as { columns: { id: string; total: number }[] }
+    expect(columns.length).toBeGreaterThan(0)
+    for (const { id, total } of columns) {
+      const header = page.locator('[data-column="' + id + '"] header')
+      await expect(header.getByText(String(total), { exact: true })).toBeVisible()
+    }
+  }
+}
+
 async function checkTaskCompletion(page: Page, marker: string) {
   const name = 'list-' + marker
   const child = 'proof-' + marker
@@ -286,6 +301,7 @@ async function checkTaskCompletion(page: Page, marker: string) {
   await page.reload()
   await expect(toggle(name)).toBeChecked()
   await expect(toggle(child)).toBeChecked()
+  await checkTaskColumns(page)
   await page.getByRole('tab', { name: /^(Boards|Доски)$/ }).click()
   const completed = page.locator('[data-column]').filter({ has: page.getByRole('button', { name, exact: true }) })
   await expect(completed).toHaveAttribute('aria-label', /^(Completed|Выполнена)$/)

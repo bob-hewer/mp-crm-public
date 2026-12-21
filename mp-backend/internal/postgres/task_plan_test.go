@@ -860,7 +860,7 @@ func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	fCreate(t, repo, admin, "Task", map[string]any{"name": "Hidden assignment", "position": 1})
+	hidden := fCreate(t, repo, admin, "Task", map[string]any{"name": "Hidden assignment", "position": 1})
 	own := fCreate(t, repo, reader, "Task", map[string]any{"name": "Ready", "position": 2, "status": "in_progress"})
 	page, err := repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "all", Fields: []string{"assignee"}})
 	if err != nil || len(page.Items) != 2 {
@@ -876,8 +876,9 @@ func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID != own.ID || page.Total == nil || *page.Total != 1 || page.NextOffset != nil {
 		t.Fatal("the backlog must respect field access even without projecting the assignee", page, err)
 	}
+	tomorrow := time.Now().Add(24 * time.Hour).UTC()
 	due := fCreate(t, repo, reader, "Task", map[string]any{
-		"name": "Due tomorrow", "deadline": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339), "position": 3,
+		"name": "Due tomorrow", "deadline": tomorrow.Format(time.RFC3339), "position": 3,
 	})
 	page, err = repo.TaskWorkspace(ctx, reader, tasks.Query{
 		Scope: "all", DeadlineWeek: true, WeekStart: "today", Fields: []string{"deadline"}, IncludeTotal: true,
@@ -888,6 +889,28 @@ func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
 	}
 	if value, visible := page.Items[0].Values["deadline"]; !visible || value != nil {
 		t.Fatal("missing explicit null for a readable empty deadline", page.Items[0])
+	}
+	page, err = repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "all", GroupBy: "assignee", Fields: []string{"name"}, Limit: 1})
+	if err != nil || len(page.Columns) != 1 || page.Columns[0].ID != "unavailable" || page.Columns[0].Total != 3 {
+		t.Fatal("omitting the relation must not expose assignment", page, err)
+	}
+	for _, tc := range []struct {
+		group, column, id string
+		count             int
+	}{
+		{"assignee", "unavailable", hidden.ID, 1},
+		{"assignee", "unassigned", own.ID, 2},
+		{"deadline", "undated", own.ID, 1},
+		{"deadline", tomorrow.Format(time.DateOnly), due.ID, 1},
+	} {
+		query := tasks.Query{Scope: "all", GroupBy: tc.group, Column: tc.column, Fields: []string{tc.group}, Limit: 1}
+		if tc.group == "deadline" {
+			query.DeadlineWeek, query.WeekStart = true, "today"
+		}
+		page, err = repo.TaskWorkspace(ctx, reader, query)
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != tc.id || len(page.Columns) != 1 || page.Columns[0].Total != tc.count {
+			t.Fatal("wrong authorized column", tc, page, err)
+		}
 	}
 }
 

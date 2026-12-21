@@ -96,6 +96,10 @@ func checkPrivateTaskList(t *testing.T, createdByAPI bool) {
 		if err != nil || page.Total == nil || *page.Total != int64(total) || len(page.Items) != total {
 			t.Fatalf("workspace visible=%t: %+v, %v", visible, page, err)
 		}
+		board, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "all", GroupBy: "status", Fields: []string{"status"}, Limit: 1})
+		if err != nil || len(board.Columns) != 1 || board.Columns[0].Total != total || len(board.Items) != 1 {
+			t.Fatalf("board visible=%t: %+v, %v", visible, board, err)
+		}
 		found, err := r.Search(ctx, actor, records.Search{Search: "Confidential"})
 		if err != nil || len(found.Items) != privateCount || visible && found.Items[0].Row.ID != task.ID {
 			t.Fatalf("search visible=%t: %+v, %v", visible, found, err)

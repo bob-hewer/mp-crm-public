@@ -63,10 +63,11 @@ type SummaryLane = Lane & { id: string; records: RecordRow[]; initial?: RecordVa
 type Summary = {
   schema: Schema; group: string; scope: string; rows: RecordRow[]
   timeZone: string; weekStart: WeekStart; locale: string; b: (key: string) => string
+  columns?: { id: string; label?: string }[]
   order?: (string | null)[]; today?: Temporal.PlainDate
 }
 
-export function taskSummaryLanes({ schema, group, scope, rows, timeZone, weekStart, locale, b, order,
+export function taskSummaryLanes({ schema, group, scope, rows, timeZone, weekStart, locale, b, order, columns: headers,
   today = Temporal.Now.plainDateISO(timeZone) }: Summary) {
   const columns = new Map<string, SummaryLane>()
   function add(id: string, label: string, initial?: RecordValues, lane?: Lane) {
@@ -125,6 +126,12 @@ export function taskSummaryLanes({ schema, group, scope, rows, timeZone, weekSta
     const assignable = editableTaskField(schema, 'assignee', true)
     const unassigned = add('unassigned', b('unassigned'), assignable && scope !== 'inbox' && scope !== 'mine' ?
       { assigneeId: null } : undefined)
+    // The shared page budget can leave a distant assignee column with a
+    // count but no loaded card until it scrolls into view.
+    for (const { id, label } of headers ?? []) {
+      if (id === 'unavailable') add(id, b('columnUnavailable'))
+      else if (label) add(id, label, assignable ? { assigneeId: id } : undefined)
+    }
     for (const row of rows) {
       const assignee = taskAssignee(row)
       if (assignee === undefined) {

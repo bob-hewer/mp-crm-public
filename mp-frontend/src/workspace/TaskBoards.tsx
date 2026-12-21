@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useContext, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import {
-  getRecordFields, queryRecords, RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues,
+  getRecordFields, queryRecords, RecordRequestError, recordRow, request, type RecordRow, type RecordValues,
 } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import type { LiveQuery } from '../record-live'
@@ -20,7 +20,7 @@ import { Board, ColumnMenu, LoadError, useBoardLabels } from './Boards'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, schemaQuery, useCapabilities, useSubject, type Screen } from './runtime'
-import { displayKeys, label, listFields, scheduleKey, type CatalogItem, type Schema } from './schema'
+import { displayKeys, label, listFields, scheduleKey, type CatalogItem } from './schema'
 import { displayProjection, displayValues } from './display-path'
 import { useRelatedFields } from './useRelationColumns'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
@@ -35,6 +35,7 @@ import { canReassignTask, deadlineForDay, taskGroupingProjection, taskGroupings,
 import { TaskDragContext } from './task-drag'
 import { taskOrder } from './task-order'
 import { allowsTaskStatus } from './task-completion'
+import { useTaskBoardPages } from './useTaskBoardPages'
 import { useTaskTransition } from './task-transition'
 import { usePageRights } from './page-rights'
 import { useWorkspaceState } from './workspace-state'
@@ -259,29 +260,6 @@ function ListBoards(props: Props) {
   </FieldSet>
 }
 
-function useBoardTasks({ scope, weekStart, csrfToken, fixedGroup }: Props, boardId: string | undefined, enabled: boolean,
-  schema: Schema, extra: string[]) {
-  const subject = useSubject()
-  const { timeZone } = useContext(PreferencesContext)
-  const selection = scope.startsWith('crm-') ? { scope: 'crm', object: scope.slice(4) } :
-    z.guid().safeParse(scope).success ? { scope: 'list', id: scope } : { scope }
-  const dates = fixedGroup === 'deadline' ? { timeZone, weekStart, deadlineWeek: true } :
-    scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
-  const fields = [...new Set(['name', 'position', 'status', ...(boardId ? ['stage'] : []), ...extra])].filter(key => schema.fields[key])
-  const filter = { ...selection, ...dates, boardId, ...displayProjection(fields, schema), limit: 50 }
-  return useInfiniteQuery({
-    ...quiet, enabled, queryKey: ['crm', 'task-workspace', subject, scope, 'board', filter], initialPageParam: 0,
-    queryFn: async ({ pageParam: offset, signal }) => {
-      const page = taskPage.parse(await request('tasks/query', {
-        method: 'POST', csrfToken, body: { ...filter, offset, includeTotal: boardId === 'none' && !offset || undefined },
-      }, signal))
-      if (page.nextOffset !== undefined && page.nextOffset <= offset) throw new RecordRequestError(409)
-      return page
-    },
-    getNextPageParam: page => page.nextOffset,
-  })
-}
-
 function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof useBoardColumns>; grouping?: string }) {
   const drag = useContext(TaskDragContext)
   const { dark, csrfToken, catalog, schema, id, scope, initial, open, options, updateSettings } = props
@@ -302,16 +280,17 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   // The backlog belongs to the list, but its records have no board.
   const freeSchema = taskFieldSchema(related.schema, taskFieldContext(scope))
   const projection = grouping ? [...taskGroupingProjection(schema, grouping), ...extra] : extra
-  const tasks = useBoardTasks(props, id, !related.loading, related.schema, projection)
-  const free = useBoardTasks(props, 'none', backlog && expanded && !related.loading, freeSchema, extra)
-  const assigned = tasks.data?.pages ?? []
-  const unassigned = !backlog || !expanded ? [] : free.data?.pages ?? []
+  const tasks = useTaskBoardPages({ ...props, schema: related.schema }, id, !related.loading && !setup?.loading,
+    grouping ?? (setup?.custom ? 'stage' : 'status'), projection)
+  const free = useTaskBoardPages({ ...props, schema: freeSchema }, 'none', backlog && expanded && !related.loading, 'board', extra)
+  const assigned = tasks.current?.items ?? []
+  const unassigned = free.current?.items ?? []
   const item = catalog.find(entry => entry.object === 'Task')
   // The scoped query already identifies membership. A task may occur on both
   // pages during a concurrent move. Prefer the selected board in that case.
-  const records = new Map([...unassigned, ...assigned].flatMap(page => page.items).map(row => [row.id, row]))
+  const records = new Map([...unassigned, ...assigned].map(row => [row.id, row]))
   const rows = [...records.values()]
-  const summary = grouping ? taskSummaryLanes({ schema, group: grouping, scope, rows, timeZone, b,
+  const summary = grouping ? taskSummaryLanes({ schema, group: grouping, scope, rows, timeZone, b, columns: tasks.current?.columns,
     locale: i18n.locale, weekStart: props.weekStart, order: options?.laneOrder }) : undefined
   const move = setup?.custom ? setup.move : byDeadline || summary && summary.length > maxBoardLanes ? undefined : (from: number, to: number) => {
     const laneOrder = summary ? summary.map(column => column.id) : stages.map(stage => stage.value)
@@ -322,14 +301,17 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
   const readOnly = !!grouping && !byAssignee && !byDeadline
   const { rights, grants } = usePageRights(!readOnly && item?.actions.includes('update') ? schema : undefined, pages, csrfToken)
-  const unassignedIDs = new Set(unassigned.flatMap(page => page.items.map(row => row.id)))
-  for (const page of assigned) for (const row of page.items) unassignedIDs.delete(row.id)
+  const unassignedIDs = new Set(unassigned.map(row => row.id))
+  for (const row of assigned) unassignedIDs.delete(row.id)
   function canWrite(row: RecordRow, field: string, sourceGrant?: TaskGrant) {
     const grant = records.has(row.id) ? grants.get(row.id) : sourceGrant
     if (field === 'assigneeId') return canReassignTask(schema, row, grant)
     if (field === 'boardId') return !!grant?.actions.includes('relate') && canPlanTaskField(schema, row, grant, 'board')
     return canPlanTaskField(schema, row, grant, field)
   }
+  const [waiting, wait] = useState<{
+    row: RecordRow; column: string; index: number; offset: number; revision: string; acl?: number
+  }>()
   function dropChanges(row: RecordRow, lane: BoardColumn<RecordRow>, index: number, sourceGrant?: TaskGrant) {
     const current = records.get(row.id)
     if (current && current.version !== row.version) throw new RecordRequestError(409)
@@ -352,9 +334,23 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
       values[setup?.custom ? 'stageId' : 'status'] = lane.id
     }
     if (Object.keys(values).some(key => !canWrite(row, key))) throw new RecordRequestError(403)
-    const order = taskOrder(schema, records, grants, false, unassign ? free.hasNextPage : tasks.hasNextPage)
-    const ranked = order.change(row, lane.records, index)
-    if (typeof ranked === 'string' && !Object.keys(values).length) throw new RecordRequestError(400, ranked)
+    const source = unassign ? free : tasks
+    const column = source.columns.get(lane.id)
+    const next = source.pages.get(lane.id)
+    const order = taskOrder(schema, records, grants, false, !!next)
+    const atEdge = index === lane.records.length - Number(lane.records.some(item => item.id === row.id))
+    const ranked = next && atEdge && order.canMove(row) ? 'orderMore' : order.change(row, lane.records, index)
+    // A boundary is not the end of the order. Wait for the next neighbour
+    // before proposing a position, even when the status also changes.
+    if (ranked === 'orderMore' && next && column?.nextOffset !== undefined) {
+      if (next.error) return []
+      wait({ row, column: lane.id, index, offset: column.nextOffset, revision: column.revision, acl: source.current?.acl })
+      if (!next.pending) void next.load()
+      return []
+    }
+    if (typeof ranked === 'string' && (ranked !== 'orderUnavailable' || !Object.keys(values).length)) {
+      throw new RecordRequestError(400, ranked)
+    }
     const changes = typeof ranked === 'string' ? [] : ranked
     const moving = changes.find(change => change.id === row.id)
     if (moving) Object.assign(moving.values, values)
@@ -383,10 +379,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
       transfer.reject({ row, changes: [] }, error)
     }
   }
-  if (setup?.query.isError) return <LoadError error={setup.query.error} dark={dark} reload={() => void setup.query.refetch()} />
-  if (tasks.isError) return <LoadError error={tasks.error} dark={dark} reload={() => void tasks.refetch()} />
-  if (setup?.loading || !tasks.data) return <ShellLoading>{t('loading')}</ShellLoading>
-  const busy = transfer.busy || !!setup?.busy
+  const busy = !!waiting || transfer.busy || !!setup?.busy || tasks.result.isError
   function entry(stage?: Lane) {
     if (!initial || !item?.actions.includes('create') || stage && id && !editableTaskField(schema, 'board', true)) return
     if (stage && setup?.custom && !editableTaskField(schema, 'stage', true)) return
@@ -395,10 +388,6 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
     if (preset) return <div className="mb-2 min-w-0"><TaskQuickEntry compact dark={dark} csrfToken={csrfToken}
       crmObject={scope.startsWith('crm-') ? scope.slice(4) : undefined}
       initial={{ ...initial, ...preset, ...id && { boardId: stage ? id : null } }} /></div>
-  }
-  function more(result: typeof tasks) {
-    return result.hasNextPage && <ButtonControl label={b('more')} appearance={action} className="mt-2"
-      disabled={result.isFetching || busy} onClick={() => void result.fetchNextPage()} />
   }
   const byColumn = new Map<string, RecordRow[]>()
   const stageIds = new Set(stages.map(stage => stage.value))
@@ -427,12 +416,10 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
         <IconChevronRight aria-hidden size={18} /><span className="[writing-mode:vertical-rl]">{label}</span>
       </button>,
       summary: <ButtonControl iconOnly appearance={action} label={label} leading={<IconChevronLeft />} onClick={() => expand(false)} />,
-      quickEntry: expanded && entry(), total: unassigned[0]?.total,
-      footer: free.isError ? <LoadError error={free.error} dark={dark} reload={() => void free.refetch()} />
-        : free.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : more(free),
+      quickEntry: expanded && entry(),
     })
   }
-  if (byColumn.has('unplaced')) columns.push({
+  if (byColumn.has('unplaced') || tasks.columns.has('unplaced')) columns.push({
     id: 'unplaced', label: b('unplaced'), heading: b('unplaced'), fixed: true, records: byColumn.get('unplaced') ?? [],
   })
   const start = columns.length
@@ -448,15 +435,47 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   })
   stages.forEach((stage, index) => {
     if (stage.value === null) return
+    const occupied = tasks.columns.get(stage.value)?.occupied ?? !!byColumn.get(stage.value)?.some(row => row.values.stageId === stage.value)
     columns.push({
       id: stage.value, label: stage.label, heading: stage.label,
       ...laneAppearance(stage),
       records: byColumn.get(stage.value) ?? [], quickEntry: entry(stage),
-      summary: <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(index, !!byColumn.get(stage.value)?.some(
-        row => row.values.stageId === stage.value))}
+      summary: <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(index, occupied)}
         index={index} length={stages.length} move={busy ? undefined : move} />,
     })
   })
+  for (const lane of columns) {
+    const source = lane.id === 'none' ? free : tasks
+    const page = source.pages.get(lane.id)
+    lane.total = source.columns.get(lane.id)?.total ?? (lane.id === 'none' ? source.current?.total : undefined)
+    if (page && !page.pending && !page.error && !busy && !source.result.isError) lane.onEndReached = page.load
+    if (page?.error && !page.pending) lane.footer = <LoadError inline error={page.error} dark={dark} reload={page.load} />
+    if (lane.id === 'none' && expanded) {
+      if (free.result.isError) lane.footer = <LoadError inline error={free.result.error} dark={dark} reload={() => void free.result.refetch()} />
+      else if (free.result.isPending) lane.footer = <ShellLoading>{t('loading')}</ShellLoading>
+    }
+  }
+  useEffect(() => {
+    if (!waiting) return
+    const { column, index, row, offset, revision, acl } = waiting
+    const source = column === 'none' ? free : tasks
+    const next = source.pages.get(column)
+    if (next?.pending || rights.some(page => page.isPending)) return
+    const lane = columns.find(lane => lane.id === column)
+    const current = source.columns.get(column)
+    wait(undefined)
+    if (next?.error || source.result.isError) return
+    if (!lane || source.current?.acl !== acl || current?.revision !== revision || records.get(row.id)?.version !== row.version ||
+      (current.nextOffset ?? current.total) <= offset) {
+      transfer.reject({ row, changes: [] }, new RecordRequestError(409))
+      return
+    }
+    drop(row, lane, index)
+  })
+  if (setup?.query.isError) return <LoadError error={setup.query.error} dark={dark} reload={() => void setup.query.refetch()} />
+  const failure = tasks.result.isError && <LoadError inline error={tasks.result.error} dark={dark} reload={() => void tasks.result.refetch()} />
+  if (failure && !tasks.current) return failure
+  if (setup?.loading || !tasks.current) return <ShellLoading>{t('loading')}</ShellLoading>
   if (drag && !busy) for (const lane of columns) {
     if (id && lane.id !== 'unplaced') {
       lane.dropRef = drag.placement({
@@ -479,6 +498,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   const name = (row: RecordRow) => field(row, 'name') || t('record')
   return <>
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
+    {failure}
     {transfer.feedback}
     {rights.some(page => page.isError) && <LoadError dark={dark} error={rights.find(page => page.isError)?.error}
       reload={() => { for (const page of rights) if (page.isError) void page.refetch() }} />}
@@ -495,7 +515,6 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
         {row => <RecordCard title={name(row)} onOpen={() => open(row.id)}
           summary={field(row, 'status')} footer={extra.map(key => field(row, key)).filter(Boolean).join(' · ')} />}
       </RecordBoard>
-      {more(tasks)}
     </div>
   </>
 }
