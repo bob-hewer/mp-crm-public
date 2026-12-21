@@ -39,47 +39,63 @@ export function taskOrder(schema: Schema | undefined, records: ReadonlyMap<strin
   return { canMove, canAccept, change }
 }
 
+function ordered(peers: readonly RecordRow[], records: ReadonlyMap<string, RecordRow>) {
+  return peers.every((item, i) => Object.hasOwn(item.values, 'position') &&
+    item.ruleStates?.position?.visible !== false && records.get(item.id)?.version === item.version &&
+    (!i || compare(peers[i - 1], item) < 0))
+}
+
+export function insertionRanks(peers: readonly RecordRow[], records: ReadonlyMap<string, RecordRow>, canMove: (row: RecordRow) => boolean) {
+  const valid = ordered(peers, records)
+  return (index: number) => valid && index >= 0 && index <= peers.length ? rankGap(peers, index, canMove, false) : undefined
+}
+
 // Shared menu roots can contain records from two different schemas.
 // Each caller supplies the authority to edit a particular row's position.
 export function rankPositions(row: RecordRow, siblings: readonly RecordRow[], index: number,
   records: ReadonlyMap<string, RecordRow>, canMove: (row: RecordRow) => boolean,
   moving: TaskChange, partial: boolean): TaskChange[] | OrderIssue {
   const peers = siblings.filter(item => item.id !== row.id)
-  if (index < 0 || index > peers.length || peers.some((item, i) =>
-    !Object.hasOwn(item.values, 'position') || item.ruleStates?.position?.visible === false ||
-    records.get(item.id)?.version !== item.version || i > 0 && compare(peers[i - 1], item) >= 0)) return 'orderUnavailable'
+  if (index < 0 || index > peers.length || !ordered(peers, records)) return 'orderUnavailable'
   const before = peers[index - 1]
   const after = peers[index]
   if ((!before || compare(before, row) < 0) && (!after || compare(row, after) < 0)) {
     return Object.keys(moving.values).length ? [moving] : []
   }
-  peers.splice(index, 0, row)
+  const result = rankGap(peers, index, canMove, partial)
+  if (typeof result === 'string') return result
+  if (result.position !== rank(row)) moving.values.position = result.position
+  return Object.keys(moving.values).length ? [moving, ...result.neighbors] : result.neighbors
+}
 
+function rankGap(peers: readonly RecordRow[], index: number, canMove: (row: RecordRow) => boolean, partial: boolean) {
   // Prefer a gap between the neighbors. For ties or a run of nulls, find
   // the smallest writable window that fits, bounded by the command limit.
   let first = index
   let last = index
   while (first > 0 && index - first < 200 && canMove(peers[first - 1])) first--
-  while (last + 1 < peers.length && last - index < 200 && canMove(peers[last + 1])) last++
+  while (last < peers.length && last - index < 200 && canMove(peers[last])) last++
   for (let count = 1; count <= Math.min(200, last - first + 1); count++) {
     for (let start = Math.min(index, last - count + 1); start >= Math.max(first, index - count + 1); start--) {
       const lower = start ? rank(peers[start - 1]) : -1
-      const next = peers[start + count]
+      const next = peers[start + count - 1]
       if (!next && partial) continue
       const upper = next ? rank(next) : end
       const step = Math.min(10, Math.floor((upper - lower) / (count + 1)))
       if (step < 1) continue
-      const changes = [moving]
+      const neighbors: TaskChange[] = []
       for (let i = 0; i < count; i++) {
-        const item = peers[start + i]
+        // The new or moved row will occupy index. Existing peers to its
+        // right still have their original zero-based offset in the input.
+        if (start + i === index) continue
+        const item = peers[start + i - Number(start + i > index)]
         const position = lower + step * (i + 1)
         if (position === rank(item)) continue
-        if (item === row) moving.values.position = position
-        else changes.push({ id: item.id, version: item.version, values: { position } })
+        neighbors.push({ id: item.id, version: item.version, values: { position } })
       }
-      return changes.filter(item => Object.keys(item.values).length)
+      return { position: lower + step * (index - start + 1), neighbors }
     }
   }
-  if (partial && last === peers.length - 1) return 'orderMore'
+  if (partial && last === peers.length) return 'orderMore'
   return last - first >= 200 ? 'planLimit' : 'orderUnavailable'
 }

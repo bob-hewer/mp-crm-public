@@ -1,24 +1,34 @@
-import { IconEdit, IconPlus, IconTrash } from '@tabler/icons-react'
+import { IconSettings, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { recordRow, request, RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import type { Command } from '../ui/ActionMenu'
+import { ColorIconField } from '../ui/ColorIconField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
-import { useBoardLabels } from './Boards'
+import { insertColumnCommands, useBoardLabels } from './Boards'
+import type { ColumnSide } from './board-model'
 import { Choice, TextEntry } from './BuilderFields'
 import { quiet, schemaQuery, useSubject, type Screen } from './runtime'
 import { options, type CatalogItem } from './schema'
-import { editableTaskField } from './task-model'
-import { taskOrder } from './task-order'
+import { editableTaskField, type TaskChange } from './task-model'
+import { insertionRanks, taskOrder } from './task-order'
 import { usePageRights } from './page-rights'
 import { stageOutcome, useTaskStages } from './task-stages'
 
-type Draft = { row?: RecordRow; name: string; outcome: string; key: string; occupied?: boolean }
+type Insertion = {
+  boardId: string; position: number; neighbors: TaskChange[]; board?: RecordRow; inserted?: (key: string) => void
+}
+type Draft = {
+  row?: RecordRow; name: string; outcome: string; key: string; occupied?: boolean
+  color?: string; insertion?: Insertion
+}
 type Operation = { edit: Draft } | { remove: RecordRow } | { from: number; to: number }
 
-export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen & { catalog: CatalogItem[]; id?: string }) {
+export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writableBoard }: Screen & {
+  catalog: CatalogItem[]; id?: string; writableBoard?: RecordRow
+}) {
   const { t, b, i18n, primary, action, problem } = useBoardLabels(dark)
   const subject = useSubject()
   const client = useQueryClient()
@@ -32,7 +42,8 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen
   const pages = []
   for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
   const { grants, rights } = usePageRights(canEdit ? model.data : undefined, pages, csrfToken)
-  const order = taskOrder(model.data, new Map(rows.map(row => [row.id, row])), grants, false, false)
+  const records = new Map(rows.map(row => [row.id, row]))
+  const order = taskOrder(model.data, records, grants, false, false)
   const [draft, setDraft] = useState<Draft>()
   const [removing, ask] = useState<RecordRow>()
   const statuses = options(schema.fields.status)
@@ -41,7 +52,8 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen
     value: row.id, active: true,
     label: typeof row.values.name === 'string' && row.ruleStates?.name?.visible !== false ? row.values.name : b('columnUnavailable'),
     outcome: stageOutcome(row),
-    color: row.ruleStates?.outcome?.visible !== false ? statuses.find(status => status.key === row.values.outcome)?.color : undefined,
+    color: row.ruleStates?.color?.visible !== false && typeof row.values.color === 'string' ? row.values.color :
+      row.ruleStates?.outcome?.visible !== false ? statuses.find(status => status.key === row.values.outcome)?.color : undefined,
   }]))
   const path = 'records/TaskStage'
   const change = useMutation({
@@ -51,15 +63,24 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen
         const { id, version } = operation.remove
         await request(path + '/' + id + '?version=' + version, { method: 'DELETE', csrfToken })
       } else if ('edit' in operation) {
-        const { row, name, outcome, key } = operation.edit
-        const values = { name: name.trim(), ...(!row || row.values.outcome !== outcome) && { outcome } }
+        const { row, name, outcome, color, key, insertion } = operation.edit
+        const values = { name: name.trim(), ...(!row || stageOutcome(row) !== outcome) && { outcome },
+          ...color && color !== row?.values.color && { color } }
         if (row) await request(path + '/' + row.id, {
           method: 'PATCH', csrfToken, body: { version: row.version, values }, idempotencyKey: key,
         })
         else {
-          const position = Math.min(2147483647, Number(rows.at(-1)?.values.position ?? 0) + 1024)
-          await request(path, { method: 'POST', csrfToken, idempotencyKey: key,
-            body: { values: { ...values, position, boardId: current } } })
+          if (!insertion || insertion.boardId !== current) throw new RecordRequestError(409)
+          const { position, board, neighbors } = insertion
+          // The board connects the neighbors to the new stage. An empty
+          // patch checks its version without modifying the board itself.
+          const related = board && [
+            { object: 'TaskBoard', id: board.id, version: board.version, values: {} },
+            ...neighbors.map(change => ({ object: 'TaskStage', ...change })),
+          ]
+          const saved = recordRow.parse(await request(path, { method: 'POST', csrfToken, idempotencyKey: key,
+            body: { values: { ...values, position, boardId: current }, related } }))
+          insertion.inserted?.(saved.id)
         }
       } else {
         const changes = order.change(rows[operation.from], rows, operation.to)
@@ -84,41 +105,60 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen
         client.invalidateQueries({ queryKey: ['crm', key] })))
     },
   })
-  const canCreate = current && grant?.includes('create') && model.data && query.isSuccess &&
+  const canCreate = current && grant?.includes('create') && grant.includes('relate') && model.data && query.isSuccess &&
     ['name', 'board', 'outcome', 'position'].every(name => editableTaskField(model.data!, name, true))
-  const start = () => {
-    change.reset()
-    setDraft({ name: '', outcome: 'open', key: crypto.randomUUID() })
+  const rank = insertionRanks(rows, records, order.canMove)
+  function placement(index: number): Insertion | undefined {
+    const next = canCreate ? rank(index) : undefined
+    // A connected record command accepts 127 related nodes including the
+    // board. Inserting into an existing gap needs no board update grant.
+    if (!current || !next || typeof next === 'string' || next.neighbors.length > 126 || next.neighbors.length && !writableBoard) return
+    return { ...next, boardId: current, board: next.neighbors.length ? writableBoard : undefined }
   }
+  function start(insertion: Insertion) {
+    change.reset()
+    setDraft({ name: '', outcome: 'open', key: crypto.randomUUID(), insertion })
+  }
+  const append = placement(rows.length)
   const createLabel = custom ? b('addColumn') : b('customColumns')
   const busy = change.isPending
-  function menu(index: number, occupied: boolean) {
+  function menu(index: number, occupied: boolean, inserted?: (side: ColumnSide, key: string) => void) {
     const items: Command[] = []
-    if (canCreate) items.push({ id: 'add', label: createLabel, icon: <IconPlus size={16} />, onClick: start })
     const row = rows[index]
-    if (!row) return items
+    if (!row) {
+      if (append) items.push({ id: 'add', label: createLabel, icon: <IconPlus size={16} />, onClick: () => start(append) })
+      return items
+    }
     const rights = grants.get(row.id)
-    if (rights?.version !== row.version) return items
-    if (rights.actions.includes('update') && model.data && ['name', 'outcome'].every(key =>
+    if (rights?.version === row.version && rights.actions.includes('update') && model.data && ['name', 'outcome'].every(key =>
       editableTaskField(model.data!, key, false) && row.ruleStates?.[key]?.visible !== false && row.ruleStates?.[key]?.editable !== false)) {
-      items.push({ id: 'edit', label: b('editColumn'), icon: <IconEdit size={16} />, onClick: () => {
+      items.push({ id: 'edit', label: b('columnSettings'), icon: <IconSettings size={16} />, onClick: () => {
         change.reset()
         setDraft({ row, occupied, name: String(row.values.name ?? ''), outcome: row.values.outcome === 'in_progress' ? 'open' :
           String(row.values.outcome ?? 'open'), key: crypto.randomUUID() })
       } })
     }
-    if (rights.actions.includes('delete')) items.push({
+    if (canCreate) {
+      const positions = { left: placement(index), right: placement(index + 1) }
+      items.push(...insertColumnCommands(b, side => {
+        const next = positions[side]
+        if (next) start({ ...next, inserted: key => inserted?.(side, key) })
+      }, side => !!positions[side]))
+    }
+    if (rights?.version === row.version && rights.actions.includes('delete')) items.push({
       id: 'delete', label: b('deleteColumn'), tone: 'danger', icon: <IconTrash size={16} />, disabled: occupied,
       onClick: () => { change.reset(); ask(row) },
     })
     return items
   }
   const error = change.error ?? model.error ?? rights.find(page => page.isError)?.error
-  const title = draft?.row ? b('editColumn') : createLabel
+  const title = draft?.row ? b('columnSettings') : createLabel
+  const colorAllowed = model.data && editableTaskField(model.data, 'color', !draft?.row) &&
+    draft?.row?.ruleStates?.color?.visible !== false && draft?.row?.ruleStates?.color?.editable !== false
   const message = error && <Alert dark={dark} tone="error" title={error instanceof RecordRequestError &&
     error.issues.some(issue => issue.code === 'task_stage') ? b('columnInUse') : problem(error)} />
   const controls = <>
-    {canCreate && <ButtonControl label={createLabel} appearance={action} leading={<IconPlus />} disabled={busy} onClick={start} />}
+    {append && <ButtonControl label={createLabel} appearance={action} leading={<IconPlus />} disabled={busy} onClick={() => start(append)} />}
     {!draft && message}
     {draft && <Modal title={title} open onClose={() => { if (!busy) setDraft(undefined) }}>
       <form className="grid w-96 max-w-full gap-3 p-3" onSubmit={event => {
@@ -127,9 +167,14 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen
       }}>
         <h2 className="font-semibold">{title}</h2>
         {!custom && <p className="text-sm text-muted">{b('firstColumn')}</p>}
-        <TextEntry dark={dark} label={b('columnName')} value={draft.name} disabled={busy}
-          change={name => setDraft({ ...draft, name, key: crypto.randomUUID() })} />
-        <Choice dark={dark} label={i18n._('tasks.field.stageOutcome')} value={draft.outcome} disabled={busy || draft.occupied}
+        <div className="flex items-end gap-2">
+          {colorAllowed && <ColorIconField only="color" marker="dot" label={b('columnColor')} dark={dark} disabled={busy}
+            color={draft.color ?? (draft.row && choices.get(draft.row.id)?.color)}
+            onChange={({ color }) => setDraft({ ...draft, color, key: crypto.randomUUID() })} />}
+          <TextEntry dark={dark} label={b('columnName')} value={draft.name} disabled={busy}
+            change={name => setDraft({ ...draft, name, key: crypto.randomUUID() })} />
+        </div>
+        <Choice dark={dark} label={b('taskAction')} value={draft.outcome} disabled={busy || draft.occupied}
           items={outcomes} display={key => i18n._('tasks.stage.' + key)}
           change={outcome => setDraft({ ...draft, outcome, key: crypto.randomUUID() })} />
         {draft.occupied && <p className="text-sm text-muted">{b('columnInUse')}</p>}

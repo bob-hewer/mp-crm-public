@@ -28,6 +28,8 @@ Both `POST /kanban` and `POST /kanban/move` require a filterable single-select `
 {"object":"Deal","groupBy":"phase","columns":[{"value":"new"},{"value":"done"},{"value":null}],"query":{"fields":["name","rank"],"sort":[{"field":"rank"}],"limit":10}}
 ```
 
+The [board reader](../../mp-backend/internal/postgres/presentation.go) evaluates live field rules on every page. The response supplies `ruleStates` for the projected fields so [cards](RECORD_VIEWS.md#kanban) can honor visibility and editability. Rule inputs remain internal unless independently selected. Writes still undergo the regular record permission and rule checks.
+
 Automatic order uses the ordinary query sort and ID tie-breaker. For an ordinary group use `POST /kanban/move` with the object, record ID, record version, grouping field and destination value. The optional pair `orderField` and `order` updates a business attribute with the move. For a pipeline stage use the card's [transition preview and transition](GO_PIPELINES.md#read-and-transition-a-card). The record writer rejects ordinary changes to a pipeline stage.
 
 For manual order send `manual: true` to `POST /kanban` and omit `query.sort`. The response adds a positive `boardVersion`. The [board store](../../mp-backend/internal/postgres/board_order.go) shares a revision and record positions across views of one object grouped by the same field. A position applies only in its recorded column. Unpositioned records follow positioned records, with UUIDs breaking ties. The cursor includes the order mode and revision in its fingerprint and carries only the last readable card ID as its position. On continuation the server looks up that card's rank under the same query and current authorization. This extra lookup keeps private positions off the wire and prevents a skipped card if a preceding row leaves the selection. If the boundary card disappears, restart from the first page.
@@ -109,7 +111,7 @@ The React analytics view shows a count for the selection or a bar for each group
 ```
 
 * `metric` returns one group without keys. A table can request totals separately from its row page.
-* `chart` groups by one to four direct scalar attributes. Each group contains `keys` and `values` in request order and a `drilldown` query. Set the desired `fields` and submit that query to the object's table endpoint. It retains the original search and predicate together with the group's exact values, including nulls. More than 200 groups returns 413 to avoid displaying partial totals.
+* `chart` groups by one to four direct scalar attributes. Each group contains `keys` and `values` in request order. Charts scoped by `recordId` or [`membersOf`](#totals-for-a-relation-table) omit the `drilldown` query. When present, set the desired `fields` and submit that query to the object's table endpoint. It retains the original search and predicate together with the group's exact values, including nulls. More than 200 groups returns 413 to avoid displaying partial totals.
 * `records` returns a `records` page, using an explicit field list and the usual row cursor.
 * `activity` returns `activity.items` with time and minimal change events for currently matching active rows. Both `read` and `read_feed` must cover each card. Send the returned `nextBefore` as top-level `before` to continue backwards. Use [card history](GO_HISTORY.md) for authorized values and actor details.
 

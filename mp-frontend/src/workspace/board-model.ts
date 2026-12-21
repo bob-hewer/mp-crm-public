@@ -5,12 +5,21 @@ import { compareDecimal } from '../ui/feedback/validation'
 import { pipeline, previewTransition, transitionRecord } from './pipeline'
 import { scope, type Membership } from './presentation'
 import type { Screen } from './runtime'
-import { fieldVisible, label, options, totalOperation as operation, valueFields, type display as renderField, type FieldInfo, type Schema } from './schema'
+import { displayKeys, fieldVisible, label, listFields, options, totalOperation as operation, valueFields, type display as renderField, type FieldInfo, type Schema } from './schema'
 import type { LiveQuery } from '../record-live'
 
 export type Criteria = { search?: string; filter?: object }
 type Value = string | null
 export type Lane = { value: Value; label: string; color?: string; active: boolean }
+export type ColumnSide = 'left' | 'right'
+
+export function insertedLane(order: Value[], anchor: string, side: ColumnSide, key: string) {
+  const next = order.filter(item => item !== key)
+  const index = next.indexOf(anchor)
+  if (index < 0) return order
+  next.splice(index + Number(side === 'right'), 0, key)
+  return next
+}
 
 type Operation = z.infer<typeof operation>
 // Keep every displayed total in one presentation/analytics snapshot.
@@ -110,6 +119,25 @@ export function titleKey(schema: Schema) {
   return Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list') ? key : undefined
 }
 
+export function boardCardFields(schema: Schema, groupBy: string, extra: string[] = ['createdBy', 'updatedAt']) {
+  const fixed = new Set([titleKey(schema), groupBy, ...(schema.pipelines?.map(graph => graph.field) ?? [])])
+  if (schema.object === 'Task') {
+    fixed.add('status')
+    fixed.add('stage')
+  }
+  const tags = schema.tagField
+  if (tags) fixed.add(tags)
+  const available = listFields(schema).filter(key => !fixed.has(key) && schema.fields[key].type !== 'image')
+  const allowed = new Set(available)
+  const selected = displayKeys(schema, extra)
+  const shown = selected.filter(key => allowed.has(key))
+  if (tags && schema.fields[tags]?.type === 'multi_enum' && fieldVisible(schema.fields[tags], 'list')) shown.push(tags)
+  const projection = [...shown]
+  if (schema.object === 'Task' && shown.some(key => !key.includes('.') && schema.fields[key].schedule) &&
+    schema.fields.milestone && fieldVisible(schema.fields.milestone, 'list')) projection.push('milestone')
+  return { available, selected, shown, projection }
+}
+
 export function boardSelection(schema: Schema, criteria: Criteria, key?: string) {
   if (!key) return criteria
   const selected = schema.pipelines?.find(item => item.key === key)
@@ -190,7 +218,7 @@ export type BoardRequest = {
   object: string
   groupBy: string
   manual?: boolean
-  query: Criteria & { fields: string[]; relatedFields?: string[]; limit: number; includeAvatar: false; sort?: LiveQuery['sort'] }
+  query: Criteria & { fields: string[]; relatedFields?: string[]; limit: number; includeAvatar: boolean; includeCover?: boolean; sort?: LiveQuery['sort'] }
 }
 
 const maxBoardColumns = 32

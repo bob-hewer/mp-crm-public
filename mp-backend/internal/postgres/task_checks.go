@@ -191,15 +191,20 @@ func (t *recordTx) validateTaskGraph(restoring bool) error {
 			include(&assignment.direct, "list", "assignee")
 			include(&outcome.direct, "board", "taskType", "outcome", "status")
 			include(&wipTasks, "board", "status", "assignee")
-		case "TaskList":
+		case "TaskList", "TaskStage":
 			for key, valid := range map[string]func(string) bool{"icon": fieldtypes.ValidOptionIcon, "color": fieldtypes.ValidOptionColor} {
+				if key == "icon" && c.Object == "TaskStage" {
+					continue
+				}
 				var value string
 				if raw := c.After.Columns[key]; len(raw) > 0 && (json.Unmarshal(raw, &value) != nil || !valid(value)) {
 					return &records.FieldError{Object: c.Object, Field: key, Code: "invalid_value"}
 				}
 			}
-			include(&destination.lists, "board")
-			include(&assignment.lists, "private", "sharingEnabled", "members", "createdBy", "owner")
+			if c.Object == "TaskList" {
+				include(&destination.lists, "board")
+				include(&assignment.lists, "private", "sharingEnabled", "members", "createdBy", "owner")
+			}
 		case "TaskBoard":
 			include(&destination.boards)
 			include(&outcome.boards, "requireOutcome")

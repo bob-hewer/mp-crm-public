@@ -33,7 +33,7 @@ import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
 import { useListActions } from './Actions'
 import type { BoardRequest } from './AddBoardDialog'
-import { Board, BoardVisibleFields, Analytics } from './Boards'
+import { Board, BoardVisibleFields, Analytics, type PipelineColumn } from './Boards'
 import { boardFields, boardSort, dimensions } from './board-model'
 import { useBookingAccess } from './useBookingAccess'
 import { calendarFields } from './calendar-model'
@@ -164,7 +164,7 @@ function RecordViews(props: Props & {
   const [global, setGlobal] = useState<Filters>(restored?.filters ?? {})
   const [tabTags, setTabTags] = useState<Record<string, Preset[]>>(restored?.tags ?? {})
   const [remove, confirmRemove] = useState<Saved>()
-  const [limit, setLimit] = useState<{ field: string; stage?: string; editStage?: boolean }>()
+  const [limit, setLimit] = useState<{ field: string } & Partial<PipelineColumn>>()
   const [status, setStatus] = useState<LiveRecords['status']>('connecting')
   const [generation, restart] = useState(0)
   function reloadRows() {
@@ -235,8 +235,9 @@ function RecordViews(props: Props & {
     options.groupBy && boardGroups.includes(options.groupBy) ? options.groupBy : boardGroups[0]
   const workspace = props.preferences?.read.data
   const editModel = props.admin || canEditMetadata(workspace)
-  const openLimit = editModel && group && schema.pipelines?.some(graph => graph.field === group)
-    ? (stage?: string, editStage?: boolean) => setLimit({ field: group, stage, editStage }) : undefined
+  const openLimit = editModel && group && (pipeline || options.boardPipeline) && schema.pipelines?.some(graph =>
+    graph.field === group && graph.key === (options.boardPipeline ?? ''))
+    ? (column?: PipelineColumn) => setLimit({ field: group, ...column }) : undefined
   const showListImage = presentation === 'list' && !!options.listFields?.image && options.listFields.image !== 'none'
   const preview = useRecordImage(schema, presentation === 'gallery' || showListImage || presentation === 'list' && dialog === 'settings')
   const availableImage = preview.available?.mode
@@ -772,7 +773,8 @@ function RecordViews(props: Props & {
           pending={save.isPending} error={save.error} close={() => { save.reset(); close() }} add={({ name, groupBy }) => createView('board', name, groupBy)} />
       </Suspense>}
       {limit && openLimit && limit.field === group && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-        <BoardWip {...props} {...limit} pipeline={options.boardPipeline || undefined} close={() => setLimit(undefined)} />
+        <BoardWip {...props} {...limit} editCatalog={props.admin || canEditMetadata(workspace, 'catalogs')}
+          pipeline={options.boardPipeline || undefined} close={() => setLimit(undefined)} />
       </Suspense>}
       {rows && exchange?.dialog}
       {rows && bulk?.dialog}

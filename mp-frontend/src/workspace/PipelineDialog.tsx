@@ -4,7 +4,8 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
-import { ButtonControl, InputControl } from '../ui/ActionControls'
+import { ButtonControl } from '../ui/ActionControls'
+import { ColorIconField } from '../ui/ColorIconField'
 import { CrmField } from '../ui/CrmField'
 import { optionKey } from '../ui/catalog-model'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
@@ -24,7 +25,8 @@ import { quiet, useSubject } from './runtime'
 import { recordSchema, type Schema } from './schema'
 import { catalog } from './workflow-model'
 
-export type Selection = { type: 'settings' } | { type: 'stage'; key?: string } |
+export type Selection = { type: 'settings' } |
+  { type: 'stage'; key?: string; editCatalog?: boolean; position?: number; cancel?: () => void } |
   { type: 'edge'; index?: number; from?: string; to?: string }
 type Props = PipelineProps & { graph: Graph; close: () => void }
 
@@ -41,7 +43,7 @@ export function PipelineDialog({ editing, ...props }: Props & { editing: Selecti
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} />
   </div>
   if (editing.type === 'settings') return <Settings {...props} />
-  if (editing.type === 'stage') return <StageDialog {...props} stageKey={editing.key} schema={schema} error={error} />
+  if (editing.type === 'stage') return <StageDialog {...props} editing={editing} schema={schema} error={error} />
   return <TransitionDialog {...props} editing={editing} schema={schema} error={error} />
 }
 
@@ -136,11 +138,12 @@ function Multiple({ dark, label, value = [], names, change, limit, placeholder }
 
 type FormProps = Props & { schema?: Schema; error: ReactNode }
 
-function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) {
+function StageDialog({ editing, ...props }: FormProps & { editing: Extract<Selection, { type: 'stage' }> }) {
+  const { key: stageKey, editCatalog } = editing
   const { dark, definition, graph, onChange, close } = props
   const { t, action, locale } = usePipelineLabels(dark)
   const choices = stageOptions(definition, graph.field, props.catalogs, locale)
-  const { canAppend, locked } = pipelineOptions(definition, graph.field, props.catalogs)
+  const { canAppend, locked } = pipelineOptions(definition, graph.field, props.catalogs, editCatalog)
   const available = choices.filter(option => option.active && !graph.stages.some(item => item.key === option.key))
   const existing = graph.stages.find(item => item.key === stageKey)
   const before = choices.find(option => option.key === stageKey)
@@ -148,7 +151,7 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
   const [chosen, select] = useState('$new')
   const [name, rename] = useState(before?.label ?? stageKey ?? '')
   const [color, recolor] = useState(before?.color ?? '')
-  const [position, move] = useState(existing ? graph.stages.indexOf(existing) : Math.max(0, graph.stages.length - 2))
+  const [position, move] = useState(editing.position ?? (existing ? graph.stages.indexOf(existing) : Math.max(0, graph.stages.length - 2)))
   const fixed = !existing && chosen === '$new' ? !canAppend : locked(existing?.key ?? chosen)
   const assignee = graph.assignee ?? defaultAssignee(definition)
   const { controls, values, valid, dirty } = useLimits(dark, stage, assignee)
@@ -159,14 +162,14 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
   const ok = valid && key && unique && validKey && name.trim() && [...name.trim()].length <= 120
   const apply = () => {
     onChange(saveStage(definition, values.perAssignee ? { ...graph, assignee } : graph,
-      { ...stage, key, ...values }, name.trim(), color, position, props.catalogs, locale))
+      { ...stage, key, ...values }, name.trim(), color, position, props.catalogs, locale, editCatalog))
     close()
   }
   const remove = () => {
     onChange(writeGraph(definition, removeStage(graph, key)))
     close()
   }
-  return <Editor {...props} title={t(existing ? 'editStage' : 'addStage')} apply={ok ? apply : undefined}
+  return <Editor {...props} close={editing.cancel ?? close} title={t(existing ? 'editStage' : 'addStage')} apply={ok ? apply : undefined}
     dirty={useDialogChanges(stage, chosen, name, color, position) || dirty}
     remove={existing?.kind === 'normal' ? remove : undefined} detail={t('keepOption')}>
     {!existing && !!available.length && <Choice dark={dark} label={t('option')} value={!canAppend && chosen === '$new' ? '' : chosen}
@@ -191,11 +194,11 @@ function StageDialog({ stageKey, ...props }: FormProps & { stageKey?: string }) 
     </div>
     {stage.kind !== 'normal' && stage.kind !== existing?.kind && <p className="text-sm text-muted">{t('roleHint')}</p>}
     {!fixed && <div className="flex items-end gap-3">
-      <CrmField dark={dark} standalone widthUnits="full" fieldType="text" label={t('color')}>
-        {control => <InputControl {...control} type="color" value={/^#[0-9a-f]{6}$/i.test(color) ? color : '#64748b'} onValueChange={recolor} />}
-      </CrmField>
+      <ColorIconField only="color" marker="dot" dark={dark} label={t('color')} color={color || undefined}
+        onChange={({ color }) => recolor(color ?? '')} />
       <ButtonControl label={t('clearColor')} appearance={action} onClick={() => recolor('')} disabled={!color} />
     </div>}
+    {editCatalog && !fixed && <p className="text-sm text-muted">{t('sharedStages')}</p>}
     {controls}
     <Multiple dark={dark} label={t('required')} names={fieldNames(props, locale)} limit={200}
       value={stage.required} change={required => update({ ...stage, required })} />

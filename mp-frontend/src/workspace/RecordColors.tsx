@@ -10,6 +10,7 @@ import { Modal } from '../ui/Modal'
 import { buttonPalettes, type Tone } from '../ui/order-theme'
 import { ToneRow } from '../ui/TonePicker'
 import { Choice } from './BuilderFields'
+import { ColumnOption, type OptionEdit } from './ColumnOption'
 import type { Lane } from './board-model'
 import { catalogWrite } from './catalog-updates'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
@@ -70,30 +71,44 @@ export function useColumnColors({ dark, csrfToken, schema }: Screen, field?: Fie
     },
   })
   const list = id ? source.data?.[id] : undefined
+  const [edit, setEdit] = useState<OptionEdit & { revision: string; id: string }>()
+  const current = edit && edit.id === id && edit.revision === revision ? edit : undefined
   const save = useMutation({
     ...quiet, mutationKey: catalogWrite('options'), scope: id ? { id } : undefined,
-    mutationFn: async ({ key, color }: { key: string; color: CatalogColor }) => {
-      if (!id || !list) throw new RecordRequestError(403)
-      return saveOptionCatalog(csrfToken, { id, revision, ...withOptionColor(list, key, color) })
+    mutationFn: async (change: { key: string; color: CatalogColor } | { options: Catalog['options']; inserted?: () => void }) => {
+      if (!id || !list || list.readOnly) throw new RecordRequestError(403)
+      const catalog = 'options' in change ? { key: list.key, name: list.name, names: list.names, options: change.options }
+        : withOptionColor(list, change.key, change.color)
+      return saveOptionCatalog(csrfToken, { id, revision, ...catalog })
     },
     // The publication changes the model revision. Refresh its consumers without
     // requesting the old revision again or reloading unrelated workspace data.
-    onSuccess: () => Promise.all([
-      client.invalidateQueries({ queryKey: ['crm', 'builder'], refetchType: 'none' }),
-      client.invalidateQueries({ queryKey: ['crm', 'schema', subject] }),
-      client.invalidateQueries({ queryKey: ['crm', 'catalog', subject] }),
-    ]),
+    onSuccess: (_, change) => {
+      if ('options' in change) {
+        change.inserted?.()
+        setEdit(undefined)
+      }
+      return Promise.all([
+        client.invalidateQueries({ queryKey: ['crm', 'builder'], refetchType: 'none' }),
+        client.invalidateQueries({ queryKey: ['crm', 'schema', subject] }),
+        client.invalidateQueries({ queryKey: ['crm', 'catalog', subject] }),
+      ])
+    },
   })
   const keys = useMemo(() => new Set(list?.options.map(item => typeof item === 'string' ? item : objectValue(item).key)), [list])
-  const editor = list && !list.readOnly && !source.isError ? {
-    keys,
+  const editor = id && list && !list.readOnly && !source.isError ? {
+    keys, canAppend: list.options.length < 1000, pipelineBound: list.pipelineBound,
+    open: (next: OptionEdit) => { save.reset(); setEdit({ ...next, id, revision }) },
     dark, label: i18n._('board.columnColor'), pending: save.isPending, change: save.mutate,
   } : undefined
   function reload() {
     save.reset()
     void client.invalidateQueries({ queryKey: ['crm'] })
   }
-  return { editor, error: id ? save.error ?? source.error : null, reload }
+  const dialog = current && editor && list && <ColumnOption dark={dark} list={list} edit={current} pending={save.isPending} error={save.error}
+    save={(options, inserted) => save.mutate({ options, inserted })} close={() => { save.reset(); setEdit(undefined) }}
+    reload={() => { setEdit(undefined); reload() }} />
+  return { editor, dialog, error: id && !dialog ? save.error ?? source.error : null, reload }
 }
 
 export type ColumnColorEditor = ReturnType<typeof useColumnColors>['editor']

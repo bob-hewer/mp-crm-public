@@ -14,14 +14,14 @@ import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { MoreButton } from '../ui/MoreButton'
 import { Modal } from '../ui/Modal'
 import { BoardColorDot, RecordBoard, type BoardColumn } from '../ui/records/RecordBoard'
-import { RecordCard } from '../ui/records/RecordCard'
+import { BoardCard } from './BoardCard'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
 import { Board, BoardVisibleFields, ColumnMenu, CreateInColumn, LoadError, useBoardLabels, useBoardTotal } from './Boards'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, schemaQuery, useCapabilities, useSubject, type Screen } from './runtime'
-import { displayKeys, label, listFields, scheduleKey, type CatalogItem } from './schema'
+import { label, scheduleKey, type CatalogItem } from './schema'
 import { displayProjection, displayValues } from './display-path'
 import { useRelatedFields } from './useRelationColumns'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
@@ -29,9 +29,9 @@ import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { TaskBoardLimits } from './TaskBoardLimits'
 import { useBoardColumns } from './TaskBoardColumns'
 import type { WeekStart } from './task-lists'
-import { automaticSlot, boardTerms, boardFields, boardPreset, lanes, type Criteria, type Lane } from './board-model'
+import { automaticSlot, boardCardFields, boardFields, boardPreset, boardTerms, insertedLane, lanes, type ColumnSide, type Criteria, type Lane } from './board-model'
 import { combineFilter } from './filter-model'
-import { maxBoardLanes, type ViewSettings } from './record-view-settings'
+import { maxBoardLanes, useRecordImage, type ViewSettings } from './record-view-settings'
 import { BoardSettings, hiddenLanes, reorderedLanes } from './BoardSettings'
 import { colorPlan, type ColorView } from './record-colors'
 import { laneAppearance } from './RecordColors'
@@ -43,7 +43,7 @@ import { allowsTaskStatus } from './task-completion'
 import { useListBoards } from './useListBoards'
 import { useTaskBoardPages } from './useTaskBoardPages'
 import { useTaskTransition } from './task-transition'
-import { usePageRights } from './page-rights'
+import { useBoardRights } from './page-rights'
 import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
@@ -55,7 +55,7 @@ type Props = Screen & {
   groupingControl?: ReactNode
   fixedGroup?: 'assignee' | 'deadline'
   createInLane?: (values: RecordValues) => void
-  onSelection: (selection?: { id?: string; aggregate: boolean }) => void
+  onSelection: (selection?: { id?: string; aggregate: boolean; custom?: boolean }) => void
   boardSettings: (id?: string) => ViewSettings | undefined
   options?: ViewSettings; order?: LiveQuery['sort']; updateSettings: (patch: ViewSettings) => void
   scope: string; catalog: CatalogItem[]; open: (id: string) => void; kanbanWidth?: number; initial?: RecordValues; weekStart: WeekStart
@@ -117,7 +117,8 @@ function ListBoards(props: Props) {
   const active = readable && !findPage ? exact ?? (picked !== 'all' ? visible[0] : undefined) : undefined
   const id = active?.id
   const descriptor = useQuery({ ...schemaQuery(subject, 'TaskBoard', i18n.locale),
-    enabled: !!active && (!!item?.actions.includes('delete') || !!(props.settingsOpen && item?.actions.includes('update'))) })
+    enabled: !!active && !!item?.actions.some(action => action === 'delete' || action === 'update' &&
+      (props.settingsOpen || catalog.some(entry => entry.object === 'TaskStage' && entry.actions.includes('create')))) })
   const rights = useCapabilities(descriptor.data && { schema: descriptor.data, dark, csrfToken },
     active ? [active.id] : [], false, active?.version)
   const grant = rights.data?.find(entry => entry.id === id && entry.version === active?.version)
@@ -135,7 +136,9 @@ function ListBoards(props: Props) {
         .map(name => client.invalidateQueries({ queryKey: ['crm', name] })))
     },
   })
-  const setup = useBoardColumns({ ...props, id })
+  const writable = active && rights.data?.some(row =>
+    row.id === active.id && row.version === active.version && row.actions.includes('update'))
+  const setup = useBoardColumns({ ...props, id, writableBoard: writable ? active : undefined })
   const editor = useTaskEditor({ dark, csrfToken })
   const settings = useMutation({
     ...quiet,
@@ -169,9 +172,9 @@ function ListBoards(props: Props) {
     props.schema.fields.list?.attributes.some(attr => attr.key === 'listId' && attr.operators?.includes('eq'))
   const { onSelection } = props
   useEffect(() => {
-    onSelection({ id, aggregate: !!aggregate })
+    onSelection({ id, aggregate: !!aggregate, custom: setup.custom })
     return () => onSelection()
-  }, [id, aggregate, onSelection])
+  }, [id, aggregate, setup.custom, onSelection])
   const canCreate = readable && !!boards.data && item?.actions.includes('create')
   const boardActions: Command[] = []
   if (active && item?.actions.includes('update')) boardActions.push({ id: 'edit', label: b('boardSettings'),
@@ -276,8 +279,9 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   const backlog = !!id
   const selected = options?.extra ?? [scheduleKey(schema) ?? 'deadline']
   const related = useRelatedFields(schema, selected)
-  const available = new Set(listFields(related.schema))
-  const extra = displayKeys(related.schema, selected).filter(key => key !== schema.titleField && key !== 'status' && available.has(key))
+  const image = useRecordImage(schema, true)
+  const groupBy = grouping ?? (setup?.custom ? 'stage' : 'status')
+  const { shown: extra, projection: cardFields } = boardCardFields(related.schema, groupBy, selected)
   // The backlog belongs to the list, but its records have no board.
   const freeSchema = taskFieldSchema(related.schema, taskFieldContext(scope))
   const stageColor = setup?.custom && options?.boardColors?.mode === 'field' && options.boardColors.field === 'stage'
@@ -285,13 +289,14 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   const automatic = !!id && options?.boardOrder === 'automatic'
   const sort = automatic ? props.order ?? [] : undefined
   const terms = boardTerms(schema, sort)
-  const projection = [...grouping ? taskGroupingProjection(schema, grouping) : [], ...extra,
-    ...decoration.fields, ...terms.map(term => term.key)]
+  const projection = [...grouping ? taskGroupingProjection(schema, grouping) : [], ...cardFields, ...decoration.fields, ...terms.map(term => term.key)]
   const total = useBoardTotal(schema, options?.boardTotal, dark)
   const freeTotal = useBoardTotal(freeSchema, options?.boardTotal, dark)
-  const tasks = useTaskBoardPages({ ...props, schema: related.schema }, id, !related.loading && !setup?.loading,
-    grouping ?? (setup?.custom ? 'stage' : 'status'), projection, total?.measure, sort)
-  const free = useTaskBoardPages({ ...props, schema: freeSchema }, 'none', backlog && expanded && !related.loading, 'board', projection, freeTotal?.measure, sort)
+  const ready = !related.loading && !image.pending
+  const tasks = useTaskBoardPages({ ...props, schema: related.schema }, id, ready && !setup?.loading,
+    groupBy, projection, total?.measure, image.available, sort)
+  const free = useTaskBoardPages({ ...props, schema: freeSchema }, 'none', backlog && expanded && ready, 'board',
+    projection, freeTotal?.measure, image.available, sort)
   const assigned = tasks.current?.items ?? []
   const unassigned = free.current?.items ?? []
   const item = catalog.find(entry => entry.object === 'Task')
@@ -301,7 +306,6 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   const rows = [...records.values()]
   const summary = grouping ? taskSummaryLanes({ schema, group: grouping, scope, rows, timeZone, b, columns: tasks.current?.columns,
     locale: i18n.locale, weekStart: props.weekStart, order: options?.laneOrder }) : undefined
-  const groupBy = grouping ?? (setup?.custom ? 'stage' : 'status')
   const groups = summary ? summary.map(lane => ({ ...lane, value: lane.id })) : stages
   const all = backlog ? [{ value: 'none', label: b('backlog'), fixed: true }, ...groups] : groups
   const hidden = hiddenLanes(all, groupBy, options)
@@ -310,10 +314,8 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   const move = sourceOrder ? setup.move : fixedOrder ? undefined : (from: number, to: number) => {
     updateSettings({ groupBy, laneOrder: reorderedLanes(groups, hidden, from, to) })
   }
-  const pages = []
-  for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
   const readOnly = !!grouping && !byAssignee && !byDeadline
-  const { rights, grants } = usePageRights(!readOnly && item?.actions.includes('update') ? schema : undefined, pages, csrfToken)
+  const { rights, grants, access } = useBoardRights(item?.actions.includes('update') ? schema : undefined, rows, csrfToken)
   const unassignedIDs = new Set(unassigned.map(row => row.id))
   for (const row of assigned) unassignedIDs.delete(row.id)
   function canWrite(row: RecordRow, field: string, sourceGrant?: TaskGrant) {
@@ -450,24 +452,27 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
     id: 'unplaced', label: b('unplaced'), heading: b('unplaced'), fixed: true, records: byColumn.get('unplaced') ?? [],
   })
   const start = columns.length
-  if (summary) summary.forEach((lane, index) => {
+  if (summary) summary.forEach(lane => {
     if (hidden.has(lane.id)) return
     columns.push({
       id: lane.id, label: lane.label, heading: lane.label, ...laneAppearance(lane), records: lane.records,
-      ...entry(lane.id, lane.label, lane.initial,
-        <ColumnMenu dark={dark} label={lane.label} commands={[]} index={index} length={summary.length} move={move} />),
+      ...entry(lane.id, lane.label, lane.initial, null),
     })
   })
   stages.forEach((stage, index) => {
     if (stage.value === null || hidden.has(stage.value)) return
     const occupied = tasks.columns.get(stage.value)?.occupied ?? !!byColumn.get(stage.value)?.some(row => row.values.stageId === stage.value)
+    const sourceIndex = setup?.custom ? sourceStages.findIndex(item => item.value === stage.value) : index
+    function inserted(side: ColumnSide, key: string) {
+      if (!options?.laneOrder?.length || stage.value === null) return
+      updateSettings({ groupBy, laneOrder: insertedLane(stages.map(lane => lane.value), stage.value, side, key) })
+    }
     columns.push({
       id: stage.value, label: stage.label, heading: stage.label,
       ...laneAppearance(stage),
       records: byColumn.get(stage.value) ?? [],
       ...entry(stage.value, stage.label, stagePreset(stage),
-        <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(setup.custom ? sourceStages.findIndex(item => item.value === stage.value) : index, occupied)}
-          index={index} length={stages.length} move={busy ? undefined : move} />),
+        <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(sourceIndex, occupied, inserted)} />),
     })
   })
   for (const lane of columns) {
@@ -558,8 +563,11 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
           if (grouping && (lane.id === 'unavailable' || lane.records.includes(row))) return
           if (!readOnly) drop(row, lane, index)
         }}>
-        {row => <RecordCard title={name(row)} color={stageColor ? colors.get(row.id) : decoration.color(row)} onOpen={() => open(row.id)}
-          summary={field(row, 'status')} footer={extra.map(key => field(row, key)).filter(Boolean).join(' · ')} />}
+        {row => <BoardCard title={name(row)} onOpen={() => open(row.id)} row={row}
+          color={stageColor ? colors.get(row.id) : decoration.color(row)}
+          dark={dark} csrfToken={csrfToken} access={access(row)}
+          saved={() => void (unassignedIDs.has(row.id) ? free : tasks).result.refetch()}
+          schema={unassignedIDs.has(row.id) ? freeSchema : related.schema} fields={extra} image={image.available} />}
       </RecordBoard>
     </div>
   </>
