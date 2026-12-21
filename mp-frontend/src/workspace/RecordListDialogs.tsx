@@ -11,6 +11,7 @@ import type { ViewKind } from './record-view-settings'
 import { relatedTargets, useRelatedFields } from './useRelationColumns'
 import { useLabels, type Screen } from './runtime'
 import { displayKeys, label, type Schema } from './schema'
+import { boardCardFields } from './board-model'
 
 type Props = { dark: boolean; close: () => void }
 
@@ -190,4 +191,17 @@ export function VisibleColumns({ available, fields, change, ...props }: FieldMen
       key, label: props.schema.fields[key] ? label(key, props.schema.fields[key]) : key, visible: visible.has(key),
     }))}
     change={(key, show) => change(show ? [...visible, key] : [...visible].filter(field => field !== key))} />
+}
+
+export function BoardVisibleFields({ schema, dark, groupBy, extra, change, inMenu = true }: {
+  schema: Schema; dark: boolean; groupBy: string; extra?: string[]; change: (fields: string[]) => void; inMenu?: boolean
+}) {
+  const { available, selected } = boardCardFields(schema, groupBy, extra)
+  return <VisibleColumns inMenu={inMenu} keepOne={false} dark={dark} schema={schema}
+    available={available} fields={selected} change={next => {
+      // Temporarily grouping by a previously selected field hides its value
+      // on cards. Restore its slot when the user changes grouping again.
+      const position = selected.indexOf(groupBy)
+      change(position < 0 ? next : [...next.slice(0, position), groupBy, ...next.slice(position)])
+    }} />
 }

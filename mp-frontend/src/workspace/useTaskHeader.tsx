@@ -33,30 +33,13 @@ type Props = Screen & {
   refresh: () => void
 }
 
-export function useTaskHeader(props: Props) {
-  const { schema, row, draft, disabled, locale, dark, grants } = props
-  const { i18n, problem } = useLabels(dark)
-  const { timeZone } = useContext(PreferencesContext)
-  const record = useRecordEditor()
-  const highlight = useLiveHighlight(props.live, schema.object)
-  const snapshot = props.live?.rows[0]
+// Both record headers and board schedules join their record's versioned
+// write queue. Only a linked CRM task owns a separate queue.
+export function useHeaderSave(props: Pick<Props, 'schema' | 'csrfToken' | 'dark' | 'row' | 'linked'>) {
+  const { schema, row, dark } = props
   const client = useQueryClient()
-  const editor = useTaskEditor(props)
-  const completionChange = useTaskToggle({
-    schema, csrfToken: props.csrfToken, show: editor.show, track: record?.track,
-    current: id => {
-      if (disabled || draft || !row?.version || row.id !== id ||
-        !schema.fields.status || !fieldVisible(schema.fields.status, 'inlineEditable')) return {}
-      return { row: { ...row, version: row.version }, grant: { version: row.version, actions: grants } }
-    },
-    saved: saved => {
-      // A linked CRM record and its root task have unrelated version queues.
-      if (props.linked || !record || record.snapshot?.id !== saved.id) return
-      record.save.observeVersion(saved.version)
-      record.diagnostics(saved)
-    },
-    conflict: props.linked ? undefined : props.refresh,
-  })
+  const record = useRecordEditor()
+  const { i18n, problem } = useLabels(dark)
   const save = useMutation({
     ...quiet,
     mutationFn: async ({ changes, version, backlog }: { changes: RecordValues; version: number; backlog?: boolean }) => {
@@ -90,6 +73,40 @@ export function useTaskHeader(props: Props) {
       if (schema.object === 'Task') void client.invalidateQueries({ queryKey: ['crm', 'planning'] })
     },
   })
+  function feedback(locked: boolean, writable: (name: string) => boolean) {
+    return row && save.isError && busyBookingTask(save.error) === row.id && row.version === save.variables.version
+      ? <TaskBookingConflict dark={dark} disabled={locked || !Object.keys(save.variables.changes).every(writable)}
+        keep={() => save.mutate({ ...save.variables, backlog: true })} />
+      : save.isError && (props.linked || !recordNeedsReload(save.error)) && <Alert dark={dark} tone="error" title={problem(save.error)}
+      description={save.error instanceof RecordRequestError ? taskIssueText(save.error.issues, i18n) : undefined} />
+  }
+  return { isPending: save.isPending, mutate: save.mutate, feedback }
+}
+
+export function useTaskHeader(props: Props) {
+  const { schema, row, draft, disabled, locale, dark, grants } = props
+  const { i18n } = useLabels(dark)
+  const { timeZone } = useContext(PreferencesContext)
+  const record = useRecordEditor()
+  const highlight = useLiveHighlight(props.live, schema.object)
+  const snapshot = props.live?.rows[0]
+  const editor = useTaskEditor(props)
+  const completionChange = useTaskToggle({
+    schema, csrfToken: props.csrfToken, show: editor.show, track: record?.track,
+    current: id => {
+      if (disabled || draft || !row?.version || row.id !== id ||
+        !schema.fields.status || !fieldVisible(schema.fields.status, 'inlineEditable')) return {}
+      return { row: { ...row, version: row.version }, grant: { version: row.version, actions: grants } }
+    },
+    saved: saved => {
+      // A linked CRM record and its root task have unrelated version queues.
+      if (props.linked || !record || record.snapshot?.id !== saved.id) return
+      record.save.observeVersion(saved.version)
+      record.diagnostics(saved)
+    },
+    conflict: props.linked ? undefined : props.refresh,
+  })
+  const save = useHeaderSave(props)
   const fields = new Set<string>()
   if (!row) return { fields, task: undefined, feedback: null, busy: false }
   const busy = save.isPending || editor.busy || completionChange.pending.has(row.id)
@@ -139,11 +156,7 @@ export function useTaskHeader(props: Props) {
   const feedback = <>
     {editor.content}
     {completionChange.failure && <TaskTransitionAlert {...completionChange.failure} dark={dark} csrfToken={props.csrfToken} />}
-    {save.isError && busyBookingTask(save.error) === row.id && row.version === save.variables.version
-      ? <TaskBookingConflict dark={dark} disabled={locked || !Object.keys(save.variables.changes).every(writable)}
-        keep={() => save.mutate({ ...save.variables, backlog: true })} />
-      : save.isError && (props.linked || !recordNeedsReload(save.error)) && <Alert dark={dark} tone="error" title={problem(save.error)}
-      description={save.error instanceof RecordRequestError ? taskIssueText(save.error.issues, i18n) : undefined} />}
+    {save.feedback(locked, writable)}
   </>
   const dates = cardSchedule({ schema, row, draft, grants }, timeZone, props.owner)
   if (dates) {

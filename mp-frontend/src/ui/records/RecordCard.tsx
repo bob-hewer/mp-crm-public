@@ -6,6 +6,7 @@ import { textClasses } from '../typography'
 
 type CardProps = {
   title: string
+  image?: ReactNode
   color?: string
   subtitle?: ReactNode
   reference?: ReactNode
@@ -15,10 +16,11 @@ type CardProps = {
   onOpen: () => void
 }
 
-export function RecordCard({ title, color, subtitle, reference, action, summary, footer, onOpen }: CardProps) {
+export function RecordCard({ title, image, color, subtitle, reference, action, summary, footer, onOpen }: CardProps) {
   return (
     <article style={color ? { backgroundColor: 'color-mix(in srgb, ' + color + ' 14%, var(--color-surface))' } : undefined}
       className={`flex h-full min-w-0 flex-col gap-3 rounded-lg border-card border-outline bg-surface p-3 hover:border-control-border ${colorTransition}`}>
+      {image && <div className="-mx-3 -mt-3 overflow-hidden rounded-t-lg">{image}</div>}
       {(reference || action) && <header className="flex items-center justify-between gap-2">
         <span className={`min-w-0 truncate text-muted ${textClasses('small')}`}>{reference}</span>
         {action}

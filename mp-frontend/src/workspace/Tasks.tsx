@@ -16,7 +16,7 @@ import { RecordList } from '../ui/records/RecordList'
 import { Temporal } from 'temporal-polyfill'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { quiet, schemaQuery, useLabels, useSubject } from './runtime'
-import { displayKeys, listFields, scheduleKey, type CatalogItem } from './schema'
+import { scheduleKey, type CatalogItem } from './schema'
 import { PreferencesContext } from './preferences'
 import { boardSort } from './board-model'
 import { displayProjection } from './display-path'
@@ -33,7 +33,7 @@ import { useTaskFilters } from './useTaskFilters'
 import { listAccessLost, ListViewport } from './ListViewport'
 import { ListLine, useListGrouping } from './ListLine'
 import { ListSettings } from './ListSettings'
-import { VisibleColumns } from './RecordListDialogs'
+import { BoardVisibleFields } from './RecordListDialogs'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
 import { canReassignTask, taskGroupings } from './task-summary'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
@@ -139,7 +139,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const related = useRelatedFields(scoped, selected === 'list' ? listSlots(slots) : [])
   const boardTab = selected === 'board' || !!fixedGroup
   const boardModel = fixedGroup ? scoped : selected === 'board' && descriptor && taskFieldSchema(descriptor, taskFieldContext(scope, boardSelection?.id))
-  const boardChoices = boardModel ? listFields(boardModel).filter(name => name !== boardModel.titleField && name !== 'status') : []
+  const boardGroup = fixedGroup ?? (summary && boardSettings.groupBy || 'status')
   const listSchema = related.schema
   const showImage = selected === 'list' && !!slots?.image && slots.image !== 'none'
   const preview = useRecordImage(descriptor, showImage || listOpen)
@@ -306,9 +306,9 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       { id: 'settings', label: t('viewSettings'), icon: <IconSettings />, disabled: !descriptor || related.loading, onClick: () => showListSettings(true) },
       { id: 'reload', label: t('reload'), icon: <IconRefresh />, disabled: plan.busy, onClick: reload },
     ] : [],
-    boardModel && boardSelection && boardChoices.length ? [{ id: 'fields', content: <VisibleColumns
-      dark={dark} keepOne={false} schema={boardModel} available={boardChoices}
-      fields={displayKeys(boardModel, boardSettings.extra ?? (usesPresentation ? ['createdBy', 'updatedAt'] : [scheduleKey(boardModel) ?? 'deadline']))}
+    boardModel && boardSelection ? [{ id: 'fields', content: <BoardVisibleFields
+      dark={dark} schema={boardModel} groupBy={boardGroup}
+      extra={boardSettings.extra ?? (usesPresentation ? undefined : [scheduleKey(boardModel) ?? 'deadline'])}
       change={extra => personal.update(boardKey, { extra })} /> }] : [],
     selected === 'board' && usesPresentation ? (['automatic', 'manual'] as const).map(mode => ({
       id: mode, label: i18n._('board.' + mode), disabled: (boardSettings?.boardOrder ?? 'automatic') === mode,
