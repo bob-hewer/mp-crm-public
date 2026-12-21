@@ -96,6 +96,9 @@ func TestLiveBoundaryAndShutdown(t *testing.T) {
 		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":["name"],"offset":-1}}`,
 		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"cursor":"abc","offset":0}}`,
 		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"offset":1.5}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"watchContinuation":false}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"watchContinuation":true,"offset":5}}`,
+		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"watchContinuation":true,"cursor":"abc"}}`,
 		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"includeAvatar":null}}`,
 		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"countOnly":true}}`,
 		`{"csrfToken":"session-csrf","object":"Note","query":{"fields":[],"Filter":{}}}`,
@@ -256,6 +259,15 @@ func TestLiveHubRoutesRecordChanges(t *testing.T) {
 	h.wake("TaskList")
 	if len(task.wake) != 1 || len(other.wake) != 0 {
 		t.Fatal("a history subscription must follow its visibility sources")
+	}
+	personal := watch(records.Subscription{Sources: []string{records.SettingsSource}})
+	h.wake("Client")
+	if len(personal.wake) != 0 {
+		t.Fatal("a record hint woke the unrelated personal subscription")
+	}
+	h.wake(records.SettingsSource)
+	if len(personal.wake) != 1 || len(unrelated.wake) != 0 {
+		t.Fatal("a settings hint must reach only the personal subscription")
 	}
 	h.reselect(unrelated)
 	h.wake("Client")

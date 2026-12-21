@@ -69,6 +69,20 @@ const jobHistorySchema = `ALTER TABLE mpcrm_jobs.jobs ADD COLUMN schedule_id uui
  CREATE INDEX jobs_schedule_history ON mpcrm_jobs.jobs(subject_id,schedule_id,created_at DESC,id DESC) WHERE schedule_id IS NOT NULL;`
 
 const jobFailureSchema = `ALTER TABLE mpcrm_jobs.jobs ADD COLUMN row_failure json CHECK(octet_length(row_failure::text)<=8192);`
+
+// Existing webhook queues keep their IDs and release policy. One lane
+// per recipient lets a second address progress during a slow request.
+const jobSerialSchema = `ALTER TABLE mpcrm_jobs.jobs ADD COLUMN serial_key text;
+ UPDATE mpcrm_jobs.jobs SET serial_key=(payload->>'ruleId')||':primary'
+ WHERE group_id='webhooks' AND kind='outgoing_webhook';
+ CREATE INDEX jobs_serial_running ON mpcrm_jobs.jobs(group_id,serial_key) WHERE state='running' AND serial_key IS NOT NULL;
+ CREATE INDEX jobs_serial_history ON mpcrm_jobs.jobs(group_id,serial_key,created_at DESC,id DESC) WHERE serial_key IS NOT NULL;
+ INSERT INTO mpcrm_jobs.queues(group_id) SELECT 'webhooks'
+ WHERE (SELECT count(*) FROM mpcrm_jobs.queues WHERE group_id='webhooks')=1;`
+
+const jobContinuationIndex = `CREATE INDEX jobs_serial_waiting ON mpcrm_jobs.jobs(group_id,serial_key)
+ WHERE state='queued' AND serial_key IS NOT NULL AND checkpoint IS NOT NULL;`
+
 const maxRowFailureJSON = 8 << 10
 
 type JobRepository struct {
@@ -122,7 +136,7 @@ func (s *Service) openJobs(ctx context.Context, migrate bool) (*JobRepository, e
 		if !migrate {
 			return ErrServiceMigrationRequired
 		}
-		if _, err := tx.Exec(ctx, jobSchema+jobHistorySchema+jobFailureSchema); err != nil {
+		if _, err := tx.Exec(ctx, jobSchema+jobHistorySchema+jobFailureSchema+jobSerialSchema+jobContinuationIndex); err != nil {
 			return err
 		}
 		var now time.Time
@@ -149,21 +163,23 @@ func checkJobSchema(ctx context.Context, tx pgx.Tx, migrate bool) error {
  FROM mpcrm_jobs.groups g,mpcrm_jobs.queues q,mpcrm_jobs.jobs j,mpcrm_jobs.schedules s,mpcrm_jobs.results r,mpcrm_jobs.import_pages i LIMIT 0`); err != nil {
 		return err
 	}
-	var missingQueue, lifecycle, legacyLifecycle, history, rowFailure, retainedKeys, dedup, legacyDedup bool
+	var missingQueue, lifecycle, legacyLifecycle, history, rowFailure, retainedKeys, dedup, legacyDedup, serialKeys, twoWebhookQueues, continuations bool
 	if err := tx.QueryRow(ctx, `SELECT
  EXISTS(SELECT FROM (VALUES`+requiredJobGroups+`) AS expected(id)
     WHERE NOT EXISTS (SELECT FROM mpcrm_jobs.groups g JOIN mpcrm_jobs.queues q ON q.group_id=g.id WHERE g.id=expected.id)),
  EXISTS(SELECT FROM pg_constraint WHERE conrelid='mpcrm_jobs.jobs'::regclass AND conname='job_lifecycle'),
  EXISTS(SELECT FROM pg_constraint WHERE conrelid='mpcrm_jobs.jobs'::regclass AND conname='jobs_state_check'),
  bool_or(attname='schedule_id'),bool_or(attname='row_failure'),bool_or(attname='retain_key'),
- to_regclass('mpcrm_jobs.jobs_dedup') IS NOT NULL, to_regclass('mpcrm_jobs.jobs_active_dedup') IS NOT NULL
+ to_regclass('mpcrm_jobs.jobs_dedup') IS NOT NULL, to_regclass('mpcrm_jobs.jobs_active_dedup') IS NOT NULL,
+ bool_or(attname='serial_key'), (SELECT count(*)>=2 FROM mpcrm_jobs.queues WHERE group_id='webhooks'),
+ to_regclass('mpcrm_jobs.jobs_serial_waiting') IS NOT NULL
  FROM pg_attribute WHERE attrelid='mpcrm_jobs.jobs'::regclass AND NOT attisdropped`).Scan(
-		&missingQueue, &lifecycle, &legacyLifecycle, &history, &rowFailure, &retainedKeys, &dedup, &legacyDedup); err != nil {
+		&missingQueue, &lifecycle, &legacyLifecycle, &history, &rowFailure, &retainedKeys, &dedup, &legacyDedup, &serialKeys, &twoWebhookQueues, &continuations); err != nil {
 		return err
 	}
 	// A previous installation had the generated state constraint name and
 	// an active-only key index. Losing either is not a supported upgrade.
-	if missingQueue || (!lifecycle && !legacyLifecycle) || (retainedKeys && !dedup) || (!retainedKeys && !legacyDedup) {
+	if missingQueue || serialKeys && !twoWebhookQueues || (!lifecycle && !legacyLifecycle) || (retainedKeys && !dedup) || (!retainedKeys && !legacyDedup) {
 		return errors.New("incomplete job database")
 	}
 	for _, step := range []struct {
@@ -174,6 +190,8 @@ func checkJobSchema(ctx context.Context, tx pgx.Tx, migrate bool) error {
 		{history, jobHistorySchema},
 		{rowFailure, jobFailureSchema},
 		{retainedKeys, jobKeyUpgrade},
+		{serialKeys, jobSerialSchema},
+		{continuations, jobContinuationIndex},
 	} {
 		if step.present {
 			continue

@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { ShellAction } from '../ui/shell/ShellChrome'
 import { useShellLabels } from '../ui/shell/shell-labels'
-import { LayoutActions, LayoutCommandHost, LayoutCommandsProvider, LayoutSettings, LayoutToolbar, useLayoutCommands } from './layout-commands'
+import { LayoutCommandHost, LayoutCommandsProvider, LayoutSettings, LayoutToolbar, useLayoutCommands } from './layout-commands'
 
 type Commands = Parameters<typeof useLayoutCommands>[0]
 
@@ -25,17 +25,14 @@ function Sidebar() {
   </aside>
 }
 
-function workspace(panel?: Commands, dialog?: Commands) {
+function workspace(panel?: Commands, dialog?: Commands, shared?: Commands) {
   return <StrictMode><I18nProvider i18n={createI18n(['en'])}>
-    <LayoutCommandsProvider avatar={{ initials: 'AC' }}>
+    <LayoutCommandsProvider workspace={shared}>
       <Sidebar />
       <LayoutCommandHost.Provider value={dialog ? 'covered' : 'panel'}>
         <Editor commands={panel} />
       </LayoutCommandHost.Provider>
-      {dialog && <LayoutCommandHost.Provider value="dialog">
-        <header><LayoutActions dark={false} /></header>
-        <Editor commands={dialog} />
-      </LayoutCommandHost.Provider>}
+      {dialog && <Editor commands={dialog} />}
     </LayoutCommandsProvider>
   </I18nProvider></StrictMode>
 }
@@ -80,24 +77,24 @@ it('opens and saves layout settings from the sidebar and clears the command when
   expect(screen.queryByRole('button', { name: 'Layout settings' })).not.toBeInTheDocument()
 })
 
-it('keeps dialog layout actions local while the panel stays mounted underneath', async () => {
+it('keeps one workspace command set while cards open, cover one another and close', async () => {
   const user = userEvent.setup()
+  const shared = { ...controls(), editing: true }
   const panel = { ...controls(), editing: true }
-  const dialog = controls()
-  const { rerender } = render(workspace(panel))
-  const sidebar = within(screen.getByRole('complementary'))
-  expect(sidebar.getByRole('button', { name: 'Save' })).toBeVisible()
-  rerender(workspace(panel, dialog))
-  const modal = within(screen.getByRole('banner'))
-  expect(sidebar.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
-  await user.click(modal.getByRole('button', { name: 'User menu' }))
-  await user.click(await screen.findByRole('button', { name: 'Layout settings' }))
-  expect(dialog.start).toHaveBeenCalledOnce()
-  rerender(workspace(panel, { ...dialog, editing: true }))
-  await user.click(modal.getByRole('button', { name: 'Save' }))
-  expect(dialog.save).toHaveBeenCalledOnce()
+  const dialog = { ...controls(), editing: true }
+  const { rerender } = render(workspace(undefined, undefined, shared))
+  const save = screen.getByRole('button', { name: 'Save' })
+  rerender(workspace(panel, undefined, shared))
+  rerender(workspace(panel, { ...dialog, disabled: true }, shared))
+  expect(save).toBeDisabled()
+  rerender(workspace(panel, dialog, shared))
+  await user.click(save)
+  expect(shared.save).toHaveBeenCalledOnce()
+  expect(dialog.save).not.toHaveBeenCalled()
   expect(panel.save).not.toHaveBeenCalled()
-  rerender(workspace(panel))
-  await user.click(sidebar.getByRole('button', { name: 'Save' }))
-  expect(panel.save).toHaveBeenCalledOnce()
+  rerender(workspace(panel, undefined, shared))
+  rerender(workspace(undefined, undefined, shared))
+  expect(save).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(shared.cancel).toHaveBeenCalledOnce()
 })

@@ -2,14 +2,18 @@ package instance_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/access"
@@ -58,6 +62,99 @@ func releaseWithDelivery(t *testing.T, original fs.FS, recipe metadata.RoleTempl
 	put("protection/objects/Delivery.json", map[string]any{"visible": true, "objectUse": map[string]any{"visible": true, "relatable": true}, "fields": map[string]any{"createdBy": map[string]any{"visible": true}}}, 1, 1)
 	put(metadata.ObjectACLPath("Delivery"), recipe.ObjectPolicy(metadata.GeneralRoleKey), 2, 1)
 	return next
+}
+
+// P0: compare the published object and role views, persisted rows and runtime
+// permissions to the shipped template, including CRM and task objects.
+func checkGeneralPolicies(t *testing.T, c *metadata.Catalog, template metadata.RoleTemplate) {
+	t.Helper()
+	view, ok := c.InspectRole(metadata.GeneralRoleKey)
+	if !ok || !reflect.DeepEqual(view.Definition.Objects, template.Objects) {
+		t.Fatal("materialized General settings differ from the factory template", view.Definition.Objects)
+	}
+	want := metadata.ObjectACL{}
+	for action, scope := range template.Objects.Actions {
+		if scope != "none" {
+			want.Grants = append(want.Grants, metadata.RoleGrant{RoleID: metadata.GeneralRoleID, Action: action, Scope: scope})
+		}
+	}
+	want = metadata.CanonicalACL(want)
+	member := access.Membership{Roles: map[string]bool{metadata.GeneralRoleID: true}}
+	files := c.SourceFiles()
+	for object := range c.Definitions().Objects {
+		policy, ok := c.ObjectACL(object)
+		if !ok || object == "Task" && policy.OwnerField != "assignee" {
+			t.Fatal("missing object or changed task assignee", object, policy.OwnerField)
+		}
+		selected, ok := c.RecordACL(object, member.Roles)
+		if !ok || !reflect.DeepEqual(selected.Grants, want.Grants) {
+			t.Fatalf("unexpected General grants on %s: %+v", object, selected.Grants)
+		}
+		if c.ObjectUse(object).Visible && !reflect.DeepEqual(view.Policies[object].Grants, want.Grants) {
+			t.Fatalf("role matrix disagrees with object policy on %s", object)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(files[metadata.ObjectACLPath(object)], &raw); err != nil ||
+			!reflect.DeepEqual(raw[metadata.GeneralRoleKey], template.ObjectPolicy(metadata.GeneralRoleKey)[metadata.GeneralRoleKey]) {
+			t.Fatalf("wrong General source for %s: %v %v", object, raw, err)
+		}
+		effective, ok := c.RecordPermissions(object, member)
+		if !ok || !effective.AllowsObject(object, "read") ||
+			effective.Permits("read", metadata.ScopeAll, "") != (template.Objects.Actions["read"] == "all") ||
+			!effective.Permits("read", metadata.ScopeAll|metadata.ScopeOwn, "") {
+			t.Fatalf("wrong employee read scope for %s: %+v", object, effective)
+		}
+	}
+}
+
+func TestFactoryGeneralOnInstallationAndObjectRestore(t *testing.T) {
+	ctx := t.Context()
+	files := instance.NewFiles(t.TempDir(), filepath.Join(t.TempDir(), "state"))
+	var accepted *metadata.Catalog
+	db := publication.Acceptance{
+		Current: func(context.Context) (string, error) {
+			if accepted == nil {
+				return "", nil
+			}
+			return accepted.Digest(), nil
+		},
+		Apply: func(_ context.Context, c *metadata.Catalog, _ bool, _ string) error {
+			accepted = c
+			return nil
+		},
+	}
+	factory := resources.Factory()
+	template, err := metadata.ReadGeneralRoleTemplate(factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := publication.New(factory, files, db, nil)
+	if err := service.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkGeneralPolicies(t, service.Snapshot(), template)
+	save := func(body string) {
+		t.Helper()
+		if _, err := service.Submit(ctx, accepted.Digest(), map[string]json.RawMessage{"Invoice": json.RawMessage(body)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(`{}`)
+	save(`{"settings":{"archived":true}}`)
+	// During the upgrade the object is absent from the record workspace.
+	db.SourceFiles = func(context.Context) (string, map[string][]byte, error) {
+		return accepted.Digest(), accepted.SourceFiles(), nil
+	}
+	template.Objects.Actions["attach"] = "none"
+	service = publication.New(releaseWithDelivery(t, factory, template), files, db, nil)
+	if err := service.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if service.Snapshot().HasRecordObject("Invoice") {
+		t.Fatal("upgrade made an archived object available")
+	}
+	save(`{}`)
+	checkGeneralPolicies(t, service.Snapshot(), template)
 }
 
 func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
@@ -142,10 +239,10 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		t.Fatalf("role and baseline were not upgraded safely: %s", migrated)
 	}
 	general := access.Membership{Roles: map[string]bool{metadata.GeneralRoleID: true}}
-	if !s.Snapshot().AllowsResource("admin", "jobs", "create", general) ||
+	if s.Snapshot().AllowsResource("admin", "jobs", "create", general) ||
 		s.Snapshot().AllowsResource("admin", "jobs", "read", general) ||
 		s.Snapshot().AllowsResource("admin", "jobs", "update", general) {
-		t.Fatal("only deferred update creation was available before the upgrade")
+		t.Fatal("a missing historical scheduling grant must not grant queue administration")
 	}
 	for _, op := range [][2]string{{"audit", "read"}, {"automations", "read"}, {"automations", "update"}, {"automations", "create"}, {"triggers", "update"}, {"webhooks", "update"}, {"users", "read"}, {"roles", "read"}, {"sharedFilters", "update"}} {
 		if !s.Snapshot().ValidResourceAction("admin", op[0], op[1]) || s.Snapshot().AllowsResource("admin", op[0], op[1], general) {
@@ -188,6 +285,73 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Model an existing role that predates empty defaults. Keep its active
+	// grants on these objects even when the factory changes and adds others.
+	view, err := s.RoleDefinition(ctx, "sales")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.Definition.Admin["tasks"]["read"] = true
+	definition, err := json.Marshal(view.Definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := []metadata.RoleGrant{
+		{RoleID: sales.ID, Action: "read", Scope: "all"},
+		{RoleID: sales.ID, Action: "delete", Scope: "own"},
+		{RoleID: sales.ID, Action: "attach", Scope: "all"},
+	}
+	if err := s.SubmitRoleDefinition(ctx, actor, "sales", view.Revision, definition, map[string][]metadata.RoleGrant{
+		"Invoice": grants, "Receipt": grants, "ResourceSection": grants,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The employee has only General via a group. Keep a separate direct
+	// assignment to Sales so a migration cannot silently replace either link.
+	invite, err := accounts.IssueInvitation(ctx, actor, "migrationmember", time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = iam.NewRegistration(accounts).Register(ctx, "migrationmember", "employee test pass!", &invite); err != nil {
+		t.Fatal(err)
+	}
+	memberID, _, err := accounts.Credential(ctx, "migrationmember")
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := iam.Principal{SubjectID: memberID}
+	link := func(id string) []any { return []any{map[string]any{"id": id}} }
+	group, err := repo.Create(ctx, actor, "Group", records.Change{Values: map[string]any{
+		"name": "Staff", "users": link(memberID), "roles": link(metadata.GeneralRoleID),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ChangeLink(ctx, actor, "Role", sales.ID, "users", records.Ref{Object: "User", ID: uid}, true, sales.Version); err != nil {
+		t.Fatal(err)
+	}
+	memberships := func() []any {
+		t.Helper()
+		current := db.Records(s.Snapshot)
+		user, err := current.Get(ctx, actor, "User", memberID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		staff, err := current.Get(ctx, actor, "Group", group.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		direct, err := current.Get(ctx, actor, "Role", sales.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []any{user.Values["roles"], user.Values["groups"], staff.Values["users"], staff.Values["roles"], direct.Values["users"]}
+	}
+	before := memberships()
+	foreign, err := repo.Create(ctx, actor, "Receipt", records.Change{Values: map[string]any{"name": "Foreign"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	salesMember := access.Membership{Roles: map[string]bool{sales.ID: true}}
 	if s.Snapshot().AllowsResource("admin", "jobs", "read", salesMember) ||
 		s.Snapshot().AllowsResource("admin", "jobs", "update", salesMember) ||
@@ -212,37 +376,65 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 		}
 	}
 	policy.Grants = append(policy.Grants, metadata.RoleGrant{RoleID: sales.ID, Action: metadata.ProtectedFieldsAction, Scope: "all"})
-	if err := s.SubmitACL(ctx, actor, "Invoice", policy.Revision, policy.ObjectACL); err != nil {
-		t.Fatal(err)
-	}
-	role, err := s.RoleDefinition(ctx, metadata.GeneralRoleKey)
+	// Simulate legacy local edits through the operator's files. The current
+	// browser publisher rejects changes to General, even for administrators.
+	raw, err := s.Snapshot().ACLOverride("Invoice", policy.ObjectACL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	role.Definition.Objects.Actions["attach"] = "none"
-	role.Definition.Admin["jobs"]["create"] = false
-	edited, err := json.Marshal(role.Definition)
+	if err := os.WriteFile(filepath.Join(root, metadata.ObjectACLPath("Invoice")), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	empty := []byte(`{"FormatVersion":2,"general":{},"sales":{"read":{"all":{}},"delete":{"own":{}},"attach":{"all":{}}}}`)
+	if err = os.WriteFile(filepath.Join(root, metadata.ObjectACLPath("Receipt")), empty, 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacySales := view.Definition
+	legacySales.Objects = saved.Baseline.Objects
+	salesDoc, err := json.Marshal(legacySales)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SubmitRoleDefinition(ctx, actor, metadata.GeneralRoleKey, role.Revision, edited); err != nil {
+	if err = os.WriteFile(filepath.Join(root, metadata.RoleDefinitionPath("sales")), salesDoc, 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacyRole := saved.Baseline
+	legacyRole.Objects.Actions["attach"] = "none"
+	legacyRole.Admin["jobs"]["create"] = false
+	edited, err := json.Marshal(legacyRole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(generalPath, edited, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Publish(ctx); err != nil {
 		t.Fatal(err)
 	}
 	recipe, err := metadata.ReadGeneralRoleTemplate(original)
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkGeneralPolicies(t, s.Snapshot(), recipe)
+	if _, err := repo.Get(ctx, member, "Receipt", foreign.ID); err != nil {
+		t.Fatal("General member cannot read all receipts after repair", err)
+	}
+	own, err := repo.Create(ctx, member, "Receipt", records.Change{Values: map[string]any{"name": "Own"}})
+	if err != nil {
+		t.Fatal("General member cannot create a receipt after repair", err)
+	}
 	if recipe.Objects.Actions["attach"] != "all" {
 		t.Fatal("local role edit changed factory")
 	}
 	recipe.Objects.Actions["read"] = "own"
-	recipe.Objects.Actions["archive"] = "all"
+	recipe.Objects.Actions["delete"] = "all"
 	next := releaseWithDelivery(t, original, recipe)
 	s = launch(next)
 	if s.Snapshot().AllowsResource("admin", "jobs", "create", general) {
 		t.Fatal("upgrade restored an explicitly revoked scheduling grant")
 	}
-	check := func(object string, restricted, fresh bool) {
+	checkGeneralPolicies(t, s.Snapshot(), recipe)
+	check := func(object string) {
 		t.Helper()
 		active, ok := s.Snapshot().ObjectACL(object)
 		if !ok {
@@ -262,36 +454,24 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 			}
 			return scope, fields
 		}
-		read, fields := action(metadata.GeneralRoleID, "read")
-		if restricted {
-			if read != "all" || len(fields) != 1 || fields[0] != "name" {
-				t.Fatalf("lost local read rule: %s %v", read, fields)
-			}
-		} else if read != "own" || fields != nil {
-			t.Fatalf("expected updated read on %s: %s %v", object, read, fields)
-		}
-		if got, _ := action(metadata.GeneralRoleID, "archive"); got != "all" {
-			t.Fatalf("factory archive missing on %s", object)
-		}
-		attach, _ := action(metadata.GeneralRoleID, "attach")
-		if fresh && attach != "all" || !fresh && attach != "" {
-			t.Fatalf("wrong General attach on %s: %s", object, attach)
-		}
-		if got, _ := action(metadata.GeneralRoleID, metadata.ProtectedFieldsAction); got != "" {
-			t.Fatalf("General gained protected access on %s", object)
-		}
 		protected, _ := action(sales.ID, metadata.ProtectedFieldsAction)
 		if object == "Invoice" && protected != "all" || object != "Invoice" && protected != "" {
 			t.Fatalf("wrong protected access on %s: %q", object, protected)
 		}
-		if got, _ := action(sales.ID, "read"); got != "all" {
-			t.Fatalf("sales read changed to %s on %s", got, object)
-		}
-		if got, _ := action(sales.ID, "archive"); got != "" {
-			t.Fatalf("sales gained archive on %s", object)
-		}
-		if got, _ := action(sales.ID, "attach"); got != "all" {
-			t.Fatalf("sales lost attach on %s", object)
+		if object == "Delivery" || object == "Shipment" {
+			if p, ok := s.Snapshot().RecordACL(object, salesMember.Roles); !ok || len(p.Grants) != 0 {
+				t.Fatalf("legacy defaults granted access to %s: %+v", object, p.Grants)
+			}
+		} else {
+			if got, _ := action(sales.ID, "read"); got != "all" {
+				t.Fatalf("sales read changed to %s on %s", got, object)
+			}
+			if got, _ := action(sales.ID, "delete"); got != "own" {
+				t.Fatalf("sales deletion scope changed on %s", object)
+			}
+			if got, _ := action(sales.ID, "attach"); got != "all" {
+				t.Fatalf("sales lost attach on %s", object)
+			}
 		}
 		file := metadata.ObjectACLPath(object)
 		raw, err := os.ReadFile(filepath.Join(root, file))
@@ -307,22 +487,89 @@ func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
 			t.Fatalf("source not committed with publication for %s: %v", object, err)
 		}
 	}
-	check("Invoice", true, false)
-	check("Receipt", false, false)
-	check("Delivery", false, true)
-	revised, err := s.RoleDefinition(ctx, metadata.GeneralRoleKey)
-	if err != nil || revised.Definition.Objects.Actions["attach"] != "none" || revised.Definition.Objects.Actions["read"] != "own" {
-		t.Fatal("role migration", revised, err)
-	}
+	check("Invoice")
+	check("Receipt")
+	check("Delivery")
 	create("Shipment")
-	check("Shipment", false, true)
+	check("Shipment")
+	checkGeneralPolicies(t, s.Snapshot(), recipe)
 	digest, files, err := db.CatalogSourceFiles(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s = launch(next)
+	checkGeneralPolicies(t, s.Snapshot(), recipe)
+	if !reflect.DeepEqual(before, memberships()) {
+		t.Fatal("General update changed memberships")
+	}
+	repo = db.Records(s.Snapshot)
+	if _, err := repo.Get(ctx, member, "Receipt", foreign.ID); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("updated General must restrict reading to own receipts", err)
+	}
+	if _, err := repo.Get(ctx, member, "Receipt", own.ID); err != nil {
+		t.Fatal("updated General hid the employee's own receipt", err)
+	}
 	current, unchanged, err := db.CatalogSourceFiles(ctx)
 	if err != nil || current != digest || !maps.EqualFunc(unchanged, files, bytes.Equal) {
 		t.Fatalf("reapplying factory release changed source bytes or revision: %v", err)
+	}
+}
+
+// P0. Independent resource files can disagree with a stored role template.
+// Upgrade from what the user could actually do before the publication.
+func TestSettingsRoleUpgrade(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	files := instance.NewFiles(root, filepath.Join(t.TempDir(), "state"))
+	roles := metadata.RoleKeys{"issuer": records.NewID(), "reader": records.NewID(), "manager": records.NewID()}
+	var accepted *metadata.Catalog
+	service := publication.New(resources.Factory(), files, publication.Acceptance{
+		RoleKeys: func(context.Context) (map[string]string, error) { return roles, nil },
+		Current: func(context.Context) (string, error) {
+			if accepted != nil {
+				return accepted.Digest(), nil
+			}
+			return "", nil
+		},
+		Apply: func(_ context.Context, c *metadata.Catalog, _ bool, _ string) error { accepted = c; return nil },
+	}, nil)
+	if err := os.MkdirAll(filepath.Join(root, "acl/admin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for resource, body := range map[string]string{
+		"apiKeys":  `{"issuer":{"create":{}},"reader":{"read":{}},"manager":{"update":{}}}`,
+		"storage":  `{"reader":{"update":{}}}`,
+		"roles":    `{"issuer":{"read":{}}}`,
+		"jobs":     `{"manager":{"create":{}}}`,
+		"triggers": `{"reader":{"update":{}}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(root, "acl/admin", resource+".json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := service.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for key, id := range roles {
+		member := access.Membership{Roles: map[string]bool{id: true}}
+		allows := func(resource, action string) bool { return accepted.AllowsResource("admin", resource, action, member) }
+		if !allows("apiKeys", "read") || allows("apiKeys", "update") != (key != "reader") ||
+			allows("apiKeys", "create") != (key != "reader") || allows("outgoing", "read") != (key == "manager") ||
+			allows("outgoing", "update") != (key == "manager") {
+			t.Fatalf("incorrect integration rights for %s", key)
+		}
+		for _, op := range []string{"read", "create", "update"} {
+			if allows("jobs", op) != (key == "manager") || allows("automations", op) != (key == "reader") || allows("actions", op) {
+				t.Fatalf("misapplied settings upgrade on %s for %s", op, key)
+			}
+		}
+		if allows("audit", "read") || allows("users", "read") ||
+			allows("groups", "read") != (key == "issuer") || allows("storage", "read") != (key == "reader") {
+			t.Fatalf("a sibling setting changed for %s", key)
+		}
+	}
+	prior := accepted.SourceFiles()
+	if err := service.Publish(ctx); err != nil || !maps.EqualFunc(prior, accepted.SourceFiles(), bytes.Equal) {
+		t.Fatal("second upgrade changed the published settings", err)
 	}
 }

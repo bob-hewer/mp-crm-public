@@ -44,6 +44,7 @@
   "flow.choose": "Выберите значение",
   "flow.start": "Запустить процесс",
   "flow.started": "Процесс запущен",
+  "flow.launches": "Принято запусков · {count}",
   "flow.preview": "Проверить данные",
   "flow.ready": "Данные проверены. Версия {version}.",
   "flow.answer": "Отправить ответ",

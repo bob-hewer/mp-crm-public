@@ -3,8 +3,6 @@ package app
 import (
 	"bytes"
 	"encoding/json"
-	"net/http"
-	"net/http/cookiejar"
 	"testing"
 	"time"
 
@@ -12,7 +10,14 @@ import (
 	"mpcrm/internal/core/transfer"
 )
 
-func testNativeTransfer(t *testing.T, web recordHTTPFixture, credentials map[string]string) {
+func TestConfigurationTransferThroughBrowser(t *testing.T) {
+	server := newRecordTestServer(t)
+	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, server.web) })
+	t.Run("native transfer", func(t *testing.T) { testNativeTransfer(t, server) })
+}
+
+func testNativeTransfer(t *testing.T, server recordTestServer) {
+	web := server.web
 	web.T = t
 	web.idempotencyKey = ""
 	const route = "/api/web/admin/configuration/"
@@ -51,17 +56,7 @@ func testNativeTransfer(t *testing.T, web recordHTTPFixture, credentials map[str
 
 	// A fresh session must find a receipt for each command, including a
 	// rejected replay. Neither preview made a transfer.
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	web.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
-	web.csrf = ""
-	var auth struct{ CSRFToken string }
-	web.call("POST", "/api/web/iam/login/challenge", nil, 200, &auth)
-	web.csrf = auth.CSRFToken
-	web.call("POST", "/api/web/iam/login", credentials, 200, &auth)
-	web.csrf = auth.CSRFToken
+	web = server.login(t)
 	var rows []json.RawMessage
 	web.call("GET", route+"history?limit=3", nil, 200, &rows)
 	if len(rows) != 3 {

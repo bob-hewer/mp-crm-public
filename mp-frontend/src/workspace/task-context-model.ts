@@ -2,7 +2,13 @@ import { useInfiniteQuery, type QueryClient } from '@tanstack/react-query'
 import { z } from 'zod'
 import { request, type RecordRow } from '../records'
 import { quiet, useSubject } from './runtime'
-import { objectKey } from './schema'
+import { objectKey, type CatalogItem } from './schema'
+import { taskObjects } from './task-model'
+
+export function contextTargets(catalog: CatalogItem[]) {
+  const internal = new Set<string>([...taskObjects, 'Task', 'User', 'Role', 'Group'])
+  return catalog.filter(item => !item.serviceOnly && !internal.has(item.object) && item.actions.includes('relate'))
+}
 
 const page = z.object({
   items: z.array(z.object({

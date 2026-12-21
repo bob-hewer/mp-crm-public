@@ -122,6 +122,10 @@ func (s *Service) PublishRestore(ctx context.Context, c *metadata.Catalog, base 
 		if err := rebuildComputations(ctx, tx, c, steps); err != nil {
 			return err
 		}
+		// Archive rows bypass the ordinary record journal.
+		if err := prepareSearchDocuments(ctx, tx, nil, c); err != nil {
+			return err
+		}
 		if err := restore.restorePresentation(plan.Presentation); err != nil {
 			return err
 		}

@@ -12,7 +12,7 @@ export type ControlAppearance<V extends Variant | 'none' = NeutralVariant> = {
   radius: typeof radii[number]
   variant: V
   dark: boolean
-  tone?: Tone | 'accent' | 'content'
+  tone?: Tone | 'accent' | 'content' | 'danger'
   border: {
     width?: typeof widths[number]
     tone?: Tone
@@ -108,7 +108,7 @@ export function controlFrame(
   if (border.width !== undefined) style['--border-width-action'] = `${border.width}px`
   if (tone === 'content') neutralColors(style, variant, button)
   for (const state of states) {
-    if (variant === 'solid' && tone !== 'content' && tone !== 'accent' && tone.shade !== recipe.tone.shade) {
+    if (variant === 'solid' && typeof tone === 'object' && tone.shade !== recipe.tone.shade) {
       const ink = tone.shade === 'white' || Number(tone.shade) <= 400 ? 'black' : 'white'
       style[`--color-action-${state}-ink`] = `var(--color-${ink})`
     }

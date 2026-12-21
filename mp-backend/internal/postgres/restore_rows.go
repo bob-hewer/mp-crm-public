@@ -114,10 +114,10 @@ func (t *recordTx) restoreRows(plan *transfer.RestorePlan, rows []transfer.Archi
 	}
 	// Validate the installed links without flushing command history. A
 	// historical row must not trigger assignments, workflows or webhooks.
-	if err := t.validateTaskChanges(); err != nil {
+	if err := t.validateTaskGraph(true); err != nil {
 		return err
 	}
-	if err := t.validateResourceTasks(); err != nil {
+	if err := t.validateResourceTasks(true); err != nil {
 		if errors.Is(err, records.ErrConflict) || errors.Is(err, records.ErrInvalid) {
 			return transfer.SectionError("legacy_planning")
 		}

@@ -16,7 +16,7 @@ import (
 	"mpcrm/internal/core/storage"
 )
 
-func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacyGet func(string, string, []byte, int) []byte, forms bool, pool *pgxpool.Pool) {
+func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID, roleID string, legacyGet func(string, string, []byte, int) []byte, forms bool, pool *pgxpool.Pool) {
 	type obj = map[string]any
 	const base = "/api/web/attachments"
 	const manager = "/api/web/admin/metadata"
@@ -25,8 +25,11 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacy
 	web.call("POST", manager, obj{"revision": catalog.Revision, "objects": obj{
 		"Asset":  obj{"fields": obj{"picture": obj{"type": "image", "settings": obj{"mode": "avatar"}}, "files": obj{"type": "attachments"}}},
 		"Poster": obj{"fields": obj{"banner": obj{"type": "image", "settings": obj{"mode": "cover"}}}},
-		"Order":  obj{"fields": obj{"asset": obj{"type": "relation"}, "assets": obj{"type": "relation_many"}, "poster": obj{"type": "relation"}}, "relations": obj{"asset": obj{"targets": []string{"Asset"}}, "assets": obj{"targets": []string{"Asset"}}, "poster": obj{"targets": []string{"Poster"}}}},
+		"Task": obj{"fields": obj{"banner": obj{"type": "image", "settings": obj{"mode": "cover",
+			"rules": obj{"visible": []obj{{"field": "name", "op": "eq", "value": "Hidden"}}}}}}},
+		"Order": obj{"fields": obj{"asset": obj{"type": "relation"}, "assets": obj{"type": "relation_many"}, "poster": obj{"type": "relation"}}, "relations": obj{"asset": obj{"targets": []string{"Asset"}}, "assets": obj{"targets": []string{"Asset"}}, "poster": obj{"targets": []string{"Poster"}}}},
 	}}, 200, nil)
+	web.grantRole("imageReader", nil, map[string][]string{"Asset": {"read"}, "Poster": {"read"}, "Order": {"read"}})
 	transfer := func(method, path string, data []byte, want int) []byte {
 		t.Helper()
 		r, err := http.NewRequestWithContext(t.Context(), method, web.addr+path, bytes.NewReader(data))
@@ -105,7 +108,8 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacy
 	transfer("GET", base+"/"+file.ID, nil, 404)
 	transfer("GET", base+"/"+photo.Value.Image.Preview.ID, nil, 404)
 	transfer("GET", base+"/"+next.Value.Image.Preview.ID, nil, 200)
-	checkRecordImages(t, web, row.ID, next.Value, buf.Bytes(), transfer, legacyGet)
+	checkRecordImages(t, web, row.ID, roleID, next.Value, buf.Bytes(), transfer, legacyGet)
+	checkTaskCover(t, web, transfer("POST", base+"?object=Task&name=art.png&field=banner", buf.Bytes(), 201))
 	comment := upload("$comment&recordId="+row.ID, plain)
 	tree := path + "/" + row.ID + "/attachment-tree"
 	var before records.AttachmentTreePage
@@ -155,6 +159,40 @@ func checkBoundUploads(t *testing.T, web recordHTTPFixture, rawID string, legacy
 	transfer("GET", base+"/"+avatar.ID, nil, 404)
 }
 
+func checkTaskCover(t *testing.T, web recordHTTPFixture, upload []byte) {
+	t.Helper()
+	type obj = map[string]any
+	var image storage.Attachment
+	if err := json.Unmarshal(upload, &image); err != nil || image.Value == nil {
+		t.Fatal(err)
+	}
+	var task records.Row
+	web.call("POST", web.recordsPath("Task"), obj{"values": obj{"name": "Artwork", "banner": image.Value}}, 201, &task)
+	for _, include := range []bool{false, true} {
+		var page records.QueryPage
+		web.call("POST", "/api/web/tasks/query", obj{
+			"scope": "all", "fields": []string{"banner"}, "includeAvatar": false, "includeCover": include,
+		}, 200, &page)
+		if len(page.Items) != 1 || page.Items[0].ID != task.ID {
+			t.Fatal(page)
+		}
+		row := page.Items[0]
+		if (row.Cover != nil) != include || include && *row.Cover != image.Value.Image.Preview || row.Avatar != nil {
+			t.Fatal("task cover projection", row)
+		}
+		if visible := row.RuleStates["banner"].Visible; visible == nil || !*visible || len(row.Values) != 1 || row.Values["name"] != nil {
+			t.Fatal("missing visibility or leaked rule input", row)
+		}
+	}
+	// A matching condition reverses the field's default visibility.
+	web.call("PATCH", web.recordsPath("Task")+"/"+task.ID, obj{"version": task.Version, "values": obj{"name": "Hidden"}}, 200, nil)
+	var hidden records.QueryPage
+	web.call("POST", "/api/web/tasks/query", obj{"scope": "all", "fields": []string{"banner"}, "includeCover": true}, 200, &hidden)
+	if len(hidden.Items) != 1 || hidden.Items[0].RuleStates["banner"].Visible == nil || *hidden.Items[0].RuleStates["banner"].Visible {
+		t.Fatal("hidden task cover", hidden)
+	}
+}
+
 func checkKeyUpload(t *testing.T, api recordHTTPFixture, transfer func(string, string, []byte, int) []byte) {
 	const path = "/api/v1/attachments"
 	body := []byte("api attachment")
@@ -171,7 +209,7 @@ func checkKeyUpload(t *testing.T, api recordHTTPFixture, transfer func(string, s
 	transfer("POST", path+"?object=Asset&field=files&name=sample&draftId="+records.NewID(), body, 400)
 }
 
-func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo *storage.ImageValue, pngData []byte, transfer, apiTransfer func(string, string, []byte, int) []byte) {
+func checkRecordImages(t *testing.T, web recordHTTPFixture, asset, roleID string, photo *storage.ImageValue, pngData []byte, transfer, apiTransfer func(string, string, []byte, int) []byte) {
 	t.Helper()
 	type obj = map[string]any
 	const base = "/api/web/attachments"
@@ -272,8 +310,8 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo 
 	const acl = "/api/web/admin/acl/Asset"
 	var policy metadata.ACLView
 	web.call("GET", acl, nil, 200, &policy)
-	limited := obj{"roleId": policy.DefaultRoleID, "action": "read", "scope": "all", "fieldAccess": obj{"picture": "own"}}
-	web.call("PUT", acl, obj{"revision": policy.Revision, "grants": []obj{limited}}, 204, nil)
+	limited := records.RoleGrant{RoleID: roleID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"picture": metadata.AccessOwn}}
+	web.call("PUT", acl, obj{"revision": policy.Revision, "grants": append(grantsForRole(policy.ObjectACL, metadata.GeneralRoleID), limited)}, 204, nil)
 	const endpoint = "/api/v1/attachments/"
 	via := "?sourceObject=Order&sourceId=" + order.ID + "&sourceField="
 	for _, path := range []string{"Asset/" + asset, "Order/" + order.ID} {
@@ -291,7 +329,7 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo 
 	// still permits display of the label and the small avatar alongside it.
 	var now metadata.ACLView
 	web.call("GET", acl, nil, 200, &now)
-	web.call("PUT", acl, obj{"revision": now.Revision, "grants": []obj{}}, 204, nil)
+	web.call("PUT", acl, obj{"revision": now.Revision, "grants": grantsForRole(now.ObjectACL, metadata.GeneralRoleID)}, 204, nil)
 	var closed records.Row
 	raw := apiTransfer("GET", "/api/v1/records/Order/"+order.ID, nil, 200)
 	if err := json.Unmarshal(raw, &closed); err != nil {
@@ -319,8 +357,8 @@ func checkRecordImages(t *testing.T, web recordHTTPFixture, asset string, photo 
 	const orderACL = "/api/web/admin/acl/Order"
 	var orderPolicy metadata.ACLView
 	web.call("GET", orderACL, nil, 200, &orderPolicy)
-	noName := obj{"roleId": orderPolicy.DefaultRoleID, "action": "read", "scope": "all", "attributeAccess": obj{"assetName": "none"}}
-	web.call("PUT", orderACL, obj{"revision": orderPolicy.Revision, "grants": []obj{noName}}, 204, nil)
+	noName := records.RoleGrant{RoleID: roleID, Action: "read", Scope: "all", AttributeAccess: map[string]metadata.AccessLevel{"assetName": metadata.AccessNone}}
+	web.call("PUT", orderACL, obj{"revision": orderPolicy.Revision, "grants": append(grantsForRole(orderPolicy.ObjectACL, metadata.GeneralRoleID), noName)}, 204, nil)
 	apiTransfer("GET", endpoint+small.ID+via+"asset", nil, 404)
 	apiTransfer("GET", endpoint+small.ID+via+"assets", nil, 200)
 	web.call("GET", orderACL, nil, 200, &now)

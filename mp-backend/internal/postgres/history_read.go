@@ -150,6 +150,10 @@ func (v *historyView) visibleTargets(rows []historyRow) (historyTargets, error) 
 			return nil, err
 		}
 		plan := t.baseSelection(object)
+		if v.ref.Object == "TaskFolder" && object == "TaskList" {
+			// A guest may read the list and still lack its historical placement.
+			plan.from += " AND " + t.taskPlacementVisible(&plan.args)
+		}
 		plan.from += " AND o.id=ANY(" + addArg(&plan.args, sortedKeys(ids)) + "::text[]::uuid[])"
 		cursor, err := t.Query(t.ctx, `SELECT o.id::text, coalesce((SELECT max(event_id) FROM `+recordChanges+`
  WHERE record_id=o.id AND action='purge'),0)`+plan.tables+plan.from, plan.args...)
@@ -274,6 +278,19 @@ func (v *historyView) item(row historyRow, targets historyTargets, q records.His
 		}
 	}
 	return item, match && (item.Action != "update" || len(item.After) > 0), nil
+}
+
+// Project one journal entry under the current reader and target grants.
+func (t *recordTx) projectHistoryEvent(row historyRow) (records.HistoryItem, bool, error) {
+	view, err := t.historyView(records.Ref{Object: row.Object, ID: row.ID})
+	if err != nil {
+		return records.HistoryItem{}, false, err
+	}
+	targets, err := view.visibleTargets([]historyRow{row})
+	if err != nil {
+		return records.HistoryItem{}, false, err
+	}
+	return view.item(row, targets, records.HistoryQuery{})
 }
 
 func (t *recordTx) historyPage(ref records.Ref, q records.HistoryQuery, single *historyView) (records.HistoryPage, error) {

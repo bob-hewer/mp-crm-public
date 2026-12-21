@@ -1,6 +1,6 @@
 # Reading CRM records over HTTP
 
-A table needs a specific set of columns, a stable sort and the option to defer counting. Use a **query** for this, including when a filter only needs a count. Use **search** for a single list of title matches across objects. The original [GET collection](RECORDS.md#go-record-api) keeps its ID order and limit/offset format for existing clients. Queries and searches use POST so clients can send typed predicates and long continuation tokens in a JSON body.
+A table needs a specific set of columns, a stable sort and the option to defer counting. Use a **query** for this, including when a filter only needs a count. Use **search** for a single list of matching records across objects. The original [GET collection](RECORDS.md#go-record-api) keeps its ID order and limit/offset format for existing clients. Queries and searches use POST so clients can send typed predicates and long continuation tokens in a JSON body.
 
 ## Endpoints and credentials
 
@@ -13,7 +13,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 | `POST /api/web/records/{object}/views/{id}/share` | — | [Send a personal copy](#sending-a-personal-copy) |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
 | `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
-| `POST /api/web/search` | `POST /api/v1/search` | [Global title search](#global-search) and [tag lookup](#system-tag-lookup) |
+| `POST /api/web/search` | `POST /api/v1/search` | [Global search](#global-search) and [tag lookup](#system-tag-lookup) |
 
 * The browser sends the session cookie. Every browser POST, PUT or DELETE, including a POST used for reading, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
 * The integration sends `Authorization: Bearer <key>` with the `records:read` scope. Changes to saved views and preferences also require `records:write`. The credential identifies its own API user. Browser cookies grant no access here.
@@ -45,6 +45,8 @@ When `serviceOnly` is true, use the dedicated workspace for the object. For exam
 
 The optional `icon` and `color` use the same [Tabler glyphs](../../mp-frontend/src/ui/CatalogIcon.tsx) and [palette](../../mp-frontend/src/ui/catalog-colors.ts) as catalog options. A glyph key can start with a digit. Colors can be named hues, theme roles (`primary`, `secondary`, `neutral`) or six-digit `#RRGGBB` values. Resolve theme roles at display time so the same object follows the active palette. An unavailable glyph leaves the menu's default object icon in place.
 
+When `TaskList` advertises `create` with `personalListsOnly: true`, the caller must supply `private: true`. The flag concerns creation only. Read existing lists and check their row actions separately.
+
 `actions` lists potential operations across all scopes. Use `create` for the new-record command. To render actions for visible rows, send `POST /records/{object}/capabilities` under either API prefix with `{"ids":["09aa57a3-82d0-468c-9091-95706e6c6d15"]}`. Supply 1–200 distinct record IDs and set `trash` to true only for the trash. A successful response looks like this.
 
 ```json
@@ -67,6 +69,8 @@ Active rows can advertise `read`, `update`, `assign`, `relate`, `archive` and `d
 Browser clients can request [selected fields or a shared layout](GO_METADATA.md#editor-layouts) with conditional GET. Use the [versioned validation profile](FIELD_VALUES_GO.md#browser-editor) for type limits and pre-submission checks.
 
 Use `GET /api/web/records/{object}/schema` or `GET /api/v1/records/{object}/schema` with the same identity as the subsequent record request. The [repository](../../mp-backend/internal/postgres/record_schema.go) returns the caller's readable subset of one object. No record ID, administrator access or separate formula compilation call is needed. A key with only `records:read` receives false for both write hints.
+
+The browser schema identifies the readable responsible user relation with `assigneeField` for [workflow assignment events](GO_WORKFLOWS.md#triggers-and-human-work).
 
 The full browser schema can include `views` with [object board and calendar defaults](RECORD_VIEWS.md#object-view-defaults). The [projection](../../mp-backend/internal/postgres/object_views.go) takes field references from this reader's schema. It omits secondary schedule roles when the start is unreadable, suppresses the aggregate operation with its field, and exposes creation choices only for the matching readable grouping field with visible options. Partial editor projections and API key clients do not receive these defaults.
 
@@ -92,11 +96,13 @@ For example, a response for Deal can include the following field. The example om
 ```
 
 * Use logical keys from `fields` for projections. The optional `titleField` names the field used for display. A field's `type`, `component`, `multiple` and visible `settings` describe the [value format and constraints](FIELD_VALUES_GO.md). Some compound attributes can be absent even when their siblings are readable. Preserve the difference between withheld values and explicit nulls.
+* Browser currency fields can expose `settings.defaultCurrency` for [manual entry](PREFERENCES.md#currency-choices). The integration schema omits this suggestion. Both schemas still expose an authorized fixed `settings.currency` constraint.
 * The browser schema includes `descriptionField` only when the caller's projection contains the [record description](GO_METADATA.md#record-description), a `rich_text` field keyed `description`. Check presentation flags, row rules and write permissions before rendering the editor. The public API keeps the ordinary field descriptor and omits the marker.
 * In the browser, `componentOnly: true` on a field reserves it for [compound display](GO_METADATA.md#components-of-a-displayed-field). Keep it out of standalone display choices. Its original key remains available for authorized queries, filters, expressions, substitutions and aggregates.
 * The browser's optional top-level `schedule` maps `start`, `end`, `duration`, `allDay` and `deadline` to local keys in `fields`. Only readable components in the requested projection appear. For example, `"schedule":{"deadline":"due"}` can occur without a start date or any `views` settings. Use one schedule field in display choices and the dedicated schedule area on cards. Check each component's row rules and access independently. Read and write the mapped scalar fields. Neither the schedule descriptor nor the presentation flag appears in the integration API.
 * For a [polymorphic type filter](QUERY_FILTERS_GO.md#filter-by-object-type), use the attribute with `role: "type"`. For example, `{"key":"ownerParentType","role":"type","kind":"text","sortable":false,"operators":["eq","ne","oneOf","notOneOf","isNull"],"filterTargets":["Order","Project","Payment"]}`. Use `filterTargets` for the right operand. The field's `targets` controls which objects can be linked and may be broader. Hide the type filter if the attribute has no operators. Refresh choices when permissions or the schema change.
 * For a [relation](RECORDS.md#relation-labels-and-navigation), `targets` lists readable object types. The browser's optional [`inverseField`](GO_METADATA.md#default-titles-and-paired-relations) identifies the paired field on the target. A field with just a name attribute and no targets is for display only. Do not fetch a target schema or offer a picker for it. Even with targets present, use the returned `canOpen` decision for each link.
+* On a browser relation with readable targets, `createTargets` lists types eligible for [linked creation](RECORD_CARDS.md). The list can be empty. It takes the field’s creation switch, per-type exclusions on polymorphic fields, target creation grants and the writable endpoint of an inverse link into account. Keep `targets` for selecting existing records. Only authorized administrators see `allowCreateEditable: true` on editable fields. The integration API omits both browser hints.
 * Use attribute keys for scalar comparisons, sorting and formula references. Only offer operators returned for the selected attribute. For example, use `feeValue` and `feeCurrency` independently. `sortable` applies to local attributes. With a relation, use the logical key for `has`. Open the schema of a permitted `targets` entry for nested choices, stopping at `maxHops`. Following a `parent` or `parent_many` endpoint requires an explicit qualifier, such as `owner:Company.name`. A to-many hop yields a collection. Offer membership and compatible reductions using the [function signatures](#discover-functions-for-an-expression-editor), retaining the original field as a choice.
 * `create` and `update` are upper bounds. Ownership, groups, the opposite endpoint, lifecycle and [dynamic rules](FIELD_VALUES_GO.md#dynamic-rules) can narrow them. Use `rules` and `optionRules` for immediate local changes when supplied. Apply `ruleStates` from the detail or draft response and reconcile server validation on save.
 * The optional [program](GO_METADATA.md#field-expression-programs) describes a checked calculation. The result has its [own read policy](CALCULATIONS.md#reading-from-either-api). The schema withholds the program for private sources, inaccessible inputs or row-specific grants. Render the server result in that case. Evaluate only supported programs with complete, authorized inputs. A page of related rows cannot stand in for the entire collection. For a copied Lookup respect `settings.mode` and the [capture policy](CALCULATIONS.md#computed-fields-in-go).
@@ -205,6 +211,8 @@ For example, `{"fields":[],"includeCover":true}` can return a `cover` or `avatar
 For a deferred count send `{"filterText":"rank >= 2","countOnly":true}`. The example would return `{"items":[],"total":12}` if the selection has not changed. Omitting both count flags avoids a full count while scrolling.
 
 Follow `nextCursor` until absent, even on a short page. Restart from the beginning after changing the query or catalog. A cursor represents a position in the current ordering. Concurrent edits can move rows across that boundary between requests. Refresh by ID and version when reconciling changes. Separate page requests do not provide a frozen export snapshot.
+
+For a [live list](LIVE_UPDATES.md#live-pages), the browser can send `includeRuleStates: true` in `POST /api/web/records/{object}/query` with explicit `fields` and a continuation `cursor`. Repeat the selection, order and projection of the live page. The server uses the same rule evaluation for the projected fields and keeps auxiliary rule inputs out of the response. The option applies only to browser list continuations. Integration requests, searches through the search endpoint, source and candidate queries, counts and nested selections reject it.
 
 ## Related display fields
 
@@ -360,7 +368,7 @@ Selection reserves nothing. On save the server checks the proposed graph again, 
 
 ### Choosing a board before saving a task
 
-The browser can preview [board eligibility](GO_TASKS.md) after changing a task's list, parent or type. Only `POST /api/web/records/TaskBoard/query` with `candidateField: "board"` and a Task source accepts `source.taskPlacement`. For example, a user moving a saved task to another list can clear the parent and keep the existing task type.
+The browser can preview [board and assignee eligibility](GO_TASKS.md#visibility-and-assignments) after changing a task's list, parent or type. With a Task source, `source.taskPlacement` is accepted by `POST /api/web/records/TaskBoard/query` for `candidateField: "board"` and `POST /api/web/records/User/query` for `candidateField: "assignee"`. An integration can query candidates for a saved task using its stored placement. For example, a user moving a saved task to another list can clear the parent and keep the existing task type.
 
 ```json
 {
@@ -378,7 +386,7 @@ The browser can preview [board eligibility](GO_TASKS.md) after changing a task's
 
 Send changed links only. Each of `listId`, `parentTaskId` and `taskTypeId` accepts a UUID or `null` to clear the link. Omit the placement entirely if nothing changed. Include `source.draftRevision` for a draft. When creating a task from a CRM record, the draft may use `taskPlacement.taskContext` with the record's `object` and `id` instead of `listId` and `parentTaskId`. The server checks access to the record and resolves its existing root without creating one.
 
-The server checks permission to change proposed links and read their targets. The proposal only scopes board candidates. The saved row, private draft and `$source` values remain unchanged. Restart pagination after a placement change. Saving the task rechecks its destination.
+The server checks permission to change proposed links and read their targets. The proposal only scopes board or assignee candidates. The saved row, private draft and `$source` values remain unchanged. Restart pagination after a placement change. Saving the task rechecks its destination and assignment.
 
 ## Filter candidates using the open card
 
@@ -474,11 +482,15 @@ An empty page still has an end frame. Only advance after receiving that frame. F
 
 ## Global search
 
-Send `{"search":"invoice","limit":5}` to either search route. The title substring in `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
+Send `{"search":"invoice","limit":5}` to either search route. The literal substring in `search` follows the rules above. For a page, the optional `limit` (1–200, default 50) applies across all objects. Pages accept `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
 
-Both routes require a searchable, permitted title. `POST /api/web/search` includes `Task` alongside ordinary objects and skips other [service-only objects](#object-catalog-and-row-actions). Each request checks module, object, row and title access, including [private list visibility](GO_TASKS.md#visibility-and-assignments), before applying the shared limit. `POST /api/v1/search` excludes all service-only objects from title results. A [query for one object](#query-one-object) can still match a service object's title on either route.
+Title matches on both routes require a searchable, permitted title. `POST /api/web/search` includes `Task` alongside ordinary objects and skips other [service-only objects](#object-catalog-and-row-actions). Each request checks module, object, row, field and attribute access, including [private list visibility](GO_TASKS.md#visibility-and-assignments), before matching and projecting rows. `POST /api/v1/search` searches only titles and excludes all service-only objects from title results. A [query for one object](#query-one-object) can still match a service object's title on either route.
 
-Results are ordered by object key and then ID. Each `items[].row` contains the ID, version and only the title in `values`. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it with current permissions.
+Browser text search returns title matches across objects first, followed by [selected content matches](QUERIES.md#content-matching). Within each pass rows are ordered by object key and then ID. Each record appears once. Only a content match includes `items[].snippet`, for example `{"before":"Pay ","match":"Invoice","after":" by Friday"}`. Render these three strings as plain text, highlighting the middle one. Context on either side is limited to 48 characters plus an ellipsis where truncated. Markup and link destinations do not participate in matching.
+
+In browser global search, phone values, including phone titles, match with or without spaces, dots, dashes and parentheses. For example, `202 555-0129` matches `+12025550129` with `before` set to `+1` and `match` set to `2025550129` for a content hit. A complete international number can start with `00` in place of `+`. Other fields retain literal substring matching. An automatic number includes its prefix, padding and suffix. A match in multiple contacts returns one excerpt from the first matching value.
+
+Each `items[].row` contains the ID, version and the readable title in `values`. The title can be absent when only another field was readable. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it with current permissions.
 
 ```json
 {
@@ -496,19 +508,41 @@ Results are ordered by object key and then ID. Each `items[].row` contains the I
 }
 ```
 
-Title search returns JSON without total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.
+An ungrouped text search returns JSON without a total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.
+
+### Browser result pages
+
+Only `POST /api/web/search` accepts `group`. Supply either `search` or [`tag`](#system-tag-lookup). The sidebar uses `all` for suggestions. Submitting a [full search](CLIENT_RUNTIME.md#search-favorites-and-notifications) requests a single snapshot.
+
+```json
+{"search":"invoice","group":"snapshot","includeAvatar":false,"includeCover":false}
+```
+
+**Snapshot.** Set `includeAvatar` to `false` and omit `includeCover` or set it to `false`. Omit `object`, `offset`, `limit` and `cursor`. The JSON response contains every authorized match in `items`, including tasks, with `updatedAt` when readable. The counts in `totals.records` and `totals.tasks` cover exactly those items. There is no continuation. The [server](QUERIES.md#selection-and-projection) reads the entire selection in one transaction. If the encoded response exceeds 100 MiB, the request fails with HTTP 413 before any rows are sent. Narrow the search and submit it again.
+
+**Pages.** The `all`, `records` and `tasks` groups still support counted pages. For example, this request retrieves the fifth page of invoices.
+
+```json
+{"search":"invoice","group":"records","object":"Invoice","offset":200,"limit":50,"includeAvatar":false}
+```
+
+For national input, both snapshots and grouped text pages can include `phone` alongside the original `search`, for example `{"group":"all","search":"8 (495) 123-45-67","phone":"+74951234567"}`. The caller interprets the input with the [workspace phone region](PREFERENCES.md#phone-regions). The server requires a phone-like query and an [international number](FIELD_VALUES_GO.md#international-phone-numbers) and uses that form only for phone values. Tagged searches, object queries and the public API reject this option.
+
+The optional `object` restricts only the `records` group and must be a valid object key other than `Task`. The other groups reject this option. A hidden or unknown object contributes no rows. Each response includes `totals`, for example `{"records":243,"tasks":2}`. These are exact counts before the page boundary. Filtering records leaves the task count unchanged. The table groups request `updatedAt` alongside the title in `row.values`. The usual field and attribute grants apply independently to the date.
+
+The zero-based `offset` ranges from 0 to 2147483647 and defaults to 0. Each page follows the same ordering as the corresponding ungrouped search. If the 4 MiB budget cuts a page short, advance by the number of rows received until the corresponding total is reached. For `all`, use the sum of both totals. One oversized item yields HTTP 413. Grouped requests reject `cursor`. See [selection and projection](QUERIES.md#selection-and-projection) for snapshot boundaries.
 
 ### System tag lookup
 
 For a [system tag](FIELD_VALUES_GO.md#system-tags), send `{"tag":"Urgent"}` to `POST /api/v1/search`. Matching uses the whole name or translation and ignores case. An unknown name returns an empty result without creating a tag. Use `{"filter":{"field":"tags","op":"contains","value":"Urgent"}}` with `POST /api/v1/records/{object}/query` to restrict the search to one object.
 
-The browser uses `POST /api/web/search` with the exact internal key. Both endpoints reject a request combining `search` and `tag`. A browser example follows.
+The browser uses `POST /api/web/search` with the exact internal key. Both endpoints reject a request combining `search` and `tag`. The [results page](CLIENT_RUNTIME.md#search-favorites-and-notifications) requests [one snapshot](#browser-result-pages) for tagged records and tasks.
 
 ```json
-{"tag":"client","limit":200,"includeAvatar":false,"includeCover":false}
+{"tag":"client","group":"snapshot","includeAvatar":false,"includeCover":false}
 ```
 
-Results use the same `items` structure, object and ID order, image options and limit as title search. Tag lookup includes records from dedicated workspaces such as Tasks under the same module, object and row permissions as a direct query. The user must also have permission to filter by the tags on that row. The row can appear with an empty `values` object when access to the title is restricted. If the response includes `nextCursor`, repeat the request with its value as `cursor`. Continue until `nextCursor` is absent. A page may end early at the 4 MiB result budget. A single oversized item yields HTTP 413.
+Ungrouped results use the same `items` structure, object and ID order, image options and limit as title search. Tag lookup includes records from dedicated workspaces such as Tasks under the same module, object and row permissions as a direct query. The user must also have permission to filter by the tags on that row. The row can appear with an empty `values` object when access to the title is restricted. If the response includes `nextCursor`, repeat the request with its value as `cursor`. Continue until `nextCursor` is absent. A page may end early at the 4 MiB result budget. A single oversized item yields HTTP 413.
 
 ## Errors before streaming
 
@@ -533,6 +567,6 @@ Use the error code for decisions and a localized explanation for the user. A 400
 | 403 | Insufficient access or browser origin/CSRF failure. Check the caller and the request context. |
 | 404 / 405 | Unknown resource or unsupported method. Check the route and object key. |
 | 409 | A browser source draft changed, a saved view or preferences version is stale, or creation would exceed the saved view limit. |
-| 413 | Request, projected row, continuation or search results exceed a size limit. Reduce the body, projection, size of sort values or global result limit as applicable. Fields are never silently truncated. |
+| 413 | Request, projected row, continuation or search results exceed a size limit. Reduce the body, projection, size of sort values or page limit as applicable. Narrow the search for a smaller snapshot. Fields are never silently truncated. |
 | 415 | Expected application/json input, even when requesting NDJSON output. |
 | 503 | Authentication or record storage unavailable. Retry once service is restored. |

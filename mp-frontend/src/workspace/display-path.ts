@@ -23,6 +23,11 @@ export function displayProjection(keys: readonly string[], schema?: Pick<Schema,
   return { fields, ...relatedFields.length && { relatedFields } }
 }
 
+export function displayAttributes(key: string, field: FieldInfo) {
+  if (field.schedule) return Object.values(field.schedule).filter((part): part is string => !!part)
+  return field.multiple || !field.attributes.length ? [key] : field.attributes.map(attribute => attribute.key)
+}
+
 export function displayValues(row: Pick<RecordRow, 'values' | 'relatedValues' | 'ruleStates'>, key: string, field?: FieldInfo) {
   const values = key.includes('.') ? row.relatedValues ?? {} : row.values
   if (!field?.schedule || !row.ruleStates) return values

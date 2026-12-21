@@ -14,6 +14,7 @@ export type Command = {
   tone?: 'danger'
   separatorBefore?: boolean
   disabled?: boolean
+  hint?: string
   onClick: () => void
 }
 
@@ -28,13 +29,18 @@ function Entries({ items, row }: { items: readonly ActionMenuEntry[]; row: strin
   return items.map(item => (
     <Fragment key={item.id}>
       {item.separatorBefore && <Menu.Separator className="my-1 h-px bg-divider" />}
-      {'content' in item ? item.content : <Menu.Item disabled={item.disabled} onClick={item.onClick}
-        className={item.tone === 'danger' ? row + ' text-danger' : row}>
-        {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
-        <span className="truncate">{item.label}</span>
-      </Menu.Item>}
+      {'content' in item ? item.content : <CommandItem item={item} row={row} />}
     </Fragment>
   ))
+}
+
+function CommandItem({ item, row }: { item: Command; row: string }) {
+  const entry = <Menu.Item disabled={item.disabled} onClick={item.onClick}
+    className={item.tone === 'danger' ? row + ' text-danger' : row}>
+    {item.icon && <span aria-hidden className="shrink-0">{item.icon}</span>}
+    <span className="truncate">{item.label}</span>
+  </Menu.Item>
+  return item.hint ? <Hint content={item.hint} trigger={entry} /> : entry
 }
 
 export function ActionSubmenu({ label, items, disabled, icon }: {

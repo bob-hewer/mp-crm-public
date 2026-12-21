@@ -46,6 +46,9 @@ func (s Subscription) Valid() bool {
 		return s.ID == "" && s.After == nil && s.Query == nil
 	}
 	if q := s.Query; q != nil {
+		if q.LiveList && (s.ID != "" || q.LiveOffset != 0 || q.Cursor != "") {
+			return false
+		}
 		if q.LiveOffset < 0 || q.LiveOffset > 1<<31-1 || q.LiveOffset != 0 && (s.ID != "" || q.Cursor != "") {
 			return false
 		}
@@ -62,7 +65,21 @@ func (s Subscription) Valid() bool {
 		(s.After == nil || *s.After >= 0 && *s.After <= MaxSafeInteger)
 }
 
+// SettingsSource cannot collide with a catalog object key. It only wakes
+// personal subscriptions, never every open table for a menu preference.
+const SettingsSource = "@settings"
+
+// LiveSettings is compared on the server. No document, owner, or revision
+// number of another account is broadcast.
+type LiveSettings struct {
+	Theme, Workspace, Views [2]int64
+	Layout, Tags, Profile   int64
+	TaskLists               int64
+	Tasks                   [3]int64 // Record journal, shared CRM links and the subscriber's read receipts.
+}
+
 type LiveState struct {
+	Settings  LiveSettings
 	Window    *LiveWindow `json:"-"`
 	Cursor    int64
 	Changes   []RecordChange

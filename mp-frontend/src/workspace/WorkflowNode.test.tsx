@@ -336,18 +336,53 @@ it('uses the selected board’s columns instead of statuses and resets incompati
   expect(saved().delivery).toBeUndefined()
 })
 
+it.each([
+  { events: ['update'], fields: ['status'] },
+  { conditions: [{ events: ['update'], fields: ['status'] }, { events: ['relate'] }] },
+])('selects HTTP fields independently of the trigger and sends only the active mode %#', async trigger => {
+  const { saved, definition } = mount({ kind: 'http', destination: record, with: { note: { ref: 'input.note' } } },
+    undefined, first => ({ start: 'first', nodes: { first }, trigger }))
+  await click('combobox', 'Request body')
+  await click('option', 'Selected fields (JSON)')
+  await click('combobox', 'Fields to send')
+  await click('option', 'Budget')
+  await userEvent.keyboard('{Escape}')
+  expect(saved()).toEqual({ kind: 'http', destination: record, http: { bodyMode: 'fields', bodyFields: ['quantity'] } })
+  expect(definition().trigger).toEqual(trigger)
+  await click('combobox', 'Request body')
+  await click('option', 'Changes only (JSON)')
+  expect(saved().http).toEqual({ bodyMode: 'changes' })
+  await click('combobox', 'Request body')
+  await click('option', 'Entire record (JSON)')
+  expect(saved().http).toEqual({ bodyMode: 'record' })
+  await click('combobox', 'Request body')
+  await click('option', 'Selected fields (JSON)')
+  expect(saved().http?.bodyFields).toEqual(['quantity'])
+})
+
+it('offers full or selected HTTP fields for a record button without a changes option', async () => {
+  const { saved } = mount({ kind: 'http', destination: record }, undefined, first =>
+    ({ start: 'first', nodes: { first }, placements: ['button'] }))
+  await click('combobox', 'Request body')
+  expect(screen.getAllByRole('option').map(item => item.textContent)).toEqual([
+    'No body', 'Custom body', 'Entire record (JSON)', 'Selected fields (JSON)',
+  ])
+  await click('option', 'No body')
+  expect(saved()).toEqual({ kind: 'http', destination: record, http: { bodyMode: 'none' } })
+})
+
 it('keeps the HTTP body modes exclusive while reusing the destination and request headers', async () => {
   const { saved } = mount({ kind: 'http', destination: record, with: { note: { ref: 'input.note' } } })
   fill('Timeout in seconds (1–8)', '3')
   await click('combobox', 'Add HTTP header')
   await click('option', 'Content-Language')
   fill('Content-Language', 'en-US')
-  await click('combobox', 'Request body')
+  await click('combobox', 'Body format')
   await click('option', 'Entire JSON value')
   fill('JSON value', '["A","B"]')
   const http = { timeoutSeconds: 3, headers: { 'Content-Language': { literal: 'en-US' } } }
   expect(saved()).toEqual({ kind: 'http', destination: record, http: { ...http, body: { literal: ['A', 'B'] } } })
-  await click('combobox', 'Request body')
+  await click('combobox', 'Body format')
   await click('option', 'JSON properties')
   expect(saved()).toEqual({ kind: 'http', destination: record, http, with: { note: { ref: 'input.note' } } })
 })
@@ -371,6 +406,8 @@ it('keeps direct requests isolated from signed subscriptions and restores each m
   fill('HTTP header', 'X-Workflow-Trace')
   fill('Header value', 'review')
   await click('combobox', 'Request body')
+  await click('option', 'Custom body')
+  await click('combobox', 'Body format')
   await click('option', 'JSON properties')
   fill('JSON key', 'invoice-name')
   fill('Property value', 'Draft')
@@ -435,6 +472,9 @@ it('publishes a service field with external access off by default and binds it t
   })
   await click('button', 'New service field')
   fireEvent.click(screen.getByText('For integrations'))
+  fill('Service field key', 'assigneeName')
+  expect(screen.getByRole('button', { name: 'Create service field' })).toBeDisabled()
+  expect(screen.getByRole('alert')).toHaveTextContent('Invalid field key')
   fill('Service field key', 'marker')
   expect(screen.getByRole('switch', { name: 'Publish in the external API' })).not.toBeChecked()
   await click('button', 'Create service field')
@@ -442,4 +482,41 @@ it('publishes a service field with external access off by default and binds it t
   expect(submitted).toEqual([{ object: 'Note', revision: 'r0', key: 'marker', type: 'short_text', publishExternal: false }])
   fill('marker', 'ready')
   expect(saved().commands?.[0].values).toEqual({ marker: { literal: 'ready' } })
+})
+
+it('spaces signed HTTP requests only while rate limiting is enabled', async () => {
+  const { saved } = mount({ kind: 'http', destination: record })
+  const limit = screen.getByRole('switch', { name: 'Rate limit' })
+  expect(limit).not.toBeChecked()
+  expect(screen.queryByRole('textbox', { name: 'Requests' })).toBeNull()
+  await userEvent.click(limit)
+  fill('Requests', '8')
+  await click('combobox', 'Period')
+  await click('option', 'Hour')
+  expect(saved().http?.rateLimit).toEqual({ requests: 8, period: 'hour' })
+  await userEvent.click(limit)
+  expect(screen.queryByRole('combobox', { name: 'Period' })).toBeNull()
+  expect(saved().http?.rateLimit).toBeUndefined()
+})
+
+it('batches selected records independently of the HTTP rate limit', async () => {
+  const { saved } = mount({ kind: 'http', destination: record }, undefined, first =>
+    ({ start: 'first', nodes: { first }, placements: ['button'], scope: 'selection' }))
+  const batch = screen.getByRole('switch', { name: 'Batch delivery' })
+  expect(batch).not.toBeChecked()
+  expect(batch).toBeDisabled()
+  expect(screen.queryByRole('textbox', { name: 'Batch size' })).toBeNull()
+  await click('combobox', 'Request body')
+  expect(screen.queryByRole('option', { name: 'Changes only (JSON)' })).toBeNull()
+  await click('option', 'Entire record (JSON)')
+  await userEvent.click(batch)
+  fill('Batch size', '12')
+  expect(saved().http).toEqual({ bodyMode: 'record', batchSize: 12 })
+  await userEvent.click(screen.getByRole('switch', { name: 'Rate limit' }))
+  await userEvent.click(batch)
+  expect(saved().http).toEqual({ bodyMode: 'record', rateLimit: { requests: 1, period: 'second' } })
+  await userEvent.click(batch)
+  await click('combobox', 'Request body')
+  await click('option', 'No body')
+  expect(saved().http).toEqual({ bodyMode: 'none', rateLimit: { requests: 1, period: 'second' } })
 })

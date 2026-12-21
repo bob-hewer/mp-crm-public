@@ -1,8 +1,9 @@
 import { IconCalendarTime, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useRef, useState } from 'react'
+import { useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { RecordRequestError, recordRow, request, type RecordRow } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
+import type { CardCommandSlot } from '../ui/card/CardCommandRow'
 import { CalendarControl } from '../ui/CalendarControl'
 import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
@@ -11,12 +12,14 @@ import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { useBookingAccess } from './useBookingAccess'
 import { BookingDialog } from './BookingDialog'
 import { Lifecycle } from './Trash'
 import { relatedRows } from './booking-model'
 import { resourcePage } from './calendar-model'
 import { useInputLabels } from './input-labels'
 import { usePlanningLabels } from './planning-labels'
+import { PreferencesContext } from './preferences'
 import { isWipOnly, resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { dailyLoad, hourRange, loadInterval, minuteText, resourceWeek } from './resource-hours'
 import { capabilities, quiet, schemaQuery, useLabels, useSubject } from './runtime'
@@ -29,20 +32,24 @@ const names = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday
 const daysOfWeek = names.map((key, index) => ({ key, day: index + 1 }))
 const dayValues = daysOfWeek.map(({ day }) => String(day))
 
-export function ResourceSchedule(props: Props) {
+export function ResourceSchedule({ children, ...props }: Props & { children: (slot?: CardCommandSlot) => ReactNode }) {
   const { t } = usePlanningLabels(props.dark)
   const { action } = useLabels(props.dark)
   const subject = useSubject()
   const catalog = useQueryClient().getQueryData<{ items: CatalogItem[] }>(['crm', 'catalog', subject])
   const hours = catalog?.items.find(item => item.object === hoursObject && item.actions.includes('read'))
-  const capacity = catalog?.items.some(item => item.object === 'Occupancy' && item.actions.includes('read'))
+  const capacity = useBookingAccess() && !props.row.bookingRestricted
   const linked = !!(hours || capacity) && !!sectionIdOf(props.row)
   const sections = useResourceSections(props.csrfToken, linked)
   const [open, show] = useState(false)
-  if (!hours && !capacity || linked && sections.isPending || isWipOnly(props.row, sections.data)) return null
+  if (!hours && !capacity || linked && sections.isPending || isWipOnly(props.row, sections.data)) return children()
+  const command = { id: 'hours', label: t('availability'), icon: <IconCalendarTime />, disabled: props.disabled, onClick: () => show(true) }
   return <>
-    <ButtonControl label={t('availability')} iconOnly appearance={action} leading={<IconCalendarTime />}
-      onClick={() => show(true)} disabled={props.disabled} />
+    {children({
+      commands: [command],
+      control: <ButtonControl label={command.label} iconOnly appearance={action} leading={command.icon}
+        onClick={command.onClick} disabled={command.disabled} />,
+    })}
     {open && <Schedule {...props} sections={sections.data} hours={hours} capacity={!!capacity} close={() => show(false)} />}
   </>
 }
@@ -56,14 +63,15 @@ function Schedule({ hours, capacity, sections, close, ...props }: Props & {
   const [booking, reserve] = useState(false)
   const [offset, setOffset] = useState(0)
   const zone = row.values.timeZone
+  const { firstDayOfWeek } = useContext(PreferencesContext)
   const week = useMemo<Week | undefined>(() => {
     if (typeof zone !== 'string' || row.ruleStates?.timeZone?.visible === false) return
     try {
-      return { zone, days: resourceWeek(zone, offset) }
+      return { zone, days: resourceWeek(zone, offset, new Date(), firstDayOfWeek) }
     } catch {
       return
     }
-  }, [zone, row.ruleStates?.timeZone?.visible, offset])
+  }, [zone, row.ruleStates?.timeZone?.visible, offset, firstDayOfWeek])
   const client = useQueryClient()
   const title = t('availability') + ' · ' + resourceName(row, sections)
   return <FieldSet usage="admin" layout="tile">

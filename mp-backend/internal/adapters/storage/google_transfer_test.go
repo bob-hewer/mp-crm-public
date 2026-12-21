@@ -125,12 +125,22 @@ func TestGoogleDriveServiceAccountTransfersThroughRclone(t *testing.T) {
 	if err != nil {
 		t.Skip("requires rclone executable")
 	}
-	t.Run("legacy", func(t *testing.T) { checkGoogleRoundTrip(t, binary, objectKey) })
-	t.Run("record", func(t *testing.T) { checkGoogleRoundTrip(t, binary, recordKey) })
-	t.Run("marker", func(t *testing.T) { checkGoogleRoundTrip(t, binary, markerKey) })
+	t.Run("legacy", func(t *testing.T) { checkGoogleRoundTrip(t, binary, objectKey, "") })
+	t.Run("record", func(t *testing.T) { checkGoogleRoundTrip(t, binary, recordKey, "") })
+	t.Run("marker", func(t *testing.T) { checkGoogleRoundTrip(t, binary, markerKey, "") })
 }
 
-func checkGoogleRoundTrip(t *testing.T, binary, key string) {
+func TestGoogleDriveOAuthTransfersThroughRclone(t *testing.T) {
+	binary, err := exec.LookPath("rclone")
+	if err != nil {
+		t.Skip("requires rclone executable")
+	}
+	for _, scope := range []string{"drive", "drive.file"} {
+		t.Run(scope, func(t *testing.T) { checkGoogleRoundTrip(t, binary, recordKey, scope) })
+	}
+}
+
+func checkGoogleRoundTrip(t *testing.T, binary, key, oauthScope string) {
 	c := storage.Config{Type: "google_drive", Options: googleOptions(t)}
 	content := "Drive fixture\x00"
 	if key == markerKey {
@@ -186,6 +196,19 @@ func checkGoogleRoundTrip(t *testing.T, binary, key string) {
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "GET" && r.URL.Path == "/drive/v3/files":
 			q := r.URL.Query().Get("q")
+			// Even an account-wide grant must stay rooted at the selected ID.
+			withinRoot := false
+			for i := 0; i <= created; i++ {
+				if strings.Contains(q, "'"+folderAtDepth(i)+"' in parents") {
+					withinRoot = true
+					break
+				}
+			}
+			if !withinRoot || strings.Count(q, " in parents") != 1 {
+				t.Error("listed outside the selected Drive folder")
+				http.Error(w, "invalid parent", 400)
+				return
+			}
 			files := []any{}
 			for i, dir := range dirs[:created] {
 				if strings.Contains(q, "'"+folderAtDepth(i)+"' in parents") && (!strings.Contains(q, "name=") || strings.Contains(q, "'"+dir+"'")) {
@@ -261,6 +284,22 @@ func checkGoogleRoundTrip(t *testing.T, binary, key string) {
 		}
 	}))
 	driver := GoogleDrive{}
+	if oauthScope != "" {
+		c.OAuth = true
+		delete(c.Options, "service_account_credentials")
+		c.Options["refresh_token"] = "offline"
+		c.Options["user_id"] = "1001"
+		driver.OAuth = func(string) (string, string, bool) { return "client", "secret", true }
+		driver.transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() != googleTokenEndpoint || r.FormValue("refresh_token") != "offline" || r.Form.Has("scope") {
+				t.Fatal("wrong OAuth refresh")
+			}
+			mu.Lock()
+			tokens++
+			mu.Unlock()
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"fixture-token","expires_in":3600,"token_type":"Bearer","scope":"https://www.googleapis.com/auth/` + oauthScope + `"}`)), Request: r}, nil
+		})
+	}
 	if key == markerKey {
 		checkRemoteMarker(t, &driver, c)
 		mu.Lock()

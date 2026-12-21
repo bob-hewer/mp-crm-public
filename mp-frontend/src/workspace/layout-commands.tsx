@@ -2,9 +2,8 @@ import { Button } from '@base-ui/react/button'
 import { IconArrowBackUp, IconCheck, IconLayoutDashboard } from '@tabler/icons-react'
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ButtonControl } from '../ui/ActionControls'
-import type { AvatarValue } from '../ui/ControlAvatar'
 import { popupSurface } from '../ui/control-portal'
-import { profileAction, ShellAction } from '../ui/shell/ShellChrome'
+import { profileAction } from '../ui/shell/ShellChrome'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { useLabels } from './runtime'
 import { useDraftGuard } from '../unsaved'
@@ -21,13 +20,11 @@ type Commands = {
   canSave: boolean
 }
 
-// A docked card can stay mounted under a linked record dialog.
-export const LayoutCommandHost = createContext<'panel' | 'dialog' | 'covered'>('panel')
-type Active = Commands & { host: 'panel' | 'dialog' }
-const Register = createContext<((commands?: Active) => void) | undefined>(undefined)
-const Current = createContext<{ commands?: Active; avatar?: AvatarValue }>({})
-type WorkspaceCommands = Commands & { menu: boolean }
-type ProviderProps = { children: ReactNode; avatar?: AvatarValue; suspended?: boolean }
+// Only the foreground card supplies the current tab and button state.
+export const LayoutCommandHost = createContext<'panel' | 'covered'>('panel')
+const Register = createContext<((commands?: Commands) => void) | undefined>(undefined)
+const Current = createContext<Commands | undefined>(undefined)
+type ProviderProps = { children: ReactNode; suspended?: boolean }
 
 export function WorkspaceLayouts({ admin, csrfToken, navigation, ...props }: ProviderProps & {
   admin: boolean; csrfToken: string; navigation?: ReturnType<typeof useNavigation>['commands']
@@ -46,8 +43,8 @@ export function WorkspaceLayouts({ admin, csrfToken, navigation, ...props }: Pro
     navigation?.cancel()
     layouts.cancel()
   }
-  const workspace: WorkspaceCommands = {
-    editing, menu: !!navigation, disabled: saving || !!navigation?.disabled,
+  const workspace: Commands = {
+    editing, disabled: saving || !!navigation?.disabled,
     canSave: admin && layouts.valid && (navigation?.canSave ?? true),
     start() { configure(true); navigation?.start() },
     cancel: finish,
@@ -69,45 +66,33 @@ export function WorkspaceLayouts({ admin, csrfToken, navigation, ...props }: Pro
       }
     },
   }
-  return <LayoutDraftsContext.Provider value={{ ...layouts, saving }}>
-    <LayoutCommandsProvider {...props} workspace={workspace} />
+  return <LayoutDraftsContext.Provider value={{ ...layouts, editing: admin && editing, saving }}>
+    <LayoutCommandsProvider {...props} workspace={admin ? workspace : undefined} />
   </LayoutDraftsContext.Provider>
 }
 
-export function LayoutCommandsProvider({ children, avatar, suspended, workspace }: ProviderProps & {
-  workspace?: WorkspaceCommands
+export function LayoutCommandsProvider({ children, suspended, workspace }: ProviderProps & {
+  workspace?: Commands
 }) {
-  const [card, register] = useState<Active>()
-  const panel = card?.host === 'panel' ? card : undefined
-  // A card opened later joins the current session. A linked record dialog
-  // keeps a separate focus scope and independent save button.
-  useLayoutEffect(() => {
-    if (workspace?.editing && panel && !panel.editing && !panel.disabled && !workspace.disabled && !suspended) panel.start()
-  }, [workspace?.editing, workspace?.disabled, panel, suspended])
-  const active = workspace && (workspace.menu || panel || workspace.editing)
-  const commands: Active | undefined = !active || card?.host === 'dialog' ? suspended ? undefined : card : {
-    host: 'panel',
-    editing: workspace.editing,
-    disabled: !!suspended || workspace.disabled || !!panel?.disabled,
-    canSave: workspace.canSave && (!panel?.editing || panel.canSave),
-    start() { workspace.start(); panel?.start() },
-    cancel() { workspace.cancel(); if (panel?.editing) panel.cancel() },
-    async save() {
-      if (await workspace.save() === false) return false
-      if (panel?.editing) panel.cancel()
-      return true
-    },
-  }
+  const [card, register] = useState<Commands>()
+  // The workspace owns the session, including draft and linked dialogs.
+  // A standalone card can still own its own commands without the shell.
+  const commands: Commands | undefined = workspace ? {
+    ...workspace,
+    disabled: !!suspended || workspace.disabled || !!card?.disabled,
+    canSave: workspace.canSave && (!card?.editing || card.canSave),
+    start() { workspace.start(); card?.start() },
+  } : suspended ? undefined : card
   return <Register.Provider value={register}>
-    <Current.Provider value={{ commands, avatar }}>{children}</Current.Provider>
+    <Current.Provider value={commands}>{children}</Current.Provider>
   </Register.Provider>
 }
 
 export function LayoutToolbar({ dark }: { dark: boolean }) {
-  const { commands } = useContext(Current)
+  const commands = useContext(Current)
   const layouts = useContext(LayoutDraftsContext)
   const { t, problem } = useLabels(dark)
-  if (commands?.host !== 'panel' || !commands.editing) return null
+  if (!commands?.editing) return null
   return <div data-shell="layout" role="group" aria-label={t('layoutSettings')} className={`rounded-lg p-1 ${popupSurface}`}>
     {layouts && (!layouts.valid || layouts.publish.isError) && <Alert dark={dark} tone="error"
       title={layouts.publish.isError ? problem(layouts.publish.error) : t('layoutInvalid')} />}
@@ -117,7 +102,7 @@ export function LayoutToolbar({ dark }: { dark: boolean }) {
 
 export function useLayoutCommands(commands?: Commands) {
   const register = useContext(Register)
-  const active = useContext(Current).commands
+  const active = useContext(Current)
   const host = useContext(LayoutCommandHost)
   // Only button state needs to propagate. Each click uses the latest committed
   // working copy even if a drag or rename left the button states unchanged.
@@ -127,7 +112,7 @@ export function useLayoutCommands(commands?: Commands) {
   useLayoutEffect(() => {
     if (!register || host === 'covered' || editing === undefined) return
     register({
-      host, editing, disabled: !!disabled, canSave: !!canSave,
+      editing, disabled: !!disabled, canSave: !!canSave,
       start: () => latest.current?.start(),
       cancel: () => latest.current?.cancel(),
       save: () => latest.current?.save(),
@@ -135,14 +120,13 @@ export function useLayoutCommands(commands?: Commands) {
     return () => register(undefined)
   }, [register, host, editing, disabled, canSave])
   // The card tab menu and the account menu must start the same session.
-  return active?.host === host ? active : commands
+  return host === 'covered' ? undefined : active ?? commands
 }
 
 export function LayoutSettings({ close }: { close?: () => void }) {
-  const { commands } = useContext(Current)
-  const host = useContext(LayoutCommandHost)
+  const commands = useContext(Current)
   const { t } = useLabels(false)
-  if (!commands || commands.host !== host || commands.editing) return null
+  if (!commands || commands.editing) return null
   return <Button className={profileAction + ' data-disabled:opacity-50'} disabled={commands.disabled}
     onClick={() => { close?.(); commands.start() }}>
     <IconLayoutDashboard aria-hidden className="size-icon-md" />{t('layoutSettings')}
@@ -150,24 +134,12 @@ export function LayoutSettings({ close }: { close?: () => void }) {
 }
 
 export function LayoutActions({ dark }: { dark: boolean }) {
-  const { commands, avatar } = useContext(Current)
-  const host = useContext(LayoutCommandHost)
+  const commands = useContext(Current)
   const { action, primary, i18n } = useLabels(dark)
   const labels = useShellLabels(i18n.locale === 'ru' ? 'ru' : 'en')
-  if (!commands || commands.host !== host) return null
-  // The shell avatar is outside the dialog's focus scope.
-  if (!commands.editing) return host === 'dialog' ? (
-    <div className="flex [--header-control:var(--spacing-control-sm)] [--header-glyph:var(--spacing-icon-sm)]">
-      <ShellAction action="account" t={labels} avatar={avatar}>
-        {close => <LayoutSettings close={close} />}
-      </ShellAction>
-    </div>
-  ) : null
-  // Dialog actions share the header with record navigation. The sidebar has its own width.
-  const compact = host === 'dialog'
-    ? '@min-[24rem]:[&>span]:hidden @max-[24rem]:w-control-xs @max-[24rem]:gap-0! @max-[24rem]:px-0! @max-[24rem]:text-[0px]!'
-    : '@min-[13rem]:[&>span]:hidden @max-[13rem]:w-control-sm @max-[13rem]:gap-0! @max-[13rem]:px-0! @max-[13rem]:text-[0px]!'
-  return <div data-layout-actions="" className={`flex shrink-0 items-center gap-1 ${host === 'panel' ? '@max-[6rem]:flex-col' : ''}`}>
+  if (!commands?.editing) return null
+  const compact = '@min-[13rem]:[&>span]:hidden @max-[13rem]:w-control-sm @max-[13rem]:gap-0! @max-[13rem]:px-0! @max-[13rem]:text-[0px]!'
+  return <div data-layout-actions="" className="flex shrink-0 items-center gap-1 @max-[6rem]:flex-col">
     <ButtonControl label={labels('cancel')} leading={<IconArrowBackUp />} className={compact} appearance={action}
       disabled={commands.disabled} onClick={commands.cancel} />
     <ButtonControl label={labels('save')} leading={<IconCheck />} className={compact} appearance={primary}

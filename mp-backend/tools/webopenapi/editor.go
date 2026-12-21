@@ -9,12 +9,15 @@ const shareViewPath = "/records/{object}/views/{id}/share"
 func editorEndpoints() []endpoint {
 	return []endpoint{
 		{"POST", shareViewPath, "Send an independent copy of a personal view to another active user", "204", "ShareView"},
+		{"GET", "/admin/metadata/catalogs", "Read option catalogs and the publication revision", "200", ""},
+		{"GET", "/admin/metadata/localization", "Read object and field captions for translation", "200", ""},
+		{"PUT", "/admin/metadata/localization", "Save translations without exporting the object source", "200", "TranslationChange"},
 		{"PUT", "/admin/metadata/catalogs", "Publish a standalone option catalog at the observed metadata revision", "200", "CatalogChange"},
 		{"POST", "/admin/metadata/preview", "Compile an object batch and inspect protected manager views before publication", "200", "PreviewDefinitions"},
 		{"GET", layoutPath, "Read a shared layout and its authorized field dependencies", "200", ""},
 		{"PUT", layoutPath, "Publish a layout against the displayed layout version and catalog revision", "200", "EditorLayout"},
 		{"DELETE", layoutPath, "Remove one version of a layout", "204", ""},
-		{"POST", "/records/{object}/{id}/validate", "Check a proposed update without saving", "200", "UpdateRecord"},
+		{"POST", "/records/{object}/{id}/validate", "Check a proposed update without saving", "200", "ValidateRecord"},
 		{"POST", "/records/{object}/drafts/{id}/validate", "Check edits to a private draft without changing its revision", "200", "CheckDraft"},
 		{"POST", relationEditPath + "/validate", "Check additions and removals together without changing membership", "200", "MembershipDelta"},
 		{"POST", relationEditPath + "/delta", "Apply additions and removals atomically", "200", "MembershipDelta"},
@@ -39,7 +42,11 @@ func editorParameters(r endpoint, params []any, success, responses obj) []any {
 			success["content"] = jsonContent(ref("MetadataManager"))
 		}
 		return params
-	case "/admin/metadata/catalogs":
+	case "/admin/metadata/catalogs", "/admin/metadata/localization":
+		if r.method == "GET" {
+			success["content"] = jsonContent(ref("MetadataManager"))
+			break
+		}
 		success["content"] = jsonContent(obj{"type": "object", "properties": obj{"revision": obj{"type": "string"}}, "required": []string{"revision"}})
 	case "/admin/metadata/preview":
 		success["content"] = jsonContent(ref("MetadataPreview"))
@@ -72,9 +79,20 @@ func extendEditorSchemas(s map[string]obj) {
 	object := func(properties obj, required ...string) obj {
 		return obj{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 	}
+	// POST /validate uses the editor inputs but rejects task-only PATCH options.
+	update := s["UpdateRecord"]["properties"].(obj)
+	s["ValidateRecord"] = object(obj{
+		"version": update["version"], "values": update["values"], "related": update["related"],
+	}, "version", "values")
 	integer := obj{"type": "integer"}
 	s["ShareView"] = object(obj{"version": ref("RecordVersion"), "recipientId": ref("RecordId")}, "version", "recipientId")
 	text := obj{"type": "string"}
+	captions := obj{"type": "object", "additionalProperties": false, "properties": obj{
+		"label": text, "pluralLabel": text, "fields": obj{"type": "object", "additionalProperties": text},
+	}}
+	s["TranslationChange"] = object(obj{"revision": text, "object": text,
+		"translations": obj{"type": "object", "additionalProperties": false, "properties": obj{"en": captions, "ru": captions}},
+	}, "revision", "object", "translations")
 	s["PreviewDefinitions"] = object(obj{"catalogOptions": ref("CatalogOptionEdits"), "revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
 	boolean := obj{"type": "boolean"}
 	array := func(items obj) obj { return obj{"type": "array", "items": items} }
@@ -103,7 +121,7 @@ func extendEditorSchemas(s map[string]obj) {
 	view := maps.Clone(catalog)
 	view["multiUse"] = obj{"type": "boolean", "readOnly": true, "description": "More than one field uses this catalog, including hidden fields."}
 	view["pipelineBound"] = obj{"type": "boolean", "readOnly": true, "description": "A pipeline stage or selector uses this catalog. Record editors cannot add options through any field using it."}
-	view["readOnly"] = obj{"type": "boolean", "readOnly": true, "description": "A factory catalog whose options are fixed by the installation."}
+	view["readOnly"] = obj{"type": "boolean", "readOnly": true, "description": "The installation or the current access policy prevents editing these options."}
 	view["factoryObject"] = obj{"type": "string", "readOnly": true}
 	view["factoryField"] = obj{"type": "string", "readOnly": true}
 	s["OptionCatalogView"] = object(view, "name", "options")
@@ -112,6 +130,8 @@ func extendEditorSchemas(s map[string]obj) {
 	change["key"] = obj{"oneOf": []any{catalogKey, obj{"const": ""}}, "description": "Required on creation. A key can be renamed while the catalog UUID stays fixed. Only a catalog without a key may retain the empty value."}
 	s["CatalogChange"] = object(change, "revision", "id", "name", "options")
 	field := s["RecordFieldDescription"]["properties"].(obj)
+	field["createTargets"] = obj{"type": "array", "items": text, "description": "Related objects available for creation through this field. An empty array leaves only the existing-record picker."}
+	field["allowCreateEditable"] = obj{"type": "boolean", "description": "The current manager can change the field's allowCreate setting."}
 	field["componentOnly"] = obj{"type": "boolean", "description": "Display only within its compound field. Use the original key for data, filters and calculations."}
 	field["inverseField"] = obj{"type": "string", "description": "Readable opposite field key of a paired relation. Check the target schema and row permissions before displaying the link."}
 	settings := field["settings"].(obj)["properties"].(obj)
@@ -127,6 +147,7 @@ func extendEditorSchemas(s map[string]obj) {
 	bounds := object(obj{"min": integer, "max": integer}, "min", "max")
 	limits := object(obj{"integer": bounds, "duration": bounds, "decimal": object(obj{"maxLength": integer}, "maxLength"), "collection": object(obj{"maxItems": integer}, "maxItems")}, "integer", "duration", "decimal", "collection")
 	s["RecordSchema"]["properties"].(obj)["validation"] = object(obj{"version": obj{"const": 1}, "limits": limits}, "version", "limits")
+	s["RecordSchema"]["properties"].(obj)["assigneeField"] = obj{"type": "string", "description": "Readable user relation configured as the responsible user for assignment events."}
 	s["RecordSchema"]["properties"].(obj)["observeView"] = obj{"type": "boolean", "description": "Signal one view when a saved record card is opened. Do not send on background refresh or prefetch."}
 	s["RecordSchema"]["properties"].(obj)["descriptionField"] = obj{"type": "string", "const": "description",
 		"description": "Authorized rich_text document for the main card block. Apply field presentation and row visibility when rendering."}

@@ -382,7 +382,8 @@ func TestWorkflowReadSignal(t *testing.T) {
 	if err := r.ObserveRecord(ctx, p, ref, "opening"); err != nil {
 		t.Fatal(err)
 	}
-	f.publish("second", definition)
+	f.publish("second", strings.Replace(definition, `"trigger":{"events":["read"],"filter":{"field":"qty","op":"lt","value":3}}`,
+		`"trigger":{"conditions":[{"events":["update"]},{"events":["read"],"filter":{"field":"qty","op":"lt","value":3}},{"events":["read"],"filter":{"field":"name","op":"eq","value":"View"}}]}`, 1))
 	if err := r.ObserveRecord(ctx, p, ref, "opening"); err != nil {
 		t.Fatal(err)
 	}
@@ -391,6 +392,10 @@ func TestWorkflowReadSignal(t *testing.T) {
 	}
 	runs(1)
 	if err := r.ObserveRecord(ctx, p, ref, "new-opening"); err != nil {
+		t.Fatal(err)
+	}
+	runs(3)
+	if err := r.ObserveRecord(ctx, p, other, "another-opening"); err != nil {
 		t.Fatal(err)
 	}
 	runs(3)
@@ -466,5 +471,185 @@ func TestWorkflowExplicitSchedule(t *testing.T) {
 	var due time.Time
 	if err := f.pool.QueryRow(ctx, "SELECT due FROM mpcrm_jobs.jobs WHERE kind=$1 AND state='queued'", wf.ScheduleKind).Scan(&due); err != nil || due.Minute() != 0 || due.Second() != 0 {
 		t.Fatal(due, err)
+	}
+}
+
+func TestWorkflowEventConditions(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	f.publish("change", `{"label":"One start","object":"Note","scope":"record","trigger":{"conditions":[
+		{"events":["update"],"fields":["qty","name"]},
+		{"events":["update"],"filter":{"field":"qty","op":"gt","value":2}}
+	]},"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	row := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "First", "qty": 1})
+	for i, step := range []struct {
+		values map[string]any
+		want   int
+	}{
+		{map[string]any{"due": "2031-02-04T20:00:00Z"}, 0},
+		{map[string]any{"name": "Next"}, 1},
+		{map[string]any{"qty": 3}, 2},
+		{map[string]any{"due": nil}, 3},
+	} {
+		var err error
+		row, err = f.Update(ctx, f.admin, "Note", row.ID, records.Change{Version: row.Version, Values: step.values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		page, err := f.WorkflowRuns(ctx, f.admin, "change", "", 10)
+		if err != nil || len(page.Items) != step.want {
+			t.Fatalf("step %d: got %d runs, want %d: %v", i, len(page.Items), step.want, err)
+		}
+	}
+}
+
+func TestWorkflowTransitionFilters(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	f.publish("paid", `{"label":"Newly paid","object":"Note","scope":"record","trigger":{"conditions":[
+		{"events":["update"],"beforeFilter":{"field":"name","op":"eq","value":"New"},"filter":{"field":"name","op":"eq","value":"Paid"}},
+		{"events":["update"],"beforeFilter":{"field":"qty","op":"eq","value":2},"filter":{"field":"qty","op":"isNull"}},
+		{"events":["update"],"beforeFilter":{"field":"qty","op":"isNull"},"filter":{"field":"qty","op":"eq","value":3}}
+	]},"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	row := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "New", "qty": 1})
+	for i, step := range []struct {
+		values map[string]any
+		want   int
+	}{
+		{map[string]any{"name": "Paid"}, 1},
+		{map[string]any{"qty": 2}, 1},
+		{map[string]any{"qty": nil}, 2},
+		{map[string]any{"name": "Other"}, 2},
+		{map[string]any{"name": "Paid"}, 2},
+		{map[string]any{"qty": 3}, 3},
+	} {
+		var err error
+		row, err = f.Update(ctx, f.admin, "Note", row.ID, records.Change{Version: row.Version, Values: step.values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		page, err := f.WorkflowRuns(ctx, f.admin, "paid", "", 10)
+		if err != nil || len(page.Items) != step.want {
+			t.Fatalf("step %d: got %d runs, want %d: %v", i, len(page.Items), step.want, err)
+		}
+	}
+}
+
+func TestWorkflowAssignedResponsibleUser(t *testing.T) {
+	ctx := t.Context()
+	r, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["User"]}}}`)}})
+	if err := r.publishACL(ctx, admin, "Deal", records.ObjectACL{OwnerField: "owner", Grants: []records.RoleGrant{}}); err != nil {
+		t.Fatal(err)
+	}
+	q, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, admin, q}
+	view, err := r.RecordSchema(ctx, admin, "Deal")
+	if err != nil || view.AssigneeField != "owner" {
+		t.Fatal(view.AssigneeField, err)
+	}
+	f.publish("assigned", `{"label":"New owner","object":"Deal","scope":"record","trigger":{"events":["assigned"]},"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	row := fCreate(t, r, admin, "Deal", map[string]any{"name": "First"})
+	for _, owner := range []any{admin.SubjectID, nil} {
+		row, err = r.Update(ctx, admin, "Deal", row.ID, records.Change{Version: row.Version, Values: map[string]any{"ownerId": owner}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.drain()
+	page, err := f.WorkflowRuns(ctx, admin, "assigned", "", 10)
+	if err != nil || len(page.Items) != 1 || f.run(page.Items[0].ID).RecordID != row.ID {
+		t.Fatal(page, err)
+	}
+}
+
+func TestWorkflowConditionsRespectWriterAccess(t *testing.T) {
+	ctx := t.Context()
+	r, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"qty":{"type":"integer"}}}`)}})
+	q, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, admin, q}
+	actor := discussionMember(t, r, admin, "writer@example.com")
+	role := fCreate(t, r, admin, "Role", map[string]any{"name": "Writer", "key": "writer", "users": []any{map[string]any{"id": actor.SubjectID}}})
+	grant := func(read, history []string) {
+		t.Helper()
+		if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: "all", Fields: read},
+			{RoleID: role.ID, Action: "read_feed", Scope: "all", Fields: history},
+			{RoleID: role.ID, Action: "update", Scope: "all", Fields: []string{"name"}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(nil, nil)
+	row := fCreate(t, r, admin, "Note", map[string]any{"name": "Original"})
+	f.publish("guarded", `{"label":"Guarded","object":"Note","scope":"record","trigger":{"conditions":[
+		{"events":["update"],"beforeFilter":{"field":"qty","op":"isNull"}},
+		{"events":["update"],"filter":{"field":"name","op":"eq","value":"Allowed"}}
+	]},"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	f.publish("current", `{"label":"Current","object":"Note","scope":"record","trigger":{"events":["update"],"filter":{"field":"qty","op":"isNull"}},"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	update := func(name string, before, after int) {
+		t.Helper()
+		row, err = r.Update(ctx, actor, "Note", row.ID, records.Change{Version: row.Version, Values: map[string]any{"name": name}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		for key, want := range map[string]int{"guarded": before, "current": after} {
+			page, err := f.WorkflowRuns(ctx, admin, key, "", 10)
+			if err != nil || len(page.Items) != want {
+				t.Fatalf("%s: %s got %d, want %d: %v", name, key, len(page.Items), want, err)
+			}
+		}
+	}
+	update("Readable", 1, 1)
+	grant(nil, []string{"name"})
+	update("No history", 1, 2)
+	grant([]string{"name"}, []string{"name"})
+	update("Hidden", 1, 2)
+	update("Allowed", 2, 2)
+}
+
+func TestWorkflowEventRollback(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	f.publish("notify", `{"label":"Notify","object":"Note","scope":"record","trigger":{"conditions":[
+		{"events":["update"]},{"events":["update"],"fields":["name"]}
+	]},"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	row := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "Old"})
+	// Fail the final link to the journal, after both a run and its ticket
+	// have been prepared. Only this test's disposable database is affected.
+	if _, err := f.pool.Exec(ctx, "ALTER TABLE "+workflowRuns+" ADD CONSTRAINT reject_event_link CHECK (cause NOT LIKE 'event:%')"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.Update(ctx, f.admin, "Note", row.ID, records.Change{Version: row.Version, Values: map[string]any{"name": "New"}})
+	if !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("expected a failed journal link", err)
+	}
+	current, err := f.Get(ctx, f.admin, "Note", row.ID)
+	if err != nil || current.Version != row.Version || current.Values["name"] != "Old" {
+		t.Fatal(current, err)
+	}
+	if _, err := f.queue.Claim(ctx, []string{wf.JobKind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
+		t.Fatal("rolled-back ticket", err)
+	}
+	if page, err := f.WorkflowRuns(ctx, f.admin, "notify", "", 10); err != nil || len(page.Items) != 0 {
+		t.Fatal("rolled-back event", page, err)
+	}
+	if _, err := f.pool.Exec(ctx, "ALTER TABLE "+workflowRuns+" DROP CONSTRAINT reject_event_link"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Update(ctx, f.admin, "Note", row.ID, records.Change{Version: row.Version, Values: map[string]any{"name": "New"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if page, err := f.WorkflowRuns(ctx, f.admin, "notify", "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatal("retry", page, err)
 	}
 }

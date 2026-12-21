@@ -30,7 +30,7 @@ func TestRestoreArchiveWarningExamples(t *testing.T) {
 	want := []WarningDetail{
 		{"legacy_calendar_mapping", 1, []WarningLocation{{Object: "Task", Section: "calendar", Setting: "cardFields"}}},
 		{"legacy_object_schedule", 1, []WarningLocation{{Object: "Order", Section: "settings", Setting: "taskDeadlineField", Field: "due"}}},
-		{"legacy_record_opening", 2, []WarningLocation{{Object: "Order", Section: "settings", Setting: "recordOpenMode"}, {Object: "Task", Section: "settings", Setting: "search.create"}}},
+		{"legacy_record_opening", 2, []WarningLocation{{Object: "Order", Section: "settings", Setting: "recordOpenMode"}, {Object: "Task", Section: "settings", Setting: "recordOpening"}}},
 		{"legacy_ui_calendar_height", 1, []WarningLocation{{Object: "Task", Section: "calendar", Setting: "allDayHeight"}}},
 		{"legacy_ui_translation", 1, []WarningLocation{{Object: "Task", Field: "lost", Section: "translations", Setting: "ru"}}},
 		{"legacy_view_options", 2, []WarningLocation{{Object: "Task", Section: "table", Setting: "favoriteOverdue"}, {Object: "Task", Section: "table", Setting: "paneWidth"}}},

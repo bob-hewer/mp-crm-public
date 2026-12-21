@@ -1,30 +1,37 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { z } from 'zod'
 import { draftMembers, recordDraft, recordNeedsReload, RecordRequestError, request,
   type DraftNode, type RecordProjection, type RecordValues } from '../records'
 import { relationBinding } from '../relations'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import { RecordCard } from '../ui/card/CardFrame'
 import { CardHeader } from '../ui/card/CardHeader'
-import { initialCardLayout } from '../ui/card/card-layout'
+import { initialCardLayout, type CardLayout } from '../ui/card/card-layout'
 import { frameLabels } from '../ui/card/card-frame-labels'
 import { useCardSize } from '../ui/card/card-columns'
 import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
+import { RelationObjectSelect } from '../ui/RelationObjects'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { CardLayoutContent, useCardLayoutSource } from './CardLayout'
+import { CreationFrame, CreationHeader } from './CreationFrame'
+import { PreferencesContext } from './preferences'
+import type { RecordInputProps } from './RecordInput'
+import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import { LayoutCommandHost } from './layout-commands'
 import { LayoutDraftsContext } from './layout-session'
 import { type Screen, useLabels } from './runtime'
 import { fieldVisible, type Schema } from './schema'
-import { draftBranch, mergeNodes, type MemberPatch } from './useMemberCreation'
+import { draftBranch, mergeNodes, type MemberEdits, type MemberPatch } from './useMemberCreation'
 import { useTaskHeader } from './useTaskHeader'
 
-type Edits = Omit<MemberPatch, 'revision'>
 type Props = Screen & {
+  choices: { key: string; label: string }[]
+  select: (key: string, edits: MemberEdits) => void
+  initialEdits?: MemberEdits
   child: RecordProjection
+  modal: boolean
   owner: RecordProjection
   ownerSchema: Schema
   ownerDraft: boolean
@@ -39,7 +46,8 @@ type Props = Screen & {
   error: Error | null
   issues: RecordRequestError['issues']
   close: () => void
-  submit: (edits: Edits) => void
+  submit: (edits: MemberEdits) => void
+  onOpen?: RecordInputProps['onOpen']
 }
 
 type Draft = z.infer<typeof recordDraft>
@@ -99,19 +107,21 @@ function sourceLink({ schema, owner, inverse }: Props, name: string) {
   const field = inverse && schema.fields[inverse]
   if (!inverse || !field || !field.targets?.includes(owner.object)) return
   const values: RecordValues = {}
-  if (field.relation === 'many') {
-    values[inverse] = [{ id: owner.id }]
+  if (field.relation === 'many' || field.relation === 'parents') {
+    const member = { id: owner.id, ...field.relation === 'parents' && { parentType: owner.object } }
+    values[inverse] = [member]
     return { field, key: inverse, values, show(row: RecordProjection) {
       const current = row.values[inverse]
       const others = Array.isArray(current) ? current.filter(item =>
         item && typeof item === 'object' && !Array.isArray(item) && item.id !== owner.id) : []
-      row.values[inverse] = [{ id: owner.id, name, canOpen: true }, ...others]
+      row.values[inverse] = [{ ...member, name, canOpen: true }, ...others]
     } }
   }
-  if (field.relation !== 'one') return
-  const binding = relationBinding(inverse, { ...field, relation: 'one' })
-  if (!binding.id) return
+  if (field.relation !== 'one' && field.relation !== 'parent') return
+  const binding = relationBinding(inverse, { ...field, relation: field.relation })
+  if (!binding.id || binding.parent && !binding.type) return
   values[binding.id] = owner.id
+  if (binding.type) values[binding.type] = owner.object
   return { field, key: inverse, values, show(row: RecordProjection) {
     Object.assign(row.values, values)
     if (binding.name) row.values[binding.name] = name
@@ -120,24 +130,36 @@ function sourceLink({ schema, owner, inverse }: Props, name: string) {
 }
 
 export default function MemberCard(props: Props) {
-  const { schema, child, owner, ownerSchema, dark, csrfToken, stale, disabled, close } = props
-  const { t, i18n, primary, action, problem } = useLabels(dark)
+  const { i18n } = useLabels(props.dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
-  const labels = frameLabels[locale]
   const size = useCardSize()
-  const layout = { ...initialCardLayout, modal: true }
+  const { cardWidth } = useContext(PreferencesContext)
+  const width = props.modal ? initialCardLayout.width : cardWidth ?? initialCardLayout.width
+  const layout = { ...initialCardLayout, modal: props.modal, width }
+  return <FieldSet usage="card" locale={locale}>
+    <CreationFrame label={props.title} resizeLabel={frameLabels[locale]('resizeCard')} layout={layout} size={size}>
+      <MemberForm key={props.child.id} {...props} layout={layout} locale={locale} />
+    </CreationFrame>
+  </FieldSet>
+}
+
+function MemberForm(props: Props & { layout: CardLayout; locale: keyof typeof frameLabels }) {
+  const { schema, child, owner, ownerSchema, dark, csrfToken, stale, disabled, close, layout, locale } = props
+  const { t, primary, action, problem } = useLabels(dark)
+  const labels = frameLabels[locale]
+  const input = useInputLabels(locale)
   const source = useCardLayoutSource({ schema, csrfToken, id: child.id, draft: true, editing: false })
   const display = useFieldDisplay()
   const title = ownerSchema.titleField
   const ownerName = title && ownerSchema.fields[title] && owner.ruleStates?.[title]?.visible !== false &&
     display(ownerSchema.fields[title], owner.values, title)
   const link = sourceLink(props, ownerName || t('new'))
-  const [edits, setEdits] = useState<Edits>(() => ({ values: initialValues(props), related: [] }))
+  const [edits, setEdits] = useState<MemberEdits>(() => props.initialEdits ?? { values: initialValues(props), related: [] })
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   const [publishing, setPublishing] = useState(false)
   const [fields, setFields] = useState('')
   const [preview] = useState(() => previewDraft(schema.object, csrfToken))
-  const [accepted, accept] = useState<{ draft: Draft; edits?: Edits }>()
+  const [accepted, accept] = useState<{ draft: Draft; edits?: MemberEdits }>()
   const [failure, fail] = useState<unknown>()
   const [attempt, retry] = useState(0)
   const [initial] = useState(() => props.inputs?.find(node => node.id === child.id)?.values)
@@ -203,38 +225,41 @@ export default function MemberCard(props: Props) {
   for (const node of server ? draftMembers(server) : []) related.set(node.id, node)
   for (const node of edits.related) related.set(node.id, { ...node, values: { ...related.get(node.id)?.values, ...node.values } })
   const ready = !!server && !!source.current.data
-  return <RecordCard label={props.title} resizeLabel={labels('resizeCard')} layout={layout} size={size}
-    close={() => { if (!busy) close() }}>
-    <FieldSet usage="card" locale={locale}>
-      <CardHeader layout={layout} dark={dark} locale={locale} t={labels} task={timing.task}
+  return <>
+    <CreationHeader close={() => { if (!busy) close() }} header={
+      <CardHeader nested layout={layout} dark={dark} locale={locale} t={labels} task={timing.task}
         close={busy ? undefined : close} closeLabel={t('close')} disableZoom={busy}
         zoomLabels={{ expand: t('expand'), collapse: t('collapse') }}
         actions={<>
+          {props.choices.length > 1 && <RelationObjectSelect concrete value={schema.object} appearance={action}
+            config={{ locale, objectLabel: input.t('objectType'), allLabel: input.t('allObjects'),
+              objects: props.choices.map(choice => ({ ...choice, palette: 'sky' })) }}
+            {...busy || stale ? { locked: true } : { onChange: key => props.select(key, edits) }} />}
           <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={busy} onClick={close} />
           <ButtonControl appearance={primary} label={props.submitLabel} onClick={() => props.submit(edits)}
             disabled={!ready || stale || busy || Object.values(invalid).some(Boolean)} />
         </>} />
-      {props.ownerDraft && <p className="px-3 text-sm text-muted">{t('memberDraftHint')}</p>}
-      {timing.feedback}
-      {(stale || !!error) && <Alert tone="error" dark={dark} title={stale ? t('conflict') : problem(error)}
-        description={issues.map(issue => describeIssue(issue, feedbackLabels(locale))).join(' ')} />}
-      {!!failure && <ButtonControl appearance={action} label={t('retry')} onClick={() => retry(previous => previous + 1)} />}
-      {!server && !failure && <ShellLoading>{t('loading')}</ShellLoading>}
-      {server && <div className="relative flex min-h-0 flex-1 flex-col" inert={busy}>
-        <LayoutCommandHost.Provider value="covered">
-          <LayoutDraftsContext.Provider value={undefined}>
-            <CardLayoutContent schema={schema} source={source} dark={dark} csrfToken={csrfToken} row={row}
-              revision={server.revision} issues={issues} timingFields={timing.fields}
-              member={{ source: { object: schema.object, id: server.id, draftRevision: server.revision },
-                pending: accepted?.edits !== edits || !!failure, owner, inverse: link?.key }}
-              relatedInputs={inputs} relatedDrafts={[...related.values()]}
-              onPatchMember={async patch => change(patch.values, patch)}
-              onRelatedFieldsChange={setFields} onChange={change}
-              onInvalid={(key, message) => setInvalid(previous => ({ ...previous, [key]: message }))}
-              admin={false} editing={false} configure={() => {}} writable={false} disabled={busy || stale} publishing={setPublishing} />
-          </LayoutDraftsContext.Provider>
-        </LayoutCommandHost.Provider>
-      </div>}
-    </FieldSet>
-  </RecordCard>
+    } />
+    {props.ownerDraft && <p className="px-3 text-sm text-muted">{t('memberDraftHint')}</p>}
+    {timing.feedback}
+    {(stale || !!error) && <Alert tone="error" dark={dark} title={error ? problem(error) : t('conflict')}
+      description={issues.map(issue => describeIssue(issue, feedbackLabels(locale))).join(' ')} />}
+    {!!failure && <ButtonControl appearance={action} label={t('retry')} onClick={() => retry(previous => previous + 1)} />}
+    {!server && !failure && <ShellLoading>{t('loading')}</ShellLoading>}
+    {server && <div className="relative flex min-h-0 flex-1 flex-col" inert={busy}>
+      <LayoutCommandHost.Provider value="covered">
+        <LayoutDraftsContext.Provider value={undefined}>
+          <CardLayoutContent schema={schema} source={source} dark={dark} csrfToken={csrfToken} row={row}
+            revision={server.revision} issues={issues} timingFields={timing.fields}
+            member={{ source: { object: schema.object, id: server.id, draftRevision: server.revision },
+              pending: accepted?.edits !== edits || !!failure, owner, inverse: link?.key }}
+            relatedInputs={inputs} relatedDrafts={[...related.values()]}
+            onPatchMember={async patch => change(patch.values, patch)}
+            onRelatedFieldsChange={setFields} onChange={change} onOpen={props.onOpen}
+            onInvalid={(key, message) => setInvalid(previous => ({ ...previous, [key]: message }))}
+            admin={false} editing={false} configure={() => {}} writable={false} disabled={busy || stale} publishing={setPublishing} />
+        </LayoutDraftsContext.Provider>
+      </LayoutCommandHost.Provider>
+    </div>}
+  </>
 }

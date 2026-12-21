@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconArchive, IconArchiveRestore, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useLayoutEffect, type ReactNode } from 'react'
-import { useSettingRequest } from './setting-target'
+import { useSettingRequest, useSettingTarget } from './setting-target'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { ButtonControl } from '../ui/ActionControls'
@@ -52,11 +52,12 @@ export function BuilderDirectory({ dark, label, controls, tab, select, children 
   tab?: ObjectTab; select?: (tab: ObjectTab) => void
 }) {
   const { b } = useBuilderLabels(dark)
+  const target = useSettingTarget()
   const current = tab ?? 'directory'
   return <Tabs.Root value={current} onValueChange={next => { if (next !== 'directory') select?.(next) }}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList label={label} dark={dark} variant="subtle-pill" reveal={current} endActions={controls}>
-      {tab ? objectTabs.options.map(id => <ViewTab key={id} value={id} name={b(id)} active={tab === id} />) :
+      {tab ? objectTabs.options.map(id => <ViewTab key={id} ref={target(id)} value={id} name={b(id)} active={tab === id} />) :
         <ViewTab value={current} name={label} active />}
     </ViewTabList>
     <Tabs.Panel value={current} className="shell-inset shell-inset-top min-h-0 flex-1 overflow-auto">
@@ -89,7 +90,7 @@ export function BuilderCatalog({ dark, objects, select, canManage, transfer, arc
         <ButtonControl label={command + ' · ' + caption(row)} iconOnly appearance={appearance}
           leading={tab === 'archived' ? <IconArchiveRestore /> : <IconArchive />} onClick={() => archive(row.key)} />} />}
       {remove && canDelete(row) && <Hint content={b('deleteObject')} trigger={
-        <ButtonControl label={b('deleteObject') + ' · ' + caption(row)} iconOnly appearance={appearance}
+        <ButtonControl label={b('deleteObject') + ' · ' + caption(row)} iconOnly appearance={{ ...appearance, tone: 'danger' }}
           leading={<IconTrash />} onClick={() => remove(row.key)} />} />}
     </div>
   }

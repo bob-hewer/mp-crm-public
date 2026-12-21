@@ -27,7 +27,7 @@ function Workspace({ settings }: { settings: boolean }) {
   const preferences = useWorkspacePreferences('staff', 'csrf')
   const menu = useNavigation({ preferences, items, current: 'Order', iconFor: () => IconTable,
     go: vi.fn(), label: 'Objects', enabled: true, dark: false })
-  return <WorkspaceLayouts admin csrfToken="csrf" navigation={menu.commands}>
+  return <WorkspaceLayouts admin={preferences.read.data?.canManage === true} csrfToken="csrf" navigation={menu.commands}>
     {settings && <><LayoutSettings /><LayoutToolbar dark={false} /></>}
     {menu.error && <div role="alert">{menu.error}</div>}
     {menu.reload && <button onClick={menu.reload}>Reload</button>}

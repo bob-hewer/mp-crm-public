@@ -16,7 +16,7 @@ import { textClasses } from '../typography'
 import { compactPageSize, TablePagination, tablePageSize, type Pagination } from './TablePagination'
 import { useRowClick } from './record-row'
 import { useColumnResize } from './table-resize'
-import { useTableWindow, type VirtualTable } from './table-window'
+import { useTableScroll, useTableWindow, type VirtualTable } from './table-window'
 
 export type { VirtualTable, TableWindow } from './table-window'
 
@@ -39,7 +39,7 @@ function RowControl<T>({ row, page, render }: { row: T; page: T[]; render: RowAc
 const StableRowControl = memo(RowControl) as typeof RowControl
 
 export function RecordTitleLink({ href, onOpen, children }: { href: string; onOpen: () => void; children: ReactNode }) {
-  return <a href={href} className={textClasses('link', 'sm')} onClick={event => {
+  return <a href={href} data-record-open="" className={textClasses('link', 'sm')} onClick={event => {
     if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     event.preventDefault()
     onOpen()
@@ -102,6 +102,7 @@ type TableProps<T extends object> = {
   onRowOpen?: (row: T) => void
   selectRow?: (row: T) => ReactNode
   selectAll?: (rows: T[], total: number) => ReactNode
+  cellRef?: (row: T, column: string) => (node: HTMLTableCellElement | null) => void
   renderCell?: (row: T, column: string, value: ReactNode) => ReactNode
   editCell?: (row: T, column: string) => (() => void) | undefined
   lineCount?: 1 | 2 | 4
@@ -116,7 +117,7 @@ type TableProps<T extends object> = {
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, busy, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, renderCell, editCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
+  label, emptyLabel, busy, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, cellRef, renderCell, editCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
 }: TableProps<T>) {
   const rowClick = useRowClick()
   const [localSort, setSorting] = useState<SortingState>([])
@@ -166,6 +167,8 @@ export function RecordTable<T extends object>({
   useLayoutEffect(() => {
     if ((local || !viewport) && view.viewport.current) view.viewport.current.scrollTop = 0
   }, [page.offset, size, pagination?.size, criteria])
+  useTableScroll(view.viewport, rows.length > 0, virtual?.scroll ?? pagination?.scroll, virtual?.criteria ?? criteria,
+    virtual ? virtual.pageOnly ? virtual.offset : undefined : page.offset)
   const hint = useId()
   const { locale: fieldLocale } = useFieldPresentation()
   const locale = pagination?.locale ?? fieldLocale
@@ -334,7 +337,7 @@ export function RecordTable<T extends object>({
                   const content = renderCell ? renderCell(row.original, cell.column.id, value) : value
                   const edit = !busy && editCell?.(row.original, cell.column.id)
                   return (
-                    <td key={cell.id} aria-colindex={view.width ? col + 1 + leading : undefined}
+                    <td key={cell.id} ref={cellRef?.(row.original, cell.column.id)} aria-colindex={view.width ? col + 1 + leading : undefined}
                       style={cellStyle(col)}
                       tabIndex={edit ? 0 : undefined} aria-keyshortcuts={edit ? 'F2 Enter' : undefined}
                       onDoubleClick={edit || undefined}

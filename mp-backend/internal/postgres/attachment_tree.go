@@ -162,7 +162,7 @@ func (t *recordTx) attachmentScope(ref records.Ref, from endpoint) (metadata.Row
 	plan.from += " AND o.id=" + addArg(&plan.args, ref.ID) + "::uuid"
 	if from.field != "" {
 		b, _ := t.cat.RelationBinding(from.anchor.Object, from.field)
-		plan.restrictMembers(b, from.anchor.ID)
+		t.restrictMembers(&plan, b, from.anchor.ID)
 	}
 	var mask metadata.RowScopes
 	err := t.QueryRow(t.ctx, "SELECT "+plan.mask+plan.tables+plan.from, plan.args...).Scan(&mask)
@@ -258,8 +258,8 @@ func (t *recordTx) attachmentFiles(ref records.Ref, kind string, q records.Attac
 // contributes neither its label nor a gap in the sequence of visible rows.
 func (t *recordTx) attachmentMembers(ref records.Ref, folder attachmentFolder, ancestors []string, q records.AttachmentTreeQuery) ([]records.AttachmentTreeItem, error) {
 	b, _ := t.cat.RelationBinding(ref.Object, q.Field)
-	table, anchor, member := relationStorage(b)
 	args := []any{ref.ID, ancestors}
+	table, anchor, member := t.projectedRelationStorage(b, &args)
 	var branches []string
 	for _, obj := range folder.targets {
 		label := "''::text"

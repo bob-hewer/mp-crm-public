@@ -177,7 +177,7 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	}
 	defs := next.Definitions()
 	for object, fields := range map[string][]string{
-		"TaskList": {"owner"}, "TaskFolder": {"owner", "lists"}, "Task": {"allDay", "priority", "relatedTasks", "checklist"},
+		"TaskList": {"owner", "sharingEnabled"}, "TaskFolder": {"owner", "lists"}, "Task": {"allDay", "priority", "relatedTasks", "checklist"},
 	} {
 		for _, field := range fields {
 			delete(defs.Objects[object].Fields, field)
@@ -203,7 +203,9 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	admin := iam.Principal{SubjectID: user}
 	r := newACLFixture(db, old, nil)
 	folder := fCreate(t, r.RecordRepository, admin, "TaskFolder", map[string]any{"name": "Team"})
-	list := fCreate(t, r.RecordRepository, admin, "TaskList", map[string]any{"name": "Private", "private": true, "folderId": folder.ID})
+	list := fCreate(t, r.RecordRepository, admin, "TaskList", map[string]any{
+		"name": "Private", "private": true, "folderId": folder.ID, "members": []any{map[string]any{"id": user}},
+	})
 	board := fCreate(t, r.RecordRepository, admin, "TaskBoard", map[string]any{"name": "Review"})
 	stage := fCreate(t, r.RecordRepository, admin, "TaskStage", map[string]any{"name": "Pending", "boardId": board.ID})
 	blocker := fCreate(t, r.RecordRepository, admin, "Task", map[string]any{"name": "Prepare", "listId": list.ID})
@@ -219,6 +221,9 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	got, err := r.Get(ctx, admin, "TaskList", list.ID)
 	if err != nil || got.Values["folderId"] != folder.ID || got.Values["ownerId"] != nil {
 		t.Fatal(err, got.Values)
+	}
+	if got.Version != list.Version || got.Values["sharingEnabled"] != nil || !reflect.DeepEqual(got.Values["members"], list.Values["members"]) {
+		t.Fatal("upgrade changed existing invitations", got.Values)
 	}
 	previous, err := r.Get(ctx, admin, "Task", task.ID)
 	if err != nil || previous.Values["priority"] != nil || previous.Values["allDay"] != nil {
@@ -345,7 +350,7 @@ func TestTaskChecksIncludeDependantsAndRestores(t *testing.T) {
 		t.Helper()
 		return fCreate(t, r, p, object, values)
 	}
-	board := create("TaskBoard", map[string]any{"name": "Visits", "wipLimit": 2})
+	board := create("TaskBoard", map[string]any{"name": "Visits", "wipLimit": 2, "autoBooking": true})
 	other := create("TaskBoard", map[string]any{"name": "Other"})
 	list := create("TaskList", map[string]any{"name": "List"})
 	typ := create("TaskType", map[string]any{"name": "Visit"})
@@ -383,5 +388,42 @@ func TestTaskChecksIncludeDependantsAndRestores(t *testing.T) {
 	active()
 	if _, err := r.Restore(ctx, p, "Task", first.ID, first.Version+1); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("restored above WIP limit", err)
+	}
+}
+
+func TestTaskTypeInUsePreservesTaskLinks(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	typ := fCreate(t, r, p, "TaskType", map[string]any{"name": "Review"})
+	task := fCreate(t, r, p, "Task", map[string]any{"name": "Listen", "taskTypeId": typ.ID})
+	updated, err := r.Update(ctx, p, "TaskType", typ.ID, records.Change{
+		Version: typ.Version, Values: map[string]any{"name": "Check", "personMode": "booking", "requireOutcome": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps, err := r.Capabilities(ctx, p, "TaskType", []string{typ.ID}, false)
+	if err != nil || len(caps.Items) != 1 || slices.Contains(caps.Items[0].Actions, "delete") {
+		t.Fatal("offered deletion for an assigned type", caps, err)
+	}
+	if _, err := r.PreviewLifecycle(ctx, p, "TaskType", typ.ID, "delete", updated.Version); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("expected an assigned type to fail preview", err)
+	}
+	if err := r.Delete(ctx, p, "TaskType", typ.ID, updated.Version); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("expected an assigned type to fail deletion", err)
+	}
+	current, err := r.Get(ctx, p, "Task", task.ID)
+	if err != nil || current.Values["taskTypeId"] != typ.ID || current.Values["taskTypeName"] != "Check" {
+		t.Fatal("lost task type", current, err)
+	}
+	if _, err := r.Update(ctx, p, "Task", task.ID, records.Change{Version: current.Version, Values: map[string]any{"taskTypeId": nil}}); err != nil {
+		t.Fatal(err)
+	}
+	caps, err = r.Capabilities(ctx, p, "TaskType", []string{typ.ID}, false)
+	if err != nil || len(caps.Items) != 1 || !slices.Contains(caps.Items[0].Actions, "delete") {
+		t.Fatal("unused type should be removable", caps, err)
+	}
+	if err := r.Delete(ctx, p, "TaskType", typ.ID, updated.Version); err != nil {
+		t.Fatal(err)
 	}
 }

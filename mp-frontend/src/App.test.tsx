@@ -10,6 +10,7 @@ import { createI18n } from './i18n'
 const base = '/api/web/iam/'
 const themeUrl = '/api/web/theme'
 const recordsUrl = '/api/web/records'
+const actionsUrl = '/api/web/actions'
 const assignmentPreviewUrl = '/api/web/workflow-inbox?limit=1'
 const notificationsUrl = '/api/web/notifications?limit=20'
 const profileUrl = '/api/web/profile'
@@ -27,7 +28,7 @@ function Path() {
 function mount(path: string, handler: (url: string, init?: RequestInit) => Response, state?: unknown, language = 'en') {
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === notificationsUrl && init?.method === 'GET') return json({ items: [], unread: 0 })
-    if (url === assignmentPreviewUrl && init?.method === 'GET') return json({ items: [] })
+    if ((url === actionsUrl || url === assignmentPreviewUrl) && init?.method === 'GET') return json({ items: [] })
     if (url === recordsUrl) return json({ revision: '1', items: [] })
     if (url === themeUrl) return json(theme)
     if (url === '/api/web/workspace') return json({ ...theme, workspace: theme.theme })
@@ -102,7 +103,7 @@ it('recovers the initial target after an outage without showing either auth form
   await screen.findByTestId('work-area', {}, { timeout: 5000 })
   expect(screen.getByLabelText('Location')).toHaveTextContent('/crm?tab=one#two')
   await waitFor(() => expect(fetcher.mock.calls.map(([url]) => url).sort())
-    .toEqual([base + 'auth', base + 'auth', notificationsUrl, profileUrl, profileUrl + '/avatar', recordsUrl, themeUrl, assignmentPreviewUrl, '/api/web/workspace']))
+    .toEqual([actionsUrl, base + 'auth', base + 'auth', notificationsUrl, profileUrl, profileUrl + '/avatar', recordsUrl, themeUrl, assignmentPreviewUrl, '/api/web/workspace']))
 })
 
 it('creates the challenge only on submit, sends CSRF, then returns to the complete internal URL', async () => {

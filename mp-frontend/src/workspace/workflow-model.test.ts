@@ -1,9 +1,21 @@
 import { expect, it } from 'vitest'
-import { addNode, availableReferences, canConnect, changeGraph, draftSchema, moveSteps, stepLocations, graphProblem, newDraft, removeNode, saveDefinition } from './workflow-model'
+import { catalogIconNames } from '../ui/CatalogIcon'
+import { catalogColors } from '../ui/catalog-colors'
+import { addNode, availableReferences, buttonSchema, canConnect, changeGraph, draftSchema, moveSteps, stepLocations, graphProblem, newDraft, removeNode, saveDefinition } from './workflow-model'
+
+it('accepts the shared button catalog and legacy actions and rejects contradictory glyph settings', () => {
+  expect(catalogColors.filter(color => !buttonSchema.safeParse({ color }).success)).toEqual([])
+  expect(catalogIconNames.filter(icon => !buttonSchema.safeParse({ icon }).success)).toEqual([])
+  expect(buttonSchema.safeParse({ icon: 'play', color: 'slate' }).success).toBe(true)
+  expect(buttonSchema.safeParse({ hideIcon: true }).success).toBe(true)
+  expect(buttonSchema.safeParse({ hideIcon: true, iconOnly: true }).success).toBe(false)
+  expect(buttonSchema.safeParse({ hideIcon: true, icon: 'bolt' }).success).toBe(false)
+})
 
 it('inserts a branch before the end, edits one path and reconnects its successor on removal', () => {
-  const draft = newDraft('Album').definition
-  expect(draft).toMatchObject({ start: '', placements: ['button'], nodes: {} })
+  const draft = newDraft('Album', false, 'Review', true).definition
+  expect(draft).toMatchObject({ start: '', draftTrigger: 'action', nodes: {} })
+  expect(draft.placements).toBeUndefined()
   const terminal = addNode(draft, '', 'next', 'end', 'end')
   const branch = addNode(terminal, 'end', 'next', 'review', 'approval')
   expect(branch.start).toBe('review')

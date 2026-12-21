@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
 import { saveDeal, savedDealEntry } from './object-save'
 import type { Layout } from '../src/workspace/schema'
-import type { Definition } from '../src/workspace/builder-model'
+import type { Definition, Manager, Policy } from '../src/workspace/builder-model'
 
 const revision = 'a'.repeat(64)
 
@@ -21,12 +21,12 @@ test('a settings reader searches catalogs and translations independently without
   } }))
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { metadata: ['read'] },
+    canManage: false, adminActions: { metadata: ['read'], catalogs: ['read'], localization: ['read'] },
   } }))
   const deal = savedDealEntry({ settings: { label: 'Deal', translations: { ru: { label: 'Сделка', pluralLabel: 'Сделки' } } } })
   const other = { ...savedDealEntry({ settings: { label: 'Sale', translations: { ru: { label: 'Продажа' } } } }), key: 'Sale' }
   const archived = { ...savedDealEntry({ settings: { label: 'Contract', archived: true } }), key: 'Contract' }
-  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+  await page.route('**/api/web/admin/metadata**', route => route.fulfill({ json: {
     revision, objects: [deal, other, archived], relationTargets: [], fieldTypes: [],
     optionCatalogs: { 'eeb11b42-42e5-4db4-b254-c9faf388e537': { key: 'customerLevel', name: 'Levels', options: ['standard'] } },
   } }))
@@ -598,6 +598,10 @@ test('saved date and rich text defaults use the administrative calendar and docu
   const date = dialog.getByRole('textbox', { name: 'Default value' })
   await expect(date).toHaveValue('12/15/2026')
   await expect(dialog.getByRole('button', { name: 'Choose date' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Choose date' }).click()
+  await expect(page.getByRole('columnheader').filter({ hasText: /Monday|Sunday/ }).first()).toHaveAccessibleName('Monday')
+  await page.keyboard.press('Escape')
+  await expect(date).toHaveValue('12/15/2026')
   await date.selectText()
   await date.pressSequentially('12242026')
   await expect(date).toHaveValue('12/24/2026')
@@ -625,10 +629,10 @@ test('saved date and rich text defaults use the administrative calendar and docu
 
 async function searchProfile(page: Page) {
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
-  await page.getByRole('button', { name: 'Global search' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Global search' })
-  await dialog.getByRole('combobox').fill('Profile')
-  await dialog.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
+  const search = page.getByRole('combobox', { name: 'Global search' })
+  await search.click()
+  await search.fill('Profile')
+  await page.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
 }
 
 test('search keeps a new object draft until cancellation or successful creation', async ({ page }) => {
@@ -647,6 +651,92 @@ test('search keeps a new object draft until cancellation or successful creation'
   await searchProfile(page)
   await expect(page).toHaveURL('/crm/profile')
   await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('card opening matrix publishes independent settings and restores them on reload', async ({ page }) => {
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  const fieldTypes = [{ key: 'short_text', instanceOpen: true }]
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], objects: [], fieldTypes,
+  } }))
+  await page.goto('/crm/settings/new')
+  await page.getByRole('textbox', { name: 'Ключ объекта', exact: true }).fill('Deal')
+  await page.getByRole('textbox', { name: 'Название в единственном числе' }).fill('Сделка')
+  const matrix = page.getByRole('table', { name: 'Открытие карточки' })
+  await expect(matrix.getByRole('columnheader')).toHaveText(['Напрямую', 'Из связи', 'Из календаря', 'Из канбана'])
+  await expect(matrix.getByRole('rowheader')).toHaveText(['Открыть запись', 'Создать запись'])
+  const panel = 'Боковая'
+  const dialog = 'Модальная'
+  const modes = matrix.getByRole('combobox')
+  await expect(modes).toHaveText([panel, dialog, dialog, dialog, dialog, dialog, dialog, dialog])
+  const changed = [dialog, panel, panel, dialog, panel, panel, dialog, panel]
+  for (const [index, label] of changed.entries()) {
+    if (index && label === dialog) continue
+    await modes.nth(index).click()
+    await page.getByRole('option', { name: label }).click()
+  }
+  const { settings } = await saveDeal(page, { ru: true, fieldTypes })
+  expect(settings).toMatchObject({
+    openCard: 'dialog', openRelatedCard: 'panel', openCalendarCard: 'panel',
+    createCard: 'panel', createRelatedCard: 'panel', createBoardCard: 'panel',
+  })
+  await page.reload()
+  await expect(modes).toHaveText(changed)
+  await page.setViewportSize({ width: 390, height: 670 })
+  const updated = page.waitForRequest(request => request.url().endsWith('/api/web/admin/metadata') && request.method() === 'POST')
+  await matrix.getByRole('combobox', { name: 'Создать запись · Из связи' }).click()
+  await page.getByRole('option', { name: dialog }).click()
+  expect((await updated).postDataJSON().objects.Deal.settings).toMatchObject({ ...settings, createRelatedCard: 'dialog' })
+  await expect(modes).toHaveText([dialog, panel, panel, dialog, panel, dialog, dialog, panel])
+})
+
+test('ownership and calendar switches are independent and reserve their field keys', async ({ page }) => {
+  await page.route('**/api/web/theme', route => route.fulfill({ json: {
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
+  } }))
+  const fieldTypes = ['short_text', 'relation', 'relation_many'].map(key => ({ key, instanceOpen: true }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: ['User', 'Group'], objects: [], fieldTypes,
+  } }))
+  await page.goto('/crm/settings/new')
+  const input = (name: string) => page.getByRole('textbox', { name, exact: true })
+  await input('Ключ объекта').fill('Deal')
+  await input('Название в единственном числе').fill('Сделка')
+  const calendar = page.getByRole('switch', { name: 'Календарь', exact: true })
+  await calendar.click()
+  await expect(calendar).toBeChecked()
+  const owner = page.getByRole('switch', { name: 'Ответственный', exact: true })
+  const group = page.getByRole('switch', { name: 'Группа', exact: true })
+  await owner.click()
+  await expect(group).not.toBeChecked()
+  await group.click()
+  await expect(owner).toBeChecked()
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click()
+  await page.getByRole('button', { name: 'Добавить поле' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
+  await input('Название поля').fill('Ссылка')
+  const apply = dialog.getByRole('button', { name: 'Применить изменения' })
+  for (const key of ['assignee', 'assigneeId', 'assigneeName', 'group', 'groupIds', 'groupNames',
+    'scheduleStart', 'scheduleEnd', 'scheduleAllDay', 'scheduleDuration', 'scheduleDeadline']) {
+    await input('Ключ поля').fill(key)
+    await apply.click()
+    await expect(dialog.getByText('Недопустимый ключ поля')).toBeVisible()
+  }
+  await input('Ключ поля').fill('reference')
+  await apply.click()
+  await page.getByRole('tab', { name: 'Настройки', exact: true }).click()
+  const { settings } = await saveDeal(page, { ru: true, fieldTypes })
+  expect(settings).toMatchObject({ assigneeEnabled: true, groupEnabled: true, calendarEnabled: true })
+  expect(settings).not.toHaveProperty('scheduleStartField')
+  await expect(calendar).toBeChecked()
+  await expect(owner).toBeChecked()
+  await expect(group).toBeChecked()
+  await page.setViewportSize({ width: 390, height: 670 })
+  const updated = page.waitForRequest(request => request.url().endsWith('/api/web/admin/metadata') && request.method() === 'POST')
+  await owner.click()
+  expect((await updated).postDataJSON().objects.Deal.settings).toMatchObject({ assigneeEnabled: false, groupEnabled: true })
 })
 
 test('creates the record description only through object settings', async ({ page }) => {
@@ -785,21 +875,14 @@ test('selects a field type from the available options and tries local choices wi
   } })
 })
 
-test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {
-  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64)]
+async function relationBuilder(page: Page, objects: Record<string, Definition>) {
+  const versions = [revision, 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64)]
   const types = ['relation', 'relation_many', 'parent', 'parent_many'].map(key => ({
     key, instanceOpen: true,
     properties: ['description', 'required', 'hidden', 'protected', 'showInFeed', 'allowCreate', 'editability']
       .map(name => ({ path: '/settings/' + name, editable: true, ...(name === 'editability' &&
         { declaration: { choices: ['editable', 'read_only'] } }) })),
   }))
-  const settings = (label: string, pluralLabel: string) => ({
-    label, pluralLabel, translations: { ru: { label, pluralLabel } },
-  })
-  const objects: Record<string, Definition> = {
-    Invoice: { settings: settings('Счёт', 'Счета'), fields: { contact: { type: 'short_text' } } },
-    Contact: { settings: settings('Контакт', 'Контакты'), fields: { code: { type: 'integer' } } },
-  }
   let saves = 0
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
@@ -825,13 +908,19 @@ test('configures a relation from both objects, retaining manual captions and end
             { path: '/type', editable: false, value: field.type },
             { path: '/settings/label', editable: true, value: field.settings?.label },
             { path: '/relation', editable: true, value: doc.relations?.[key] },
+            { path: '/settings/allowCreate', editable: true, value: field.settings?.allowCreate },
+            { path: '/settings/rules', editable: true, declaration: { shape: { properties: { visible: {}, validation: {} } } } },
+            { path: '/settings/filters', editable: true },
           ],
         })),
       })),
     } })
   })
   await page.route('**/records/*/schema', route => route.fulfill({ json: {
-    object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {},
+    object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Название' },
+        attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['isNull'] }] },
+    },
   } }))
   const dialog = page.getByRole('dialog', { name: /^(Добавить|Изменить) связь$/ })
   const left = dialog.getByRole('region', { name: 'Текущий объект' })
@@ -840,9 +929,21 @@ test('configures a relation from both objects, retaining manual captions and end
   const key = 'Ключ поля'
   const name = 'Название поля'
   const cascade = 'Каскадное удаление'
-  const creation = 'Разрешить создание связанных записей'
+  const creation = 'Разрешить создание'
   const apply = dialog.getByRole('button', { name: 'Применить изменения' })
   const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  return { dialog, left, right, middle, key, name, cascade, creation, apply, save, saves: () => saves }
+}
+
+test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {
+  const settings = (label: string, pluralLabel: string) => ({
+    label, pluralLabel, translations: { ru: { label, pluralLabel } },
+  })
+  const objects: Record<string, Definition> = {
+    Invoice: { settings: settings('Счёт', 'Счета'), fields: { contact: { type: 'short_text' } } },
+    Contact: { settings: settings('Контакт', 'Контакты'), fields: { code: { type: 'integer' } } },
+  }
+  const { dialog, left, right, middle, key, name, cascade, creation, apply, save, saves } = await relationBuilder(page, objects)
   await page.goto('/crm/settings/Invoice')
   await page.getByRole('tab', { name: 'Связи', exact: true }).click()
   await page.getByRole('button', { name: 'Добавить связь' }).click()
@@ -865,12 +966,22 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(left.getByRole('switch', { name: creation })).toBeChecked()
   await left.getByRole('switch', { name: creation }).click()
   await expect(right.getByRole('switch', { name: creation })).toBeChecked()
+  await expect(left.getByRole('switch', { name: cascade })).not.toBeChecked()
+  const hint = 'Отправлять эту запись в корзину, если удалена последняя связанная запись в этом поле.'
+  await expect(dialog.getByText(hint)).toHaveCount(0)
+  await left.getByRole('button', { name: hint }).hover()
+  await expect(page.getByRole('tooltip')).toHaveText(hint)
+  await right.getByRole('switch', { name: cascade }).hover()
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await right.getByRole('switch', { name: cascade }).press('Tab')
+  await expect(right.getByRole('button', { name: hint })).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText(hint)
   await left.getByRole('switch', { name: cascade }).click()
   await expect(right.getByRole('switch', { name: cascade })).not.toBeChecked()
   await apply.click()
   await expect(save).toHaveCount(0)
   await expect(page.getByRole('cell', { name: 'Контакты', exact: true })).toBeVisible()
-  expect(saves).toBe(1)
+  expect(saves()).toBe(1)
   await page.getByRole('cell', { name: 'Контакты', exact: true }).click()
   await expect(right.getByRole('textbox', { name })).toHaveValue('Документы')
   await right.getByRole('textbox', { name }).fill('Отмена')
@@ -879,19 +990,24 @@ test('configures a relation from both objects, retaining manual captions and end
   await page.keyboard.press('Escape')
   await expect(right.getByRole('textbox', { name })).toHaveValue('Отмена')
   await dialog.getByRole('button', { name: 'Отмена', exact: true }).click()
-  await page.getByRole('button', { name: 'Отменить изменения' }).click()
+  await page.getByRole('dialog', { name: 'Сохранить изменения?' }).getByRole('button', { name: 'Нет' }).click()
   await expect(dialog).toHaveCount(0)
-  expect(saves).toBe(1)
+  expect(saves()).toBe(1)
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: true } })
-  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBe(false)
+  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBeUndefined()
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts' } })
   expect(objects.Contact.fields).toEqual({ code: { type: 'integer' },
-    invoices: { type: 'relation_many', settings: { label: 'Документы' } } })
+    invoices: { type: 'relation_many', settings: { label: 'Документы', allowCreate: false } } })
   await page.goto('/crm/settings/Contact')
   await page.getByRole('tab', { name: 'Связи', exact: true }).click()
   await page.getByRole('cell', { name: 'Документы', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Условия и проверка' })).toHaveCount(0)
   await expect(left.getByRole('heading', { name: 'Контакты' })).toBeVisible()
   await expect(right.getByRole('heading', { name: 'Счета' })).toBeVisible()
+  await expect(left.getByRole('switch', { name: creation })).toBeChecked()
+  await expect(right.getByRole('switch', { name: creation })).not.toBeChecked()
+  await right.getByRole('switch', { name: creation }).click()
+  await left.getByRole('switch', { name: creation }).click()
   await expect(right.getByRole('switch', { name: cascade })).toBeChecked()
   await expect(dialog.getByRole('textbox', { name: key })).toHaveCount(0)
   await right.getByRole('switch', { name: cascade }).click()
@@ -903,24 +1019,96 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(page.getByRole('alert')).toHaveCount(0)
   await apply.click()
   await expect(save).toHaveCount(0)
-  await expect.poll(() => saves).toBe(2)
+  await expect.poll(saves).toBe(2)
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts', cascadeDelete: true } })
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: false } })
   expect(objects.Invoice.settings?.translations).toMatchObject({ ru: { fields: { contacts: 'Получатели' } } })
+  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBe(false)
+  expect(objects.Contact.fields?.invoices.settings?.allowCreate).toBe(true)
+  const predicate = [{ field: 'name', op: 'isNull' }]
+  const rules = { visible: predicate, validation: { invalidWhen: predicate, message: 'Укажите название' } }
+  const filters = { Contact: predicate }
+  Object.assign(objects.Invoice.fields!.contacts.settings!, { rules, filters })
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/crm/settings/Invoice')
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click()
+  await page.getByRole('cell', { name: 'Получатели', exact: true }).click()
+  const field = page.getByRole('dialog', { name: 'Получатели' })
+  await expect(field.getByRole('switch', { name: creation })).toHaveCount(0)
+  await field.getByRole('button', { name: 'Условия и проверка' }).click()
+  await expect(field.getByRole('heading', { name: 'Показывать, когда' })).toBeVisible()
+  await expect(field.getByRole('heading', { name: 'Доступные записи для связи · Contact' })).toBeVisible()
+  await field.getByRole('textbox', { name: 'Сообщение об ошибке' }).fill('Заполните название')
+  await field.getByRole('button', { name: 'Применить изменения' }).click()
+  await expect.poll(saves).toBe(3)
+  expect(objects.Invoice.fields?.contacts.settings).toMatchObject({
+    filters, allowCreate: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
+  })
 })
 
-test('currency fields open with an empty unit and save a selected default', async ({ page }) => {
+test('configures polymorphic creation for the current object and preserves other targets', async ({ page }) => {
+  const parent = (key: string, label: string): Definition => ({
+    settings: { label }, fields: { [key]: { type: 'relation_many', settings: { label: 'Позиции', allowCreate: false } } },
+    relations: { [key]: { targets: ['Item'], inverseOf: 'owner' } },
+  })
+  const objects: Record<string, Definition> = {
+    Order: parent('lines', 'Заказ'), Project: parent('items', 'Проект'),
+    Item: { settings: { label: 'Позиция', pluralLabel: 'Позиции' },
+      fields: { owner: { type: 'parent', settings: { label: 'Родитель', allowCreate: false } } },
+      relations: { owner: { targets: ['Order', 'Project'] } } },
+  }
+  const { dialog, left, creation, cascade, apply, saves } = await relationBuilder(page, objects)
+  const create = left.getByRole('switch', { name: creation })
+  const remove = left.getByRole('switch', { name: cascade })
+  async function open(object: string) {
+    await page.goto('/crm/settings/' + object)
+    await page.getByRole('tab', { name: 'Связи', exact: true }).click()
+    await page.getByRole('cell', { name: object === 'Item' ? 'Родитель' : 'Позиции', exact: true }).click()
+    await expect(create).toBeVisible()
+    await expect(dialog.getByRole('switch', { name: creation })).toHaveCount(1)
+    await expect(dialog.getByRole('switch', { name: cascade })).toHaveCount(1)
+  }
+  await open('Project')
+  await expect(create).not.toBeChecked()
+  await create.click()
+  await apply.click()
+  await expect.poll(saves).toBe(1)
+  expect(objects.Item.fields?.owner.settings).toMatchObject({ allowCreate: true, disabledCreateTargets: ['Order'] })
+  expect(objects.Project.fields?.items.settings?.allowCreate).toBe(false)
+  await open('Order')
+  await expect(create).not.toBeChecked()
+  await open('Project')
+  await expect(create).toBeChecked()
+  await open('Item')
+  await expect(create).not.toBeChecked()
+  await expect(remove).not.toBeChecked()
+  await create.click()
+  await remove.click()
+  await apply.click()
+  await expect.poll(saves).toBe(2)
+  expect(objects.Order.fields?.lines.settings?.allowCreate).toBe(true)
+  expect(objects.Item.relations?.owner).toEqual({ targets: ['Order', 'Project'], cascadeDelete: true })
+  await open('Item')
+  await expect(create).toBeChecked()
+  await expect(remove).toBeChecked()
+  await create.click()
+  await remove.click()
+  await apply.click()
+  await expect.poll(saves).toBe(3)
+  expect(objects.Order.fields?.lines.settings?.allowCreate).toBe(false)
+  expect(objects.Item.relations?.owner).toEqual({ targets: ['Order', 'Project'], cascadeDelete: false })
+})
+
+async function newLocaleField(page: Page, fieldType: Manager['fieldTypes'][number], values: Record<string, unknown>) {
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values },
+    personal: { revision: 0, values: {} }, canManage: true,
+  } }))
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
     theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: {} }, canManage: true,
   } }))
-  const currency = { key: 'currency', instanceOpen: true,
-    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/currency', editable: true }],
-    composition: { component: 'currency', attributes: [
-      { suffix: 'Value', storage: 'column', role: 'value', kind: 'decimal' },
-      { suffix: 'Currency', storage: 'column', role: 'currency', kind: 'text' },
-    ] } }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
-    revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }, currency],
+    revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }, fieldType],
     objects: [{ key: 'Deal', instance: true, open: true, addFields: true, addRelations: true, fields: [] }],
   } }))
   await page.route('**/configuration/export', route => route.fulfill({ json: {
@@ -931,21 +1119,70 @@ test('currency fields open with an empty unit and save a selected default', asyn
   await page.getByRole('button', { name: 'Добавить поле' }).click()
   const dialog = page.getByRole('dialog', { name: 'Добавить поле' })
   await dialog.getByRole('combobox', { name: 'Тип поля' }).click()
+  return dialog
+}
+
+for (const limited of [false, true]) test('phone fields save a region with ' + (limited ? 'selected regions' : 'the full catalog'), async ({ page }) => {
+  const phone = { key: 'phone', instanceOpen: true,
+    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/defaultCountry', editable: true }],
+    composition: { component: 'phone', attributes: [{ suffix: '', storage: 'column', role: 'value', kind: 'text' }] } }
+  const dialog = await newLocaleField(page, phone, { availableCountries: limited ? ['RU', 'KZ'] : [], defaultCountry: 'RU' })
+  await page.getByRole('option', { name: /^Телефон/ }).click()
+  const country = dialog.getByRole('combobox', { name: 'Страна', exact: true })
+  await expect(country).toHaveAccessibleDescription('Россия +7')
+  const region = dialog.getByRole('combobox', { name: 'Регион по умолчанию' })
+  await region.click()
+  await expect(page.getByRole('option', { name: 'Германия +49' })).toHaveCount(limited ? 0 : 1)
+  await page.getByRole('option', { name: 'Казахстан +7' }).click()
+  await expect(country).toHaveAccessibleDescription('Казахстан +7')
+  await country.click()
+  await expect(page.getByRole('option', { name: 'Россия +7' })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Германия +49' })).toHaveCount(limited ? 0 : 1)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await dialog.getByRole('textbox', { name: 'Название поля' }).fill('Мобильный')
+  await dialog.getByRole('textbox', { name: 'Ключ поля' }).fill('mobile')
+  const saved = await saveDeal(page, { ru: true, tab: 'Поля', fieldTypes: [phone],
+    change: () => dialog.getByRole('button', { name: 'Применить изменения' }).click() })
+  expect(saved.fields.mobile).toEqual({ type: 'phone', settings: { label: 'Мобильный', defaultCountry: 'KZ' } })
+})
+
+for (const limited of [false, true]) test('currency fields save defaults with ' + (limited ? 'selected currencies' : 'the full catalog'), async ({ page }) => {
+  const currency = { key: 'currency', instanceOpen: true,
+    properties: [{ path: '/settings/defaultValue', editable: true }, { path: '/settings/currency', editable: true },
+      { path: '/settings/defaultCurrency', editable: true }],
+    composition: { component: 'currency', attributes: [
+      { suffix: 'Value', storage: 'column', role: 'value', kind: 'decimal' },
+      { suffix: 'Currency', storage: 'column', role: 'currency', kind: 'text' },
+    ] } }
+  const dialog = await newLocaleField(page, currency, limited ? { availableCurrencies: ['EUR', 'KZT'], defaultCurrency: 'EUR' } : {})
   await page.getByRole('option', { name: /^Валюта/ }).click()
-  const unit = dialog.getByRole('combobox', { name: 'Валюта' })
-  await expect(unit).toHaveText('')
+  const unit = dialog.getByRole('combobox', { name: 'Валюта', exact: true })
+  await expect(unit).toHaveText(limited ? '€' : '')
+  const fixed = dialog.getByRole('combobox', { name: 'Фиксированная валюта' })
+  await fixed.click()
+  await expect(page.getByRole('option', { name: /USD/ })).toHaveCount(limited ? 0 : 1)
+  await fixed.press('Escape')
+  const preferred = dialog.getByRole('combobox', { name: 'Валюта по умолчанию' })
+  await preferred.click()
+  await expect(page.getByRole('option', { name: /USD/ })).toHaveCount(limited ? 0 : 1)
+  if (limited) {
+    await page.getByRole('option', { name: /KZT/ }).click()
+    await expect(unit).toHaveAccessibleDescription(/KZT/)
+  } else await preferred.press('Escape')
   await dialog.getByRole('textbox', { name: 'Название поля' }).fill('Сумма')
   await dialog.getByRole('textbox', { name: 'Ключ поля' }).fill('amount')
   await unit.click()
+  await expect(page.getByRole('option', { name: /USD/ })).toHaveCount(limited ? 0 : 1)
   await page.getByRole('option', { name: /EUR/ }).click()
   await dialog.getByRole('textbox', { name: 'Значение по умолчанию' }).fill('12,70')
   const saved = await saveDeal(page, { ru: true, tab: 'Поля', fieldTypes: [currency],
     change: () => dialog.getByRole('button', { name: 'Применить изменения' }).click() })
   expect(saved.fields.amount).toEqual({ type: 'currency',
-    settings: { label: 'Сумма', defaultValue: { value: '12.70', currency: 'EUR' } } })
+    settings: { label: 'Сумма', ...(limited && { defaultCurrency: 'KZT' }), defaultValue: { value: '12.70', currency: 'EUR' } } })
   await page.getByRole('cell', { name: 'Сумма', exact: true }).click()
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Значение по умолчанию' })).toHaveValue('12.70')
-  await expect(page.getByRole('dialog').getByRole('combobox', { name: 'Валюта' })).toHaveText('€')
+  await expect(page.getByRole('dialog').getByRole('combobox', { name: 'Валюта', exact: true })).toHaveText('€')
 })
 
 function gate() {
@@ -1137,7 +1374,7 @@ test('cancelling a stored type change leaves a reviewable draft with retry and d
   await cancel.click()
   expect(requests).toBe(2)
   await failure.getByRole('button', { name: 'Refresh' }).click()
-  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Yes' }).click()
   await expect(name).toHaveValue('Deal')
   await page.locator('[data-shell=menu]').getByRole('button', { name: 'Profile', exact: true }).click()
   await expect(page).toHaveURL('/crm/profile')
@@ -1204,9 +1441,11 @@ for (const again of [false, true]) {
   })
 }
 
-test('two object editors merge independent choices and require review before replacing a concurrent name', async ({ page, iam }) => {
+test('two object editors merge independent choices and require review before replacing a concurrent name', async ({ page, iam, browser, baseURL }) => {
   iam.canManageTheme = true
-  const other = await page.context().newPage()
+  // Independent sessions must not exchange the first publication via BroadcastChannel.
+  await using context = await browser.newContext({ baseURL })
+  const other = await context.newPage()
   await iam.attach(other)
   await other.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 1 }))))
   let source: Definition = { settings: { label: 'Deal', showNavigation: true, historyEnabled: true } }
@@ -1343,7 +1582,8 @@ async function editDeal(page: Page, ...responses: (ReturnType<typeof gate> & { f
     format: 'mpcrm.configuration', version: 1, objects: { Deal: source }, records: [],
   } }))
   await page.goto('/crm/settings/Deal')
-  return { writes: () => writes, toggle: (name: string) => page.getByRole('switch', { name, exact: true }) }
+  return { version: () => version, publish: (next: string) => { version = next },
+    writes: () => writes, toggle: (name: string) => page.getByRole('switch', { name, exact: true }) }
 }
 
 test('leaving the object editor for the profile waits for the latest queued edit', async ({ page }) => {
@@ -1396,6 +1636,118 @@ test('a failed departure keeps both object edits for retry without replaying the
   }
 })
 
+test('object and field access publish role rows together and keep a failed draft for retry', async ({ page }) => {
+  const general = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const editors = '4abec4d7-68b2-48b9-bfd0-0960e980bed5'
+  const sales = '91c9a09e-0727-425c-b9fc-ad7fa5b9689b'
+  const definition = { settings: { label: 'Deal' }, fields: { cost: { type: 'integer', settings: { label: 'Cost' } } } }
+  const item = savedDealEntry(definition)
+  const objects = [{ ...item, fields: item.fields.map(field => ({ ...field, grantActions: ['read', 'create', 'update', 'read_feed'] })) }]
+  const grant = (roleId: string, scope: Policy['grants'][number]['scope']) => ({ roleId, scope, action: 'read' })
+  const defaults = ['assign', 'attach', 'comment', 'create', 'delete', 'read', 'read_feed', 'relate', 'update']
+    .map<Policy['grants'][number]>(action => ({ roleId: general, action, scope: action === 'delete' ? 'own' : 'all' }))
+  const editorRead = grant(editors, 'all')
+  const initial = [...defaults, editorRead, grant(sales, 'own')]
+  let acl: Policy = { revision, availableScopes: ['all', 'own'], defaultRoleId: general, grants: initial }
+  const writes: Policy[] = []
+  await page.route('**/admin/metadata', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { revision: acl.revision, objects, fieldTypes: [], relationTargets: [] } })
+  })
+  await page.route('**/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition }, records: [],
+  } }))
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [
+    { id: general, version: 1, values: { name: 'General' } },
+    { id: editors, version: 1, values: { name: 'Editors' } },
+    { id: sales, version: 1, values: { name: 'Sales' } },
+  ] } }))
+  await page.route('**/admin/acl/Deal', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: acl })
+    expect(req.method()).toBe('PUT')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = req.postDataJSON()
+    expect(body.revision).toBe(acl.revision)
+    writes.push(body)
+    if (writes.length === 1) return route.fulfill({ status: 503, json: { error: 'acl_unavailable' } })
+    acl = { ...body, revision: String(writes.length).repeat(64) }
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/crm/settings/Deal')
+  const access = page.getByRole('tab', { name: 'Access', exact: true })
+  await access.click()
+  const table = page.getByRole('table', { name: 'Role permissions' })
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  const fields = page.getByRole('tab', { name: 'Fields', exact: true })
+  const read = (name: string) => table.getByRole('combobox', { name: 'Read · ' + name, exact: true })
+  const choose = (name: string) => page.getByRole('option', { name, exact: true }).click()
+  await expect(table.getByRole('rowheader')).toHaveText(['Editors', 'General', 'Sales'])
+  const fixed = table.getByRole('row', { name: /General/ })
+  await expect(fixed.getByRole('combobox')).toHaveCount(0)
+  await expect(fixed.getByRole('cell')).toHaveText(['All', 'Yes', 'All', 'Own', 'All', '—', 'All', 'All', 'All', 'No'])
+  await read('Sales').click()
+  await choose('All')
+  await table.getByRole('button', { name: 'Editors' }).click()
+  await read('Editors · Cost').click()
+  await choose('Own')
+  await fields.click()
+  const prompt = page.getByRole('dialog', { name: 'Save changes?' })
+  await expect(prompt.getByRole('button')).toHaveText(['No', 'Yes'])
+  await page.keyboard.press('Escape')
+  await expect(prompt).toBeHidden()
+  await expect(read('Editors · Cost')).toHaveText('Own')
+  expect(writes).toHaveLength(0)
+  await fields.click()
+  await prompt.getByRole('button', { name: 'Yes' }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(read('Sales')).toHaveText('All')
+  await expect(read('Editors · Cost')).toHaveText('Own')
+  expect(acl.grants).toEqual(initial)
+  await fields.click()
+  await prompt.getByRole('button', { name: 'Yes' }).click()
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toEqual(writes[0])
+  expect(acl.grants).toEqual([...defaults, { ...editorRead, fieldAccess: { cost: 'own' } }, grant(sales, 'all')])
+
+  await expect(fields).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('row', { name: /Cost/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Cost' })
+  await page.setViewportSize({ width: 390, height: 640 })
+  const name = dialog.getByRole('textbox', { name: 'Field name' })
+  await name.fill('Amount')
+  await dialog.getByRole('tab', { name: 'Access' }).click()
+  await expect(save).toBeInViewport({ ratio: 1 })
+  await expect(table.getByRole('rowheader')).toHaveText(['Editors', 'General', 'Sales'])
+  await expect(fixed.getByRole('combobox')).toHaveCount(0)
+  await expect(table.getByRole('columnheader')).toHaveText(['Role', 'Read', 'Edit', 'Feed'])
+  await expect(fixed.getByRole('cell')).toHaveText(['All', 'All', 'All'])
+  await expect(read('Editors · Cost')).toHaveText('Own')
+  await read('Editors · Cost').click()
+  await choose('Same as object')
+  await read('Sales · Cost').click()
+  await choose('No')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(prompt).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(prompt).toBeHidden()
+  expect(writes).toHaveLength(2)
+  await expect(read('Sales · Cost')).toHaveText('No')
+  await save.click()
+  await expect.poll(() => writes.length).toBe(3)
+  await expect(save).toBeDisabled()
+  expect(acl.grants).toEqual([...defaults, editorRead, { ...grant(sales, 'all'), fieldAccess: { cost: 'none' } }])
+  await dialog.getByRole('tab', { name: 'Settings' }).click()
+  await expect(name).toHaveValue('Amount')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await prompt.getByRole('button', { name: 'No' }).click()
+  await access.click()
+  await table.getByRole('button', { name: 'Sales' }).click()
+  await expect(read('Sales · Cost')).toHaveText('No')
+})
+
 test('discarding a failed permissions write clears the guard for tabs and the object directory', async ({ page }) => {
   const saves = [gate(), gate()]
   let count = 0
@@ -1408,13 +1760,13 @@ test('discarding a failed permissions write clears the guard for tabs and the ob
       revision, grants: [], availableScopes: ['all'], defaultRoleId: '439d64f1-2432-4453-a3ba-911d5c9ca0cc',
     } })
   })
-  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [{ id: '4abec4d7-68b2-48b9-bfd0-0960e980bed5', version: 1, values: { name: 'Sales' } }] } }))
   await editDeal(page)
   for (const [index, save] of saves.entries()) {
-    await page.getByRole('tab', { name: 'Permissions' }).click()
-    await page.getByRole('combobox', { name: 'Read', exact: true }).click()
-    await page.getByRole('option', { name: 'All records' }).click()
-    await page.getByRole('button', { name: 'Save permissions' }).click()
+    await page.getByRole('tab', { name: 'Access' }).click()
+    await page.getByRole('combobox', { name: 'Read · Sales', exact: true }).click()
+    await page.getByRole('option', { name: 'All', exact: true }).click()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect.poll(() => count).toBe(index + 1)
     if (index) await page.getByRole('button', { name: 'Object manager' }).click()
     else await page.getByRole('tab', { name: 'Fields', exact: true }).click()
@@ -1431,7 +1783,7 @@ test('discarding a failed permissions write clears the guard for tabs and the ob
 })
 
 test('object permissions survive a cancelled search and release navigation once saved', async ({ page }) => {
-  const roleId = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
+  const roleId = '4abec4d7-68b2-48b9-bfd0-0960e980bed5'
   const grant = { action: 'read', scope: 'all', roleId }
   const save = gate()
   let saved = false
@@ -1439,51 +1791,52 @@ test('object permissions survive a cancelled search and release navigation once 
     if (route.request().method() === 'PUT') {
       expect(route.request().postDataJSON().grants).toEqual([grant])
       await save.promise
+      publish('e'.repeat(64))
       saved = true
       return route.fulfill({ status: 204 })
     }
     return route.fulfill({ json: {
-      revision: saved ? 'e'.repeat(64) : revision, grants: saved ? [grant] : [], availableScopes: ['all'], defaultRoleId: roleId,
+      revision: saved ? 'e'.repeat(64) : revision, grants: saved ? [grant] : [], availableScopes: ['all'], defaultRoleId: '00000000-0000-4000-8000-000000000002',
     } })
   })
-  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [] } }))
-  await editDeal(page)
-  await page.getByRole('tab', { name: 'Permissions' }).click()
-  const read = page.getByRole('combobox', { name: 'Read', exact: true })
+  await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [{ id: '4abec4d7-68b2-48b9-bfd0-0960e980bed5', version: 1, values: { name: 'Sales' } }] } }))
+  const { publish } = await editDeal(page)
+  await page.getByRole('tab', { name: 'Access' }).click()
+  const read = page.getByRole('combobox', { name: 'Read · Sales', exact: true })
   await read.click()
-  await page.getByRole('option', { name: 'All records' }).click()
+  await page.getByRole('option', { name: 'All', exact: true }).click()
   await searchProfile(page)
   const cancel = page.getByRole('dialog', { name: 'Leave without saving changes?' }).getByRole('button', { name: 'Cancel' })
   await expect(cancel).toBeVisible()
   await cancel.click()
-  await expect(read).toContainText('All records')
-  await page.getByRole('button', { name: 'Save permissions' }).click()
+  await expect(read).toContainText('All')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
   await searchProfile(page)
   await expect(read).toBeVisible()
   save.resolve()
   await expect(page).toHaveURL('/crm/profile')
   expect(saved).toBe(true)
   await page.goBack()
-  await expect(read).toContainText('All records')
-  await expect(page.getByRole('button', { name: 'Save permissions' })).toBeDisabled()
+  await expect(read).toContainText('All')
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
 })
 
 test('switching to permissions or returning to the object manager waits for publication without a discard prompt', async ({ page }) => {
   const permissions = gate()
   const catalog = gate()
   await page.route('**/admin/acl/Deal', route => route.fulfill({ json: {
-    revision, grants: [], availableScopes: ['all'], defaultRoleId: '439d64f1-2432-4453-a3ba-911d5c9ca0cc',
+    revision: version(), grants: [], availableScopes: ['all'], defaultRoleId: '439d64f1-2432-4453-a3ba-911d5c9ca0cc',
   } }))
   await page.route('**/records/Role/query', route => route.fulfill({ json: { items: [] } }))
-  const { writes } = await editDeal(page, permissions, catalog)
+  const { version, writes } = await editDeal(page, permissions, catalog)
   const history = page.getByRole('switch', { name: 'History' })
   const navigation = page.getByRole('switch', { name: 'Show in navigation' })
   await history.click()
-  await page.getByRole('tab', { name: 'Permissions' }).click()
+  await page.getByRole('tab', { name: 'Access' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(history).toBeVisible()
   permissions.resolve()
-  await expect(page.getByRole('button', { name: 'Save permissions' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible()
   await page.getByRole('tab', { name: 'Settings', exact: true }).click()
   await expect(history).not.toBeChecked()
   await navigation.click()
@@ -1513,11 +1866,11 @@ test('correcting an incomplete object name keeps the editor open after a blocked
   await expect(page).toHaveURL('/crm/settings/Deal')
   await name.fill('')
   await page.getByRole('button', { name: 'Object manager' }).click()
-  const discard = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
-  await discard.getByRole('button', { name: 'Cancel' }).click()
+  const discard = page.getByRole('dialog', { name: 'Discard changes?' })
+  await discard.getByRole('button', { name: 'No' }).click()
   await expect(name).toHaveValue('')
   await page.getByRole('button', { name: 'Object manager' }).click()
-  await discard.getByRole('button', { name: 'Discard changes' }).click()
+  await discard.getByRole('button', { name: 'Yes' }).click()
   await expect(page).toHaveURL('/crm/settings')
   await expect(page.getByRole('row', { name: /Quote/ })).toBeVisible()
   expect(writes()).toBe(1)

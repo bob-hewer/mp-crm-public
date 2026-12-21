@@ -15,14 +15,14 @@ import { Modal } from './Modal'
 import { MultiChoiceEntry, singleLineTags } from './MultiChoiceControl'
 import { RelationObjectSelect, type RelationObject } from './RelationObjects'
 import {
-  creationChoices, filterRecords, identityFor, RecordLabel, RelationPicker,
+  creationChoice, filterRecords, identityFor, RecordLabel, RelationPicker,
   type CreateForm, type Option, type RelationRecord, type RelationValue, type Selection,
 } from './RelationPicker'
 import { Tag, type TagProps } from './Tag'
 import type { FieldControl } from './CrmField'
 import { buttonTone } from './button-preview'
 import { controlProps, defaultAppearance, minimumHeight, readOnlyAppearance } from './control-appearance'
-import { useCardField, useFieldDraft, useFieldSession, useRelationProjection } from './field-edit'
+import { useCardField, useFieldDraft, useFieldSession, useRecordEditor, useRelationProjection } from './field-edit'
 import { FieldSet, useFieldContent, useFieldPresentation } from './field-presentation'
 import { textClasses } from './typography'
 
@@ -47,6 +47,7 @@ type Single = Options & {
 
 export type RelationTableSlot = (props: {
   values: readonly RelationValue[]
+  creations?: Selection['creations']
   pick?: () => void
   remove?: (record: RelationRecord) => void
 }) => ReactNode
@@ -283,9 +284,10 @@ function RelationRow({ appearance, label, disabled, prefix, className, segmentCl
 }
 
 // Each saved row owns its clear action. The surrounding group owns a single picker.
-function RelationRows({ options, children }: { options: Multiple & PickerCollection; children?: ReactNode }) {
+function RelationRows({ options, focusEntry, children }: {
+  options: Multiple & PickerCollection; focusEntry?: () => void; children?: ReactNode
+}) {
   const { values, onValuesChange, appearance, label, labels, disabled, readOnly, polymorphic, required, recordHref } = options
-  const field = useFieldSession()
   const card = useCardField()
   const type = useTypeSegment()
   const recordKey = identityFor(polymorphic)
@@ -312,7 +314,9 @@ function RelationRows({ options, children }: { options: Multiple & PickerCollect
                 <ButtonControl data-field-view="" label={labels.clear} iconOnly leading={<IconX />}
                   appearance={segmentButtonAppearance(appearance)} onClick={() => {
                     onValuesChange(values.filter((_, position) => position !== index))
-                    field?.finish(true)
+                    // The removed button loses focus with its row. Continue
+                    // the same edit in the entry until blur or Enter.
+                    focusEntry?.()
                   }} />
               )}
             </RelationRow>
@@ -343,11 +347,12 @@ function RelationEditor(props: Single | Multiple) {
   const selectedKeys = new Set(editable.map(recordKey))
   const disabled = useControlDisabled(disabledProp)
   const field = useFieldSession()
+  const savedCard = !!useRecordEditor() && card
   const missingIdentity = value && !hasTarget(value, polymorphic)
   const staticValue = readOnly || missingIdentity && (multiple || !props.replaceDraftValue)
   const frame = controlProps(staticValue ? readOnlyAppearance(appearance) : appearance)
   const focusOnClear = useRef(false)
-  const restoringChipFocus = useRef(false)
+  const restoringFocus = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const search = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -437,8 +442,8 @@ function RelationEditor(props: Single | Multiple) {
     search.current?.focus({ preventScroll: true })
     command.open(initialName)
   } }))
-  const choices = creationChoices({ labels, polymorphic, creations }, object)
-  const items: readonly Option[] = allowCreate ? [{ id: null, label: labels.create }, ...candidates] : [...choices, ...candidates]
+  const command = creationChoice(creations, object)
+  const items: readonly Option[] = allowCreate || command ? [{ id: null, label: labels.create, command }, ...candidates] : candidates
 
   function create(option: Extract<Option, { id: null }>) {
     if (option.command) return option.command.open(query.trim())
@@ -486,7 +491,7 @@ function RelationEditor(props: Single | Multiple) {
         ? <RelationPicker records={sorted} polymorphic={polymorphic} initialObject={object} value={editable}
             onSearch={searchRecords} renderFilter={props.renderFilter}
             multiple={multiple} labels={labels} dark={appearance.dark} required={required && editable.length === selected.length}
-            renderCreate={allowCreate ? renderCreate : undefined} creations={creations} onApply={accept} />
+            renderCreate={allowCreate ? renderCreate : undefined} creations={table ? undefined : creations} onApply={accept} />
         : dialog && allowCreate && renderCreate({ ...dialog, object: object || undefined, onCreated: add, onCancel: dismiss })}
       </FieldSet>
     </Modal>
@@ -495,7 +500,7 @@ function RelationEditor(props: Single | Multiple) {
     const writable = !disabled && !readOnly
     return <>
       {table({
-        values: selected,
+        values: selected, creations: props.creations,
         pick: writable ? () => { field?.begin(); setDialog('picker') } : undefined,
         remove: writable && (!required || selected.length > 1) ? record => {
           field?.begin()
@@ -538,17 +543,17 @@ function RelationEditor(props: Single | Multiple) {
   )
   const entry = {
     ref: input, label, appearance, items: [], arrow: 'none', width: 'full',
-    emptyLabel: labels.empty, onFocus: () => { if (!restoringChipFocus.current) setOpen(true) },
+    emptyLabel: labels.empty, onFocus: () => { if (!restoringFocus.current) setOpen(true) },
   } as const
   const idleRow = props.presentation === 'rows' && (disabled || field?.editing === false)
   const editor = chips ? (
-    <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate && choices.length === 0} value={selected}
+    <Combobox.Root<Option, true> {...chooser} multiple autoHighlight={!allowCreate && !command} value={selected}
       onValueChange={(next, details) => {
         // Base UI focuses the input synchronously after ChipRemove. Preserve
         // focus without opening a chooser the user did not ask for.
         if (details.reason === 'chip-remove-press') {
-          restoringChipFocus.current = true
-          queueMicrotask(() => { restoringChipFocus.current = false })
+          restoringFocus.current = true
+          queueMicrotask(() => { restoringFocus.current = false })
         }
         const command = next.find(item => item.id === null)
         if (command) {
@@ -595,7 +600,11 @@ function RelationEditor(props: Single | Multiple) {
     </Combobox.Root>
   ) : (
     <Combobox.Root<Option> {...chooser} value={null} onValueChange={option => {
-      if (option?.id) add(option)
+      if (option?.id && multiple && savedCard) {
+        props.onValuesChange([...props.values, option])
+        setObject('')
+        setQuery('')
+      } else if (option?.id) add(option)
       else if (option?.id === null) create(option)
     }}>
       <ComboboxEntry {...entry} addHint={idleRow} placeholder={idleRow && !disabled ? props.placeholder : undefined} />
@@ -632,7 +641,12 @@ function RelationEditor(props: Single | Multiple) {
       </ControlGroup>
     ) : editor
     const rows = (
-      <RelationRows options={props}>
+      <RelationRows options={props} focusEntry={() => {
+        if (!savedCard) return field?.finish(true)
+        restoringFocus.current = true
+        input.current?.focus({ preventScroll: true })
+        restoringFocus.current = false
+      }}>
         {card ? (
           <FieldGroup appearance={appearance} growIndex={0} sharePopupAnchor className={typeSelector ? type.className : undefined}>
             {entry}

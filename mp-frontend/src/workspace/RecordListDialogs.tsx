@@ -122,7 +122,7 @@ export function SortDialog({ dark, schema, order, available, apply, close }: Pro
               disabled={!index} onClick={() => move(index, -1)} />
             <ButtonControl label={t('down') + ' · ' + caption} iconOnly leading={<IconArrowDown />} appearance={button}
               disabled={index === sort.length - 1} onClick={() => move(index, 1)} />
-            <ButtonControl label={t('remove') + ' · ' + caption} iconOnly leading={<IconTrash />} appearance={button}
+            <ButtonControl label={t('remove') + ' · ' + caption} iconOnly leading={<IconTrash />} appearance={{ ...button, tone: 'danger' }}
               onClick={() => change(sort.filter((_, i) => i !== index))} />
           </div>
         })}

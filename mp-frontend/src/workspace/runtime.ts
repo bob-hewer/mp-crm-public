@@ -11,9 +11,14 @@ const authKey = ['web', 'iam', 'auth'] as const
 
 export function useAccount(session: BrowserSession) {
   const client = useQueryClient()
+  const queryKey = ['web', 'profile', session.subjectId]
   const profile = useQuery({
-    ...quiet, queryKey: ['web', 'profile', session.subjectId],
-    queryFn: ({ signal }) => readProfile(signal),
+    ...quiet, queryKey,
+    queryFn: async ({ signal }) => {
+      const result = await readProfile(signal)
+      const current = client.getQueryData<typeof result>(queryKey)
+      return current?.subjectId === result.subjectId && current.version > result.version ? current : result
+    },
     refetchOnWindowFocus: false,
   })
   // Another tab can replace the cookie between reading auth and the profile.
@@ -73,6 +78,7 @@ export function useLabels(dark: boolean) {
   const primary = { ...action, variant: 'solid', tone: 'accent' } as const
   function problem(reason: unknown) {
     if (reason instanceof RecordRequestError) {
+      if (reason.code === 'http_record_too_large') return i18n._('workflows.httpRecordTooLarge')
       if (reason.status === 409) return t('conflict')
       if ([401, 403, 404].includes(reason.status)) return t('denied')
     }
@@ -103,7 +109,7 @@ export const capabilities = z.object({
   revision: z.string(),
   items: z.array(z.object({ id: z.guid(), version: z.int(), actions: z.string().array() })),
 })
-export async function readCapabilities({ schema, csrfToken }: Screen, ids: string[], trash = false, signal?: AbortSignal) {
+export async function readCapabilities({ schema, csrfToken }: Pick<Screen, 'schema' | 'csrfToken'>, ids: string[], trash = false, signal?: AbortSignal) {
   const result = capabilities.parse(await request('records/' + schema.object + '/capabilities', {
     method: 'POST', csrfToken, body: trash ? { ids, trash } : { ids },
   }, signal))

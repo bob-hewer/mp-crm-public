@@ -82,16 +82,20 @@ func TestTagSearch(t *testing.T) {
 	role := fCreate(t, repo, admin, "Role", map[string]any{
 		"key": "read_tags", "name": "Tag reader", "users": []any{map[string]any{"id": reader.SubjectID}},
 	})
-	if err := repo.publishACL(ctx, admin, "Proposal", records.ObjectACL{
-		OwnerField: "createdBy", Grants: []records.RoleGrant{
-			{RoleID: role.ID, Action: "create", Scope: "all"},
-			{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{
-				"tags": metadata.AccessOwn, "name": metadata.AccessNone,
-			}},
-		},
-	}); err != nil {
-		t.Fatal(err)
+	allowRead := func(name metadata.AccessLevel) {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, "Proposal", records.ObjectACL{
+			OwnerField: "createdBy", Grants: []records.RoleGrant{
+				{RoleID: role.ID, Action: "create", Scope: "all"},
+				{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{
+					"tags": metadata.AccessOwn, "name": name,
+				}},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	allowRead(metadata.AccessAll)
 	if _, err := repo.SaveTagCatalog(ctx, admin, records.TagCatalog{Items: []records.TagOption{
 		{Key: "client", Label: "Customer", Active: true}, {Key: "client_new", Label: "New", Active: true},
 	}}); err != nil {
@@ -102,6 +106,7 @@ func TestTagSearch(t *testing.T) {
 		return fCreate(t, repo, actor, object, map[string]any{"name": name, "tags": tags})
 	}
 	own := add(reader, "Proposal", "Own", "client_new", "client")
+	allowRead(metadata.AccessNone)
 	add(admin, "Proposal", "Other", "client")
 	add(admin, "Proposal", "client", "client_new")
 	add(admin, "Request", "Another object", "client")
@@ -151,7 +156,33 @@ func TestTagSearch(t *testing.T) {
 	if err != nil || len(page.Items) != 2 || page.Items[1].Object != "Task" || page.Items[1].Row.ID != visible.ID {
 		t.Fatal("tag search must respect private task lists", page, err)
 	}
+	var matches []records.SearchItem
+	snapshot := records.Search{Tag: q.Tag, Group: "snapshot", IncludeAvatar: new(bool)}
+	err = repo.SearchSnapshot(ctx, reader, snapshot, func(item records.SearchItem) error {
+		matches = append(matches, item)
+		return nil
+	})
+	if err != nil || len(matches) != 2 || matches[0].Row.ID != own.ID || matches[0].Row.Values["name"] != nil ||
+		matches[1].Row.ID != visible.ID {
+		t.Fatal("snapshot must respect tag, title and private list permissions", matches, err)
+	}
+	// Independently paged groups apply the same grants.
+	table := records.Search{Tag: q.Tag, Group: "records", Object: "Proposal", Limit: 1}
+	page, err = repo.Search(ctx, reader, table)
+	if err != nil || page.Totals == nil || *page.Totals != (records.SearchTotals{Records: 1, Tasks: 1}) ||
+		len(page.Items) != 1 || page.Items[0].Row.ID != own.ID || page.Items[0].Row.Values["name"] != nil {
+		t.Fatal("grouped tag search must apply tag and title grants before counting and projection", page, err)
+	}
+	table.Group, table.Object = "tasks", ""
+	page, err = repo.Search(ctx, reader, table)
+	if err != nil || page.Totals == nil || page.Totals.Tasks != 1 || len(page.Items) != 1 || page.Items[0].Row.ID != visible.ID {
+		t.Fatal("private list leaked into tagged tasks", page, err)
+	}
 	repo.publishAdminPolicy(t, "tasks", `{"read_tags":{"read":null}}`)
+	page, err = repo.Search(ctx, reader, table)
+	if err != nil || page.Totals == nil || page.Totals.Tasks != 0 || len(page.Items) != 0 {
+		t.Fatal("revoked task access leaked into the tag page", page, err)
+	}
 	page, err = repo.Search(ctx, reader, q)
 	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != own.ID {
 		t.Fatal("tag search must respect module access", page, err)
@@ -358,6 +389,34 @@ func TestRootRecordLimits(t *testing.T) {
 	}
 	if page, err := repo.Search(ctx, p, records.Search{Search: "Example entry"}); err != nil || len(page.Items) != 50 {
 		t.Errorf("default search size: %d %v", len(page.Items), err)
+	}
+	// The first object ends mid-page. Jump across it and then restrict the
+	// table to one object without counting or skipping its neighbours.
+	fCreate(t, repo, p, "Container", map[string]any{"name": "Example entry"})
+	fCreate(t, repo, p, "Task", map[string]any{"name": "Example entry"})
+	for _, object := range []string{"", "Entry"} {
+		want := 202
+		if object != "" {
+			want = 201
+		}
+		found := map[string]bool{}
+		for start := 0; start < want; start += 50 {
+			page, err := repo.Search(ctx, p, records.Search{Group: "records", Object: object, Search: "Example entry", Offset: start, Limit: 50})
+			if err != nil || page.Totals == nil || page.Totals.Records != int64(want) || page.Totals.Tasks != 1 || len(page.Items) != min(50, want-start) {
+				t.Fatalf("search %q at %d: %+v %d %v", object, start, page.Totals, len(page.Items), err)
+			}
+			for _, hit := range page.Items {
+				if found[hit.Row.ID] || hit.Object == "Task" || object != "" && hit.Object != object || hit.Row.Values["updatedAt"] == nil {
+					t.Fatalf("duplicate, wrong object or missing date at %d: %+v", start, hit)
+				}
+				found[hit.Row.ID] = true
+			}
+		}
+		for _, id := range ids {
+			if !found[id] {
+				t.Fatal("missing search result", id)
+			}
+		}
 	}
 	for _, n := range []int{200, 201} {
 		check := func(name string, size int, err error) {

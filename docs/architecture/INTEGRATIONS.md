@@ -4,7 +4,7 @@ External services use the [versioned HTTP API](API.md#route-families) under `/ap
 
 ## API key lifecycle
 
-A human administrator can delegate [`admin/apiKeys` operations](ACL.md#file-and-administration-permissions) individually. Listing requires `read`, issuance requires `create`, and rotation and revocation require `update`. Use the [browser session, trusted origin and CSRF header](AUTHENTICATION.md#request-protection). The [key repository](../../mp-backend/internal/postgres/record_keys.go) rechecks authority in the transaction.
+An administrator can delegate [API key viewing or editing](ACL.md#file-and-administration-permissions). Editing includes viewing and all three modification commands. Listing requires `read`, issuance requires `create`, and rotation and revocation require `update`. Use the [browser session, trusted origin and CSRF header](AUTHENTICATION.md#request-protection). The [key repository](../../mp-backend/internal/postgres/record_keys.go) rechecks authority in the transaction.
 
 | Browser request | Input | Result |
 | --- | --- | --- |
@@ -13,9 +13,9 @@ A human administrator can delegate [`admin/apiKeys` operations](ACL.md#file-and-
 | `POST /api/web/admin/api-keys/{id}/rotate` | Empty body, no query parameters or `Idempotency-Key`. | 200 with the same IDs and scopes and a fresh `token`. |
 | `DELETE /api/web/admin/api-keys/{id}` | The key ID from creation. | 204. Revocation keeps the API User for audit references. |
 
-The [API tab](../../mp-frontend/src/workspace/Integrations.tsx) in Integrations retains the `/crm/integrations` route. The list uses the read grant. An issuer without it sees the creation form and can retrieve the new credential once. The browser offers rotation and revocation for listed keys when the account also has update access. Each item contains `id`, `userId`, `name`, `scopes`, `createdAt` and, after revocation, `revokedAt`. Creation time belongs to the original API User and survives rotation. Items are newest first with key ID as a tie breaker. Use a case-insensitive name fragment of up to 160 characters. Pagination starts at offset 0 with 50 items. Limits range from 1 to 100 and offsets from 0 to 1,000,000. Refresh after a change because concurrent creation can move page boundaries.
+The [API tab](../../mp-frontend/src/workspace/Integrations.tsx) in Integrations retains the `/crm/integrations` route. The list uses the read grant. The issuer can retrieve the new credential once. The browser offers rotation and revocation for listed keys when the account also has update access. Each item contains `id`, `userId`, `name`, `scopes`, `createdAt` and, after revocation, `revokedAt`. Creation time belongs to the original API User and survives rotation. Items are newest first with key ID as a tie breaker. Use a case-insensitive name fragment of up to 160 characters. Pagination starts at offset 0 with 50 items. Limits range from 1 to 100 and offsets from 0 to 1,000,000. Refresh after a change because concurrent creation can move page boundaries.
 
-The **Outgoing webhooks** tab at `/crm/webhooks` requires `apiKeys.update`. With read access, select an active integration with the `records:read` scope to open its [subscriptions](GO_WEBHOOKS.md#configure-a-subscription). The same dialog opens from the integration on the API tab. Without read access, enter a known public key ID on the webhook tab. The browser then requests only that key’s subscriptions and skips the key directory. The separate `webhooks.update` grant applies to [incoming workflow bindings](GO_WORKFLOWS.md#publish-a-process).
+The **Outgoing webhooks** tab at `/crm/webhooks` requires `outgoing.read`. It lists [standalone rules and delivery history](GO_WEBHOOKS.md#standalone-rules). With `outgoing.update`, create a rule even on an empty installation, edit the trigger and request together, pause delivery, [restore a recipient for new events](GO_WEBHOOKS.md#delivery-recovery) or remove the rule. The same grants control existing [signed subscriptions](GO_WEBHOOKS.md#configure-a-subscription). Open them from an active integration with `records:read` on the API tab. Without key directory access, enter a known public key ID on the webhook tab. The separate `webhooks.update` grant applies to [incoming workflow bindings](GO_WORKFLOWS.md#publish-a-process).
 
 Both tabs keep independent local searches in workspace memory when the directory is available. The [directory query](../../mp-frontend/src/workspace/integration-directory.ts) sends the name fragment to the server and starts at offset zero on each change. The server filters before pagination. The workflow editor uses the same directory with its own search input.
 
@@ -38,8 +38,8 @@ Authentication establishes the API User and key. A scope allows the client to re
 | Scope | Operations |
 | --- | --- |
 | Empty array `[]` | `GET /api/v1` only. A successful response is `{"version":"v1"}`. |
-| `records:read` | Discover visible records and fields, run authorized queries and inspect accessible data. |
-| `records:read` and `records:write` | Submit permitted record changes, integration intake and workflow starts. A write scope alone cannot replace read access. |
+| `records:read` | Discover visible records and fields, run authorized queries and read accessible data including [record discussions](GO_COLLABORATION.md#integration-comments). |
+| `records:read` and `records:write` | Post comments, edit or delete the API user's own comments and submit permitted record changes, integration intake and workflow starts. A write scope alone cannot replace read access. |
 | `storage:{purpose}:read` or `storage:{purpose}:write` | Download or upload [raw files](GO_STORAGE.md#integration-api) in `files`, `backups` or `logs`. Supply a separate scope for each purpose and direction. |
 
 [Record attachment upload and binding](GO_ATTACHMENTS.md#read-discard-and-recover) use both record scopes and both `storage:files` scopes, plus file, record and field grants. Raw storage and bound attachments have separate IDs and authorization checks. API scopes grant no browser settings access.
@@ -60,6 +60,7 @@ For example, to keep protected personal fields out of an integration's discovery
 | --- | --- |
 | Client starts an action | Discover `GET /api/v1/actions`. Preview an action at `POST /api/v1/actions/{key}/preview`. Start it at `POST /api/v1/actions/{key}/run` with a required `Idempotency-Key`. Follow the run returned in the 202 response. |
 | Incoming webhook starts a process | Bind the published trigger's `webhookKey` to the dedicated API key UUID. Call `POST /api/v1/webhooks/{key}` with that credential and the same replay rules as an action start. The path identifies the process. |
-| CRM sends an event | Manage subscriptions at `/api/web/admin/webhooks`. The configured API User needs access to the selected object's records and history. The delivery worker checks the subscription and current authorization before each attempt. |
+| CRM sends a standalone request | Configure a [rule](GO_WEBHOOKS.md#standalone-rules) with a session at `/api/web/admin/outgoing`. The worker uses the publisher’s current access. |
+| CRM sends a signed event | Manage subscriptions at `/api/web/admin/webhooks`. The configured API User needs access to the selected object's records and history. The delivery worker checks the subscription and current authorization before each attempt. |
 
 See [workflow actions](GO_WORKFLOWS.md#discover-and-invoke-actions) for inputs, placements, cancellation and retry. For [outgoing delivery](GO_WEBHOOKS.md#receive-events), use the subscription's separate signing key. Authenticate the exact body, check freshness and deduplicate by delivery ID. Acknowledgment uses HTTP 2xx. Delivery can repeat or arrive out of order.

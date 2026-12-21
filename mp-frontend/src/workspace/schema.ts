@@ -15,11 +15,28 @@ import { defaultPipelineLabel } from './pipeline'
 
 export const objectKey = z.string().regex(/^[A-Z][A-Za-z0-9]{0,127}$/)
 export const catalogColor = z.union([z.enum(catalogColors), z.string().regex(/^#[0-9a-f]{6}$/i)])
+export const cardMode = z.enum(['panel', 'dialog'])
+const cardSettings = z.object({
+  openCard: cardMode, createCard: cardMode, openRelatedCard: cardMode, createRelatedCard: cardMode,
+  openCalendarCard: cardMode, createCalendarCard: cardMode, openBoardCard: cardMode, createBoardCard: cardMode,
+})
+export type CardSettings = Partial<z.infer<typeof cardSettings>>
+export const cardDefaults: Required<CardSettings> = {
+  openCard: 'panel', createCard: 'dialog', openRelatedCard: 'dialog', createRelatedCard: 'dialog',
+  openCalendarCard: 'dialog', createCalendarCard: 'dialog', openBoardCard: 'dialog', createBoardCard: 'dialog',
+}
+export const cardColumns = {
+  direct: { label: 'direct', openRecord: 'openCard', createRecordCard: 'createCard' },
+  relation: { label: 'relationSource', openRecord: 'openRelatedCard', createRecordCard: 'createRelatedCard' },
+  calendar: { label: 'calendarSource', openRecord: 'openCalendarCard', createRecordCard: 'createCalendarCard' },
+  board: { label: 'boardSource', openRecord: 'openBoardCard', createRecordCard: 'createBoardCard' },
+} as const
 export const catalog = z.object({
   revision: z.string(),
   items: z.array(z.object({
+    ...cardSettings.partial().shape,
     object: objectKey, label: z.string().optional(), navigation: z.boolean(), tasksEnabled: z.boolean().optional(),
-    bookingEnabled: z.boolean().optional(), serviceOnly: z.boolean().optional(), actions: z.string().array(),
+    personalListsOnly: z.boolean().optional(), bookingEnabled: z.boolean().optional(), serviceOnly: z.boolean().optional(), actions: z.string().array(),
     translations: z.record(z.string(), z.object({ label: z.string().optional(), pluralLabel: z.string().optional() })).optional(),
     pluralLabel: z.string().optional(), icon: z.string().optional(), color: catalogColor.optional(),
   })),
@@ -37,7 +54,7 @@ const field = z.object({
   type: z.string(), component: z.string().optional(), create: z.boolean(), update: z.boolean(), multiple: z.boolean(),
   calculated: z.boolean().optional(),
   settings: z.record(z.string(), z.json()).optional(), targets: z.string().array().optional(), relation: z.string().optional(),
-  inverseField: z.string().optional(),
+  inverseField: z.string().optional(), createTargets: z.string().array().optional(), allowCreateEditable: z.boolean().optional(),
   attributes: z.array(z.object({
     key: z.string(), kind: z.string(), role: z.string(), sortable: z.boolean(),
     operators: z.string().array().optional(), filterTargets: z.string().array().optional(),
@@ -54,11 +71,20 @@ export function collectionLimit({ settings }: FieldInfo) {
 export function relationCreationAllowed(value: unknown) {
   return value === undefined || value === true
 }
+
+// The field's server projection includes per-type exclusions and inverse
+// write permissions. An empty list differs from a legacy, absent hint.
+export function canCreateRelated(field: FieldInfo, item?: CatalogItem) {
+  return !!item && item.actions.includes('read') && item.actions.includes('create') &&
+    relationCreationAllowed(field.settings?.allowCreate) && !!field.targets?.includes(item.object) &&
+    (!field.createTargets || field.createTargets.includes(item.object))
+}
+
 export const recordSchema = z.object({
   schedule: scheduleParts.optional(),
   taskFieldScopes: z.record(z.string(), z.string()).optional(),
   object: objectKey, revision: z.string(), maxHops: z.int(), titleField: z.string().optional(), tagField: z.string().optional(),
-  descriptionField: z.string().optional(), observeView: z.boolean().optional(),
+  descriptionField: z.string().optional(), assigneeField: z.string().optional(), observeView: z.boolean().optional(),
   views: z.object({
     priorityEnabled: z.boolean().optional(), priorityField: z.string().optional(),
     historyEnabled: z.boolean().optional(), calendarEnabled: z.boolean().optional(), scheduleStartField: z.string().optional(), scheduleEndField: z.string().optional(),

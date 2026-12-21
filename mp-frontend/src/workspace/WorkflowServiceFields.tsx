@@ -6,6 +6,7 @@ import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { Choice } from './BuilderFields'
+import { reservedFieldKey } from './builder-model'
 import { quiet, useSubject } from './runtime'
 import { objectKey, recordSchema, scheduleKey, type Schema } from './schema'
 import { Entry, Toggle, useObjectFields, useWorkflowLabels } from './WorkflowFields'
@@ -54,7 +55,7 @@ export function WorkflowServiceField({ dark, object, csrfToken, revision, create
   const [key, name] = useState('')
   const [type, select] = useState(types[0])
   const [publishExternal, publish] = useState(false)
-  const valid = !key || workflowKey.safeParse(key).success && key !== 'description'
+  const valid = !key || workflowKey.safeParse(key).success && key !== 'description' && !reservedFieldKey(key)
   function reset() {
     show(false)
     name('')
@@ -82,7 +83,7 @@ export function WorkflowServiceField({ dark, object, csrfToken, revision, create
     <details>
       <summary className="cursor-pointer text-sm text-muted">{w('technical')}</summary>
       <Entry dark={dark} label={w('update.serviceKey')} value={key} placeholder={w('automatic')} change={name} maxLength={63}
-        issue={!valid ? w('keyRules') : undefined} />
+        issue={reservedFieldKey(key) ? i18n._('builder.reservedField') : !valid ? w('keyRules') : undefined} />
     </details>
     <Choice dark={dark} label={w('inputComponent')} items={types} display={key => i18n._('builder.' + key)}
       value={type} change={select} />

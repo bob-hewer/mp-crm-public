@@ -4,7 +4,7 @@
 
 - Stabilize existing capabilities and resolve critical defects.
 - Improve the architecture, documentation, test coverage, and release automation.
-- Qualify the [application archive](RELEASING.md#application-image-and-deployment-archive) against a compatible earlier release. Verify upgrades, failed upgrades and full recovery of an installation in an empty environment.
+- Extend [upgrade checks](TESTING.md#installation-upgrades-and-recovery) to cover full recovery of an installation and its file stores in an empty environment.
 - Extend [isolated recovery checks](OPERATIONS.md#backup-and-recovery) to cover queued jobs and workflows waiting for input. Keep file storage independent of CRM backups.
 
 ## Platform Development
@@ -18,8 +18,7 @@
   3. Construct dates, calculate day differences and shift dates by days or months. Define the working calendar before adding business-day functions.
   4. Trim text, change case, measure length and extract prefixes and suffixes consistently for Unicode input.
 - Improve task management, resource planning, and business processes.
-- Add management of additional system administrators, including their identity
-  and conflict handling during archive restore.
+- Resolve administrator identity conflicts during archive restoration.
 - Improve the interface, mobile interaction, performance, and reliability.
 
 ## Communications

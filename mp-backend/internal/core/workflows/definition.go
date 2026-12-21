@@ -40,12 +40,14 @@ type Parameter struct {
 // Presentation is frozen with the definition. It does not participate in
 // binding, placement checks or choosing the branch of an approval.
 type Button struct {
-	Label    string `json:"label,omitempty"`
-	Icon     string `json:"icon,omitempty"`
-	Color    string `json:"color,omitempty"`
-	Variant  string `json:"variant,omitempty"`
-	IconOnly bool   `json:"iconOnly,omitempty"`
-	Position int    `json:"position,omitempty"`
+	Placement string `json:"placement,omitempty"`
+	Label     string `json:"label,omitempty"`
+	Icon      string `json:"icon,omitempty"`
+	Color     string `json:"color,omitempty"`
+	Variant   string `json:"variant,omitempty"`
+	HideIcon  bool   `json:"hideIcon,omitempty"`
+	IconOnly  bool   `json:"iconOnly,omitempty"`
+	Position  int    `json:"position,omitempty"`
 }
 
 type Task struct {
@@ -148,26 +150,34 @@ type Node struct {
 	Task        Task         `json:"task,omitzero"`
 }
 
+type EventCondition struct {
+	Events       []string        `json:"events,omitempty"`
+	Fields       []string        `json:"fields,omitempty"`
+	FieldMode    string          `json:"fieldMode,omitempty"`
+	Filter       json.RawMessage `json:"filter,omitempty"`
+	BeforeFilter json.RawMessage `json:"beforeFilter,omitempty"`
+	RelationKey  string          `json:"relationKey,omitempty"`
+	TargetKey    string          `json:"targetKey,omitempty"`
+}
+
+// The embedded condition is the original single-condition wire format.
 type Trigger struct {
-	Events          []string        `json:"events,omitempty"`
-	Fields          []string        `json:"fields,omitempty"`
-	FieldMode       string          `json:"fieldMode,omitempty"`
-	Filter          json.RawMessage `json:"filter,omitempty"`
-	RelationKey     string          `json:"relationKey,omitempty"`
-	TargetKey       string          `json:"targetKey,omitempty"`
-	DateField       string          `json:"dateField,omitempty"`
-	OffsetSeconds   int             `json:"offsetSeconds,omitempty"`
-	StartAt         string          `json:"startAt,omitempty"`
-	IntervalSeconds int             `json:"intervalSeconds,omitempty"`
-	Cron            string          `json:"cron,omitempty"`
-	Zone            string          `json:"zone,omitempty"`
-	Pipeline        bool            `json:"pipeline,omitempty"`
+	EventCondition
+	Conditions      []EventCondition `json:"conditions,omitempty"`
+	DateField       string           `json:"dateField,omitempty"`
+	OffsetSeconds   int              `json:"offsetSeconds,omitempty"`
+	StartAt         string           `json:"startAt,omitempty"`
+	IntervalSeconds int              `json:"intervalSeconds,omitempty"`
+	Cron            string           `json:"cron,omitempty"`
+	Zone            string           `json:"zone,omitempty"`
+	Pipeline        bool             `json:"pipeline,omitempty"`
 	// An incoming hook is bound to one API identity across rotations.
 	WebhookKey string `json:"webhookKey,omitempty"`
 }
 
 type Definition struct {
 	DraftTrigger     string          `json:"draftTrigger,omitempty"`
+	ActionKey        string          `json:"actionKey,omitempty"`
 	Label            string          `json:"label"`
 	Object           string          `json:"object"`
 	Scope            string          `json:"scope"`
@@ -191,6 +201,8 @@ type PublishedInputs struct {
 }
 
 type Draft struct {
+	// Save precondition. Older clients submit only the draft revision.
+	ExpectedPublished *int64            `json:"-"`
 	IntegrationLabels map[string]string `json:"integrationLabels,omitempty"`
 	PublishedInputs   *PublishedInputs  `json:"publishedInputs,omitempty"`
 	Revision          int64             `json:"revision"`
@@ -199,6 +211,16 @@ type Draft struct {
 	PublishedWebhook  bool              `json:"publishedWebhook,omitempty"`
 	PreviousVersion   int64             `json:"previousVersion,omitempty"`
 	PreviousWebhook   bool              `json:"previousWebhook,omitempty"`
+	PublishedAction   bool              `json:"publishedAction,omitempty"`
+}
+
+// Publication uses the same optimistic preconditions as a draft update.
+// ResumeVersion selects an earlier checked graph instead of the draft.
+type Publication struct {
+	Revision          int64
+	ExpectedPublished *int64
+	ResumeVersion     int64
+	Active            bool
 }
 
 // Plan is the immutable runtime representation. Node keys are globally
@@ -240,6 +262,9 @@ type DraftSummary struct {
 	PreviousVersion    int64    `json:"previousVersion,omitempty"`
 	PreviousWebhook    bool     `json:"previousWebhook,omitempty"`
 	HasPublishedInputs bool     `json:"hasPublishedInputs,omitempty"`
+	ActionKey          string   `json:"actionKey,omitempty"`
+	PublishedAction    bool     `json:"publishedAction,omitempty"`
+	PreviousAction     bool     `json:"previousAction,omitempty"`
 }
 
 // AssignmentSummary exposes the pending step without the assignee's task,
@@ -269,6 +294,8 @@ type RunSummary struct {
 }
 
 type Action struct {
+	Disabled   bool       `json:"disabled,omitempty"`
+	Outgoing   bool       `json:"outgoing,omitempty"`
 	Key        string     `json:"key"`
 	Label      string     `json:"label"`
 	Version    int64      `json:"version"`
@@ -287,9 +314,17 @@ type Input struct {
 	Values        map[string]any `json:"values,omitempty"`
 }
 
+type ActionLaunch struct {
+	ID       string `json:"id"`
+	Version  int64  `json:"version"`
+	Outgoing bool   `json:"outgoing,omitempty"`
+	Inline   bool   `json:"inline,omitempty"`
+}
+
 type Receipt struct {
-	ID      string `json:"id,omitempty"`
-	Version int64  `json:"version"`
+	ID       string          `json:"id,omitempty"`
+	Version  int64           `json:"version"`
+	Launches *[]ActionLaunch `json:"launches,omitempty"`
 }
 
 type Entry struct {
@@ -361,8 +396,10 @@ type Repository interface {
 	WorkflowRuns(context.Context, access.Principal, string, string, int) (Page[RunSummary], error)
 	WorkflowDraft(context.Context, access.Principal, string) (Draft, error)
 	SaveWorkflow(context.Context, access.Principal, string, Draft) (Draft, error)
-	PublishWorkflow(context.Context, access.Principal, string, int64, bool) (Draft, error)
-	ResumeWorkflow(context.Context, access.Principal, string, int64, int64) (Draft, error)
+	SetWorkflowPublication(context.Context, access.Principal, string, Publication) (Draft, error)
+	ManagedActions(context.Context, access.Principal, string, int) (Page[ManagedAction], error)
+	ManagedAction(context.Context, access.Principal, string) (ManagedAction, error)
+	SaveAction(context.Context, access.Principal, string, ActionEdit) (ManagedAction, error)
 	WorkflowActions(context.Context, access.Principal) ([]Action, error)
 	StartWorkflow(context.Context, access.Principal, string, string, Input, string) (Receipt, error)
 	WorkflowRun(context.Context, access.Principal, string) (Run, error)

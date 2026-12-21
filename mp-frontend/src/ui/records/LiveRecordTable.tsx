@@ -1,9 +1,10 @@
 import { hashKey } from '@tanstack/react-query'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLiveRecords, type LiveQuery, type LiveRecords, type LiveRecordsOptions } from '../../record-live'
+import { useLiveHighlight } from '../live-highlight'
 import type { RecordRow } from '../../records'
 import { RecordTable, type EditColumns, type RecordColumns, type RowActions, type TableFooter, type TableWindow, type VirtualTable } from './RecordTable'
-import { maxPageOffset } from './TablePagination'
+import { maxPageOffset, pageBefore } from './TablePagination'
 
 type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   dark?: boolean
@@ -31,7 +32,7 @@ type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   // Column IDs are logical field names or related display paths. Values can
   // contain several wire attributes and are decoded by the column accessor.
   // Supply an attribute marked sortable by the schema, e.g. priceValue for price.
-  columns: (RecordColumns<RecordRow>[number] & { id: string; projection?: string[]; sortAttribute?: string })[]
+  columns: (RecordColumns<RecordRow>[number] & { id: string; projection?: string[]; attributes?: string[]; sortAttribute?: string })[]
   viewport: Pick<VirtualTable, 'height' | 'rowHeight' | 'columnWidth' | 'columnLayout' | 'columnPane' | 'scroll'>
   query?: Pick<LiveQuery, 'search' | 'filter' | 'filterText' | 'includeAvatar' | 'includeCover'>
 }
@@ -41,16 +42,6 @@ function windowOffset(range: TableWindow, offset: number, limit: number) {
   const free = Math.max(0, limit - (range.end - range.start))
   const backward = range.start < offset
   return Math.max(0, range.start - Math.floor(free * (backward ? 0.75 : 0.25)))
-}
-
-// A direct jump does not visit every earlier page. Use its nominal predecessor
-// unless the server split that page and we know a closer confirmed start.
-function pageBefore(end: number, size: number, starts: readonly number[]) {
-  const last = Math.floor(Math.max(0, end - 1) / size) * size
-  const pages = starts.filter(start => start < end)
-  const offset = Math.max(last, pages.at(-1) ?? 0)
-  if (pages.at(-1) === offset) pages.pop()
-  return { offset, pages }
 }
 
 // A virtual table owns one subscription regardless of how often the viewport
@@ -100,6 +91,8 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
     includeTotal: true, offset, limit,
   }
   const live = useLiveRecords(selection ? { object, csrfToken, query: selection, onReset } : null)
+  const highlight = useLiveHighlight(live, object)
+  const attributes = useMemo(() => new Map(columns.map(col => [col.id, col.attributes])), [columns])
   // The stream keeps the previous page visible until the new query arrives.
   // Selection and totals must refer to the same set of matching records.
   const current = filters === hashKey([live.query?.search, live.query?.filter, live.query?.filterText]) &&
@@ -187,6 +180,7 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
     selectRow={selectRow && (row => selectRow(row, pending))}
     selectAll={selectAll && ((rows, total) => selectAll(rows, total, pending))}
     editColumns={editColumns} rowColor={fits ? decoration?.color : undefined}
+    cellRef={(row, field) => highlight(row, field, attributes.get(field))}
     rowActions={rowActions} renderCell={renderCell} editCell={editCell}
     footer={status === 'ready' ? footer : undefined} pagination={pagination}
     sort={sort?.flatMap(entry => {

@@ -38,7 +38,7 @@ for (const mode of ['record', 'draft']) test('previews text and numeric inputs b
     if (url.endsWith('/schema')) return send(schema)
     if (url.endsWith('/views')) return send({ items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false })
     if (url.endsWith('/capabilities')) return send({ revision: 'r', items: [{ id, version: row.version, actions }] })
-    if (url.endsWith('/comments')) return send({ items: [] })
+    if (url.endsWith('/comments')) return send({ canComment: true, canAttach: true, items: [] })
     if (url.includes('/layouts/') || url.endsWith('/pipeline')) return route.fulfill({ status: 404 })
     if (url === path && req.method() === 'GET') return send({ id, revision: 5, values: source, preview: [{ object, id, values: computed }] })
     if (url === path + '/validate') {
@@ -54,12 +54,18 @@ for (const mode of ['record', 'draft']) test('previews text and numeric inputs b
       const body = req.postDataJSON()
       writes.push(body)
       const values = { ...source, ...body.values }
+      if (draft) Object.assign(row.values, values)
       return send(draft ? { id, revision: 6, values } : { id, version: 4, values })
+    }
+    if (draft && url === path + '/save') {
+      expect(req.method()).toBe('POST')
+      expect(req.postDataJSON()).toEqual({ revision: 6 })
+      return route.fulfill({ status: 201, json: row })
     }
     return route.fallback()
   })
   await page.goto('/crm/Order/' + mode + '/' + id)
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole(draft ? 'dialog' : 'region', { name: 'Record' })
   const qty = card.getByRole('textbox', { name: 'qty' })
   const title = card.getByRole('textbox', { name: 'title' })
   const caption = card.locator('[data-placement=caption]')
@@ -80,7 +86,9 @@ for (const mode of ['record', 'draft']) test('previews text and numeric inputs b
   await expect(title).toBeFocused()
   expect(checks.at(-1)).toEqual(draft ? { revision: 5, values: { qty: 4, title: 'Demo' } } : { version: 3, values: { title: 'Demo' } })
   expect(writes).toEqual([])
-  if (draft) await card.getByRole('button', { name: 'Save draft' }).click()
-  else await title.press('Enter')
+  if (draft) {
+    await card.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page).toHaveURL('/crm/Order/record/' + id)
+  } else await title.press('Enter')
   await expect.poll(() => writes).toEqual([checks.at(-1)])
 })

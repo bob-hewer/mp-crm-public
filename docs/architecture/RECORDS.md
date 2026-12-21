@@ -4,9 +4,10 @@
 
 ### Root record limit
 
-Count the records the client is listing or acting on. Both APIs accept up to **200 roots per request**. For example, 200 orders with several line items each occupy 200 slots. Fetching line items as the main object counts those items as roots. A relation picker counts candidates. References inside values, related records and cascade effects use their own graph limits. Byte limits still apply.
+Count the records the client is listing or acting on. Both APIs accept up to **200 roots per page or explicit batch**. For example, 200 orders with several line items each occupy 200 slots. Fetching line items as the main object counts those items as roots. A relation picker counts candidates. References inside values, related records and cascade effects use their own graph limits. Byte limits still apply.
 
 - Use 50 as the default list, search and picker size. Send an integer `limit` from 1 to 200. An explicit 0 or 201 returns HTTP 400. A [query](QUERY_API_GO.md#query-one-object) can return fewer items when it reaches the size budget. Continue with `nextCursor`. The full matching count can exceed 200.
+- The browser's [complete search snapshot](QUERY_API_GO.md#browser-result-pages) can return more than 200 matches in a single size-limited response. It accepts no paging arguments. The server reads bounded groups of rows within the same transaction.
 - Each explicit list of roots has the same maximum, including `ids` for row capabilities, `exclude` for a selection, `items` for either bulk mode, JSON import `rows` and export `ids`. An oversized request is rejected before execution. The server never silently discards the extra inputs.
 - For larger selections use [all matching records](#selecting-and-changing-multiple-records) and `mode: "chunked"`. Use [NDJSON file import or whole-object export](GO_JOBS_API.md#bulk-imports-and-exports) for larger transfers. The server processes at most 200 roots per step. A selection token carries its own total. Separate HTTP requests have independent commit boundaries.
 
@@ -45,10 +46,10 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | `POST /api/web/records/{object}/conflicts/{id}/resolve` | Administrator only. Record a decision against the chosen version. |
 | `POST /records/{object}/{id}/lifecycle-preview` | [Count affected records](#cascade-preview-and-restoration) before a move or restore. |
 | `DELETE /records/{object}/{id}?version=N` | Moves an active row to the [trash](#trash-and-restoration) with the `delete` grant. Returns 204. |
-| `POST /records/{object}/{id}/archive` | Moves an active row to the same trash with the independent `archive` grant. Send `{"version":4}`. Returns 204. |
+| `POST /records/{object}/{id}/archive` | Moves an active row to the same trash under the `delete` grant. Send `{"version":4}`. Returns 204. |
 | `GET /records/{object}/trash` | Returns `{items, limit, offset}` for trashed rows in the reader's scope. |
 | `GET /records/{object}/trash/{id}` | Returns the trashed row with its current version and `deletedAt`. |
-| `POST /records/{object}/trash/{id}/restore` | Send `{"version":5}`. Returns 200 with the active record. Requires both `read` and `restore`. Optional `values` also require ordinary update permission. |
+| `POST /records/{object}/trash/{id}/restore` | Send `{"version":5}`. Returns 200 with the active record. Requires both `read` and `delete`. Optional `values` also require ordinary update permission. |
 | `POST /records/{object}/trash/{id}/purge` | Permanently removes a trashed row. A human administrator must send `{"version":5,"confirm":true}`. Returns 204. |
 | `POST /records/{object}/trash/empty` | Confirm permanent deletion of every current tombstone of this object. Returns 201 with a job receipt or 200 for an empty trash. |
 | `GET`, `PUT`, `DELETE` on `/records/{object}/{id}/relations/{field}` | Read, replace or clear the endpoint. PUT takes the record version and only that field's writable values. DELETE takes the version in the query. |
@@ -61,7 +62,7 @@ The [shared HTTP handler](../../mp-backend/internal/api/recordhttp/handler.go) v
 
 For projected pages, filters, sorting, counts and cross-object title lookup, see [reading records over HTTP](QUERY_API_GO.md). The [query plan](QUERIES.md#go-record-queries) shares the authorization and projection path used here.
 
-The browser API also supports [WebSocket updates and conflict comparison](LIVE_UPDATES.md#go-browser-protocol), [record history](GO_HISTORY.md), [comments and notifications](GO_COLLABORATION.md) and [Web Push](GO_PUSH.md).
+Both APIs support [record discussions](GO_COLLABORATION.md). The browser API also supports [WebSocket updates and conflict comparison](LIVE_UPDATES.md#go-browser-protocol), [record history](GO_HISTORY.md), [notifications](GO_COLLABORATION.md#delivery-and-freshness) and [Web Push](GO_PUSH.md).
 
 ### Trash and restoration
 
@@ -82,7 +83,7 @@ To build a trash view, fetch `GET /records/Order/trash?limit=50&offset=0`. The s
 }
 ```
 
-The timestamp is UTC. The [read projector](#go-read-projection) applies current field and attribute permissions. Links to active records use the same [label and navigation rules](#relation-labels-and-navigation) as the active list. A linked name may therefore change while the record is in the trash. File downloads require an active owner. In the trash the image options apply only to open links to active records. Trash responses omit the source record's previews, edit states and warnings. For integration keys, viewing requires `records:read`, archiving and deleting require `records:write`, and restoring requires both. API keys cannot purge records. The generic trash operations exclude User. Only an administrator can change Group or Role. General is protected from removal.
+The timestamp is UTC. The [delete grant](ACL.md#role-templates-creation-and-migration) controls both directions within the caller’s read scope. The [read projector](#go-read-projection) applies current field and attribute permissions. Links to active records use the same [label and navigation rules](#relation-labels-and-navigation) as the active list. A linked name may therefore change while the record is in the trash. File downloads require an active owner. In the trash the image options apply only to open links to active records. Trash responses omit the source record's previews, edit states and warnings. For integration keys, viewing requires `records:read`, archiving and deleting require `records:write`, and restoring requires both. API keys cannot purge records. The generic trash operations exclude User. Only an administrator can change Group or Role. General is protected from removal.
 
 Refresh the trash after a 204. Send the **trash version** from the list or detail when restoring or purging. Each move and restoration advances the version and updates audit fields. A stale version returns 409 `RECORD_VERSION_CONFLICT`. A row in the wrong lifecycle state or outside the allowed row scope returns 404. Missing object or operation permissions return 403. Use a fresh request after reloading the row or [replay the original request](#retrying-a-mutation) after a lost response.
 
@@ -170,7 +171,7 @@ Send exactly one of `items` (1–200) and `token` to `/bulk`. The following exam
 ```
 
 * `update` requires a nonempty `values` patch. Omit this property for every other action. Each selected record passes the ordinary field, relation and graph checks.
-* `archive` and `delete` move active records to the trash under their respective grants.
+* `archive` and `delete` move active records to the trash under the same `delete` grant.
 * `restore` and `purge` require trashed rows. Only `purge` requires and accepts `"confirm": true`. Warn about permanent deletion first. The same [restrictions](#trash-and-restoration) apply as for a single record.
 
 Choose `atomic` for at most 200 records that must succeed together. The server checks every version and permission in one transaction. A failure rolls back the entire set. A successful response contains `mode`, `action`, `state: "succeeded"` and matching `processed` and `total` counts. Refresh affected rows, related rows and the list count after commit.
@@ -204,7 +205,7 @@ A retry still authenticates and checks the required actions and current key scop
 
 ### Editing a server-side draft
 
-Each new creation form opens a separate draft. The client keeps its UUID and current revision for that form. A reload can fetch the same UUID. Opening another form starts another draft. Confirming cancellation sends DELETE. The server never picks a previous draft automatically. A draft belongs to its authenticated human subject. Integration keys have no draft routes. Redis holds its accepted input and extends the 24-hour expiry on access. Instances sharing the same configured database endpoint use the same draft namespace. Expiry or loss of the Redis state discards uncommitted input.
+Each new creation form opens a separate draft. The client keeps its UUID and current revision for that form. A reload can fetch the same UUID. Opening another form starts another draft. Closing the [creation card](RECORD_CARDS.md#editing-and-leaving) sends DELETE with the draft revision after any required confirmation. The server never picks a previous draft automatically. A draft belongs to its authenticated human subject. Integration keys have no draft routes. Redis holds its accepted input and extends the 24-hour expiry on access. Instances sharing the same configured database endpoint use the same draft namespace. Expiry or loss of the Redis state discards uncommitted input.
 
 Append [`relatedFields`](QUERY_API_GO.md#related-display-fields) to the open, GET or PATCH URL to project display values for the root. Paths can cross both new nodes in the accepted graph and readable saved records. PATCH uses the candidate graph and returns its projection only after the revision check succeeds. The response's `relatedValues` stay outside Redis, `values` and `related`. Read again with the desired paths to refresh an external dependency without editing the draft.
 
@@ -436,9 +437,9 @@ HTTP 200 returns `applied: true`, the saved `target`, the former `source` projec
 
 #### Ownership and integrity
 
-Both cards must be readable under one object. The caller needs target update, source delete and ordinary write and relation grants for transferred endpoints. User, Role and Group cannot be merged. At most one card can already be in the trash. It requires restore permission. An older trashed target is restored as part of the merge. A trashed source is permanently removed. Restore a cascade group separately before merging a member.
+Both cards must be readable under one object. The caller needs target update, source delete and ordinary write and relation grants for transferred endpoints. User, Role and Group cannot be merged. At most one card can already be in the trash. It requires delete permission for restoration. An older trashed target is restored as part of the merge. A trashed source is permanently removed. Restore a cascade group separately before merging a member.
 
-The [link planner](../../mp-backend/internal/postgres/merge_links.go) redirects incoming references and collapses duplicate memberships. Trashed owners require restore permission and stay in the trash with their original expiry. Direct references from either card to the duplicate, occupied one-to-one links, over 127 redirected owners or an oversized graph require separate correction. The operation never truncates the graph.
+The [link planner](../../mp-backend/internal/postgres/merge_links.go) redirects incoming references and collapses duplicate memberships. Trashed owners require delete permission and stay in the trash with their original expiry. Direct references from either card to the duplicate, occupied one-to-one links, over 127 redirected owners or an oversized graph require separate correction. The operation never truncates the graph.
 
 The write plan releases duplicate keys in the transaction and applies selected values and active transfers in one graph save. A transferred order therefore sees the customer's chosen final status. Removing the duplicate bypasses deletion cascades so redirected children survive. The [merge journal](../../mp-backend/internal/postgres/records_merge_schema.go) retains the object, both IDs and incoming versions, actor, time and redirected owner count, without copying deleted business data.
 
@@ -525,6 +526,8 @@ The browser can edit a partially loaded multi-relation without replacing the col
 ```
 
 Send at least one change and at most 2,048 distinct targets across the two arrays. A UUID may occur only once. The server checks the original version, the selected endpoints and the final membership in one transaction. Other participants, including participants missing from the current page, remain linked. A rejection applies no part of the change.
+
+An active human administrator can also use `/validate` and `/delta` on a saved User's inverse `roles` or `groups` field with the observed User version. Each request can change up to 200 direct links. The [membership planner](../../mp-backend/internal/postgres/user_membership.go) applies the changes in one graph to the selected records' `Role.users` or `Group.users` collections. The graph checks each owner and preserves all other memberships. Generic User updates remain prohibited. See [effective permissions](ACL.md#subjects-and-grants) for group inheritance.
 
 The [task relationships](GO_TASKS.md#task-relationships) include a narrow exception for a saved task's read-only inverse `successors`. A browser session may use `POST /relations/successors/validate` and `POST /relations/successors/delta` under that task's record URL. Submit the displayed task's version and the affected task IDs. The [membership planner](../../mp-backend/internal/postgres/editor_validate.go) checks the source's readable relation and update and relate grants. It applies the corresponding changes to each selected task's writable `predecessors`, checking that task's access, including update and relate, in the same transaction. The final save also enforces scheduling rules and cycle checks. Replacing the inverse collection, editing it in a draft or writing it through a single-member or integration command remains prohibited.
 

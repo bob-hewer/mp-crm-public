@@ -2,6 +2,7 @@ package fieldtypes
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -15,13 +16,15 @@ func ValidOptionIcon(icon string) bool {
 	return icon == "" || len(icon) <= 100 && optionIcon.MatchString(icon)
 }
 
-func ValidOptionColor(color string) bool {
-	switch color {
-	case "", "primary", "secondary", "neutral", "red", "orange", "amber", "yellow", "lime", "green",
-		"emerald", "teal", "cyan", "sky", "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose":
-		return true
+func CatalogColors() []string {
+	return []string{
+		"primary", "secondary", "neutral", "red", "orange", "amber", "yellow", "lime", "green",
+		"emerald", "teal", "cyan", "sky", "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose",
 	}
-	return legacyOptionColor.MatchString(color)
+}
+
+func ValidOptionColor(color string) bool {
+	return color == "" || slices.Contains(CatalogColors(), color) || legacyOptionColor.MatchString(color)
 }
 
 func ValidOptionLabels(labels map[string]string, maxLength int) bool {

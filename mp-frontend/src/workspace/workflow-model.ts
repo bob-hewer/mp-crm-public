@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { catalogColors } from '../ui/catalog-colors'
 
 export const workflowKey = z.string().regex(/^[a-z][A-Za-z0-9]{0,62}$/)
 const parameter = z.strictObject({
@@ -9,11 +10,13 @@ export const parameters = z.record(workflowKey, parameter.extend({
   columns: z.record(workflowKey, parameter).optional(),
 }))
 export const buttonSchema = z.strictObject({
+  placement: z.enum(['toolbar', 'menu']).optional(),
   label: z.string().optional(), iconOnly: z.boolean().optional(), position: z.int().min(-100).max(100).optional(),
-  color: z.enum(['blue', 'green', 'teal', 'orange', 'red', 'purple', 'pink', 'slate']).optional(),
-  icon: z.enum(['bolt', 'play', 'check', 'send', 'edit', 'copy', 'clock', 'mail', 'file', 'user', 'star', 'flag']).optional(),
+  color: z.enum([...catalogColors, 'slate'] as const).optional(),
+  icon: z.string().max(100).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).optional(),
+  hideIcon: z.boolean().optional(),
   variant: z.enum(['outline', 'solid', 'soft', 'ghost', 'link']).optional(),
-})
+}).refine(button => !button.hideIcon || !button.icon && !button.iconOnly)
 export type WorkflowButton = z.infer<typeof buttonSchema>
 export const taskSchema = z.strictObject({
   decision: z.enum(['approve', 'reject']).optional(), template: z.boolean().optional(),
@@ -33,7 +36,8 @@ export const palette = Object.values(stepGroups).flat()
 export type Block = typeof palette[number] | 'command'
 export const kinds = ['read', 'command', 'compound-command', 'form', 'approval', 'condition', 'wait', 'foreach', 'parallel', 'end', 'call', 'http'] as const
 export const operations = ['create', 'update', 'delete', 'restore', 'transition', 'link', 'unlink'] as const
-export const scopes = ['object', 'record', 'selection'] as const
+export const scopes = ['record', 'selection', 'object'] as const
+export const actionScopes = [...scopes, 'global'] as const
 export const parameterComponents: Record<string, string[]> = {
   text: ['short_text', 'long_text', 'email', 'phone', 'url'],
   'text[]': ['multi_email', 'multi_phone', 'multi_url', 'string_array'],
@@ -70,6 +74,9 @@ const binding = z.codec(
 )
 const bindings = z.record(z.string(), binding)
 const httpEntry = z.strictObject({ key: binding, value: binding })
+export const httpPeriods = z.enum(['second', 'minute', 'hour'])
+export const maxHTTPBatchSize = 200
+export const maxHTTPRequests = 1_000_000
 export const httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 const command = z.strictObject({
   taskSource: z.strictObject({
@@ -98,7 +105,11 @@ const stepFields = z.strictObject({
   fields: z.string().array().optional(), test: binding.optional(), process: workflowKey.optional(),
   items: binding.optional(), limit: z.int().min(1).max(200).optional(), with: bindings.optional(),
   http: z.strictObject({
+    batchSize: z.int().min(1).max(maxHTTPBatchSize).optional(),
+    rateLimit: z.strictObject({ requests: z.int().min(1).max(maxHTTPRequests), period: httpPeriods }).optional(),
     origin: z.string().optional(), url: binding.optional(), method: z.enum(httpMethods).optional(),
+    bodyMode: z.enum(['none', 'raw', 'record', 'fields', 'changes']).optional(),
+    rawBody: z.string().optional(), bodyFields: z.string().array().max(1000).optional(),
     headerEntries: httpEntry.array().max(20).optional(), bodyEntries: httpEntry.array().max(100).optional(),
     timeoutSeconds: z.int().min(1).max(10).optional(), headers: bindings.optional(), body: binding.optional(),
   }).optional(),
@@ -114,32 +125,60 @@ const nested: z.ZodType<Graph, WireGraph> = z.lazy(() => z.strictObject({ start:
 const node: z.ZodType<Step, WireStep> = stepFields.extend({
   body: nested.optional(), branches: nested.array().min(2).max(8).optional(),
 })
-const trigger = z.strictObject({
+export const maxEventConditions = 32
+const eventCondition = z.strictObject({
+  events: z.string().array().optional(), beforeFilter: z.record(z.string(), z.json()).optional(),
   fields: z.string().array().max(200).optional(), fieldMode: z.enum(['any', 'all']).optional(),
   filter: z.record(z.string(), z.json()).optional(), relationKey: z.string().optional(), targetKey: z.string().optional(),
+})
+export type EventCondition = z.infer<typeof eventCondition>
+const trigger = eventCondition.extend({
+  conditions: eventCondition.array().max(maxEventConditions).optional(),
   offsetSeconds: z.int().min(-31536000).max(31536000).optional(), startAt: z.iso.datetime({ offset: true }).optional(),
   intervalSeconds: z.int().min(60).max(31536000).optional(),
-  events: z.string().array().optional(), dateField: z.string().optional(), cron: z.string().optional(),
+  dateField: z.string().optional(), cron: z.string().optional(),
   zone: z.string().optional(), pipeline: z.boolean().optional(), webhookKey: z.guid().optional(),
 })
 const definition = z.strictObject({
+  actionKey: workflowKey.optional(),
   draftTrigger: z.enum(['schedule', 'webhook', 'dateField', 'action']).optional(),
   label: z.string(), object: z.string(), scope: z.enum([...scopes, '']), placements: z.string().array().optional(),
   parameters: parameters.optional(), trigger: trigger.optional(), button: buttonSchema.optional(), start: z.string(), nodes: z.record(workflowKey, node),
   triggerPosition: position.optional(), suppressTriggers: z.boolean().optional(), compensation: workflowKey.optional(),
 })
+export const outgoingSettings = definition.pick({ label: true, object: true, parameters: true, actionKey: true }).extend({
+  scope: z.enum(['record', 'object', 'global']),
+  trigger, http: stepFields.shape.http.unwrap(), active: z.boolean(),
+  primaryDisabled: z.boolean().optional(),
+  additional: z.strictObject({
+    active: z.boolean(), origin: z.string(), keepURL: z.boolean().optional(),
+    url: z.strictObject({ literal: z.string() }).optional(),
+  }).optional(),
+  keepURL: z.boolean().optional(), keepBody: z.boolean().optional(), keepHeaders: z.boolean().optional(),
+})
+
 export const draftSchema = z.object({
   integrationLabels: z.record(z.string(), z.string()).optional(),
   publishedInputs: z.object({ label: z.string(), scope: z.enum(scopes), parameters: parameters.optional() }).optional(),
-  revision: z.int().positive(), published: z.int().nonnegative(), publishedWebhook: z.boolean().optional(), definition,
+  revision: z.int().positive(), published: z.int().nonnegative(), publishedWebhook: z.boolean().optional(), publishedAction: z.boolean().optional(), definition,
   previousVersion: z.int().positive().optional(), previousWebhook: z.boolean().optional(),
+})
+export const managedAction = z.strictObject({
+  key: workflowKey, process: workflowKey.optional(), outgoingId: z.guid().optional(), outgoingLabel: z.string().optional(), revision: z.int().positive(), published: z.int().nonnegative(),
+  settings: definition.pick({ label: true, object: true, placements: true, parameters: true, button: true })
+    .extend({ scope: z.enum([...actionScopes, '']) }),
+}).refine(item => !(item.process && item.outgoingId))
+export const actionCatalog = z.object({
+  items: managedAction.transform(({ settings, ...row }) => ({ ...row, ...settings, scope: settings.scope || undefined })).array(),
+  nextCursor: workflowKey.optional(),
 })
 export const catalog = z.object({
   items: draftSchema.omit({ definition: true, publishedInputs: true, integrationLabels: true }).extend({
-    hasPublishedInputs: z.boolean().optional(),
+    process: workflowKey.optional(), outgoingId: z.guid().optional(), outgoingLabel: z.string().optional(), hasPublishedInputs: z.boolean().optional(),
     key: workflowKey, object: z.string(), label: z.string(),
+    actionKey: workflowKey.optional(), previousAction: z.boolean().optional(),
     publishedLabel: z.string().optional(), publishedObject: z.string().optional(), pipeline: z.boolean().optional(),
-    scope: z.enum(scopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
+    scope: z.enum(actionScopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
     publishedScope: z.enum(scopes).optional(), webhook: z.boolean().optional(), combined: z.boolean().optional(),
   }).array(),
   nextCursor: workflowKey.optional(),
@@ -157,11 +196,19 @@ export function saveDefinition(value: Definition, unfinished?: string) {
 // The trigger is projected from the definition. It cannot collide with a legal step key.
 export const triggerId = '$trigger'
 
+// Inline event fields remain valid on existing definitions. Keep other
+// launch methods outside the list when the author adds an alternative.
+export function splitTrigger(trigger: NonNullable<Definition['trigger']>) {
+  const { events, fields, fieldMode, filter, beforeFilter, relationKey, targetKey, conditions, ...sources } = trigger
+  const inline = { events, fields, fieldMode, filter, beforeFilter, relationKey, targetKey }
+  return { sources, rows: conditions ?? [inline] }
+}
+
 export function triggerKind(d: Definition) {
   const tr = d.trigger
   const sources = [
-    ...d.placements?.length ? ['action'] : [],
-    ...tr?.events ?? [],
+    ...d.actionKey || d.placements?.length ? ['action'] : [],
+    ...tr?.conditions?.length ? ['conditions'] : tr?.events ?? [],
     ...tr?.pipeline ? ['pipeline'] : [],
     ...tr?.cron || tr?.startAt ? ['schedule'] : [],
     ...tr?.dateField ? ['dateField'] : [],
@@ -174,10 +221,10 @@ export function newProcessKey() {
   return 'wf' + crypto.randomUUID().replaceAll('-', '')
 }
 
-export function newDraft(object: string, pipeline = false, label = 'Untitled-01', manual = true): Draft {
+export function newDraft(object: string, pipeline = false, label = 'Untitled-01', manual = false): Draft {
   return { revision: 0, published: 0, definition: {
     object, label, start: '', nodes: {},
-    ...pipeline ? { scope: 'record', trigger: { pipeline: true } } as const : { scope: 'object' as const, placements: manual ? ['button'] : undefined },
+    ...pipeline ? { scope: 'record', trigger: { pipeline: true } } as const : { scope: 'object' as const, draftTrigger: manual ? 'action' : undefined },
   } }
 }
 

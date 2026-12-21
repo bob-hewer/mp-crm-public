@@ -11,6 +11,8 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +29,36 @@ import (
 	"mpcrm/internal/testutil/draftredis"
 	testmetadata "mpcrm/internal/testutil/metadata"
 )
+
+// A controlled WebDAV account uses the production configuration and rotation
+// rules. Store the bytes on a private disk so an expired password can be
+// reproduced without contacting a live account.
+type storageAccount struct {
+	storageadapter.WebDAV
+	disk    storageadapter.Local
+	expired atomic.Bool
+}
+
+func (a *storageAccount) Probe(ctx context.Context, c storage.Config) error {
+	if a.expired.Load() && c.Options["password"] == "initial" {
+		return storage.ErrUnavailable
+	}
+	return a.disk.Probe(ctx, storage.Config{Type: "local", Root: c.Root})
+}
+
+func (a *storageAccount) Put(ctx context.Context, c storage.Config, key, src string, limit int64) error {
+	if err := a.Probe(ctx, c); err != nil {
+		return err
+	}
+	return a.disk.Put(ctx, storage.Config{Type: "local", Root: c.Root}, key, src, limit)
+}
+
+func (a *storageAccount) Get(ctx context.Context, c storage.Config, key, dst string, limit int64) (string, error) {
+	if err := a.Probe(ctx, c); err != nil {
+		return "", err
+	}
+	return a.disk.Get(ctx, storage.Config{Type: "local", Root: c.Root}, key, dst, limit)
+}
 
 // Exercise a real browser session, issued API key, SQL repository and two
 // private directories through the production HTTP listener. Role assignment and
@@ -55,7 +87,8 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	var secret [32]byte
 	rand.Read(secret[:])
 	root := t.TempDir()
-	adapters := storage.NewAdapters(&storageadapter.Local{LocalRoot: root})
+	remote := &storageAccount{disk: storageadapter.Local{LocalRoot: t.TempDir()}}
+	adapters := storage.NewAdapters(&storageadapter.Local{LocalRoot: root}, remote)
 	queue, err := db.OpenJobs(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +108,7 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	}
 	providers := webProviders(accounts, sessions, catalog, recordRepo)
 	providers.Storage = repo.WithCatalog(catalog.Snapshot)
+	providers.StorageProbe = filesvc.ProbeConnection
 	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, providers, recordAPI{repository: recordRepo, drafts: forms, keys: accounts, snapshot: catalog.Snapshot, storage: fileAPI(filesvc, recordRepo)})
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +139,20 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 		}
 		targets[i] = c.ID
 	}
+	var assignments []storage.Assignment
+	web.call("GET", "/api/web/admin/storage/assignments", nil, 200, &assignments)
+	if len(assignments) != 3 {
+		t.Fatal("missing assignments", assignments)
+	}
+	for _, a := range assignments {
+		if a.PrimaryID != "local" || a.ReplicaID != "" {
+			t.Fatal("creating a connection changed an assignment", a)
+		}
+	}
 	web.call("PUT", binding, map[string]string{"primaryId": targets[0], "replicaId": targets[1]}, 204, nil)
+	for _, id := range targets {
+		web.call("DELETE", connections+"/"+id, nil, 409, nil)
+	}
 	var key iam.RecordKeyGrant
 	web.call("POST", keys, map[string]any{"name": "Storage client", "scopes": []string{"records:read", "records:write", "storage:files:read", "storage:files:write", "storage:backups:read", "storage:logs:read", "storage:logs:write"}}, 201, &key)
 	if key.Token == "" {
@@ -156,7 +203,21 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 			t.Fatalf("%s copy differs: %v", dir, err)
 		}
 	}
-	checkBoundUploads(t, web, receipt.ID, transfer, forms != nil, pool)
+	// Image access needs a mutable role. Keep the standard membership for
+	// the remaining storage policy checks.
+	web.call("DELETE", fmt.Sprintf("%s?version=%d", link, assigned.Version), nil, 204, nil)
+	var images records.Row
+	web.call("POST", web.recordsPath("Role"), map[string]any{"values": map[string]any{
+		"key": "imageReader", "name": "Image reader", "users": []map[string]string{{"id": key.UserID}},
+	}}, 201, &images)
+	web.grantRole("imageReader", func(def *core.RoleTemplate) {
+		def.Admin["crm"]["read"] = true
+		def.Files["files"]["read"] = true
+	}, nil)
+	checkBoundUploads(t, web, receipt.ID, images.ID, transfer, forms != nil, pool)
+	web.call("DELETE", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), images.ID, key.UserID, images.Version), nil, 204, nil)
+	general = web.get("Role", core.GeneralRoleID)
+	web.call("PUT", fmt.Sprintf("%s?version=%d", link, general.Version), nil, 200, &assigned)
 	// Reading rows alone does not grant their file previews.
 	var reader iam.RecordKeyGrant
 	web.call("POST", keys, map[string]any{"name": "Records only", "scopes": []string{"records:read"}}, 201, &reader)
@@ -203,6 +264,8 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 		}
 	}
 	setLogPolicy("create")
+	// The built-in disk is permanent even when all three purposes have moved.
+	web.call("DELETE", connections+"/local", nil, 409, nil)
 	var logFile storage.File
 	if err := json.Unmarshal(transfer("POST", basePath+"logs", payload, 201), &logFile); err != nil {
 		t.Fatal(err)
@@ -233,9 +296,9 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	}
 	transfer("GET", files+"/"+backupFile.ID, nil, 404)
 	transfer("GET", basePath+"logs/"+backupFile.ID, nil, 404)
-	// Reassignment affects future uploads. Corrupt the former primary and get the file
-	// through the original replica before any response bytes are sent.
-	web.call("PUT", binding, map[string]any{"primaryId": "local", "replicaId": nil}, 204, nil)
+	checkStorageReassignment(t, web, root, targets[0], transfer)
+	// Corrupt the former primary and get the old file through the original replica.
+	// Neither of the new destinations has a copy.
 	if err = os.WriteFile(filepath.Join(root, "primary", "files", receipt.ID), bytes.Repeat([]byte("x"), len(payload)), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -276,8 +339,85 @@ func TestStorageAdministratorAndScopedTransfers(t *testing.T) {
 	if err != nil || !bytes.Equal(restored, payload) {
 		t.Fatalf("worker acknowledged an incorrect primary: %v", err)
 	}
+	checkStorageAccessRecovery(t, web, remote, transfer)
 	web.call("DELETE", fmt.Sprintf("%s?version=%d", link, assigned.Version), nil, 204, nil)
 	transfer("GET", files+"/"+receipt.ID, nil, 403)
 	web.call("DELETE", keys+"/"+key.ID, nil, 204, nil)
 	transfer("GET", files+"/"+receipt.ID, nil, 401)
+}
+
+func checkStorageReassignment(t *testing.T, web recordHTTPFixture, root, previous string, transfer func(string, string, []byte, int) []byte) {
+	t.Helper()
+	const bindings = "/api/web/admin/storage/assignments"
+	const files = "/api/v1/storage/files"
+	var extra storage.Connection
+	web.call("POST", "/api/web/admin/storage/connections", map[string]string{"name": "replica", "type": "local", "root": "second"}, 201, &extra)
+	web.call("PUT", bindings+"/files", map[string]string{"primaryId": "local", "replicaId": extra.ID}, 204, nil)
+	web.call("PUT", bindings+"/files", map[string]string{"primaryId": extra.ID, "replicaId": extra.ID}, 400, nil)
+	var after []storage.Assignment
+	web.call("GET", bindings, nil, 200, &after)
+	for _, want := range []storage.Assignment{
+		{Purpose: "files", PrimaryID: "local", ReplicaID: extra.ID},
+		{Purpose: "backups", PrimaryID: previous},
+		{Purpose: "logs", PrimaryID: previous},
+	} {
+		if !slices.Contains(after, want) {
+			t.Fatalf("missing assignment %v in %v", want, after)
+		}
+	}
+	payload := []byte("after reassignment")
+	var saved storage.File
+	if err := json.Unmarshal(transfer("POST", files, payload, 201), &saved); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"", "second"} {
+		got, err := os.ReadFile(filepath.Join(root, dir, "files", saved.ID))
+		if err != nil || !bytes.Equal(got, payload) {
+			t.Fatalf("wrong new copy in %q: %v", dir, err)
+		}
+	}
+	if got := transfer("GET", files+"/"+saved.ID, nil, 200); !bytes.Equal(got, payload) {
+		t.Fatal("new file unavailable after reassignment")
+	}
+}
+
+func checkStorageAccessRecovery(t *testing.T, web recordHTTPFixture, remote *storageAccount, transfer func(string, string, []byte, int) []byte) {
+	t.Helper()
+	const connections = "/api/web/admin/storage/connections"
+	const binding = "/api/web/admin/storage/assignments/files"
+	const files = "/api/v1/storage/files"
+	payload := []byte("stored before credential rotation")
+	options := map[string]string{"url": "https://dav.example.test/collection", "user": "team", "password": "initial"}
+	var account storage.Connection
+	web.call("POST", connections, map[string]any{"name": "Office", "type": "webdav", "root": "archive", "options": options}, 201, &account)
+	path := connections + "/" + account.ID
+	probe := func(expected bool) {
+		t.Helper()
+		var result map[string]any
+		web.call("GET", path+"/status", nil, 200, &result)
+		if len(result) != 2 || result["id"] != account.ID || result["reachable"] != expected {
+			t.Fatal("unexpected probe response", result)
+		}
+	}
+	probe(true)
+	web.call("PUT", binding, map[string]any{"primaryId": account.ID, "replicaId": nil}, 204, nil)
+	var saved storage.File
+	if err := json.Unmarshal(transfer("POST", files, payload, 201), &saved); err != nil {
+		t.Fatal(err)
+	}
+	remote.expired.Store(true)
+	probe(false)
+	options["password"] = "replacement"
+	web.call("PUT", path+"/credentials", storage.Config{Type: "webdav", Root: "other", Options: options}, 409, nil)
+	probe(false)
+	web.call("PUT", path+"/credentials", storage.Config{Type: "webdav", Root: "archive", Options: options}, 204, nil)
+	probe(true)
+	var after []storage.Assignment
+	web.call("GET", "/api/web/admin/storage/assignments", nil, 200, &after)
+	if !slices.Contains(after, storage.Assignment{Purpose: "files", PrimaryID: account.ID}) {
+		t.Fatal("assignment changed", after)
+	}
+	if got := transfer("GET", files+"/"+saved.ID, nil, 200); !bytes.Equal(got, payload) {
+		t.Fatal("previous file unavailable after credential rotation")
+	}
 }

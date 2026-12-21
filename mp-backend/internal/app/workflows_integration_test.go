@@ -43,6 +43,24 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 		t.Fatal(incomplete)
 	}
 	web.call("POST", unfinished+"/publish", object{"revision": incomplete.Revision, "active": true}, 400, nil)
+	// The template editor deliberately clears literal request data. A blank
+	// binding must round-trip as a draft, never a sendable empty string.
+	copy := json.RawMessage(`{"revision":1,"definition":{"label":"Dispatch copy","scope":"record","object":"Ticket",
+	"trigger":{"conditions":[{"events":["update"],"beforeFilter":{"field":"name","op":"eq","value":"New"},"filter":{"field":"name","op":"eq","value":"Paid"}},{}]},
+	"start":"send","nodes":{"send":{"kind":"http","next":"done","http":{"body":{"draft":{"kind":"json","source":""}}}},
+	"done":{"kind":"end"}}}}`)
+	web.call("PUT", unfinished, copy, 200, nil)
+	var restored workflows.Draft
+	web.call("GET", unfinished, nil, 200, &restored)
+	conditions := restored.Definition.Trigger.Conditions
+	if len(conditions) != 2 || len(conditions[0].BeforeFilter) == 0 || len(conditions[0].Filter) == 0 || len(conditions[1].Events) != 0 {
+		t.Fatal("lost unfinished event conditions", conditions)
+	}
+	request := restored.Definition.Nodes["send"].HTTP
+	if restored.Published != 0 || request == nil || request.Body.Draft == nil ||
+		request.Body.Draft.Kind != "json" || request.Body.Draft.Source != "" || request.Body.Literal != nil {
+		t.Fatal("lost a cleared template binding", restored)
+	}
 	web.call("PUT", admin, save, 200, &draft)
 	if draft.Revision != 1 || draft.Published != 0 {
 		t.Fatal(draft)
@@ -52,8 +70,14 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	if draft.Definition.Trigger.WebhookKey != keyID || draft.Definition.Label != definition.Label {
 		t.Fatal(draft)
 	}
+	// Both editors opened the same inactive draft. Publishing without editing
+	// leaves its revision unchanged, but invalidates the other editor's save.
+	other := draft
+	other.Definition.Label = "Local change"
 	web.call("POST", admin+"/publish", object{"revision": draft.Revision, "active": true}, 200, &draft)
-	if draft.Published != 1 {
+	web.call("PUT", admin, object{"revision": other.Revision, "published": other.Published, "definition": other.Definition}, 409, nil)
+	web.call("GET", admin, nil, 200, &draft)
+	if draft.Published != 1 || draft.Revision != 1 || draft.Definition.Label != definition.Label {
 		t.Fatal(draft)
 	}
 	const catalog = "/api/web/admin/workflows"
@@ -209,9 +233,57 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 		t.Fatal(history)
 	}
 	checkHistory(runs + "&cursor=" + history.NextCursor)
-	web.call("POST", admin+"/publish", object{"revision": draft.Revision, "active": false}, 200, &draft)
-	if draft.Published != 0 {
+	// An editor with draft-only access can leave the old publication active.
+	// A later publication by another editor must survive stale withdrawals.
+	web.call("PUT", admin, object{"revision": 1, "definition": definition}, 200, &draft)
+	if draft.Revision != 2 || draft.Published != 1 {
 		t.Fatal(draft)
+	}
+	web.call("POST", admin+"/publish", object{"revision": 2, "published": 1, "active": true}, 200, &draft)
+	for _, active := range []bool{false, true} {
+		web.call("POST", admin+"/publish", object{"revision": 2, "published": 1, "active": active}, 409, nil)
+	}
+	web.call("GET", admin, nil, 200, &draft)
+	if draft.Revision != 2 || draft.Published != 2 {
+		t.Fatal("stale editor withdrew a newer publication", draft)
+	}
+	web.call("POST", admin+"/publish", object{"revision": draft.Revision, "published": draft.Published, "active": false}, 200, &draft)
+	if draft.Published != 0 || draft.PreviousVersion != 2 {
+		t.Fatal(draft)
+	}
+	// The editor withdraws before saving. A stale action or webhook must
+	// already be unable to start work, even with the original valid input.
+	start.idempotencyKey = "after-edit"
+	start.call("POST", "/api/web/actions/"+key+"/run", input, 404, nil)
+	public.call("POST", "/api/v1/webhooks/"+key, input, 202, &replayed)
+	if replayed != hook {
+		t.Fatal("lost the receipt for the existing run")
+	}
+	public.idempotencyKey = "after-edit"
+	public.call("POST", "/api/v1/actions/"+key+"/run", input, 404, nil)
+	public.call("POST", "/api/v1/webhooks/"+key, input, 404, nil)
+
+	// Keep a partially entered result across a publication error. A second
+	// editor cannot overwrite it or publish another editor's revision.
+	stale := object{"revision": draft.Revision, "definition": definition}
+	draft.Definition.Nodes = map[string]workflows.Node{"done": {Kind: "end", Result: workflows.Binding{
+		Draft: &workflows.DraftInput{Kind: "json", Source: "["},
+	}}}
+	web.call("PUT", admin, object{"revision": draft.Revision, "published": draft.Published, "definition": draft.Definition}, 200, &draft)
+	web.call("PUT", admin, stale, 409, nil)
+	web.call("POST", admin+"/publish", object{"revision": stale["revision"], "active": true}, 409, nil)
+	var failure struct{ Issue workflows.Issue }
+	web.call("POST", admin+"/publish", object{"revision": draft.Revision, "active": true}, 400, &failure)
+	var reopened workflows.Draft
+	web.call("GET", admin, nil, 200, &reopened)
+	pending := reopened.Definition.Nodes["done"].Result.Draft
+	if failure.Issue.Node != "done" || failure.Issue.Input != "result" || reopened.Published != 0 ||
+		reopened.Revision != draft.Revision || pending == nil || pending.Source != "[" {
+		t.Fatal(failure, reopened)
+	}
+	web.call("GET", runs, nil, 200, &history)
+	if len(history.Items) != 4 || history.Items[0].ID != second.ID {
+		t.Fatal("withdrawn workflow accepted a new run", history)
 	}
 
 	// Exercise the real session codec and database with a loop nested in a
@@ -233,6 +305,7 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	}
 	web.call("DELETE", graph, object{"revision": nested.Revision, "published": nested.Published}, 204, nil)
 	web.call("GET", graph, nil, 404, nil)
+	checkNamedActions(t, web, public)
 }
 
 func checkWorkflowMonitor(t *testing.T, admin, member recordHTTPFixture, memberID string) {
@@ -246,7 +319,7 @@ func checkWorkflowMonitor(t *testing.T, admin, member recordHTTPFixture, memberI
 		"start": "review", "nodes": object{
 			"review": object{"kind": "approval", "label": "Confirm job", "assignee": object{"literal": memberID},
 				"task": object{"title": "Private task"}, "next": "end", "else": "end"},
-			"end": object{"kind": "end"},
+			"end": object{"kind": "end", "result": object{"literal": "original route"}},
 		},
 	}
 	admin.call("PUT", process, object{"revision": 0, "definition": definition}, 200, nil)
@@ -282,9 +355,195 @@ func checkWorkflowMonitor(t *testing.T, admin, member recordHTTPFixture, memberI
 	reply := "/api/web/workflow-runs/" + receipt.ID + "/answer"
 	answer := object{"node": "review", "values": object{"approved": true, "comment": "Private answer"}}
 	admin.call("POST", reply, answer, 403, nil)
+	// Replace the graph while the member is deciding. The new publication
+	// has neither the question nor the original successor.
+	var draft workflows.Draft
+	admin.call("POST", process+"/publish", object{"revision": receipt.Version, "active": false}, 200, &draft)
+	definition["start"] = "newExit"
+	definition["nodes"] = object{"newExit": object{"kind": "end", "result": object{"literal": "new route"}}}
+	admin.call("PUT", process, object{"revision": draft.Revision, "definition": definition}, 200, &draft)
+	admin.call("POST", process+"/publish", object{"revision": draft.Revision, "active": true}, 200, &draft)
 	member.call("POST", reply, answer, 204, nil)
 	admin.call("GET", monitor, nil, 200, &page)
 	if page.Items == nil || len(page.Items) != 0 {
 		t.Fatal("answered approval still listed", page)
+	}
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		var run workflows.Run
+		admin.call("GET", "/api/web/workflow-runs/"+receipt.ID, nil, 200, &run)
+		if run.Status == "completed" || time.Now().After(deadline) {
+			if run.Status != "completed" || run.Version != receipt.Version || run.Version == draft.Published || run.Result != "original route" {
+				t.Fatal("approval did not continue its pinned version", run)
+			}
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func checkNamedActions(t *testing.T, web, public recordHTTPFixture) {
+	t.Helper()
+	type object = map[string]any
+	const process = "/api/web/admin/workflows/dispatch"
+	const settings = "/api/web/admin/workflow-actions"
+	const command = "/api/v1/actions/sendTicket"
+	const button = "/api/web/actions/submitTicket"
+	web.call("PUT", process, object{"revision": 0, "definition": workflows.Definition{
+		Label: "Dispatch", Object: "Ticket", Scope: "object", Placements: []string{"button"},
+		Start: "finish", Nodes: map[string]workflows.Node{"finish": {Kind: "end"}},
+	}}, 200, nil)
+	web.call("POST", process+"/publish", object{"revision": 1, "active": true}, 200, nil)
+	public.idempotencyKey = ""
+	public.call("GET", "/api/v1/admin/workflow-actions", nil, 404, nil)
+	public.call("GET", "/api/v1/admin/workflow-actions/sendTicket", nil, 404, nil)
+	write := func(label string, placements ...string) object {
+		return object{"revision": 0, "process": "dispatch", "settings": object{
+			"label": label, "object": "Ticket", "scope": "object", "placements": placements,
+		}}
+	}
+	invalid := write("Hidden graph", "button")
+	invalid["settings"].(object)["nodes"] = object{}
+	web.call("PUT", settings+"/sendTicket", invalid, 400, nil)
+	api := write("Send", "api")
+	api["settings"].(object)["parameters"] = object{"code": object{"kind": "text", "label": "Internal", "required": true}}
+	web.call("PUT", settings+"/sendTicket", api, 200, nil)
+	web.call("PUT", settings+"/sendTicket", api, 409, nil)
+	both := write("Submit", "button", "api")
+	both["settings"].(object)["parameters"] = api["settings"].(object)["parameters"]
+	web.call("PUT", settings+"/submitTicket", both, 200, nil)
+	var saved workflows.ManagedAction
+	web.call("GET", settings+"/sendTicket", nil, 200, &saved)
+	if saved.Process != "dispatch" || saved.Revision != 1 || saved.Published != 1 || saved.Settings.Parameters["code"].Label != "Internal" {
+		t.Fatal(saved)
+	}
+	var spec struct{ Paths map[string]json.RawMessage }
+	public.call("GET", "/api/v1/openapi.json", nil, 200, &spec)
+	for _, key := range []string{"sendTicket", "submitTicket"} {
+		if spec.Paths["/api/v1/actions/"+key+"/run"] == nil || spec.Paths["/api/v1/actions/"+key+"/preview"] == nil {
+			t.Fatal("missing action from discovery", key)
+		}
+	}
+	var commands struct{ Items []workflows.Action }
+	public.call("GET", "/api/v1/actions", nil, 200, &commands)
+	if len(commands.Items) != 2 || commands.Items[0].Key != "sendTicket" || commands.Items[0].Label != "Send" ||
+		commands.Items[0].Scope != "object" || commands.Items[0].Object != "Ticket" || !commands.Items[0].Parameters["code"].Required ||
+		commands.Items[0].Parameters["code"].Label != "" || commands.Items[1].Key != "submitTicket" || !commands.Items[1].Parameters["code"].Required {
+		t.Fatal(commands)
+	}
+	web.call("POST", "/api/web/actions/sendTicket/preview", object{}, 404, nil)
+	public.call("POST", "/api/v1/actions/submitTicket/preview", object{}, 400, nil)
+	web.call("POST", button+"/preview", object{}, 200, nil)
+	public.call("POST", command+"/preview", object{}, 400, nil)
+	input := object{"values": object{"code": "test"}}
+	public.call("POST", command+"/preview", input, 200, nil)
+	public.call("POST", "/api/v1/actions/submitTicket/preview", input, 200, nil)
+	web.call("POST", button+"/preview", input, 400, nil)
+	var first, second, replay workflows.Receipt
+	public.idempotencyKey = "dispatch-ticket"
+	public.call("POST", command+"/run", input, 202, &first)
+	public.call("POST", "/api/v1/actions/submitTicket/run", object{}, 409, nil)
+	web.idempotencyKey = "dispatch-ticket-ui"
+	web.call("POST", button+"/run", object{}, 202, &second)
+	web.call("POST", button+"/run", object{}, 202, &replay)
+	if replay != second {
+		t.Fatal("unexpected second launch of a shared action", replay)
+	}
+	web.idempotencyKey = ""
+	for _, receipt := range []workflows.Receipt{first, second} {
+		var run workflows.Run
+		web.call("GET", "/api/web/workflow-runs/"+receipt.ID, nil, 200, &run)
+		if run.Process != "dispatch" || run.Version != 1 || run.Node != "finish" || first == second {
+			t.Fatal(run)
+		}
+	}
+	updated := write("Resend", "button")
+	updated["revision"] = 1
+	web.call("PUT", settings+"/sendTicket", updated, 200, nil)
+	public.call("POST", command+"/run", input, 202, &replay)
+	if replay != first {
+		t.Fatal("lost receipt after edit", replay)
+	}
+	public.idempotencyKey = ""
+	public.call("POST", command+"/preview", input, 404, nil)
+	web.call("GET", "/api/web/actions", nil, 200, &commands)
+	if len(commands.Items) != 3 || commands.Items[0].Key != "dispatch" || commands.Items[1].Label != "Resend" || commands.Items[2].Label != "Submit" || len(commands.Items[2].Parameters) != 0 {
+		t.Fatal(commands)
+	}
+	var graph workflows.Draft
+	web.call("GET", process, nil, 200, &graph)
+	if graph.Revision != 1 || graph.Published != 1 || graph.Definition.Label != "Dispatch" || graph.Definition.Nodes["finish"].Kind != "end" {
+		t.Fatal("editing an action changed its process", graph)
+	}
+	checkGlobalAction(t, web, public)
+	web.call("POST", process+"/publish", object{"revision": 1, "active": false}, 200, nil)
+	web.call("POST", button+"/preview", object{}, 404, nil)
+	public.idempotencyKey = "after-withdrawal"
+	public.call("POST", "/api/v1/actions/submitTicket/run", object{}, 404, nil)
+}
+
+func checkGlobalAction(t *testing.T, web, public recordHTTPFixture) {
+	t.Helper()
+	type object = map[string]any
+	const settings = "/api/web/admin/workflow-actions/refresh"
+	edit := object{"revision": 0, "process": "dispatch", "settings": object{
+		"label": "Refresh", "scope": "global", "placements": []string{"button", "api"},
+	}}
+	var saved workflows.ManagedAction
+	web.call("PUT", settings, edit, 200, &saved)
+	if saved.Settings.Scope != "global" || saved.Settings.Object != "" {
+		t.Fatal(saved)
+	}
+	edit["revision"] = saved.Revision
+	edit["settings"].(object)["object"] = "Ticket"
+	web.call("PUT", settings, edit, 400, nil)
+	// A key needs grants on the target graph's object even when no row is supplied.
+	var key struct{ Token string }
+	web.call("POST", "/api/web/admin/api-keys", object{"name": "No grants", "scopes": []string{"records:read", "records:write"}}, 201, &key)
+	restricted := public
+	restricted.key = key.Token
+	for _, caller := range []recordHTTPFixture{public, restricted} {
+		var spec struct{ Paths map[string]json.RawMessage }
+		caller.call("GET", "/api/v1/openapi.json", nil, 200, &spec)
+		if (spec.Paths["/api/v1/actions/refresh/run"] != nil) != (caller.key == public.key) {
+			t.Fatal("global action discovery ignored target access")
+		}
+	}
+	var hidden struct{ Items []workflows.Action }
+	restricted.call("GET", "/api/v1/actions", nil, 200, &hidden)
+	if len(hidden.Items) != 0 {
+		t.Fatal("actions exposed without target access", hidden)
+	}
+	restricted.idempotencyKey = "denied"
+	restricted.call("POST", "/api/v1/actions/refresh/run", object{}, 403, nil)
+	for _, client := range []recordHTTPFixture{web, public} {
+		prefix := "/api/web"
+		if client.key != "" {
+			prefix = "/api/v1"
+		}
+		var page struct{ Items []workflows.Action }
+		client.call("GET", prefix+"/actions", nil, 200, &page)
+		found := false
+		for _, action := range page.Items {
+			if action.Key == "refresh" && action.Scope == "global" && action.Object == "" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("global action missing", prefix, page)
+		}
+		path := prefix + "/actions/refresh"
+		client.call("POST", path+"/preview", object{"id": records.NewID()}, 400, nil)
+		client.call("POST", path+"/preview", object{"ids": []string{records.NewID()}}, 400, nil)
+		client.call("POST", path+"/preview", object{}, 200, nil)
+		client.idempotencyKey = "refresh"
+		var receipt, replay workflows.Receipt
+		client.call("POST", path+"/run", object{}, 202, &receipt)
+		client.call("POST", path+"/run", object{}, 202, &replay)
+		var run workflows.Run
+		web.call("GET", "/api/web/workflow-runs/"+receipt.ID, nil, 200, &run)
+		if receipt != replay || run.Process != "dispatch" || run.RecordID != "" {
+			t.Fatal("unexpected global run", receipt, replay, run)
+		}
 	}
 }

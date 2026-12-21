@@ -52,6 +52,15 @@ func TestTaskRoutesRequireExplicitTypedRequests(t *testing.T) {
 		valid    bool
 	}{
 		{"query", `{"scope":"inbox","limit":7}`, true},
+		{"query", `{"scope":"inbox","limit":7,"groupBy":"status","column":"open","offset":7}`, true},
+		{"query", `{"scope":"inbox","limit":7,"groupBy":"start","timeZone":"Europe/Berlin"}`, true},
+		{"query", `{"scope":"inbox","limit":7,"groupBy":"start","timeZone":"Local"}`, false},
+		{"query", `{"scope":"inbox","limit":7,"groupBy":"assignee","offset":7}`, false},
+		{"query", `{"scope":"inbox","limit":7,"column":"open"}`, false},
+		{"query", `{"scope":"inbox","limit":7,"groupBy":"status","column":42}`, false},
+		{"query", `{"scope":"inbox","limit":7,"includeAvatar":false,"includeCover":true}`, true},
+		{"query", `{"scope":"inbox","limit":7,"includeAvatar":null}`, false},
+		{"query", `{"scope":"inbox","limit":7,"includeCover":"true"}`, false},
 		{"query", `{"scope":"inbox","limit":0}`, false},
 		{"query", `{"scope":"inbox","limit":7,"owner":"self"}`, false},
 		{"query", `{"scope":"inbox","limit":7,"includeTotal":null}`, false},
@@ -118,6 +127,27 @@ func TestTaskQueryPeriods(t *testing.T) {
 	} {
 		if _, err := decodeTaskQuery(body); !errors.Is(err, records.ErrInvalid) {
 			t.Fatal("accepted invalid task scope", err)
+		}
+	}
+}
+
+func TestDeadlineWeekKeepsTheTaskScope(t *testing.T) {
+	for _, scope := range []string{"mine", "today", "week"} {
+		q, err := decodeTaskQuery(map[string]any{
+			"scope": scope, "deadlineWeek": true, "weekStart": "sunday", "timeZone": "America/Los_Angeles",
+		})
+		if err != nil || q.Scope != scope {
+			t.Fatalf("deadline week in %s: %v, %v", scope, q, err)
+		}
+	}
+	for _, body := range []map[string]any{
+		{"scope": "mine", "deadlineWeek": true, "weekStart": "friday"},
+		{"scope": "today", "deadlineWeek": true, "timeZone": "Local"},
+		{"scope": "mine", "deadlineWeek": "true"},
+		{"scope": "mine", "deadlineWeek": false, "weekStart": "today"},
+	} {
+		if _, err := decodeTaskQuery(body); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("accepted invalid deadline query", body, err)
 		}
 	}
 }

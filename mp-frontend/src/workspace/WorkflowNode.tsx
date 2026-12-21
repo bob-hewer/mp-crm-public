@@ -8,7 +8,7 @@ import { label, type CatalogItem, type FieldInfo, type Schema } from './schema'
 import { taskSections } from './task-model'
 import {
   BindingField, Bindings, BindingSources, describeStep, Entry, inspectorGrid, ObjectChoice, OptionalChoice,
-  ParameterFields, ProcessChoice, TaskTemplate, Toggle, useWorkflowLabels,
+  ParameterFields, ProcessChoice, TemplateField, Toggle, useWorkflowLabels,
 } from './WorkflowFields'
 import { useWorkflowFields, WorkflowServiceField } from './WorkflowServiceFields'
 import { WorkflowTargets } from './WorkflowTargets'
@@ -298,7 +298,7 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
         <ButtonControl appearance={action} leading={<IconPlus />} className="min-w-0 flex-1 justify-start!"
           label={w('parallelBranch') + ' ' + (index + 1)} onClick={() => chooseBranch?.(index)} />
         {node.branches!.length > 2 && !Object.keys(graph.nodes).length &&
-          <ButtonControl appearance={action} leading={<IconTrash />} label={w('removeBranch')} onClick={() => {
+          <ButtonControl appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />} label={w('removeBranch')} onClick={() => {
             edit({ branches: node.branches?.filter((_, i) => i !== index) })
             chooseBranch?.(0)
           }} />}
@@ -333,7 +333,7 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
         }
         return <div key={field} className={field === 'title' ? '@min-[600px]/inspector:col-span-3!' : 'col-span-full!'}>
           {node.task?.template
-            ? <TaskTemplate {...input} kinds={kinds} insertLabel={w(field === 'title' ? 'insertIntoTitle' : 'insertIntoDescription')} />
+            ? <TemplateField {...input} kinds={kinds} insertLabel={w(field === 'title' ? 'insertIntoTitle' : 'insertIntoDescription')} />
             : <Entry {...input} multiline={field === 'description'} />}
         </div>
       })}
@@ -377,7 +377,7 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
           change={process => edit({ process: process || undefined })}
           bindings={node.with ?? {}} update={bindings => edit({ with: bindings })} />
       </BindingSources.Provider>}
-    {kind === 'http' && <WorkflowRequest dark={dark} node={node} edit={edit} />}
+    {kind === 'http' && <WorkflowRequest dark={dark} node={node} edit={edit} definition={definition} kinds={kinds} />}
     {(singleCommand || kind === 'compound-command') && <>
       {commands.map((command, i) => <div key={i} className="col-span-full! border-y border-divider p-0!">
         <WorkflowCommand dark={dark} csrfToken={csrfToken} command={command} single={singleCommand && commands.length === 1}
@@ -386,7 +386,7 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
             commands: commands.map((current, index) => index === i ? item : current),
             delivery: singleCommand && movesTask(item) ? delivery : undefined,
           })} />
-        {commands.length > 1 && <ButtonControl label={w('removeCommand')} appearance={action}
+        {commands.length > 1 && <ButtonControl label={w('removeCommand')} appearance={{ ...action, tone: 'danger' }}
           onClick={() => edit({ commands: commands.filter((_, index) => index !== i) })} />}
       </div>)}
       {commands.length < (singleCommand ? 1 : 32) &&
@@ -394,7 +394,7 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
           onClick={() => edit({ commands: [...commands, newCommand(definition.object)] })} />}
     </>}
     <div className="col-span-full!">
-      <ButtonControl label={w('removeStep')} appearance={action} leading={<IconTrash />} onClick={remove} />
+      <ButtonControl label={w('removeStep')} appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />} onClick={remove} />
     </div>
   </section></BindingSources.Provider>
 }

@@ -19,7 +19,7 @@ func TestWebContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := doc["paths"].(obj)
-	for _, p := range []string{"/attachments", "/attachments/{id}", "/attachments/{id}/crop", "/attachments/{id}/info", "/profile/avatar", "/profile/avatar/{id}", "/documents/convert", "/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
+	for _, p := range []string{"/attachments", "/attachments/{id}", "/attachments/{id}/crop", "/attachments/{id}/info", "/profile/avatar", "/profile/avatar/{id}", "/documents/convert", "/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/environment", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/admin/acl/roles/{key}/copy", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
 		if paths["/api/web"+p] == nil {
 			t.Fatalf("missing %s", p)
 		}
@@ -67,6 +67,43 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	t.Run("administrator installation variables", func(t *testing.T) {
+		read := op("/admin/environment", "get")
+		if !strings.Contains(dump(read["responses"]), "#/components/schemas/InstallationVariable") ||
+			dump(read["security"]) != `[{"session":[]}]` || !strings.Contains(dump(schemas["InstallationVariable"]), "configured") {
+			t.Fatal("missing administrator-only browser schema or secret state")
+		}
+		apply := schemas["InstallationVariable"]["properties"].(obj)["apply"].(obj)["enum"].([]string)
+		if !slices.Contains(schemas["InstallationVariable"]["required"].([]string), "editable") {
+			t.Fatal("browser needs the per-setting edit flag")
+		}
+		if slices.Contains(apply, "deployment") || !slices.Contains(apply, "address") {
+			t.Fatal("expected a trusted origin change without external deployment controls")
+		}
+		changes := schemas["InstallationChanges"]["properties"].(obj)["changes"].(obj)
+		names := changes["items"].(obj)["properties"].(obj)["name"].(obj)["enum"].([]string)
+		for _, name := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "HTTP_TRUSTED_ORIGIN",
+			"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES", "SESSION_SLIDING_EXPIRATION",
+			"LOGIN_ACCOUNT_ATTEMPTS", "LOGIN_IP_INITIAL_ATTEMPTS", "LOGIN_IP_AFTER_HOUR_ATTEMPTS", "LOGIN_IP_AFTER_DAY_ATTEMPTS"} {
+			if !slices.Contains(names, name) || changes["maxItems"] != len(names) {
+				t.Fatalf("incomplete batch contract for %s", name)
+			}
+		}
+		save := op("/admin/environment", "put")
+		if dump(save["security"]) != `[{"csrf":[],"session":[]}]` ||
+			!strings.Contains(dump(save["requestBody"]), "InstallationChanges") ||
+			!strings.Contains(dump(save["responses"]), "409") ||
+			!strings.Contains(dump(save["responses"]), "202") ||
+			!strings.Contains(dump(save["responses"]), "loginOrigin") ||
+			!strings.Contains(dump(read["responses"]), "X-Settings-Login-Origin") ||
+			!strings.Contains(dump(schemas["InstallationChanges"]), "WORKFLOW_HTTP_ORIGINS") ||
+			!strings.Contains(dump(schemas["InstallationVariable"]), "original") ||
+			!strings.Contains(dump(read["responses"]), "X-Settings-Failure") ||
+			!strings.Contains(dump(read["responses"]), "ETag") ||
+			!strings.Contains(dump(schemas["InstallationVariable"]), "oauthReady") {
+			t.Fatal("missing versioned installation settings update")
+		}
+	})
 	t.Run("catalog option commands", func(t *testing.T) {
 		for _, name := range []string{"Publication", "PreviewDefinitions"} {
 			if dump(schemas[name]["properties"].(obj)["catalogOptions"]) != dump(ref("CatalogOptionEdits")) {
@@ -170,7 +207,15 @@ func TestWebContract(t *testing.T) {
 			t.Fatal("missing or misplaced delegation hints")
 		}
 		admin := schemas["WorkspaceState"]["properties"].(obj)["adminActions"].(obj)["properties"].(obj)
-		for resource, action := range map[string]string{"users": "read", "roles": "read", "sharedFilters": "update"} {
+		for _, resource := range []string{"catalogs", "localization", "outgoing"} {
+			if admin[resource] == nil || dump(admin[resource].(obj)["items"].(obj)["enum"]) != dump([]string{"read", "update"}) {
+				t.Fatal("missing delegated section", resource)
+			}
+		}
+		if !strings.Contains(dump(schemas["RoleDefinition"]), "settings") || !strings.Contains(dump(schemas["RoleSection"]), "denyUpdate") {
+			t.Fatal("role settings must describe inheritance and explicit restrictions")
+		}
+		for resource, action := range map[string]string{"users": "read", "groups": "read", "roles": "read", "sharedFilters": "update"} {
 			allowed := admin[resource].(obj)["items"].(obj)["enum"]
 			if dump(allowed) != dump([]string{action}) {
 				t.Fatal(resource, allowed)
@@ -226,11 +271,12 @@ func TestWebContract(t *testing.T) {
 			}
 		}
 		for name, keys := range map[string][]string{
-			"LiveSubscribe": {"csrfToken", "after", "query"},
-			"LiveQuery":     {"fields", "relatedFields", "cursor", "offset", "includeTotal"},
-			"LiveReselect":  {"query"},
-			"LiveFrame":     {"cursor", "changes", "relations", "selection", "page"},
-			"LivePage":      {"items", "order", "extend", "nextCursor", "total"},
+			"LiveSubscribe":    {"csrfToken", "after", "query"},
+			"ListContinuation": {"fields", "cursor", "includeRuleStates", "sort", "filter"},
+			"LiveQuery":        {"fields", "relatedFields", "cursor", "offset", "includeTotal", "watchContinuation"},
+			"LiveReselect":     {"query"},
+			"LiveFrame":        {"cursor", "changes", "relations", "selection", "page"},
+			"LivePage":         {"items", "order", "extend", "nextCursor", "total"},
 		} {
 			props, _ := schemas[name]["properties"].(obj)
 			for _, key := range keys {
@@ -238,6 +284,10 @@ func TestWebContract(t *testing.T) {
 					t.Errorf("missing %s.%s", name, key)
 				}
 			}
+		}
+		settings := dump(schemas["LiveFrame"]["properties"].(obj)["settings"])
+		if !strings.Contains(settings, `"tasks"`) || !strings.Contains(settings, `"taskLists"`) {
+			t.Fatal("missing task workspace signals", settings)
 		}
 		if dump(schemas["LiveQuery"]["required"]) != `["fields"]` {
 			t.Error("live queries must specify fields")
@@ -251,6 +301,11 @@ func TestWebContract(t *testing.T) {
 		}
 		if schemas["RecordQuery"]["properties"].(obj)["offset"] != nil {
 			t.Error("live offset leaked into HTTP queries")
+		}
+		query := dump(op("/records/{object}/query", "post")["requestBody"])
+		if !strings.Contains(query, dump(ref("ListContinuation"))) || !strings.Contains(query, dump(ref("RecordQuery"))) ||
+			schemas["RecordQuery"]["properties"].(obj)["includeRuleStates"] != nil {
+			t.Error("only the browser continuation can request rule states", query)
 		}
 	})
 	for _, path := range []string{"availability", "calendar", "backlog", "assignments", "reservations/create", "reservations/change", "reservations/release"} {
@@ -414,7 +469,7 @@ func TestWebContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &public); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflow-assignments", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish"} {
+	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflow-assignments", "/admin/workflow-actions", "/admin/workflow-actions/{key}", "/admin/workflows", "/admin/workflows/{key}", "/admin/workflows/{key}/publish", "/admin/outgoing/preview", "/admin/outgoing/test"} {
 		group, ok := paths["/api/web"+path].(obj)
 		if !ok {
 			t.Fatalf("missing workflow path %s", path)
@@ -429,9 +484,24 @@ func TestWebContract(t *testing.T) {
 	if paths["/api/web/webhooks/{key}"] != nil || !strings.Contains(dump(schemas["WebError"]), "WorkflowIssue") {
 		t.Fatal("incorrect workflow transport")
 	}
+	// The outgoing editor uses the same automatic trigger contract. Only a
+	// published workflow may expose an incoming integration key.
+	for _, name := range []string{"CreateOutgoing", "EditOutgoing", "OutgoingRule", "PreviewOutgoing", "TestOutgoing"} {
+		fields := schemas[name]["properties"].(obj)
+		trigger := dump(fields["trigger"])
+		if strings.Contains(trigger, "webhookKey") || !strings.Contains(dump(fields["scope"]), `"object"`) || !strings.Contains(dump(fields["scope"]), `"global"`) || fields["parameters"] == nil || dump(fields["actionKey"]) != dump(ref("WorkflowKey")) {
+			t.Errorf("wrong launch scope in %s", name)
+		}
+		for _, key := range []string{"conditions", "beforeFilter", "relationKey", "assigned", "task_completed", "pipeline", "dateField", "cron", "startAt"} {
+			if !strings.Contains(trigger, `"`+key+`"`) {
+				t.Errorf("%s trigger omitted %s", name, key)
+			}
+		}
+	}
 	// Browser workflow projections add controls for human interaction.
 	for name, extra := range map[string]obj{
-		"WorkflowEntry": {"nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}},
+		"WorkflowEntry":  {"nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}},
+		"WorkflowLaunch": {"inline": obj{"type": "boolean"}},
 		"WorkflowRun": {"waitRevision": ref("RecordVersion"), "task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}, "result": obj{}, "root": ref("RecordId"), "delivery": obj{"type": "string", "enum": []string{"task", "inline"}},
 			"processLabel": obj{"type": "string"}, "nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}, "recordLabel": obj{"type": "string"},
 			"actorLabel": obj{"type": "string"}, "canControl": obj{"type": "boolean"},
@@ -442,7 +512,7 @@ func TestWebContract(t *testing.T) {
 			"additionalProperties": obj{"type": "object", "additionalProperties": false, "required": []string{"expression"},
 				"properties": obj{"expression": obj{"type": "string", "minLength": 1}}},
 		}},
-		"WorkflowAction": {"button": ref("WorkflowButton"), "inline": obj{"type": "boolean"}},
+		"WorkflowAction": {"button": ref("WorkflowButton"), "inline": obj{"type": "boolean"}, "outgoing": obj{"type": "boolean"}, "disabled": obj{"type": "boolean"}},
 		"WorkflowParameter": {"label": obj{"type": "string", "maxLength": 120}, "target": obj{"type": "string"},
 			"component": obj{"type": "string", "enum": []string{"currency", "duration", "email", "long_text", "multi_email", "multi_phone", "multi_url", "phone", "rich_text", "short_text", "string_array", "url"}},
 			"options":   obj{"type": "array", "maxItems": 100, "uniqueItems": true, "items": obj{"type": "string", "maxLength": 200}},
@@ -463,12 +533,27 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("inconsistent workflow projection %s", name)
 		}
 	}
-	for _, name := range []string{"WorkflowIssue", "WorkflowActions", "WorkflowReceipt", "WorkflowPreview"} {
+	receipt := schemas["WorkflowReceipt"]["properties"].(obj)["launches"].(obj)
+	if dump(receipt["minItems"]) != "1" || dump(receipt["items"]) != dump(ref("WorkflowLaunch")) {
+		t.Fatal("browser must know the actual destination of a single launch")
+	}
+	for _, name := range []string{"WorkflowIssue", "WorkflowActions", "WorkflowPreview"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Errorf("inconsistent workflow schema %s", name)
 		}
 	}
-	for _, name := range []string{"WorkflowDefinition", "WorkflowNode", "WorkflowButton", "WorkflowTask", "WorkflowCommand", "WorkflowBinding", "WorkflowDraft", "WorkflowDraftPage", "WorkflowRunPage", "WorkflowInbox", "WorkflowAnswer", "SaveWorkflow", "PublishWorkflow"} {
+	for _, name := range []string{"ManagedAction", "SaveAction"} {
+		if schemas[name]["oneOf"] != nil || dump(schemas[name]["not"]) != `{"required":["process","outgoingId"]}` {
+			t.Errorf("%s must allow independent actions and reject simultaneous fixed targets", name)
+		}
+	}
+	if dump(schemas["WorkflowButton"]["properties"].(obj)["placement"]) != dump(obj{"type": "string", "enum": []string{"toolbar", "menu"}}) {
+		t.Fatal("workflow button must describe supported placements")
+	}
+	if dump(schemas["WorkflowDefinition"]["properties"].(obj)["actionKey"]) != dump(ref("WorkflowKey")) {
+		t.Error("missing action trigger in workflow definition")
+	}
+	for _, name := range []string{"WorkflowDefinition", "WorkflowNode", "WorkflowButton", "WorkflowTask", "WorkflowCommand", "WorkflowBinding", "WorkflowDraft", "WorkflowDraftPage", "WorkflowRunPage", "WorkflowInbox", "WorkflowAnswer", "ManagedAction", "ManagedActionPage", "SaveAction", "SaveWorkflow", "PublishWorkflow"} {
 		if schemas[name] == nil || public.Components.Schemas[name] != nil {
 			t.Errorf("%s must be browser-only", name)
 		}
@@ -522,18 +607,56 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing %s on attachment download", name)
 		}
 	}
-	for _, name := range []string{"ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "SavedView", "ViewPreferences"} {
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "TaskRebooking", "ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
 	}
+	t.Run("browser search pagination", func(t *testing.T) {
+		fields := schemas["GroupedSearch"]["properties"].(obj)
+		page := schemas["SearchPage"]["properties"].(obj)
+		hit := page["items"].(obj)["items"].(obj)["properties"].(obj)
+		if fields["phone"] == nil || hit["snippet"] == nil || strings.Contains(dump(public.Components.Schemas["SearchPage"]), "snippet") {
+			t.Fatal("missing browser-only phone input or match snippet")
+		}
+		if fields["offset"] == nil || fields["object"] == nil || fields["group"] == nil || fields["search"] == nil || fields["tag"] == nil ||
+			schemas["SearchPage"]["properties"].(obj)["totals"] == nil || public.Components.Schemas["GroupedSearch"] != nil {
+			t.Fatal("missing browser-only grouped search contract")
+		}
+		request := schemas["SearchSnapshotRequest"]["properties"].(obj)
+		snapshot := schemas["SearchSnapshot"]["properties"].(obj)
+		if request["group"].(obj)["const"] != "snapshot" || request["limit"] != nil || request["offset"] != nil ||
+			snapshot["items"].(obj)["maxItems"] != nil || page["items"].(obj)["maxItems"] == nil ||
+			public.Components.Schemas["SearchSnapshotRequest"] != nil || public.Components.Schemas["SearchSnapshot"] != nil {
+			t.Fatal("the full browser snapshot must be separate from paged and public search")
+		}
+	})
+	validate := op("/records/{object}/{id}/validate", "post")
+	check := schemas["ValidateRecord"]
+	if !strings.Contains(dump(validate["requestBody"]), "ValidateRecord") || check["additionalProperties"] != false ||
+		dump(check["required"]) != `["version","values"]` || len(check["properties"].(obj)) != 3 ||
+		check["properties"].(obj)["related"] == nil || public.Components.Schemas["ValidateRecord"] != nil {
+		t.Fatal("validation accepts only version, values and related records", validate, check)
+	}
+	copyRole := op("/admin/acl/roles/{key}/copy", "post")
+	if !strings.Contains(dump(copyRole["requestBody"]), "RoleCopy") || dump(copyRole["security"]) != `[{"csrf":[],"session":[]}]` ||
+		!strings.Contains(dump(copyRole["responses"].(obj)["201"]), "RecordId") || copyRole["responses"].(obj)["409"] == nil ||
+		dump(schemas["RoleCopy"]["required"]) != `["revision","key","name"]` || schemas["RoleCopy"]["additionalProperties"] != false ||
+		public.Components.Schemas["RoleCopy"] != nil {
+		t.Fatal("missing browser role copy contract", copyRole)
+	}
 	readRole := dump(op("/admin/acl/roles/{key}", "get")["responses"])
 	saveRole := dump(op("/admin/acl/roles/{key}", "put")["requestBody"])
-	if !strings.Contains(readRole, "RoleInspection") || !strings.Contains(readRole, "RoleDefinition") ||
-		!strings.Contains(saveRole, "RoleDefinition") || strings.Contains(saveRole, "RoleInspection") {
-		t.Fatal("delegated role projection belongs only to role reads")
+	if !strings.Contains(readRole, "RoleInspection") || !strings.Contains(saveRole, "RoleChange") ||
+		strings.Contains(saveRole, "RoleInspection") || !strings.Contains(dump(schemas["RoleInspection"]), "availableScopes") {
+		t.Fatal("role projection and write contracts must be distinct")
 	}
-	for _, name := range []string{"RoleDefinition", "ObjectPolicy", "RoleInspection"} {
+	for _, name := range []string{"RoleInspection", "RoleChange"} {
+		if !strings.Contains(dump(schemas[name]), "RoleDefinition") || !strings.Contains(dump(schemas[name]), "policies") {
+			t.Fatalf("missing shared definition or object grants in %s", name)
+		}
+	}
+	for _, name := range []string{"RoleDefinition", "ObjectPolicy", "RoleInspection", "RoleChange"} {
 		if !strings.Contains(dump(schemas[name]), "protected_fields") {
 			t.Fatalf("missing protected field grant in %s", name)
 		}
@@ -583,6 +706,14 @@ func TestWebContract(t *testing.T) {
 		public.Components.Schemas["RecordFieldDescription"]["properties"].(obj)["inverseField"] != nil {
 		t.Fatal("inverseField must be a browser-only field key")
 	}
+	fields := schemas["RecordFieldDescription"]["properties"].(obj)
+	targets, _ := fields["createTargets"].(obj)
+	editable, _ := fields["allowCreateEditable"].(obj)
+	if targets["type"] != "array" || targets["minItems"] != nil || targets["items"].(obj)["type"] != "string" ||
+		editable["type"] != "boolean" || public.Components.Schemas["RecordFieldDescription"]["properties"].(obj)["createTargets"] != nil ||
+		public.Components.Schemas["RecordFieldDescription"]["properties"].(obj)["allowCreateEditable"] != nil {
+		t.Fatal("related creation choices must be browser-only and allow an empty set")
+	}
 	delete(editor["properties"].(obj), "schedule")
 	if !strings.Contains(dump(editor["properties"].(obj)["taskFieldScopes"]), "additionalProperties") ||
 		!strings.Contains(dump(schemas["ManagerObject"]), `"overrideSource"`) {
@@ -593,6 +724,10 @@ func TestWebContract(t *testing.T) {
 		t.Fatal("missing card view signal")
 	}
 	delete(editor["properties"].(obj), "observeView")
+	if field, ok := editor["properties"].(obj)["assigneeField"].(obj); !ok || field["type"] != "string" {
+		t.Fatal("missing responsible user field")
+	}
+	delete(editor["properties"].(obj), "assigneeField")
 	if view := op("/records/{object}/{id}/view", "post"); !strings.Contains(dump(view["parameters"]), "Idempotency-Key") || dump(view["security"]) != `[{"csrf":[],"session":[]}]` {
 		t.Fatal(view)
 	}
@@ -690,6 +825,14 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		{"/jobs/exports/file", "post", "requestBody", "SheetExport"}, {"/jobs/{id}/file", "get", "responses", "text/csv"}, {"/jobs/{id}/file", "get", "responses", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
 		{"/jobs/imports", "post", "requestBody", "application/x-ndjson"}, {"/jobs/imports", "post", "requestBody", "ImportInput"}, {"/jobs/exports", "post", "responses", "Location"},
 		{"/admin/storage/connections", "post", "requestBody", "StorageConnectionInput"}, {"/admin/storage/connections", "get", "responses", "StorageConnection"},
+		{"/admin/storage/connections/{id}/status", "get", "responses", "StorageProbe"},
+		{"/admin/storage/oauth", "get", "responses", "StorageOAuthProvider"},
+		{"/admin/storage/oauth/start", "post", "requestBody", "StorageOAuthStart"},
+		{"/admin/storage/oauth/google_drive/callback", "get", "responses", "Location"},
+		{"/admin/storage/oauth/yandex_disk/callback", "get", "responses", "Location"},
+		{"/admin/storage/oauth/resume", "post", "responses", "StorageOAuthReturn"},
+		{"/admin/storage/oauth/save", "post", "requestBody", "StorageOAuthSave"},
+		{"/admin/storage/oauth/cancel", "post", "requestBody", "StorageOAuthCancel"},
 		{"/admin/storage/folders/list", "post", "responses", "StorageFolderPage"}, {"/admin/storage/folders/create", "post", "requestBody", "StorageFolderCreate"},
 		{"/admin/storage/assignments/{purpose}", "put", "requestBody", "StorageSelection"}, {"/admin/jobs/schedules", "post", "requestBody", "JobScheduleInput"},
 		{"/admin/jobs/schedules/{id}", "patch", "requestBody", "JobScheduleTiming"}, {"/admin/jobs/schedules/{id}", "patch", "responses", "JobSchedule"},
@@ -699,11 +842,24 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	if !strings.Contains(dump(schemas["StorageOAuthProvider"]), "yandex_disk") {
+		t.Fatal("missing Yandex sign-in")
+	}
+	for _, name := range []string{"StorageFolderList", "StorageFolderCreate"} {
+		if !strings.Contains(dump(schemas[name]), "draftId") {
+			t.Fatal("missing OAuth folder request", name)
+		}
+	}
 	if got := dump(schemas["OwnedJobRun"]); !strings.Contains(got, "ImportRowFailure") || strings.Contains(dump(schemas["JobRun"]), "rowFailure") {
 		t.Fatalf("wrong owner-only diagnostic schema: %s", got)
 	}
 	if got := dump(schemas["Draft"]); strings.Contains(got, "DraftVersionConflict") || !strings.Contains(got, "NewRelatedRecord") {
 		t.Fatalf("draft must allow only new nodes: %s", got)
+	}
+	for path, change := range map[string]string{"/admin/metadata/catalogs": "CatalogChange", "/admin/metadata/localization": "TranslationChange"} {
+		if !strings.Contains(dump(op(path, "get")["responses"]), "MetadataManager") || !strings.Contains(dump(op(path, "put")["requestBody"]), change) {
+			t.Fatal("missing delegated projection", path)
+		}
 	}
 	if !strings.Contains(dump(op("/admin/metadata", "get")["responses"]), "MetadataManager") ||
 		!strings.Contains(dump(schemas["MetadataManager"]), "ManagerObject") ||
@@ -714,7 +870,7 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 	if got := dump(schemas["MetadataChangeError"]); !strings.Contains(got, "MetadataIssue") {
 		t.Fatalf("metadata change error lacks its issue schema: %s", got)
 	}
-	for _, name := range []string{"JobRun", "JobSchedule", "StorageConnection"} {
+	for _, name := range []string{"JobRun", "JobSchedule", "StorageConnection", "StorageProbe", "StorageOAuthReturn"} {
 		props := schemas[name]["properties"].(obj)
 		for _, private := range []string{"options", "payload", "checkpoint", "token"} {
 			if props[private] != nil {

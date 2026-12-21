@@ -1,5 +1,6 @@
 import { hashKey } from '@tanstack/react-query'
 import { z } from 'zod'
+import { beginWrite } from './record-writes'
 import { recordImages } from './record-images'
 
 const version = z.int().positive()
@@ -23,6 +24,7 @@ export const recordRow = recordImages.extend({
   version,
   values: attributes,
   relatedValues: attributes.optional(),
+  bookingRestricted: z.boolean().optional(),
   warnings: z.array(issue).optional(),
   ruleStates: z.record(z.string(), z.object({
     visible: z.boolean().optional(), required: z.boolean().optional(), editable: z.boolean().optional(),
@@ -109,10 +111,34 @@ export const page = z.object({
   nextCursor: z.string().optional(),
   total: z.int().nonnegative().optional(),
 })
+const searchSnippet = z.object({ before: z.string(), match: z.string().min(1), after: z.string() })
+export type SearchHit = RecordProjection & { snippet?: z.infer<typeof searchSnippet> }
 const results = z.object({
-  items: z.array(z.object({ object: record.shape.object, row: recordRow })),
+  totals: z.object({ records: z.int().nonnegative(), tasks: z.int().nonnegative() }).optional(),
+  items: z.array(z.object({ object: record.shape.object, row: recordRow, snippet: searchSnippet.optional() })),
   nextCursor: z.string().optional(),
 })
+
+const searchTable = results.required({ totals: true })
+type SearchTerms = { search: string; phone?: string; tag?: never } | { tag: string; search?: never }
+export type SearchSnapshot = { records: SearchHit[]; tasks: SearchHit[] }
+
+// A submission is complete or fails as a whole. Never expose a truncated
+// result as a complete table, even if its first page would look correct.
+export async function searchSnapshot(terms: SearchTerms, csrfToken: string, signal: AbortSignal) {
+  const body = { ...terms, group: 'snapshot', includeAvatar: false, includeCover: false }
+  const response = await request('search', { method: 'POST', body, csrfToken }, signal)
+  const { items, totals } = searchTable.parse(response)
+  const snapshot: SearchSnapshot = { records: [], tasks: [] }
+  for (const { object, row, snippet } of items) {
+    const group = object === 'Task' ? snapshot.tasks : snapshot.records
+    group.push({ ...row, object, ...snippet && { snippet } })
+  }
+  if (snapshot.records.length !== totals.records || snapshot.tasks.length !== totals.tasks) {
+    throw new Error('Incomplete search snapshot')
+  }
+  return snapshot
+}
 
 type RequestOptions =
   | { method: 'GET' }
@@ -200,10 +226,11 @@ export async function queryRecords(object: string, query: PageQuery, csrfToken: 
 
 // Fetch the editor's projection through the regular permission-aware query.
 // Never fall back to a full record or accept another row on a stale selection.
-export async function getRecordFields(object: string, id: string, fields: readonly string[], csrfToken: string, signal?: AbortSignal) {
+export async function getRecordFields(object: string, id: string, fields: readonly string[], csrfToken: string, signal?: AbortSignal,
+  images: ImageOptions = {}) {
   if (!fields.length) throw new RecordRequestError(403)
   const { items } = await queryRecords(object, {
-    id: record.shape.id.parse(id), fields, limit: 1, includeAvatar: false, includeCover: false,
+    id: record.shape.id.parse(id), fields, limit: 1, includeAvatar: false, includeCover: false, ...images,
   }, csrfToken, signal)
   if (items.length !== 1 || items[0].id !== id) throw new RecordRequestError(404)
   return items[0]
@@ -237,7 +264,7 @@ export async function queryAttachmentTree(root: CardSource, query: AttachmentQue
   return treePage.parse(response)
 }
 
-export async function queryCardTasks(root: CardSource, query: OffsetQuery, signal?: AbortSignal) {
+export async function queryCardTasks(root: CardSource, query: OffsetQuery & { fields?: string[] }, signal?: AbortSignal) {
   const id = record.shape.id.parse(root.id)
   const scope = root.object === 'Task' ? { scope: 'subtree', id } : { scope: 'card', object: record.shape.object.parse(root.object), id }
   const response = await request('tasks/query', {
@@ -247,13 +274,17 @@ export async function queryCardTasks(root: CardSource, query: OffsetQuery, signa
 }
 
 type SearchQuery = ImageOptions & { limit?: number } & (
-  | { search: string; tag?: never; cursor?: never }
-  | { tag: string; cursor?: string; search?: never }
+  | { search: string; tag?: never; cursor?: never; group?: never }
+  | { tag: string; cursor?: string; search?: never; group?: never }
+  | (SearchTerms & {
+      group: 'all' | 'records' | 'tasks'; offset?: number; object?: string; cursor?: never
+    })
 )
 
 export async function searchRecordPage(query: SearchQuery, csrfToken: string, signal?: AbortSignal) {
-  const result = results.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
-  return { ...result, items: result.items.map(({ object, row }) => ({ ...row, object })) }
+  const schema = query.group === 'records' || query.group === 'tasks' ? searchTable : results
+  const result = schema.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
+  return { ...result, items: result.items.map(({ object, row, snippet }) => ({ ...row, object, ...snippet && { snippet } })) }
 }
 
 export async function searchRecords(
@@ -269,9 +300,14 @@ const membershipChanges = memberChange.array().max(2048).refine(
   changes => new Set(changes.map(member => member.id)).size === changes.length,
 )
 
+type VersionedID = Pick<RecordRow, 'id' | 'version'>
+export type Rebooking = { booking: VersionedID; performer: VersionedID }
+export type ResolveRebooking = (error: RecordRequestError, task: Pick<RecordRow, 'id' | 'version' | 'values'>) => Promise<Rebooking | undefined>
+export class RecordEditCancelled extends Error {}
+
 // Share one patcher across all fields of the loaded record. Each field supplies
 // only its writable attributes, including explicit nulls for a cleared value.
-export function createRecordPatcher(source: z.infer<typeof record>, signal?: AbortSignal) {
+export function createRecordPatcher(source: z.infer<typeof record>, signal?: AbortSignal, resolveRebooking?: ResolveRebooking) {
   const { object, id, csrfToken, version: initialVersion } = record.parse(source)
   const acknowledgement = recordRow.extend({ id: z.literal(id) })
   const path = `records/${object}/${id}`
@@ -308,7 +344,8 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
     live = row
   }
 
-  function enqueue(method: 'PATCH' | 'POST', url: string, changes: object, unchanged?: (row: RecordProjection) => boolean, expectedVersion?: number) {
+  function enqueue(method: 'PATCH' | 'POST', url: string, changes: object, fields: string[],
+    unchanged?: (row: RecordProjection) => boolean, expectedVersion?: number) {
     // Only collapse adjacent pending duplicates. A → B → A is a real revert.
     const key = hashKey([method, url, changes, expectedVersion])
     if (key === pendingKey) return pending
@@ -325,10 +362,24 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       // Capture values at submission but use the version at the head of the queue.
       const body = { version: currentVersion, ...changes }
       const idempotencyKey = crypto.randomUUID()
+      const finish = beginWrite(object, id, body.version, fields)
+      let confirmed: RecordRow | undefined
       try {
-        const response = await request(url, { method, body, csrfToken, idempotencyKey }, signal)
+        const response = await request(url, { method, body, csrfToken, idempotencyKey }, signal).catch(async error => {
+          if (!resolveRebooking || object !== 'Task' || method !== 'PATCH' || !('values' in body) ||
+            !(error instanceof RecordRequestError) || !error.issues.some(item => item.code === 'task_rebook' && item.id === id)) throw error
+          const rebook = await resolveRebooking(error, { id, version: body.version, values: attributes.parse(body.values) })
+          if (!rebook) throw new RecordEditCancelled()
+          // Keep the original version while the user is choosing a role.
+          while (paused && !signal?.aborted) await paused
+          signal?.throwIfAborted()
+          if (!writable) throw new RecordRequestError(403)
+          if (currentVersion !== body.version || live && unchanged && !unchanged({ ...live, object })) throw new RecordRequestError(409)
+          return request(url, { method, body: { ...body, rebook }, csrfToken, idempotencyKey: crypto.randomUUID() }, signal)
+        })
         signal?.throwIfAborted()
         const saved = acknowledgement.parse(response)
+        confirmed = saved
         // Related names, visibility and thumbnails may change without bumping the
         // root version. Keep the whole live projection, never mix the two rows.
         if (live && live.version >= saved.version) {
@@ -342,8 +393,10 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
         live = undefined
         return { ...saved, object }
       } catch (error) {
-        if (error instanceof RecordRequestError || signal?.aborted) throw error
+        if (error instanceof RecordRequestError || error instanceof RecordEditCancelled || signal?.aborted) throw error
         throw new UnconfirmedWrite('Refresh the record before continuing', { cause: error })
+      } finally {
+        finish(confirmed)
       }
     }
 
@@ -360,7 +413,7 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
   async function patch(changes: RecordValues, unchanged?: (row: RecordProjection) => boolean) {
     const values = attributes.parse(changes)
     if (!Object.keys(values).length) return
-    return enqueue('PATCH', path, { values }, unchanged)
+    return enqueue('PATCH', path, { values }, Object.keys(values), unchanged)
   }
 
   async function changeMembers(field: string, changes: readonly MemberChange[]) {
@@ -373,14 +426,19 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       const targets = member.add ? add : remove
       targets.push({ object: member.object, id: member.id })
     }
-    return enqueue('POST', `${path}/relations/${relation}/delta`, { add, remove })
+    return enqueue('POST', `${path}/relations/${relation}/delta`, { add, remove }, [relation])
   }
 
   // The graph endpoint replaces the link set. Unlike a membership delta this
   // command is safe only with the complete membership at the observed version.
   async function createMember(expectedVersion: number, patch: ReturnType<typeof linkedMemberPatch>) {
-    return enqueue('PATCH', path, patch, undefined, expectedVersion)
+    return enqueue('PATCH', path, patch, Object.keys(patch.values), undefined, expectedVersion)
   }
 
-  return Object.assign(patch, { changeMembers, createMember, observe, observeVersion, setPaused })
+  function keepBookingBacklog(expectedVersion: number, changes: RecordValues) {
+    if (object !== 'Task') throw new RecordRequestError(400)
+    return enqueue('PATCH', path, { values: attributes.parse(changes), bookingBacklog: true }, Object.keys(changes), undefined, expectedVersion)
+  }
+
+  return Object.assign(patch, { changeMembers, createMember, keepBookingBacklog, observe, observeVersion, setPaused })
 }

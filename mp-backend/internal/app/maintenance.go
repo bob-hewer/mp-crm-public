@@ -58,7 +58,11 @@ func operatorCommands(handle func(*cobra.Command) error) []*cobra.Command {
 		return &cobra.Command{Use: name, Short: description, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return handle(cmd) }}
 	}
 	maintenance := &cobra.Command{Use: "maintenance", Short: "Pause or resume the application while keeping operator control"}
-	maintenance.AddCommand(command("enter", "Drain application traffic and stop workers and data connections"), command("leave", "Verify the installation and resume service"))
+	maintenance.AddCommand(
+		command("enter", "Drain application traffic and stop workers and data connections"),
+		command("leave", "Verify the installation and resume service"),
+		command("settings-snapshot", "Return encrypted accepted settings for the backup tool in NDJSON mode"),
+	)
 	migrate := command("migrate", "Apply pending installation changes while the application is offline")
 	migrate.Flags().Bool("start", false, "Start after migration unless an operator requested maintenance")
 	migrate.AddCommand(command("status", "Check for pending installation changes without applying them"))
@@ -102,13 +106,16 @@ func (a *App) setState(state string, err error) {
 // Status and shutdown remain callable during an operation. Never queue a
 // second administrative action that might resume work after a backup begins.
 func (a *App) operate(cmd *cobra.Command) error {
-	if allowed, _ := cmd.Context().Value(lifecycleRequestKey{}).(bool); !allowed || a.control == nil {
+	if allowed, _ := cmd.Context().Value(lifecycleRequestKey{}).(bool); !allowed {
 		return errors.New("operator command unavailable")
 	}
 	if !a.admin.TryLock() {
 		return &cli.CommandError{Code: "OPERATION_IN_PROGRESS", Message: "Another operator command is in progress.", ExitCode: 1}
 	}
 	defer a.admin.Unlock()
+	if a.control == nil {
+		return errors.New("operator command unavailable")
+	}
 	a.mu.Lock()
 	state, stopping := a.state, !a.deadline.IsZero()
 	a.mu.Unlock()
@@ -118,7 +125,7 @@ func (a *App) operate(cmd *cobra.Command) error {
 	if state == ready && cmd.Name() == "leave" {
 		return operatorError("APPLICATION_RUNNING", "Application is already running.", nil)
 	}
-	if state == ready && (cmd.Name() == "clear" || cmd.Name() == "migrate") {
+	if state == ready && (cmd.Name() == "clear" || cmd.Name() == "migrate" || cmd.Name() == "settings-snapshot") {
 		return operatorError("APPLICATION_RUNNING", "Run mpcrm maintenance enter before this operation.", nil)
 	}
 	switch cmd.Name() {
@@ -138,6 +145,15 @@ func (a *App) operate(cmd *cobra.Command) error {
 		if err := a.resume(state); err != nil {
 			return err
 		}
+	case "settings-snapshot":
+		if state != paused || a.settings == nil {
+			return pausedError(state)
+		}
+		data, err := a.settings.Snapshot()
+		if err != nil {
+			return operatorError("SETTINGS_SNAPSHOT_FAILED", "Check the accepted settings and their original key.", nil)
+		}
+		return cli.SetResult(cmd.Context(), map[string][]byte{"accepted": data})
 	case "clear":
 		if state != paused {
 			return pausedError(state)

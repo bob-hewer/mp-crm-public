@@ -14,7 +14,13 @@ const credentials = "DB_USER=app\nDB_PASSWORD='file value!$'\nDB_NAME=crm\nREDIS
 
 func cleanEnvironment(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY WORKFLOW_HTTP_ORIGINS MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS") {
+	for _, key := range strings.Fields(`
+		DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD
+		HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY WORKFLOW_HTTP_ORIGINS
+		MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES
+		SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
+		LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET
+		YANDEX_OAUTH_CLIENT_ID YANDEX_OAUTH_CLIENT_SECRET`) {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -378,5 +384,122 @@ func TestTrustedLoginProxySetting(t *testing.T) {
 				t.Fatal("invalid proxy accepted", tc.raw, err)
 			}
 		})
+	}
+}
+
+func TestInstallationVariablesIncludeOnlyApplicationInputs(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"DB_PORT=5436\nHTTP_ENABLED=1\nMP_CRM_HOST=crm.test\nHTTP_PORT=8080\nHTTP_TRUSTED_ORIGIN=\nSSL_CERT_FILE=/unused\nCOMPOSE_FILE=host.yaml\nPOSTGRES_PORT=15432\n")
+	t.Setenv("MPCRM_ENV_FILE", "settings")
+	t.Setenv("COMPOSE_PROJECT_NAME", "sample")
+	t.Setenv("MP_CRM_IMAGE_TAG", "sample-tag")
+	t.Setenv("REDIS_PUBLISH_PORT", "0")
+	t.Setenv("SSL_CERT_FILE", "/certs/trusted.pem")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]Variable{}
+	for _, row := range cfg.Environment("/var/lib/mpcrm") {
+		rows[row.Name] = row
+	}
+	for _, name := range strings.Fields(`
+		DB_NAME DB_HOST DB_PORT DB_USER DB_PASSWORD REDIS_HOST REDIS_PORT REDIS_PASSWORD
+		HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY MP_CRM_HOST
+		STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES
+		SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
+		LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS WORKFLOW_HTTP_ORIGINS
+		GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET YANDEX_OAUTH_CLIENT_ID YANDEX_OAUTH_CLIENT_SECRET
+		MPCRM_ENV_FILE XDG_STATE_HOME XDG_RUNTIME_DIR SSL_CERT_FILE SSL_CERT_DIR`) {
+		if rows[name].Apply == "" {
+			t.Errorf("missing installation setting or apply method for %s", name)
+		}
+	}
+	for _, name := range strings.Fields(`
+		COMPOSE_PROJECT_NAME COMPOSE_FILE MP_CRM_IMAGE_REPOSITORY MP_CRM_IMAGE_TAG
+		POSTGRES_PORT REDIS_PUBLISH_PORT`) {
+		if _, displayed := rows[name]; displayed {
+			t.Errorf("deployment-only variable %s reached the application catalog", name)
+		}
+	}
+	for k, want := range map[string]string{
+		"MPCRM_ENV_FILE": "settings", "SSL_CERT_FILE": "/certs/trusted.pem",
+		"MP_CRM_HOST": "crm.test", "HTTP_PORT": "8080",
+		"HTTP_TRUSTED_ORIGIN": "http://crm.test:8080", "HTTP_ENABLED": "true", "STORAGE_DIR": "/var/lib/mpcrm/storage-data",
+		"MAX_UPLOAD_SIZE_MIB": "200", "SESSION_TTL_MINUTES": "1440", "LOGIN_ACCOUNT_ATTEMPTS": "10",
+	} {
+		if rows[k].Value == nil || *rows[k].Value != want {
+			t.Errorf("unexpected effective %s", k)
+		}
+	}
+	if rows["HTTP_TRUSTED_ORIGIN"].Source != "default" || rows["MAX_UPLOAD_SIZE_MIB"].Unit != "MiB" ||
+		rows["SESSION_IDLE_MINUTES"].Unit != "minutes" || rows["LOGIN_IP_INITIAL_ATTEMPTS"].Unit != "attempts" ||
+		rows["HTTP_PORT"].Apply != "address" || rows["MP_CRM_HOST"].Apply != "address" || rows["HTTP_TRUSTED_ORIGIN"].Apply != "address" {
+		t.Fatal("missing units, source or browser origin semantics")
+	}
+}
+
+func TestOAuthVariablesUseInstallationSourcesAndOnlyReportSecretPresence(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"GOOGLE_OAUTH_CLIENT_ID=original\nGOOGLE_OAUTH_CLIENT_SECRET=private\n")
+	t.Setenv("GOOGLE_OAUTH_CLIENT_ID", "active")
+	cfg, err := Load("settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]Variable{}
+	for _, row := range cfg.Environment("/state") {
+		rows[row.Name] = row
+	}
+	id := rows["GOOGLE_OAUTH_CLIENT_ID"]
+	if id.Source != "process" || id.Value == nil || *id.Value != "active" || id.Apply != "live" {
+		t.Fatal("missing active Google identifier")
+	}
+	secret := rows["GOOGLE_OAUTH_CLIENT_SECRET"]
+	if secret.Source != "file" || secret.Configured == nil || !*secret.Configured || secret.Value != nil || secret.Default != nil || secret.Pending != nil {
+		t.Fatal("Google secret should only report its presence")
+	}
+	if row := rows["YANDEX_OAUTH_CLIENT_SECRET"]; row.Source != "default" || row.Configured == nil || *row.Configured {
+		t.Fatal("Yandex OAuth must be optional")
+	}
+}
+
+func TestInstallationVariablesDistinguishDerivedDefaultsFromOverrides(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+
+		"HTTP_ENABLED=true\nMP_CRM_HOST=crm.test\nHTTP_PORT=80\nHTTP_TRUSTED_ORIGIN=https://crm.test\n"+
+		"SESSION_TTL_MINUTES=0090\nMETADATA_DIR=/custom\nSTORAGE_DIR=/files\n")
+	cfg, err := Load("settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range cfg.Environment("/state") {
+		var fallback, active string
+		switch row.Name {
+		case "HTTP_TRUSTED_ORIGIN":
+			if row.Apply != "address" {
+				t.Error("explicit trusted origin requires a sign-in on the prepared address")
+			}
+			fallback, active = "http://crm.test", "https://crm.test"
+		case "MP_CRM_HOST", "HTTP_PORT":
+			if row.Apply != "restart" {
+				t.Errorf("%s cannot change an explicit trusted origin", row.Name)
+			}
+			continue
+		case "SESSION_TTL_MINUTES":
+			fallback, active = "1440", "90"
+		case "STORAGE_DIR":
+			fallback, active = "/state/storage-data", "/files"
+		case "METADATA_DIR":
+			fallback, active = "/state/custom/metadata", "/custom"
+			if _, err := os.Stat("/data/mpcrm"); err == nil {
+				fallback = "/data/mpcrm/custom/metadata"
+			}
+		default:
+			continue
+		}
+		if row.Source != "file" || *row.Default != fallback || *row.Value != active {
+			t.Errorf("wrong default or active value for %s", row.Name)
+		}
 	}
 }

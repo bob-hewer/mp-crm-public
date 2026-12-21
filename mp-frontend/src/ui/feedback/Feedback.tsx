@@ -7,7 +7,6 @@ import { createPortal } from 'react-dom'
 import { FeedbackContext, SaveFeedbackContext } from './FeedbackLayer'
 import { ButtonControl, dialogSecondary } from '../ActionControls'
 import { Modal } from '../Modal'
-import { buttonTone } from '../button-preview'
 import { defaultAppearance } from '../control-appearance'
 import { ControlPortalContext, popupSurface } from '../control-portal'
 import { textClasses, type TextSize } from '../typography'
@@ -142,18 +141,20 @@ export function NotificationProvider({ children, ...props }: Notifications & { c
   )
 }
 
-export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel, busy, error }: ToneProps & Message & {
+export function MessageDialog({ open, onClose, dark, size = 'md', title, description, tone, confirm, discard, cancelLabel, onCancel, busy, error }: ToneProps & Message & {
   open: boolean
   size?: TextSize
   onClose: () => void
-  confirm: { label: string; onClick: () => void }
+  confirm: { label: string; onClick: () => void; disabled?: boolean }
   discard?: { label: string; onClick: () => void }
   cancelLabel?: string
+  onCancel?: () => void
   busy?: boolean
   error?: string
 }) {
-  const cancel = cancelLabel && <Dialog.Close render={<ButtonControl label={cancelLabel} disabled={busy}
-    appearance={dialogSecondary(dark, size)} />} />
+  const secondary = cancelLabel && <ButtonControl label={cancelLabel} disabled={busy}
+    appearance={dialogSecondary(dark, size)} onClick={onCancel} />
+  const cancel = !secondary || onCancel ? secondary : <Dialog.Close render={secondary} />
   return (
     <Modal open={open} title={null} onClose={onClose} initialFocus="dialog" dismissal={busy ? 'explicit' : 'escape'}>
       <div className="flex min-h-0 w-96 max-w-full flex-col gap-3 p-3">
@@ -168,7 +169,7 @@ export function MessageDialog({ open, onClose, dark, size = 'md', title, descrip
         <div className="flex shrink-0 flex-wrap justify-end gap-2">
           {!discard && cancel}
           <ButtonControl {...confirm} loading={busy ? 'left' : undefined}
-            appearance={{ dark, size, border, radius, variant: 'solid', tone: tone === 'error' ? buttonTone(dark, 'red') : 'accent' }} />
+            appearance={{ dark, size, border, radius, variant: 'solid', tone: tone === 'error' ? 'danger' : 'accent' }} />
           {discard && <ButtonControl {...discard} disabled={busy} appearance={dialogSecondary(dark, size)} />}
           {discard && cancel}
         </div>

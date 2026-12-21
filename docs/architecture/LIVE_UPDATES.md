@@ -78,6 +78,8 @@ The initial `selection` is 1. Count each subsequent query sent on this socket. T
 
 The numeric frame `cursor` tracks the [commit journal](GO_HISTORY.md#live-cursors). It can repeat on a projection change or a clock tick. A linked value may change while the version of its source stays the same. Apply these updates even when both numbers are unchanged. Only a string continuation from `page.nextCursor` belongs in `query.cursor`.
 
+On the first page of an object list, `query.watchContinuation: true` asks the server to notify the browser when a recheck could affect later pages. It requires no cursor and an absent or zero offset. If the first page still has a continuation but its contents and metadata are unchanged, the update carries an empty `page.items` and the current `page.nextCursor`. This tells [CRM List](RECORD_VIEWS.md#connected-workspace) to refresh any loaded [continuations](QUERY_API_GO.md) through the browser query endpoint. The socket exposes no extra row IDs or values.
+
 | Member | Client action |
 | --- | --- |
 | `page.items` | Always present, possibly empty. Replace each returned row by ID. Remove old keys absent from the replacement. Apply link identity, title, navigation rights, image and related values together. |
@@ -118,7 +120,7 @@ Without `query`, the subscription follows the journal. For example, a reconnect 
 {"csrfToken":"<session token>","object":"Order","id":"09aa57a3-82d0-468c-9091-95706e6c6d15","after":183}
 ```
 
-Omit `id` for all readable changes on an object. Omit both `object` and `id` for the personal inbox and favorites only. Omit `after` on first connection. On reconnect use the last consumed `cursor` for the same installation, account and selection. A personal-only connection takes no cursor. Discard frames from an older socket when changing view. The first message from the server establishes a refresh point.
+Omit `id` for all readable changes on an object. Omit both `object` and `id` for the personal inbox, favorites and [workspace updates](#workspace-updates). Omit `after` on first connection. On reconnect use the last consumed `cursor` for the same installation, account and selection. A personal-only connection takes no cursor. Discard frames from an older socket when changing view. The first message from the server establishes a refresh point.
 
 ```json
 {
@@ -140,6 +142,14 @@ Omit `id` for all readable changes on an object. Omit both `object` and `id` for
 | `unavailable` or disconnect | Retry with backoff and refresh on reconnect. Stop retrying when the user logs out. |
 
 The cursor advances past changes outside the subscription. Gaps between event numbers are normal. Only record identity, action and version travel in `changes`. Refresh affected lists including counts and aggregates through their normal queries. A previously unseen record can enter a filter. A known record may leave it. For a card, use the detail GET and recheck any dependent draft projections. Refresh the [discussion](GO_COLLABORATION.md) when `comments` is true and the inbox and favorites when `personal` is true. These hints can be coalesced. Read [history](GO_HISTORY.md) for individual changes.
+
+### Workspace updates
+
+A personal subscription sends only `{"csrfToken":"<session token>"}`. The server compares shared settings and this account's own revisions in the same read as its collaboration cursors. An `update` can include `"settings":["workspace","views"]`. Other possible entries are `theme`, `layout`, `tags`, `profile`, `tasks` and `taskLists`. Each entry names a collection to reread through its authorized HTTP endpoint. The hint contains no changed values, object keys or owner IDs. A catalog publication or membership revision change produces `resync`, including on a personal connection with no open record. That connection can continue receiving updates.
+
+For task readers, the server also compares the latest journal event for Task (`tasks`) and for the list directory, including TaskFolder, TaskBoard, TaskStage and TaskType (`taskLists`). These object-wide checks cover tasks entering or leaving a selection. Neither the journal positions nor any record identifiers reach the personal socket. An ordinary CRM link change advances the shared `live.tasks` revision. Read receipts advance the assignee's own revision in the same section. Both trigger `tasks` even when the task version stays the same. The record subscription still carries the discussion signal for an open card.
+
+A committed change wakes the listener. Theme, workspace, tags and profile already have durable revisions. Saves, deletes and imports of shared layouts, saved views and view preferences advance version-only sections `live.layout` and `live.views` in the preference store in the same transaction. A private view advances its owner's counter, including when another user shares a copy with that owner. These sections are internal and unavailable through the preferences API. A missed wake-up is covered by the regular revision check. After reconnecting, refresh even if `ready` has no settings hints.
 
 ### Editing and concurrent saves
 

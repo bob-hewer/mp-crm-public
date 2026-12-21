@@ -26,12 +26,13 @@ func (c *Catalog) RecordField(object, key string) (Field, FieldType, bool) {
 }
 
 type recordFieldIndex struct {
-	tagField              string
-	keys, required        []string
-	input                 map[string]string
-	scheduleRoles         map[string]string
-	protected             map[string]bool
-	imageField, imageMode string
+	tagField               string
+	keys, required, search []string
+	input                  map[string]string
+	schedule               RecordSchedule
+	scheduleRoles          map[string]string
+	protected              map[string]bool
+	imageField, imageMode  string
 }
 
 // RecordImage returns the configured preview field and mode for a collection.
@@ -55,7 +56,8 @@ func (c *Catalog) indexRecordFields() error {
 	c.recordFields = make(map[string]recordFieldIndex, len(defs.Objects))
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		o := defs.Objects[object]
-		index := recordFieldIndex{keys: slices.Sorted(maps.Keys(o.Fields)), input: map[string]string{}, scheduleRoles: c.scheduleRoles(object)}
+		index := recordFieldIndex{keys: slices.Sorted(maps.Keys(o.Fields)), input: map[string]string{}, schedule: o.schedule()}
+		index.scheduleRoles = c.scheduleRoles(object, index.schedule)
 		hasImage := false
 		for _, key := range index.keys {
 			f := o.Fields[key]
@@ -126,6 +128,12 @@ func (t FieldType) RecordInputKeys(key string) iter.Seq[string] {
 			}
 		}
 	}
+}
+
+// SearchFields returns the selected additional fields in snippet priority order.
+// The title remains independent. Readers must authorize each attribute per row.
+func (c *Catalog) SearchFields(object string) []string {
+	return slices.Clone(c.recordFields[object].search)
 }
 
 func (c *Catalog) RecordObjects() iter.Seq[string] { return maps.Keys(c.recordFields) }

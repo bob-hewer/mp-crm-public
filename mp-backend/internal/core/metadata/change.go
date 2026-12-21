@@ -10,6 +10,7 @@ import (
 var (
 	ErrInvalidChange    = errors.New("invalid metadata change")
 	ErrChangeForbidden  = errors.New("protected metadata change")
+	ErrRoleKeyTaken     = errors.New("role key already in use")
 	ErrRevisionConflict = errors.New("metadata revision changed")
 )
 

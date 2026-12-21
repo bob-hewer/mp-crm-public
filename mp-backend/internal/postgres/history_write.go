@@ -3,6 +3,7 @@ package postgres
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -22,13 +23,19 @@ type historyValues struct {
 }
 
 type pendingChange struct {
-	projecting   bool
-	Object       string        `json:"object_key"`
-	ID           string        `json:"record_id"`
-	Action       string        `json:"action"`
-	PurgeVersion int64         `json:"purge_version,omitempty"`
-	Before       historyValues `json:"values_before"`
-	After        historyValues `json:"values_after"`
+	dateRow           *records.Row // Loaded only when binding committed date triggers.
+	pipelineStarts    []string
+	bookingBacklog    bool
+	releasedPerformer bool
+	revokedAssignee   bool
+	rebook            *records.Rebooking
+	projecting        bool
+	Object            string        `json:"object_key"`
+	ID                string        `json:"record_id"`
+	Action            string        `json:"action"`
+	PurgeVersion      int64         `json:"purge_version,omitempty"`
+	Before            historyValues `json:"values_before"`
+	After             historyValues `json:"values_after"`
 }
 
 // Savepoints may extend the baseline of a record already changed by the
@@ -38,6 +45,7 @@ func (t *recordTx) cloneHistory() map[string]*pendingChange {
 	history := maps.Clone(t.history)
 	for id, change := range history {
 		c := *change
+		c.pipelineStarts = slices.Clone(change.pipelineStarts)
 		c.Before.Columns = maps.Clone(change.Before.Columns)
 		c.Before.Links = maps.Clone(change.Before.Links)
 		c.After.Columns = maps.Clone(change.After.Columns)
@@ -272,11 +280,31 @@ func (t *recordTx) purgeHistory(object string, ids []string) error {
 
 const changeCommitLock = "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mpcrm_record_changes.commit',0))"
 
+// Finish assignment effects before capturing the replay ACL revision.
+// A released occupancy advances that revision like any visibility change.
+func (t *recordTx) finalizeAssignments() error {
+	if err := t.reconcileAssignmentMemberships(); err != nil {
+		return err
+	}
+	return t.syncBookingAssignees()
+}
+
 func (t *recordTx) flushHistory() error {
 	if len(t.history) == 0 {
 		return nil
 	}
+	if t.replayKey == "" {
+		if err := t.finalizeAssignments(); err != nil {
+			return err
+		}
+	}
+	if err := t.autoBookTasks(); err != nil {
+		return err
+	}
 	if err := t.historyColumns(t.history, false); err != nil {
+		return err
+	}
+	if err := t.updateSearchDocuments(); err != nil {
 		return err
 	}
 	if err := t.scheduleTitleChanges(); err != nil {
@@ -288,7 +316,7 @@ func (t *recordTx) flushHistory() error {
 	if err := t.validateTaskChanges(); err != nil {
 		return err
 	}
-	if err := t.validateResourceTasks(); err != nil {
+	if err := t.validateResourceTasks(false); err != nil {
 		return err
 	}
 	if err := t.scheduleTasks(false); err != nil {
@@ -320,9 +348,10 @@ func (t *recordTx) flushHistory() error {
 	readFavorites(&reads, ids, actor, &favorites)
 	readWebhookInterest(&reads, keys, kinds, &webhooks)
 	if linksChanged {
-		kinds = append(kinds, "relate", "unrelate")
+		kinds = append(kinds, "relate", "unrelate", "assigned")
 	}
 	defs := t.workflowTriggers(&reads, keys, kinds)
+	outgoing := t.outgoingTriggers(&reads, keys, false)
 	if err := t.SendBatch(t.ctx, &reads).Close(); err != nil {
 		return err
 	}
@@ -330,6 +359,10 @@ func (t *recordTx) flushHistory() error {
 		return err
 	}
 	links, err := t.triggerWorkflows(batch, defs)
+	if err != nil {
+		return err
+	}
+	deliveries, err := t.matchOutgoing(batch, outgoing)
 	if err != nil {
 		return err
 	}
@@ -341,27 +374,37 @@ func (t *recordTx) flushHistory() error {
 	if webhooks {
 		statement += enqueueWebhookEvents
 	}
-	var bindings []byte
+	args := []any{raw, actor}
+	tail := " SELECT 1 FROM wake"
 	if len(links) > 0 {
-		bindings, err = json.Marshal(links)
+		bindings, err := json.Marshal(links)
 		if err != nil {
 			return err
 		}
-		statement += linkWorkflowEvents + " SELECT count(*) FROM linked, wake"
-	} else {
-		statement += " SELECT 1 FROM wake"
+		args = append(args, bindings, t.workflowCause)
+		statement += linkWorkflowEvents
+		tail = " SELECT count(*) FROM linked, wake"
 	}
+	if len(deliveries) > 0 {
+		tickets, err := json.Marshal(deliveries)
+		if err != nil {
+			return err
+		}
+		args = append(args, tickets)
+		statement += fmt.Sprintf(enqueueOutgoing, len(args))
+	}
+	statement += tail
 	// Sequence allocation alone can invert commit order. Serialize only the
 	// terminal append, until COMMIT. Aborted allocations may leave holes.
 	if _, err := t.Exec(t.ctx, changeCommitLock); err != nil {
 		return err
 	}
 	if len(links) == 0 {
-		_, err = t.Exec(t.ctx, statement, raw, actor)
+		_, err = t.Exec(t.ctx, statement, args...)
 		return err
 	}
 	var linked int
-	if err := t.QueryRow(t.ctx, statement, raw, actor, bindings, t.workflowCause).Scan(&linked); err != nil {
+	if err := t.QueryRow(t.ctx, statement, args...).Scan(&linked); err != nil {
 		return err
 	}
 	if linked != len(links) {

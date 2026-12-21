@@ -56,7 +56,7 @@ export function ShellViews({ context, object, views, createAction, children }: {
     { id: 'rename', label: t('renameView'), icon: <IconPencil />, onClick: () => rename.start(view.name ?? t(view.kind)) },
     { id: 'edit', label: t('viewSettings'), icon: <IconSettings />, onClick: () => setEditor({ mode: 'edit', initial: view }) },
   ], remove ? [
-    { id: 'remove', label: t('removeView'), icon: <IconTrash />, onClick: () => setEditor({ mode: 'remove' }) },
+    { id: 'remove', label: t('removeView'), tone: 'danger', icon: <IconTrash />, onClick: () => setEditor({ mode: 'remove' }) },
   ] : []) : [{
     id: 'copy', label: t('saveCopy'), icon: <IconCopy />, onClick: () => setEditor({ mode: 'copy', initial: {
       ...view, id: crypto.randomUUID(), owner: viewer, scope: 'personal', recipients: [],

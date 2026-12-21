@@ -42,6 +42,7 @@ type Snapshot struct {
 	Defaults     Defaults
 	Personal     Personal
 	CanManage    bool
+	ACLRevision  int64
 	AdminActions map[string][]string
 }
 

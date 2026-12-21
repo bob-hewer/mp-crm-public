@@ -39,26 +39,27 @@ export function automationNavigation(design: boolean, configureActions: boolean,
 
 export function settingsNavigation({ admin, allowed, items }: Access, text: (key: string) => string) {
   const label = (key: string) => text('settings.' + key)
-  const directory = (name: string) => items.some(item => item.object === name && !item.serviceOnly)
-  const design = allowed('automations', 'read') || allowed('automations', 'create')
-  const configureActions = allowed('actions', 'read') || allowed('actions', 'create')
+  const directory = (name: string) => items.some(item => item.object === name && !item.serviceOnly && item.actions.includes('read'))
+  const design = allowed('automations', 'read')
+  const configureActions = allowed('actions', 'read')
+  const storage = allowed('storage', 'read')
   const grants: Record<string, boolean> = {
     profile: true, preferences: true, notifications: true,
-    general: admin, settings: allowed('metadata', 'read'), catalogs: allowed('metadata', 'read'),
-    localization: allowed('metadata', 'read'),
+    general: admin, settings: allowed('metadata', 'read'), catalogs: allowed('catalogs', 'read'),
+    localization: allowed('localization', 'read'),
     // A personal run requires a readable source object, including task objects.
-    workflows: design || configureActions || items.some(item => item.actions.includes('read')),
+    workflows: design || configureActions || items.some(item => !identityObjects.has(item.object) && item.actions.includes('read')),
     'workflow-actions': configureActions,
     User: directory('User') && allowed('users', 'read'),
-    Group: directory('Group') && allowed('roles', 'read'),
+    Group: directory('Group') && allowed('groups', 'read'),
     Role: directory('Role') && allowed('roles', 'read'),
-    integrations: allowed('apiKeys', 'read') || allowed('apiKeys', 'create'),
-    // Outgoing subscriptions follow API key management. webhooks.update is for workflow triggers.
-    webhooks: allowed('apiKeys', 'update'),
+    integrations: allowed('apiKeys', 'read'),
+    webhooks: allowed('outgoing', 'read'),
     backup: admin, transfer: admin, export: admin, 'transfer-history': admin,
-    storage: allowed('storage', 'read') || allowed('storage', 'update'),
+    storage, 'storage-connections': storage,
+    environment: admin,
     audit: allowed('audit', 'read'),
-    jobs: allowed('jobs', 'read') || allowed('jobs', 'create') || allowed('jobs', 'update'),
+    jobs: allowed('jobs', 'read'),
   }
   const canVisit = (id: string) => grants[id] === true
   const automation = automationNavigation(design, configureActions, admin, text)
@@ -88,6 +89,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
       ]),
       entry('integrations', IconKey, text('integrations.title'), [
         tab('integrations', text('integrations.api')), tab('webhooks', text('integrations.webhooks')),
+        tab('storage-connections', text('storage.title')),
       ]),
       entry('dataTransfer', IconDatabaseExport, label('dataTransfer'), [
         tab('transfer', label('import'), '/settings/transfer'), tab('export', label('export'), '/settings/export'),
@@ -95,6 +97,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
       ]),
       entry('system', IconServer, label('systemSection'), [
         tab('storage', label('storage')), tab('audit', label('audit')), tab('jobs', label('jobs')),
+        tab('environment', label('environment')),
       ]),
     ]),
   ].filter(group => group.items.length)

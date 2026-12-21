@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -38,7 +39,7 @@ type QuerySort struct {
 
 // QuerySource identifies the open card independently of each candidate row.
 // Only a trusted draft store supplies Draft. TaskPlacement is an untrusted
-// proposal for the board picker and never supplies $source values.
+// proposal for the board or assignee picker and never supplies $source values.
 type QuerySource struct {
 	Object        string         `json:"object"`
 	ID            string         `json:"id"`
@@ -47,20 +48,21 @@ type QuerySource struct {
 	TaskPlacement map[string]any `json:"taskPlacement,omitempty"`
 }
 
-// TaskBoardPlacement distinguishes an omitted link from an explicit null.
-// Only the browser's board picker accepts these unsaved assignments.
-type TaskBoardPlacement struct {
+// TaskPlacement distinguishes an omitted link from an explicit null.
+// Only the browser's board and assignee pickers accept these unsaved links.
+type TaskPlacement struct {
 	Changes map[string]any
 	Context Ref
 }
 
-func (q Query) BoardPlacement(target string, browser bool) (TaskBoardPlacement, error) {
-	var out TaskBoardPlacement
+func (q Query) TaskPlacement(target string, browser bool) (TaskPlacement, error) {
+	var out TaskPlacement
 	if q.Source == nil || q.Source.TaskPlacement == nil {
 		return out, nil
 	}
 	input := q.Source.TaskPlacement
-	if !browser || target != "TaskBoard" || q.Source.Object != "Task" || q.CandidateField != "board" || len(input) == 0 {
+	picker := target == "TaskBoard" && q.CandidateField == "board" || target == "User" && q.CandidateField == "assignee"
+	if !browser || !picker || q.Source.Object != "Task" || len(input) == 0 {
 		return out, ErrInvalid
 	}
 	out.Changes = make(map[string]any, len(input))
@@ -112,7 +114,10 @@ type ListOptions struct {
 type Query struct {
 	// LiveOffset jumps to a window in a virtualized table. Normal HTTP
 	// queries accept only cursors, and the next cursor skips no extra rows.
-	LiveOffset     int             `json:"-"`
+	LiveOffset int `json:"-"`
+	// A continuous browser list uses live rules throughout. Its first
+	// page also signals when later pages may have changed.
+	LiveList       bool            `json:"-"`
 	ID             string          `json:"id,omitempty"`
 	RelatedFields  []string        `json:"relatedFields,omitempty"`
 	CandidateField string          `json:"candidateField,omitempty"`
@@ -146,6 +151,10 @@ func ValidSearchTag(tag string, byName bool) bool {
 }
 
 type Search struct {
+	Phone         string `json:"phone,omitempty"`
+	Object        string `json:"object,omitempty"`
+	Offset        int    `json:"offset,omitempty"`
+	Group         string `json:"group,omitempty"`
 	IncludeAvatar *bool  `json:"includeAvatar,omitempty"`
 	IncludeCover  bool   `json:"includeCover,omitempty"`
 	Search        string `json:"search,omitempty"`
@@ -154,18 +163,58 @@ type Search struct {
 	Limit         int    `json:"limit,omitempty"`
 }
 
-type SearchPage struct {
-	Items      []SearchItem `json:"items"`
-	NextCursor string       `json:"nextCursor,omitempty"`
+// Grouped pages belong to the workspace. Existing title and tag queries
+// on either transport keep their original response and continuation rules.
+func (q Search) ValidPage(browser bool) bool {
+	if q.Phone != "" && (!browser || q.Group == "" || q.Tag != "" || phoneSearchDigits(q.Search) == "" || !possiblePhone(q.Phone)) {
+		return false
+	}
+	if q.Group == "" {
+		return q.Object == "" && q.Offset == 0 && (q.Cursor == "" || q.Tag != "")
+	}
+	if q.Group == "snapshot" {
+		return browser && q.Cursor == "" && q.Object == "" && q.Offset == 0 && q.Limit == 0 &&
+			q.IncludeAvatar != nil && !*q.IncludeAvatar && !q.IncludeCover
+	}
+	return browser && q.Cursor == "" && q.Offset >= 0 && q.Offset <= math.MaxInt32 &&
+		(q.Group == "records" || q.Group == "tasks" || q.Group == "all") &&
+		(q.Object == "" || q.Group == "records" && q.Object != "Task" && metadata.ValidObjectKey(q.Object))
 }
+
+type SearchTotals struct {
+	Records int64 `json:"records"`
+	Tasks   int64 `json:"tasks"`
+}
+
+type SearchPage struct {
+	Totals     *SearchTotals `json:"totals,omitempty"`
+	Items      []SearchItem  `json:"items"`
+	NextCursor string        `json:"nextCursor,omitempty"`
+}
+
+// SearchSnippet contains only literal display text. The browser supplies
+// the highlight element and never interprets record content as markup.
+type SearchSnippet struct {
+	Before string `json:"before"`
+	Match  string `json:"match"`
+	After  string `json:"after"`
+}
+
 type SearchItem struct {
-	Object string `json:"object"`
-	Row    Row    `json:"row"`
+	Snippet *SearchSnippet `json:"snippet,omitempty"`
+	Object  string         `json:"object"`
+	Row     Row            `json:"row"`
 }
 
 type QueryRepository interface {
 	Query(context.Context, access.Principal, string, Query) (QueryPage, error)
 	Search(context.Context, access.Principal, Search) (SearchPage, error)
+}
+
+// SearchSnapshotRepository visits every authorized hit within a single read
+// transaction. Callers must discard the entire result on error.
+type SearchSnapshotRepository interface {
+	SearchSnapshot(context.Context, access.Principal, Search, func(SearchItem) error) error
 }
 
 // ValidRelatedFields checks the wire syntax. Binding to a catalog and a

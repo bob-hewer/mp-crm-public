@@ -95,6 +95,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		collection + "/trash/{id}":              {"get": {"200", "TrashedRow", ""}},
 		collection + "/trash/{id}/restore":      {"post": {"200", "Record", "RestoreCommand"}},
 		collection + "/trash/{id}/purge":        {"post": {"204", "", "PurgeCommand"}},
+		collection + "/{id}/comments":           {"get": {"200", "CommentPage", ""}, "post": {"201", "Comment", "CommentInput"}},
 		collection + "/{id}/pipeline":           {"get": {"200", "PipelineState", ""}},
 		collection + "/{id}/transition":         {"post": {"200", "Record", "TransitionCommand"}},
 		collection + "/{id}/transition-preview": {"post": {"200", "Record", "TransitionCommand"}},
@@ -114,6 +115,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		"/api/v1":                               {"get": {"200", "Version", ""}},
 		collection:                              {"get": {"200", "RecordPage", ""}, "post": {"201", "Record", "CreateRecord"}},
 
+		collection + "/{id}/comments/{commentId}":                        {"patch": {"204", "", "CommentEdit"}, "delete": {"204", "", ""}},
 		collection + "/{id}":                                             {"get": {"200", "Record", ""}, "patch": {"200", "Record", "UpdateRecord"}, "delete": {"204", "", ""}},
 		collection + "/{id}/relations/{field}":                           {"get": {"200", "Record", ""}, "put": {"200", "Record", "SetRelation"}, "delete": {"204", "", ""}},
 		collection + "/{id}/relations/{field}/{targetObject}/{targetId}": {"put": {"200", "Record", ""}, "delete": {"204", "", ""}},
@@ -162,6 +164,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		collection + "/duplicates":          {"post": {"ObjectKey"}},
 		collection + "/merge":               {"post": {"ObjectKey"}},
 		collection + "/upsert":              {"post": {"ObjectKey", "IdempotencyKey"}},
+		collection + "/{id}/comments":       {"post": {"ObjectKey", "RecordID"}},
 	} {
 		for method, names := range methods {
 			var expected []any
@@ -214,6 +217,47 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 
 }
 
+func TestOpenAPIRecordComments(t *testing.T) {
+	doc := openAPI(t)
+	methods := objectAt(t, doc, "paths", "/api/v1/records/{object}/{id}/comments")
+	params := objectAt(t, methods, "get")["parameters"].([]any)
+	query := apiMap{}
+	for _, raw := range params {
+		p := raw.(apiMap)
+		if p["in"] == "query" {
+			query[p["name"].(string)] = p["schema"]
+		}
+	}
+	limit := objectAt(t, query, "limit")
+	if len(query) != 2 || objectAt(t, query, "before")["type"] != "string" ||
+		limit["minimum"] != float64(1) || limit["maximum"] != float64(records.MaxCollaborationPage) || limit["default"] != float64(50) {
+		t.Fatal("unexpected discussion pagination", query)
+	}
+	schemas := objectAt(t, doc, "components", "schemas")
+	page := objectAt(t, schemas, "CommentPage", "properties")
+	if objectAt(t, page, "items", "items")["$ref"] != "#/components/schemas/Comment" || objectAt(t, page, "nextCursor")["type"] != "string" {
+		t.Fatal("unexpected comment page", page)
+	}
+	for name, required := range map[string][]any{"CommentInput": {"id", "text"}, "Comment": {"id", "text", "createdAt", "version"}} {
+		schema := objectAt(t, schemas, name)
+		props := objectAt(t, schema, "properties")
+		if schema["additionalProperties"] != false || !reflect.DeepEqual(schema["required"], required) ||
+			props["attachments"] != nil || objectAt(t, props, "id")["$ref"] != "#/components/schemas/RecordId" ||
+			objectAt(t, props, "replyTo")["$ref"] != "#/components/schemas/RecordId" ||
+			objectAt(t, props, "format")["maxItems"] != float64(records.MaxCommentSpans) ||
+			objectAt(t, props, "mentions")["maxItems"] != float64(records.MaxMentions) {
+			t.Fatal(name, props)
+		}
+	}
+	input := objectAt(t, schemas, "CommentInput", "properties")
+	if input["authorId"] != nil || input["createdAt"] != nil || objectAt(t, input, "text")["maxLength"] != float64(records.MaxCommentBytes) {
+		t.Fatal("unexpected comment input", input)
+	}
+	if objectAt(t, schemas, "CommentSpan", "properties", "href")["maxLength"] != float64(records.MaxCommentHrefBytes) {
+		t.Error("unexpected comment link limit")
+	}
+}
+
 func TestOpenAPISmartFilters(t *testing.T) {
 	schemas := objectAt(t, openAPI(t), "components", "schemas")
 	constraints := []any{map[string]any{"$ref": "#/components/schemas/SmartFilterConstraints"}}
@@ -255,6 +299,13 @@ func TestOpenAPIWorkflowContracts(t *testing.T) {
 	if objectAt(t, schemas, "WorkflowPreview", "properties")["id"] != nil ||
 		!reflect.DeepEqual(objectAt(t, schemas, "WorkflowReceipt")["required"], []any{"id", "version"}) {
 		t.Fatal("only accepted runs have an identity")
+	}
+	launches := objectAt(t, schemas, "WorkflowReceipt", "properties", "launches")
+	launch := objectAt(t, schemas, "WorkflowLaunch")
+	if launches["minItems"] != float64(2) || objectAt(t, launches, "items")["$ref"] != "#/components/schemas/WorkflowLaunch" ||
+		!reflect.DeepEqual(launch["required"], []any{"id", "version"}) || objectAt(t, launch, "properties", "outgoing")["type"] != "boolean" ||
+		objectAt(t, launch, "properties")["inline"] != nil {
+		t.Fatal("unexpected action launch schema", launches, launch)
 	}
 	if objectAt(t, schemas, "Error", "properties", "issue")["$ref"] != "#/components/schemas/WorkflowIssue" ||
 		objectAt(t, doc, "paths", "/api/v1/webhooks/{key}", "post")["x-integration-only"] != true {

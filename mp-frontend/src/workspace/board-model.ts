@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { trackWrite } from '../record-writes'
 import { getRecord, RecordRequestError, page, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { compareDecimal } from '../ui/feedback/validation'
 import { pipeline, previewTransition, transitionRecord } from './pipeline'
@@ -226,17 +227,24 @@ export function dropPosition(boardVersion: number, row: RecordRow, column: reado
   return previous ? { boardVersion, after: previous.id } : { boardVersion }
 }
 
+export function commitCard({ object, id, version }: { object: string; id: string; version: number },
+  groupBy: string, value: Value, csrfToken: string, idempotencyKey: string,
+  position?: Position & { modelRevision?: string; values?: RecordValues }, taskOutcome?: string) {
+  const body = { object, id, version, groupBy, value, position, taskOutcome }
+  const fields = [groupBy, ...Object.keys(position?.values ?? {}), ...taskOutcome ? ['outcome'] : []]
+  return trackWrite({ object, id, version }, fields, async () =>
+    recordRow.parse(await request('presentation/kanban/move', { method: 'POST', csrfToken, body, idempotencyKey })))
+}
+
 export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, groupBy: string, value: Value,
   position?: Position, values?: RecordValues) {
   const { object } = schema
   const { id, version } = row
-  const method = 'POST'
   const idempotencyKey = crypto.randomUUID()
   // The server excludes every pipeline field from ordinary updates. A
   // read-only enum alone does not imply a pipeline or a permitted edge.
   function commit(target?: Position & { modelRevision?: string; values?: RecordValues }) {
-    const body = { object, id, version, groupBy, value, position: target }
-    return request('presentation/kanban/move', { method, csrfToken, body, idempotencyKey }).then(result => recordRow.parse(result))
+    return commitCard({ object, id, version }, groupBy, value, csrfToken, idempotencyKey, target)
   }
   if (schema.fields[groupBy].update || position && row.values[groupBy] === value) {
     return commit(position)
@@ -257,7 +265,7 @@ export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, gr
     await previewTransition(path, csrfToken, body)
     return commit({ ...position, modelRevision: state.modelRevision, values: body.values })
   }
-  return transitionRecord(path, csrfToken, body, idempotencyKey)
+  return transitionRecord({ object, id, field: groupBy }, csrfToken, body, idempotencyKey)
 }
 
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])

@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, registration, test } from './iam'
+import { expectDanger } from './danger'
 import { openUserMenu } from './user-menu'
 
 test.use({ locale: 'ru-RU' })
@@ -189,8 +190,11 @@ test('an expired profile request leaves the protected page and sign-in restores 
   iam.state = 'authenticated'
   const destination = '/crm/preferences?mode=all#appearance'
   // These independent reads can arrive after the profile's 401.
-  const concurrent = /\/api\/web\/(theme|workspace|notifications)(?:\?.*)?$/
-  await page.route(concurrent, route => route.fulfill({ status: 401, json: { error: 'unauthorized' } }))
+  const concurrent = /\/api\/web\/(theme|workspace|notifications|actions)(?:\?.*)?$/
+  await page.route(concurrent, route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ status: 401, json: { error: 'unauthorized' } })
+  })
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [] } }))
   await page.route('**/api/web/profile', async route => {
     iam.state = 'login_required'
@@ -249,6 +253,57 @@ test('offers a client update without stealing focus and preserves unsaved input 
   await Promise.all([page.waitForEvent('load'), dialog.getByRole('button', reload).click()])
   await expect(name).toHaveValue(registration.name)
   await expect(title).toHaveCount(0)
+})
+
+test('About opens from the rail for a regular user and returns focus without leaving the page', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.setViewportSize({ width: 390, height: 740 })
+  await page.goto('/crm/profile')
+  await page.getByRole('button', { name: 'Развернуть меню' }).click()
+  const trigger = page.getByRole('button', { name: 'О программе' })
+  const dialog = page.getByRole('dialog', { name: 'О программе' })
+  await trigger.click()
+  await expect(dialog).toBeFocused()
+  await dialog.getByRole('button', { name: 'Закрыть' }).click()
+  await expect(trigger).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('button', { name: 'Закрыть' })).toBeFocused()
+  for (const link of await dialog.getByRole('link').all()) {
+    await page.keyboard.press('Tab')
+    await expect(link).toBeFocused()
+  }
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Свернуть меню' })).toBeVisible()
+  await expect(page).toHaveURL('/crm/profile')
+})
+
+test('About keeps the project links on one desktop row and reachable on narrow screens', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark', locale: 'ru' }
+  await page.goto('/crm')
+  await page.getByRole('button', { name: 'О программе' }).click()
+  const dialog = page.getByRole('dialog', { name: 'О программе' })
+  await expect(dialog.getByText('Кастомизируемая CRM система с открытым исходным кодом', { exact: true })).toBeVisible()
+  const links = dialog.getByRole('link')
+  const repository = 'https://github.com/bob-hewer/mp-crm-public'
+  await expect(links).toHaveText(['GitHub', 'История изменений', 'Лицензия AGPLv3'])
+  await expect(links.nth(0)).toHaveAttribute('href', repository)
+  await expect(links.nth(1)).toHaveAttribute('href', repository + '/blob/main/CHANGELOG.md')
+  await expect(links.nth(2)).toHaveAttribute('href', repository + '/blob/main/LICENSE')
+  for (const link of await links.all()) {
+    await expect(link).toHaveAttribute('target', '_blank')
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  }
+  const tops = await links.evaluateAll(items => items.map(item => item.getBoundingClientRect().top))
+  expect(new Set(tops).size).toBe(1)
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect(dialog).toBeInViewport({ ratio: 1 })
+    for (const link of await links.all()) await expect(link).toBeInViewport({ ratio: 1 })
+  }
 })
 
 test('the inbox opens beside the rail bell, follows the dark shell and closes without blocking the workspace', async ({ page, iam }) => {
@@ -584,6 +639,133 @@ test('a conflicting CRM time zone is reviewed before retrying with the current p
   await expect(page.getByRole('combobox', { name: 'Отображение телефона' })).toContainText('Без разделителей')
 })
 
+test('the first day of the week follows the shared locale until a personal override and after reset', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const state = {
+    workspace: { formatVersion: 1, revision: 3, values: {} },
+    personal: { revision: 1, values: {} }, canManage: true,
+  }
+  await page.route('**/api/web/{admin/,}workspace{,/preferences}', async route => {
+    if (route.request().method() === 'PUT') {
+      const { revision, values } = route.request().postDataJSON()
+      const layer = route.request().url().endsWith('/preferences') ? state.personal : state.workspace
+      expect(revision).toBe(layer.revision)
+      layer.values = values
+      layer.revision++
+    }
+    await route.fulfill({ json: state })
+  })
+  const first = page.getByRole('combobox', { name: 'Первый день недели' })
+  await page.goto('/crm/general')
+  await expect(first).toHaveText('Понедельник')
+  await first.click()
+  await page.getByRole('option', { name: 'Воскресенье' }).click()
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect.poll(() => state.workspace.values).toEqual({ firstDayOfWeek: 'sunday' })
+  await page.goto('/crm/preferences')
+  await expect(first).toHaveText('Воскресенье')
+  const reset = page.getByRole('button', { name: 'Сбросить · Первый день недели' })
+  await expect(reset).toBeDisabled()
+  await first.click()
+  await page.getByRole('option', { name: 'Понедельник' }).click()
+  await expect.poll(() => state.personal.values).toEqual({ firstDayOfWeek: 'monday' })
+  await page.reload()
+  await expect(first).toHaveText('Понедельник')
+  await reset.click()
+  await expect.poll(() => state.personal.values).toEqual({})
+  await expect(first).toHaveText('Воскресенье')
+})
+
+test('the shared currency list limits the default and clearing the tags restores all currencies', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  let workspace = { formatVersion: 1, revision: 3, values: { timeZone: 'UTC' } }
+  const personal = { revision: 1, values: { availableCurrencies: ['EUR'], defaultCurrency: 'EUR' } }
+  await page.route('**/api/web/{admin/,}workspace', async route => {
+    if (route.request().method() === 'PUT') {
+      const data = route.request().postDataJSON()
+      expect(data.revision).toBe(workspace.revision)
+      workspace = { ...data, revision: workspace.revision + 1 }
+    }
+    await route.fulfill({ json: { workspace, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const choices = page.getByRole('combobox', { name: 'Доступные валюты' })
+  const unit = page.getByRole('combobox', { name: 'Валюта по умолчанию' })
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await expect(choices).toHaveValue('')
+  await unit.fill('KZT')
+  await expect(page.getByRole('option', { name: /KZT/ })).toBeVisible()
+  await unit.press('Escape')
+  for (const code of ['RUB', 'USD']) {
+    await choices.fill(code)
+    await page.getByRole('option', { name: new RegExp(code) }).click()
+  }
+  await choices.press('Escape')
+  await unit.click()
+  await expect(page.getByRole('option', { name: /EUR/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /USD/ }).click()
+  await save.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.values).toEqual({ timeZone: 'UTC', availableCurrencies: ['RUB', 'USD'], defaultCurrency: 'USD' })
+  await page.reload()
+  await expect(unit).toHaveValue(/USD/)
+  await page.getByRole('button', { name: /Удалить.*USD/ }).click()
+  await expect(unit).not.toHaveValue(/USD/)
+  await page.getByRole('button', { name: /Удалить.*RUB/ }).click()
+  await unit.fill('KZT')
+  await page.getByRole('option', { name: /KZT/ }).click()
+  await save.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.values).toEqual({ timeZone: 'UTC', availableCurrencies: [], defaultCurrency: 'KZT' })
+})
+
+test('shared phone regions distinguish countries with one calling code and limit the default', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  let workspace = { formatVersion: 1, revision: 1, values: { defaultCurrency: 'RUB' } }
+  const personal = { revision: 1, values: { availableCountries: ['FR'], defaultCountry: 'FR' } }
+  await page.route('**/api/web/{admin/,}workspace', async route => {
+    if (route.request().method() === 'PUT') {
+      const data = route.request().postDataJSON()
+      expect(data.revision).toBe(workspace.revision)
+      workspace = { ...data, revision: workspace.revision + 1 }
+    }
+    await route.fulfill({ json: { workspace, personal, canManage: true } })
+  })
+  await page.goto('/crm/general')
+  const choices = page.getByRole('combobox', { name: 'Доступные телефонные регионы' })
+  const region = page.getByRole('combobox', { name: 'Регион по умолчанию' })
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await expect(choices).toHaveValue('')
+  await expect(region).toHaveValue('Без региона')
+  await region.fill('Германия')
+  await expect(page.getByRole('option', { name: 'Германия +49' })).toBeVisible()
+  await region.press('Escape')
+  for (const name of ['Россия', 'Казахстан']) {
+    await choices.fill(name)
+    await page.getByRole('option', { name: name + ' +7' }).click()
+  }
+  await choices.press('Escape')
+  await region.click()
+  await expect(page.getByRole('option', { name: 'Германия +49' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Казахстан +7' }).click()
+  await save.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.values).toEqual({ availableCountries: ['RU', 'KZ'], defaultCountry: 'KZ', defaultCurrency: 'RUB' })
+  await page.reload()
+  await expect(region).toHaveValue('Казахстан +7')
+  await page.getByRole('button', { name: /Удалить.*Казахстан/ }).click()
+  await expect(region).toHaveValue('Без региона')
+  await page.getByRole('button', { name: /Удалить.*Россия/ }).click()
+  await region.fill('Германия')
+  await page.getByRole('option', { name: 'Германия +49' }).click()
+  await save.click()
+  await expect(page.getByText('Настройки сохранены')).toBeVisible()
+  expect(workspace.values).toEqual({ availableCountries: [], defaultCountry: 'DE', defaultCurrency: 'RUB' })
+})
+
 test('an administrator edits phone defaults in General and finds currency settings in Objects', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
@@ -707,7 +889,8 @@ test('personal workspace settings preserve unknown values, reset a single field 
   await page.goto('/crm/general')
   await expect(page).toHaveURL('/crm/preferences')
   await expect(page.getByRole('combobox', { name: 'Часовой пояс' })).toBeVisible()
-  await expect(page.getByText('Страна по умолчанию для телефонов')).toHaveCount(0)
+  await expect(page.getByText('Регион по умолчанию')).toHaveCount(0)
+  await expect(page.getByText('Доступные телефонные регионы')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Валюты' })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Язык интерфейса' })).toHaveCount(0)
 })
@@ -784,6 +967,7 @@ test('preserves personal input across workspace conflicts, discards on request a
 })
 
 test('profile avatar uses the current account and binds only the returned image', async ({ page, iam }) => {
+  iam.preferences = { mode: 'dark', locale: 'ru' }
   iam.state = 'authenticated'
   const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
   const value = { id, image: { small: { id: '299d64f1-2432-4453-a3ba-911d5c9ca0cc', width: 48, height: 48 }, format: 'png' } }
@@ -814,7 +998,12 @@ test('profile avatar uses the current account and binds only the returned image'
   expect(saved).toBeTruthy()
   await expect(avatar.locator('img')).toBeVisible()
   await page.locator('[data-image-frame]').hover()
-  await remove.click()
+  await expect(remove).toBeInViewport({ ratio: 1 })
+  await page.mouse.move(0, 0)
+  await remove.focus()
+  await expect(remove).toBeInViewport({ ratio: 1 })
+  await expectDanger(remove)
+  await page.keyboard.press('Enter')
   await expect(remove).toHaveCount(0)
   await expect(avatar.getByText('AD', { exact: true })).toBeVisible()
   expect(saved).toBeFalsy()

@@ -24,7 +24,7 @@ func collaborationEndpoints() []endpoint {
 }
 
 func notificationCategory() obj {
-	return obj{"type": "string", "enum": []records.NotificationCategory{records.Mention, records.Reply, records.FavoriteChange, records.TaskAssignment, records.TaskReminder, records.TaskDigest}}
+	return obj{"type": "string", "enum": []records.NotificationCategory{records.Mention, records.Reply, records.FavoriteChange, records.TaskAssignment, records.TaskReminder, records.TaskDigest, records.WebhookDisabled}}
 }
 
 func collaborationSchemas() map[string]obj {
@@ -57,23 +57,31 @@ func collaborationSchemas() map[string]obj {
 	comment := maps.Clone(input)
 	comment["authorId"] = uuid
 	comment["createdAt"] = at
+	comment["version"] = ref("RecordVersion")
+	comment["canEdit"], comment["canDelete"], comment["deleted"] = flag, flag, flag
+	commentPage := page("Comment")
+	for _, name := range []string{"canComment", "canAttach"} {
+		commentPage["properties"].(obj)[name] = flag
+	}
+	commentPage["required"] = []string{"items", "canComment", "canAttach"}
 	favorite := obj{"recordId": uuid, "object": obj{"type": "string"}, "createdAt": at}
 	notification := maps.Clone(favorite)
 	notification["id"] = uuid
 	notification["category"] = notificationCategory()
 	notification["commentId"] = uuid
 	notification["readAt"] = at
+	webhook := object(obj{"id": uuid, "category": obj{"const": records.WebhookDisabled}, "webhookId": uuid, "webhookLabel": obj{"type": "string"}, "createdAt": at, "readAt": at}, "id", "category", "webhookId", "webhookLabel", "createdAt")
 	inbox := page("Notification")
 	inbox["properties"].(obj)["unread"] = obj{"type": "integer", "minimum": 0, "description": "Unread entries across all visible pages for the selected category."}
 	inbox["required"] = []string{"items", "unread"}
 	return map[string]obj{
 		"CommentSpan":  span,
 		"CommentInput": object(input, "id"),
-		"Comment":      object(comment, "id", "text", "createdAt"),
-		"CommentPage":  page("Comment"),
+		"Comment":      object(comment, "id", "text", "createdAt", "version"),
+		"CommentPage":  commentPage,
 		"Favorite":     object(favorite, "object", "recordId", "createdAt"),
 		"FavoritePage": page("Favorite"),
-		"Notification": object(notification, "id", "object", "recordId", "category", "createdAt"),
+		"Notification": obj{"oneOf": []obj{object(notification, "id", "object", "recordId", "category", "createdAt"), webhook}},
 		"Inbox":        inbox,
 	}
 }

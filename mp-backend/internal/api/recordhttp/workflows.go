@@ -21,6 +21,8 @@ import (
 func matchWorkflow(path string) (Route, bool) {
 	route := Route{workflow: true, Methods: "GET"}
 	switch path {
+	case "/admin/workflow-actions":
+		route.operation = "managed_actions"
 	case "/admin/workflows":
 		route.operation = "workflow_drafts"
 	case "/admin/workflows/http-origins":
@@ -67,6 +69,10 @@ func matchWorkflow(path string) (Route, bool) {
 				return Route{}, false
 			}
 		case "admin":
+			if key == "workflow-actions" && workflows.ValidName(suffix) {
+				route.ID, route.Methods, route.operation = suffix, "GET, PUT", "managed_action"
+				break
+			}
 			if key != "workflows" {
 				return Route{}, false
 			}
@@ -88,7 +94,7 @@ func matchWorkflow(path string) (Route, bool) {
 }
 
 func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
-	list := path.operation == "workflow_drafts" || path.operation == "workflow_runs" || path.operation == "workflow_inbox" || path.operation == "workflow_monitor"
+	list := path.operation == "managed_actions" || path.operation == "workflow_drafts" || path.operation == "workflow_runs" || path.operation == "workflow_inbox" || path.operation == "workflow_monitor"
 	if !list && r.URL.RawQuery != "" {
 		return Result{}, records.ErrInvalid
 	}
@@ -131,7 +137,7 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 	case "observe_record":
 		err := repo.ObserveRecord(ctx, p, records.Ref{Object: path.Object, ID: path.ID}, requestID)
 		return Result{Status: http.StatusNoContent}, err
-	case "workflow_drafts", "workflow_runs":
+	case "managed_actions", "workflow_drafts", "workflow_runs":
 		for key, values := range q {
 			if len(values) != 1 || values[0] == "" || key != "limit" && key != "cursor" && key != "process" {
 				return Result{}, records.ErrInvalid
@@ -145,9 +151,13 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 			}
 		}
 		cursor, process := q.Get("cursor"), q.Get("process")
-		if path.operation == "workflow_drafts" {
+		if path.operation != "workflow_runs" {
 			if process != "" || cursor != "" && !workflows.ValidName(cursor) {
 				return Result{}, records.ErrInvalid
+			}
+			if path.operation == "managed_actions" {
+				page, err := repo.ManagedActions(ctx, p, cursor, limit)
+				return Result{http.StatusOK, page}, err
 			}
 			page, err := repo.WorkflowDrafts(ctx, p, cursor, limit)
 			return Result{http.StatusOK, page}, err
@@ -197,11 +207,27 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 	case "workflow_run":
 		run, err := repo.WorkflowRun(ctx, p, path.ID)
 		return Result{http.StatusOK, run}, err
+	case "managed_action":
+		if r.Method == http.MethodGet {
+			action, err := repo.ManagedAction(ctx, p, path.ID)
+			return Result{http.StatusOK, action}, err
+		}
+		var edit workflows.ActionEdit
+		raw, err := json.Marshal(body)
+		if body["revision"] == nil || body["settings"] == nil || err != nil || jsonv2.Unmarshal(raw, &edit, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
+			return Result{}, records.ErrInvalid
+		}
+		// A standalone action omits both legacy target fields entirely.
+		if len(body) > 3 || len(body) == 3 && edit.Process == "" && edit.OutgoingID == "" {
+			return Result{}, records.ErrInvalid
+		}
+		action, err := repo.SaveAction(ctx, p, path.ID, edit)
+		return Result{http.StatusOK, action}, err
 	case "workflow_draft":
 		if r.Method == http.MethodDelete {
 			revision, ok := parseVersion(body["revision"])
-			published, active := parseVersion(body["published"])
-			if len(body) != 2 || !ok || !active && body["published"] != json.Number("0") || published > revision {
+			published, valid := workflowPublished(body["published"], revision)
+			if len(body) != 2 || !ok || !valid {
 				return Result{}, records.ErrInvalid
 			}
 			return Result{Status: http.StatusNoContent}, repo.DeleteWorkflow(ctx, p, path.ID, revision, published)
@@ -222,18 +248,28 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 		if !ok || !isBool {
 			return Result{}, records.ErrInvalid
 		}
-		if raw, resume := body["resumeVersion"]; resume {
-			previous, ok := parseVersion(raw)
-			if !ok || !active || len(body) != 3 {
+		change := workflows.Publication{Revision: revision, Active: active}
+		fields := 2
+		if raw, supplied := body["published"]; supplied {
+			published, ok := workflowPublished(raw, revision)
+			if !ok {
 				return Result{}, records.ErrInvalid
 			}
-			draft, err := repo.ResumeWorkflow(ctx, p, path.ID, revision, previous)
-			return Result{http.StatusOK, draft}, err
+			change.ExpectedPublished = &published
+			fields++
 		}
-		if len(body) != 2 {
+		if raw, resume := body["resumeVersion"]; resume {
+			previous, ok := parseVersion(raw)
+			if !ok || !active {
+				return Result{}, records.ErrInvalid
+			}
+			change.ResumeVersion = previous
+			fields++
+		}
+		if len(body) != fields {
 			return Result{}, records.ErrInvalid
 		}
-		draft, err := repo.PublishWorkflow(ctx, p, path.ID, revision, active)
+		draft, err := repo.SetWorkflowPublication(ctx, p, path.ID, change)
 		return Result{http.StatusOK, draft}, err
 	case "answer", "cancel", "retry":
 		var answer workflows.Answer
@@ -332,6 +368,17 @@ var workflowMembers = jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, dst any
 	switch {
 	case fields["literal"] != nil:
 		b.Literal = fields["literal"]
+	case fields["draft"] != nil:
+		// An empty editor buffer is meaningful, including when a template
+		// cleared an HTTP binding. Missing or null source is malformed.
+		var input struct {
+			Kind   string  `json:"kind"`
+			Source *string `json:"source"`
+		}
+		if jsonv2.Unmarshal(fields["draft"], &input, jsonv2.RejectUnknownMembers(true)) != nil || input.Kind == "" || input.Source == nil {
+			return records.ErrInvalid
+		}
+		b.Draft = &workflows.DraftInput{Kind: input.Kind, Source: *input.Source}
 	case fields["expression"] != nil:
 		if json.Unmarshal(fields["expression"], &b.Expression) != nil || b.Expression == "" {
 			return records.ErrInvalid
@@ -350,7 +397,7 @@ var workflowMembers = jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, dst any
 // identifiers and zero limits before those distinctions are lost on save.
 func checkWorkflowMembers(def map[string]any, typed workflows.Definition) error {
 	trigger, _ := def["trigger"].(map[string]any)
-	if trigger["webhookKey"] == "" || def["compensation"] == "" {
+	if trigger["webhookKey"] == "" || def["compensation"] == "" || def["actionKey"] == "" {
 		return records.ErrInvalid
 	}
 	if !completePosition(def["triggerPosition"]) {
@@ -418,10 +465,18 @@ func checkWorkflowNodes(def map[string]any, typed map[string]workflows.Node) err
 	return nil
 }
 
+func workflowPublished(raw any, revision int64) (int64, bool) {
+	if raw == json.Number("0") {
+		return 0, true
+	}
+	published, ok := parseVersion(raw)
+	return published, ok && published <= revision
+}
+
 func decodeWorkflowDraft(body map[string]any) (workflows.Draft, error) {
 	var draft workflows.Draft
 	definition, ok := body["definition"].(map[string]any)
-	if len(body) != 2 || !ok {
+	if !ok {
 		return draft, records.ErrInvalid
 	}
 	if body["revision"] != json.Number("0") {
@@ -429,6 +484,15 @@ func decodeWorkflowDraft(body map[string]any) (workflows.Draft, error) {
 		if !ok {
 			return draft, records.ErrInvalid
 		}
+	}
+	if raw, supplied := body["published"]; supplied {
+		published, ok := workflowPublished(raw, draft.Revision)
+		if !ok || len(body) != 3 {
+			return draft, records.ErrInvalid
+		}
+		draft.ExpectedPublished = &published
+	} else if len(body) != 2 {
+		return draft, records.ErrInvalid
 	}
 	for _, field := range []string{"label", "object", "scope", "start", "nodes"} {
 		if definition[field] == nil {

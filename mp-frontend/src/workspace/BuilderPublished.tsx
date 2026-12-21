@@ -1,6 +1,8 @@
+import { Tabs } from '@base-ui/react/tabs'
 import { useState, type ReactNode } from 'react'
 import { IconArchive, IconArchiveOff, IconTrash } from '@tabler/icons-react'
-import { useDialogChanges } from '../ui/SettingsDialog'
+import { ViewTab, ViewTabList } from '../ui/ViewTabs'
+import { ChangesDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { Hint } from '../ui/Hint'
 import { MessageDialog } from '../ui/feedback/Feedback'
 import { optionLabel, type CatalogOption } from '../ui/catalog-model'
@@ -9,6 +11,7 @@ import { CrmValue } from '../ui/CrmField'
 import { RecordTable } from '../ui/records/RecordTable'
 import { filterCatalog } from './BuilderCatalog'
 import { FieldDialogFrame, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
+import { Permissions, type AccessSave, type AccessSource } from './BuilderAccess'
 import { BuilderFieldPreview } from './BuilderFieldPreview'
 import { pairedField, related } from './builder-relations'
 import { BuilderParameters, FieldBasics, FileSelection, type FieldParameters } from './BuilderParameters'
@@ -38,6 +41,7 @@ type Props = {
   renderRelation?: (field: FieldSummary, close: () => void) => ReactNode
   paired?: Set<string>
   backgroundControl?: ReactNode
+  access?: AccessSource
 }
 
 const typeLabels = new Set<string>(fieldKinds)
@@ -63,7 +67,7 @@ export function PublishedFields(props: Props) {
   const { t, i18n, b, action } = useBuilderLabels(dark)
   const [selected, select] = useState<FieldSummary>()
   const [removing, confirm] = useState<FieldSummary>()
-  const entries = (item.fields ?? []).filter(f => relations === relationType(typeOf(f))).map(f => visibleValues(f, draft))
+  const entries = (item.fields ?? []).filter(f => !relations || relationType(typeOf(f))).map(f => visibleValues(f, draft))
     .filter(f => !setting(f, 'deleted')?.value && !draft.fields?.[f.key]?.settings?.deleted)
     .map(field => ({ ...field, displayName: fieldCaption(item, field, i18n.locale, draft) }))
   const pipeline = objectValue(draft.settings?.pipeline)
@@ -98,7 +102,7 @@ export function PublishedFields(props: Props) {
         <ButtonControl label={archive + ' · ' + caption(field)} iconOnly appearance={appearance} leading={<Archive />}
           onClick={() => mark(field, 'archived')} />} />}
       {allowed(field, 'deleted') && <Hint content={b('deleteField')} trigger={
-        <ButtonControl label={b('deleteField') + ' · ' + caption(field)} iconOnly appearance={appearance} leading={<IconTrash />}
+        <ButtonControl label={b('deleteField') + ' · ' + caption(field)} iconOnly appearance={{ ...appearance, tone: 'danger' }} leading={<IconTrash />}
           onClick={() => confirm(field)} />} />}
     </div>
   }
@@ -116,7 +120,7 @@ export function PublishedFields(props: Props) {
         } },
         ...(props.update ? [{ id: 'actions', header: b('fieldActions'), cell: ({ row }: { row: { original: FieldSummary } }) => actions(row.original) }] : []),
       ]} />
-    {removing && <MessageDialog open dark={dark} tone="warning" title={b('deleteField') + ' · ' + caption(removing)}
+    {removing && <MessageDialog open dark={dark} tone="error" title={b('deleteField') + ' · ' + caption(removing)}
       description={b('deleteFieldInfo')} cancelLabel={t('cancel')} onClose={() => confirm(undefined)}
       confirm={{ label: b('deleteField'), onClick: () => { mark(removing, 'deleted'); confirm(undefined) } }} />}
     {selected && (props.renderRelation ? props.renderRelation(selected, () => select(undefined)) :
@@ -124,11 +128,12 @@ export function PublishedFields(props: Props) {
   </section>
 }
 
-function FieldDialog({ dark, csrfToken, item, objects, backgroundControl, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
+function FieldDialog({ dark, csrfToken, access, item, objects, backgroundControl, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
   const { b, i18n } = useBuilderLabels(dark)
   const key = field.key
   const type = typeOf(field)
   const original = draft.fields?.[key]
+  const targets = related(field, draft)?.targets
   const [settings, configure] = useState(() => ({ ...original?.settings }))
   // Only an authored field or the generated title supports an override.
   // Never synthesize a writable definition for audit or closed fields.
@@ -191,8 +196,7 @@ function FieldDialog({ dark, csrfToken, item, objects, backgroundControl, catalo
     close()
   }
   const dirty = useDialogChanges(settings, label, limits, scope, edits) || blocked
-  return <FieldDialogFrame dirty={dirty} dark={dark} title={caption(field)} close={close} save={editable ? save : undefined}
-    blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings) || !!scopeIssue}>
+  const content = <>
       <FieldBasics {...parameters} readOnly={!editable}>
         <CrmValue fieldType="text" widthUnits="full" label={b('fieldKey')} value={key} framed />
         {allows('label') && labelTarget !== 'readonly' ? <TextEntry dark={dark} label={b('fieldName')} value={label} change={rename}
@@ -218,8 +222,46 @@ function FieldDialog({ dark, csrfToken, item, objects, backgroundControl, catalo
       {!editable && <PublishedProperties dark={dark} item={field} catalogs={catalogs} />}
       {editable && <BuilderParameters {...parameters} />}
       {editable && <BuilderRules dark={dark} csrfToken={csrfToken} object={item.key} optionValues={optionValues}
-        field={field} settings={settings} update={configure} />}
+        field={field} targets={targets} settings={settings} update={configure} />}
       {editable && descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={item.key} name={key}
-        descriptor={descriptor} settings={{ ...configured(), label, ...(optionValues && { options: optionValues }) }} />}
+        descriptor={descriptor} targets={targets} settings={{ ...configured(), label, ...(optionValues && { options: optionValues }) }} />}
+  </>
+  const [tab, select] = useState('settings')
+  const [permissionsDirty, setPermissionsDirty] = useState(false)
+  const [accessCommand, setAccessCommand] = useState<AccessSave>()
+  const [saving, setSaving] = useState(false)
+  const [discard, prompt] = useState(false)
+  // A field can disappear from the writable projection while its draft
+  // is open. Keep the original row visible until the conflict is dismissed.
+  const published = access?.item.fields?.find(f => f.key === key && f.grantActions?.includes('read')) ??
+    (permissionsDirty ? field : undefined)
+  const permissions = tab === 'permissions' && !!published
+  function leaveAccess() {
+    setPermissionsDirty(false)
+    select('settings')
+  }
+  const applyField = dirty && editable ? save : undefined
+  const saveOnClose = permissionsDirty ? accessCommand && (() => accessCommand.save(applyField ?? close)) : applyField
+  return <FieldDialogFrame dirty={dirty || permissionsDirty} dark={dark} title={caption(field)} close={close} busy={saving}
+    wide={permissions} save={editable && !permissions ? save : undefined} saveOnClose={saveOnClose}
+    blocked={blocked || !label.trim() || numbers.some(badLimit) || fileLimits || missingFormula(settings) || !!scopeIssue}>
+    {access && published ? <Tabs.Root value={tab} className="grid min-w-0 grid-cols-1 gap-2.5"
+      onValueChange={(next, { event }) => {
+        // Returning focus after Cancel must not open the same prompt again.
+        if (saving || event instanceof FocusEvent) return
+        if (permissionsDirty) prompt(true)
+        else select(next)
+      }}>
+      <ViewTabList label={caption(field)} dark={dark} variant="subtle-pill">
+        {['settings', 'permissions'].map(id => <ViewTab key={id} value={id} name={b(id)} active={tab === id} />)}
+      </ViewTabList>
+      <Tabs.Panel value="settings" keepMounted className="flex min-w-0 flex-col gap-2.5">{content}</Tabs.Panel>
+      <Tabs.Panel value="permissions">
+        {permissions && <Permissions {...access} dark={dark} csrfToken={csrfToken} field={published}
+          onDirty={setPermissionsDirty} onSaving={setSaving} onCommand={setAccessCommand} />}
+      </Tabs.Panel>
+      {discard && <ChangesDialog dark={dark} onClose={() => prompt(false)} onDiscard={leaveAccess}
+        onSave={accessCommand && (() => accessCommand.save(leaveAccess))} busy={saving} />}
+    </Tabs.Root> : content}
   </FieldDialogFrame>
 }

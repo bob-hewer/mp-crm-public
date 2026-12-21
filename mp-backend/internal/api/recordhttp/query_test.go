@@ -251,6 +251,20 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 		{"/search", `{"search":"term","relatedFields":["a.b"]}`, 400},
 		{"/search", `{"search":"term","search":"again"}`, 400},
 		{"/search", `{"search":"term","cursor":"x"}`, 400},
+		{"/search", `{"search":"term","group":"settings"}`, 400},
+		{"/search", `{"search":"term","offset":0}`, 400},
+		{"/search", `{"search":"term","group":"records","offset":-1}`, 400},
+		{"/search", `{"search":"term","group":"records","offset":"1"}`, 400},
+		{"/search", `{"search":"term","group":"records","offset":2147483648}`, 400},
+		{"/search", `{"search":"term","group":"records","object":"Task"}`, 400},
+		{"/search", `{"search":"term","group":"tasks","object":"Team"}`, 400},
+		{"/search", `{"search":"term","group":"snapshot","includeAvatar":false,"offset":0}`, 400},
+		{"/search", `{"search":"term","group":"snapshot","includeAvatar":false,"limit":50}`, 400},
+		{"/search", `{"search":"term","group":"snapshot","includeAvatar":false,"object":"Team"}`, 400},
+		{"/search", `{"tag":"green","group":"snapshot","includeAvatar":false,"cursor":"x"}`, 400},
+		{"/search", `{"tag":"green","group":"snapshot","includeAvatar":false,"includeCover":true}`, 400},
+		{"/search", `{"tag":"green","group":"snapshot","includeAvatar":true}`, 400},
+		{"/search", `{"tag":"green","group":"records","cursor":"x"}`, 400},
 		{"/search", `{"search":"term","tag":"green"}`, 400},
 		{"/search", `{"tag":null}`, 400},
 		{"/search", `{"tag":"invalid label"}`, 400},
@@ -274,6 +288,14 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 	}
 	if problem := Failure(records.ErrQueryTooLarge); problem.Status != 413 || problem.Code != "QUERY_ROW_TOO_LARGE" {
 		t.Fatal(problem)
+	}
+}
+
+func TestSearchSnapshotRejectsOversizeBeforeSpooling(t *testing.T) {
+	s := searchSnapshot{size: maxSearchSnapshotBytes}
+	s.buffer.WriteByte('}')
+	if err := s.flush(); !errors.Is(err, records.ErrQueryTooLarge) || s.file != nil {
+		t.Fatal("oversize search must abort before writing", err)
 	}
 }
 
@@ -396,6 +418,10 @@ func TestTaskBoardPlacementQuery(t *testing.T) {
 		t.Fatal("lost placement changes", patch)
 	}
 	query("", "TaskBoard", "Task", "board", ctx, `,"draftRevision":3`, nil)
+	query("", "User", "Task", "assignee", changes, "", nil)
+	query("", "User", "Task", "assignee", ctx, `,"draftRevision":3`, nil)
+	query("key", "User", "Task", "assignee", changes, "", records.ErrInvalid)
+	query("", "User", "Task", "createdBy", changes, "", records.ErrInvalid)
 	query("", "TaskBoard", "Task", "board", changes, `,"draftRevision":2`, records.ErrVersionConflict)
 	query("key", "TaskBoard", "Task", "board", changes, "", records.ErrInvalid)
 	query("", "TaskList", "Task", "board", changes, "", records.ErrInvalid)
@@ -405,7 +431,7 @@ func TestTaskBoardPlacementQuery(t *testing.T) {
 		query("", "TaskBoard", "Task", "board", patch, "", records.ErrInvalid)
 	}
 	query("", "TaskBoard", "Task", "board", `{"listId":null,`+ctx[1:], `,"draftRevision":3`, records.ErrInvalid)
-	if store.calls != 2 {
+	if store.calls != 4 {
 		t.Fatal("invalid source reached the repository", store.calls)
 	}
 }

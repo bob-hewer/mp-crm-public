@@ -7,6 +7,16 @@
       "to": "0.1.0-alpha.4",
       "forward": { "migrations": [] },
       "reverse": { "migrations": [] }
+    },
+    {
+      "from": "0.1.0-alpha.4",
+      "to": "0.1.0-alpha.5",
+      "forward": {
+        "migrations": ["alpha5-access-and-records"],
+        "backupRequired": true,
+        "recovery": "restore-backup-and-file-stores"
+      },
+      "reverse": null
     }
   ]
 }

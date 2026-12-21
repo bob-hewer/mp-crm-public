@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  composeTransition,
+  composeTransitions,
+  releaseCatalog,
   releaseCompatibility,
   transitionImages,
   upgradeQualification,
@@ -25,7 +26,7 @@ const edge = (from, to, reversible = true) => ({
 test('the first Compose protocol release advertises no legacy rollback paths', () => {
   assert.deepEqual(upgradeQualification(v3, catalog([])), []);
   assert.deepEqual(upgradeQualification('0.1.0-alpha.2', catalog([])), []);
-  assert.equal(composeTransition(v3, catalog([])), undefined);
+  assert.deepEqual(composeTransitions(v3, catalog([])), []);
 });
 
 test('the tag-only drill requires the exact two-way route and explicit empty migration plans', () => {
@@ -35,16 +36,18 @@ test('the tag-only drill requires the exact two-way route and explicit empty mig
     forward: { migrations: [] },
     reverse: { migrations: [] },
   };
-  assert.deepEqual(composeTransition(v4, catalog([transition])), {
-    source: v3,
-    forward: v4,
-    rollback: v3,
-  });
+  assert.deepEqual(composeTransitions(v4, catalog([transition])), [
+    {
+      source: v3,
+      forward: v4,
+      rollback: v3,
+    },
+  ]);
   for (const direction of ['forward', 'reverse']) {
     for (const plan of [{}, { migrations: ['change-storage'] }]) {
       assert.throws(
         () =>
-          composeTransition(
+          composeTransitions(
             v4,
             catalog([{ ...transition, [direction]: plan }]),
           ),
@@ -53,17 +56,42 @@ test('the tag-only drill requires the exact two-way route and explicit empty mig
     }
   }
   assert.throws(
-    () => composeTransition(v4, catalog([edge(v3, v4, false)])),
+    () => composeTransitions(v4, catalog([edge(v3, v4, false)])),
     /Unsupported Compose transition/,
   );
   assert.throws(
-    () => composeTransition(v5, catalog([transition, edge(v4, v5)])),
+    () => composeTransitions(v5, catalog([transition, edge(v4, v5)])),
     /Unsupported Compose transition/,
   );
   assert.throws(
-    () => composeTransition(v5, catalog([], v5)),
+    () => composeTransitions(v5, catalog([], v5)),
     /Unsupported Compose transition/,
   );
+});
+
+test('alpha.5 qualifies both source archives and publishes a forward-only recovery plan', () => {
+  const current = releaseCatalog();
+  assert.deepEqual(composeTransitions(v5, current), [
+    { source: v3, forward: v4, rollback: v3 },
+    { source: v3, forward: v5, rollback: null },
+    { source: v4, forward: v5, rollback: null },
+  ]);
+  const { transitions } = releaseCompatibility(v5, JSON.stringify(current));
+  assert.equal(transitions[1].rollback, false);
+  assert.deepEqual(transitions[1].forward, {
+    migrations: ['alpha5-access-and-records'],
+    backupRequired: true,
+    recovery: 'restore-backup-and-file-stores',
+  });
+  for (const change of [
+    { migrations: [] },
+    { backupRequired: false },
+    { recovery: 'change-image' },
+  ]) {
+    const invalid = releaseCatalog();
+    Object.assign(invalid.transitions[1].forward, change);
+    assert.throws(() => composeTransitions(v5, invalid), /Unexpected forward/);
+  }
 });
 
 test('qualification covers every forward and reverse pair, including a skipped intermediate', () => {

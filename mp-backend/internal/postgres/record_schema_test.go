@@ -501,3 +501,22 @@ func TestTaskStateControlsReceiveChoices(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskTypeWorkloadChoices(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(c), decisions: map[string]metadata.RecordAccess{"TaskType": {Admin: true}}}
+	attrs := tx.editorFields["TaskType"]["personMode"]
+	out, err := tx.describeRecordField("TaskType", "personMode", attrs, true)
+	var options []string
+	if err != nil || !out.Create || !out.Update || json.Unmarshal(out.Settings["options"], &options) != nil ||
+		!slices.Equal(options, []string{"none", "wip", "booking"}) {
+		t.Fatalf("task type workload choices: %v, %s, %v", out.Update, out.Settings["options"], err)
+	}
+	delete(tx.decisions, "TaskType")
+	if out, err := tx.describeRecordField("TaskType", "personMode", attrs, false); err != nil || out.Settings["options"] != nil {
+		t.Fatal("unauthorized choices", err)
+	}
+}

@@ -16,11 +16,34 @@ func (c *Catalog) canBindObjectField(object, setting, key, operation string) boo
 	if !ok {
 		return false
 	}
+	if setting == "searchFields" {
+		if key == c.TitleField(object) || !QueryEnabled(f, "search") || !c.listedFieldAccess(object, key).Visible {
+			return false
+		}
+		// Compound contacts have separate kind, value and label grants.
+		// Only the value role participates in search.
+		kind := "text"
+		switch f.Type {
+		case "short_text", "long_text", "email", "phone", "url", "contact", "auto_number",
+			"multi_email", "multi_phone", "multi_url", "multi_contact":
+		case "rich_text":
+			kind = "json"
+		default:
+			return false
+		}
+		for _, a := range c.definitions.FieldTypes[f.Type].Attributes {
+			if a.Role == "value" && a.Storage == "column" && a.Kind == kind {
+				use := c.AttributeUse(object, key+a.Suffix)
+				return use.Visible && use.Filterable
+			}
+		}
+		return false
+	}
 	if setting == "titleField" {
 		return canTitleObject(f, c.definitions.FieldTypes)
 	}
 	if scheduleTypes[setting] != nil {
-		return scheduleCandidate(setting, f)
+		return scheduleCandidate(setting, f, false)
 	}
 	ft := c.definitions.FieldTypes[f.Type]
 	if setting == "priorityField" {
@@ -77,6 +100,20 @@ func (c *Catalog) PriorityField(object string) string {
 
 func (c *Catalog) validateObjectViews(object string) error {
 	settings := c.definitions.Objects[object].Settings
+	if raw := settings["searchFields"]; raw != nil {
+		var fields []string
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return err
+		}
+		for i, key := range fields {
+			if !c.canBindObjectField(object, "searchFields", key, "") {
+				return AtSourcePath(fmt.Sprintf("/settings/searchFields/%d", i), InvalidSetting("invalid_field", nil, fmt.Errorf("expected a searchable field other than the title")))
+			}
+		}
+		index := c.recordFields[object]
+		index.search = fields
+		c.recordFields[object] = index
+	}
 	// A disabled priority may retain a former binding until it is enabled again.
 	if string(settings["priorityEnabled"]) == "true" && c.PriorityField(object) == "" {
 		return AtSourcePath("/settings/priorityField", InvalidSetting("invalid_field", nil, fmt.Errorf("priority requires a visible enum bound to the priority catalog outside the pipeline")))

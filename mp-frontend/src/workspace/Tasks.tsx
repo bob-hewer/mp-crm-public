@@ -1,6 +1,6 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { IconCalendar, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconPlus, IconRefresh, IconSettings, IconTrash, IconUsers } from '@tabler/icons-react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { IconCalendar, IconCalendarWeek, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconPlus, IconRefresh, IconSettings, IconTrash, IconUserCheck, IconUsers } from '@tabler/icons-react'
+import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues } from '../records'
@@ -20,28 +20,31 @@ import { displayKeys, listFields, scheduleKey, type CatalogItem } from './schema
 import { PreferencesContext } from './preferences'
 import { boardSort } from './board-model'
 import { displayProjection } from './display-path'
-import { listProjection } from './list-model'
+import { listProjection, listSlots } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
-import type { WeekStart } from './task-lists'
+import { weekPeriods, type WeekPeriod, type WeekStart } from './task-lists'
 export { useTaskLists } from './task-lists'
-import { taskBoardViewKey, usePersonalDocument, useViewSettings, type WorkspacePreferences } from './record-view-settings'
+import { taskBoardViewKey, usePersonalDocument, useRecordImage, useViewSettings, type WorkspacePreferences } from './record-view-settings'
 import { calendarFields, taskCalendarSource } from './calendar-model'
-import { ListLine } from './ListLine'
+import { ListQueries } from './local-search'
+import { listAccessLost, ListViewport } from './ListViewport'
+import { ListLine, useListGrouping } from './ListLine'
 import { ListSettings } from './ListSettings'
 import { VisibleColumns } from './RecordListDialogs'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
-import { taskGroupings } from './task-summary'
-import { TaskCatalog } from './TaskCatalog'
+import { canReassignTask, taskGroupings } from './task-summary'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { taskCompletion, taskLineCompletion, useTaskToggle } from './task-completion'
-import { taskIssueText } from './TaskPlanReview'
-import { editableTaskField, subtaskInitial, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
+import { TaskTransitionAlert } from './TaskTransitionAlert'
+import { bookingAccess } from './useBookingAccess'
+import { canPlanTaskField, editableTaskField, subtaskInitial, taskName as title, taskScopes as scopes, type TaskMode } from './task-model'
+import { TaskDragContext } from './task-drag'
 import { taskOrder } from './task-order'
-import { useTaskRights } from './task-rights'
+import { usePageRights } from './page-rights'
 import { useTaskPlan } from './task-plan'
 import { useWorkspaceState } from './workspace-state'
 
-const taskView = z.enum(['list', 'board', 'calendar', 'gantt', 'planning'])
+const taskView = z.enum(['list', 'assignee', 'week', 'board', 'calendar', 'gantt', 'planning'])
 
 const taskViews = z.record(z.string(), taskView.array())
 const TaskBoards = lazy(() => import('./TaskBoards').then(module => ({ default: module.TaskBoards })))
@@ -49,27 +52,26 @@ const Calendar = lazy(() => import('./Calendar').then(module => ({ default: modu
 const TaskGantt = lazy(() => import('./TaskGantt').then(module => ({ default: module.TaskGantt })))
 
 type Props = {
-  dark: boolean; csrfToken: string; scope: string; open: (id: string) => void
-  assignments?: ReactNode; weekStart?: WeekStart; boardRequested?: boolean; onBoardOpened?: () => void
+  dark: boolean; csrfToken: string; scope: string; open: (id: string, source?: 'board' | 'calendar') => void
+  assignments?: ReactNode; weekStart?: WeekStart
+  onWeekPeriod?: (period: WeekPeriod) => void
   catalog?: CatalogItem[]; preferences?: WorkspacePreferences; createAction?: ReactNode
+  createInLane?: (values: RecordValues) => void
+  createAt?: (values: RecordValues) => void
 }
-type Setup = CatalogItem & { object: typeof taskObjects[number] }
-
-export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, createAction,
-  weekStart = 'monday', boardRequested, onBoardOpened }: Props) {
+export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, createAction, createInLane, createAt,
+  weekStart = 'monday', onWeekPeriod }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const primitive = usePrimitiveLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const text = (key: string) => i18n._('tasks.' + key)
   const subject = useSubject()
+  const memory = useContext(ListQueries)
   const client = useQueryClient()
   const item = catalog.find(entry => entry.object === 'Task')
   const schema = useQuery({ ...schemaQuery(subject, 'Task', i18n.locale), enabled: !!item })
   const descriptor = schema.data
   const source = catalog.find(entry => !entry.serviceOnly && entry.tasksEnabled && scope === 'crm-' + entry.object)
   const byList = !scopes.includes(scope) && recordRow.shape.id.safeParse(scope).success
-  const setup = catalog.filter((entry): entry is Setup => (entry.object === 'TaskFolder' || entry.object === 'TaskType') &&
-    (entry.actions.includes('create') || entry.actions.includes('update')))
-  const [manager, manage] = useState<Setup>()
   const [deleting, remove] = useState<RecordRow>()
   const [view, switchView] = useWorkspaceState('tasks.view.' + scope, taskView, 'list')
   const views = usePersonalDocument('taskViews', taskViews, preferences)
@@ -89,53 +91,63 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     (byList || !!source) && scoped.fields.status?.type === 'enum' && Array.isArray(scoped.fields.status.settings?.options))
   const [boardSelection, setBoardSelection] = useState<{ id?: string; aggregate: boolean }>()
   const usesPresentation = boardSelection?.aggregate
-  const boardKey = taskBoardViewKey(scope, boardSelection?.id)
-  const settingsKey = summary ? boardKey : 'board'
+  const fixedGroup = view === 'assignee' ? 'assignee' : view === 'week' ? 'deadline' : undefined
+  const boardKey = fixedGroup ? 'task:' + view + ':' + scope : taskBoardViewKey(scope, boardSelection?.id)
+  const settingsKey = summary || fixedGroup ? boardKey : 'board'
   const boardSettings = { ...personal.tabs.board, ...personal.tabs[boardKey] }
   const sort = descriptor && boardSort(descriptor, boardSettings?.sort ?? personal.tabs.table?.sort, undefined)
   const calendar = !!descriptor && (scope === 'all' ? calendarFields(descriptor).length > 0 :
     (byList || !!source) && !!taskCalendarSource(descriptor, scope))
   const gantt = timelineScope && descriptor?.fields.start?.type === 'datetime' &&
     descriptor.fields.end?.type === 'datetime'
+  const grouped = !!scoped && (summary || byList || !!source)
+  const fixed = [
+    { id: 'assignee', enabled: grouped, label: text('byAssignee'), icon: IconUserCheck },
+    { id: 'week', enabled: grouped, label: text('weekFilter'), icon: IconCalendarWeek },
+    { id: 'board', enabled: board, label: text('boards'), icon: IconLayoutKanban },
+  ] as const
   const choices = [
-    { id: 'board', enabled: board, label: text('boardView'), icon: IconLayoutKanban },
     { id: 'calendar', enabled: calendar, label: text('calendar'), icon: IconCalendar },
     { id: 'gantt', enabled: gantt, label: text('gantt'), icon: IconChartGantt },
-    { id: 'planning', enabled: gantt, label: text('planning'), icon: IconUsers },
+    { id: 'planning', enabled: gantt && bookingAccess(catalog), label: text('planning'), icon: IconUsers },
   ] as const
   type ExtraView = typeof choices[number]['id']
-  const active = views.current?.[scope] ?? (view === 'list' ? [] : [view])
-  const tabs = active.flatMap(id => choices.filter(choice => choice.id === id && choice.enabled))
+  // Older preferences stored Boards among the optional tabs.
+  const active = (views.current?.[scope] ?? [view]).filter(id => choices.some(choice => choice.id === id))
+  const tabs = [...fixed.filter(tab => tab.enabled),
+    ...active.flatMap(id => choices.filter(choice => choice.id === id && choice.enabled))]
   const selected = tabs.some(tab => tab.id === view) ? view : 'list'
   function addView(id: ExtraView) {
     if (!active.includes(id)) views.setDraft({ ...views.current, [scope]: [...active, id] })
     switchView(id)
   }
-  useEffect(() => {
-    if (boardRequested && board && !preferences?.read.isPending) {
-      addView('board')
-      onBoardOpened?.()
-    }
-  }, [scope, boardRequested, board, preferences?.read.isPending])
   const available = choices.filter(option => option.enabled && !active.includes(option.id))
   const timeline = selected === 'gantt' || selected === 'planning'
   const dates = scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
   const slots = listSettings.listFields
-  const related = useRelatedFields(scoped, selected === 'list' && slots ? [...slots.top, ...slots.bottom] : [])
-  const boardModel = selected === 'board' && descriptor && taskFieldSchema(descriptor, taskFieldContext(scope, boardSelection?.id))
+  const related = useRelatedFields(scoped, selected === 'list' ? listSlots(slots) : [])
+  const boardTab = selected === 'board' || !!fixedGroup
+  const boardModel = fixedGroup ? scoped : selected === 'board' && descriptor && taskFieldSchema(descriptor, taskFieldContext(scope, boardSelection?.id))
   const boardChoices = boardModel ? listFields(boardModel).filter(name => name !== boardModel.titleField && name !== 'status') : []
   const listSchema = related.schema
+  const showImage = selected === 'list' && !!slots?.image && slots.image !== 'none'
+  const preview = useRecordImage(descriptor, showImage || listOpen)
+  const availableImage = preview.available && scoped?.fields[preview.available.field] ? preview.available : undefined
+  const image = showImage ? availableImage : undefined
   const projection = useMemo(() => {
     if (!listSchema) return
     const keys = timeline ? ['name', 'start', 'end', 'milestone', 'duration', 'deadline', 'parentTask', 'predecessors',
       'assignee', ...(selected === 'planning' ? ['requestedPerformers'] : [])] :
-      [...listProjection(listSchema, listSettings), 'name', 'list', 'board', 'stage', 'assignee', 'status', 'parentTask', 'position']
-    return displayProjection([...new Set(keys.filter(key => listSchema.fields[key]))], listSchema)
-  }, [listSchema, timeline, selected, listSettings])
+      [...listProjection(listSchema, listSettings), 'name', 'list', 'board', 'stage', 'assignee', 'deadline', 'status', 'parentTask', 'position']
+    if (image) keys.push(image.field)
+    const fields = displayProjection([...new Set(keys.filter(key => listSchema.fields[key]))], listSchema)
+    return timeline ? fields : { ...fields, includeAvatar: image?.mode === 'avatar', includeCover: image?.mode === 'cover' }
+  }, [listSchema, timeline, selected, listSettings, image])
   const editor = useTaskEditor({ dark, csrfToken, fields: projection?.fields })
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'task-workspace', subject, scope, dates, projection, timeline], initialPageParam: 0,
-    enabled: (selected === 'list' || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending && !related.loading,
+    enabled: (selected === 'list' || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending && !related.loading &&
+      !(showImage && preview.pending),
     queryFn: async ({ pageParam: offset, signal }) => {
       if (!source && !byList && !scopes.includes(scope)) throw new RecordRequestError(404)
       const selection = source ? { scope: 'crm', object: source.object } : byList ? { scope: 'list', id: scope } : { scope }
@@ -146,13 +158,15 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     },
     getNextPageParam: page => page.nextOffset,
   })
-  const pages = result.data?.pages ?? []
+  const grouping = useListGrouping(dark, listSchema, listSettings, result.hasNextPage)
+  const data = listAccessLost(result.error) ? undefined : result.data
+  const pages = data?.pages ?? []
   // Rows can cross an offset between reads. Render each ID only once and
   // attach a child only when its parent is present in the loaded projection.
   const { records, rows, unseen } = useMemo(() => {
     const records = new Map<string, RecordRow>()
     const unseen = new Set<string>()
-    for (const page of result.data?.pages ?? []) {
+    for (const page of data?.pages ?? []) {
       for (const row of page.items) {
         records.set(row.id, row)
         if (page.unseen?.includes(row.id)) unseen.add(row.id)
@@ -160,8 +174,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       }
     }
     return { records, rows: [...records.values()], unseen }
-  }, [result.data])
-  const { rights, grants } = useTaskRights(item?.actions.some(action => action === 'update' || action === 'delete')
+  }, [data])
+  const { rights, grants } = usePageRights(item?.actions.some(action => action === 'update' || action === 'delete')
     ? descriptor : undefined, pages, csrfToken)
   const completion = useTaskToggle({ schema: descriptor, csrfToken, show: editor.show,
     current: id => ({ row: records.get(id), grant: grants.get(id) }) })
@@ -194,10 +208,15 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     if (canCreate && descriptor && editableTaskField(descriptor, 'parentTask', true) &&
       (!row.values.listId || editableTaskField(descriptor, 'list', true))) add('subtask', () => setParentId(row.id))
     if (update && descriptor) {
-      const writable = (name: string) => editableTaskField(descriptor, name, false)
-      const completion = taskCompletion(descriptor, row)
-      if (completion?.available && writable('status') && row.ruleStates?.status?.editable !== false &&
-        typeof row.values.status === 'string') edit(completion.mode)
+      const writable = (name: string) => editableTaskField(descriptor, name, false) && row.ruleStates?.[name]?.editable !== false
+      const state = taskCompletion(descriptor, row)
+      if (state && typeof row.values.status === 'string' && canPlanTaskField(descriptor, row, rights, 'status')) {
+        if (state.available) {
+          if (state.checked) edit('reopen')
+          else add('complete', () => completion.toggle({ id: row.id, version: row.version, status: 'completed', review: true }))
+        }
+        if (state.canCancel) add('cancelTask', () => completion.toggle({ id: row.id, version: row.version, status: 'cancelled' }))
+      }
       if (writable('name') || writable('assignee') || writable('priority') || descriptor.tagField && writable(descriptor.tagField)) edit('organize')
       if (writable('start') || writable('deadline') || writable('allDay')) edit('schedule')
       if (relate && writable('predecessors')) edit('dependencies')
@@ -212,12 +231,12 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const plan = useTaskPlan({ schema: descriptor, dark, csrfToken, records, grants,
     loading: result.isFetching, reload: () => void result.refetch() })
   const reload = plan.refresh
-  const more = () => void result.fetchNextPage()
+  const more = () => void result.fetchNextPage({ cancelRefetch: false })
   const initial = useMemo(() => {
     const values: RecordValues = {}
     if (byList) values.listId = scope
-    if ((scope === 'inbox' || scope === 'mine') && subject) values.assigneeId = subject
-    if ((scope === 'today' || scope === 'week') && descriptor &&
+    if (scope === 'mine' && subject && descriptor && editableTaskField(descriptor, 'assignee', true)) values.assigneeId = subject
+    if (fixedGroup !== 'deadline' && (scope === 'today' || scope === 'week') && descriptor &&
       ['start', 'end', 'allDay'].every(name => editableTaskField(descriptor, name, true))) {
       const start = Temporal.Now.plainDateISO(timeZone).toZonedDateTime(timeZone)
       values.start = start.toInstant().toString()
@@ -225,33 +244,47 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       values.allDay = true
     }
     return values
-  }, [scope, byList, subject, descriptor, timeZone])
-  const loadState = result.isError ? <>
+  }, [scope, byList, subject, descriptor, timeZone, fixedGroup])
+  const retryPage = result.isFetchNextPageError && !!data
+  const loadState = result.isError && (timeline || !retryPage) ? <>
     <Alert dark={dark} tone="error" title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={action} disabled={result.isFetching}
-      onClick={result.isFetchNextPageError ? more : reload} />
+      onClick={retryPage ? more : reload} />
   </> : result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : null
   const error = seen.error ?? schema.error ?? rights.find(page => page.isError)?.error
   const order = taskOrder(descriptor, records, grants, hierarchical, result.hasNextPage)
   const hierarchy = hierarchical ? {
-    parentId: (row: RecordRow) => typeof row.values.parentTaskId === 'string' ? row.values.parentTaskId : undefined,
-    completed: (row: RecordRow) => row.values.status === 'completed',
-    expandAllLabel: text('expandAll'), collapseAllLabel: text('collapseAll'),
+    parentId: (row: RecordRow) => row.ruleStates?.parentTask?.visible !== false && row.relationAccess?.parentTask?.canOpen !== false &&
+      typeof row.values.parentTaskId === 'string' ? row.values.parentTaskId : undefined,
+    completed: (row: RecordRow) => row.ruleStates?.status?.visible !== false && row.values.status === 'completed',
+    expandAllLabel: grouping ? t('expandBranches') : text('expandAll'),
+    collapseAllLabel: grouping ? t('collapseBranches') : text('collapseAll'),
     toggleLabel: (row: RecordRow, expanded: boolean) => text(expanded ? 'collapse' : 'expand') + ' ' + title(row),
   } : undefined
-  const listProps = rows.some(order.canMove) ? {
+  const drag = useContext(TaskDragContext)
+  function canMove(row: RecordRow) {
+    if (order.canMove(row)) return true
+    if (!drag || !descriptor) return false
+    const grant = grants.get(row.id)
+    return canReassignTask(descriptor, row, grant) ||
+      ['deadline', 'listId', 'boardId', 'stageId'].some(field => canPlanTaskField(descriptor, row, grant, field))
+  }
+  // Keep the same trailing column for rows with and without menu permissions.
+  const reserveMenu = selected === 'list' && rows.some(row => commands(row).length > 0)
+  const listProps = rows.some(canMove) ? {
+    onPointerDrag: (row: RecordRow, event: PointerEvent, cancelLocal: () => void) => {
+      const grant = grants.get(row.id)
+      if (grant && descriptor) drag?.start({ scope, row, schema: descriptor, grant }, event, cancelLocal)
+    },
     readOnly: false as const,
     hierarchy: hierarchy && { ...hierarchy, rootLabel: text('root'), canAccept: order.canAccept },
     moveLabel: (row: RecordRow) => text('move') + ' · ' + title(row),
-    canMove: (row: RecordRow) => !plan.busy && !editor.busy && !completion.pending.has(row.id) && order.canMove(row),
+    canMove: (row: RecordRow) => !plan.busy && !editor.busy && !completion.pending.has(row.id) && canMove(row),
     onReorder: (row: RecordRow, siblings: readonly RecordRow[], index: number, parent?: RecordRow) =>
       plan.propose(order.change(row, siblings, index, parent)),
   } : { readOnly: true as const, hierarchy }
-  const tools = setup.length > 0 && <ActionMenu label={text('setup')} appearance={action}
-    trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
-    items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
-  const calendarBar = selected !== 'list' && selected !== 'board'
+  const calendarBar = selected === 'calendar' || timeline
   const addItems = available.map(({ id, label, icon: Icon }) =>
     ({ id, label, icon: <Icon />, onClick: () => addView(id) }))
   const viewCommands = commandGroups<ActionMenuEntry>(
@@ -271,25 +304,31 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       id: mode, label: i18n._('board.' + mode), disabled: (boardSettings?.boardOrder ?? 'automatic') === mode,
       onClick: () => personal.update(settingsKey, { boardOrder: mode }),
     })) : [],
-    selected !== 'list' ? [{ id: 'remove', label: t('remove'), onClick: () => {
+    choices.some(choice => choice.id === selected) ? [{ id: 'remove', label: t('remove'), onClick: () => {
       views.setDraft({ ...views.current, [scope]: active.filter(key => key !== selected) })
       switchView(taskView.parse(viewAfterRemoval(['list', ...tabs.map(tab => tab.id)], selected)))
     } }] : [],
   )
+  function tabTarget(id: z.infer<typeof taskView>) {
+    const open = selected === id ? undefined : () => switchView(id)
+    if (id === 'list' && byList) return drag?.placement({ listId: scope, boardId: null }, open)
+    if (id === 'board') return drag?.placement({ listId: byList ? scope : undefined }, open)
+    if (id === 'assignee' || id === 'week') return drag?.grouping(id, open)
+  }
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} calendarRef={calendarBar ? setToolbar : undefined}
-      label={t('tasks')} reveal={selected} tools={tools} endActions={selected === 'list' && !source ? createAction : undefined}
-      menu={{ label: t('viewOptions'), items: viewCommands }}>
-      <ViewTab active={selected === 'list'} value="list" name={text('list')} icon={IconList} />
-      {tabs.map(({ id, label, icon }) => <ViewTab key={id} active={selected === id} value={id} name={label} icon={icon} />)}
+      label={t('tasks')} reveal={selected} endActions={selected === 'list' && !source ? createAction : undefined}
+      menu={viewCommands.length ? { label: t('viewOptions'), items: viewCommands } : undefined}>
+      <ViewTab ref={tabTarget('list')} active={selected === 'list'} value="list" name={text('list')} icon={IconList} />
+      {tabs.map(({ id, label, icon }) => <ViewTab key={id} ref={tabTarget(id)} active={selected === id} value={id} name={label} icon={icon} />)}
     </ViewTabList>
     {!!views.failure && <Alert dark={dark} tone="error" title={t('viewSettingsFailed')} onClick={views.reload} />}
     {!!personal.failure && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
       <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
     </div>}
-    {listOpen && listSchema && <ListSettings dark={dark} schema={listSchema} settings={listSettings}
+    {listOpen && listSchema && <ListSettings grouping dark={dark} schema={listSchema} settings={listSettings} imageAvailable={!!availableImage}
       close={() => showListSettings(false)} apply={patch => {
         personal.update(listKey, patch)
         showListSettings(false)
@@ -310,23 +349,26 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
           void client.invalidateQueries({ queryKey: ['crm', key] })
         }
       }} />}
-    {selected === 'list' && canCreate && <div className="shell-inset mt-1.25 min-w-0">
-      {parent ? <TaskQuickEntry key={parent.id} dark={dark} csrfToken={csrfToken} parentTitle={title(parent)}
-        initial={subtaskInitial(parent, byList ? scope : undefined)} onClose={() => setParentId(undefined)} /> :
-        <TaskQuickEntry key={scope} dark={dark} csrfToken={csrfToken} initial={initial} crmObject={source?.object} />}
-    </div>}
-    {manager && <TaskCatalog item={manager} dark={dark} csrfToken={csrfToken} close={() => manage(undefined)} />}
     {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">
+      {selected === 'week' && onWeekPeriod && <div role="group" aria-label={text('weekSettings')} className="mb-2 flex flex-wrap gap-1">
+        {weekPeriods.map(period => {
+          const active = period === (weekStart === 'today' ? 'today' : 'calendar')
+          return <ButtonControl key={period} label={text(period + 'Week')} aria-pressed={active}
+            appearance={{ ...action, variant: active ? 'subtle' : 'ghost', tone: 'content' }} onClick={() => onWeekPeriod(period)} />
+        })}
+      </div>}
       <CalendarToolbarContext value={calendarBar ? toolbar : undefined}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-          {selected === 'board' ? <TaskBoards key={scope} dark={dark} csrfToken={csrfToken} schema={descriptor}
-            scope={scope} weekStart={weekStart} open={open} catalog={catalog} initial={canCreate ? initial : undefined}
-            onSelection={setBoardSelection} options={summary ? boardSettings : personal.tabs.board}
+          {boardTab ? <TaskBoards key={scope + selected} fixedGroup={fixedGroup} dark={dark} csrfToken={csrfToken} schema={descriptor}
+            scope={scope} weekStart={weekStart} open={id => open(id, 'board')} catalog={catalog} initial={canCreate ? initial : undefined}
+            createInLane={canCreate && createInLane ? values => createInLane({ ...initial, ...values }) : undefined}
+            onSelection={setBoardSelection} options={summary || fixedGroup ? boardSettings : personal.tabs.board}
             boardFields={id => personal.tabs[taskBoardViewKey(scope, id)]?.extra}
             order={sort} updateSettings={patch => personal.update(settingsKey, patch)}
             kanbanWidth={preferences?.values.kanbanColumnWidth} /> :
             selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-              <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open}
+              <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={id => open(id, 'calendar')}
+                createAt={canCreate && createAt ? values => createAt({ ...initial, ...values }) : undefined}
                 calendarKey={'tasks.' + scope} taskScope={scope} options={personal.tabs.calendar} /> :
             loadState ?? <TaskGantt key={scope + selected} scope={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
               catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}
@@ -334,15 +376,19 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
         </Suspense>
       </CalendarToolbarContext>
     </Tabs.Panel>}
-    <Tabs.Panel value="list" className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
+    <Tabs.Panel value="list" className="shell-list flex min-h-0 flex-1 flex-col gap-2">
+      {canCreate && (parent ? <TaskQuickEntry key={parent.id} dark={dark} csrfToken={csrfToken} parentTitle={title(parent)}
+        initial={subtaskInitial(parent, byList ? scope : undefined)} onClose={() => setParentId(undefined)} /> :
+        <TaskQuickEntry key={scope} dark={dark} csrfToken={csrfToken} initial={initial} crmObject={source?.object} />)}
       {assignments}
       {plan.feedback}
-      {completion.error && <Alert dark={dark} tone="error" title={completion.error instanceof RecordRequestError && completion.error.issues.length
-        ? taskIssueText(completion.error.issues, i18n) : problem(completion.error)} />}
+      {completion.failure && <TaskTransitionAlert {...completion.failure} dark={dark} csrfToken={csrfToken} open={open} />}
       {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
-      {loadState ?? <>
-        {(!assignments || !!rows.length) && <RecordList {...listProps} compactTree onRowOpen={openTask} key={scope} label={t('tasks')} emptyLabel={text('empty')}
-          data={completion.pending.size ? rows.map(completion.project) : rows} rowId={row => row.id}>
+      {loadState ?? <ListViewport scroll={memory?.tasks} criteria={hashKey([memory?.entry, scope, descriptor?.revision, dates, projection])}
+        key={'list:' + scope} dark={dark} pages={pages.length} loading={result.isFetching}
+        error={result.isFetchNextPageError ? result.error : undefined} more={result.hasNextPage ? more : undefined}>
+        {(!assignments || !!rows.length) && <RecordList {...listProps} grouping={grouping} workspace compactTree onRowOpen={openTask} label={t('tasks')} emptyLabel={text('empty')}
+          data={rows} rowId={row => row.id}>
           {(row, branch) => {
             const actions = commands(row)
             const grant = grants.get(row.id)
@@ -351,19 +397,19 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
               : rights.some(page => page.isFetching) ? 'checking' : 'denied'
             const menu = text('actions') + ' · ' + title(row)
             return <>
-              <ListLine row={row} schema={listSchema} dark={dark} layout={layout} fields={listSettings.listFields}
+              <ListLine row={row} schema={listSchema} dark={dark} layout={layout} fields={listSettings.listFields} image={image}
                 csrfToken={csrfToken} access={access} onTagsSaved={() => void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })}
-                title={title(row)} branch={branch} completion={taskLineCompletion(descriptor, row, grant, {
-                  dark, text, busy: plan.busy || editor.busy || pending, toggle: completion.toggle,
+                title={title(row)} branch={branch} notice={unseen.has(row.id) ? text('new') : undefined}
+                completion={taskLineCompletion(descriptor, row, grant, {
+                  dark, text, pending, busy: plan.busy || editor.busy, toggle: completion.toggle,
                 })} onOpen={() => openTask(row)} />
-              {unseen.has(row.id) && <span className="max-w-1/4 truncate text-xs font-semibold">{text('new')}</span>}
-              {!!actions.length && <ActionMenu label={menu} items={actions} appearance={action}
-                trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending} />} />}
+              {actions.length ? <ActionMenu label={menu} items={actions} appearance={action}
+                trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending} />} /> :
+                reserveMenu && <span aria-hidden className="aspect-[1/2] h-control-sm shrink-0" />}
             </>
           }}
         </RecordList>}
-        {result.hasNextPage && <ButtonControl label={t('more')} appearance={action} disabled={result.isFetching} onClick={more} />}
-      </>}
+      </ListViewport>}
     </Tabs.Panel>
   </Tabs.Root>
 }

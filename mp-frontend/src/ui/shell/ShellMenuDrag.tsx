@@ -18,7 +18,7 @@ const sensors = [PointerSensor.configure({
   preventActivation: event => event.target instanceof Element && !!event.target.closest('[data-menu-actions]'),
 })]
 const rowKey = ({ group, item }: Row) => (group.id ?? group.label) + '/' + (item?.layoutId ?? item?.id ?? '')
-const rowId = ({ group, item }: Row) => item?.layoutId ?? group.id
+const rowId = ({ group, item }: Row) => item ? item.layoutId : group.id
 const isFolder = (row: Row) => row.item?.expanded !== undefined
 
 // Resolve both the marker and the commit against the same, unmodified tree.
@@ -40,19 +40,17 @@ function destination(view: HTMLElement, rows: Row[], source: Row, point: Point) 
   const target = rows[index]
   if (!target || target === source) return
   const mark = (row: Row, side: Mark['side']) => ({ key: rowKey(row), side })
-  if (source.group.move && source.item) {
-    const { group, item } = source
-    if (!item.draggable || group !== target.group || !target.item) return
-    const to = group.items.indexOf(target.item)
-    return { mark: mark(target, to < group.items.indexOf(item) ? 'top' : 'bottom'),
-      apply: () => group.move?.(item.id, to) }
-  }
   const id = rowId(source)
   const place = source.group.place
-  if (!id || !place || !target.group.place) return
+  // CRM sections share a placement callback. Personal and shared task
+  // layouts have different owners and must never accept one another's rows.
+  if (!id || !place || target.group.place !== place || source.item?.draggable === false) return
+  if (!rowId(target)) return
+  rows = rows.filter(row => row.group.place === place && rowId(row))
+  const targetIndex = rows.indexOf(target)
   if (!source.item) {
     if (target.group === source.group) return
-    const below = target.group.fixed || rows.indexOf(source) < index
+    const below = target.group.fixed || rows.indexOf(source) < targetIndex
     const edge = below ? rows.filter(row => row.group === target.group).at(-1)! : rows.find(row => row.group === target.group)!
     const before = below
       ? rows.slice(rows.indexOf(edge) + 1).find(row => !row.item)?.group.id : target.group.id
@@ -63,15 +61,17 @@ function destination(view: HTMLElement, rows: Row[], source: Row, point: Point) 
     return { mark: mark(target, 'inside'), apply: () => place(id, rowId(target)!) }
   }
   let edge = target
-  let after = !target.item || offset > 0.6 || (offset >= 0.4 && rows.indexOf(source) < index)
+  let after = !target.item || offset > 0.6 || (offset >= 0.4 && rows.indexOf(source) < targetIndex)
   let parent = target.item?.parentId ?? null
   if (parent && (isFolder(source) || point.x < bounds.left + 32)) {
-    edge = rows.find(row => rowId(row) === parent)!
+    const folder = rows.find(row => rowId(row) === parent)
+    if (!folder) return
+    edge = folder
     parent = null
     after = true
   }
   if (edge === source) return
-  const siblings = rows.filter(row => row.group.place && (row.item?.parentId ?? null) === parent)
+  const siblings = rows.filter(row => (row.item?.parentId ?? null) === parent)
   const before = siblings[siblings.indexOf(edge) + Number(after)]
   if (before === source) return
   if (after && isFolder(edge)) edge = rows.filter(row => row.item?.parentId === rowId(edge)).at(-1) ?? edge
@@ -86,10 +86,11 @@ function step(rows: Row[], event: KeyboardEvent<HTMLElement>) {
   if (!(element instanceof HTMLElement) || element.closest('[data-menu-actions]')) return
   const key = element.closest<HTMLElement>('[data-menu-slot]')?.dataset.menuSlot
   const source = rows.find(row => rowKey(row) === key)
-  if (!source?.group.place || (!source.item && source.group.fixed)) return
+  if (!source?.group.place || source.item?.draggable === false || (!source.item && source.group.fixed)) return
+  rows = rows.filter(row => row.group.place === source.group.place && rowId(row))
   const id = rowId(source)!
   const parent = source.item?.parentId ?? null
-  const roots = rows.filter(row => row.group.place && !row.item?.parentId)
+  const roots = rows.filter(row => !row.item?.parentId)
   event.preventDefault()
   if (event.key === 'ArrowLeft') {
     if (parent) source.group.place(id, null, rowIdAfter(roots, parent))
@@ -108,7 +109,8 @@ function step(rows: Row[], event: KeyboardEvent<HTMLElement>) {
 }
 
 function rowIdAfter(rows: Row[], id: string) {
-  const next = rows[rows.findIndex(row => rowId(row) === id) + 1]
+  const index = rows.findIndex(row => rowId(row) === id)
+  const next = index >= 0 ? rows[index + 1] : undefined
   return next && rowId(next)
 }
 
@@ -156,7 +158,7 @@ export function MenuSlot({ group, item, compact, className, children, preview }:
 }) {
   const mark = useContext(Indicator)
   const id = rowKey({ group, item })
-  const enabled = !compact && (group.place ? !!item || !group.fixed : !!group.move && !!item?.draggable)
+  const enabled = !compact && !!group.place && (item ? item.draggable !== false : !group.fixed)
   const { ref, isDragSource } = useDraggable<Preview>({ id, disabled: !enabled, data: { preview } })
   const side = mark?.key === id ? mark.side : undefined
   return <div ref={ref} data-menu-slot={id} className={`relative min-w-0 ${className}

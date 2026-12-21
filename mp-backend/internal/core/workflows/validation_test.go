@@ -86,3 +86,60 @@ func TestPublicationRejectsAmbiguousAndUnboundedGraphs(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowPublicationRequiresCompatibleHTTPBody(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"qty":{"type":"integer"}}}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, scope string
+		options     workflows.HTTPOptions
+		want        string
+	}{
+		{"no record", "object", workflows.HTTPOptions{BodyMode: "record"}, "http.bodyMode"},
+		{"selection without journal", "selection", workflows.HTTPOptions{BodyMode: "changes"}, "http.bodyMode"},
+		{"button", "record", workflows.HTTPOptions{BodyMode: "changes"}, "http.bodyMode"},
+		{"missing field", "record", workflows.HTTPOptions{BodyMode: "fields"}, "http.bodyFields"},
+		{"unknown field", "record", workflows.HTTPOptions{BodyMode: "fields", BodyFields: []string{"retired"}}, "http.bodyFields"},
+		{"repeated field", "record", workflows.HTTPOptions{BodyMode: "fields", BodyFields: []string{"qty", "qty"}}, "http.bodyFields"},
+		{"missing template", "record", workflows.HTTPOptions{BodyMode: "raw"}, "http.rawBody"},
+		{"missing source", "record", workflows.HTTPOptions{BodyMode: "raw", RawBody: "{{unknown.name}}"}, "http.rawBody"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := workflows.Definition{Label: "Send", Object: "Note", Scope: tc.scope, Placements: []string{"button"}, Start: "send",
+				Nodes: map[string]workflows.Node{"send": {Kind: "http", Destination: records.NewID(), HTTP: &tc.options, Next: "done"}, "done": {Kind: "end"}}}
+			if err := d.ValidateDraft(); err != nil {
+				t.Fatal("cannot save unfinished settings", err)
+			}
+			var issue *workflows.Issue
+			if _, err := d.Compile(c, nil); !errors.As(err, &issue) || issue.Node != "send" || issue.Input != tc.want {
+				t.Fatal("expected", tc.want, "got", err)
+			}
+		})
+	}
+}
+
+func TestNamedActionHTTPBodyRequiresChangeEvent(t *testing.T) {
+	request := &workflows.HTTPOptions{BodyMode: "changes"}
+	d := workflows.Definition{
+		Object: "Note", Scope: "record", Trigger: workflows.Trigger{Events: []string{"update"}},
+		Nodes: map[string]workflows.Node{
+			"split": {Kind: "parallel", Branches: []workflows.Graph{{Nodes: map[string]workflows.Node{
+				"notify": {Kind: "http", HTTP: request},
+			}}}},
+		},
+	}
+	for _, placement := range []string{"button", "api"} {
+		a := workflows.ActionSettings{Object: "Note", Scope: "record", Placements: []string{placement}}
+		var issue *workflows.Issue
+		if err := a.CheckTarget(d); !errors.As(err, &issue) || issue.Input != "http.bodyMode" {
+			t.Fatal("manual start accepted an event-only HTTP body", placement, err)
+		}
+	}
+	request.BodyMode = "record"
+	a := workflows.ActionSettings{Object: "Note", Scope: "record", Placements: []string{"button", "api"}}
+	if err := a.CheckTarget(d); err != nil {
+		t.Fatal("rejected a current-record payload", err)
+	}
+}

@@ -11,6 +11,7 @@ import { RecordLine } from '../ui/records/RecordLine'
 import { RecordList } from '../ui/records/RecordList'
 import { ShellCalendar } from '../ui/shell/ShellCalendar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { useBookingAccess } from './useBookingAccess'
 import { Planning, planningSetup } from './Planning'
 import { useCalendarPosition, usePlanningLabels } from './planning-labels'
 import { PreferencesContext } from './preferences'
@@ -32,7 +33,11 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
   const client = useQueryClient()
   const { t, action, problem } = useLabels(dark)
   const { t: label } = usePlanningLabels(dark)
-  const [view, change] = useWorkspaceState('resources.view.' + category.id, categoryView, 'list')
+  const wip = category.values.kind === 'person' && category.ruleStates?.kind?.visible !== false &&
+    category.ruleStates?.requiresPresence?.visible !== false && category.values.requiresPresence === false
+  const scheduling = useBookingAccess() || wip
+  const [saved, change] = useWorkspaceState('resources.view.' + category.id, categoryView, 'list')
+  const view = scheduling ? saved : 'list'
   const calendarKey = 'resources.' + category.id + '.' + view
   const [history, navigate] = useState<string[]>([])
   const cursor = history.at(-1)
@@ -47,8 +52,6 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
   const next = query.data?.nextCursor
   const sections = new Map([[category.id, category]])
   const rows = query.data?.items.filter(row => sectionIdOf(row) === category.id) ?? []
-  const wip = category.values.kind === 'person' && category.ruleStates?.kind?.visible !== false &&
-    category.ruleStates?.requiresPresence?.visible !== false && category.values.requiresPresence === false
   function refresh() {
     void query.refetch()
     if (wip && view !== 'list') void client.invalidateQueries({ queryKey: ['crm', 'planning', 'role-tasks', subject] })
@@ -64,15 +67,16 @@ export default function ResourceCategoryView({ dark, csrfToken, category, open, 
       onClick={() => open('ResourceSection', category.id)} />
   </>
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
+  const inset = view === 'list' ? 'shell-list' : 'shell-inset shell-inset-top'
   const calendarBar = view !== 'list' && rows.length > 0
   return <Tabs.Root value={view} onValueChange={value => change(categoryView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" calendarRef={calendarBar ? setToolbar : undefined} label={categoryName(category)} reveal={view} tools={tools} endActions={createAction}>
       <ViewTab active={view === 'list'} value="list" name={t('list')} icon={IconList} />
-      <ViewTab active={view === 'timeline'} value="timeline" name={label('timeline')} icon={IconChartGantt} />
-      <ViewTab active={view === 'calendar'} value="calendar" name={t('calendar')} icon={IconCalendar} />
+      {scheduling && <ViewTab active={view === 'timeline'} value="timeline" name={label('timeline')} icon={IconChartGantt} />}
+      {scheduling && <ViewTab active={view === 'calendar'} value="calendar" name={t('calendar')} icon={IconCalendar} />}
     </ViewTabList>
-    <Tabs.Panel value={view} className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col gap-2">
+    <Tabs.Panel value={view} className={`${inset} flex min-h-0 flex-1 flex-col gap-2`}>
       <CalendarToolbarContext value={calendarBar ? toolbar : undefined}>
         {query.isError ? <Alert tone="error" title={problem(query.error)} dark={dark} /> :
           query.isPending ? <ShellLoading>{label('loading')}</ShellLoading> :

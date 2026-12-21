@@ -12,6 +12,16 @@ import (
 // Common object settings are available before the first field exists. Other
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
+	"openCard":              {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"createCard":            {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"openRelatedCard":       {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"createRelatedCard":     {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"openCalendarCard":      {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"createCalendarCard":    {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"openBoardCard":         {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"createBoardCard":       {Kind: "text", Choices: []string{"panel", "dialog"}},
+	"assigneeEnabled":       {Kind: "boolean"},
+	"groupEnabled":          {Kind: "boolean"},
 	"tasksEnabled":          {Kind: "boolean"},
 	"historyEnabled":        {Kind: "boolean"},
 	"priorityEnabled":       {Kind: "boolean"},
@@ -42,6 +52,7 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"showNavigation": {Kind: "boolean"},
 	"description":    {Kind: "text"},
 	"titleField":     {Kind: "text"},
+	"searchFields":   {Kind: "textList"},
 	"implicitName":   {Kind: "boolean"},
 }
 
@@ -208,7 +219,7 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 		if !c.ObjectSetting(object, "/settings/"+name).Visible {
 			continue
 		}
-		if objectFieldSetting(name) {
+		if objectFieldSetting(name) || name == "searchFields" {
 			for _, key := range slices.Sorted(maps.Keys(o.Fields)) {
 				if c.listedFieldAccess(object, key).Visible && c.canBindObjectField(object, name, key, "") {
 					decl.Choices = append(decl.Choices, key)

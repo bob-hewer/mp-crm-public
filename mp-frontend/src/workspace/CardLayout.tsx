@@ -4,6 +4,7 @@ import { IconGripVertical, IconLayoutDashboard } from '@tabler/icons-react'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { displayAttributes } from './display-path'
 import { type RecordRequestError, type DraftNode, type RecordProjection } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { CardSection, type SectionDisclosure, type SectionEdit } from '../ui/card/CardSection'
@@ -21,7 +22,7 @@ import { useInputLabels } from './input-labels'
 import { useFieldDisplay } from './field-display'
 import { useRelatedFields } from './useRelationColumns'
 import {
-  cardFieldSchema, describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, layoutFields, priorityKey, type Layout,
+  cardFieldSchema, describeLayout, descriptionKey, disabledPriorityKey, fieldVisible, primaryChecklistKey, label, layoutFields, priorityKey, taskRequests, type Layout,
 } from './schema'
 import {
   CardSectionsContext, canDropInRow, canSwap, dropInRow, eligible, layoutPath, layoutQuery, layoutTabs, layoutTitle, reorderLayoutTabs, placementId,
@@ -46,8 +47,11 @@ import { LayoutFieldContent, LayoutFieldDrag, useFieldHover } from './LayoutFiel
 import { Activity, useActivityCounts } from './Activity'
 import { CardActionWidget } from './CardActionWidget'
 import { taskFieldSchema } from './task-fields'
+import { useBookingAccess } from './useBookingAccess'
+import { bookingBoard, useBoardResources } from './useBoardResources'
 import { useTaskContexts } from './task-context-model'
 import { useCardDisplay } from './useCardRelations'
+import { UserAccess, UserMembership } from './UserAccess'
 
 type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts' | 'onDraftPreview' | 'taskPlacement'> & {
   member?: { source: NonNullable<RecordInputProps['candidateSource']>; pending: boolean; inverse?: string; owner: RecordProjection }
@@ -58,6 +62,7 @@ type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange'
   onLayoutChange?: (dirty: boolean) => void
   onRelatedFieldsChange?: (selection: string) => void
   timingFields?: ReadonlySet<string>
+  taskOwner?: string
   tasksEnabled?: boolean
   historyEnabled?: boolean
   disabled?: boolean; publishing?: (busy: boolean) => void; focusComments?: string; stages?: ReactNode
@@ -94,7 +99,10 @@ export function CardLayout(props: Props) {
   return <CardLayoutContent {...props} source={source} />
 }
 
-export function CardLayoutContent({ source, ...props }: Props & { source: ReturnType<typeof useCardLayoutSource> }) {
+export function CardLayoutContent({ source, fieldRef: bind, ...props }: Props & {
+  source: ReturnType<typeof useCardLayoutSource>
+  fieldRef?: (name: string, attributes: string[]) => (node: HTMLElement | null) => void
+}) {
   const session = useLayoutSession(props)
   const counts = useActivityCounts(props)
   const { dark, schema: local, csrfToken, admin, editing: mode, configure, row, version, writable, issues, onRelatedFieldsChange } = props
@@ -154,8 +162,8 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   // An imported workspace can differ from the linked record. A missing
   // scope on an existing row may also mean that its list is unreadable.
   const location = contextPages?.[0].scope
-  const crmObject = !listId && location?.startsWith('crm:') ? location.slice(4) : undefined
-  const inbox = !listId && (!version || location === 'inbox')
+  const crmObject = props.taskOwner ?? (!listId && location?.startsWith('crm:') ? location.slice(4) : undefined)
+  const inbox = !listId && !crmObject && (!version || location === 'inbox')
   const displaySchema = useMemo(() => {
     const fields = taskFieldSchema(local, { listId, boardId, crmObject, inbox })
     return variant === 'compact' ? cardFieldSchema(fields, i18n.locale) : fields
@@ -170,6 +178,9 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   const selection = selectedPaths.join(',')
   useLayoutEffect(() => onRelatedFieldsChange?.(selection), [onRelatedFieldsChange, selection])
   const editing = !!copy
+  const canBook = useBookingAccess()
+  const booking = useBoardResources(local.object === 'Task' && version && canBook && !editing ? bookingBoard(row) : undefined, csrfToken)
+  const showResources = editing || canBook && booking.ids.size > 0
   useLayoutEffect(() => {
     if (!editing) setDragging(undefined)
   }, [editing, path])
@@ -192,7 +203,8 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     row.ruleStates?.[selector]?.visible !== false
   const chosenPipeline = schema.pipelines?.find(item => selector && item.key === row.values[selector]) ?? primary
   function visible(name: string) {
-    if (name === selector || name === primary?.field) return false
+    if (props.taskOwner && (name === 'list' || name === 'parentTask')) return false
+    if (name === selector || name === primary?.field || local.object === 'Task' && !showResources && taskRequests.includes(name)) return false
     const field = schema.fields[name]
     return field && !field.componentOnly && !field.schedule && row.ruleStates?.[name.split('.', 1)[0]]?.visible !== false && fieldVisible(field, variant)
   }
@@ -236,7 +248,14 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     tasks: showTasks && !task,
     files: !!version && !counts.filesDenied,
     history: !!version && props.historyEnabled !== false,
-  }, t)
+  }, t).filter(page => {
+    if (!task || showResources || page.service) return true
+    const tab = layout[page.index]
+    if (tab.titleKey !== 'resources' && !tab.groups.some(group => group.widget === 'resources')) return true
+    return tab.groups.some(group => group.widget === 'fields'
+      ? group.rows.some(keys => keys.some(key => !taskRequests.includes(key)))
+      : group.widget !== 'resources')
+  })
   const invalid = new Set(revealedFields && !editing ? revealedFields.split(',').filter(visible) : [])
   const hasError = (group: Layout[number]['groups'][number]) => group.rows.some(keys => keys.some(key => invalid.has(key)))
   const errorTab = invalid.size ? layout.findIndex(page => page.groups.some(hasError)) : -1
@@ -335,7 +354,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     if (!editing) return
     const source = kind === 'main' && !main ? withMainBlock(layout) : layout
     const s = layout[location.tab].groups[location.group].section ?? 0
-    return <LayoutTools dark={dark} csrfToken={csrfToken} schema={schema}
+    return <LayoutTools creation={session.creation} dark={dark} csrfToken={csrfToken} schema={schema}
       key={kind + ':' + location.tab} caption={caption} kind={kind}
       location={location} layout={source} main={main || kind === 'main'} capacity={capacity}
       order={kind === 'section' ? { position: sortable.findIndex(item => item.s === s), length: sortable.length,
@@ -401,8 +420,12 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
   const tagAdd = tagField && layout.some(page => page.groups.some(group => group.settings?.[tagField]?.allowAdd === false))
     ? false : undefined
   const priority = disabledPriorityKey(schema) ?? priorityKey(schema)
+  const userCard = !!version && schema.object === 'User' && !editing
+  const editMembership = (name: string) => userCard && admin && row.values.userType !== 'system' &&
+    (name === 'roles' || name === 'groups') && visible(name) && fieldVisible(schema.fields[name], 'inlineEditable') &&
+    row.ruleStates?.[name]?.editable !== false
   function outsideBody(name: string) {
-    return name === tagField || name === priority || name === description || name === checklist
+    return name === tagField || name === priority || name === description || name === checklist || editMembership(name)
   }
   function visibleBodyField(name: string) {
     return !outsideBody(name) && visible(name)
@@ -411,6 +434,9 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     const groups = sectionGroups(tab, s).filter(g => visibleWidget(tab.groups[g]))
     return groups.length ? [{ section, s, groups }] : []
   })
+  // A standalone relation owns its whole disclosure, even while collapsed.
+  const relationSections = new Map(bodySections.filter(({ groups }) => groups.length === 1)
+    .map(({ groups: [g] }) => [g, singleRelation(tab.groups[g])]))
   const sortable = bodySections.filter(({ s }) => !(main && index === 0 && s === 0))
   const heading = (title && display(schema.fields[title], row.values, title)) || (version ? schema.object : t('new'))
   const copyLabels = { copy: input('copyField'), copied: input('fieldCopied'), failed: input('fieldCopyFailed') }
@@ -428,6 +454,9 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       return field.multiple ? [path] : field.attributes.map(attr => attr.key)
     })
     return { title, fields, attributes: attributes.map(key => key.slice(name.length + 1)) }
+  }
+  function fieldRef(name: string) {
+    return bind?.(name, displayAttributes(name, schema.fields[name]))
   }
   function renderField(name: string, cell?: { tab: number; group: number; row: number; dimensions?: TileDimensions },
     slot?: 'main' | 'tags' | 'editor' | 'checklist', heading?: RecordInputProps['relationSection']) {
@@ -450,7 +479,8 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       sectionKind(layout[cell.tab], group.section ?? 0) === 'table'
     const placement = cell && slot !== 'editor' && group && !dedicatedTable ? { tab: cell.tab, group: cell.group, row: cell.row, field: name } : undefined
     const configurable = editing && placement && group && eligible(schema, group, name)
-    return <div key={name} data-placement={name} data-placement-id={placement && placementId(placement)}
+    return <div key={name} ref={cell?.tab === index && relationSections.get(cell.group) === name ? undefined : fieldRef(name)}
+      data-placement={name} data-placement-id={placement && placementId(placement)}
       className={'relative min-w-0 ' + (dimensions ? '@min-[480px]/widget:col-[span_var(--tile-units)] ' : '') +
         (dedicatedTable ? 'w-full ' : '') +
         (configurable && !relationBlock(group) && !dragging
@@ -478,8 +508,8 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
                 })
                 apply(next, index)
               } : undefined}
-              createMember={field.relation && options?.allowAdd !== false ? target => creation.command(name, target) : undefined}
-              onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, id)?.open() : undefined}
+              createMember={field.relation && options?.allowAdd !== false ? (target, choices) => creation.command(name, target, choices) : undefined}
+              onEditMember={props.onPatchMember ? (target, id) => creation.command(name, target, [target], id)?.open() : undefined}
               relationView={asLine && (field.relation === 'many' || field.relation === 'parents') ? 'tags' :
                 options?.relationView ?? (group?.widget === 'relations' ? 'rows' : undefined)}
               field={!version || writable ? field : { ...field, update: false }} {...feedback} />
@@ -487,7 +517,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
         </CardFieldSlot>}
       </LayoutFieldContent>
       {configurable && <>
-        <LayoutFieldActions dark={dark} csrfToken={csrfToken} schema={schema} location={placement} main={main}
+        <LayoutFieldActions creation={session.creation} dark={dark} csrfToken={csrfToken} schema={schema} location={placement} main={main}
           layout={layout} caption={label(name, field)} apply={next => apply(next, index)} />
         {!relationBlock(group) && <LayoutLayer dark={dark} caption={label(name, field)} linearGrip={linear}
           accepts={source => linear ? canAppend(layout, source, placement, schema) : canSwap(layout, source, placement, schema)}
@@ -524,6 +554,14 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       }
       if (rowFields.length) rows.push(fieldRow(0, 0, r, rowFields))
     }
+  }
+  if (userCard) {
+    for (const name of ['roles', 'groups'] as const) {
+      if (editMembership(name)) fields.push(<div key={name} ref={fieldRef(name)}>
+        <UserMembership {...props} name={name} caption={label(name, schema.fields[name])} />
+      </div>)
+    }
+    fields.push(<UserAccess key={row.id} {...props} />)
   }
   function widgetOrder(page: number, g: number) {
     const tab = layout[page]
@@ -579,6 +617,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     </FieldSet>
   }
   function visibleWidget(group: Layout[number]['groups'][number]) {
+    if (group.widget === 'resources' && !showResources) return false
     if (group.widget === 'subtasks' && !showTasks && !editing) return false
     if (activityWidget(group.widget) || main && group === first) return false
     // A record rule can hide every value without hiding the section or
@@ -635,10 +674,10 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
       </FieldSet> : group.widget === 'subtasks' ?
         showTasks ? <div data-widget="tasks" className="min-w-0 p-1.25"><Activity {...props} id={row.id} widget="tasks" /></div> : null :
       group.widget === 'resources' ? <div className="grid min-w-0 gap-2 p-1">
-        {version ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+        {version && !editing ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <TaskResources dark={dark} csrfToken={csrfToken} task={{ ...row, version }}
             writable={writable} pending={props.disabled} />
-        </Suspense> : <p className="text-sm text-muted">{t('saveFirst')}</p>}
+        </Suspense> : <p className="text-sm text-muted">{t(editing ? 'resources' : 'saveFirst')}</p>}
       </div> : <div>{!version ? <p className="p-2 text-sm text-muted">{t('saveFirst')}</p> :
         group.widget === 'analytics' ? analytics && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <CardAnalyticsWidget widget={analytics} object={schema.object} id={row.id}
@@ -752,7 +791,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
               // beside the section disclosure. Shared sections keep local toolbars.
               const group = tab.groups[anchor]
               const special = sectionKind(tab, s)
-              const relation = groups.length === 1 && singleRelation(group)
+              const relation = relationSections.get(anchor)
               const table = relation && group.settings?.[relation]?.relationView === 'table'
               const fallback = t('section') + ' ' + (s + 1)
               const empty = groups.length === 1 && isTileRow(group) && !group.rows.length
@@ -767,7 +806,7 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
                 {groups.map(g => renderWidget(g, relation ? heading : undefined))}
                 {special === 'ordinary' && nextRow(index, anchor, false)}
               </div>
-              return <div key={anchor} data-layout-section={s} data-section-kind={special} className="relative min-w-0">
+              return <div key={anchor} ref={relation ? fieldRef(relation) : undefined} data-layout-section={s} data-section-kind={special} className="relative min-w-0">
                 {!heading && edit && <div className="absolute end-7 top-0 z-10 flex items-center">{edit.menu}</div>}
                 {!heading && menu && <div className="flex justify-end">{menu}</div>}
                 {heading && !table ? <CardSection {...heading} dark={dark} actions={menu}>{content}</CardSection> : content}
@@ -782,6 +821,6 @@ export function CardLayoutContent({ source, ...props }: Props & { source: Return
     </DragDropProvider>
     {editing && dialog && <SectionDialog dark={dark} csrfToken={csrfToken} schema={schema} layout={layout} tab={index}
       kind={dialog} close={() => openDialog(undefined)} add={finishSection} />}
-    {creation.dialog}
+    {creation.card}
   </div>
 }

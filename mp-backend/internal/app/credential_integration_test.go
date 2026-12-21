@@ -43,6 +43,9 @@ func TestBrowserCredentialLifecycle(t *testing.T) {
 		URL                string
 		Name, Email, Login string
 		Field              string
+		Administrator      bool
+		ACLRevision        int64
+		Error              string
 		cookie             *http.Cookie
 	}
 	call := func(who auth, method, path, body string, want int) auth {
@@ -137,6 +140,35 @@ func TestBrowserCredentialLifecycle(t *testing.T) {
 		t.Fatal("incomplete invited profile")
 	}
 	path := "/admin/iam/accounts/" + id
+	statusPath := path + "/administrator"
+	state := call(admin, "GET", statusPath, "", 200)
+	if state.Administrator || state.ACLRevision < 1 {
+		t.Fatal("newly invited user has unexpected grants")
+	}
+	change := func(on bool, revision int64) string {
+		body, _ := json.Marshal(map[string]any{"administrator": on, "aclRevision": revision})
+		return string(body)
+	}
+	self := "/admin/iam/accounts/" + admin.SubjectID + "/administrator"
+	if call(admin, "PUT", self, change(false, state.ACLRevision), 409).Error != "last_administrator" {
+		t.Fatal("expected the last administrator warning")
+	}
+	promotion := change(true, state.ACLRevision)
+	call(member, "GET", statusPath, "", 403)
+	call(member, "PUT", statusPath, promotion, 403)
+	call(auth{cookie: admin.cookie}, "PUT", statusPath, promotion, 403)
+	call(admin, "PUT", statusPath, `{"administrator":true}`, 400)
+	call(admin, "PUT", statusPath, promotion, 204)
+	promoted := call(member, "GET", statusPath, "", 200)
+	if !promoted.Administrator || promoted.ACLRevision <= state.ACLRevision {
+		t.Fatal("existing session did not gain administrator rights")
+	}
+	call(admin, "PUT", statusPath, change(false, state.ACLRevision), 409)
+	call(member, "PUT", statusPath, change(false, promoted.ACLRevision), 204)
+	call(member, "GET", statusPath, "", 403)
+	if call(admin, "GET", statusPath, "", 200).Administrator {
+		t.Fatal("revoked status remained visible")
+	}
 	call(auth{cookie: admin.cookie}, "POST", path+"/block", `{"blocked":true}`, 403)
 	call(member, "POST", "/admin/iam/accounts/"+admin.SubjectID+"/password-reset", "", 403)
 	call(admin, "POST", path+"/block", `{"blocked":true}`, 204)

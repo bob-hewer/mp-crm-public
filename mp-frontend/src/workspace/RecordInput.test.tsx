@@ -165,6 +165,36 @@ it('preserves readable formatting without exposing edits when description is loc
   expect(screen.queryByRole('textbox')).toBeNull()
 })
 
+it('uses the field phone region only while it is available and keeps other numbers editable', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  const phone = { ...office, type: 'phone', attributes: [office.attributes[1]], settings: { label: 'Office', defaultCountry: 'KZ' } }
+  const view = (availableCountries: string[]) => <PreferencesContext value={resolvePreferences({
+    canManage: false, workspace: { revision: 1, formatVersion: 1, values: { availableCountries, defaultCountry: 'RU' } },
+    personal: { revision: 0, values: {} },
+  })}>
+    <FieldSet locale="en" copy={copy}>
+      <RecordInput {...props} name="office" field={phone} row={{ ...row, values: {} }} mode="create" onChange={change} />
+    </FieldSet>
+  </PreferencesContext>
+  const { rerender } = render(view([]))
+  const input = screen.getByRole('textbox', { name: 'Office' })
+  await user.click(input)
+  const country = screen.getByRole('combobox', { name: 'Country' })
+  expect(country).toHaveAttribute('aria-description', 'Kazakhstan +7')
+  rerender(view(['RU', 'DE']))
+  expect(country).toHaveAttribute('aria-description', 'Russia +7')
+  expect(change).not.toHaveBeenCalled()
+  await user.type(input, '+77771234567')
+  expect(country).toHaveAttribute('aria-description', 'Kazakhstan +7')
+  expect(change).toHaveBeenLastCalledWith({ officeValue: '+77771234567' })
+  await user.click(country)
+  expect(screen.getAllByRole('option')).toHaveLength(2)
+  expect(screen.queryByRole('option', { name: 'Kazakhstan +7' })).toBeNull()
+  await user.click(screen.getByRole('option', { name: 'Germany +49' }))
+  expect(country).toHaveTextContent('+49')
+})
+
 it('keeps phone display blank until there are subscriber digits and restores the default country on focus', async () => {
   const user = userEvent.setup()
   const change = vi.fn()
@@ -241,6 +271,25 @@ it('keeps URL display links and editing separate, including after Escape', async
     rerender(renderUrl(raw, false))
     expect(screen.queryByRole('link')).toBeNull()
   }
+})
+
+it.each(['contact', 'multi_contact', 'multi_phone'])('limits the %s phone picker without hiding saved digits', async type => {
+  const user = userEvent.setup()
+  const phone = '+33123456789'
+  const values: RecordValues = type === 'contact' ? { officeKind: 'phone', officeValue: phone, officeLabel: '' } :
+    { office: type === 'multi_phone' ? [phone] : [{ kind: 'phone', value: phone, label: '' }] }
+  const field = { ...office, type, multiple: type !== 'contact', attributes: type === 'multi_phone' ? [office.attributes[1]] : office.attributes }
+  render(<PreferencesContext value={{ ...resolvePreferences(), availableCountries: ['DE'], displayFormat: 'compact' }}>
+    <FieldSet locale="en" copy={copy}>
+      <RecordInput {...props} name="office" field={field} row={{ ...row, values }} mode="create" />
+    </FieldSet>
+  </PreferencesContext>)
+  await user.click(screen.getByDisplayValue(phone))
+  const country = screen.getAllByRole('combobox', { name: 'Country' })[0]
+  expect(country).toHaveAttribute('aria-description', 'France +33')
+  await user.click(country)
+  expect(screen.getAllByRole('option')).toHaveLength(1)
+  expect(screen.getByRole('option', { name: 'Germany +49' })).toBeVisible()
 })
 
 it('shows contact labels and applies the field or account phone format without exposing kind codes', () => {
@@ -485,15 +534,15 @@ it('guards the card from blur through the last queued save and notifies the owne
   expect(pending).not.toHaveBeenCalled()
   edit('12')
   fireEvent.blur(input)
-  expect(pending.mock.calls).toEqual([[true]])
+  expect(pending.mock.calls).toEqual([['field']])
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
   edit('13')
   commit()
   first(Response.json({ id, version: 5, values: { amount: '12', unit: 'EUR' } }))
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
-  expect(pending.mock.calls).toEqual([[true]])
+  expect(pending.mock.calls).toEqual([['field']])
   second(Response.json({ error: 'conflict' }, { status: 409 }))
-  await waitFor(() => expect(pending.mock.calls).toEqual([[true], [false]]))
+  await waitFor(() => expect(pending.mock.calls).toEqual([['field'], [false]]))
   expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 409 }))
   expect(input).toHaveValue('13')
 })
@@ -513,7 +562,7 @@ it.each(['granted', 'denied', 'changed', 'switched'])('holds the next field for 
   edit('12')
   rerender(view('checking', { ...row, version: 5 }))
   commit()
-  expect(pending).toHaveBeenLastCalledWith(true)
+  expect(pending).toHaveBeenLastCalledWith('field')
   expect(failed).not.toHaveBeenCalled()
   expect(fetch).not.toHaveBeenCalled()
   expect(screen.getByRole('textbox')).toHaveValue('12')
@@ -550,6 +599,40 @@ it('accepts safe integer input as a number, including zero, without truncating o
   edit('9007199254740992')
   expect(invalid).toHaveBeenLastCalledWith('price', expect.any(String))
   expect(screen.getByRole('textbox')).toHaveValue('9007199254740992')
+})
+
+it('prefers an available field currency over the shared default only when a new amount is entered', async () => {
+  const change = vi.fn()
+  const view = (availableCurrencies: string[]) => <PreferencesContext value={{
+    ...resolvePreferences(), availableCurrencies, defaultCurrency: 'USD',
+  }}>
+    <RecordInput {...props} field={{ ...field, settings: { ...field.settings, defaultCurrency: 'EUR' } }}
+      row={{ ...row, values: {} }} mode="create" onChange={change} />
+  </PreferencesContext>
+  const { rerender } = render(view([]))
+  const unit = screen.getByRole('combobox')
+  expect(unit).toHaveTextContent('€')
+  rerender(view(['KZT', 'USD']))
+  expect(unit).toHaveTextContent('$')
+  expect(change).not.toHaveBeenCalled()
+  edit('32.01')
+  expect(change).toHaveBeenLastCalledWith({ amount: '32.01', unit: 'USD' })
+  await userEvent.click(unit)
+  expect(screen.getAllByRole('option')).toHaveLength(2)
+  await userEvent.click(screen.getByRole('option', { name: /KZT/ }))
+  expect(change).toHaveBeenLastCalledWith({ amount: '32.01', unit: 'KZT' })
+})
+
+it('retains a fixed currency outside the selection without offering an invalid replacement', () => {
+  const change = vi.fn()
+  render(<PreferencesContext value={{ ...resolvePreferences(), availableCurrencies: ['USD'], defaultCurrency: 'USD' }}>
+    <RecordInput {...props} field={{ ...field, settings: { ...field.settings, currency: 'EUR' } }}
+      row={{ ...row, values: {} }} mode="create" onChange={change} />
+  </PreferencesContext>)
+  expect(screen.getByRole('combobox')).toBeDisabled()
+  expect(screen.getByRole('combobox')).toHaveTextContent('€')
+  edit('8.95')
+  expect(change).toHaveBeenLastCalledWith({ amount: '8.95', unit: 'EUR' })
 })
 
 it('does not edit a hidden currency unit or an administrator-defined additional role', () => {

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { canGroupBoard, creationTypes, normalizeViewBindings } from './builder-model'
+import { canGroupBoard, creationTypes, fieldProblem, newField, normalizeViewBindings } from './builder-model'
 
 it('preserves saved single-choice Kanban bindings, including extensible catalogs', () => {
   expect(canGroupBoard({ type: 'boolean' })).toBe(false)
@@ -8,13 +8,13 @@ it('preserves saved single-choice Kanban bindings, including extensible catalogs
   expect(canGroupBoard({ type: 'enum' })).toBe(true)
 })
 
-it('drops incompatible field bindings on disabled views and keeps the remaining dates', () => {
+it('keeps calendar bindings when archived fields are absent from the active view', () => {
   const fields = { phase: { type: 'multi_enum' },
     from: { type: 'datetime', settings: { archived: true } }, due: { type: 'datetime' } }
   const settings = { kanbanEnabled: false, kanbanField: 'phase', kanbanCreateInOptions: ['a'],
     calendarEnabled: false, scheduleStartField: 'from', taskDeadlineField: 'due' }
   normalizeViewBindings({ fields, settings })
-  expect(settings).toEqual({ kanbanEnabled: false, calendarEnabled: false, taskDeadlineField: 'due' })
+  expect(settings).toEqual({ kanbanEnabled: false, calendarEnabled: false, scheduleStartField: 'from', taskDeadlineField: 'due' })
 })
 
 it('groups related field types and keeps contact channels and links out of Add field', () => {
@@ -25,4 +25,11 @@ it('groups related field types and keeps contact channels and links out of Add f
     'phone', 'multi_phone', 'url', 'multi_url', 'enum', 'multi_enum'])
   expect(creationTypes(types, true)).toEqual(['relation', 'relation_many', 'parent'])
   expect(creationTypes([{ key: 'checklist', instanceOpen: false }], false)).toEqual([])
+})
+
+it('reserves all standard calendar fields before a custom field can enter the draft', () => {
+  for (const key of ['scheduleStart', 'scheduleEnd', 'scheduleDuration', 'scheduleAllDay', 'scheduleDeadline']) {
+    const field = { ...newField(), key, label: 'Meeting' }
+    expect(fieldProblem(field, [], new Set(), new Map())).toBe('reservedField')
+  }
 })

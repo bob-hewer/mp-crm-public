@@ -24,7 +24,7 @@ func TestRecordPermissionsRequireModuleAndObject(t *testing.T) {
 			t.Fatal(err)
 		}
 		for object, want := range map[string]bool{
-			"Invoice": mode.crm, "Task": mode.tasks, "TaskFolder": mode.tasks,
+			"Invoice": mode.crm, "Task": mode.tasks, "TaskFolder": mode.tasks, "TaskList": mode.tasks,
 			"Booking": mode.tasks, "PlanningResource": mode.tasks, "ResourceSection": mode.tasks, "User": true,
 		} {
 			d, ok := c.RecordPermissions(object, access.Membership{Roles: map[string]bool{GeneralRoleID: true, roleKey: true}})

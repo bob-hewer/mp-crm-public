@@ -108,6 +108,7 @@ function PipelineForm({ dark, object, definition, catalogs, onChange, close, cho
   }
   const dirty = useDialogChanges(field, name, key, selected)
   return <SettingsDialog dark={dark} title={title} onClose={close} dirty={dirty} cancelLabel={t('cancel')}
+    onSave={apply} saveDisabled={!valid}
     actions={<ButtonControl label={t('apply')} appearance={primary} disabled={!valid} onClick={apply} />}>
     {!item && unused.length > 0 && <Choice dark={dark} label={t('title')} value={selected}
       items={canAppend ? ['$new', ...unused] : unused}

@@ -1,11 +1,47 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 12,
+  "RevisionVersion": 15,
   "visible": true,
   "open": true,
   "addFields": true,
   "addRelations": true,
   "settings": {
+    "/settings/openCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/createCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/openRelatedCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/createRelatedCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/openCalendarCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/createCalendarCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/openBoardCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/createBoardCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/searchFields": {
+      "visible": true,
+      "editable": true
+    },
     "/settings/taskFieldScopes": {
       "visible": true,
       "editable": true

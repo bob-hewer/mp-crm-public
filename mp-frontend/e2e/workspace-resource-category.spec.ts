@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import { expectListFit } from './workspace-fixture'
 
 const actions = ['read', 'update', 'create', 'relate', 'delete']
 const views = { items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: false }
@@ -89,7 +90,7 @@ test('resource section cards create a person category and edit work mode without
   })
   await page.goto('/crm/ResourceSection')
   await page.getByRole('button', { name: 'New record' }).click()
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole('dialog', { name: 'Record' }).or(page.getByRole('region', { name: 'Record' }))
   const title = card.locator('[data-card-title]').getByRole('textbox')
   await title.fill('Editors')
   const mode = card.getByRole('combobox', { name: 'Work mode' })
@@ -99,10 +100,10 @@ test('resource section cards create a person category and edit work mode without
   await expect(mode).toHaveText('Both modes')
   await mode.click()
   await page.getByRole('option', { name: /Long-running work/ }).click()
-  await card.getByRole('button', { name: 'Create record' }).click()
+  await card.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page).toHaveURL(new RegExp('/ResourceSection/record/' + id))
   await expect.poll(() => menuVersions.has(1)).toBe(true)
-  await expect(card.getByRole('button', { name: 'Create record' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
   await expect(mode).toHaveText(/Long-running work/)
   await mode.click()
   await page.getByRole('option', { name: 'Presence required' }).click()
@@ -129,7 +130,7 @@ for (const wip of [false, true]) test('category list, timeline and calendar stay
     id, version: 1, values: { sectionId, name, kind, capacity: 1, taskWipLimit: 2 },
     relationAccess: { section: { canOpen: true } },
   })
-  const objects = ['ResourceSection', 'PlanningResource', 'Task']
+  const objects = ['ResourceSection', 'PlanningResource', 'Task', ...(wip ? [] : ['Booking', 'Occupancy'])]
   const requests: string[] = []
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   await page.route(/\/api\/web\/records(\/.*)?$/, async route => {
@@ -174,10 +175,15 @@ for (const wip of [false, true]) test('category list, timeline and calendar stay
   await expect(page.getByRole('button', { name: 'Second', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Previous resources' }).click()
   await expect(first).toBeVisible()
+  await page.setViewportSize({ width: 1650, height: 900 })
+  await expectListFit(page.locator('[data-shell=views]'), page.getByRole('listitem').filter({ has: first }))
   for (const name of ['Timeline', 'Calendar']) {
     const count = requests.length
     await page.getByRole('tab', { name, exact: true }).click()
     await expect.poll(() => requests.length).toBeGreaterThan(count)
+    const calendar = page.getByRole('tabpanel').locator('.crm-calendar')
+    await expect(calendar).toBeVisible()
+    expect((await calendar.boundingBox())!.width).toBeGreaterThan(960)
     await expect(page.getByText('Foreign')).toHaveCount(0)
     if (wip) await expect(page.getByText('Mixing', { exact: true }).first()).toBeVisible()
   }
@@ -242,8 +248,9 @@ test('creating a resource in a category preselects the type and the category wit
   expect(patch).toMatchObject({ sectionId: category, kind: 'place', capacity: 1 })
   expect(patch).not.toHaveProperty('wipLimit')
   await page.locator('[data-card-title]').getByRole('textbox').fill('Studio A')
-  await page.getByRole('button', { name: 'Create record' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page).toHaveURL('/crm/PlanningResource/record/' + member)
+  await expect(page.getByRole('region', { name: 'Record', exact: true })).toBeVisible()
   await page.goBack()
   await expect(page.getByRole('button', { name: 'Studio A', exact: true })).toBeVisible()
   await expect(page.getByText('Concurrent bookings · 3')).toBeVisible()

@@ -6,15 +6,18 @@ import { useState } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import type { RecordRow } from '../records'
+import { createRecordPatcher, type RecordRow } from '../records'
 import { FieldSet } from '../ui/field-presentation'
+import { useLiveHighlight } from '../ui/live-highlight'
 import { LiveRecordTable } from '../ui/records/LiveRecordTable'
 import { LayoutActions, LayoutCommandsProvider, LayoutSettings } from './layout-commands'
 import { CardLayout } from './CardLayout'
 import { RecordList } from './RecordList'
 import { listGroupFields, listGrouping, listModel, listProjection } from './list-model'
 import { ListLine } from './ListLine'
-import { cardEntry, recordOpening, useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
+import { cardEntry, recordOpening } from './card-navigation'
+import { taskPlan } from './task-model'
+import { useWorkspacePreferences, type WorkspaceSnapshot } from './preferences'
 import { automaticTabs, columnTotal, galleryImage, mergeVisibleOrder, parentFields, publishedViewSettings, shareableSettings, tabOrder, tableMeasures,
   resolvePrimaryBoard, taskBoardViewKey, usePersonalDocument, useViewSettings } from './record-view-settings'
 import { WorkspaceStorageContext, workspaceStorage } from './workspace-state'
@@ -34,27 +37,34 @@ const data = { canCreatePersonal: true, canCreateShared: false, items: [personal
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('resolves published card hosts by source and operation while retaining the default link behavior', () => {
-  const settings: WorkspaceSnapshot = {
-    workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': {
-      table: { view: 'expanded', create: 'dialog' }, calendar: { view: 'dialog' }, board: { view: 'panel' },
-      direct: { view: 'dialog' }, relation: { view: 'panel' }, search: { view: 'expanded' }, notification: { view: 'dialog' },
-    } } },
-    personal: { revision: 0, values: { 'recordOpening.Order': { table: { view: 'panel' } } } }, canManage: false,
+it('uses the target object policy for every direct entry and for linked records', () => {
+  const target = { openCard: 'dialog', createCard: 'panel', openRelatedCard: 'panel', createRelatedCard: 'dialog' } as const
+  for (const source of ['table', 'other', 'taskList', 'search', 'notification', 'direct'] as const) {
+    expect(recordOpening(target, cardEntry(source), false)).toMatchObject({ mode: 'dialog', back: true })
+    expect(recordOpening(target, cardEntry(source), true)).toMatchObject({ mode: 'panel', back: false })
   }
-  const open = (state: unknown, draft = false) => recordOpening(settings, 'Order', state, draft)
-  expect(open(cardEntry('table')).mode).toBe('expanded')
-  expect(open(cardEntry('table'), true)).toMatchObject({ mode: 'dialog', back: true })
-  expect(open(cardEntry('calendar', false))).toMatchObject({ mode: 'dialog', back: false })
-  expect(open(cardEntry('board')).mode).toBe('panel')
-  expect(open(cardEntry('relation'))).toMatchObject({ mode: 'panel', back: true })
-  expect(open(cardEntry('search')).mode).toBe('expanded')
-  expect(open(cardEntry('notification')).mode).toBe('dialog')
-  expect(open(cardEntry('other')).mode).toBe('panel')
-  expect(open(null)).toMatchObject({ mode: 'dialog', back: false })
-  expect(recordOpening(settings, 'Invoice', cardEntry('relation'), false)).toMatchObject({ mode: 'dialog', back: true })
-  settings.workspace.values['recordOpening.Order'] = { table: { view: 'unavailable' } }
-  expect(open(cardEntry('table')).mode).toBe('panel')
+  expect(recordOpening(target, null, false)).toMatchObject({ mode: 'dialog', back: false })
+  expect(recordOpening(target, cardEntry('relation'), false)).toMatchObject({ mode: 'panel', back: true })
+  expect(recordOpening(target, cardEntry('relation'), true)).toMatchObject({ mode: 'dialog', back: true })
+  expect(recordOpening(undefined, null, false).mode).toBe('panel')
+  expect(recordOpening(undefined, null, true).mode).toBe('dialog')
+  expect(recordOpening(undefined, cardEntry('relation'), false).mode).toBe('dialog')
+  expect(recordOpening(undefined, cardEntry('relation'), true).mode).toBe('dialog')
+})
+
+it('selects the target calendar and Kanban rules independently of direct and linked cards', () => {
+  for (const source of ['calendar', 'board'] as const) {
+    expect(recordOpening(undefined, cardEntry(source), false)).toMatchObject({ mode: 'dialog', back: true })
+    expect(recordOpening(undefined, cardEntry(source), true)).toMatchObject({ mode: 'dialog', back: true })
+  }
+  const target = {
+    openCard: 'panel', createCard: 'panel', openRelatedCard: 'dialog', createRelatedCard: 'dialog',
+    openCalendarCard: 'dialog', createCalendarCard: 'panel', openBoardCard: 'panel', createBoardCard: 'dialog',
+  } as const
+  expect(recordOpening(target, cardEntry('calendar'), false).mode).toBe('dialog')
+  expect(recordOpening(target, cardEntry('calendar'), true).mode).toBe('panel')
+  expect(recordOpening(target, cardEntry('board'), false).mode).toBe('panel')
+  expect(recordOpening(target, cardEntry('board'), true).mode).toBe('dialog')
 })
 
 it('offers only scalar totals permitted by the current schema and preserves the logical column key', () => {
@@ -908,7 +918,13 @@ it('keeps the fields for each aggregate task board separate from its list, named
     await waitFor(() => expect(current.result.current.busy).toBe(false))
     expect(current.result.current.failure).toBeFalsy()
   }
-  const filters = ['all', 'mine', 'today', 'week', 'overdue']
+  act(() => current.result.current.update('task:assignee:' + first, { extra: ['assignee'] }))
+  await waitFor(() => expect(current.result.current.busy).toBe(false))
+  expect(current.result.current.failure).toBeFalsy()
+  act(() => current.result.current.update('task:week:' + first, { extra: ['deadline'] }))
+  await waitFor(() => expect(current.result.current.busy).toBe(false))
+  expect(current.result.current.failure).toBeFalsy()
+  const filters = ['all', 'mine', 'unassigned', 'today', 'week', 'overdue']
   for (const scope of filters) {
     act(() => current.result.current.update(taskBoardViewKey(scope), { groupBy: 'assignee' }))
     await waitFor(() => expect(current.result.current.busy).toBe(false))
@@ -918,7 +934,8 @@ it('keeps the fields for each aggregate task board separate from its list, named
   const next = visit()
   await waitFor(() => expect(next.result.current.tabs).toEqual({
     ...stored, ['task:boards:' + first]: { extra: ['brief'] }, 'task:boards:crm-Deal': { extra: ['price'] },
-    'task:boards:inbox': { extra: ['reference'] },
+    'task:boards:inbox': { extra: ['reference'] }, ['task:assignee:' + first]: { extra: ['assignee'] },
+    ['task:week:' + first]: { extra: ['deadline'] },
     ...Object.fromEntries(filters.map(scope => ['task:boards:' + scope, { groupBy: 'assignee' }])),
   }))
   expect(taskBoardViewKey(first, second)).toBe(second)
@@ -1355,8 +1372,8 @@ function live() {
       const frame = { type: selection === 1 && version === 1 ? 'ready' : 'update', selection, cursor: selection + version, page }
       act(() => this.onmessage?.({ data: JSON.stringify(frame) }))
     }
-    page(selection: number, title: string, nextCursor = '', version = 1, image?: Pick<RecordRow, 'avatar' | 'cover' | 'ruleStates'>) {
-      const row = { version, id: first, values: { name: title }, ...image }
+    page(selection: number, title: string, nextCursor = '', version = 1, data?: Partial<Pick<RecordRow, 'avatar' | 'cover' | 'ruleStates' | 'values'>>) {
+      const row = { version, id: first, values: { name: title }, ...data }
       this.publish(selection, version, { order: [first], items: [row], total: 2, nextCursor })
     }
     window(selection: number, offset: number, count: number, total: number, version = 1) {
@@ -1374,6 +1391,74 @@ function live() {
     return socket
   }
 }
+
+it('keeps a confirmed field quiet when the socket batches it with a later change from another writer', async ({ onTestFinished }) => {
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500)
+  onTestFinished(() => height.mockRestore())
+  const connect = live()
+  const object = 'Order'
+  const csrfToken = 'session'
+  render(<LiveRecordTable object={object} csrfToken={csrfToken} label="Orders" emptyLabel="Empty"
+    columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name }]}
+    viewport={{ height: 500 }} pageSize={50} />)
+  const socket = connect()
+  socket.page(1, 'Initial')
+  const saved = { id: first, version: 2, values: { name: 'Mine' } }
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json(saved)))
+  await createRecordPatcher({ id: first, object, csrfToken, version: 1 })(saved.values)
+  await act(async () => { socket.page(1, 'Mine', '', 3) })
+  expect(screen.getByText('Mine')).not.toHaveAttribute('data-crm-highlight')
+  socket.page(1, 'Remote', '', 4)
+  expect(screen.getByText('Remote')).toHaveAttribute('data-crm-highlight')
+})
+
+it('excludes several local saves from one linked section refresh and detects a different changed member', async () => {
+  const row = { id: 'order', version: 1, values: { people: [first, second].map(id => ({ id, canOpen: true })) } }
+  function Section({ cursor, other }: { cursor: number; other: number }) {
+    const live = { status: 'ready' as const, rows: [row], relationCursors: new Map([['people', cursor]]) }
+    const reads = Promise.resolve(new Map([[first, { before: 1, after: cursor }], [second, { before: 1, after: other }]]))
+    const highlight = useLiveHighlight(live, 'Order', reads)
+    return <section ref={highlight(row, 'people')}>Contacts</section>
+  }
+  const { rerender } = render(<Section cursor={1} other={1} />)
+  async function save(version: number) {
+    const values = { name: 'Mine ' + version }
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ id: first, version: version + 1, values })))
+    await createRecordPatcher({ id: first, object: 'Person', csrfToken: 'session', version })(values)
+  }
+  await save(1)
+  await save(2)
+  await act(async () => rerender(<Section cursor={3} other={1} />))
+  expect(screen.getByText('Contacts')).not.toHaveAttribute('data-crm-highlight')
+  await save(3)
+  await act(async () => rerender(<Section cursor={4} other={2} />))
+  expect(screen.getByText('Contacts')).toHaveAttribute('data-crm-highlight')
+})
+
+it('distinguishes a task plan confirmation from a conflicting change while a write is pending', async ({ onTestFinished }) => {
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500)
+  onTestFinished(() => height.mockRestore())
+  const connect = live()
+  render(<LiveRecordTable object="Task" csrfToken="session" label="Tasks" emptyLabel="Empty"
+    columns={[{ id: 'name', header: 'Name', accessorFn: row => row.values.name }]}
+    viewport={{ height: 500 }} pageSize={50} />)
+  const socket = connect()
+  socket.page(1, 'Initial')
+  let respond!: (response: Response) => void
+  vi.stubGlobal('fetch', () => new Promise<Response>(resolve => { respond = resolve }))
+  const apply = (version: number) => taskPlan([{ id: first, version, values: { name: 'Mine' } }], 'session', crypto.randomUUID())
+  const ok = apply(1)
+  socket.page(1, 'Mine', '', 2)
+  expect(screen.getByText('Mine')).not.toHaveAttribute('data-crm-highlight')
+  respond(Response.json({ items: [{ id: first, version: 2, values: { name: 'Mine' } }] }))
+  await ok
+  expect(screen.getByText('Mine')).not.toHaveAttribute('data-crm-highlight')
+  const conflict = apply(2)
+  socket.page(1, 'Remote', '', 3)
+  respond(Response.json({ error: 'conflict' }, { status: 409 }))
+  await expect(conflict).rejects.toMatchObject({ status: 409 })
+  await waitFor(() => expect(screen.getByText('Remote')).toHaveAttribute('data-crm-highlight'))
+})
 
 it('pages the live table at actual response boundaries without changing the displayed count while waiting', async () => {
   const connect = live()
@@ -1551,6 +1636,51 @@ it('groups list rows by accessible single choices even without board filters or 
   expect(listGrouping(model, 'hidden', 'None', 'Unavailable')).toBeUndefined()
 })
 
+it('preserves the exact group sum of visible values and drops unavailable or mixed currency totals', () => {
+  const amount = { ...field, type: 'currency', settings: { currency: 'EUR' }, attributes: [
+    { ...field.attributes[0], kind: 'decimal', key: 'amountValue' },
+    { ...field.attributes[0], key: 'amountCurrency', role: 'currency' },
+  ] }
+  const stage = { ...field, type: 'enum', settings: { options: ['open'] }, attributes: [{ ...field.attributes[0], key: 'stage' }] }
+  const model = { ...schema, fields: { name: field, stage, amount } }
+  const view = { listGroupBy: 'stage', listGroupSum: 'amount' }
+  expect(publishedViewSettings.parse({ tabs: { list: view } })).toEqual({ tabs: { list: view } })
+  expect(shareableSettings(model, [], view)).toBe(true)
+  expect(listProjection(model, view)).toEqual(['name', 'stage', 'amount'])
+  expect(listProjection(model, { ...view, listGroupBy: null })).toEqual(['name'])
+  const sum = listGrouping(model, 'stage', 'None', 'Unavailable', { field: 'amount', locale: 'en' })!.summary!
+  const large = { id: first, version: 1, values: { stage: 'open', amountCurrency: 'EUR', amountValue: '9007199254740993.1' } }
+  const refund = { id: second, version: 1, values: { stage: 'open', amountCurrency: 'EUR', amountValue: '-0.11' } }
+  expect(sum([large, refund])).toBe('9,007,199,254,740,992.99 EUR')
+  expect(sum([refund, { ...large, ruleStates: { amount: { visible: false } } }])).toBe('-0.11 EUR')
+  expect(sum([large, { ...refund, values: { ...refund.values, amountCurrency: 'USD' } }])).toBeUndefined()
+  for (const settings of [undefined, { currency: 'USD', presentation: { list: false } }]) {
+    const restricted = { ...schema, fields: { stage, name: field, amount: { ...amount, settings } } }
+    expect(listProjection(restricted, view)).toEqual(['name', 'stage'])
+    expect(shareableSettings(restricted, [], view)).toBe(false)
+    expect(listGrouping(restricted, 'stage', 'None', 'Unavailable', { field: 'amount', locale: 'en' })!.summary).toBeUndefined()
+  }
+})
+
+it('restores list detail and badges only while their fields remain available for that role', () => {
+  const dropdown = (key: string) => ({ ...field, type: 'enum', attributes: [{ ...field.attributes[0], key }] })
+  const model = { ...schema, fields: {
+    name: field, detail: field, state: dropdown('state'), rank: dropdown('rank'),
+    photos: { ...field, type: 'image' }, many: { ...dropdown('many'), multiple: true },
+  } }
+  const listFields = { top: [], bottom: [], detail: 'detail', badge: 'rank', endBadge: 'state' }
+  const view = { listFields }
+  expect(publishedViewSettings.parse({ tabs: { list: view } })).toEqual({ tabs: { list: view } })
+  expect(listProjection(model, view)).toEqual(['name', 'rank', 'state', 'detail'])
+  expect(shareableSettings(model, [], view)).toBe(true)
+  const stale = { listFields: { ...listFields, detail: 'photos', badge: 'many', endBadge: 'detail' } }
+  expect(listProjection(model, stale)).toEqual(['name'])
+  expect(shareableSettings(model, [], stale)).toBe(false)
+  const restricted = { ...model, fields: { name: field, state: dropdown('state') } }
+  expect(listProjection(restricted, view)).toEqual(['name', 'state'])
+  expect(shareableSettings(restricted, [], view)).toBe(false)
+})
+
 it('uses fixed list slots and selectable pairs independently of table columns and unrelated enums', async () => {
   const phase = { ...field, type: 'enum', attributes: [{ ...field.attributes[0], key: 'phase' }] }
   const hidden = { ...field, settings: { presentation: { list: false } } }
@@ -1574,6 +1704,8 @@ it('uses fixed list slots and selectable pairs independently of table columns an
   list.page(1, 'First')
   expect(await screen.findByRole('listitem', { name: 'Move record First' })).toHaveAttribute('tabindex', '0')
   expect(screen.queryByText('Normal')).toBeNull()
+  list.page(1, 'First', '', 2, { values: { name: 'First', priority: null } })
+  expect(await screen.findByText('Normal')).toBeVisible()
   await option('View settings')
   const dialog = within(await screen.findByRole('dialog', { name: 'View settings' }))
   const top = within(dialog.getByRole('group', { name: 'Top row' }))
@@ -1660,6 +1792,30 @@ const compactPath = '/api/web/records/Order/layouts/compact'
 const photo = { ...field, type: 'image', attributes: [{ ...field.attributes[0], key: 'photo', kind: 'json' }] }
 const withPhoto = { ...schema, titleField: 'name', fields: { name: field, photo: { ...photo, settings: { mode: 'avatar' } } } }
 
+it('requests an avatar only after enabling list images and drops it when a row rule hides the field', async () => {
+  const connect = live()
+  const { calls } = await open(data, withPhoto)
+  await option('List · for me')
+  const list = connect()
+  expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: false } })
+  list.page(1, 'First')
+  calls.mockResolvedValueOnce(new Response(null, { status: 404 }))
+  await option('View settings')
+  const dialog = within(await screen.findByRole('dialog', { name: 'View settings' }))
+  await userEvent.click(await dialog.findByRole('combobox', { name: 'Row image' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Avatar' }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(list.sent.at(-1)).toMatchObject({
+    query: { fields: ['name', 'photo'], includeAvatar: true, includeCover: false },
+  }))
+  const avatar = { id: second, width: 100, height: 100 }
+  list.page(2, 'First', '', 1, { avatar })
+  const row = within(await screen.findByRole('listitem'))
+  expect(row.getByText('F')).toBeVisible()
+  list.page(2, 'First', '', 2, { avatar, ruleStates: { photo: { visible: false } } })
+  expect(row.queryByText('F')).toBeNull()
+})
+
 it.each(['avatar', 'cover'])('shows only authorized gallery %ss, dropping the projection while hidden', async mode => {
   const connect = live()
   const { calls } = await open(data, { ...schema, fields: { name: field, photo: { ...photo, settings: { mode } } } })
@@ -1720,7 +1876,7 @@ it('drops gallery thumbnails after the side card publishes a layout without its 
   const connect = live()
   const { calls, client } = await open(data, withPhoto)
   calls.mockImplementation(async (url, init) => {
-    if (url.endsWith('/comments')) return Response.json({ items: [] })
+    if (url.endsWith('/comments')) return Response.json({ canComment: true, canAttach: true, items: [] })
     if (init.method === 'PUT') return Response.json({ ...JSON.parse(String(init.body)), version: 1 })
     return new Response(null, { status: 404 })
   })
@@ -1753,7 +1909,7 @@ it('drops gallery thumbnails after the side card publishes a layout without its 
   expect(gallery.close).not.toHaveBeenCalled()
 })
 
-it('uses live selection and actual short-page offsets in the list, then opens a gallery record', async () => {
+it('continues a live list by cursor while Gallery still uses actual short-page offsets', async () => {
   const connect = live()
   const filter = { field: 'name', op: 'eq', value: 'First' }
   const sort = [{ field: 'name' }]
@@ -1765,18 +1921,31 @@ it('uses live selection and actual short-page offsets in the list, then opens a 
   list.page(1, 'First', 'next')
   expect(await screen.findByRole('listitem')).toHaveTextContent('First')
   await option('Single line')
-  await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+  expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+  calls.mockResolvedValueOnce(Response.json({ items: [{ id: second, version: 1, values: { name: 'Second' } }] }))
+  const viewport = document.querySelector('[data-list-scroll]')!
+  Object.defineProperty(viewport, 'clientHeight', { value: 320 })
+  fireEvent.scroll(viewport)
+  fireEvent.scroll(viewport)
+  await screen.findByText('Second')
+  expect(screen.getByText('First')).toBeVisible()
+  expect(calls).toHaveBeenCalledTimes(2)
+  expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/query')
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    fields: ['name'], limit: 50, includeAvatar: false, includeCover: false, includeRuleStates: true, cursor: 'next', filter, sort,
+  })
+  await option('Gallery · for me')
+  expect(list.close).not.toHaveBeenCalled()
+  expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: false, includeCover: false, offset: 0, filter, sort } })
+  expect(list.sent.at(-1)).not.toHaveProperty('query.includeTotal')
+  expect(list.sent).toHaveLength(1)
+  await userEvent.click(await screen.findByRole('button', { name: 'Next' }))
   expect(list.sent.at(-1)).toMatchObject({ query: { offset: 1, filter, sort } })
   expect(screen.queryByText('First')).toBeNull()
   list.page(2, 'Second')
   await userEvent.click(screen.getByRole('button', { name: 'Back' }))
   expect(list.sent.at(-1)).toMatchObject({ query: { offset: 0 } })
   list.page(3, 'First', 'next')
-  await option('Gallery · for me')
-  expect(list.close).not.toHaveBeenCalled()
-  expect(list.sent).toHaveLength(3)
-  expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: false, includeCover: false, offset: 0, filter, sort } })
-  expect(list.sent.at(-1)).not.toHaveProperty('query.includeTotal')
   const article = await screen.findByRole('article')
   expect(article.querySelector('[data-image-mode]')).toBeNull()
   const card = within(article)
@@ -1785,8 +1954,78 @@ it('uses live selection and actual short-page offsets in the list, then opens a 
   calls.mockResolvedValueOnce(Response.json({ count: 1, token: second }))
   await option('Bulk operations')
   await screen.findByRole('dialog', { name: 'Bulk operations' })
-  await waitFor(() => expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/selections'))
-  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({ filter })
+  await waitFor(() => expect(calls.mock.calls[2][0]).toBe('/api/web/records/Order/selections'))
+  expect(JSON.parse(String(calls.mock.calls[2][1].body))).toEqual({ filter })
+})
+
+it('cancels a pending continuation when Gallery reuses the live first page', async () => {
+  const connect = live()
+  const { calls } = await open()
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'First', 'pending')
+  let finish!: (response: Response) => void
+  calls.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const viewport = document.querySelector('[data-list-scroll]')!
+  Object.defineProperty(viewport, 'clientHeight', { value: 320 })
+  fireEvent.scroll(viewport)
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
+  const signal = calls.mock.calls[1][1].signal
+  expect(signal?.aborted).toBe(false)
+  await option('Gallery · for me')
+  expect(signal?.aborted).toBe(true)
+  finish(Response.json({ items: [{ id: second, version: 1, values: { name: 'Late' } }] }))
+  expect(await screen.findByRole('article')).toHaveTextContent('First')
+  expect(screen.queryByText('Late')).toBeNull()
+  expect(socket.close).not.toHaveBeenCalled()
+})
+
+it('rebuilds later list pages from a changed live boundary and drops them on revocation', async () => {
+  const connect = live()
+  const { calls } = await open()
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'First', 'after-first')
+  const third = 'ad3058a5-f919-4724-ba4a-fadc3551cf11'
+  const next = { id: second, version: 1, values: { name: 'Second' } }
+  const last = { id: third, version: 1, values: { name: 'Third' } }
+  calls.mockResolvedValueOnce(Response.json({ items: [next, last] }))
+  const viewport = document.querySelector('[data-list-scroll]')!
+  Object.defineProperty(viewport, 'clientHeight', { value: 320 })
+  fireEvent.scroll(viewport)
+  await screen.findByText('Third')
+  const frame = (data: object) => act(() => socket.onmessage?.({ data: JSON.stringify(data) }))
+  calls.mockResolvedValueOnce(Response.json({ items: [last] }))
+  frame({ type: 'update', cursor: 3, selection: 1,
+    page: { items: [next], order: [first, second], nextCursor: 'after-second' } })
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  expect(JSON.parse(String(calls.mock.calls[2][1].body))).toMatchObject({ cursor: 'after-second' })
+  const titles = () => screen.getAllByRole('listitem').map(row => row.textContent)
+  expect(titles()).toEqual(['First', 'Second', 'Third'])
+  calls.mockResolvedValueOnce(Response.json({ items: [{ ...last, version: 2, values: { name: 'Updated' } }] }))
+  frame({ type: 'update', cursor: 4, selection: 1, page: { items: [], nextCursor: 'after-second' } })
+  await screen.findByText('Updated')
+  expect(titles()).toEqual(['First', 'Second', 'Updated'])
+  frame({ type: 'revoked' })
+  expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+})
+
+it('leaves rows available for a continuation retry but clears them after lost read access', async () => {
+  const connect = live()
+  const { calls } = await open()
+  await option('List · for me')
+  const socket = connect()
+  socket.page(1, 'First', 'retry-here')
+  calls.mockResolvedValueOnce(Response.json({ error: 'unavailable' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ error: 'denied' }, { status: 403 }))
+  const viewport = document.querySelector('[data-list-scroll]')!
+  Object.defineProperty(viewport, 'clientHeight', { value: 320 })
+  fireEvent.scroll(viewport)
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(screen.getByRole('listitem')).toHaveTextContent('First')
+  await userEvent.click(retry)
+  await waitFor(() => expect(screen.queryByText('First')).toBeNull())
+  expect(calls.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init.body)).cursor)).toEqual(['retry-here', 'retry-here'])
 })
 
 it('launches only a published button for the active object or an explicit selection of rows', async () => {

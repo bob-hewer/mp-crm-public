@@ -27,6 +27,8 @@ func TestWorkflowRoutes(t *testing.T) {
 		{"/admin/workflow-assignments", "GET", true, false},
 		{"/workflow-inbox", "GET", true, false},
 		{"/workflow-runs", "GET", true, false},
+		{"/admin/workflow-actions", "GET", true, false},
+		{"/admin/workflow-actions/review", "GET, PUT", true, false},
 		{"/admin/workflows", "GET", true, false},
 		{"/admin/workflows/http-origins", "GET", true, false},
 		{run, "GET", false, false},
@@ -41,7 +43,7 @@ func TestWorkflowRoutes(t *testing.T) {
 			t.Errorf("%s matched %+v", tc.path, route)
 		}
 	}
-	for _, path := range []string{"/actions/", "/actions/Review/preview", "/actions/a/run/", "/webhooks/a/", "/workflow-runs/", "/workflow-runs/invalid", run + "/", run + "/publish", "/admin/workflows/", "/admin/workflows/a/", "/admin/workflows/a/publish/"} {
+	for _, path := range []string{"/actions/", "/actions/Review/preview", "/actions/a/run/", "/webhooks/a/", "/workflow-runs/", "/workflow-runs/invalid", run + "/", run + "/publish", "/admin/workflow-actions/", "/admin/workflow-actions/a/publish", "/admin/workflows/", "/admin/workflows/a/", "/admin/workflows/a/publish/"} {
 		if _, ok := Match(path); ok {
 			t.Errorf("accepted %s", path)
 		}
@@ -76,9 +78,9 @@ func (p *workflowProbe) DeleteWorkflow(_ context.Context, _ iam.Principal, key s
 	return nil
 }
 
-func (p *workflowProbe) ResumeWorkflow(_ context.Context, _ iam.Principal, key string, revision, previous int64) (workflows.Draft, error) {
+func (p *workflowProbe) SetWorkflowPublication(_ context.Context, _ iam.Principal, key string, change workflows.Publication) (workflows.Draft, error) {
 	p.key = key
-	p.draft = workflows.Draft{Revision: revision, Published: previous}
+	p.draft = workflows.Draft{Revision: change.Revision, Published: change.ResumeVersion, ExpectedPublished: change.ExpectedPublished}
 	return p.draft, nil
 }
 
@@ -120,6 +122,13 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		t.Fatal(probe.view, probe.key, err)
 	}
 	const draft = "/admin/workflows/testAction"
+	const action = `{"revision":0,"definition":{"label":"Review","object":"Ticket","scope":"record","actionKey":"review","start":"","nodes":{}}}`
+	if err := call("PUT", draft, action); err != nil || probe.draft.Definition.ActionKey != "review" {
+		t.Fatal("lost action subscription", probe.draft.Definition, err)
+	}
+	if err := call("PUT", draft, strings.Replace(action, `"review"`, `""`, 1)); err == nil {
+		t.Fatal("accepted an empty action key")
+	}
 	for _, bad := range []string{`{"revision":3}`, `{"revision":3,"published":4}`, `{"revision":3,"published":null}`, `{"revision":1,"published":0,"other":true}`} {
 		if err := call("DELETE", draft, bad); err == nil {
 			t.Fatal("accepted invalid delete", bad)
@@ -131,6 +140,17 @@ func TestWorkflowCommandBodies(t *testing.T) {
 	if err := call("POST", draft+"/publish", `{"revision":5,"active":true,"resumeVersion":2}`); err != nil ||
 		probe.key != "testAction" || probe.draft.Revision != 5 || probe.draft.Published != 2 {
 		t.Fatal("resume publication", probe.draft, err)
+	}
+	const events = `{"revision":0,"definition":{"label":"A","object":"Ticket","scope":"record","trigger":{"conditions":[{"events":["update"],"beforeFilter":{"field":"status","op":"eq","value":"new"},"filter":{"field":"status","op":"eq","value":"paid"}},{"events":["read"]}]},"start":"","nodes":{}}}`
+	if err := call("PUT", draft, events); err != nil {
+		t.Fatal(err)
+	}
+	conditions := probe.draft.Definition.Trigger.Conditions
+	if len(conditions) != 2 || !probe.draft.Definition.Trigger.HasEvent("read") || len(conditions[0].BeforeFilter) == 0 || len(conditions[0].Filter) == 0 {
+		t.Fatal("lost trigger conditions", conditions)
+	}
+	if err := call("PUT", draft, strings.Replace(events, `"beforeFilter":`, `"unknown":`, 1)); err == nil {
+		t.Fatal("accepted unknown condition member")
 	}
 	const loop = `{"revision":0,"definition":{"label":"A","object":"Ticket","scope":"object","triggerPosition":{"x":0,"y":1},"start":"each","nodes":{"each":{"kind":"foreach","position":{"x":-5.3,"y":0},"label":"Lines","body":{"start":"pause","nodes":{"pause":{"kind":"wait","seconds":5}}}}}}}`
 	if err := call("PUT", draft, loop); err != nil {
@@ -165,6 +185,15 @@ func TestWorkflowCommandBodies(t *testing.T) {
 	if string(bindings["a"].Literal) != "null" || string(bindings["b"].Literal) != "9007199254740993" {
 		t.Fatal(bindings)
 	}
+	const unfinished = `{"revision":1,"definition":{"label":"A","object":"Ticket","scope":"object","start":"send","nodes":{"send":{"kind":"http","http":{"method":"POST","body":{"draft":{"kind":"json","source":"["}},"headerEntries":[{"key":{"draft":{"kind":"json","source":""}},"value":{"draft":{"kind":"expression","source":""}}}]}}}}}`
+	if err := call("PUT", draft, unfinished); err != nil {
+		t.Fatal(err)
+	}
+	http := probe.draft.Definition.Nodes["send"].HTTP
+	if http == nil || http.Body.Draft == nil || http.Body.Draft.Source != "[" || len(http.HeaderEntries) != 1 ||
+		http.HeaderEntries[0].Key.Draft == nil || http.HeaderEntries[0].Value.Draft == nil || http.HeaderEntries[0].Value.Draft.Kind != "expression" {
+		t.Fatal("lost an unfinished request binding", http)
+	}
 	for _, subst := range [][2]string{
 		{`"revision":0`, `"revision":null`},
 		{`"revision":0`, `"revision":1.1`},
@@ -177,6 +206,10 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		{`"literal":null`, `"unexpected":null`},
 		{`"literal":null`, `"literal":null,"ref":""`},
 		{`"literal":null`, `"expression":""`},
+		{`"literal":null`, `"draft":{"kind":"json"}`},
+		{`"literal":null`, `"draft":{"kind":"json","source":null}`},
+		{`"literal":null`, `"draft":{"kind":"json","source":"","other":1}`},
+		{`"literal":null`, `"draft":{"kind":"json","source":""},"literal":null`},
 		{`"kind":"end"`, `"kind":"wait","seconds":0`},
 		{`"kind":"end"`, `"kind":"foreach","limit":0`},
 		{`"kind":"end"`, `"kind":"form","assignee":{}`},
@@ -222,6 +255,8 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		{"/actions/testAction/preview", values, []string{"a"}},
 		{draft + "/publish", `{"revision":0,"active":true}`, nil},
 		{draft + "/publish", `{"revision":1,"active":"true"}`, nil},
+		{draft + "/publish", `{"revision":1,"published":2,"active":false}`, nil},
+		{draft + "/publish", `{"revision":1,"published":null,"active":true}`, nil},
 		{draft + "/publish", `{"revision":5,"active":false,"resumeVersion":2}`, nil},
 		{draft + "/publish", `{"revision":5,"active":true,"resumeVersion":0}`, nil},
 		{draft + "/publish", `{"revision":5,"active":true,"resumeVersion":null}`, nil},

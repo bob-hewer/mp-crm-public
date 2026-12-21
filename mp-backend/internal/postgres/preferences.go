@@ -53,24 +53,48 @@ func reconcilePreferences(ctx context.Context, tx pgx.Tx) error {
 	}
 	// Existing installations may predate the workspace section. Record the
 	// migration once so that losing its defaults later fails publication.
-	var workspaceInstalled bool
+	var workspaceInstalled, openingMigrated bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_attribute
- WHERE attrelid=$1::regclass AND attname='workspace_preferences_installed' AND NOT attisdropped)`, accountRegistration).Scan(&workspaceInstalled); err != nil {
+ WHERE attrelid=$1::regclass AND attname='workspace_preferences_installed' AND NOT attisdropped),
+ EXISTS (SELECT FROM pg_catalog.pg_attribute
+ WHERE attrelid=$1::regclass AND attname='card_opening_migrated' AND NOT attisdropped)`, accountRegistration).Scan(&workspaceInstalled, &openingMigrated); err != nil {
 		return err
 	}
 	if !workspaceInstalled {
 		if _, err := tx.Exec(ctx, `INSERT INTO `+preferenceStore+`(section,format_version,revision,settings,digest) VALUES($1,1,0,'{}',sha256('{}'::bytea))`, preferences.Workspace); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `ALTER TABLE `+accountRegistration+`
- ADD COLUMN workspace_preferences_installed boolean NOT NULL DEFAULT true CHECK (workspace_preferences_installed)`)
-		return err
+		if _, err := tx.Exec(ctx, `ALTER TABLE `+accountRegistration+`
+ ADD COLUMN workspace_preferences_installed boolean NOT NULL DEFAULT true CHECK (workspace_preferences_installed)`); err != nil {
+			return err
+		}
 	}
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+preferenceStore+` WHERE section=$1 AND user_id IS NULL)`, preferences.Workspace).Scan(&valid); err != nil {
 		return err
 	}
 	if !valid {
 		return errors.New("missing workspace defaults")
+	}
+	if !openingMigrated {
+		// The catalog supplies all four defaults, even for objects with no
+		// stored preference. Retire the old shared source rules atomically
+		// with the marker, preserving other JSON values and personal widths.
+		if _, err := tx.Exec(ctx, `WITH workspace AS (
+ SELECT settings FROM `+preferenceStore+` WHERE section=$1 AND user_id IS NULL FOR UPDATE
+), entries AS (
+ SELECT key, value, key ~ '^recordOpening[.][A-Z][A-Za-z0-9]{0,127}$' AS obsolete
+ FROM workspace, json_each(settings)
+), cleaned AS (
+ SELECT COALESCE(json_object_agg(key, value) FILTER (WHERE NOT obsolete), '{}'::json)::text AS payload
+ FROM entries HAVING bool_or(obsolete)
+)
+UPDATE `+preferenceStore+` SET settings=payload::json, digest=sha256(convert_to(payload,'UTF8')), revision=revision+1
+ FROM cleaned WHERE section=$1 AND user_id IS NULL`, preferences.Workspace); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `ALTER TABLE `+accountRegistration+`
+ ADD COLUMN card_opening_migrated boolean NOT NULL DEFAULT true CHECK (card_opening_migrated)`)
+		return err
 	}
 	return nil
 }
@@ -105,9 +129,10 @@ func (r *AccountRepository) readPreferences(ctx context.Context, db rowReader, p
 	dest := []any{&view.Defaults.FormatVersion, &view.Defaults.Revision, &view.Personal.Revision, &view.CanManage, &shared, &own}
 	extra := ""
 	if section == preferences.Workspace && r.catalog != nil {
-		extra = `,(SELECT digest FROM mpcrm_data.publication_state WHERE singleton),
+		extra = `,(SELECT acl_revision FROM ` + accountRegistration + ` WHERE singleton),
+ (SELECT digest FROM mpcrm_data.publication_state WHERE singleton),
  CASE WHEN a.user_id IS NULL THEN (` + membershipCTE + ` SELECT ` + membershipRoles + `) END`
-		dest = append(dest, &digest, &roles)
+		dest = append(dest, &view.ACLRevision, &digest, &roles)
 	}
 	scan := func(cols string) error {
 		err := db.QueryRow(ctx, selectSQL+cols+extra+preferenceQuery, id, section).Scan(dest...)
@@ -158,9 +183,9 @@ func (r *AccountRepository) workspaceActions(digest string, roles []string) map[
 	}
 	actor := access.Membership{Roles: assignedRoles(roles)}
 	result := map[string][]string{}
-	for _, resource := range []string{"jobs", "storage", "metadata", "apiKeys", "actions", "crm", "tasks", "audit", "automations", "triggers", "webhooks", "users", "roles", "sharedFilters"} {
+	for _, resource := range []string{"jobs", "storage", "metadata", "apiKeys", "actions", "crm", "tasks", "audit", "automations", "triggers", "webhooks", "users", "groups", "roles", "sharedFilters", "outgoing", "catalogs", "localization"} {
 		for _, action := range []string{"read", "create", "update"} {
-			if catalog.AllowsResource("admin", resource, action, actor) {
+			if catalog.AllowsSetting(resource, action, actor) {
 				result[resource] = append(result[resource], action)
 			}
 		}
@@ -229,6 +254,9 @@ func (r *AccountRepository) SaveDefaults(ctx context.Context, p iam.Principal, s
 		if tag.RowsAffected() != 1 {
 			return preferences.ErrConflict
 		}
+		if err := signalSettings(ctx, tx); err != nil {
+			return err
+		}
 		view, err = r.readPreferences(ctx, tx, p, section, nil)
 		return err
 	})
@@ -278,8 +306,16 @@ func (r *AccountRepository) SavePersonal(ctx context.Context, p iam.Principal, s
 		if tag.RowsAffected() != 1 {
 			return preferences.ErrConflict
 		}
+		if err := signalSettings(ctx, tx); err != nil {
+			return err
+		}
 		view, err = r.readPreferences(ctx, tx, p, section, nil)
 		return err
 	})
 	return view, err
+}
+
+func signalSettings(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "NOTIFY mpcrm_collaboration_changes, 'settings'")
+	return err
 }

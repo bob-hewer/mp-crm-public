@@ -5,7 +5,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { Audit } from './Audit'
+import { Environment } from './Environment'
 import { Jobs } from './Jobs'
+import { Storage } from './Storage'
 
 const id = '97ea885b-49f0-49d5-87be-7e4584dfed8a'
 const record = '3b4dafc3-e753-4841-9c64-2656fa0ca895'
@@ -32,6 +34,74 @@ function fill(name: string, value: string) {
   fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } })
 }
 afterEach(() => vi.unstubAllGlobals())
+
+it('keeps a failed OAuth batch for correction and clears the secret after a single save', async () => {
+  const id = 'GOOGLE_OAUTH_CLIENT_ID'
+  const secret = 'GOOGLE_OAUTH_CLIENT_SECRET'
+  const state = (saved: boolean) => {
+    const common = { source: saved ? 'override' : 'default', editable: true, apply: 'live', pending: null, oauthReady: saved }
+    return Response.json([
+      { ...common, name: id, default: '', value: saved ? 'example' : '' },
+      { ...common, name: secret, configured: saved },
+    ], { headers: { ETag: saved ? '"second"' : '"first"' } })
+  }
+  const writes: unknown[] = []
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return state(false)
+    expect(path).toBe('PUT admin/environment')
+    writes.push(JSON.parse(String(init.body)))
+    if (writes.length === 1) return Response.json({ error: 'invalid_environment',
+      issues: [{ code: 'invalid_oauth_credential', field: secret }] }, { status: 400 })
+    return state(true)
+  })
+  const replacement = await screen.findByLabelText(secret)
+  expect(replacement).toHaveAttribute('type', 'password')
+  expect(replacement).toHaveValue('')
+  fill(id, 'example')
+  fireEvent.change(replacement, { target: { value: 'invalid private' } })
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent(secret)
+  expect(screen.getByLabelText(id)).toHaveValue('example')
+  expect(replacement).toHaveValue('invalid private')
+  fireEvent.change(replacement, { target: { value: 'new-private' } })
+  await click('Save')
+  expect(await screen.findByText('Changes applied')).toBeVisible()
+  expect(screen.getByLabelText(id)).toHaveValue('example')
+  expect(screen.getByLabelText(id)).toHaveAttribute('title', 'OAuth configured')
+  expect(screen.getByLabelText(secret)).toHaveAttribute('placeholder', 'Configured')
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toEqual({ revision: 'first', changes: [{ name: id, value: 'example' }, { name: secret, value: 'new-private' }] })
+  expect(screen.getByLabelText(secret)).toHaveValue('')
+  expect(document.body.innerHTML).not.toContain('new-private')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+})
+
+it('shows only names and active values in read-only inputs when a settings revision is unavailable', async () => {
+  const fetch = mount(Environment, path => {
+    expect(path).toBe('GET admin/environment')
+    return Response.json([
+      { name: 'HTTP_PORT', default: '3200', value: '8080', source: 'file', pending: null, editable: false, apply: 'address' },
+      { name: 'MP_CRM_HOST', default: 'localhost', value: 'crm.test', source: 'file', pending: null, editable: false, apply: 'address' },
+      { name: 'SESSION_TTL_MINUTES', default: '1440', value: '90', unit: 'minutes', source: 'file', pending: null, editable: true, apply: 'restart' },
+      { name: 'DB_PASSWORD', configured: true, source: 'process', pending: null, editable: true, apply: 'restart' },
+      { name: 'SSL_CERT_FILE', default: '', value: '', source: 'default', pending: null, editable: false, apply: 'restart' },
+      { name: 'WORKFLOW_HTTP_ORIGINS', default: '', value: '', source: 'default', pending: null, editable: true, apply: 'restart' },
+    ])
+  })
+  const table = await screen.findByRole('table', { name: 'Environment variables' })
+  expect(within(table).getAllByRole('columnheader').map(el => el.textContent)).toEqual(['Variable', 'Value'])
+  expect(table).not.toHaveTextContent(/default browser origin|Restart CRM|1440|Configuration file/)
+  for (const [name, value] of [['HTTP_PORT', '8080'], ['MP_CRM_HOST', 'crm.test'], ['SESSION_TTL_MINUTES', '90']]) {
+    const field = within(table).getByLabelText(name)
+    expect(field).toHaveValue(value)
+    expect(field).toHaveAttribute('readonly')
+  }
+  expect(within(table).getByLabelText('DB_PASSWORD')).toHaveAttribute('placeholder', 'Configured')
+  expect(within(table).getByLabelText('WORKFLOW_HTTP_ORIGINS')).toHaveAttribute('placeholder', 'Disabled')
+  expect(within(table).getByLabelText('SSL_CERT_FILE')).toHaveAttribute('placeholder', 'System trust store')
+  expect(within(table).queryByRole('button')).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
 
 it('pages the audit by event, filters on object and record, and renders projected details', async () => {
   const event = { eventId: 7, object: 'Album', id: record, action: 'update', at, version: 3, before: { name: 'Old' }, after: { name: 'New' } }
@@ -328,4 +398,222 @@ it.each([false, true])('queues a versioned patch and retries it unchanged after 
   await dialog.findByText('Job queued')
   expect(keys).toEqual([keys[0], keys[0]])
   expect(screen.getByRole('dialog')).toHaveTextContent(id)
+})
+
+it('blocks a removed replica until a different connection is selected', async () => {
+  const entries = [
+    { id: 'local', name: 'Local', type: 'local' },
+    { id: record, name: 'Main', type: 's3' },
+    { id, name: 'Backup', type: 'webdav' },
+  ]
+  mount(props => <Storage {...props} catalog={false} canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/connections') return Response.json(entries)
+    expect(target).toBe('GET admin/storage/assignments')
+    return Response.json([{ purpose: 'backups', primaryId: 'local', replicaId: null }])
+  })
+  await click('Primary', 'combobox')
+  await click('Main', 'option')
+  await click('Replica', 'combobox')
+  await click('Backup', 'option')
+  expect(screen.getByRole('combobox', { name: 'Primary' })).toHaveTextContent('Main')
+  expect(screen.getByRole('combobox', { name: 'Replica' })).toHaveTextContent('Backup')
+  entries.pop()
+  await click('Refresh')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Choose another connection')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await click('Replica', 'combobox')
+  await click('Local', 'option')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('combobox', { name: 'Primary' })).toHaveTextContent('Main')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+})
+
+it('keeps checking a saved Yandex Disk when new sign-in is unavailable', async () => {
+  mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/oauth' || target === 'GET admin/storage/assignments') return Response.json([])
+    if (target === 'GET admin/storage/connections/' + id + '/status') return Response.json({ id, reachable: true })
+    expect(target).toBe('GET admin/storage/connections')
+    return Response.json([{ id, name: 'Reports', type: 'yandex_disk', oauth: true }])
+  })
+  expect(await screen.findByText('Reports')).toBeVisible()
+  expect(await screen.findByText(/configure Yandex OAuth/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Replace credentials' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /account Yandex Disk/ })).toBeNull()
+  await click('Check')
+  expect(await screen.findByText('Check passed')).toBeVisible()
+  expect(screen.getByText(/configure Yandex OAuth/)).toBeVisible()
+})
+
+it('lets the user cancel full Drive access before reauthorizing an existing account', async () => {
+  const fetch = mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/oauth') return Response.json(['google_drive'])
+    if (target === 'GET admin/storage/assignments') return Response.json([])
+    expect(target).toBe('GET admin/storage/connections')
+    return Response.json([{ id, name: 'Drive archive', type: 'google_drive', oauth: true }])
+  })
+  await click('Replace credentials')
+  await click('Sign in with Google')
+  const warning = await screen.findByRole('dialog', { name: 'Full access to Google Drive' })
+  expect(warning).toHaveTextContent('view, create, edit and delete')
+  expect(warning).toHaveTextContent('outside the selected folder')
+  await userEvent.click(within(warning).getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Drive archive')
+  expect(fetch.mock.calls.some(([, request]) => request.method === 'POST')).toBe(false)
+})
+
+it('keeps Google Drive and the existing connection visible when the installation client is removed', async () => {
+  mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/oauth' || target === 'GET admin/storage/assignments') return Response.json([])
+    expect(target).toBe('GET admin/storage/connections')
+    return Response.json([{ id, name: 'Drive archive', type: 'google_drive', oauth: true }])
+  })
+  expect(await screen.findByText('Drive archive')).toBeVisible()
+  expect(await screen.findByText(/configure OAuth for this service/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Replace credentials' })).toBeNull()
+  await click('Add another account Google Drive')
+  expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull()
+  expect(screen.getByLabelText('Service account key (JSON)')).toBeInTheDocument()
+})
+
+it('explains a changed storage destination and keeps replacement credentials private for correction', async () => {
+  const path = 'admin/storage/connections'
+  const fetch = mount(props => <Storage {...props} catalog canRead canManage go={vi.fn()} />, target => {
+    if (target === 'GET admin/storage/oauth') return Response.json([])
+    if (target === 'GET ' + path) return Response.json([{ id, name: 'Accounting', type: 's3' }])
+    if (target === 'GET admin/storage/assignments') return Response.json([])
+    expect(target).toBe('PUT ' + path + '/' + id + '/credentials')
+    return Response.json({ error: 'storage_conflict' }, { status: 409 })
+  })
+  await click('Replace credentials')
+  for (const [field, value] of [['Bucket', 'other'], ['Access key ID', 'replacement'], ['Secret access key', 'new-secret']]) {
+    fireEvent.change(screen.getByLabelText(field), { target: { value } })
+  }
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The destination must stay the same')
+  expect(screen.getByLabelText('Bucket')).toHaveValue('other')
+  expect(screen.getByLabelText('Secret access key')).toHaveAttribute('type', 'password')
+  expect(screen.getByLabelText('Secret access key')).toHaveValue('new-secret')
+  expect(screen.getByRole('alert')).not.toHaveTextContent('new-secret')
+  expect(fetch).toHaveBeenCalledTimes(4)
+})
+
+it('keeps rejected origins in the form and can disable direct requests over a nonempty source', async () => {
+  const name = 'WORKFLOW_HTTP_ORIGINS'
+  const changes: unknown[] = []
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return Response.json([
+      { name, source: 'process', value: 'https://original.example.org', default: '', editable: true, apply: 'restart', pending: null },
+    ], { headers: { ETag: '"current"' } })
+    changes.push(JSON.parse(String(init.body)).changes)
+    return Response.json({ error: 'invalid_environment', issues: [{ code: changes.length === 1
+      ? 'invalid_workflow_origins' : 'installation_unavailable', field: name }] }, { status: 400 })
+  })
+  const field = await screen.findByLabelText(name)
+  fill(name, 'http://invalid.example.org')
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('WORKFLOW_HTTP_ORIGINS · Enter public HTTPS origins')
+  expect(field).toHaveValue('http://invalid.example.org')
+  expect(field).toHaveAttribute('aria-invalid', 'true')
+  await click('Undo change')
+  await click('Disable direct requests')
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Check the installation files')
+  expect(changes).toEqual([[{ name, value: 'http://invalid.example.org' }], [{ name, value: '' }]])
+})
+
+it('edits individual connection fields and keeps a rejected password private for correction', async () => {
+  const writes: unknown[] = []
+  const names = ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'REDIS_HOST', 'REDIS_PORT', 'REDIS_PASSWORD']
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return Response.json(names.map(name => ({
+      name, editable: true, apply: 'restart', pending: null, source: 'process',
+      ...name.endsWith('_PASSWORD') ? { configured: true } : { value: 'original', default: '' },
+    })), { headers: { ETag: '"first"' } })
+    writes.push(JSON.parse(String(init.body)))
+    return Response.json({ error: 'invalid_environment',
+      issues: [{ field: 'DB_PASSWORD', code: 'postgres_unavailable' }] }, { status: 400 })
+  })
+  const password = await screen.findByLabelText('DB_PASSWORD')
+  for (const name of names) {
+    const input = screen.getByLabelText(name)
+    expect(input).toHaveValue(name.endsWith('_PASSWORD') ? '' : 'original')
+    expect(input).toHaveAttribute('type', name.endsWith('_PASSWORD') ? 'password' : 'text')
+  }
+  fill('DB_HOST', '')
+  expect(screen.getByLabelText('DB_HOST')).toHaveValue('')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  fill('DB_HOST', 'original')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  fireEvent.change(password, { target: { value: 'replacement' } })
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('DB_PASSWORD · Cannot connect to PostgreSQL.')
+  expect(password).toHaveValue('replacement')
+  expect(password).toHaveAttribute('aria-invalid', 'true')
+  expect(writes).toEqual([{ revision: 'first', changes: [{ name: 'DB_PASSWORD', value: 'replacement' }] }])
+})
+
+it('keeps deployment controls read-only and uses the checked origin for administrator sign-in', async () => {
+  let writes = 0
+  const origin = 'https://new.example'
+  const address = 'HTTP_TRUSTED_ORIGIN'
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return Response.json([
+      { name: address, value: 'http://localhost:3200', source: 'default', default: 'http://localhost:3200', editable: true, apply: 'address', pending: null },
+      { name: 'HTTP_PORT', value: '3200', source: 'process', default: '3200', editable: false, apply: 'address', pending: null },
+      { name: 'MP_CRM_HOST', value: 'localhost', source: 'process', default: 'localhost', editable: false, apply: 'address', pending: null },
+    ], { headers: writes === 2
+      ? { ETag: '"current"', 'X-Settings-Restart': 'trial', 'X-Settings-Login-Origin': origin } : { ETag: '"current"' } })
+    writes++
+    if (writes === 1) return Response.json({ error: 'invalid_environment', issues: [{ code: 'invalid_origin', field: address }] }, { status: 400 })
+    expect(JSON.parse(String(init.body))).toEqual({ revision: 'current', changes: [{ name: address, value: 'https://NEW.example:443' }] })
+    return Response.json({ revision: 'trial', loginOrigin: origin }, { status: 202 })
+  })
+  const input = await screen.findByLabelText(address)
+  expect(screen.getByLabelText('HTTP_PORT')).toHaveAttribute('readonly')
+  expect(screen.getByLabelText('MP_CRM_HOST')).toHaveAttribute('readonly')
+  fill(address, 'https://example.org/login')
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('HTTP_TRUSTED_ORIGIN · Enter an HTTP or HTTPS origin')
+  expect(input).toHaveValue('https://example.org/login')
+  fill(address, 'https://NEW.example:443')
+  await click('Save')
+  const link = await screen.findByRole('link', { name: origin })
+  expect(link).toHaveAttribute('href', origin + '/crm/environment')
+  expect(screen.getByRole('status')).toHaveTextContent('Sign in as an administrator')
+  expect(screen.queryByText('Changes applied')).toBeNull()
+  expect(writes).toBe(2)
+})
+
+it('stages limits and direct client attribution while keeping operator paths read-only', async () => {
+  const size = 'MAX_UPLOAD_SIZE_MIB'
+  const proxy = 'HTTP_TRUSTED_PROXY'
+  const session = 'SESSION_TTL_MINUTES'
+  const writes: unknown[] = []
+  mount(Environment, (path, init) => {
+    if (path === 'GET admin/environment') return Response.json([
+      { name: 'STORAGE_DIR', value: '/data', source: 'process', default: '/local', pending: null, apply: 'restart', editable: false },
+      { name: proxy, value: 'proxy', source: 'process', default: '', pending: null, apply: 'restart', editable: true },
+      { name: size, value: '2', source: 'file', default: '200', unit: 'MiB', pending: null, apply: 'restart', editable: true },
+      { name: session, value: '13', source: 'override', original: { source: 'process', value: '37' },
+        default: '1440', unit: 'minutes', pending: null, apply: 'restart', editable: true },
+    ], { headers: { ETag: '"current"' } })
+    writes.push(JSON.parse(String(init.body)))
+    return Response.json({ error: 'invalid_environment', issues: [{ code: 'invalid_upload_limit', field: size }] }, { status: 400 })
+  })
+  const field = await screen.findByLabelText(size)
+  expect(screen.getByLabelText('STORAGE_DIR')).toHaveAttribute('readonly')
+  expect(screen.getByLabelText('STORAGE_DIR')).toHaveValue('/data')
+  expect(screen.getByLabelText(session)).toHaveValue('13')
+  fill(size, '0')
+  await click('Use direct peer')
+  await click('Use original source')
+  expect(screen.getByLabelText(session)).toHaveValue('37')
+  expect(screen.getByLabelText(proxy)).toHaveValue('')
+  await click('Save')
+  expect(await screen.findByRole('alert')).toHaveTextContent('MAX_UPLOAD_SIZE_MIB · Enter a whole number from 1 to 8589934591 MiB')
+  expect(field).toHaveValue('0')
+  expect(field).toHaveAttribute('aria-invalid', 'true')
+  expect(writes).toEqual([{ revision: 'current', changes: [
+    { name: size, value: '0' }, { name: proxy, value: '' }, { name: session, reset: true },
+  ] }])
 })

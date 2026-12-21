@@ -2,6 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { queryRecords, RecordRequestError, type RecordRow } from '../records'
 import { quiet, useSubject } from './runtime'
 
+export function stageOutcome(stage?: RecordRow) {
+  if (!stage || stage.ruleStates?.outcome?.visible === false) return
+  return typeof stage.values.outcome === 'string' ? stage.values.outcome : 'open'
+}
+
 // A partial page of columns would put tasks from later pages in "Unplaced".
 // Keep the board and workflow picker on the same complete, ordered snapshot.
 export function useTaskStages(boardId: string | undefined, csrfToken: string) {

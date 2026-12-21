@@ -4,10 +4,13 @@ import argparse
 import errno
 import json
 import socket
+import subprocess
 import sys
+from contextlib import ExitStack
+from http.client import HTTPConnection
 from http.cookiejar import MozillaCookieJar
 from pathlib import Path
-from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+from urllib.request import HTTPCookieProcessor, HTTPHandler, ProxyHandler, Request, build_opener
 
 
 def select_port(requested: str) -> int:
@@ -28,15 +31,37 @@ def select_port(requested: str) -> int:
     raise SystemExit("No free loopback port for the Go container test")
 
 
-def check_browser(stage: str, address: str, temporary: Path, marker: str, host: str) -> None:
+def recovery_handler(processes):
+    # The recovered project deliberately publishes no ports. Carry each HTTP
+    # exchange to its own loopback listener without changing the trusted Host.
+    class RecoveryConnection(HTTPConnection):
+        def connect(self):
+            self.sock, other = socket.socketpair()
+            self.sock.settimeout(self.timeout)
+            with other:
+                processes.enter_context(subprocess.Popen(
+                    ["docker", "compose", "exec", "-T", "server", "timeout", "20", "nc", "127.0.0.1", "3200"],
+                    stdin=other, stdout=other,
+                ))
+
+    class RecoveryHandler(HTTPHandler):
+        def http_open(self, request):
+            return self.do_open(RecoveryConnection, request)
+
+    return RecoveryHandler()
+
+
+def check_browser(stage: str, address: str, temporary: Path, marker: str, host: str, *handlers) -> None:
     # Production tests connect directly. Development tests send the configured
     # virtual host through Caddy. Neither should use a workstation proxy.
     ip, _, port = address.partition(":")
     if ip != "127.0.0.1" or not port.isdigit() or not 1 <= int(port) <= 65535:
         raise SystemExit("Expected a loopback listener at 127.0.0.1:PORT")
     jar = MozillaCookieJar(str(temporary / "browser.cookies"))
-    client = build_opener(ProxyHandler({}), HTTPCookieProcessor(jar))
+    client = build_opener(ProxyHandler({}), HTTPCookieProcessor(jar), *handlers)
     saved = temporary / "browser-record.json"
+    account = {"login": "admin@admin.com", "password": "admin-test-1234"}
+    response_headers = {}
 
     def call(path, *, method="GET", body=None, csrf=None, status=200, binary=False):
         headers = {"Host": host, "Origin": f"http://{host}"}
@@ -52,6 +77,8 @@ def check_browser(stage: str, address: str, temporary: Path, marker: str, host: 
         req = Request(f"http://{address}/api/web/{path}", data=data, headers=headers, method=method)
         with client.open(req, timeout=15) as response:
             assert response.status == status, (method, path, response.status)
+            response_headers.clear()
+            response_headers.update((key.lower(), value) for key, value in response.headers.items())
             raw = response.read()
             if binary:
                 return raw
@@ -60,11 +87,12 @@ def check_browser(stage: str, address: str, temporary: Path, marker: str, host: 
     if stage == "setup":
         assert call("iam/auth") == {"state": "setup_required"}
         assert call("iam/register") == {"firstAdminAvailable": True}
-        account = {"login": "admin@admin.com", "password": "admin-test-1234"}
         call("iam/register", method="POST", body=account, status=201)
+    if stage in ("setup", "recovery"):
         assert call("iam/auth") == {"state": "login_required"}
         token = call("iam/login/challenge", method="POST")["csrfToken"]
         token = call("iam/login", method="POST", body=account, csrf=token)["csrfToken"]
+    if stage == "setup":
         row = call(
             "records/ContainerSave",
             method="POST",
@@ -83,7 +111,7 @@ def check_browser(stage: str, address: str, temporary: Path, marker: str, host: 
         )
         saved.write_text(json.dumps({"id": row["id"], "draft": draft["id"], "subject": call("iam/auth")["subjectId"]}))
         jar.save(ignore_discard=True)
-    else:
+    elif stage != "recovery":
         jar.load(ignore_discard=True)
 
     record = json.loads(saved.read_text())
@@ -94,6 +122,36 @@ def check_browser(stage: str, address: str, temporary: Path, marker: str, host: 
     assert call("records/ContainerSave/" + record["id"])["values"]["name"] == marker
     draft = call("records/ContainerSave/drafts/" + record["draft"])
     assert draft["values"]["name"] == marker + "-draft"
+
+    if stage in ("settings", "trial", "recovery"):
+        rows = {row["name"]: row for row in call("admin/environment")}
+        revision = json.loads(response_headers["etag"])
+        origin = "https://approved.example.org"
+        if stage == "recovery":
+            assert revision == record["settings"]
+            assert not any(key.startswith("x-settings-") for key in response_headers)
+            assert rows["WORKFLOW_HTTP_ORIGINS"]["value"] == origin
+            assert rows["WORKFLOW_HTTP_ORIGINS"]["original"]["value"] == "https://source.example.org"
+            assert rows["GOOGLE_OAUTH_CLIENT_ID"]["value"] == "saved-client"
+            assert rows["YANDEX_OAUTH_CLIENT_ID"]["value"] == "source-client"
+            for provider, source in (("GOOGLE", "override"), ("YANDEX", "process")):
+                row = rows[provider + "_OAUTH_CLIENT_SECRET"]
+                assert row["source"] == source and row["configured"] and row["oauthReady"]
+                assert "value" not in row and row["pending"] is None
+            assert "fixture-secret" not in json.dumps(rows)
+            assert call("admin/workflows/http-origins")["origins"] == [origin]
+            return
+        changes = ({"WORKFLOW_HTTP_ORIGINS": origin, "GOOGLE_OAUTH_CLIENT_ID": "saved-client",
+                    "GOOGLE_OAUTH_CLIENT_SECRET": "fixture-secret-google"} if stage == "settings" else
+                   {"HTTP_TRUSTED_ORIGIN": "https://pending.example.org", "GOOGLE_OAUTH_CLIENT_ID": "trial-client"})
+        result = call("admin/environment", method="PUT", status=202, csrf=session["csrfToken"],
+                      body={"revision": revision, "changes": [{"name": k, "value": v} for k, v in changes.items()]})
+        if stage == "settings":
+            record["settings"] = result["revision"]
+            saved.write_text(json.dumps(record))
+        else:
+            assert result["loginOrigin"] == changes["HTTP_TRUSTED_ORIGIN"]
+        return
 
     # Read pre-existing files through the same session before writing on each
     # release. An intact database alone cannot prove storage compatibility.
@@ -160,7 +218,8 @@ def main() -> None:
     commands.add_parser("storage", help="Verify storage status from CLI NDJSON on stdin")
     ports = commands.add_parser("port", help="Find a free loopback port or check an explicit port")
     ports.add_argument("requested", nargs="?", default="")
-    probe = commands.add_parser("setup", aliases=["restart", "write"], help="Check first login, persistence or a new write")
+    probe = commands.add_parser("setup", aliases=["restart", "write", "settings", "trial", "recovery"],
+                                help="Check login, persistence, settings or a recovery")
     probe.add_argument("address", help="127.0.0.1:PORT")
     probe.add_argument("temporary", type=Path, help="Private directory shared by both checks")
     probe.add_argument("marker", help="Unique value for the ContainerSave record")
@@ -177,7 +236,9 @@ def main() -> None:
     elif args.command == "storage":
         check_storage()
     else:
-        check_browser(args.command, args.address, args.temporary, args.marker, args.host)
+        with ExitStack() as processes:
+            handlers = [recovery_handler(processes)] if args.command == "recovery" else []
+            check_browser(args.command, args.address, args.temporary, args.marker, args.host, *handlers)
 
 
 if __name__ == "__main__":

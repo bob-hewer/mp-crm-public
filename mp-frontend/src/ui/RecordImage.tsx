@@ -94,7 +94,8 @@ export function RecordImage({ mode, coverFormat, label, value, storedAvatar, onV
               ${avatar ? 'pt-1 pb-3.5' : 'py-1'}`}>
             {present ? <Hint content={chooseLabel} trigger={choose} /> : choose}
             {present && <Hint content={t('removeImage')} trigger={
-              <ButtonControl label={t('removeImage')} iconOnly leading={<IconTrash />} appearance={action}
+              <ButtonControl label={t('removeImage')} iconOnly leading={<IconTrash />}
+                appearance={storedAvatar ? { ...action, tone: 'danger' } : action}
                 onClick={() => { request.current++; selection.clearError(); onValueChange(null) }} />
             } />}
             {!admin && value && copy && <CopyFieldValue value={value} labels={copy} />}

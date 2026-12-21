@@ -33,7 +33,7 @@ export function Conditions({ dark, schema, sourceSchema, csrfToken, label, value
           edit={() => edit(i)} change={({ filter }) => apply(i, filter)} /> : <span>{label} · {i + 1}</span>}
       </div>
       <ButtonControl label={t('editCondition')} appearance={action} disabled={!schema} onClick={() => edit(i)} />
-      {(!schema || terms(rule).length > 1) && <ButtonControl label={t('remove')} appearance={action} iconOnly
+      {(!schema || terms(rule).length > 1) && <ButtonControl label={t('remove')} appearance={{ ...action, tone: 'danger' }} iconOnly
         leading={<IconTrash />} onClick={() => apply(i)} />}
     </div>)}
     {index !== undefined && schema && <Filter dark={dark} schema={schema} sourceSchema={sourceSchema} csrfToken={csrfToken} value={value[index]}

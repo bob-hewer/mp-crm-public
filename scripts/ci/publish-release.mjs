@@ -57,7 +57,7 @@ export function verifiedRun(runs, head) {
   return run;
 }
 
-export function changelogNotes(source, version) {
+export function changelogNotes(source, version, repo) {
   const sections = source.replaceAll('\r\n', '\n').split(/^## /m).slice(1);
   const matches = sections.filter((section) => {
     const heading = section.split('\n')[0];
@@ -75,7 +75,13 @@ export function changelogNotes(source, version) {
     /^- .+/m.test(body),
     'CHANGELOG.md release section must describe changes',
   );
-  return { title: `MP CRM ${version}`, body: `${body}\n` };
+  // A GitHub release has no source directory for links relative to CHANGELOG.md.
+  const base = `https://github.com/${repo}/blob/v${version}/`;
+  const notes = body.replace(/\]\(([^)\s]+)\)/g, (link, target) => {
+    if (/^(?:[\w+.-]+:|#|\/)/.test(target)) return link;
+    return `](${new URL(target, base).href})`;
+  });
+  return { title: `MP CRM ${version}`, body: `${notes}\n` };
 }
 
 export function verifyRelease(
@@ -335,7 +341,11 @@ export function publish({ run, read, validationRun }) {
   const tag = `v${version}`;
   const channel = releaseChannel(version);
   git('ls-files', '--error-unmatch', '--', 'CHANGELOG.md');
-  const { title, body: notes } = changelogNotes(read('CHANGELOG.md'), version);
+  const { title, body: notes } = changelogNotes(
+    read('CHANGELOG.md'),
+    version,
+    repo,
+  );
   const runs = api(
     `actions/workflows/ci.yml/runs?head_sha=${head}&branch=main&per_page=100`,
   ).workflow_runs;

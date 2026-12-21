@@ -16,6 +16,7 @@ type Folder struct {
 	Name string `json:"name"`
 }
 type FolderPage struct {
+	ReadOnly   bool     `json:"readOnly,omitempty"`
 	Folders    []Folder `json:"folders"`
 	NextCursor string   `json:"nextCursor,omitempty"`
 }

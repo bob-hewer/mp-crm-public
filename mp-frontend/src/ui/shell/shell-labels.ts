@@ -24,9 +24,9 @@ function recordLabels({
 }
 
 const messages = {
-  en: { ...en, brand: appEn['app.name'], profile: workspaceEn['crm.profile'], signOut: appEn['auth.signOut'],
+  en: { ...en, brand: appEn['app.name'], close: workspaceEn['crm.close'], profile: workspaceEn['crm.profile'], signOut: appEn['auth.signOut'],
     exchange: exchangeEn['exchange.title'], importRecords: exchangeEn['exchange.import'], exportRecords: exchangeEn['exchange.export'], ...recordLabels(recordsEn) },
-  ru: { ...ru satisfies typeof en, brand: appRu['app.name'], profile: workspaceRu['crm.profile'], signOut: appRu['auth.signOut'],
+  ru: { ...ru satisfies typeof en, brand: appRu['app.name'], close: workspaceRu['crm.close'], profile: workspaceRu['crm.profile'], signOut: appRu['auth.signOut'],
     exchange: exchangeRu['exchange.title'], importRecords: exchangeRu['exchange.import'], exportRecords: exchangeRu['exchange.export'], ...recordLabels(recordsRu) },
 }
 

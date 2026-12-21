@@ -1,9 +1,10 @@
 import { expect, test } from './iam'
+import { expectDanger, expectNonDestructive } from './danger'
 import { expectBoardFit } from './board-layout'
 import { openUserMenu } from './user-menu'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import {
-  actions, columnWorkspace, expectColumns, fields, id, schema, scrollAndPaint, steps, setupWorkspace, workspaceRoutes,
+  actions, columnWorkspace, expectColumns, fields, id, orderCardModes, schema, scrollAndPaint, steps, setupWorkspace, workspaceRoutes,
 } from './workspace-fixture'
 
 setupWorkspace()
@@ -52,6 +53,53 @@ async function finishLayout(page: Page, name: 'Save' | 'Cancel' = 'Save') {
   await expect(actions).toHaveCount(0)
 }
 
+test('settings and administration keep a single workspace inset when switching pages and tabs', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision: 'a'.repeat(64), relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }], objects: [],
+  } }))
+  await page.route('**/api/web/admin/api-keys**', route => route.fulfill({ json: { items: [], more: false } }))
+  await page.route('**/api/web/admin/storage/*', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/audit?*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/jobs/*', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/configuration/history?*', route => route.fulfill({ json: [] }))
+  const area = page.getByTestId('work-area')
+  const navigate = (name: string) => page.locator('[data-shell=menu]').getByRole('button', { name, exact: true }).click()
+  async function expectStart(content: Locator, tab?: string) {
+    await expect(content).toBeVisible()
+    const host = tab ? area.getByRole('tabpanel', { name: tab, exact: true }) : area
+    const origin = (await host.boundingBox())!
+    expect.soft(await content.boundingBox(), tab).toMatchObject({ x: origin.x + 10, y: origin.y + 5 })
+  }
+
+  await page.goto('/crm/profile')
+  await expectStart(area.getByRole('group', { name: 'Avatar' }))
+  await navigate('Interface and region')
+  await expectStart(area.getByText(/^These settings apply/))
+  await navigate('Objects')
+  await expectStart(area.locator('header').filter({ hasText: 'New object' }))
+  await navigate('Integrations')
+  await expectStart(area.locator('header').filter({ has: page.getByRole('button', { name: 'New integration' }) }), 'API')
+  await area.getByRole('tab', { name: 'Storage', exact: true }).click()
+  await expectStart(area.getByRole('region', { name: 'Catalog' }), 'Storage')
+  await navigate('Data transfer')
+  await expectStart(area.getByText(/^Choose a configuration JSON/), 'Import')
+  await area.getByRole('tab', { name: 'Export', exact: true }).click()
+  await expectStart(area.getByText(/^Choose definitions/), 'Export')
+  await area.getByRole('tab', { name: 'Operation history' }).click()
+  await expectStart(area.getByRole('table', { name: 'Operation history' }), 'Operation history')
+  await navigate('System')
+  await expectStart(area.getByRole('button', { name: 'Storage connections' }), 'Storage')
+  await area.getByRole('tab', { name: 'Audit log' }).click()
+  await expectStart(area.locator('form'), 'Audit log')
+  await area.getByRole('tab', { name: 'Background jobs' }).click()
+  await expectStart(area.getByRole('tablist', { name: 'Background jobs' }), 'Background jobs')
+  await page.setViewportSize({ width: 360, height: 760 })
+  await expect(area.getByRole('button', { name: 'Update one record' })).toBeInViewport({ ratio: 1 })
+  await area.getByRole('tab', { name: 'Audit log' }).click()
+  await expect(area.getByRole('button', { name: 'Apply', exact: true })).toBeInViewport({ ratio: 1 })
+})
+
 test('object navigation, live row, expanded workspace, stage action and return', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
@@ -89,6 +137,7 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
   await card.getByRole('button', { name: 'work', exact: true }).click()
   await expect(card.locator('[aria-current=step]')).toHaveText('work')
+  expect(await page.locator('[data-crm-highlight]').count()).toBe(0)
   await expect(strip.locator('time')).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'new', exact: true })).toBeDisabled()
   await expect(strip.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
@@ -104,6 +153,50 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await expect(strip.getByRole('status')).toHaveCSS('background-color', 'rgb(225, 29, 72)')
   await card.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
+})
+
+test('moving commands into the card menu leaves the list menu and existing widget independent', async ({ page }) => {
+  const group = { title: '', style: 'linear', labelWidth: 160, width: 'full' }
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema, layout: { revision: 'r', version: 2, fields: ['stage'], content: [{
+      title: 'Main', groups: [
+        { ...group, widget: 'fields', rows: [['stage']] },
+        { ...group, widget: 'recordActions', rows: [] },
+      ],
+    }] },
+  } }))
+  const label = 'Confirm shipment and send the customer a notification'
+  const action = { key: 'ship', object: 'Order', version: 1, scope: 'record', label, placements: ['button'] }
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [action] } }))
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const header = card.locator('[data-card-canvas] > header')
+  const command = header.getByRole('button', { name: label })
+  const widget = card.locator('[data-widget=recordActions]')
+  await expect(widget.getByRole('button', { name: label })).toHaveCount(1)
+  await expect(widget.getByRole('button', { name: label })).toBeVisible()
+  await expect(command).toBeVisible()
+  const row = page.getByRole('button', { name: 'Record actions · First' })
+  await row.click()
+  await expect(page.getByRole('menuitem', { name: label })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Favorite' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await command.focus()
+  await page.setViewportSize({ width: 420, height: 800 })
+  const more = header.getByRole('button', { name: 'Record actions' })
+  await expect(command).toBeHidden()
+  await expect(more).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitem', { name: label })).toBeFocused()
+  await expectDanger(page.getByRole('menuitem', { name: 'Delete' }))
+  await page.keyboard.press('Escape')
+  await expect(more).toBeFocused()
+  await expect(widget.getByRole('button', { name: label })).toHaveCount(1)
+  await page.setViewportSize({ width: 1300, height: 800 })
+  await expect(command).toBeVisible()
+  await more.click()
+  await expect(page.getByRole('menuitem', { name: label })).toHaveCount(0)
+  await expectDanger(page.getByRole('menuitem', { name: 'Delete' }))
 })
 
 for (const operation of ['delete', 'archive'] as const) {
@@ -137,11 +230,13 @@ for (const operation of ['delete', 'archive'] as const) {
     await expect(header.getByRole('button').last()).toHaveAccessibleName('Close')
     await more.click()
     const remove = page.getByRole('menuitem', { name: 'Delete', exact: true })
-    await expect(remove).toHaveClass(/text-danger/)
+    await expectDanger(remove)
     await expect(remove.locator('svg.tabler-icon-trash')).toBeVisible()
     await remove.click()
     const confirmation = page.getByRole('dialog', { name: operation === 'delete' ? 'Move to trash' : 'Archive' })
     await expect(confirmation).toContainText('Note × 2')
+    await expectDanger(confirmation.getByRole('button', { name: 'Confirm' }), 'background-color')
+    await expectNonDestructive(confirmation.getByRole('button', { name: 'Cancel' }))
     await confirmation.getByRole('button', { name: 'Cancel' }).click()
     expect(requests).toBe(0)
     await more.click()
@@ -201,8 +296,8 @@ for (const reduced of [false, true]) {
 test('card header opens and closes an initially expanded panel without motion', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': { table: { view: 'expanded' } } } },
-    personal: { revision: 0, values: {} }, canManage: true,
+    workspace: { formatVersion: 1, revision: 1, values: {} },
+    personal: { revision: 1, values: { cardExpanded: true } }, canManage: true,
   } }))
   await page.goto('/crm/Order')
   const motion = await observeCardMotion(page)
@@ -344,8 +439,8 @@ test('a dedicated comment column keeps the composer below the thread until the l
   await page.setViewportSize({ width: 2520, height: 900 })
   const items: { id: string; text: string; createdAt: string }[] = []
   await page.route('**/api/web/records/Order/' + id + '/comments', route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: { items } })
-    const message = { ...route.request().postDataJSON(), createdAt: '2026-03-20T08:30:00Z' }
+    if (route.request().method() === 'GET') return route.fulfill({ json: { canComment: true, canAttach: true, items } })
+    const message = { ...route.request().postDataJSON(), version: 1, createdAt: '2026-03-20T08:30:00Z' }
     items.unshift(message)
     return route.fulfill({ status: 201, json: message })
   })
@@ -534,13 +629,14 @@ test('the card field picker publishes a related placement and reads its live val
 })
 
 test('card header keeps the open panel in place when a draft becomes a record', async ({ page }) => {
+  await orderCardModes(page, { createCard: 'panel' })
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
   const panel = page.locator('[data-record-panel]')
   await panel.getByRole('textbox', { name: 'Subject' }).fill('Second')
   await expect(panel).toHaveCSS('transform', 'none')
   const motion = await observeCardMotion(page)
-  await panel.getByRole('button', { name: 'Create record' }).click()
+  await panel.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(panel.getByRole('button', { name: 'Record actions' })).toBeVisible()
   await expect(panel.getByRole('textbox', { name: 'Subject' })).toHaveValue('Second')
   expect(await motion.jsonValue()).toEqual({ entering: false, leaving: false, expanding: false, collapsing: false, reflow: false })
@@ -754,6 +850,12 @@ test('a CRM schedule edits its mapped date-only interval in the card header with
   await days.fill('3')
   await days.press('Enter')
   await expect(button).toContainText('03/10/2026')
+  const highlighted = page.locator('[data-card-timing] [data-crm-highlight]')
+  expect(await highlighted.count()).toBe(0)
+  row.values.arrival = '2026-03-11'
+  row.version++
+  refresh()
+  await expect(highlighted).toContainText('03/11/2026')
 })
 
 test('relation folders use the localized field and target names while keeping the tree keys', async ({ page, iam }) => {
@@ -989,7 +1091,7 @@ test('imported table defaults and creation form use the current schema', async (
   await expect(headers.first()).toHaveCSS('width', width + 'px')
   await expect(headers.last()).toHaveAttribute('aria-sort', 'descending')
   await page.getByRole('button', { name: 'New record' }).click()
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole('dialog', { name: 'Record' })
   await expect(card.locator('[data-card-canvas]')).toHaveCSS('width', '720px')
   await expect(card.getByText('Record information', { exact: true })).toBeVisible()
   await expect(card.getByText('Stage', { exact: true })).toBeVisible()
@@ -999,8 +1101,9 @@ test('imported table defaults and creation form use the current schema', async (
   await expect(card.getByText('Legacy caption')).toHaveCount(0)
 })
 
-test('imported opening settings distinguish table rows, new records, search and direct URLs', async ({ page }) => {
+test('one direct opening policy covers table rows, new records, search and direct URLs', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
+  await orderCardModes(page, { openCard: 'dialog', createCard: 'panel' })
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: { 'recordOpening.Order': {
       table: { view: 'expanded', create: 'dialog' }, search: { view: 'panel' }, direct: { view: 'dialog' },
@@ -1008,44 +1111,41 @@ test('imported opening settings distinguish table rows, new records, search and 
     personal: { revision: 0, values: {} }, canManage: true,
   } }))
   await page.route('**/api/web/search', route => route.fulfill({ json: {
-    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'Second' } } }],
+    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'Second' } } }], totals: { records: 1, tasks: 0 },
   } }))
   await page.goto('/crm/Order')
   await page.getByRole('table').getByRole('link', { name: 'First', exact: true }).click()
   const panel = page.getByRole('region', { name: 'Record' })
   const dialog = page.getByRole('dialog', { name: 'Record' })
-  await expect(panel.getByRole('button', { name: 'Collapse' })).toBeVisible()
-  await expectColumns(panel, 2)
-  await panel.getByRole('button', { name: 'Close', exact: true }).click()
-  // The narrow toolbar uses a different creation button until the list regains its width.
-  await expect(panel).toHaveCount(0)
-  await page.getByRole('button', { name: 'New record' }).click()
-  await dialog.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' }).fill('Second')
-  await dialog.getByRole('button', { name: 'Create record' }).click()
+  await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('First')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await expect(panel.getByRole('button', { name: 'Collapse' })).toBeVisible()
-  await expect(panel.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
-  await panel.getByRole('button', { name: 'Close', exact: true }).click()
-  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Global search' }).click()
-  await page.getByRole('dialog', { name: 'Global search' }).getByRole('combobox', { name: 'Search' }).fill('Second')
-  await page.getByRole('option', { name: /All results/ }).click()
-  await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'Second', exact: true }).click()
-  await expect(panel.getByRole('separator', { name: 'Side panel width' })).toBeVisible()
+  await page.getByRole('button', { name: 'New record' }).click()
+  await panel.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' }).fill('Second')
+  await panel.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Global search' }).fill('Second')
+  await page.getByRole('option', { name: /Show all/ }).click()
+  await page.getByRole('table', { name: 'Records' }).getByRole('link', { name: 'Second', exact: true }).click()
+  await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
   await page.goto('about:blank')
   await page.goto('/crm/Order/record/' + id)
-  await dialog.getByRole('button', { name: 'User menu' }).click()
-  await page.getByRole('button', { name: 'Layout settings' }).click()
-  await expect(dialog.locator('[data-layout-actions]')).toBeVisible()
-  await expect(layoutActions(page)).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'User menu' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await editLayout(page)
+  await page.getByRole('row', { name: /Second/ }).getByRole('link', { name: 'Second', exact: true }).click()
+  await expect(dialog.locator('[data-layout-actions]')).toHaveCount(0)
+  await expect(layoutActions(page)).toBeVisible()
   await dialog.getByRole('button', { name: 'Main block' }).click()
   await page.getByRole('menuitem', { name: 'Visible fields' }).click()
   await expect(page.getByRole('textbox', { name: 'Find a field' })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
-  await dialog.locator('[data-layout-actions]').getByRole('button', { name: 'Cancel' }).click()
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page).toHaveURL('/crm/Order')
   await expect(page.getByRole('row', { name: /Second/ })).toBeVisible()
+  await finishLayout(page, 'Cancel')
 })
 
 test('imported placements keep read-only and hidden fields across card sizes', async ({ page, iam }) => {
@@ -1085,14 +1185,32 @@ test('imported placements keep read-only and hidden fields across card sizes', a
   await expect(card.locator('[data-placement=name]').getByRole('textbox')).toHaveCount(0)
 })
 
+// The form sends a draft patch and the final save in one action. A failed
+// final validation must leave the accepted patch available after a reload.
+async function rejectOrderSave(page: Page, card: Locator, revision: number) {
+  const path = '**/api/web/records/Order/drafts/' + id + '/save'
+  await page.route(path, route => route.fulfill({ status: 400,
+    json: { error: 'invalid_record', issues: [{ field: 'stage', code: 'required' }] },
+  }), { times: 1 })
+  const save = page.waitForResponse(path)
+  await card.getByRole('button', { name: 'Save', exact: true }).click()
+  expect((await save).request().postDataJSON()).toEqual({ revision })
+  await expect(card.getByRole('alert').first()).toBeVisible()
+  await expect(page).toHaveURL('/crm/Order/draft/' + id)
+}
+
 test('creation uses one draft across reload and switches to the saved card', async ({ page }) => {
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole('dialog', { name: 'Record' })
   const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   await expect(card.locator('[data-card-canvas]')).toHaveCSS('width', '640px')
   await expect(title).toHaveAttribute('placeholder', 'Subject')
-  await expect(card.getByRole('group', { name: 'Record actions' }).getByRole('button', { name: 'Save draft' })).toBeVisible()
+  const save = card.getByRole('button', { name: 'Save', exact: true })
+  await expect(card.locator('footer').getByRole('button', { name: 'Save', exact: true })).toBeVisible()
+  await expect(save).toHaveCount(1)
+  await expect(card.locator('header').getByRole('button', { name: /^(Save|Create record|Save draft|Discard draft|User menu)$/ })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
   const titleLines = () => title.evaluate(el => {
     const style = getComputedStyle(el)
     return (el.getBoundingClientRect().height - 2 * parseFloat(style.paddingTop)) / parseFloat(style.lineHeight)
@@ -1104,23 +1222,45 @@ test('creation uses one draft across reload and switches to the saved card', asy
   expect(await titleLines()).toBeCloseTo(2, 1)
   await title.fill('Second')
   expect(await titleLines()).toBeCloseTo(1, 1)
-  await card.getByRole('button', { name: 'Save draft' }).click()
-  await expect(card.getByText('Draft saved')).toBeVisible()
+  await rejectOrderSave(page, card, 2)
   await page.reload()
   await expect(title).toHaveValue('Second')
-  await card.getByRole('button', { name: 'Create record' }).click()
-  await expect(page).toHaveURL('/crm/Order/record/' + id)
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  const discard = page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
+  await discard.getByRole('button', { name: 'Cancel' }).click()
   await expect(title).toHaveValue('Second')
+  await save.click()
+  await expect(page).toHaveURL('/crm/Order/record/' + id)
+  await expect(card).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Record' }).locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
+})
+
+for (const status of [404, 409]) test('closing a draft stops after a single conditional delete on ' + status, async ({ page }) => {
+  const deletes: string[] = []
+  await page.route('**/api/web/records/Order/drafts/' + id + '**', async route => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    deletes.push(new URL(route.request().url()).search)
+    await route.fulfill({ status, json: { error: status === 404 ? 'not_found' : 'conflict' } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'New record' }).click()
+  const card = page.getByRole('dialog', { name: 'Record' })
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toBeVisible()
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order')
+  await expect(card).toHaveCount(0)
+  expect(deletes).toEqual(['?revision=1'])
 })
 
 test('closing a new record in layout mode still asks before discarding unsaved data', async ({ page }) => {
   await columnWorkspace(page)
+  await orderCardModes(page, { createCard: 'panel' })
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
   const card = page.getByRole('region', { name: 'Record' })
   const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   const close = card.getByRole('button', { name: 'Close', exact: true })
-  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  const leave = page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
   await expect(title).toBeVisible()
   await editLayout(page)
   await title.fill('Unsaved subject')
@@ -1129,7 +1269,7 @@ test('closing a new record in layout mode still asks before discarding unsaved d
   await expect(title).toHaveValue('Unsaved subject')
   await expect(layoutActions(page)).toBeVisible()
   await close.click()
-  await leave.getByRole('button', { name: 'Leave without saving' }).click()
+  await leave.getByRole('button', { name: 'Discard draft' }).click()
   await expect(card).toHaveCount(0)
   await finishLayout(page, 'Cancel')
 })
@@ -1341,14 +1481,19 @@ test('tag choices stay open and catalog changes reach a second card without losi
   expect(writes).toEqual([])
 
   await page.route('**/api/web/search', route => {
-    expect(route.request().postDataJSON()).toEqual({ tag: 'design', limit: 200, includeAvatar: false, includeCover: false })
-    return route.fulfill({ json: { items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }] } })
+    expect(route.request().postDataJSON()).toEqual({
+      tag: 'design', group: 'snapshot', includeAvatar: false, includeCover: false,
+    })
+    return route.fulfill({ json: { totals: { records: 1, tasks: 0 },
+      items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }] } })
   })
   await renamed.click()
-  const matches = page.getByRole('dialog', { name: /Design department/ })
-  await expect(matches.getByRole('link', { name: 'First' })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(matches).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/search')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Search by tag · Design department' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Records' }).getByRole('link', { name: 'First' })).toBeVisible()
+  await page.goBack()
+  await expect(renamed).toBeVisible()
 
   await peer.getByRole('button', { name: 'Add tag' }).click()
   const input = peer.getByRole('combobox')
@@ -1397,7 +1542,7 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
   const grants = new Promise<void>(resolve => { sendGrants = resolve })
   await page.route('**/api/web/records/Order/' + second + '/comments', async route => {
     await comments
-    await route.fulfill({ json: { items: [] } })
+    await route.fulfill({ json: { canComment: true, canAttach: true, items: [] } })
   })
   await page.route('**/api/web/records/Order/capabilities', async route => {
     const ids: string[] = route.request().postDataJSON().ids
@@ -1438,7 +1583,7 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
     const watch = { done: false, missing }
     function sample() {
       const panel = document.querySelector('[data-record-panel]')
-      for (const selector of ['[data-card-title] textarea', '[data-card-tags] .tag-frame', 'header button[data-more-button]',
+      for (const selector of ['[data-card-title] textarea', '[data-card-tags] .tag-frame', 'header button[aria-label="Record actions"]',
         '[data-card-block=comments] form']) {
         if (!panel?.querySelector(selector)?.getClientRects().length) missing.add(selector)
       }
@@ -1721,7 +1866,7 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   const mutations: string[] = []
   await page.route('**/api/web/tasks/{preview,apply}', route => {
     const action = new URL(route.request().url()).pathname.split('/').at(-1)!
-    const current = mutations.length === 0 ? created : root
+    const current = mutations.length < 2 ? created : root
     mutations.push(action)
     expect(route.request().postDataJSON()).toEqual({ changes: [{ id: current.id, version: current.version, values: { status: 'completed' } }] })
     const next = { ...current, version: current.version + 1, values: { ...current.values, status: 'completed' } }
@@ -1773,13 +1918,13 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   await complete.click()
   await expect(panel.getByRole('checkbox', { name: 'Reopen task · Follow up' })).toBeChecked()
   await expect(panel.getByRole('checkbox', { name: 'Reopen task · Follow up' })).toBeEnabled()
-  expect(mutations).toEqual(['apply'])
+  expect(mutations).toEqual(['preview', 'apply'])
   await expect(timing.getByRole('checkbox', { name: 'Complete task' })).not.toBeChecked()
   await timing.getByRole('checkbox', { name: 'Complete task' }).click()
   const reopen = timing.getByRole('checkbox', { name: 'Reopen task' })
   await expect(reopen).toBeChecked()
   await expect(reopen).toBeEnabled()
-  expect(mutations).toEqual(['apply', 'apply'])
+  expect(mutations).toEqual(['preview', 'apply', 'preview', 'apply'])
   expect(root.version).toBe(5)
   await page.route('**/api/web/tasks/apply', route => {
     expect(route.request().postDataJSON()).toEqual({ changes: [{ id: root.id, version: root.version, values: { status: 'open' } }] })
@@ -2009,7 +2154,9 @@ test('a designated opening tab survives moving Main and removing a different cus
   await expect(order).toHaveText(['Files0', 'History0', 'New tab', 'New tab 2', 'Main'])
   await extra.hover()
   await options.click()
-  await page.getByRole('menuitem', { name: 'Remove tab' }).click()
+  const remove = page.getByRole('menuitem', { name: 'Remove tab' })
+  await expectDanger(remove)
+  await remove.click()
   await expect(order).toHaveText(['Files0', 'History0', 'New tab', 'Main'])
   await finishLayout(page)
   await page.reload()
@@ -2564,7 +2711,7 @@ test('a shared filter delegate saves only a filter and cannot edit a shared view
   await expect(sidebar.getByRole('button', { name: 'Team view', exact: true })).toHaveCount(0)
   await sidebar.getByRole('button', { name: 'Team filter', exact: true }).click()
   await expect(modal.getByRole('textbox', { name: 'Filter name' })).toBeEnabled()
-  await expect(modal.getByRole('button', { name: 'Delete filter · Team filter' })).toBeVisible()
+  await expectDanger(modal.getByRole('button', { name: 'Delete filter · Team filter' }))
 })
 
 for (const mode of ['light', 'dark']) test('main block toggles fields with neutral eyes in ' + mode + ' mode', async ({ page, iam }) => {
@@ -3277,7 +3424,7 @@ test('comments retry the same submission and history shows both values in the ca
   }))
   await page.route(path + '/comments', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: {
-      items: submitted.length ? [{ ...submitted[0], authorId: author, createdAt: '2026-03-20T08:30:00Z' }] : [],
+      canComment: true, canAttach: true, items: submitted.length ? [{ ...submitted[0], version: 1, authorId: author, createdAt: '2026-03-20T08:30:00Z' }] : [],
     } })
     submitted.push(route.request().postDataJSON())
     if (submitted.length === 1) return route.abort()
@@ -3326,6 +3473,60 @@ test('comments retry the same submission and history shows both values in the ca
   await expect(comments.getByRole('article')).toContainText('Review')
 })
 
+test('a saved card restarts the primary inset on each change without interrupting another input or flashing after reconnect', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
+  await page.route('**/api/web/records/Order/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
+  const row = { id, version: 1, values: { name: 'First', stage: 'new' } }
+  const publish = await liveCard(page, () => row)
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const input = card.locator('[data-placement=name]').getByRole('textbox')
+  const stage = card.locator('[data-placement=stage]')
+  const marked = card.locator('[data-crm-highlight]')
+  await expect(stage).toContainText('new')
+  await expect(marked).toHaveCount(0)
+  await input.fill('Local draft')
+  row.values.stage = 'work'
+  row.version++
+  publish()
+  await expect(marked).toContainText('work')
+  await expect(marked).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
+  const restart = await stage.evaluateHandle(node => {
+    const fade = () => node.getAnimations({ subtree: true }).find(item =>
+      (item.effect as KeyframeEffect).pseudoElement === '::before')
+    const first = fade()!
+    first.pause()
+    first.currentTime = 1200
+
+    // Capture the first frame in the page. A Playwright round trip can outlast full opacity.
+    const sample = { opacity: '', previous: '', current: '' }
+    new MutationObserver((_, observer) => {
+      if (!node.hasAttribute('data-crm-highlight') || !node.textContent?.includes('won')) return
+      sample.opacity = getComputedStyle(node, '::before').opacity
+      sample.previous = first.playState
+      sample.current = fade()?.playState ?? ''
+      observer.disconnect()
+    }).observe(node, { attributeFilter: ['data-crm-highlight'] })
+    return sample
+  })
+  await expect.poll(() => stage.evaluate(node => Number(getComputedStyle(node, '::before').opacity))).toBeLessThan(0.5)
+  row.values.stage = 'won'
+  row.version++
+  publish()
+  await expect(marked).toContainText('won')
+  expect(await restart.jsonValue()).toEqual({ opacity: '1', previous: 'idle', current: 'running' })
+  await restart.dispose()
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('Local draft')
+  await expect(marked).toHaveCount(0)
+  row.values.stage = 'review'
+  row.version++
+  publish('reconnect')
+  await expect(stage).toContainText('review')
+  expect(await marked.count()).toBe(0)
+  await expect(input).toHaveValue('Local draft')
+})
+
 test('shows live discussion viewers and sends only field focus using the open card socket', async ({ page }) => {
   const peer = 'ce9100b6-47f4-4d37-b6ee-000000000003'
   const reported: object[] = []
@@ -3359,8 +3560,8 @@ test('shows live discussion viewers and sends only field focus using the open ca
 test('comment downloads are keyboard accessible only for files with readable metadata', async ({ page }) => {
   const allowed = 'ce9100b6-47f4-4d37-b6ee-000000000002'
   const denied = 'ce9100b6-47f4-4d37-b6ee-000000000003'
-  await page.route('**/api/web/records/Order/' + id + '/comments', route => route.fulfill({ json: { items: [
-    { id, text: 'Approved', attachments: [allowed, denied], createdAt: '2026-03-20T08:30:00Z' },
+  await page.route('**/api/web/records/Order/' + id + '/comments', route => route.fulfill({ json: { canComment: true, canAttach: true, items: [
+    { id, version: 1, text: 'Approved', attachments: [allowed, denied], createdAt: '2026-03-20T08:30:00Z' },
   ] } }))
   const url = '**/api/web/attachments/'
   await page.route(url + denied + '/info', route => route.fulfill({ status: 403, json: {} }))
@@ -3409,9 +3610,9 @@ test('opens a discussion link on an older page and sends a reply with a mention 
       return route.fulfill({ status: 201, json: sent[0] })
     }
     if (new URL(request.url()).searchParams.get('before') === 'earlier+/') {
-      return route.fulfill({ json: { items: [{ id: parent, text: 'Original request', createdAt }] } })
+      return route.fulfill({ json: { canComment: true, canAttach: true, items: [{ id: parent, version: 1, text: 'Original request', createdAt }] } })
     }
-    return route.fulfill({ json: { items: [{ id: user, text: 'Recent', createdAt }], nextCursor: 'earlier+/' } })
+    return route.fulfill({ json: { canComment: true, canAttach: true, items: [{ id: user, version: 1, text: 'Recent', createdAt }], nextCursor: 'earlier+/' } })
   })
   await page.goto('/crm/Order/record/' + id + '?comment=' + parent)
   const card = page.getByRole('region', { name: 'Record' })
@@ -3622,7 +3823,9 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
   await root.getByRole('button', { name: 'Group', exact: true }).click()
   await expect(root.getByRole('group', { name: 'AND', exact: true })).toBeVisible()
   await expect(modal.getByRole('combobox', { name: 'Between groups' })).toHaveCount(0)
-  await firstGroup.getByRole('button', { name: 'Remove group' }).click()
+  const removeGroup = firstGroup.getByRole('button', { name: 'Remove group' })
+  await expectDanger(removeGroup)
+  await removeGroup.click()
   await expect(root.getByRole('button', { name: 'Remove group' })).toHaveCount(0)
   await choose('Match', 'AND')
   await choose('Condition', 'Does not end with')
@@ -3718,7 +3921,9 @@ test('filter switches between the literal, a compatible field and two independen
   await expect(rhs.locator('textarea.inputarea')).toHaveValue('ABS({threshold})')
   await fx.click()
   await expect(field).toHaveValue('threshold')
-  await rhs.getByRole('button', { name: 'Clear · Value' }).click()
+  const clear = rhs.getByRole('button', { name: 'Clear · Value' })
+  await expectNonDestructive(clear)
+  await clear.click()
   await expect(field).toHaveValue('7')
   await fx.click()
   await expect(rhs.locator('textarea.inputarea')).toHaveValue('ABS({threshold})')
@@ -3731,14 +3936,14 @@ test('filter switches between the literal, a compatible field and two independen
 })
 
 async function liveCard(page: Page, snapshot: () => { version: number }) {
-  const frames = new Set<(relations?: string[]) => void>()
+  const frames = new Set<(relations?: string[] | 'reconnect') => void>()
   await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({
-    json: { revision: 'r', items: [{ id, version: snapshot().version, actions }] },
+    json: { revision: 'r', items: [{ id, version: snapshot().version, actions: [...actions, 'relate'] }] },
   }))
   await page.routeWebSocket('**/api/web/live', socket => {
     let selection = 0
     let cursor = 0
-    const send = (relations?: string[]) => socket.send(JSON.stringify({
+    const send = (relations?: string[] | 'reconnect') => socket.send(JSON.stringify(relations === 'reconnect' ? { type: 'unavailable' } : {
       type: cursor ? 'update' : 'ready', selection, cursor: ++cursor, relations,
       page: relations ? undefined : { items: [snapshot()], order: [id], total: 1, nextCursor: '' },
     }))
@@ -3748,7 +3953,7 @@ async function liveCard(page: Page, snapshot: () => { version: number }) {
     })
     socket.onClose(() => frames.delete(send))
   })
-  return (relations?: string[]) => frames.forEach(send => send(relations))
+  return (relations?: string[] | 'reconnect') => frames.forEach(send => send(relations))
 }
 
 const peopleField = {
@@ -3930,7 +4135,9 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await modal.getByRole('checkbox', { name: 'Bob' }).click()
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(table.getByText('Bob-42')).toBeVisible()
-  await table.getByRole('button', { name: 'Unlink Bob' }).click()
+  const unlink = table.getByRole('button', { name: 'Unlink Bob' })
+  await expectNonDestructive(unlink)
+  await unlink.click()
   await expect.poll(() => version).toBe(3)
   await expect(table.getByText('Bob-42')).toHaveCount(0)
   await expect(table.getByText('Restricted')).toBeVisible()
@@ -3973,16 +4180,25 @@ test('related table menus save personal columns independently and preview shared
   const expand = page.getByRole('button', { name: 'Expand People' })
   const close = modal.getByRole('button', { name: 'Close', exact: true })
   const columns = table.getByRole('columnheader').filter({ hasText: /\S/ })
+  const choices = page.locator('[data-visible-fields]')
+  const visibleFields = page.getByRole('menuitem', { name: 'Visible fields' })
+  async function closeChoices() {
+    // Wait for focus to return to the parent before dismissing that menu.
+    // A second Escape while the submenu unmounts can close the table dialog.
+    await page.keyboard.press('Escape')
+    await expect(choices).toBeHidden()
+    await expect(visibleFields).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(visibleFields).toBeHidden()
+  }
   async function hide(name: string) {
     await expect(page.getByRole('menuitem', { name: /^(Columns|Include columns from)$/ })).toHaveCount(0)
-    await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
-    const choices = page.locator('[data-visible-fields]')
+    await visibleFields.hover()
     await expect(choices.getByRole('button', { name: 'Private' })).toHaveCount(0)
     await choices.getByRole('textbox').fill(name.slice(0, 3))
     await choices.getByRole('button', { name, pressed: true }).click()
     await expect(choices.getByRole('button', { name, pressed: false })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
+    await closeChoices()
   }
   await expect(columns).toHaveText(['Subject', 'Stage'])
   await menu.click()
@@ -3994,8 +4210,7 @@ test('related table menus save personal columns independently and preview shared
   await hide('Subject')
   await expect(columns).toHaveText(['Stage'])
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
-  const choices = page.locator('[data-visible-fields]')
+  await visibleFields.hover()
   const employer = choices.getByRole('menuitem', { name: 'Employer' })
   await expect(employer).toBeVisible()
   expect(schemaReads).toBe(0)
@@ -4006,8 +4221,9 @@ test('related table menus save personal columns independently and preview shared
   await expect(choices.getByRole('button', { pressed: true })).toHaveText(['Stage', 'Employer.Company'])
   await expect(choices.getByRole('button', { name: 'Company', exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
+  await expect(related).toBeHidden()
+  await expect(employer).toBeFocused()
+  await closeChoices()
   await expect(columns).toHaveText(['Stage', 'Employer.Company'])
   await expect(columns.last()).toHaveCSS('width', '218px')
   await close.click()
@@ -4048,6 +4264,7 @@ test('related table menus save personal columns independently and preview shared
 test('pipeline columns stay inside the workspace while a record card changes width', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
   await columnWorkspace(page)
+  await orderCardModes(page, { openBoardCard: 'panel' })
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     ...schema, pipelines: [{ key: '', label: 'Sales', field: 'stage', start: 'new', stages: steps }],
     fields: { ...fields, stage: { ...fields.stage, attributes: [{ ...fields.stage.attributes[0], operators: ['eq', 'isNull'] }] } },
@@ -4074,7 +4291,9 @@ test('pipeline columns stay inside the workspace while a record card changes wid
 
 test('expanded related views keep the saved membership and filter in Kanban and calendar', async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
-  const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
+  const other = '2a8f0d78-a4fd-4a26-8f2e-053b7066517e'
+  const members = [{ id: person, name: 'Anna', canOpen: true }, { id: other, name: 'Annette', canOpen: true },
+    { name: 'Restricted', canOpen: false }]
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   const customer = { ...schema, object: 'Person', fields: {
     name: { ...fields.name, update: false },
@@ -4110,16 +4329,22 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   } }))
   const scope = { objects: ['Order', 'Person'], revision: 'r', acl: 1, cursor: 9 }
   const item = { id: person, version: 1, values: { name: 'Anna', stage: 'new' } }
+  const second = { ...item, id: other, values: { ...item.values, name: 'Annette' } }
   await page.route('**/api/web/records/Person/' + person + '*', route => route.fulfill({ json: item }))
+  await page.route('**/api/web/records/Person/' + other + '*', route => route.fulfill({ json: second }))
   await page.route('**/api/web/presentation/analytics', route => {
     expect(route.request().postDataJSON()).toMatchObject({ kind: 'records', object: 'Person', membersOf, query: { filter } })
-    return route.fulfill({ json: { scope, records: { items: [item], total: 1 } } })
+    return route.fulfill({ json: { scope, records: { items: [item, second], total: 2 } } })
   })
   await page.route('**/api/web/presentation/kanban', route => {
     const body = route.request().postDataJSON()
     expect(body).toMatchObject({ object: 'Person', groupBy: 'stage', manual: true, membersOf, query: { filter, search: 'Ann' } })
-    const columns = body.columns.map(({ value }: { value: string }) =>
-      value === 'new' ? { items: [item], total: 1 } : { items: [], total: 0 })
+    const columns = body.columns.map(({ value, cursor }: { value: string; cursor?: string }) => {
+      if (value !== 'new') return { items: [], total: 0 }
+      if (!cursor) return { items: [item], total: 2, nextCursor: 'more' }
+      expect(body.columns).toEqual([{ value: 'new', cursor: 'more' }])
+      return { items: [second], total: 2 }
+    })
     return route.fulfill({ json: { scope, columns, boardVersion: 1 } })
   })
   await page.route('**/api/web/presentation/calendar', route => {
@@ -4142,6 +4367,7 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await page.getByRole('dialog', { name: 'Search records' }).getByRole('button', { name: 'Apply' }).click()
   await modal.getByRole('button', { name: 'Kanban', exact: true }).click()
   await expect(modal.getByText('Anna', { exact: true })).toBeVisible()
+  await expect(modal.getByText('Annette', { exact: true })).toBeVisible()
   await expect(table).toHaveCount(0)
   await expectBoardFit(modal)
   await page.setViewportSize({ width: 400, height: 310 })
@@ -4232,15 +4458,19 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.locator('tbody tr').last()).toContainText('Anna')
   expect(counts).toEqual([true, false, false, false, false])
   const baseline = metrics
+  const marked = page.locator('[data-layout-section][data-crm-highlight]')
   await page.clock.fastForward(31000)
   publish(['other'])
   await page.clock.runFor(250)
   expect(counts).toHaveLength(5)
   expect(metrics).toBe(baseline)
+  expect(await marked.count()).toBe(0)
   excluded = 'Anton'
   publish(['people'])
   await expect(table.locator('tbody tr')).toHaveCount(4)
   await expect(table.locator('tfoot')).toContainText('Filled values · 4')
+  await expect(marked.getByRole('table')).toHaveAccessibleName('People')
+  await expect(marked).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
   await expect(table.locator('tbody tr').last()).toContainText('Anna')
   expect(counts.slice(5)).toEqual([true, false, false, false])
   expect(metrics).toBe(baseline + 1)
@@ -4262,7 +4492,9 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.getByText('Boris Ltd.')).toBeVisible()
 })
 
-test('a related table edits authorized cells in place and totals the complete saved membership', async ({ page }) => {
+for (const concurrent of [false, true]) test(concurrent
+  ? 'a related table highlights a concurrent change in the same live update as its own save'
+  : 'a related table edits authorized cells in place and totals the complete saved membership', async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
   const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
@@ -4294,8 +4526,9 @@ test('a related table edits authorized cells in place and totals the complete sa
       row.values.hours = 4
       row.version++
       cursor++
+      const saved = structuredClone(row)
       await response
-      return route.fulfill({ json: row })
+      return route.fulfill({ json: saved })
     }
     expect(new URL(route.request().url()).searchParams.get('relatedFields')).toBe('mentor.name')
     return route.fulfill({ json: { ...row, relatedValues: { 'mentor.name': cursor === 1 ? 'Alex' : 'Boris' } } })
@@ -4339,51 +4572,164 @@ test('a related table edits authorized cells in place and totals the complete sa
   await expect(input).toHaveValue('3')
   await input.fill('4')
   await table.getByRole('button', { name: 'Save cell' }).click()
-  // The card event refreshes the projection before PATCH returns the same
-  // version with only local attributes. The acknowledgement must keep the path.
+  // The hint arrives before the PATCH response. Its refreshed projection can
+  // already include another writer's change to the very same member.
+  const expected = concurrent ? '5' : '4'
   try {
     await expect.poll(() => patches).toBe(2)
+    if (concurrent) {
+      row.values.hours = 5
+      row.version++
+      cursor++
+    }
     publish(['people'])
     await expect(table.getByText('Boris')).toBeVisible()
-    await expect(table.locator('tfoot')).toContainText('Sum · 4')
+    await expect(table.locator('tfoot')).toContainText('Sum · ' + expected)
   } finally {
     acknowledge()
   }
   await expect(edit).toBeVisible()
   await expect(input).toHaveCount(0)
-  await expect(table.locator('tbody').getByText('4', { exact: true })).toBeVisible()
+  await expect(table.locator('tbody').getByText(expected, { exact: true })).toBeVisible()
   await expect(table.getByText('Boris')).toBeVisible()
-  await expect(table.locator('tfoot')).toContainText('Sum · 4')
+  await expect(table.locator('tfoot')).toContainText('Sum · ' + expected)
   expect(patches).toBe(2)
   expect(totals).toBe(2)
+  const section = page.locator('[data-layout-section][data-crm-highlight]')
+  if (!concurrent) {
+    expect(await section.count()).toBe(0)
+    row.values.hours = 5
+    row.version++
+    cursor++
+    publish(['people'])
+  }
+  await expect(section.getByRole('table')).toHaveAccessibleName('People')
+  await expect(table.locator('tfoot')).toContainText('Sum · 5')
+  await expect(section).toHaveCount(0)
+  row.values.hours = 6
+  row.version++
+  cursor++
+  publish('reconnect')
+  await expect(table.locator('tfoot')).toContainText('Sum · 6')
+  await expect(table.locator('tbody').getByText('6', { exact: true })).toBeVisible()
+  expect(await section.count()).toBe(0)
 })
 
-test('a to-many table respects the field restriction on creation independently of linking', async ({ page }) => {
-  const people = { ...peopleField, settings: { ...peopleField.settings, allowCreate: false } }
-  const owner = { ...schema, fields: { ...fields, people } }
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+test('field and section menus edit one creation setting across placements', async ({ page }) => {
+  let revision = 'a'.repeat(64)
+  let allowCreate = false
+  const saved: unknown[] = []
+  const owner = () => ({ ...schema, revision, fields: { ...fields,
+    people: { ...peopleField, inverseField: 'owner', createTargets: allowCreate ? ['Person'] : [], allowCreateEditable: true, settings: { ...peopleField.settings, allowCreate } },
+  } })
+  const field = { type: 'relation_many', settings: { label: 'People', allowCreate, description: 'Address book' } }
+  const relations = { people: { targets: ['Person'], inverseOf: 'owner' } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [
     { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
   ] } }))
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
-    ...schema, object: 'Person', fields: { name: fields.name },
+    ...schema, revision, object: 'Person', fields: { name: fields.name,
+      owner: { type: 'parent', relation: 'parent', targets: ['Order', 'Project'], multiple: false, create: true, update: true,
+        attributes: [{ key: 'ownerId', role: 'id', kind: 'uuid', sortable: false },
+          { key: 'ownerParentType', role: 'type', kind: 'text', sortable: false },
+          { key: 'ownerName', role: 'name', kind: 'text', sortable: false }] },
+    },
   } }))
-  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
-  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
-    schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
-      title: 'Details', groups: [{
-        title: 'Team', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']],
-        settings: { people: { relationView: 'table' } },
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner() }))
+  await page.route('**/api/web/admin/metadata', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision, fieldTypes: [], relationTargets: ['Person'], objects: [{
+        key: 'Order', open: true, instance: true, addRelations: true, addFields: true,
+        fields: [{ key: 'people', open: true, properties: [
+          { path: '/settings/allowCreate', editable: true, value: allowCreate },
+        ] }],
       }],
-    }] },
+    } })
+    const body = route.request().postDataJSON()
+    saved.push(body)
+    allowCreate = body.objects.Order.fields.people.settings.allowCreate
+    revision = 'b'.repeat(64)
+    return route.fulfill({ json: { revision } })
+  })
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { fields: { people: field }, relations } },
   } }))
-  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: [] } }))
+  const base = { title: '', style: 'linear', labelWidth: 160, width: 'full', rows: [['people']] }
+  await page.route('**/api/web/records/Order/layouts/compact', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { schema: owner(), layout: { revision, version: 1, fields: ['people'], content: [{
+      title: 'Details', sections: [{ title: '', columns: 1 }, { title: 'Contacts', columns: 1 }],
+      groups: [{ ...base, widget: 'fields' }, { ...base, section: 1, widget: 'relations',
+        settings: { people: { relationView: 'table' } } }],
+    }] } } })
+  })
+  await liveCard(page, () => ({ id, version: 1, values: { name: 'First', people: [] } }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: {
+    revision, items: [{ id, version: 1, actions: [...actions, 'relate'] }],
+  } }))
   await page.goto('/crm/Order/record/' + id)
-  const widget = page.locator('[data-widget=relations]')
-  await expect(widget.getByRole('table', { name: 'Team' }).getByText('Subject')).toBeVisible()
-  await expect(widget.getByRole('button', { name: 'Attach', exact: true })).toBeVisible()
-  await expect(widget.getByRole('button', { name: 'More relation actions' })).toHaveCount(0)
-  await expect(widget.getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
+  const cell = page.locator('[data-card-block=main] [data-placement=people]')
+  const section = page.locator('[data-section-kind=table]')
+  const toggle = page.getByRole('menuitemcheckbox', { name: 'Allow creation' })
+  const add = page.getByRole('menuitemcheckbox', { name: 'Allow adding records' })
+  await expect(section.getByRole('button', { name: 'Attach', exact: true })).toBeVisible()
+  await editLayout(page)
+  await cell.hover()
+  await cell.locator('[data-layout-menu=field]').click()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(add).toBeChecked()
+  await page.keyboard.press('Escape')
+  await section.locator('[data-layout-menu=section]').click()
+  await expect(toggle).toBeChecked()
+  await page.keyboard.press('Escape')
+  await finishLayout(page, 'Cancel')
+  expect(saved).toEqual([])
+  await editLayout(page)
+  await section.locator('[data-layout-menu=section]').click()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await page.keyboard.press('Escape')
+  await finishLayout(page)
+  expect(saved).toEqual([{ revision: 'a'.repeat(64), objects: { Order: { relations, fields: {
+    people: { ...field, settings: { ...field.settings, allowCreate: true } },
+  } } } }])
+  await expect(section.getByRole('button', { name: 'Create', exact: true })).toBeVisible()
+  await editLayout(page)
+  await cell.hover()
+  await cell.locator('[data-layout-menu=field]').click()
+  await expect(toggle).toBeChecked()
 })
+
+for (const restriction of ['field', 'inverse'] as const) {
+  test('a to-many table respects the ' + restriction + ' restriction on creation independently of linking', async ({ page }) => {
+    const people = restriction === 'field' ? { ...peopleField, settings: { ...peopleField.settings, allowCreate: false } } :
+      { ...peopleField, createTargets: [] }
+    const owner = { ...schema, fields: { ...fields, people } }
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+      { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
+    ] } }))
+    await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+      ...schema, object: 'Person', fields: { name: fields.name },
+    } }))
+    await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+    await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+      schema: owner, layout: { revision: 'r', version: 1, fields: ['people'], content: [{
+        title: 'Details', groups: [{
+          title: 'Team', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']],
+          settings: { people: { relationView: 'table' } },
+        }],
+      }] },
+    } }))
+    await liveCard(page, () => ({ id, version: 1, values: { name: 'First', stage: 'new', people: [] } }))
+    await page.goto('/crm/Order/record/' + id)
+    const widget = page.locator('[data-widget=relations]')
+    await expect(widget.getByRole('table', { name: 'Team' }).getByText('Subject')).toBeVisible()
+    await expect(widget.getByRole('button', { name: 'Attach', exact: true })).toBeVisible()
+    await expect(widget.getByRole('button', { name: 'More relation actions' })).toHaveCount(0)
+    await expect(widget.getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
+  })
+}
 
 test('adds a to-many table and creates a linked record with the version of the open card', async ({ page, iam }) => {
   await memberCardRoutes(page)
@@ -4593,9 +4939,101 @@ async function memberCardRoutes(page: Page, defaults = {}, object = 'Person') {
   return () => values
 }
 
-for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
+for (const [view, source, target] of [
+  ['tags', 'panel', 'panel'], ['one', 'dialog', 'panel'], ['table', 'dialog', 'dialog'], ['table', 'panel', 'dialog'],
+] as const) {
+  test('opens the target from ' + view + ' in a ' + source + ' as a ' + target, async ({ page }) => {
+    const person = { id: '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a', version: 1, values: { name: 'Anna' } }
+    const single = view === 'one'
+    const other = target === 'dialog' ? 'panel' : 'dialog'
+    const people = { ...peopleField, settings: { label: 'People', allowCreate: true }, ...single && {
+      type: 'relation', relation: 'one', multiple: false, attributes: [
+        { key: 'personId', role: 'id', kind: 'uuid', sortable: false },
+        { key: 'personName', role: 'name', kind: 'text', sortable: false },
+      ],
+    } }
+    const owner = { ...schema, fields: { ...fields, people } }
+    const values = { name: 'Source', ...single ? { personId: person.id, personName: 'Anna' } : {
+      people: [{ id: person.id, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }],
+    } }
+    const order = { id, version: 1, values, relationAccess: { people: { canOpen: true } } }
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+      { object: 'Order', navigation: true, actions, openCard: source, openRelatedCard: other },
+      { object: 'Person', navigation: false, actions: ['read'], openCard: other, openRelatedCard: target },
+    ] } }))
+    await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+    const group = { title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields', rows: [['stage']] }
+    const sections = Array.from({ length: 11 }, (_, i) => ({ title: 'Section ' + i, columns: 1 }))
+    await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+      schema: owner, layout: { revision: 'r', version: 1, fields: ['stage', 'people'], content: [{
+        title: 'Overview', groups: [group],
+      }, {
+        title: 'Details', sections, groups: [...sections.slice(1).map((_, section) => ({ ...group, section })),
+          { ...group, section: sections.length - 1,
+            widget: view === 'table' ? 'relations' : 'fields', rows: [['people']],
+            settings: single ? {} : { people: { relationView: view, tables: { Person: { columns: ['name'] } } } } }],
+      }] },
+    } }))
+    await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+      ...schema, object: 'Person', fields: { name: fields.name },
+    } }))
+    await page.route('**/api/web/records/Person/layouts/compact', route => route.fulfill({ status: 404 }))
+    await page.route('**/api/web/records/Person/' + person.id + '*', route => route.fulfill({ json: person }))
+    await page.route('**/api/web/records/Person/' + person.id + '/pipeline', route => route.fulfill({ status: 404 }))
+    await page.route('**/api/web/records/Person/capabilities', route => route.fulfill({ json: {
+      revision: 'r', items: [{ id: person.id, version: 1, actions: ['read'] }],
+    } }))
+    await page.routeWebSocket('**/api/web/live', ws => {
+      let selection = 0
+      ws.onMessage(message => {
+        const request = JSON.parse(String(message))
+        if (!request.query) return
+        const row = request.object === 'Person' ? person : order
+        ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+          page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
+      })
+    })
+    await page.goto('/crm/Order/record/' + id)
+    const card = (mode: string) => page.getByRole(mode === 'dialog' ? 'dialog' : 'region', { name: 'Record', exact: true })
+    const parent = card(source)
+    const details = parent.getByRole('tab', { name: 'Details' })
+    await expect(details).toBeVisible()
+    await details.click()
+    const link = parent.getByRole('link', { name: 'Anna' })
+    await expect(link).toBeVisible()
+    await expect(parent.getByRole('button', { name: 'Previous record' })).toBeVisible()
+    await expect(parent.getByRole('button', { name: 'Next record' })).toBeVisible()
+    await expect(parent.getByRole('link', { name: 'Restricted' })).toHaveCount(0)
+    await expect(parent.getByRole('button', { name: 'Create record' })).toHaveCount(0)
+    const comment = parent.getByRole('textbox', { name: 'Record comment' })
+    await comment.fill('Unsent comment')
+    await comment.blur()
+    await link.scrollIntoViewIfNeeded()
+    await link.hover()
+    const position = () => parent.locator('[data-card-scroll]').evaluate(element => element.scrollTop)
+    const offset = await position()
+    expect(offset).toBeGreaterThan(0)
+    await link.click()
+    await expect(page).toHaveURL('/crm/Person/record/' + person.id)
+    await expect(card(target).locator('[data-card-title]')).toContainText('Anna')
+    await expect(card(target).getByRole('button', { name: /^(Previous|Next) record$/ })).toHaveCount(0)
+    const back = card(target).getByRole('button', { name: 'Back', exact: true })
+    if (target === 'dialog') {
+      await expect(back).toHaveCount(0)
+      await card(target).getByRole('button', { name: 'Close', exact: true }).click()
+    } else await back.click()
+    await expect(page).toHaveURL('/crm/Order/record/' + id)
+    await expect(link).toBeVisible()
+    await expect(details).toHaveAttribute('aria-selected', 'true')
+    await expect(comment).toHaveText('Unsent comment')
+    await expect.poll(position).toBe(offset)
+  })
+}
+
+for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as const) {
   test('opens the configured related create card from ' + view, async ({ page }) => {
     const preview = await memberCardRoutes(page, { note: 'Default note', stage: 'new' })
+    const docked = view === 'draft' || view === 'rows'
     const single = view === 'one'
     const draft = view === 'draft'
     const submit = draft ? 'Add to draft' : 'Create record'
@@ -4606,7 +5044,15 @@ for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
         { key: 'personName', role: 'name', kind: 'text', sortable: false },
       ] } }
     const owner = { ...schema, fields: { ...fields, people } }
+    const polymorphic = view === 'parent' || view === 'parents'
     const orders = { ...peopleField, targets: ['Order'], settings: { label: 'Orders' }, inverseField: 'people',
+      ...polymorphic && { targets: ['Order', 'Project'], inverseField: undefined, relation: view,
+        type: view === 'parent' ? 'parent' : 'parent_many', multiple: view === 'parents',
+        attributes: [
+          { key: 'orderId', role: 'id', kind: 'uuid', sortable: false },
+          { key: 'orderName', role: 'name', kind: 'text', sortable: false },
+          { key: 'orderParentType', role: 'type', kind: 'text', sortable: false },
+        ].map(a => view === 'parent' ? a : { ...a, key: a.key + 's', kind: 'json' }) },
       ...view === 'rows' && { type: 'relation', relation: 'one', multiple: false, attributes: [
         { key: 'orderId', role: 'id', kind: 'uuid', sortable: false },
         { key: 'orderName', role: 'name', kind: 'text', sortable: false },
@@ -4616,7 +5062,8 @@ for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
       other: { ...orders, settings: { label: 'Other orders' }, inverseField: undefined },
     }, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new', success: 'won', failure: 'lost' }] }
     await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-      { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
+      { object: 'Order', navigation: true, label: 'Orders', actions, createRelatedCard: docked ? 'dialog' : 'panel' },
+      { object: 'Person', navigation: false, actions, createRelatedCard: docked ? 'panel' : 'dialog' },
     ] } }))
     const base = { title: '', style: 'tile', labelWidth: 160, width: 'full', widget: 'fields' }
     await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
@@ -4625,7 +5072,7 @@ for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
     await page.route('**/api/web/records/Order/layouts/' + (draft ? 'create' : 'compact'), route => route.fulfill({ json: {
       schema: owner, layout: { revision: 'r', version: 1, fields: ['name', 'people'], content: [{
         title: 'Details', groups: [{ ...base, rows: [['name'], ['people']],
-          settings: single ? {} : { people: { units: 4, relationView: draft ? 'tags' : view } } }],
+          settings: single ? {} : { people: { units: 4, relationView: draft || polymorphic ? 'tags' : view } } }],
       }] },
     } }))
     await page.route('**/api/web/records/Person/layouts/create', route => route.fulfill({ json: {
@@ -4668,21 +5115,32 @@ for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
       await field.getByRole('combobox').fill('New person')
       await page.getByRole('option', { name: 'Create', exact: true }).click()
     }
-    const modal = page.getByRole('dialog', { name: submit })
-    await expect(modal.locator('[data-card-columns]')).toHaveCSS('width', '640px')
-    await expect(modal).toHaveCSS('width', '660px')
-    await expect(modal.locator('[aria-current=step]')).toHaveText('new')
-    await expect(modal.getByRole('textbox', { name: 'Note' })).toHaveValue('Default note')
-    await expect(modal.locator('[data-placement=other]')).toHaveCount(0)
-    await expect(modal.locator('[data-placement=orders]')).toContainText('Source order')
+    const child = page.getByRole(docked ? 'region' : 'dialog', { name: submit })
+    await expect(child).toBeVisible()
+    await expect(child.getByRole('button', { name: /^(Previous|Next) record$/ })).toHaveCount(0)
+    await expect(child.getByRole('button', { name: 'Back', exact: true })).toHaveCount(docked ? 1 : 0)
+    if (docked) {
+      await expect(page.getByRole('dialog', { name: 'Record', exact: true })).toHaveCount(0)
+      await expect(page.getByRole('region', { name: 'Record', exact: true })).toHaveCount(0)
+      await expectColumns(child, 1)
+    } else {
+      await expect(child.locator('[data-card-columns]')).toHaveCSS('width', '640px')
+      await expect(child).toHaveCSS('width', '660px')
+    }
+    await expect(child.locator('[aria-current=step]')).toHaveText('new')
+    await expect(child.getByRole('textbox', { name: 'Note' })).toHaveValue('Default note')
+    await expect(child.locator('[data-placement=other]')).toHaveCount(0)
+    await expect(child.locator('[data-placement=orders]')).toContainText('Source order')
     if (draft) expect(preview()).toEqual({ name: 'New person' })
+    else if (view === 'parent') expect(preview()).toMatchObject({ orderId: id, orderParentType: 'Order' })
+    else if (view === 'parents') expect(preview()).toMatchObject({ orders: [{ id, parentType: 'Order' }] })
     else expect(preview()).toMatchObject(view === 'rows' ? { orderId: id } : { orders: [{ id }] })
-    const title = modal.getByRole('textbox', { name: 'Subject' })
+    const title = child.getByRole('textbox', { name: 'Subject' })
     if (view === 'rows') await title.fill('New person')
     else await expect(title).toHaveValue('New person')
-    await modal.getByRole('button', { name: submit }).click()
+    await child.getByRole('button', { name: submit }).click()
     await expect.poll(() => committed).toBe(true)
-    await expect(modal).toHaveCount(0)
+    await expect(child).toHaveCount(0)
     await expect(field).toContainText('New person')
     if (draft) {
       await expect(field.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false')
@@ -4691,12 +5149,148 @@ for (const view of ['tags', 'rows', 'one', 'draft'] as const) {
   })
 }
 
-async function memberForm(page: Page, draft: boolean) {
+async function polymorphicCreation(page: Page, createTargets: string[], table = false, mode?: 'panel' | 'dialog') {
+  const targets = ['Person', 'Company', 'Place']
+  const contact = { ...peopleField, type: table ? 'parent_many' : 'parent', relation: table ? 'parents' : 'parent',
+    multiple: table, targets, createTargets, settings: { label: 'Contact' }, attributes: [
+      { key: 'contactId', role: 'id', kind: 'uuid', sortable: false },
+      { key: 'contactName', role: 'name', kind: 'text', sortable: false },
+      { key: 'contactParentType', role: 'type', kind: 'text', sortable: false },
+    ].map(attr => table ? { ...attr, key: attr.key + 's', kind: 'json' } : attr) }
+  const owner = { ...schema, fields: { name: fields.name, contact } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Order', navigation: true, actions },
+    { object: 'Person', label: 'Individual', navigation: false, actions, createRelatedCard: mode ?? 'dialog' },
+    { object: 'Company', label: 'Business', navigation: false, actions, createRelatedCard: mode ?? 'panel' },
+    { object: 'Place', label: 'Office', navigation: false, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
+  const group = { title: '', style: 'linear', labelWidth: 160, width: 'full' }
+  await page.route('**/api/web/records/Order/layouts/create', route => route.fulfill({ json: {
+    schema: owner, layout: { revision: 'r', version: 1, fields: ['name', 'contact'], content: [{
+      title: 'Details', groups: [{ ...group, widget: 'fields', rows: [['name']] },
+        { ...group, widget: table ? 'relations' : 'fields', rows: [['contact']],
+          settings: table ? { contact: { relationView: 'table' } } : {} }],
+    }] },
+  } }))
+  for (const object of targets) {
+    await memberCardRoutes(page, {}, object)
+    const title = object === 'Person' ? 'Full name' : 'Trading name'
+    await page.route('**/api/web/records/' + object + '/schema', route => route.fulfill({ json: {
+      ...schema, object, fields: { name: { ...fields.name, settings: { label: title } },
+        orders: { ...peopleField, targets: ['Order'], inverseField: 'contact', settings: { label: 'Orders' } } },
+    } }))
+    await page.route('**/api/web/records/' + object + '/query', route => route.fulfill({ json: {
+      items: [{ id: crypto.randomUUID(), object, version: 1, values: { name: 'Existing ' + object } }],
+    } }))
+  }
+  const path = '**/api/web/records/Order/drafts/' + id
+  const values = { name: 'Original', ...table && { contact: [] } }
+  await page.route(path, route => route.fulfill({ json: { id, revision: 1, values } }))
+  await page.goto('/crm/Order/draft/' + id)
+  const parent = page.getByRole('dialog', { name: 'Record', exact: true })
+  const subject = parent.getByRole('textbox', { name: 'Subject' })
+  await subject.fill('Unsaved parent')
+  return { parent, subject, path, values }
+}
+
+for (const mode of ['panel', 'dialog', undefined] as const) test('the related creation header switches the permitted type and form without saving the parent in ' + (mode ?? 'mixed modes'), async ({ page }) => {
+  const { parent, subject, path, values } = await polymorphicCreation(page, ['Person', 'Company'], false, mode)
+  await page.route(path, route => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ revision: 1, values: { contactId: body.related[0].id, contactParentType: 'Company' },
+      related: [{ id: expect.any(String), object: 'Company', values: { name: 'Acme' } }] })
+    return route.fulfill({ json: { id, revision: 2, values: { ...values, ...body.values }, related: body.related } })
+  })
+  await parent.getByRole('combobox', { name: 'Contact', exact: true }).fill('Acme')
+  await page.getByRole('option', { name: 'Create', exact: true }).click()
+  const first = page.getByRole(mode === 'panel' ? 'region' : 'dialog', { name: 'Add to draft' })
+  const fullName = first.getByRole('textbox', { name: 'Full name' })
+  await expect(fullName).toHaveValue('Acme')
+  await fullName.fill('Sam')
+  const type = first.locator('header').getByRole('combobox', { name: 'Object type' })
+  await expect(type).toHaveText('Individual')
+  const frame = await type.evaluateHandle(select => [select.closest('[data-card-columns]'), select.closest('header'), select])
+  await type.click()
+  await expect(page.getByRole('option')).toHaveText(['Individual', 'Business'])
+  await page.getByRole('option', { name: 'Business' }).click()
+  const second = page.getByRole(mode === 'dialog' ? 'dialog' : 'region', { name: 'Add to draft' })
+  await expect(second.getByRole('textbox', { name: 'Trading name' })).toHaveValue('Acme')
+  if (mode) {
+    await expect(type).toHaveText('Business')
+    expect(await frame.evaluate(nodes => nodes.every(node => node?.isConnected))).toBe(true)
+  }
+  await second.locator('header').getByRole('combobox', { name: 'Object type' }).click()
+  await page.getByRole('option', { name: 'Individual' }).click()
+  await expect(fullName).toHaveValue('Sam')
+  if (mode) expect(await frame.evaluate(nodes => nodes.every(node => node?.isConnected))).toBe(true)
+  await type.click()
+  await page.getByRole('option', { name: 'Business' }).click()
+  await expect(second.locator('[data-placement=orders]')).toContainText('Unsaved parent')
+  await second.getByRole('button', { name: 'Add to draft' }).click()
+  await expect(subject).toHaveValue('Unsaved parent')
+  await parent.getByRole('button', { name: 'Acme', exact: true }).click()
+  const edit = page.getByRole(mode === 'dialog' ? 'dialog' : 'region', { name: 'Edit', exact: true })
+  await expect(edit.getByRole('textbox', { name: 'Trading name' })).toHaveValue('Acme')
+  await expect(edit.locator('header').getByRole('combobox')).toHaveCount(0)
+})
+
+test('an unfiltered polymorphic table opens its only eligible creation form directly', async ({ page }) => {
+  const { parent, subject, path, values } = await polymorphicCreation(page, ['Company'], true)
+  await page.route(path, route => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ revision: 1, values: { contact: [{ id: body.related[0].id, parentType: 'Company' }] },
+      related: [{ id: expect.any(String), object: 'Company', values: { name: 'Acme' } }] })
+    return route.fulfill({ json: { id, revision: 2, values: { ...values, ...body.values }, related: body.related } })
+  })
+  await parent.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }).click()
+  const child = page.getByRole('region', { name: 'Add to draft' })
+  await child.getByRole('textbox', { name: 'Trading name' }).fill('Acme')
+  await expect(child.locator('header').getByRole('combobox')).toHaveCount(0)
+  await child.getByRole('button', { name: 'Add to draft' }).click()
+  await expect(subject).toHaveValue('Unsaved parent')
+  await expect(parent.getByRole('button', { name: 'Acme', exact: true })).toBeVisible()
+})
+
+test('a revoked related creation grant leaves the child and parent input available', async ({ page }) => {
+  const { parent, subject, path } = await polymorphicCreation(page, ['Person', 'Company'])
+  await page.route(path, route => route.fulfill({ status: 403, json: { error: 'forbidden' } }))
+  await parent.getByRole('button', { name: 'Search', exact: true }).click()
+  const picker = page.getByRole('dialog', { name: 'Contact' })
+  await picker.getByRole('tab', { name: 'Business' }).click()
+  await picker.getByRole('button', { name: 'Create', exact: true }).click()
+  const child = page.getByRole('region', { name: 'Add to draft' })
+  const title = child.getByRole('textbox', { name: 'Trading name' })
+  await title.fill('Acme')
+  const save = child.getByRole('button', { name: 'Add to draft' })
+  await save.click()
+  await expect(page.getByRole('alert').first()).toContainText('Access denied')
+  await expect(title).toHaveValue('Acme')
+  await expect(save).toBeDisabled()
+  await child.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(subject).toHaveValue('Unsaved parent')
+  await expect(parent.getByRole('button', { name: 'Acme' })).toHaveCount(0)
+})
+
+test('a polymorphic field with no creation targets can still select an existing record', async ({ page }) => {
+  const { parent, subject } = await polymorphicCreation(page, [])
+  await parent.getByRole('button', { name: 'Search', exact: true }).click()
+  const picker = page.getByRole('dialog', { name: 'Contact' })
+  const existing = picker.getByRole('checkbox', { name: 'Existing Place, Office' })
+  await expect(existing).toBeVisible()
+  await expect(picker.getByRole('button', { name: 'Create', exact: true })).toHaveCount(0)
+  await existing.click()
+  await picker.getByRole('button', { name: 'Apply' }).click()
+  await expect(parent.getByRole('link', { name: 'Existing Place' })).toBeVisible()
+  await expect(subject).toHaveValue('Unsaved parent')
+})
+
+async function memberForm(page: Page, draft: boolean, companyMode?: 'panel' | 'dialog') {
   await memberCardRoutes(page)
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Order', navigation: true, label: 'Orders', actions }, { object: 'Person', navigation: false, actions },
-    { object: 'Company', navigation: false, actions },
+    { object: 'Company', navigation: false, actions, openRelatedCard: companyMode, createRelatedCard: companyMode },
   ] } }))
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
   await page.route('**/api/web/records/Order/layouts/' + (draft ? 'create' : 'compact'), route => route.fulfill({ json: {
@@ -4709,13 +5303,13 @@ async function memberForm(page: Page, draft: boolean) {
       }],
     }] },
   } }))
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole(draft ? 'dialog' : 'region', { name: 'Record', exact: true })
   return { card, table: card.getByRole('table', { name: 'People' }),
     create: card.locator('[data-widget=relations]').getByRole('button', { name: 'Create', exact: true }) }
 }
 
-test('nested creation keeps both new records local until the source links them', async ({ page }) => {
-  const { create } = await memberForm(page, false)
+for (const mode of ['panel', 'dialog'] as const) test('nested creation keeps both new records local until the source links them via ' + mode, async ({ page }) => {
+  const { create, card } = await memberForm(page, false, mode)
   await memberCardRoutes(page, {}, 'Company')
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
     ...schema, object: 'Person', fields: { name: fields.name, company: {
@@ -4732,9 +5326,17 @@ test('nested creation keeps both new records local until the source links them',
   await page.route('**/api/web/records/Company/query', route => route.fulfill({ json: { items: [] } }))
   await liveCard(page, () => ({ id, version: 1, values: { name: 'Source', people: [] } }))
   let committed = false
+  let rejected: string[] | undefined
   await page.route('**/api/web/records/Order/' + id, route => {
     const body = route.request().postDataJSON()
     const [person, company] = body.related
+    if (mode === 'panel' && !rejected) {
+      rejected = [person.id, company.id]
+      return route.fulfill({ status: 400, json: { error: 'invalid_record', issues: [
+        { object: 'Person', id: person.id, field: 'name', code: 'invalid_value', severity: 'error' },
+      ] } })
+    }
+    if (rejected) expect([person.id, company.id]).toEqual(rejected)
     expect(body).toEqual({ version: 1, values: { people: [{ id: person.id }] }, related: [
       { id: person.id, object: 'Person', values: { name: 'New person', companyId: company.id } },
       { id: company.id, object: 'Company', values: { name: 'New company' } },
@@ -4746,14 +5348,31 @@ test('nested creation keeps both new records local until the source links them',
   await create.click()
   const person = page.getByRole('dialog', { name: 'Create record' })
   await person.getByRole('textbox', { name: 'Subject' }).fill('New person')
-  await person.getByRole('combobox', { name: 'Company' }).fill('New company')
-  await page.getByRole('option', { name: 'Create', exact: true }).click()
-  const company = page.getByRole('dialog', { name: 'Add to draft' })
+  const startCompany = async () => {
+    await person.getByRole('combobox', { name: 'Company' }).fill('New company')
+    await page.getByRole('option', { name: 'Create', exact: true }).click()
+  }
+  await startCompany()
+  const company = page.getByRole(mode === 'panel' ? 'region' : 'dialog', { name: 'Add to draft' })
   await expect(company.getByRole('textbox', { name: 'Subject' })).toHaveValue('New company')
+  if (mode === 'panel') {
+    await expect(card).toHaveCount(0)
+    await expect(person).toHaveCount(0)
+    await company.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(person.getByRole('textbox', { name: 'Subject' })).toHaveValue('New person')
+    await expect(person.getByRole('button', { name: 'New company', exact: true })).toHaveCount(0)
+    await startCompany()
+  }
   await company.getByRole('button', { name: 'Add to draft' }).click()
   await expect(person.getByRole('button', { name: 'New company', exact: true })).toBeVisible()
   expect(committed).toBe(false)
   await person.getByRole('button', { name: 'Create record' }).click()
+  if (mode === 'panel') {
+    await expect(page.getByRole('alert').first()).toBeVisible()
+    await expect(person.getByRole('textbox', { name: 'Subject' })).toHaveValue('New person')
+    await expect(person.getByRole('button', { name: 'New company', exact: true })).toBeVisible()
+    await person.getByRole('button', { name: 'Create record' }).click()
+  }
   await expect.poll(() => committed).toBe(true)
 })
 
@@ -4789,7 +5408,7 @@ test('a related draft node can be edited after reload and unlinked before commit
   })
   await page.goto('/crm/Order/draft/' + id)
   await create.click()
-  const modal = page.getByRole('dialog')
+  const modal = page.getByRole('dialog', { name: /^(Add to draft|Edit)$/ })
   await expect(modal.locator('[data-card-schedule]')).toBeVisible()
   await expect(modal.getByText('Raw due')).toHaveCount(0)
   await modal.getByRole('textbox', { name: 'Subject' }).fill('New member')
@@ -4804,7 +5423,7 @@ test('a related draft node can be edited after reload and unlinked before commit
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(table.getByText('Edited member')).toBeVisible()
   await table.getByRole('button', { name: 'Unlink Edited member' }).click()
-  await card.getByRole('button', { name: 'Save draft' }).click()
+  await rejectOrderSave(page, card, 4)
   await expect.poll(() => removed).toBe(true)
   await expect(table.getByText('Edited member')).toHaveCount(0)
 })
@@ -4859,6 +5478,52 @@ async function memberCandidates(page: Page) {
     return route.fulfill({ json: { id: file, name: 'sample.txt' } })
   })
   return { company, file, values, disposed: () => discarded }
+}
+
+for (const mode of ['panel', 'dialog'] as const) {
+  test('returns from a saved ' + mode + ' to the same child draft and cancels only that child', async ({ page }) => {
+    const { card, create } = await memberForm(page, true, mode)
+    const { company, disposed } = await memberCandidates(page)
+    await page.route('**/api/web/records/Company/layouts/compact', route => route.fulfill({ status: 404 }))
+    await page.route('**/api/web/records/Company/' + company + '/pipeline', route => route.fulfill({ status: 404 }))
+    await page.route('**/api/web/records/Company/capabilities', route => route.fulfill({ json: {
+      revision: 'r', items: [{ id: company, version: 1, actions: ['read'] }],
+    } }))
+    await page.routeWebSocket('**/api/web/live', socket => {
+      let cursor = 0
+      socket.onMessage(message => {
+        const request = JSON.parse(String(message))
+        if (!request.query) return
+        const row = request.object === 'Company' ? { id: company, version: 1, values: { name: 'Big Company' } }
+          : { id, version: 1, values: { name: 'First' } }
+        socket.send(JSON.stringify({ type: cursor ? 'update' : 'ready', cursor: ++cursor, selection: cursor,
+          page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
+      })
+    })
+    await page.goto('/crm/Order/draft/' + id)
+    const subject = card.getByRole('textbox', { name: 'Subject' })
+    await subject.fill('Unsaved order')
+    await create.click()
+    const member = page.getByRole('dialog', { name: 'Add to draft' })
+    const title = member.getByRole('textbox', { name: 'Subject' })
+    await title.fill('Unsaved person')
+    await member.getByRole('combobox', { name: /Company/ }).click()
+    await page.getByRole('option', { name: 'Big Company' }).click()
+    for (let visit = 0; visit < 2; visit++) {
+      await member.getByRole('link', { name: 'Big Company' }).click()
+      await expect(page).toHaveURL('/crm/Company/record/' + company)
+      const saved = page.getByRole(mode === 'panel' ? 'region' : 'dialog', { name: 'Record', exact: true })
+      await expect(saved.locator('[data-card-title]')).toContainText('Big Company')
+      await saved.getByRole('button', { name: mode === 'panel' ? 'Back' : 'Close', exact: true }).click()
+      await expect(page).toHaveURL('/crm/Order/draft/' + id)
+      await expect(title).toHaveValue('Unsaved person')
+      expect(disposed()).toBe(false)
+    }
+    await member.getByRole('button', { name: 'Cancel' }).click()
+    await expect(subject).toHaveValue('Unsaved order')
+    await expect(card.getByText('Unsaved person')).toHaveCount(0)
+    await expect.poll(disposed).toBe(true)
+  })
 }
 
 test('creating a linked member on a saved card stages files and uses an owned draft for required candidates', async ({ page }) => {
@@ -4925,7 +5590,7 @@ test('editing a reopened related node replaces a required link and preserves uns
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect.poll(() => revision === 5 && disposed()).toBe(true)
   await expect(subject).toHaveValue('Local change')
-  await expect(card.getByRole('button', { name: 'Save draft' })).toBeEnabled()
+  await expect(card.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
 })
 
 test('card analytics table separates the reader selection from layout edits', async ({ page }) => {
@@ -4959,6 +5624,7 @@ test('card analytics table separates the reader selection from layout edits', as
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
   }
+  await expect(section.getByRole('heading', { name: title, exact: true })).toBeVisible()
   await expect(table.getByRole('cell')).toHaveText('First')
   await section.getByRole('button', { name: 'More · ' + title }).click()
   await toggleStage()
@@ -5057,7 +5723,7 @@ test('chooses a pipeline on creation and keeps the selected graph across draft r
   } }))
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
-  const card = page.getByRole('region', { name: 'Record' })
+  const card = page.getByRole('dialog', { name: 'Record' })
   const choose = card.getByRole('combobox', { name: 'Pipeline', exact: true })
   await expect(choose).toContainText('Sales')
   const strip = card.getByRole('region', { name: 'Stages' })
@@ -5073,7 +5739,7 @@ test('chooses a pipeline on creation and keeps the selected graph across draft r
   await expect(strip.getByRole('button', { name: 'review', exact: true })).toHaveCount(0)
   await card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' }).fill('Second')
   const saved = page.waitForResponse(response => response.url().endsWith('/drafts/' + id) && response.request().method() === 'PATCH')
-  await card.getByRole('button', { name: 'Save draft', exact: true }).click()
+  await rejectOrderSave(page, card, 2)
   expect((await saved).request().postDataJSON().values).toEqual({ name: 'Second', flow: 'support' })
   await page.reload()
   await expect(choose).toContainText('Support')
@@ -5294,12 +5960,13 @@ test('card description shares one continuous draggable thumb with the outer view
   const editor = main.locator('[data-description-text]')
   const thumb = page.locator('[data-scroll-thumb=vertical]')
   await expect(editor.locator(':scope > p')).toHaveCount(75)
+  // Hover waits for the opening slide to settle before both edge measurements.
+  await editor.hover()
   const width = await editor.evaluate(el => el.clientWidth)
   const track = (await viewport.boundingBox())!
   const textBox = (await editor.boundingBox())!
   const cardOffset = () => viewport.evaluate(el => el.scrollTop)
   const inText = () => editor.evaluate(el => el.scrollTop)
-  await editor.hover()
   // Tracing on a busy runner can take longer than the 500 ms idle timer
   // between locating a thumb and measuring it. Advance time with the gesture.
   const now = Date.now()
@@ -5648,4 +6315,109 @@ test('long card description scrolls from fields through text to sticky tabs and 
   await page.mouse.wheel(0, -3000)
   await expect.poll(measure).toEqual(start)
   expect(errors).toEqual([])
+})
+
+// P0: viewers receive a fresh authorized projection through the open card socket.
+test('comment edits and deletion reach a second reader and retain replies after reopening', async ({ page, browser, baseURL, iam }) => {
+  const reader = await browser.newPage({ baseURL })
+  await iam.attach(reader)
+  await workspaceRoutes(reader)
+  const path = '**/api/web/records/Order/' + id + '/comments'
+  const root = 'ce9100b6-47f4-4d37-b6ee-000000000001'
+  const response = 'ce9100b6-47f4-4d37-b6ee-000000000002'
+  const createdAt = '2026-03-20T08:30:00Z'
+  const url = '/crm/Order/record/' + id
+  const subject = 'ce9100b6-47f4-4d37-b6ee-000000000003'
+  await reader.route('**/api/web/iam/auth', route => route.fulfill({ json: {
+    state: 'authenticated', subjectId: subject, csrfToken: 'fixture-session-csrf',
+  } }))
+  await reader.route('**/api/web/profile', route => route.fulfill({ json: {
+    ...iam.profile, subjectId: subject, version: 1,
+  } }))
+  let version = 1
+  let remaining = true
+  let invalidate: (() => void) | undefined
+  await reader.routeWebSocket('**/api/web/live', ws => {
+    let selection = 0
+    let cursor = 0
+    ws.onMessage(message => {
+      const body = JSON.parse(String(message))
+      if ('field' in body) return
+      ws.send(JSON.stringify({ type: selection ? 'update' : 'ready', cursor: ++cursor, selection: ++selection,
+        page: { items: [{ id, version: 1, values: { name: 'First', stage: 'new' } }], order: [id], total: 1, nextCursor: '' },
+      }))
+      if (body.id === id) invalidate = () => ws.send(JSON.stringify({ type: 'update', cursor: ++cursor, selection, comments: true }))
+    })
+  })
+  for (const tab of [page, reader]) {
+    const writable = tab === page
+    await tab.route(path, route => route.fulfill({ json: {
+      canComment: writable, canAttach: false, items: remaining ? [
+        { id: response, replyTo: root, createdAt, version: 1, text: 'Answer', canEdit: writable, canDelete: writable },
+        { id: root, createdAt, version, text: version === 1 ? 'Review' : version === 2 ? 'Corrected' : '',
+          format: version < 3 ? [{ from: 0, to: version === 1 ? 6 : 9, bold: true }] : undefined,
+          deleted: version === 3, canEdit: writable && version < 3, canDelete: writable && version < 3 },
+      ] : [],
+    } }))
+  }
+  await page.route(path + '/*', async route => {
+    const req = route.request()
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    if (req.method() === 'PATCH') {
+      expect(req.url()).toContain('/comments/' + root)
+      expect(req.postDataJSON()).toEqual({ version: 1, text: 'Corrected', format: [{ from: 0, to: 9, bold: true }] })
+      version++
+    } else {
+      expect(req.method()).toBe('DELETE')
+      if (version === 2) {
+        expect(req.url()).toContain('/comments/' + root + '?version=2')
+        version++
+      } else {
+        expect(req.url()).toContain('/comments/' + response + '?version=1')
+        remaining = false
+      }
+    }
+    await route.fulfill({ status: 204 })
+    invalidate!()
+  })
+  await Promise.all([reader.goto(url), page.goto(url)])
+  const thread = (tab: Page) => tab.locator('[data-card-block=comments]')
+  const first = (tab: Page) => thread(tab).getByRole('article').first()
+  await expect(first(reader)).toContainText('Review')
+  await expect(thread(reader).getByRole('textbox')).toHaveCount(0)
+  await expect(first(reader).getByRole('button')).toHaveCount(0)
+  await expect.poll(() => !!invalidate).toBeTruthy()
+  await first(page).getByRole('button', { name: 'Edit comment' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit comment' })
+  const editor = dialog.getByRole('textbox')
+  await expect(editor.locator('strong')).toHaveText('Review')
+  await editor.press('Control+a')
+  await editor.pressSequentially('Corrected')
+  await editor.press('Control+a')
+  await dialog.getByRole('button', { name: 'Bold' }).click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  for (const tab of [page, reader]) {
+    await expect(first(tab)).toContainText('Corrected')
+    await expect(first(tab)).toContainText('Edited')
+    await expect(thread(tab).getByRole('article').last()).toContainText('Answer')
+  }
+  async function remove(text: string) {
+    const button = thread(page).getByRole('article').filter({ hasText: text }).getByRole('button', { name: 'Delete comment' })
+    await expectDanger(button)
+    await button.click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete comment' }).click()
+  }
+  await remove('Corrected')
+  for (const tab of [page, reader]) {
+    await expect(first(tab)).toContainText('Comment deleted')
+    await expect(thread(tab)).not.toContainText('Corrected')
+    await thread(tab).getByRole('button', { name: 'Reply to message' }).click()
+    await expect(first(tab)).toBeFocused()
+  }
+  await reader.reload()
+  await expect(first(reader)).toContainText('Comment deleted')
+  await expect(thread(reader)).toContainText('Answer')
+  await remove('Answer')
+  for (const tab of [page, reader]) await expect(thread(tab).getByRole('article')).toHaveCount(0)
+  await reader.close()
 })

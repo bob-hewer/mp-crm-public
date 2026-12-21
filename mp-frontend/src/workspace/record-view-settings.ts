@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { skipToken, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
 import { displayPath, projectionKeys } from './display-path'
@@ -15,7 +15,7 @@ import { boardFields, boardSelection, columnTotal, lanes, maxTableMeasures } fro
 import { summary, validSummary } from './dashboard-model'
 import { calendarDisplay, calendarMapping, canCalendar, configuredSource } from './calendar-model'
 import { taskScopes } from './task-model'
-import { listGroupFields } from './list-model'
+import { listBadgeFields, listGroupFields, listSlots, listSumFields } from './list-model'
 
 const kind = z.enum(['table', 'list', 'gallery', 'board', 'analytics', 'calendar'])
 export type ViewKind = z.infer<typeof kind>
@@ -36,9 +36,15 @@ const tab = z.strictObject({
   visibleFields: displayPath.array().min(1).max(1000).optional(),
   sort: z.array(z.strictObject({ field, desc: z.boolean().optional() })).max(5).optional(),
   layout: z.enum(['singleLine', 'twoLines']).optional(),
-  listFields: z.strictObject({ top: displayPath.array().max(2), bottom: displayPath.array().max(2) }).optional(),
+  listFields: z.strictObject({
+    top: displayPath.array().max(2), bottom: displayPath.array().max(2),
+    detail: displayPath.nullable().optional(),
+    badge: field.nullable().optional(), endBadge: field.nullable().optional(),
+    image: z.enum(['avatar', 'cover', 'none']).optional(),
+  }).optional(),
   listOrder: z.enum(['manual', 'automatic']).optional(),
   listGroupBy: field.nullable().optional(),
+  listGroupSum: field.nullable().optional(),
   lines: z.enum(['oneLine', 'twoLines', 'fourLines']).optional(),
   image: z.enum(['avatar', 'cover', 'none']).optional(),
   format: z.enum(['portrait', 'square']).optional(),
@@ -81,7 +87,8 @@ export const publishedViewSettings = baseSettings.omit({ order: true, names: tru
 // the list's own settings and from the defaults for all tasks.
 const virtualList = z.string().regex(/^(?:inbox|crm-[A-Z][A-Za-z0-9]{0,127})$/)
 const taskList = z.union([z.guid(), virtualList, z.enum(taskScopes)])
-const personalKey = z.union([key, z.templateLiteral(['task:', virtualList]), z.templateLiteral(['task:boards:', taskList])])
+const personalKey = z.union([key, z.templateLiteral(['task:', virtualList]),
+  z.templateLiteral(['task:', z.enum(['boards', 'assignee', 'week']), ':', taskList])])
 const settings = baseSettings.extend({ tabs: z.record(personalKey, tab).optional() })
 
 export function taskBoardViewKey(scope: string, boardId?: string) {
@@ -164,10 +171,12 @@ export function galleryImage(schema: Schema): { field: string; mode: 'avatar' | 
   }
 }
 
-// The gallery shares the card layout so publishing it updates all tiles.
-export function useGalleryImage(schema: Schema, active: boolean) {
-  const candidate = active ? galleryImage(schema) : undefined
-  const card = useQuery({ ...quiet, ...layoutQuery(schema, 'compact'), enabled: !!candidate })
+// Lists and galleries share the card layout so publishing it updates both.
+export function useRecordImage(schema: Schema | undefined, active: boolean) {
+  const candidate = active && schema ? galleryImage(schema) : undefined
+  const query = schema && layoutQuery(schema, 'compact')
+  const card = useQuery({ ...quiet, queryKey: query?.queryKey ?? ['crm', 'layout', null],
+    queryFn: query?.queryFn ?? skipToken, enabled: !!candidate })
   const placed = candidate && card.isSuccess && card.data.layout && layoutFields(card.data.layout).includes(candidate.field)
   return { available: placed ? candidate : undefined, pending: !!candidate && card.isPending }
 }
@@ -216,11 +225,14 @@ export function shareableSettings(schema: Schema, views: ColorView[], options: V
   const names = new Set([...display, ...projectionKeys(display, schema)])
   const values = valueFields(schema)
   if (options.listFields) {
-    const slots = [...options.listFields.top, ...options.listFields.bottom]
-    if (new Set(slots).size !== slots.length || slots.some(key => !names.has(key))) return false
+    const slots = listSlots(options.listFields)
+    const badges = listBadgeFields(schema)
+    if (new Set(slots).size !== slots.length || slots.some(key => !names.has(key) || schema.fields[key]?.type === 'image') ||
+        [options.listFields.badge, options.listFields.endBadge].some(key => key && !badges.includes(key))) return false
   }
   if (options.parentField && !parentFields(schema).includes(options.parentField) ||
       options.listGroupBy && !listGroupFields(schema).includes(options.listGroupBy) ||
+      options.listGroupSum && !listSumFields(schema).includes(options.listGroupSum) ||
       options.visibleFields?.some(key => !names.has(key)) ||
       options.columns?.some(column => !names.has(column.field)) ||
       options.sort?.some(term => !values.some(key => schema.fields[key].attributes.some(attr => attr.sortable && attr.key === term.field))) ||

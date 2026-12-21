@@ -51,7 +51,13 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 	}
 	admin.call("PUT", shared, a.CSRFToken, []byte(`{"formatVersion":1,"revision":0,"values":{"big":"`+strings.Repeat("x", 1<<20)+`"}}`), 413, nil)
 	var saved state
+	first := watchWorkspace(t, admin)
+	second := watchWorkspace(t, member)
+	tab := watchWorkspace(t, member)
 	admin.call("PUT", shared, a.CSRFToken, defaults, 200, &saved)
+	first("update", "theme")
+	second("update", "theme")
+	tab("update", "theme")
 	if saved.Theme.Revision != 1 || string(saved.Theme.Values["dark.x"]) != "null" {
 		t.Fatal(saved)
 	}
@@ -65,6 +71,8 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 	personal := []byte(`{"themeRevision":1,"revision":0,"values":{"mode":"dark","font.size":14}}`)
 	var edited state
 	member.call("PUT", own, b.CSRFToken, personal, 200, &edited)
+	second("update", "theme")
+	tab("update", "theme")
 	if edited.CanManage || edited.Personal.Revision != 1 || string(edited.Personal.Values["mode"]) != `"dark"` || string(edited.Theme.Values["mode"]) != `"system"` {
 		t.Fatal(edited)
 	}
@@ -75,6 +83,9 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 		t.Fatal(other)
 	}
 	admin.call("PUT", shared, a.CSRFToken, []byte(`{"formatVersion":1,"revision":1,"values":{}}`), 200, nil)
+	first("update", "theme")
+	second("update", "theme")
+	tab("update", "theme")
 	var read state
 	member.call("GET", path, "", nil, 200, &read)
 	if read.CanManage || len(read.Theme.Values) != 0 || read.Theme.Revision != 2 || string(read.Personal.Values["font.size"]) != "14" {
@@ -82,6 +93,8 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 	}
 	var reset state
 	member.call("PUT", own, b.CSRFToken, []byte(`{"themeRevision":2,"revision":1,"values":{}}`), 200, &reset)
+	second("update", "theme")
+	tab("update", "theme")
 	if reset.Personal.Revision != 2 || len(reset.Personal.Values) != 0 {
 		t.Fatal(reset)
 	}
@@ -89,19 +102,55 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 	// Workspace defaults are independent of theme and belong to the instance.
 	const workspace = "/api/web/workspace"
 	const settings = "/api/web/admin/workspace"
-	phone := []byte(`{"formatVersion":1,"revision":0,"values":{"defaultCountry":"RU"}}`)
-	member.call("PUT", settings, b.CSRFToken, phone, 403, nil)
-	admin.call("PUT", settings, a.CSRFToken, phone, 200, nil)
-	change := []byte(`{"workspaceRevision":1,"revision":0,"values":{"kanbanColumnWidth":320}}`)
+	locale := []byte(`{"formatVersion":1,"revision":0,"values":{"defaultCountry":"RU","firstDayOfWeek":"sunday","calendarTiming":[10,50]}}`)
+	member.call("PUT", settings, b.CSRFToken, locale, 403, nil)
+	admin.call("PUT", settings, a.CSRFToken, locale, 200, nil)
+	first("update", "workspace")
+	second("update", "workspace")
+	tab("update", "workspace")
+	change := []byte(`{"workspaceRevision":1,"revision":0,"values":{"kanbanColumnWidth":320,"firstDayOfWeek":"monday","taskNavigation":{"weekStart":"today",
+		"personal":[{"kind":"folder","id":"76abe75d-d8ca-4283-ac53-f52b5c1dfa4d","parentId":null,"label":"Studio"},
+		{"kind":"list","id":"7e781ae8-c966-4efe-a273-ff8deaf3b442","parentId":"76abe75d-d8ca-4283-ac53-f52b5c1dfa4d"}]}}}`)
 	member.call("PUT", workspace+"/preferences", b.CSRFToken, change, 200, nil)
+	second("update", "workspace")
+	tab("update", "workspace")
 	member.call("PUT", workspace+"/preferences", b.CSRFToken, change, 409, nil)
 	var prefs struct {
-		Workspace struct{ Values map[string]string }
-		Personal  struct{ Values map[string]int }
+		Workspace struct {
+			Values struct {
+				DefaultCountry string
+				FirstDayOfWeek string
+				CalendarTiming []int
+			}
+		}
+		Personal struct {
+			Values struct {
+				KanbanColumnWidth int
+				FirstDayOfWeek    string
+				TaskNavigation    struct {
+					WeekStart string
+					Personal  []struct{ ID, ParentID, Label string }
+				}
+			}
+		}
 	}
 	member.call("GET", workspace, "", nil, 200, &prefs)
-	if prefs.Workspace.Values["defaultCountry"] != "RU" || prefs.Personal.Values["kanbanColumnWidth"] != 320 {
+	if prefs.Workspace.Values.DefaultCountry != "RU" || prefs.Personal.Values.KanbanColumnWidth != 320 ||
+		prefs.Workspace.Values.FirstDayOfWeek != "sunday" || prefs.Personal.Values.FirstDayOfWeek != "monday" ||
+		prefs.Personal.Values.TaskNavigation.WeekStart != "today" {
 		t.Fatal(prefs)
+	}
+	if pair := prefs.Workspace.Values.CalendarTiming; len(pair) != 2 || pair[0] != 10 || pair[1] != 50 {
+		t.Fatal("shared calendar resize step and default duration", pair)
+	}
+	rows := prefs.Personal.Values.TaskNavigation.Personal
+	if len(rows) != 2 || rows[0].Label != "Studio" || rows[1].ParentID != rows[0].ID {
+		t.Fatal("personal task placement", rows)
+	}
+	var owner struct{ Personal preferences.Personal }
+	admin.call("GET", workspace, "", nil, 200, &owner)
+	if owner.Personal.Values["taskNavigation"] != nil {
+		t.Fatal("another user's task menu was returned to an administrator")
 	}
 }
 

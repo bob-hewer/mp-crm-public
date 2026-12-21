@@ -76,6 +76,26 @@ func TestWorkflowActionDelegation(t *testing.T) {
 	if _, err := r.PublishWorkflow(ctx, admin, "manual", delegated.Revision, true); err != nil {
 		t.Fatal(err)
 	}
+	// Editing the button of a copied process must not complete its webhook.
+	copyDraft := basic
+	copyDraft.Definition.Start = "finish"
+	copyDraft.Definition.Nodes = draft.Definition.Nodes
+	copyDraft.Definition.DraftTrigger = "webhook"
+	if _, err := r.SaveWorkflow(ctx, admin, "copy", copyDraft); err != nil {
+		t.Fatal(err)
+	}
+	button, err := r.WorkflowDraft(ctx, editor, "copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	button.Definition.Button.Label = "Start copy"
+	if _, err := r.SaveWorkflow(ctx, editor, "copy", button); err != nil {
+		t.Fatal(err)
+	}
+	copyGraph, err := r.WorkflowDraft(ctx, admin, "copy")
+	if err != nil || copyGraph.Definition.DraftTrigger != "webhook" || copyGraph.Definition.Button.Label != "Start copy" {
+		t.Fatal(err, copyGraph)
+	}
 }
 
 func TestWorkflowTaskTemplateHonorsAssigneeProjection(t *testing.T) {
@@ -404,4 +424,152 @@ func TestWorkflowInboxOpensOnlyTheCurrentAssigneesRequestWithoutTaskAccess(t *te
 		t.Fatal(err)
 	}
 	open(reader, first, false)
+}
+
+func TestWorkflowNamedActionDelegation(t *testing.T) {
+	ctx := t.Context()
+	r, pool, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json": {Data: []byte(`{}`)},
+	})
+	editor := discussionMember(t, r, admin, "settings@example.org")
+	role := fCreate(t, r, admin, "Role", map[string]any{"name": "Settings", "key": "designer", "users": []any{map[string]any{"id": editor.SubjectID}}})
+	if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}}); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := r.service.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := workflowFixture{t, r.RecordRepository, pool, admin, queue}
+	live := f.publish("review", `{"label":"Review","object":"Note","scope":"object","placements":["button"],"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	f.publish("restricted", `{"label":"Restricted","object":"Note","scope":"object","start":"add","nodes":{"add":{"kind":"command","commands":[{"op":"create","object":"Note"}]}}}`)
+	incomplete := live
+	incomplete.Revision = 0
+	incomplete.Definition.DraftTrigger = "webhook"
+	incomplete.Definition.Start = ""
+	if _, err := r.SaveWorkflow(ctx, admin, "copy", incomplete); err != nil {
+		t.Fatal(err)
+	}
+	edit := wf.ActionEdit{Process: "review", Settings: wf.ActionSettings{Label: "Check", Object: "Note", Scope: "object", Placements: []string{"button"}}}
+	r.publishAdminPolicy(t, "automations", `{"designer":{"read":{},"update":{}}}`)
+	if _, err := r.SaveAction(ctx, editor, "check", edit); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("graph grant created a command", err)
+	}
+	r.publishAdminPolicy(t, "actions", `{"designer":{"create":{}}}`)
+	if _, err := r.SaveAction(ctx, editor, "check", edit); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("created a command without view", err)
+	}
+	if _, err := r.ManagedActions(ctx, editor, "", 1); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("creator read catalog", err)
+	}
+	r.publishAdminPolicy(t, "actions", `{"designer":{"read":{},"create":{}}}`)
+	created, err := r.SaveAction(ctx, editor, "check", edit)
+	if err != nil || created.Revision != 1 {
+		t.Fatal(created, err)
+	}
+	if _, err := r.SaveAction(ctx, editor, "check", created.ActionEdit); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("creator updated a command", err)
+	}
+	if _, err := r.SaveWorkflow(ctx, admin, "check", incomplete); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("workflow took an action key", err)
+	}
+	edit.Process = "restricted"
+	if _, err := r.SaveAction(ctx, admin, "blocked", edit); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StartWorkflow(ctx, editor, "blocked", "run", wf.Input{}, "denied"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("settings rights bypassed execution rights", err)
+	}
+	r.publishAdminPolicy(t, "actions", `{"designer":{"read":{},"update":{}}}`)
+	page, err := r.ManagedActions(ctx, editor, "", 1)
+	if err != nil || len(page.Items) != 1 || page.NextCursor != "blocked" {
+		t.Fatal(page, err)
+	}
+	for _, key := range []string{"copy", "review"} {
+		action, err := r.ManagedAction(ctx, editor, key)
+		if err != nil || action.Process != key {
+			t.Fatal(action, err)
+		}
+		action.Settings.Label = "New caption"
+		action.Settings.Placements = []string{"api"}
+		if _, err := r.SaveAction(ctx, editor, key, action.ActionEdit); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.SaveAction(ctx, editor, key, action.ActionEdit); !errors.Is(err, records.ErrConflict) {
+			t.Fatal("stale settings accepted", err)
+		}
+	}
+	opened, err := r.ManagedAction(ctx, editor, "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.publishAdminPolicy(t, "actions", `{"designer":{"read":{}}}`)
+	opened.Settings.Label = "Late edit"
+	if _, err := r.SaveAction(ctx, editor, "check", opened.ActionEdit); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("an open editor retained the revoked update grant", err)
+	}
+	r.publishAdminPolicy(t, "actions", `{}`)
+	if _, err := r.ManagedAction(ctx, editor, "check"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("graph grants exposed revoked settings", err)
+	}
+	reopened, err := r.WorkflowDraft(ctx, admin, "copy")
+	if err != nil || reopened.Revision != 1 || reopened.Definition.DraftTrigger != "webhook" || reopened.Definition.Label != "Review" || reopened.Definition.Start != "" {
+		t.Fatal("lost unfinished trigger", reopened, err)
+	}
+	buttons, err := r.WorkflowActions(ctx, editor)
+	if err != nil || len(buttons) != 1 || buttons[0].Key != "check" || buttons[0].Label != "Check" {
+		t.Fatal(buttons, err)
+	}
+	if _, err := r.StartWorkflow(ctx, editor, "review", "run", wf.Input{}, "old"); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("replaced command still launchable by button", err)
+	}
+	receipt, err := r.StartWorkflow(ctx, editor, "check", "run", wf.Input{}, "accepted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	run := f.run(receipt.ID)
+	if run.Status != "completed" || run.Process != "review" || run.Version != 1 {
+		t.Fatal(run)
+	}
+
+	// A global launch hides the object selector. Delegation still depends on
+	// read access to the object of the underlying process.
+	r.publishAdminPolicy(t, "actions", `{"designer":{"read":{},"create":{},"update":{}}}`)
+	global := wf.ActionEdit{Process: "review", Settings: wf.ActionSettings{Label: "Refresh", Scope: "global", Placements: []string{"button", "api"}}}
+	if _, err := r.SaveAction(ctx, editor, "refresh", global); err != nil {
+		t.Fatal(err)
+	}
+	opened, err = r.ManagedAction(ctx, editor, "refresh")
+	if err != nil || opened.Settings.Scope != "global" || opened.Settings.Object != "" {
+		t.Fatal(opened, err)
+	}
+	opened.Settings.Button.Label = "Refresh now"
+	saved, err := r.SaveAction(ctx, editor, "refresh", opened.ActionEdit)
+	if err != nil || saved.Revision != 2 {
+		t.Fatal(saved, err)
+	}
+	receipt, err = r.StartWorkflow(ctx, editor, "refresh", "run", wf.Input{}, "global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.drain()
+	if run := f.run(receipt.ID); run.Status != "completed" || run.RecordID != "" || run.Process != "review" {
+		t.Fatal(run)
+	}
+	if err := r.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ManagedAction(ctx, editor, "refresh"); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("global settings visible after losing object access", err)
+	}
+	if _, err := r.SaveAction(ctx, editor, "refresh", saved.ActionEdit); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("updated global command after losing object access", err)
+	}
+	if actions, err := r.WorkflowActions(ctx, editor); err != nil || len(actions) != 0 {
+		t.Fatal("global button visible after losing object access", actions, err)
+	}
+	if _, err := r.StartWorkflow(ctx, editor, "refresh", "run", wf.Input{}, "revoked"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("global command ran after losing object access", err)
+	}
 }

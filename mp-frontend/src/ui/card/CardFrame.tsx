@@ -1,8 +1,8 @@
-import { useContext, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Resizable } from 'react-resizable'
 import { motion, useIsPresent, useReducedMotion } from 'motion/react'
 import {
-  IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconLayoutSidebarRightCollapse,
+  IconArrowLeft, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand, IconX,
 } from '@tabler/icons-react'
 import { ButtonControl } from '../ActionControls'
@@ -34,7 +34,7 @@ type PanelProps = {
   children: ReactNode
 }
 
-function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, slideIn, beginClose }: PanelProps) {
+function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, slideIn, beginClose, hidden }: PanelProps & { hidden?: boolean }) {
   const panelId = useId()
   const present = useIsPresent()
   const reduced = useReducedMotion()
@@ -119,6 +119,8 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
   // can take longer than a frame, especially when the list is expensive.
   const [closing, setClosing] = useState(false)
   useImperativeHandle(beginClose, () => () => { if (compact) setClosing(true) }, [compact])
+  // A quick return to the same record can reclaim the exiting panel.
+  useLayoutEffect(() => { if (present) setClosing(false) }, [present])
   // Start the slide on the first frame the browser can paint. Starting its
   // clock at render time can spend the whole duration mounting the fields.
   useLayoutEffect(() => {
@@ -160,7 +162,7 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
         tabIndex={maximum > 1 ? 0 : -1} onKeyDown={keyboard} onDoubleClick={() => size.select(1)}
         className={'absolute inset-y-0 z-10 w-2 touch-none focus-visible:outline-accent ' +
           (modal ? '-start-2.5 ' : '-start-0.5 ') + (maximum > 1 ? 'cursor-col-resize' : 'pointer-events-none')} />}>
-      <motion.section ref={panel} id={panelId} aria-label={modal ? undefined : label}
+      <motion.section ref={panel} id={panelId} hidden={hidden} aria-label={modal ? undefined : label}
         data-record-panel={modal ? undefined : ''} data-card-columns={columns} inert={closing || !present}
         initial={false}
         animate={closing ? offscreen : { x: 0 }} exit={compact ? offscreen : undefined}
@@ -176,6 +178,24 @@ function CardPanel({ label, resizeLabel, children, layout, size, defaultSize, sl
   )
 }
 
+// Keep the current editor and its write queue mounted. A child panel
+// belongs next to the list, outside the parent canvas and any modal trap.
+const PanelSlot = createContext<((panel: ReactNode) => void) | null>(null)
+
+// A covered route must retain its subscriptions, private draft and scroll
+// containers. Only the most recent panel stays visible behind a dialog.
+export const CardVisibility = createContext<'foreground' | 'background' | 'hidden'>('foreground')
+
+export function NestedPanel({ children }: { children: ReactNode }) {
+  const show = useContext(PanelSlot)
+  useLayoutEffect(() => {
+    if (!show) return
+    show(children)
+    return () => show(null)
+  }, [show, children])
+  return show ? null : children
+}
+
 // The gallery supplies its comparison controls separately from the record.
 export function RecordCard({ controls, settings, canvas, close, ...panel }: PanelProps & {
   controls?: ReactNode
@@ -183,15 +203,29 @@ export function RecordCard({ controls, settings, canvas, close, ...panel }: Pane
   canvas?: Ref<HTMLDivElement>
   close: () => void
 }) {
+  const [nested, show] = useState<ReactNode>()
+  // A panel opened several dialogs deep still needs the workspace's dock.
+  const dock = useContext(PanelSlot) ?? show
+  const visibility = useContext(CardVisibility)
+  const hidden = !!nested || visibility === 'hidden' || visibility === 'background' && panel.layout.modal
   const contents = <>
-    <CardPanel {...panel}>
+    <CardPanel {...panel} hidden={hidden}>
       <CardCanvas ref={canvas} settings={settings}>{panel.children}</CardCanvas>
     </CardPanel>
     {controls}
   </>
-  return panel.layout.modal
-    ? <Modal title={panel.label} variant="card" open initialFocus="dialog" onClose={close}>{contents}</Modal>
-    : contents
+  return <>
+    <PanelSlot value={dock}>
+      <CardVisibility value={hidden ? 'hidden' : visibility}>
+        {panel.layout.modal
+          ? <Modal title={panel.label} variant="card" open={!hidden} keepMounted initialFocus="dialog" onClose={close}>
+            {contents}
+          </Modal>
+          : contents}
+      </CardVisibility>
+    </PanelSlot>
+    {nested}
+  </>
 }
 
 export function CardCanvas({ ref, children, settings }: {
@@ -254,26 +288,28 @@ export function CardTitleControl({ control, value, onChange }: {
     autoRows={2} placeholder={control.label} value={value} onValueChange={text => onChange(text.replace(/[\r\n]+/g, ' '))} />
 }
 
-export function CardHeaderButton({ dark, label, icon, onClick, pending }: {
-  dark: boolean; label: string; icon: ReactNode; onClick?: () => void; pending?: boolean
+export function CardHeaderButton({ dark, label, icon, onClick, pending, tone = 'content' }: {
+  dark: boolean; label: string; icon: ReactNode; onClick?: () => void; pending?: boolean; tone?: 'content' | 'danger'
 }) {
-  const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' } as const
+  const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone } as const
   return <Hint content={label} placement={{ side: 'bottom' }} trigger={
     <ButtonControl label={label} appearance={appearance} iconOnly leading={icon} focusableWhenDisabled disabled={!onClick || pending}
       className={pending && onClick ? 'data-disabled:opacity-100!' : undefined} onClick={onClick} />
   } />
 }
 
-export function CardToolbar({ layout, t, dark, pending, disableZoom, previous, next, close, children, timing, zoomLabels, closeLabel }: {
+export function CardToolbar({ layout, t, dark, pending, disableZoom, nested, previous, next, close, children, timing, zoomLabels, closeLabel, singleRow }: {
   layout: CardLayout
   t: FrameLabels
   dark: boolean
   pending?: boolean
   disableZoom?: boolean
+  nested?: boolean
   previous?: () => void
   next?: () => void
   close?: () => void
   children: ReactNode
+  singleRow?: boolean
   timing?: (compact: boolean) => ReactNode
   zoomLabels?: { expand: string; collapse: string }
   closeLabel?: string
@@ -287,6 +323,8 @@ export function CardToolbar({ layout, t, dark, pending, disableZoom, previous, n
     return () => observer.disconnect()
   }, [!!timing])
   const extra = timing?.(compact)
+  const group = singleRow ? 'flex min-w-0 flex-1 items-center justify-end' : 'flex flex-wrap items-center justify-end'
+  const actions = singleRow ? group : group + ' ms-auto max-w-full'
   const expanded = useContext(CardColumnsContext) > 1
   const toggle = useContext(CardSizingContext)?.toggle
   const zoom = <CardSizeMenu t={t} dark={dark} disabled={disableZoom || pending}>
@@ -294,7 +332,8 @@ export function CardToolbar({ layout, t, dark, pending, disableZoom, previous, n
       label={expanded ? zoomLabels?.collapse ?? t('restoreCard') : zoomLabels?.expand ?? t('expandCard')}
       icon={expanded ? <IconLayoutSidebarRightCollapse /> : <IconLayoutSidebarRightExpand />} onClick={disableZoom ? undefined : toggle} />
   </CardSizeMenu>
-  const navigation = <>
+  const navigation = nested ? !layout.modal &&
+    <CardHeaderButton dark={dark} pending={pending} label={t('back')} icon={<IconArrowLeft />} onClick={close} /> : <>
     <CardHeaderButton dark={dark} pending={pending} label={t('prevRecord')} onClick={previous}
       icon={layout.horizontal ? <IconChevronLeft /> : <IconChevronUp />} />
     <CardHeaderButton dark={dark} pending={pending} label={t('nextRecord')} onClick={next}
@@ -305,13 +344,13 @@ export function CardToolbar({ layout, t, dark, pending, disableZoom, previous, n
       '--spacing-control-sm': layout.buttonSize + 'px', '--spacing-icon-sm': layout.iconSize + 'px',
       paddingInline: layout.headerInset,
     } as CSSProperties}>
-      <div className="flex flex-wrap items-center" style={{ gap: layout.buttonGap, minHeight: layout.headerHeight }}>
+      <div className={singleRow ? 'flex items-center' : 'flex flex-wrap items-center'} style={{ gap: layout.buttonGap, minHeight: layout.headerHeight }}>
         <div className="flex items-center" style={{ gap: layout.buttonGap }}>
-          {!layout.navigationFirst && zoom}{navigation}{layout.navigationFirst && zoom}
+          {nested || layout.navigationFirst ? <>{navigation}{zoom}</> : <>{zoom}{navigation}</>}
         </div>
         {!layout.scheduleBelow && extra}
-        <div className="ms-auto flex max-w-full flex-wrap items-center justify-end" style={{ gap: layout.buttonGap }}>
-          <div role="group" aria-label={t('actionSlot')} className="flex flex-wrap items-center justify-end"
+        <div className={actions} style={{ gap: layout.buttonGap }}>
+          <div role="group" aria-label={t('actionSlot')} className={group}
             style={{ gap: layout.actionGap }}>
             {children}
           </div>

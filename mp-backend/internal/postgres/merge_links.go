@@ -62,9 +62,9 @@ func (t *recordTx) mergeLinks(object, sourceID, targetID string, plan *mergePlan
 			if len(versions)+len(inactive) == 0 {
 				continue
 			}
-			if binding.InverseField != "" {
+			if key := binding.InverseFor(object); key != "" {
 				for _, ref := range []records.Ref{source, target} {
-					visible, err := t.canAddressRelation(endpoint{ref, binding.InverseField})
+					visible, err := t.canAddressRelation(endpoint{ref, key})
 					if err != nil {
 						return nil, err
 					}

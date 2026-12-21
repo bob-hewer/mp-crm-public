@@ -126,6 +126,18 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileRecordFolders(ctx, tx); err != nil {
 		return err
 	}
+	if err := checkHTTPQuotas(ctx, tx, migrate); err != nil {
+		return err
+	}
+	if err := checkOutgoingRules(ctx, tx, migrate); err != nil {
+		return err
+	}
+	if err := checkOutgoingActions(ctx, tx, migrate); err != nil {
+		return err
+	}
+	if err := checkWebhookAlerts(ctx, tx, migrate); err != nil {
+		return err
+	}
 	if err := reconcileWebhooks(ctx, tx); err != nil {
 		return err
 	}
@@ -136,8 +148,11 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 }
 
 type RecordRepository struct {
+	httpClock        func(*recordTx) (time.Time, error)
+	outgoing         *integrations.Outbound
 	workflowHTTP     workflows.Transport
 	workflowRequests integrations.WorkflowRequests
+	workflowWake     func()
 	draftExpiry      func(context.Context, string, records.Ref) (time.Time, error)
 	publishRoles     func(context.Context) error
 	rules            records.GraphRules
@@ -257,7 +272,7 @@ func (s *Service) Records(snapshot func() *metadata.Catalog) *RecordRepository {
 			s.recordModel.CompareAndSwap(nil, newRecordModel(c))
 		}
 	}
-	return &RecordRepository{pool: s.sessionPool, snapshot: snapshot, models: &s.recordModel}
+	return &RecordRepository{httpClock: databaseTime, pool: s.sessionPool, snapshot: snapshot, models: &s.recordModel}
 }
 
 // WithRolePublication binds the installation's publisher. Without it a Role
@@ -279,6 +294,7 @@ type recordTx struct {
 	viewCalculations     map[calculationKey]bool
 	workflowDepth        int
 	workflowCause        string
+	workflowWake         func()
 	suppressWorkflows    bool
 	evaluationTime       time.Time
 	draftExpiry          func(context.Context, string, records.Ref) (time.Time, error)
@@ -390,6 +406,7 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferI
 			}
 		}
 		t = newRecordTx(ctx, tx, model, p, r.rules)
+		t.workflowWake = r.workflowWake
 		t.rolePublisher = r.publishRoles != nil
 		t.draftExpiry = r.draftExpiry
 		if err := op(t); err != nil {

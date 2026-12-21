@@ -36,6 +36,12 @@ Success returns 201 with an empty body and no session cookie. The [React client]
 
 Existing API clients that supply only `login` and `password` retain the single-identifier operation. An optional invitation still binds that identifier. The normalized login supplies the display name for these accounts. An address login also supplies the email. Providing either profile property requires both. The browser always sends the complete profile.
 
+## Administrator changes
+
+An active human administrator can read another human's grant or their own through `GET /api/web/admin/iam/accounts/{id}/administrator`. The response contains the boolean `administrator` and the current `aclRevision`. After confirmation, send the desired value and the observed revision to the same URL with `PUT` and the session CSRF token. The server returns 204 on success. A 409 response with `acl_conflict` requires a fresh read before another confirmation. A 409 with `last_administrator` means there is no other active administrator. API and System users cannot receive the grant.
+
+The [grant transaction](../../mp-backend/internal/postgres/administrator.go) serializes decisions on the ACL revision and locks the active caller's grant. Self-removal requires a second active human administrator whose grant and credentials stay locked until commit. Removal withdraws outstanding [account approvals](AUTHENTICATION.md#browser-credentials-in-go) issued by that administrator and rechecks [task assignments](GO_TASKS.md#visibility-and-assignments) with their remaining rights. The ACL revision, grant, assignment changes and history commit together. Live clients refresh their permissions after commit.
+
 ## Login names
 
 The [normalizer](../../mp-backend/internal/iam/password.go) trims surrounding whitespace, requires ASCII input after trimming and converts letters to lowercase. A profile has a unique username and a unique email address. Submit either as `login` for password sign-in. Both resolve to the same User ID and use the same password and account limit.

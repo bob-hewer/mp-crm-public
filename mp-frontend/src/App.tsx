@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
 import { useLingui } from '@lingui/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
@@ -14,6 +14,7 @@ import { FeedbackLayer } from './ui/feedback/FeedbackLayer'
 import { textClasses } from './ui/typography'
 import { ShellLoading } from './ui/shell/ShellLoading'
 import { IAMError, previewInvitation, readAuth, register, resetPassword, signIn } from './iam'
+import { InstallationRestart } from './installation-restart'
 import type { RegistrationProfile } from './iam-registration'
 
 const Workspace = lazy(() => import('./workspace/Workspace'))
@@ -81,10 +82,14 @@ export function App() {
     }
   }, [atReset, linkName, linkKey, location.hash, location.search, location.pathname, navigate, target])
 
+  const restarting = useRef(false)
   const auth = useQuery({
     queryKey: authKey,
     queryFn: readAuth,
-    retry: false,
+    // Draining closes the personal socket, prompting a session check even
+    // before the initiating tab receives its save response.
+    retry: (_, error) => restarting.current && (error instanceof TypeError ||
+      error instanceof IAMError && !error.code && [502, 503, 504].includes(error.status)),
     networkMode: 'always',
     enabled: !atReset && invitation === null,
   })
@@ -160,7 +165,9 @@ export function App() {
           <Routes>
             <Route path="/crm/:object?/:section?/:key?" element={
               <Suspense fallback={<ShellLoading>{i18n._('crm.loading')}</ShellLoading>}>
-                <Workspace key={auth.data.subjectId} session={auth.data} appearance={appearance} />
+                <InstallationRestart value={restarting}>
+                  <Workspace key={auth.data.subjectId} session={auth.data} appearance={appearance} />
+                </InstallationRestart>
               </Suspense>
             } />
             <Route path="*" element={<main className="grid min-h-dvh place-content-center gap-3 p-5 text-center">

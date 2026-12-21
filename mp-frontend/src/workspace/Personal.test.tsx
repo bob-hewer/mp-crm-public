@@ -9,7 +9,7 @@ import { useShellLabels } from '../ui/shell/shell-labels'
 import { ShellAction } from '../ui/shell/ShellChrome'
 import { NotificationProvider } from '../ui/feedback/Feedback'
 import { PreferencesContext, resolvePreferences } from './preferences'
-import { Favorite, Personal, NotificationListener, useNotificationCount } from './Personal'
+import { useFavoriteCommand, Personal, NotificationListener, useNotificationCount } from './Personal'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const other = 'ce9100b6-47f4-4d37-b6ee-000000000001'
@@ -19,6 +19,9 @@ const props = { dark: false, csrfToken: 'csrf' }
 const click = async (label: string, role = 'button') => userEvent.click(await screen.findByRole(role, { name: label }))
 
 function mount(handler: (path: string, init: RequestInit) => Response, card = false) {
+  function Favorite() {
+    return useFavoriteCommand({ ...props, id, schema }).control
+  }
   function Panel() {
     const t = useShellLabels('en')
     return <ShellAction action="notifications" t={t}>{close => <Personal {...props} close={close} />}</ShellAction>
@@ -34,7 +37,7 @@ function mount(handler: (path: string, init: RequestInit) => Response, card = fa
   vi.stubGlobal('fetch', mock)
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Asia/Colombo' }}>
-      <MemoryRouter><Panel />{card && <Favorite {...props} id={id} schema={schema} />}</MemoryRouter>
+      <MemoryRouter><Panel />{card && <Favorite />}</MemoryRouter>
     </PreferencesContext.Provider>
   </QueryClientProvider></I18nProvider>)
   return mock
@@ -157,4 +160,14 @@ it('reports the full inbox count without replaying old, muted or acknowledged no
   expect(screen.queryByText('Mentions')).toBeNull()
   await client.invalidateQueries({ queryKey: ['crm', 'notifications'] })
   expect(screen.getAllByText('Task assignments')).toHaveLength(1)
+})
+
+it('opens a disabled webhook from the administrator bell without requesting a CRM record', async () => {
+  const requests = mount(() => Response.json({
+    unread: 1, items: [{ id: other, createdAt: ref.createdAt, category: 'webhook_disabled', webhookId: id, webhookLabel: 'Dispatch' }],
+  }))
+  await click('Notifications')
+  expect(await screen.findByText('Webhook disabled')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Dispatch' })).toHaveAttribute('href', '/crm/webhooks')
+  expect(requests.mock.calls.some(([url]) => url.includes('/records/'))).toBe(false)
 })

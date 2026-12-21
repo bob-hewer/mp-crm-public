@@ -58,7 +58,13 @@ func (r *RecordRepository) IntegrationCatalog(ctx context.Context, p access.Prin
 			if err != nil {
 				return err
 			}
-			obj := integrations.Object{ObjectActions: item, Fields: map[string]integrations.Field{}, Attach: write && t.decisions[object].AllowsObject(object, "attach")}
+			access := t.decisions[object]
+			obj := integrations.Object{
+				ObjectActions: item, Fields: map[string]integrations.Field{},
+				Attach:   write && access.AllowsObject(object, "attach"),
+				ReadFeed: access.AllowsObject(object, "read_feed"),
+				Comment:  write && access.AllowsObject(object, "comment"),
+			}
 			obj.ServiceValues = len(t.externalServiceKeys(object)) > 0
 			obj.Match = schema.HasTrashMarker(object) && t.cat.ObjectUse(object).Filterable
 			for key, field := range description.Fields {
@@ -105,7 +111,7 @@ func (r *RecordRepository) IntegrationCatalog(ctx context.Context, p access.Prin
 		for _, object := range out.Objects {
 			readable[object.Object] = true
 		}
-		out.Actions, err = t.workflowActions(func(params workflows.Parameters) workflows.Parameters {
+		out.Actions, err = r.workflowActions(t, func(params workflows.Parameters) workflows.Parameters {
 			return catalogActionInputs(params, readable)
 		})
 		if err != nil {

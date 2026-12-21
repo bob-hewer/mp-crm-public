@@ -38,6 +38,8 @@ Paths below are relative to the prefix in each heading, except where the full `/
 | `/records`, `/records/{object}/schema`, `/records/{object}/capabilities`, `/expressions/functions` | Discover visible objects, field attributes, type settings, available actions and functions for [authorized queries and editors](QUERY_API_GO.md). |
 | `/records/{object}`, `/records/{object}/query`, `/search`, `/records/{object}/views` | List, filter and page authorized records, search across objects, and manage [saved views](QUERY_API_GO.md#saved-views). See [filter syntax](QUERY_FILTERS_GO.md). |
 | `/records/{object}`, `/records/{object}/{id}` and `/relations/{field}` beneath a record | Create, retrieve or edit a [record graph](RECORDS.md#editing-a-graph-in-go). Read relation members or modify an endpoint or a specific target. Respect [navigation flags](RECORDS.md#relation-labels-and-navigation) on returned labels. |
+| `/records/{object}/{id}/comments` | Read and post [comments, replies and mentions](GO_COLLABORATION.md#integration-comments). Only the browser supports comment attachments. |
+| `/records/{object}/{id}/comments/{commentId}` | [Edit or delete](GO_COLLABORATION.md#editing-and-deleting) a comment using its version. |
 | `/records/{object}/selections` and `/bulk` beneath the object | Prepare a [selection](RECORDS.md#selecting-and-changing-multiple-records), submit a batch and follow progress at `/bulk/{id}`. |
 | `/records/{object}/trash`, record `/lifecycle-preview` and `/archive` | Preview effects, archive or delete records, then inspect, restore or purge [trash](RECORDS.md#trash-and-restoration) with separate permissions. |
 | Object `/duplicates`, `/merge` and record `/pipeline`, `/transition-preview`, `/transition` | [Compare and merge](RECORDS.md#finding-duplicates) accessible records or preview and apply [pipeline changes](GO_PIPELINES.md#read-and-transition-a-card). |
@@ -53,7 +55,7 @@ Paths below are relative to the prefix in each heading, except where the full `/
 | `/theme`, `/theme/preferences` | Read the effective [theme](PREFERENCES.md#browser-theme-in-go) and save personal settings. |
 | Object `/drafts`, `/layouts/{key}` and `/conflicts` | Maintain [private drafts](RECORDS.md#editing-a-server-side-draft), fetch or change authorized [layouts](GO_METADATA.md#editor-layouts) and review [integration conflicts](RECORDS.md#reviewing-integration-conflicts). |
 | Record `/validate`, draft `/validate`, relation `/validate` and `/delta` | Check proposed changes before saving and apply [atomic membership edits](RECORDS.md#atomic-membership-edits). |
-| Record `/history`, `/comments`, `/favorite` and `/attachment-tree` | Read [history](GO_HISTORY.md), participate in [discussions](GO_COLLABORATION.md), mark favorites and expand [attachment folders](GO_ATTACHMENTS.md#expand-the-attachment-tree). |
+| Record `/history`, `/favorite` and `/attachment-tree` | Read [history](GO_HISTORY.md), mark [favorites](GO_COLLABORATION.md) and expand [attachment folders](GO_ATTACHMENTS.md#expand-the-attachment-tree). |
 | `/favorites`, `/notifications`, `/notifications/push` | Read personal lists and inbox items and register [push delivery](GO_PUSH.md). |
 | `/live` | Subscribe over WebSocket to a [table window or saved card](LIVE_UPDATES.md#live-pages) with current values, or follow [change notifications](LIVE_UPDATES.md#change-notifications). |
 | `/presentation`, `/tasks`, `/planning` | [Boards, calendars and analytics](GO_PRESENTATION.md), [task operations](GO_TASKS.md), [availability and resource reservations](GO_RESOURCES.md). Each service checks access to the underlying data. |
@@ -69,6 +71,7 @@ The server checks each settings grant and any additional conditions on the targe
 | Relative paths | Use and access |
 | --- | --- |
 | `/workspace` | Administrators can replace the instance [workspace settings](PREFERENCES.md#workspace-settings). |
+| `/environment` | Only human administrators can read [installation variables](../ARCHITECTURE.md#installation-variables) with GET and apply a versioned batch of replacements or resets with PUT. |
 | `/iam`, `/acl`, `/theme` | Administrator operations for [accounts and invitations](AUTHENTICATION.md#browser-profile-and-invitations-in-go), [object and role policies](ACL.md) and the installation theme. |
 | `/metadata` and `/metadata/preview` | Read, preview or publish [object definitions](GO_METADATA.md#saving-an-object) under metadata permissions and factory protection. |
 | `/configuration/export`, `/configuration/preview`, `/configuration/apply` | POST operations for [portable JSON packages](RECORD_EXCHANGE.md#portable-configuration) under human administrator and metadata update checks. |

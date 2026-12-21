@@ -12,8 +12,8 @@ import { quiet, schemaQuery, useSubject, type Screen } from './runtime'
 import { options, type CatalogItem } from './schema'
 import { editableTaskField } from './task-model'
 import { taskOrder } from './task-order'
-import { useTaskRights } from './task-rights'
-import { useTaskStages } from './task-stages'
+import { usePageRights } from './page-rights'
+import { stageOutcome, useTaskStages } from './task-stages'
 
 type Draft = { row?: RecordRow; name: string; outcome: string; key: string; occupied?: boolean }
 type Operation = { edit: Draft } | { remove: RecordRow } | { from: number; to: number }
@@ -31,7 +31,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen
   const model = useQuery({ ...schemaQuery(subject, 'TaskStage', i18n.locale), enabled: !!canEdit })
   const pages = []
   for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
-  const { grants, rights } = useTaskRights(canEdit ? model.data : undefined, pages, csrfToken)
+  const { grants, rights } = usePageRights(canEdit ? model.data : undefined, pages, csrfToken)
   const order = taskOrder(model.data, new Map(rows.map(row => [row.id, row])), grants, false, false)
   const [draft, setDraft] = useState<Draft>()
   const [removing, ask] = useState<RecordRow>()
@@ -40,7 +40,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen
   const choices = new Map(rows.map(row => [row.id, {
     value: row.id, active: true,
     label: typeof row.values.name === 'string' && row.ruleStates?.name?.visible !== false ? row.values.name : b('columnUnavailable'),
-    outcome: row.ruleStates?.outcome?.visible !== false ? row.values.outcome ?? 'open' : undefined,
+    outcome: stageOutcome(row),
     color: row.ruleStates?.outcome?.visible !== false ? statuses.find(status => status.key === row.values.outcome)?.color : undefined,
   }]))
   const path = 'records/TaskStage'
@@ -140,7 +140,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen
         </footer>
       </form>
     </Modal>}
-    {removing && <MessageDialog open dark={dark} tone="warning" title={b('confirmDeleteColumn')}
+    {removing && <MessageDialog open dark={dark} tone="error" title={b('confirmDeleteColumn')}
       description={rows.length === 1 ? b('lastColumn') : choices.get(removing.id)?.label}
       onClose={() => { if (!busy) ask(undefined) }} cancelLabel={t('cancel')}
       confirm={{ label: b('deleteColumn'), onClick: () => {

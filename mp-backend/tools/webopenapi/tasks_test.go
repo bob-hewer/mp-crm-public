@@ -16,6 +16,12 @@ func TestTaskQueryWebContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "SaveDraft"} {
+		option, _ := schemas[name]["properties"].(obj)["bookingBacklog"].(obj)
+		if option["type"] != "boolean" {
+			t.Error("missing backlog option", name)
+		}
+	}
 	source := schemas["QuerySource"]["properties"].(obj)
 	placement := schemas["TaskBoardPlacement"]
 	if source["taskPlacement"].(obj)["$ref"] != "#/components/schemas/TaskBoardPlacement" ||
@@ -30,8 +36,14 @@ func TestTaskQueryWebContract(t *testing.T) {
 	}
 	query, page := schemas["TaskQuery"], schemas["TaskPage"]
 	scopes := query["properties"].(obj)["scope"].(obj)["enum"].([]string)
+	if !slices.Contains(scopes, "unassigned") {
+		t.Fatal("missing unassigned task filter", scopes)
+	}
 	if !slices.Contains(scopes, "card") || !slices.Contains(scopes, "context") || !slices.Contains(scopes, "subtree") {
 		t.Fatal("card membership and raw context links require separate queries", scopes)
+	}
+	if !slices.Contains(scopes, "openChildren") || !slices.Contains(scopes, "openPredecessors") {
+		t.Fatal("missing task blocker query scopes", scopes)
 	}
 	context := schemas["TaskContextPage"]
 	if context["properties"].(obj)["scope"].(obj)["type"] != "string" || slices.Contains(context["required"].([]string), "scope") {
@@ -41,9 +53,19 @@ func TestTaskQueryWebContract(t *testing.T) {
 	if paths["$ref"] != "#/components/schemas/RelatedFields" || slices.Contains(query["required"].([]string), "relatedFields") {
 		t.Error("task projections must accept the shared optional related display paths", query)
 	}
-	include := query["properties"].(obj)["includeTotal"].(obj)
-	if include["type"] != "boolean" || include["default"] != false || slices.Contains(query["required"].([]string), "includeTotal") {
-		t.Error("task totals must be opt-in", query)
+	for _, flag := range []string{"includeTotal", "deadlineWeek"} {
+		include := query["properties"].(obj)[flag].(obj)
+		if include["type"] != "boolean" || include["default"] != false || slices.Contains(query["required"].([]string), flag) {
+			t.Error("task query flag must be opt-in", flag, query)
+		}
+	}
+	for _, key := range []string{"groupBy", "column"} {
+		if query["properties"].(obj)[key] == nil || slices.Contains(query["required"].([]string), key) {
+			t.Errorf("missing optional task board selector %s", key)
+		}
+	}
+	if page["properties"].(obj)["columns"] == nil || page["properties"].(obj)["acl"] == nil {
+		t.Error("missing column counts, continuations or access revision")
 	}
 	total := page["properties"].(obj)["total"].(obj)
 	if total["type"] != "integer" || total["minimum"] != 0 || slices.Contains(page["required"].([]string), "total") {

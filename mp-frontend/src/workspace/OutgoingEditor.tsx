@@ -1,0 +1,177 @@
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useCallback, useState } from 'react'
+import { z } from 'zod'
+import { RecordRequestError, request } from '../records'
+import { ButtonControl } from '../ui/ActionControls'
+import { Alert } from '../ui/feedback/Feedback'
+import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
+import { ShellLoading } from '../ui/shell/ShellLoading'
+import { Choice } from './BuilderFields'
+import { useIntegrationCatalog, useIntegrationLabels } from './Memberships'
+import { OutgoingExample } from './OutgoingExample'
+import { BindingSources, Entry, inspectorGrid, ParameterFields, PendingParameter, Toggle, useWorkflowLabels } from './WorkflowFields'
+import { DirectRequestFields } from './WorkflowRequest'
+import { WorkflowTriggerSettings } from './WorkflowTriggerSettings'
+import { outgoingPath } from './integration-directory'
+import { referenceLabels, workflowIssueLabel } from './workflow-labels'
+import { availableReferences, outgoingSettings, triggerKind, type Definition } from './workflow-model'
+import { quiet, type Screen, useSubject } from './runtime'
+import type { CatalogItem } from './schema'
+
+const stored = outgoingSettings.extend({ id: z.guid(), revision: z.int().positive() })
+type Settings = z.infer<typeof outgoingSettings>
+type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
+  canAddAction?: boolean; canEditAction?: boolean
+  id?: string; origins: string[]; close: () => void; saved: () => void
+}
+
+export function OutgoingEditor(props: Props) {
+  const { id, dark, close } = props
+  const { t, text, problem } = useIntegrationLabels(dark)
+  const catalog = useIntegrationCatalog()
+  const subject = useSubject()
+  const result = useQuery({
+    ...quiet, enabled: !!id, queryKey: ['crm', outgoingPath, subject, id],
+    queryFn: async ({ signal }) => stored.parse(await request(outgoingPath + '/' + id, { method: 'GET' }, signal)),
+  })
+  const title = text(id ? 'editRule' : 'newRule')
+  const objects = catalog.data?.items.filter(item => item.object !== 'User' && item.actions.includes('read')) ?? []
+  const error = catalog.error ?? result.error
+  if (error || catalog.isPending || id && result.isPending) {
+    return <SettingsDialog title={title} dark={dark} onClose={close}>
+      {error ? <Alert tone="error" dark={dark} title={problem(error)} /> :
+        <ShellLoading>{t('loading')}</ShellLoading>}
+    </SettingsDialog>
+  }
+  return <RuleForm {...props} objects={objects.map(item => ({ ...item, label: item.label || item.object }))} title={title} savedRule={result.data} />
+}
+
+function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfToken, objects, close, saved, savedRule }: Props & {
+  title: string; objects: CatalogItem[]; savedRule?: z.infer<typeof stored>
+}) {
+  const { text, action, primary, t, problem } = useIntegrationLabels(dark)
+  const { w } = useWorkflowLabels(dark)
+  const [checking, setChecking] = useState(false)
+  const [revision] = useState(savedRule?.revision)
+  const [rule, set] = useState<Settings>(() => {
+    if (savedRule) {
+      const { id: _, revision: __, ...settings } = savedRule
+      return settings
+    }
+    return {
+      label: '', object: objects[0]?.object ?? '', active: true, scope: objects.length ? 'record' : 'global',
+      trigger: objects.length ? { events: ['create'] } : {},
+      http: { method: 'POST', origin: origins[0], url: { literal: '' }, bodyMode: 'none' },
+    }
+  })
+  const [unfinished, count] = useState(0)
+  const register = useCallback(() => {
+    count(n => n + 1)
+    return () => count(n => n - 1)
+  }, [])
+  const dirty = useDialogChanges(rule) || !!unfinished
+  const patch = (change: Partial<Settings>) => set(current => ({ ...current, ...change }))
+  const { http, label, object, trigger, scope } = rule
+  const definition: Definition = { label, object, trigger, actionKey: rule.actionKey, scope: scope === 'global' ? 'object' : scope, parameters: rule.parameters, start: '', nodes: {} }
+  const [source, select] = useState(() => triggerKind(definition) === 'subworkflow' ? 'action' : triggerKind(definition))
+  const kinds = new Map([['context.actor', 'uuid'], ['context.id', 'uuid'], ['context.version', 'integer'],
+    ['context.from', 'text'], ['context.to', 'text']])
+  for (const [name, param] of Object.entries(rule.parameters ?? {})) kinds.set('input.' + name, param.kind)
+  const keys = availableReferences(definition, '')
+  const labels = referenceLabels(definition, '', keys, w)
+  const save = useMutation({
+    ...quiet, mutationFn: async () => {
+      const body = z.encode(outgoingSettings, { ...rule, label: label.trim() })
+      await request(outgoingPath + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', csrfToken, body: { ...body, revision } })
+    },
+    onSuccess: saved,
+  })
+  const { additional } = rule
+  const url = http.url && 'literal' in http.url ? http.url.literal : ''
+  function validAddress(origin: string | undefined, keep: boolean | undefined, path = '') {
+    return !!origin && origins.includes(origin) && (keep || !!path && !/[?#\s\\]/.test(path) &&
+      (/^\/(?!\/)/.test(path) || path === origin || path.startsWith(origin + '/')))
+  }
+  const valid = label.trim() && !unfinished && (scope === 'global' ? source === 'action' : objects.some(item => item.object === object)) &&
+    (source === 'action' || triggerKind(definition) !== 'subworkflow') &&
+    (source !== 'action' || http.bodyMode !== 'changes' && (rule.actionKey || savedRule && !savedRule.actionKey && !Object.keys(savedRule.trigger).length)) &&
+    (scope === 'record' || !['record', 'fields', 'changes'].includes(http.bodyMode ?? '')) &&
+    validAddress(http.origin, rule.keepURL, url) && (!additional ||
+      validAddress(additional.origin, additional.keepURL, additional.url?.literal)) &&
+    (http.bodyMode !== 'fields' || !!http.bodyFields?.length) && (http.bodyMode !== 'raw' || !!http.rawBody)
+  function submit() { if (valid && !checking && !save.isPending) save.mutate() }
+  function replace(property: 'keepBody' | 'keepHeaders', caption: string) {
+    if (!rule[property]) return
+    return <div className="col-span-full! flex flex-wrap items-center gap-2">
+      <ButtonControl appearance={action} label={text(caption)} onClick={() => patch({ [property]: undefined })} />
+      <span className="text-sm text-muted">{text('hiddenValue')}</span>
+    </div>
+  }
+  const clearPrivate = { keepHeaders: undefined, keepBody: undefined }
+  const privateHint = rule.keepBody || rule.keepHeaders ? text('replacePrivate') : undefined
+  function address(second?: Settings['additional']) {
+    const caption = text(second ? 'additional' : 'primary')
+    const keep = second ? second.keepURL : rule.keepURL
+    const origin = second ? second.origin : http.origin
+    return <section role="group" aria-label={caption} className="grid min-w-0 gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Toggle dark={dark} label={caption} value={second ? second.active : !rule.primaryDisabled}
+          change={active => patch(second ? { additional: { ...second, active } } : { primaryDisabled: !active || undefined })} />
+        {second && <ButtonControl label={text('removeAddress')} appearance={action} onClick={() => patch({ additional: undefined })} />}
+      </div>
+      <Choice dark={dark} label={w('httpOrigin')} items={origins} disabled={!origins.length || keep} value={origin ?? ''}
+        change={origin => patch(second ? { additional: { ...second, origin } } : { http: { ...http, origin } })} />
+      {second && !origins.includes(second.origin) && <Alert dark={dark} tone="error" title={w('httpOriginUnavailable')} />}
+      {keep ? <div className="flex flex-wrap items-center gap-2">
+        <ButtonControl appearance={action} label={text('replaceURL')} onClick={() => patch(second
+          ? { ...clearPrivate, additional: { ...second, keepURL: undefined, url: { literal: '' } } }
+          : { ...clearPrivate, keepURL: undefined, http: { ...http, url: { literal: '' } } })} />
+        <span className="text-sm text-muted">{privateHint ?? text('hiddenValue')}</span>
+      </div> : <Entry dark={dark} label={w('httpURL')} required value={second ? second.url?.literal ?? '' : url} maxLength={2048}
+        change={literal => patch(second ? { additional: { ...second, url: { literal } } } : { http: { ...http, url: { literal } } })} />}
+    </section>
+  }
+  const addresses = <div className="col-span-full! grid gap-3">
+    {address()}
+    {additional ? address(additional) : <div className="flex flex-wrap items-center gap-2">
+      <ButtonControl label={text('addAddress')} appearance={action} disabled={!origins.length} onClick={() => patch({
+        ...clearPrivate, additional: { active: true, origin: origins[0], url: { literal: '' } },
+      })} />
+      {privateHint && <span className="text-sm text-muted">{privateHint}</span>}
+    </div>}
+    <p className="text-sm text-muted">{text('pauseAddress')}</p>
+  </div>
+  const issue = save.error instanceof RecordRequestError ? save.error.workflowIssue : undefined
+  return <SettingsDialog title={title} dark={dark} wide busy={save.isPending || checking} dirty={dirty} onClose={close}
+    cancelLabel={t('cancel')} onSubmit={submit} onSave={submit} saveDisabled={!valid}
+    actions={<ButtonControl type="submit" label={w('save')} disabled={!valid} appearance={primary} />}>
+    <div className="@container/inspector grid gap-2">
+      <Toggle dark={dark} label={text('active')} value={rule.active} change={active => patch({ active })} />
+      <h3 className="font-semibold">{w('triggerSettings')}</h3>
+      <WorkflowTriggerSettings outgoing dark={dark} csrfToken={csrfToken} items={objects} current="" value={definition}
+        canRead={false} editAction={false} subscribe={canEditAction} createAction={canAddAction} source={source} selectSource={select} change={d => patch({
+          label: d.label, object: d.object, scope: !d.object ? 'global' : d.scope === 'record' ? 'record' : 'object',
+          actionKey: d.actionKey, trigger: d.trigger ?? {}, parameters: d.actionKey || !d.trigger || triggerKind(d) === 'subworkflow' ? d.parameters : undefined,
+          ...d.object !== object && http.bodyFields ? { http: { ...http, bodyFields: [] } } : {},
+        })} />
+      {source === 'action' && <PendingParameter value={register}>
+        <h3 className="font-semibold">{w('parameters')}</h3>
+        <ParameterFields dark={dark} objects={objects} value={rule.parameters ?? {}} change={parameters => patch({ parameters })} />
+      </PendingParameter>}
+      <h3 className="font-semibold">{w('http')}</h3>
+      <BindingSources value={{ keys, labels, kinds }}>
+        <div className={inspectorGrid}>
+          <DirectRequestFields dark={dark} definition={definition} node={{ kind: 'http', http }} kinds={kinds} allowed={origins}
+            edit={change => { if (change.http) patch({ http: change.http }) }} fixed={{
+              addresses,
+              body: replace('keepBody', 'replaceBody'), headers: replace('keepHeaders', 'replaceHeaders'),
+            }} />
+        </div>
+      </BindingSources>
+      <OutgoingExample key={rule.object + ':' + rule.scope} path={outgoingPath} rule={rule} id={id} revision={revision}
+        dark={dark} csrfToken={csrfToken} valid={!!valid} checking={setChecking} />
+    </div>
+    {save.isError && <Alert tone="error" dark={dark} title={issue?.input ? workflowIssueLabel(issue.input, w)
+      : save.error instanceof RecordRequestError && save.error.status === 400 ? text('invalid') : problem(save.error)} />}
+  </SettingsDialog>
+}

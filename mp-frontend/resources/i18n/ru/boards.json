@@ -20,6 +20,8 @@
   "board.taskState": "Состояние",
   "board.weekday": "День недели",
   "board.undated": "Без даты",
+  "board.noDeadline": "Без дедлайна",
+  "board.deadlineUnavailable": "Дедлайн недоступен",
   "board.unassigned": "Без исполнителя",
   "board.deleteBoard": "Удалить доску",
   "board.confirmDeleteBoard": "Удалить доску?",

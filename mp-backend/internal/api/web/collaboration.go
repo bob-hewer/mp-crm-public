@@ -2,22 +2,20 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
-	"mpcrm/internal/utils/jsonutil"
 )
 
 type Collaboration interface {
-	Comments(context.Context, iam.Principal, records.Ref, string, int) (records.CollaborationPage[records.Comment], error)
-	PostComment(context.Context, iam.Principal, records.Ref, records.CommentInput) (records.Comment, error)
+	recordhttp.CommentRepository
 	SetFavorite(context.Context, iam.Principal, records.Ref, bool) error
 	Favorites(context.Context, iam.Principal, string, int) (records.CollaborationPage[records.Favorite], error)
 	Notifications(context.Context, iam.Principal, records.NotificationCategory, string, int) (records.Inbox, error)
@@ -105,60 +103,8 @@ func collaborationQuery(r *http.Request, action string) (string, int, records.No
 
 type commentRequest records.CommentInput
 
-// Check exact keys and presence before decoding into Go values. A missing
-// start offset and an explicit zero would otherwise be indistinguishable.
-func validCommentFormatJSON(raw any) bool {
-	spans, ok := raw.([]any)
-	if !ok || len(spans) > records.MaxCommentSpans {
-		return false
-	}
-	for _, entry := range spans {
-		span, ok := entry.(map[string]any)
-		if !ok || span["from"] == nil || span["to"] == nil {
-			return false
-		}
-		for key, value := range span {
-			if value == nil {
-				return false
-			}
-			switch key {
-			case "from", "to", "bold", "italic", "strike", "code":
-			case "href":
-				if value == "" {
-					return false
-				}
-			default:
-				return false
-			}
-		}
-	}
-	return true
-}
-
 func (c *commentRequest) UnmarshalJSON(raw []byte) error {
-	fields, err := jsonutil.ParseObject(raw)
-	if err != nil {
-		return records.ErrInvalid
-	}
-	for key, value := range fields {
-		switch key {
-		case "format":
-			if !validCommentFormatJSON(value) {
-				return records.ErrInvalid
-			}
-		case "id", "text", "replyTo", "mentions", "attachments":
-			if value == nil {
-				return records.ErrInvalid
-			}
-		default:
-			return records.ErrInvalid
-		}
-	}
-	in := (*records.CommentInput)(c)
-	if err := json.Unmarshal(raw, in); err != nil {
-		return err
-	}
-	return in.Validate()
+	return recordhttp.DecodeComment(raw, (*records.CommentInput)(c), true)
 }
 
 func (rt *Router) serveCollaboration(w http.ResponseWriter, r *http.Request, p iam.Principal, action string, ref records.Ref, id string) {
@@ -179,7 +125,7 @@ func (rt *Router) serveCollaboration(w http.ResponseWriter, r *http.Request, p i
 	case "comments":
 		if r.Method == "POST" {
 			var in commentRequest
-			if !decodeLimitedBody(w, r, &in, "invalid_collaboration", 128<<10) {
+			if !decodeLimitedBody(w, r, &in, "invalid_collaboration", recordhttp.MaxCommentBody) {
 				return
 			}
 			result, err = store.PostComment(ctx, p, ref, records.CommentInput(in))

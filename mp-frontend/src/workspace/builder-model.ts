@@ -16,6 +16,7 @@ const property = z.object({
   }).optional(),
 })
 const managerField = z.object({
+  grantActions: z.string().array().optional(),
   key: z.string(), open: z.boolean(), properties: property.array().optional(),
   attributes: z.object({
     key: z.string(), role: z.string(), open: z.boolean(), kind: z.string().optional(), storage: z.string().optional(),
@@ -102,7 +103,7 @@ export function withSetting(settings: Settings, key: string, value: Settings[str
 export function localField(descriptor: Manager['fieldTypes'][number], name: string, settings: Settings, update: boolean): FieldInfo | undefined {
   const { key: type, composition } = descriptor
   if (!composition || !composition.attributes.length || composition.attributes.some(attr => !attr.role)) return
-  // The currency code can be incomplete while its setting is being typed. Intl only accepts three letters.
+  // A previously saved draft may have an incomplete code from the old free-text input.
   if (type === 'currency' && typeof settings.currency === 'string' && !/^[A-Za-z]{3}$/.test(settings.currency)) {
     settings = withSetting(settings, 'currency', undefined)
   }
@@ -364,16 +365,17 @@ export function titleName(title: NewTitle, locale: string) {
 
 // Keep localized labels in the editor. Only the publication document needs
 // the English base label and the matching installation overrides.
-export function applyFieldCaptions(doc: ReturnType<typeof compileFields>, added: DraftField[], locale: string, title?: DraftField) {
+export function applyFieldCaptions(doc: ReturnType<typeof compileFields>, added: DraftField[], locale: string, title?: DraftField, localize = true) {
   if (title) {
     const key = title.key
     doc.settings.titleField = key
     if (key !== 'name') doc.settings.implicitName = false
-    if (locale === 'ru') {
+    if (localize && locale === 'ru') {
       doc.settings = withFieldTranslation(doc.settings, locale, key, title.label.trim())
       doc.fields[key].settings = { ...doc.fields[key].settings, label: englishOptionName(key) }
     }
   }
+  if (!localize) return
   for (const { key, automaticName, label } of added) {
     const settings = doc.fields[key]?.settings
     if (!automaticName || !settings) continue
@@ -422,8 +424,18 @@ export function withTaskFieldScope(settings: Settings, key: string, scope?: stri
   return withSetting(settings, 'taskFieldScopes', Object.keys(scopes).length ? scopes : undefined)
 }
 
+const standardFieldKeys = new Set([
+  'assignee', 'assigneeId', 'assigneeName', 'group', 'groupId', 'groupName', 'groupIds', 'groupNames',
+  'scheduleStart', 'scheduleEnd', 'scheduleAllDay', 'scheduleDuration', 'scheduleDeadline',
+])
+
+export function reservedFieldKey(key: string) {
+  return standardFieldKeys.has(key)
+}
+
 export function fieldProblem(field: DraftField, fields: DraftField[], existing: Set<string>, conditions: Map<string, string>) {
   if (!/^[a-z][A-Za-z0-9]{0,127}$/.test(field.key)) return 'invalidField'
+  if (reservedFieldKey(field.key)) return 'reservedField'
   if (field.key === 'description' && field.automaticName !== 'description') return 'descriptionReserved'
   if (existing.has(field.key) || fields.some(other => other !== field && field.key === other.key)) return 'duplicate'
   if (!field.label.trim()) return 'missingName'
@@ -501,13 +513,6 @@ export function compileFields(source: Definition, label: string | undefined, add
   return { ...source, settings, fields, ...(Object.keys(relations).length && { relations }) }
 }
 
-export function scheduleFieldMatches(binding: string, type: string, start?: string) {
-  if (binding === 'scheduleEndField') return type === start && (type === 'date' || type === 'datetime')
-  if (binding === 'scheduleAllDayField') return start === 'datetime' && type === 'boolean'
-  if (binding === 'scheduleDurationField') return start === 'datetime' && (type === 'integer' || type === 'duration')
-  return type === 'date' || type === 'datetime'
-}
-
 function boardFieldAvailable({ settings }: FieldDefinition) {
   return !settings?.deleted && !settings?.archived && objectValue(settings?.query).filter !== false &&
     objectValue(settings?.presentation).list !== false
@@ -532,16 +537,13 @@ function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
 // bindings unless a field edit would now prevent publishing the object.
 export function normalizeViewBindings({ settings, fields }: Definition) {
   if (!settings || !fields) return
-  if (settings.calendarEnabled === false && !settings.tasksEnabled) {
-    let start: string | undefined
-    for (const binding of ['scheduleStartField', 'scheduleEndField', 'scheduleDurationField', 'scheduleAllDayField', 'taskDeadlineField']) {
-      const key = settings[binding]
-      if (typeof key !== 'string') continue
-      const field = fields[key]
-      if (!field || field.settings?.deleted || field.settings?.archived || !scheduleFieldMatches(binding, field.type, start)) {
-        delete settings[binding]
-      } else if (binding === 'scheduleStartField') start = field.type
-    }
+  if (Array.isArray(settings.searchFields)) {
+    settings.searchFields = settings.searchFields.filter(key => {
+      if (typeof key !== 'string' || key === settings.titleField) return false
+      // Factory fields may not appear in the authored override.
+      const options = fields[key]?.settings
+      return !options?.deleted && !options?.archived && !options?.hidden
+    })
   }
   // Existing object defaults are preserved independently of the pipeline.
   // New boards store their grouping and creation choices on the tab.
@@ -558,22 +560,16 @@ export function normalizeViewBindings({ settings, fields }: Definition) {
   }
 }
 
-const levels = z.record(z.string(), z.enum(['all', 'own', 'group', 'none']))
+export const accessLevel = z.enum(['none', 'own', 'group', 'all'])
+const grantScope = accessLevel.exclude(['none'])
+const levels = z.record(z.string(), accessLevel)
 export const policy = z.looseObject({
-  revision, defaultRoleId: z.guid(), availableScopes: z.array(z.string()),
+  revision, defaultRoleId: z.guid(), availableScopes: grantScope.array(),
   ownerField: z.string().optional(), groupField: z.string().optional(),
   grants: z.array(z.looseObject({
-    roleId: z.guid(), action: z.string(), scope: z.string(), fields: z.string().array().optional(),
+    roleId: z.guid(), action: z.string(), scope: grantScope, fields: z.string().array().optional(),
     fieldAccess: levels.optional(), attributeAccess: levels.optional(),
   })),
 })
 export type Policy = z.infer<typeof policy>
 export type Grant = Policy['grants'][number]
-
-// Never replace scoped field-level exceptions with a broad role grant.
-export function roleScope(base: Policy, action: string, roleId: string) {
-  const grants = base.grants.filter(g => g.action === action && g.roleId === roleId)
-  if (grants.length === 0) return 'none'
-  if (grants.length > 1 || Object.keys(grants[0]).length !== 3) return 'custom'
-  return grants[0].scope
-}

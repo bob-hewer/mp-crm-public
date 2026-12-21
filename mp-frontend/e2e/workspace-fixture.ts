@@ -1,5 +1,17 @@
 import { expect, test } from './iam'
+import type { CardSettings } from '../src/workspace/schema'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
+
+export async function expectListFit(bar: Locator, ...entries: Locator[]) {
+  const toolbar = (await bar.boundingBox())!
+  for (const [index, entry] of entries.entries()) {
+    await expect(entry).toBeInViewport({ ratio: 1 })
+    const area = (await entry.boundingBox())!
+    expect(area.x).toBe(toolbar.x + 10)
+    expect(area.width).toBe(Math.min(960, toolbar.width - 20))
+    if (!index) expect(area.y).toBe(toolbar.y + toolbar.height + 5)
+  }
+}
 
 export async function expectColumns(panel: Locator, count: 1 | 2 | 3) {
   await expect(panel).toHaveAttribute('data-card-columns', String(count))
@@ -25,6 +37,34 @@ export function setupWorkspace() {
     iam.canManageTheme = true
     await workspaceRoutes(page)
   })
+}
+
+export async function orderCardModes(page: Page, settings: CardSettings) {
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object: 'Order', navigation: true, label: 'Orders', actions, ...settings }],
+  } }))
+}
+
+export async function openLiveWorkspace(page: Page, path: string) {
+  // window.load can precede the lazy workspace request. Its ACL revision enables the live subscription.
+  await Promise.all([page.waitForResponse('**/api/web/workspace'), page.goto(path)])
+}
+
+export async function watchWorkspace(page: Page, record?: (socket: WebSocketRoute, body: { id?: string }) => void) {
+  const sessions: WebSocketRoute[] = []
+  await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(message => {
+    const body = JSON.parse(String(message))
+    if (body.object || body.query || 'field' in body) return record?.(socket, body)
+    expect(body).toEqual({ csrfToken: 'fixture-session-csrf' })
+    sessions.push(socket)
+    socket.send(JSON.stringify({ type: 'ready', personal: true, presence: [], cursor: 0 }))
+  }))
+  return {
+    sessions,
+    notify(...settings: string[]) {
+      sessions.at(-1)!.send(JSON.stringify({ type: 'update', settings, cursor: 0, presence: [] }))
+    },
+  }
 }
 
 export async function workspaceRoutes(page: Page) {
@@ -72,6 +112,9 @@ export async function workspaceRoutes(page: Page) {
         expect(req.postData()).toBeNull()
         return route.fulfill({ status: 201, json: { id, revision, values: {} } })
       case 'GET /drafts/' + id: return send({ id, revision, values: draftValues })
+      case 'DELETE /drafts/' + id:
+        expect(new URL(req.url()).searchParams.get('revision')).toBe(String(revision))
+        return route.fulfill({ status: 204 })
       case 'PATCH /drafts/' + id:
         expect(req.postDataJSON().revision).toBe(revision)
         Object.assign(draftValues, req.postDataJSON().values)

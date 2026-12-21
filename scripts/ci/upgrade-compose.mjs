@@ -7,16 +7,32 @@ import { sha256 } from './deployment-artifact.mjs';
 
 const repository = 'ghcr.io/bob-hewer/mp-crm-public';
 const anchor = 'x-crm-image: &crm-image ';
+const taggedAnchor = '${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}';
 const services = ['server', 'install', 'proxy'];
 
 // Do not regenerate the old installation from the candidate's templates.
 // All other lines, including any operator-specific settings, stay in place.
-export function upgradeFiles(compose, env, sourceImage) {
-  assert.deepEqual(compose.match(/^x-crm-image:.*$/gm), [anchor + sourceImage]);
+export function upgradeFiles(compose, env, sourceImage, tagged = false) {
+  assert.deepEqual(compose.match(/^x-crm-image:.*$/gm), [
+    anchor + (tagged ? taggedAnchor : sourceImage),
+  ]);
   assert.equal(
     compose.match(/^    image: \*crm-image$/gm)?.length,
     services.length,
   );
+  if (tagged) {
+    const registryLine = /^MP_CRM_IMAGE_REPOSITORY=.+$/gm;
+    const tagLine = /^MP_CRM_IMAGE_TAG=.+$/gm;
+    assert.equal(env.match(registryLine)?.length, 1);
+    assert.equal(env.match(tagLine)?.length, 1);
+    return {
+      compose,
+      env: (version, registry = repository) =>
+        env
+          .replace(registryLine, 'MP_CRM_IMAGE_REPOSITORY=' + registry)
+          .replace(tagLine, 'MP_CRM_IMAGE_TAG=' + version),
+    };
+  }
   assert.doesNotMatch(
     env,
     /^\s*(?:export\s+)?MP_CRM_IMAGE_(REPOSITORY|TAG)\s*=/m,
@@ -75,7 +91,9 @@ async function withRegistry(run, releases, exercise) {
       '*',
       '--retry',
       '5',
-      '--retry-connrefused',
+      // Docker can accept and reset the connection before the registry is
+      // ready. Retry this read-only readiness probe for either startup race.
+      '--retry-all-errors',
       '--max-time',
       '5',
       '-fsS',
@@ -99,7 +117,47 @@ async function withRegistry(run, releases, exercise) {
   }
 }
 
-function snapshot({ compose, cli }) {
+// Check each column in its own pg_dump table definition. A legacy command
+// can still use its published workflow until first saved as a separate action,
+// so a newly registered action store may legitimately contain no rows.
+function checkMigratedSchema(schema) {
+  const tables = new Map();
+  for (const [, table, definition] of schema.matchAll(
+    /^CREATE TABLE (mpcrm_\w+\.\w+) \(\n([\s\S]*?)^\);/gm,
+  ))
+    tables.set(table, definition);
+
+  const required = {
+    'mpcrm_iam.registration': [
+      'card_opening_migrated boolean',
+      'workflow_action_store oid',
+      'outgoing_action_store oid',
+    ],
+    'mpcrm_records.transfer_history': ['id uuid'],
+    'mpcrm_records.comments': ['version bigint', 'status text'],
+    'mpcrm_records.workflow_actions': ['settings jsonb', 'outgoing_id uuid'],
+    'mpcrm_records.workflow_runs': ['action_settings jsonb'],
+    'mpcrm_records.outgoing_rules': [
+      'primary_since bigint',
+      'additional_since bigint',
+    ],
+    'mpcrm_records.outgoing_launches': ['settings jsonb', 'frame jsonb'],
+    'mpcrm_records.http_quotas': ['endpoint_digest bytea'],
+    'mpcrm_records.inbox': ['webhook_id uuid'],
+    'mpcrm_records.search_documents': ['content text'],
+    'mpcrm_jobs.jobs': ['serial_key text'],
+    'mpcrm_filestore.connections': ['oauth boolean'],
+  };
+  for (const [table, columns] of Object.entries(required))
+    for (const column of columns)
+      assert.match(
+        tables.get(table) ?? '',
+        new RegExp(`^ +${column}\\b`, 'm'),
+        `Expected ${table}.${column} after migration`,
+      );
+}
+
+function snapshot({ compose, cli }, migrated = false) {
   // pg_dump writes a random psql restriction key around every plain dump.
   const schema = compose(
     'exec',
@@ -110,6 +168,7 @@ function snapshot({ compose, cli }) {
     'PGPASSWORD="$DB_PASSWORD" pg_dump -w -h 127.0.0.1 -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" --schema-only',
   ).replace(/^\\(?:un)?restrict [A-Za-z0-9]+$/gm, '');
   assert.match(schema, /CREATE TABLE /);
+  if (migrated) checkMigratedSchema(schema);
   const identity = compose(
     'exec',
     '-T',
@@ -170,19 +229,43 @@ async function checkReady(instance, release, migrations) {
   assert.equal(cli('migrate', 'status'), 'current');
 }
 
-// Install once and keep that same project and all its volumes through both
-// directions. Every write also re-reads all earlier records and the Redis draft.
+// A daemon with pending changes cannot become healthy until the separate
+// installer runs. Wait for its control socket before interrupting the upgrade.
+async function waitForMigration({ cli }) {
+  const deadline = Date.now() + 120000;
+  while (true) {
+    let status;
+    try {
+      status = cli('migrate', 'status');
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await sleep(1000);
+      continue;
+    }
+    assert.equal(status, 'required');
+    return;
+  }
+}
+
+// Install once and keep the original project and volumes. Every write also
+// re-reads all earlier records, attachments and the Redis draft.
 export async function exerciseTransition(
   directory,
   instance,
   source,
   candidate,
   local,
+  route,
 ) {
+  const migrating = route.rollback === null;
+  const tagged = source.version === '0.1.0-alpha.4';
   const { compose, cli, verifyData, start } = instance;
   const file = join(directory, 'compose.yaml');
   const environment = join(directory, '.env');
-  checkSelection(instance, source.image);
+  checkSelection(
+    instance,
+    tagged ? local + ':' + source.version : source.image,
+  );
   start('--wait', '--wait-timeout', '600');
   await checkReady(instance, source, 1);
   cli(
@@ -193,11 +276,13 @@ export async function exerciseTransition(
   );
   verifyData('setup');
   verifyData('write');
+  if (migrating) instance.backup();
   const initial = snapshot(instance);
   const files = upgradeFiles(
     readFileSync(file, 'utf8'),
     readFileSync(environment, 'utf8'),
     source.image,
+    tagged,
   );
   writeFileSync(file, files.compose);
   writeFileSync(environment, files.env(candidate.version));
@@ -207,11 +292,13 @@ export async function exerciseTransition(
     writeFileSync(environment, files.env(release.version, local));
     checkSelection(instance, local + ':' + release.version);
     if (interrupt) {
-      // Stop midway through replacement: the new daemon has opened the
-      // existing storage, but installation and proxy still belong to alpha.3.
+      // Keep the previous installer and proxy until the retry.
       compose('pull');
       compose('stop', 'proxy');
-      compose('up', '-d', '--wait', '--wait-timeout', '180', 'server');
+      if (migrating) {
+        compose('up', '-d', 'server');
+        await waitForMigration(instance);
+      } else compose('up', '-d', '--wait', '--wait-timeout', '180', 'server');
       assert.equal(container(instance, 'server').image, candidate.id);
       for (const service of ['install', 'proxy'])
         assert.equal(container(instance, service).image, source.id);
@@ -222,24 +309,54 @@ export async function exerciseTransition(
     }
     compose('pull');
     compose('up', '-d');
-    await checkReady(instance, release, 0);
-    assert.deepEqual(
-      snapshot(instance),
-      initial,
-      'Schema, metadata or persistent installation identity changed',
-    );
+    await checkReady(instance, release, migrating ? 1 : 0);
+    const current = snapshot(instance, migrating);
+    if (migrating) {
+      assert.equal(
+        current.identity,
+        initial.identity,
+        'Installation identity changed',
+      );
+      assert.notEqual(
+        current.schema,
+        initial.schema,
+        'Expected the access and records migration',
+      );
+    } else
+      assert.deepEqual(
+        current,
+        initial,
+        'Schema, metadata or persistent installation identity changed',
+      );
+    verifyData('restart');
+    verifyData('write');
+    return current;
+  }
+  if (!migrating) {
+    await deploy(candidate);
+    await deploy(source);
+  }
+  const final = await deploy(candidate, true);
+  if (migrating) {
+    // Fresh containers give the installer a fresh log. The original volumes
+    // must be usable without running a second migration or losing new writes.
+    compose('rm', '--stop', '--force', 'proxy', 'install', 'server');
+    compose('up', '-d');
+    await checkReady(instance, candidate, 0);
+    assert.deepEqual(snapshot(instance, true), final);
     verifyData('restart');
     verifyData('write');
   }
-  await deploy(candidate);
-  await deploy(source);
-  await deploy(candidate, true);
   return {
     verification: {
       sourceId: source.id,
       candidateId: candidate.id,
-      schemaDigest: initial.schema,
-      metadataRevision: initial.metadata,
+      schemaDigest: final.schema,
+      metadataRevision: final.metadata,
+      ...(migrating && {
+        backupRecovery: 'passed',
+        sourceSchemaDigest: initial.schema,
+      }),
       status: 'passed',
     },
     interruptedTransition: {
@@ -252,7 +369,7 @@ export async function exerciseTransition(
   };
 }
 
-export async function verifyComposeTransition(run, previous, next) {
+export async function verifyComposeTransition(run, previous, next, route) {
   const { installation } = await import('./lifecycle.mjs');
   const directory = mkdtempSync(join(tmpdir(), 'mp-crm-transition-'));
   try {
@@ -269,14 +386,52 @@ export async function verifyComposeTransition(run, previous, next) {
       { image, version: previous.version, commit: previous.commit },
     );
     run('docker', ['pull', image]);
+    if (next.commit) run('docker', ['pull', next.image]);
     const source = { ...previous, id: imageId(run, previous, previous.commit) };
     const candidate = {
       ...next,
-      id: imageId(run, next, run('git', ['rev-parse', 'HEAD']).trim()),
+      id: imageId(
+        run,
+        next,
+        next.commit ?? run('git', ['rev-parse', 'HEAD']).trim(),
+      ),
     };
     assert.notEqual(source.id, candidate.id);
     return await withRegistry(run, [source, candidate], async (local) => {
-      const instance = installation(directory, {});
+      const instance = installation(
+        directory,
+        source.version === '0.1.0-alpha.4'
+          ? {
+              MP_CRM_IMAGE_REPOSITORY: local,
+              MP_CRM_IMAGE_TAG: source.version,
+            }
+          : {},
+      );
+      // The backup CLI performs an isolated trial restore. Its archive omits
+      // storage, so keep a separate copy during the same maintenance window.
+      instance.backup = () => {
+        instance.cli('maintenance', 'enter');
+        try {
+          const server = instance.compose('ps', '-q', 'server');
+          instance.exec(
+            'cp',
+            server + ':/var/lib/mpcrm/mpcrm/storage-data',
+            join(directory, 'storage-backup'),
+          );
+          run('python3', [
+            '-I',
+            'deploy/go-backup.py',
+            'create',
+            '--project',
+            instance.project,
+            '--secrets',
+            join(directory, 'backup-secrets'),
+            join(directory, 'backup'),
+          ]);
+        } finally {
+          instance.cli('maintenance', 'leave');
+        }
+      };
       try {
         return await exerciseTransition(
           directory,
@@ -284,6 +439,7 @@ export async function verifyComposeTransition(run, previous, next) {
           source,
           candidate,
           local,
+          route,
         );
       } finally {
         instance.stop('--volumes');

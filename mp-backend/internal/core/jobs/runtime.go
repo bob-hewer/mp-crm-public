@@ -13,13 +13,23 @@ type Runner struct {
 	registry    *Registry
 	slots       int
 	poll, lease time.Duration
+	wake        chan struct{}
 }
 
 func NewRunner(store Store, r *Registry, slots int) *Runner {
 	if slots <= 0 || store == nil || r == nil {
 		panic("invalid job runner")
 	}
-	return &Runner{store: store, registry: r, slots: slots, poll: time.Second, lease: time.Minute}
+	return &Runner{store: store, registry: r, slots: slots, poll: time.Second, lease: time.Minute, wake: make(chan struct{}, 1)}
+}
+
+// Wake asks the dispatcher to check for eligible jobs after a commit or
+// a released slot. A single pending signal suffices even for a burst of jobs.
+func (r *Runner) Wake() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
 }
 
 // Run uses bounded in-process goroutines. The timer also releases cron batches
@@ -28,7 +38,6 @@ func (r *Runner) Run(ctx context.Context) {
 	ticker := time.NewTicker(r.poll)
 	defer ticker.Stop()
 	ready := make(chan struct{}, r.slots)
-	wake := make(chan struct{}, 1)
 	var running sync.WaitGroup
 	defer running.Wait()
 	tick := true
@@ -58,10 +67,7 @@ func (r *Runner) Run(ctx context.Context) {
 			running.Go(func() {
 				defer func() {
 					<-ready
-					select {
-					case wake <- struct{}{}:
-					default:
-					}
+					r.Wake()
 				}()
 				r.execute(ctx, j)
 			})
@@ -73,7 +79,7 @@ func (r *Runner) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-wake:
+		case <-r.wake:
 		case <-ticker.C:
 			tick = true
 		}

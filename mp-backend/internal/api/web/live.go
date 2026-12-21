@@ -58,9 +58,12 @@ func (h *liveHub) wake(source string) {
 	defer h.mu.Unlock()
 	for c := range h.clients {
 		sub := c.sub
+		if source == records.SettingsSource && sub.Object != "" {
+			continue
+		}
 		// New subscriptions, private formula dependencies and global
 		// invalidations require an authorized reread without narrowing.
-		if source != "" && sub.Object != "" && source != sub.Object &&
+		if source != "" && source != sub.Object &&
 			sub.Sources != nil && !slices.Contains(sub.Sources, source) {
 			continue
 		}
@@ -211,6 +214,7 @@ func (c *liveClient) take() liveEdit {
 }
 
 type liveFrame struct {
+	Settings  []string               `json:"settings,omitempty"`
 	Type      string                 `json:"type"`
 	Cursor    int64                  `json:"cursor"`
 	Changes   []records.RecordChange `json:"changes,omitempty"`
@@ -285,7 +289,15 @@ func liveQuery(value any) (*records.Query, bool) {
 		offset = n
 		delete(raw, "offset")
 	}
+	watch, list := raw["watchContinuation"]
+	if list {
+		if watch != true {
+			return nil, false
+		}
+		delete(raw, "watchContinuation")
+	}
 	query, err := recordhttp.DecodeRecordQuery(raw)
+	query.LiveList = list
 	query.LiveOffset = int(offset)
 	return &query, err == nil
 }
@@ -380,14 +392,26 @@ func (rt *Router) checkedState(ctx context.Context, c *liveClient, token string,
 	if passive, ok := rt.sessions.(passiveSession); ok {
 		inspect = passive.CheckSession
 	}
-	sess, err := inspect(check, token)
-	if err != nil {
-		return records.LiveState{}, err
+	for attempt := 0; ; attempt++ {
+		sess, err := inspect(check, token)
+		if err != nil {
+			return records.LiveState{}, err
+		}
+		if sess.Principal.SubjectID != c.user || sess.Principal.KeyID != "" {
+			return records.LiveState{}, iam.ErrInvalidCredential
+		}
+		state, err := rt.live.repo.LiveState(check, sess.Principal, sub, field, rt.live.peers(c, sub))
+		if !errors.Is(err, records.ErrUnavailable) || attempt == 3 {
+			return state, err
+		}
+		// A publication's COMMIT can wake the listener just before the new
+		// in-memory catalog is installed. Never fall back to the old grants.
+		select {
+		case <-check.Done():
+			return records.LiveState{}, check.Err()
+		case <-time.After((50 * time.Millisecond) << attempt):
+		}
 	}
-	if sess.Principal.SubjectID != c.user || sess.Principal.KeyID != "" {
-		return records.LiveState{}, iam.ErrInvalidCredential
-	}
-	return rt.live.repo.LiveState(check, sess.Principal, sub, field, rt.live.peers(c, sub))
 }
 func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClient, token string, sub records.Subscription) {
 	ticker := time.NewTicker(15 * time.Second)
@@ -426,6 +450,24 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 		} else {
 			frame.Comments = prev.Comment != state.Comment
 			frame.Personal = prev.Personal != state.Personal
+			if prev.Settings.Theme != state.Settings.Theme {
+				frame.Settings = append(frame.Settings, "theme")
+			}
+			if prev.Settings.Workspace != state.Settings.Workspace {
+				frame.Settings = append(frame.Settings, "workspace")
+			}
+			if prev.Settings.Layout != state.Settings.Layout {
+				frame.Settings = append(frame.Settings, "layout")
+			}
+			if prev.Settings.Views != state.Settings.Views {
+				frame.Settings = append(frame.Settings, "views")
+			}
+			if prev.Settings.Tags != state.Settings.Tags {
+				frame.Settings = append(frame.Settings, "tags")
+			}
+			if prev.Settings.Profile != state.Settings.Profile {
+				frame.Settings = append(frame.Settings, "profile")
+			}
 		}
 		if state.Resync || prev != nil && (prev.ACL != state.ACL || prev.Revision != state.Revision) {
 			frame.Type = "resync"
@@ -438,16 +480,31 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 				frame.Page, err = page.reselect(*state.Page)
 			} else {
 				frame.Page, err = page.update(*state.Page)
+				// The reader rechecked the selection. Later pages can change
+				// without changing this window. Send no off-page identities.
+				if err == nil && frame.Page == nil && sub.Query != nil && sub.Query.LiveList && page.nextCursor != "" {
+					frame.Page = &livePageDelta{Items: []json.RawMessage{}, NextCursor: page.nextCursor, Total: state.Page.Total}
+				}
 			}
 			if err != nil {
 				_ = liveSend(ctx, conn, liveFrame{Type: "unavailable"})
 				return
 			}
 		}
-		if frame.Type == "update" && sub.ID != "" && sub.Query != nil {
-			frame.Relations = state.Relations
+		if frame.Type == "update" {
+			// An ACL resync already replaces every task query. In particular,
+			// losing the module must not produce a task activity hint.
+			if prev.Settings.Tasks != state.Settings.Tasks {
+				frame.Settings = append(frame.Settings, "tasks")
+			}
+			if prev.Settings.TaskLists != state.Settings.TaskLists {
+				frame.Settings = append(frame.Settings, "taskLists")
+			}
+			if sub.ID != "" && sub.Query != nil {
+				frame.Relations = state.Relations
+			}
 		}
-		if frame.Type != "update" || frame.Page != nil || len(frame.Relations) > 0 || len(frame.Changes) > 0 || frame.Comments || frame.Personal || !slices.Equal(prev.Peers, state.Peers) {
+		if frame.Type != "update" || frame.Page != nil || len(frame.Relations) > 0 || len(frame.Changes) > 0 || len(frame.Settings) > 0 || frame.Comments || frame.Personal || !slices.Equal(prev.Peers, state.Peers) {
 			if err = liveSend(ctx, conn, frame); err != nil {
 				return
 			}

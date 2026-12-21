@@ -7,6 +7,18 @@ import (
 	"mpcrm/internal/core/records"
 )
 
+func (t *recordTx) proposedLinks(g *records.Graph, ref records.Ref, fresh bool, field string) ([]records.Ref, error) {
+	var stored []records.Ref
+	if !fresh {
+		var err error
+		stored, err = t.members(ref, field)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return g.LinksFrom(ref, field, stored)
+}
+
 // Resolve authorization against the proposed graph before exposing validation
 // results. New records have no stored owner; createdBy is supplied by the
 // repository on insertion. Existing records may change ownership from either
@@ -16,16 +28,21 @@ func (t *recordTx) proposedScopes(g *records.Graph, ref records.Ref, fresh bool,
 	if d.Admin {
 		return mask, nil
 	}
-	links := func(field string) ([]records.Ref, error) {
-		var stored []records.Ref
+	if needed&metadata.ScopePersonalList != 0 && ref.Object == "TaskList" {
+		node, ok := g.Lookup(ref)
+		private := false
 		if !fresh {
-			var err error
-			stored, err = t.members(ref, field)
-			if err != nil {
-				return nil, err
+			stmt := "SELECT o." + attr("private") + " IS TRUE AND " + t.taskListOwner("o") + "=$2::uuid FROM " + objectTable(ref.Object) + " o WHERE o.id=$1"
+			if err := t.QueryRow(t.ctx, stmt, ref.ID, t.actor.SubjectID).Scan(&private); err != nil {
+				return 0, err
 			}
 		}
-		return g.LinksFrom(ref, field, stored)
+		if ok && node.IsAssigned("private") {
+			private = (fresh || private) && node.Assignments()["private"] == true
+		}
+		if private {
+			mask |= metadata.ScopePersonalList
+		}
 	}
 	if needed&metadata.ScopeOwn != 0 {
 		own := fresh // The repository stamps every inserted node with the authenticated actor.
@@ -41,7 +58,7 @@ func (t *recordTx) proposedScopes(g *records.Graph, ref records.Ref, fresh bool,
 		}
 	}
 	if needed&metadata.ScopeGroup != 0 && len(d.Groups) > 0 && d.GroupField != "" {
-		members, err := links(d.GroupField)
+		members, err := t.proposedLinks(g, ref, fresh, d.GroupField)
 		if err != nil {
 			return 0, err
 		}

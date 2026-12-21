@@ -424,17 +424,13 @@ func TestLegacyPresentationRecordOpening(t *testing.T) {
 		"direct":{"view":"full_drawer"}
 	}}}`)}
 	result, err := ConvertPresentation(cat, sections)
-	if err != nil || len(result.Warnings) != 0 || len(result.Preferences) != 1 {
-		t.Fatal(err, result.Warnings)
+	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_record_opening"}) || len(result.Preferences) != 0 {
+		t.Fatal("legacy source rules replaced the object defaults", err, result)
 	}
-	var policy map[string]map[string]string
-	if err := json.Unmarshal(result.Preferences[0].Values["recordOpening.Task"], &policy); err != nil ||
-		policy["table"]["view"] != "expanded" || policy["table"]["create"] != "dialog" ||
-		policy["board"]["create"] != "dialog" || policy["board"]["view"] != "dialog" ||
-		policy["calendar"]["view"] != "panel" || policy["taskList"]["create"] != "expanded" ||
-		policy["direct"]["view"] != "expanded" || policy["search"]["view"] != "dialog" ||
-		policy["relation"]["view"] != "panel" || policy["notification"]["view"] != "panel" {
-		t.Fatal(err, policy)
+	sections["entity:Task"] = []byte(`{"key":"Task","ui":{"recordOpening":{}}}`)
+	result, err = ConvertPresentation(cat, sections)
+	if err != nil || len(result.Warnings) != 0 || len(result.Preferences) != 0 {
+		t.Fatal("empty legacy settings should be silent", err, result)
 	}
 	sections["entity:Task"] = []byte(`{"key":"Task","ui":{"recordOpening":{
 		"table":{"view":"standard_modal","create":"full_modal"},
@@ -442,7 +438,7 @@ func TestLegacyPresentationRecordOpening(t *testing.T) {
 	}}}`)
 	result, err = ConvertPresentation(cat, sections)
 	if err != nil || !slices.Equal(result.Warnings, []string{"legacy_record_opening"}) ||
-		len(result.Preferences) != 1 || string(result.Preferences[0].Values["recordOpening.Task"]) != `{"table":{"view":"dialog"}}` {
+		len(result.Preferences) != 0 {
 		t.Fatal(err, result)
 	}
 }

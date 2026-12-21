@@ -43,7 +43,9 @@ type Registration interface {
 
 // Providers are independent so restored sessions work before account provisioning is available.
 type Providers struct {
+	Environment       EnvironmentSettings
 	Webhooks          *integrations.Outbound
+	Administrators    AdministratorService
 	Credentials       CredentialService
 	Profile           ProfileStore
 	Invitations       InvitationIssuer
@@ -55,7 +57,9 @@ type Providers struct {
 	ClientIP          *clientip.Resolver
 	LoginRestrictions LoginRestrictions
 	Attachments       httpapi.Public
+	StorageProbe      func(context.Context, string) (bool, error)
 	StorageStatus     func(context.Context, string) ([]storage.PurposeStatus, error)
+	StorageOAuth      *storage.OAuthFlows
 	StorageFolders    storage.FolderBrowser
 	Storage           httpapi.AdminProvider
 	RecordAPI         *recordhttp.Handler
@@ -71,7 +75,9 @@ type Providers struct {
 }
 
 type Router struct {
+	environment       EnvironmentSettings
 	webhooks          *integrations.Outbound
+	administrators    AdministratorService
 	credentials       CredentialService
 	profiles          ProfileStore
 	invitations       InvitationIssuer
@@ -102,18 +108,22 @@ type Router struct {
 func NewRouter(trustedOrigin string, p Providers) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
-	return &Router{profiles: p.Profile, invitations: p.Invitations, live: newLiveHub(p.Live), collaboration: p.Collaboration, push: p.Push, webhooks: p.Webhooks, preferences: p.Preferences, jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
+	rt := &Router{profiles: p.Profile, invitations: p.Invitations, live: newLiveHub(p.Live), collaboration: p.Collaboration, push: p.Push, webhooks: p.Webhooks, preferences: p.Preferences, jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
+		environment: p.Environment,
 		attachments: p.Attachments,
 		storage: httpapi.Admin{
-			Provider: p.Storage, Status: p.StorageStatus, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
+			OAuth: p.StorageOAuth, Provider: p.Storage, Status: p.StorageStatus, Probe: p.StorageProbe, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
 			Decode: decodeLimitedBody, JSON: reply, Error: reject,
 		},
 		records: p.RecordAPI,
 		origin:  trustedOrigin, secure: !strings.HasPrefix(trustedOrigin, "http://"), cookieSuffix: "-" + hex.EncodeToString(sum[:8]),
 		ready: p.Ready, passwords: p.Login, registration: p.Registration, sessions: p.Sessions,
+		administrators:   p.Administrators,
 		credentials:      p.Credentials,
 		metadataProvider: p.Metadata, canAccessResource: p.CanAccessResource, isAdministrator: p.IsAdministrator, recordKeys: p.RecordKeys, acl: p.RecordACL,
 	}
+	rt.storage.Session = func(r *http.Request) [32]byte { return sha256.Sum256([]byte(rt.credential(r, sessionCookie))) }
+	return rt
 }
 
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -132,6 +142,13 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "POST", rt.sessionAction(rt.issueInvitation)
 	case "/documents/convert":
 		method, action = "POST", rt.sessionAction(convertDocument)
+	case "/admin/storage/oauth/google_drive/callback", "/admin/storage/oauth/yandex_disk/callback":
+		method, action = "GET", func(w http.ResponseWriter, r *http.Request) {
+			_, _, err := rt.lookupSession(r)
+			rt.storage.OAuthCallback(w, r, err == nil)
+		}
+	case "/admin/environment":
+		method, action = "GET, PUT", rt.sessionAction(rt.installationVariables)
 	case "/admin/workflow-fields":
 		method, action = "GET, POST", rt.sessionAction(rt.workflowFields)
 	case "/options":
@@ -150,8 +167,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action = "GET", rt.sessionAction(rt.transferHistory)
 	case "/admin/configuration/export", "/admin/configuration/preview", "/admin/configuration/apply":
 		method, action = "POST", rt.sessionAction(rt.nativeTransfer)
-	case "/admin/metadata/catalogs":
-		method, action = "PUT", rt.adminMetadata
+	case "/admin/metadata/catalogs", "/admin/metadata/localization":
+		method, action = "GET, PUT", rt.adminMetadata
 	case "/admin/metadata/preview":
 		method, action = "POST", rt.adminMetadata
 	case "/admin/metadata":
@@ -207,8 +224,13 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !matched {
-			if key, ok := strings.CutPrefix(r.URL.Path, roleACLPrefix); ok && key != "" && !strings.Contains(key, "/") {
-				method, action, matched = "GET, PUT", rt.adminACL, true
+			if path, ok := strings.CutPrefix(r.URL.Path, roleACLPrefix); ok {
+				if key, copyRole := strings.CutSuffix(path, "/copy"); key != "" && !strings.Contains(key, "/") {
+					method, action, matched = "GET, PUT", rt.adminACL, true
+					if copyRole {
+						method = "POST"
+					}
+				}
 			} else if object, ok := strings.CutPrefix(r.URL.Path, aclPrefix); ok && object != "" && !strings.Contains(object, "/") {
 				method, action, matched = "GET, PUT", rt.adminACL, true
 			}

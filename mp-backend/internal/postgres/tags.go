@@ -69,7 +69,7 @@ func (t *recordTx) saveTags(before, after records.TagCatalog) error {
 	}
 	after.Key = ""
 	t.tags = &after
-	return nil
+	return signalSettings(t.ctx, t.Tx)
 }
 
 func (r *RecordRepository) TagCatalog(ctx context.Context, p iam.Principal) (records.TagCatalog, error) {
@@ -89,7 +89,7 @@ func (r *RecordRepository) TagCatalog(ctx context.Context, p iam.Principal) (rec
 			}
 			allowed := d.AllowsObject(object, "read")
 			if p.KeyID == "" {
-				allowed = t.cat.AllowsResource("admin", "metadata", "read", *t.membership) ||
+				allowed = t.cat.AllowsResource("admin", "catalogs", "read", *t.membership) ||
 					allowed && d.Permits("read", metadata.AnyScope, key) && records.ReadableField(t.cat, p, object, key)
 			} else if allowed {
 				// An API key must see the tag field in the same schema projection

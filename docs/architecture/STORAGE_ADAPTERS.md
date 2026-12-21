@@ -6,7 +6,7 @@ To choose a Google Drive or Yandex Disk destination before saving a connection, 
 
 ## Connection input
 
-The administration API accepts `type`, an optional `root` string (default `""`) and an `options` object with string values. Creating a connection also takes a display `name`. See the [administration routes](GO_STORAGE.md#administrator-web-api). The following table lists all allowed adapter options. Omit unused optional values. Each supplied value must be nonempty and at most 16 KiB.
+The administration API accepts `type`, an optional `root` string (default `""`) and an `options` object with string values. Creating a connection also takes a display `name`. See the [administration routes](GO_STORAGE.md#administrator-web-api). The following table lists allowed options for manual setup. [Google sign-in](#google-sign-in) and [Yandex sign-in](#yandex-disk) use the separate [OAuth flow](GO_STORAGE.md#storage-provider-sign-in). Omit unused optional values. Each supplied value must be nonempty and at most 16 KiB.
 
 | Type | Required options | Optional options | Destination |
 | --- | --- | --- | --- |
@@ -49,6 +49,22 @@ The [WebDAV adapter in rclone](https://rclone.org/webdav/) uses the generic vend
 
 ### Google Drive
 
+#### Google sign-in
+
+Enable the Google Drive API, configure consent and create a [Web application OAuth client](https://developers.google.com/identity/protocols/oauth2/web-server). Register the exact trusted browser origin followed by `/api/web/admin/storage/oauth/google_drive/callback`, for example `https://crm.example.com/api/web/admin/storage/oauth/google_drive/callback`. Configure `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` together in [System → Environment variables](../ARCHITECTURE.md#installation-variables). Keep this client for the lifetime of the connections. The client is shared across the installation. Each account grants its own access.
+
+Configure the [restricted Drive scope](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) `https://www.googleapis.com/auth/drive`. Check Google’s eligibility, verification and security assessment requirements for your deployment before enabling sign-in. Workspace administrators can also restrict consent.
+
+In [Integrations → Storage](GO_STORAGE.md#storage-provider-sign-in), choose **Google Drive → Sign in with Google**. Read the warning before continuing. This permission allows viewing, creating, changing and deleting files across Drive within the account’s own permissions, including outside the selected folder. CRM uses offline consent and PKCE and verifies the [granted scopes](https://developers.google.com/identity/protocols/oauth2/web-server) before opening the folder picker. Cancel in CRM to stay in the editor without contacting Google.
+
+Choose an existing folder under **My Drive**, **Shared with me** or **Shared drives**. You can also use **Create folder** where permitted. Enter the folder and select **Use this folder**. Matching names show separate IDs. CRM checks [folder capabilities](GO_STORAGE.md#browse-and-create-cloud-folders) again before saving. The subsequent read-only check verifies listing only. File operations use the selected ID as their root and skip shortcuts. Prefer a dedicated folder and check who can access its contents.
+
+Updating CRM does not expand a previous `drive.file` grant. Existing connections continue under the access Google still grants them. Use **Replace credentials** and approve full access to update an existing connection. To choose a different folder, create another connection.
+
+CRM stores the refresh token and the [Drive account permission ID](https://developers.google.com/workspace/drive/api/reference/rest/v3/User) inside the encrypted connection. It resolves the current installation client on demand, including after restart. The daemon obtains short-lived bearers and supplies only the current bearer to rclone. Replacing credentials requires consent from the same account and keeps the stored folder ID. After a grant is revoked, choose **Replace credentials**, sign in, save and check again. An account mismatch leaves the current connection intact.
+
+#### Service account
+
 Enable the Drive API for the Google Cloud project, create a service account, and grant it access to a folder on a shared drive. Give it permission to create files there. MP CRM uses Google's [service account OAuth flow](https://developers.google.com/identity/protocols/oauth2/service-account). It signs a request with the private key to obtain a short-lived access token. This setup needs no browser consent, redirect URI or refresh token. Domain-wide delegation and user impersonation are outside this adapter. Google documents why [service accounts cannot own files in personal My Drive storage](https://developers.google.com/workspace/drive/api/guides/handle-errors#storageQuotaExceeded).
 
 Supply the content of the downloaded Google service account JSON as the string `service_account_credentials`. The required JSON members are `type` set to `service_account`, `client_email` ending in `.gserviceaccount.com`, an RSA PKCS#8 PEM `private_key`, and `token_uri` set to `https://oauth2.googleapis.com/token`. The parser also accepts the standard string members `project_id`, `private_key_id`, `client_id`, `auth_uri`, `auth_provider_x509_cert_url`, `client_x509_cert_url` and `universe_domain`. If supplied, the universe must be `googleapis.com`. Other members and credential types are rejected.
@@ -70,9 +86,15 @@ jq -n --arg folder "$DRIVE_FOLDER_ID" --rawfile account "$GOOGLE_CREDENTIALS_FIL
 
 ### Yandex Disk
 
-Obtain a [Yandex Disk OAuth token](https://yandex.com/dev/disk/rest/) with the [Disk permissions](https://yandex.ru/support/yandex-360/business/admin/en/security-service-applications) `cloud_api:disk.info`, `cloud_api:disk.read` and `cloud_api:disk.write` for disk information and file transfers. Only the full disk namespace is supported. To [obtain a token manually](https://yandex.com/dev/id/doc/ru/tokens/debug-token), set the application's Redirect URI to `https://oauth.yandex.ru/verification_code` in Yandex OAuth. Sign in as the Disk owner, authorize the Yandex OAuth application with its client ID, and copy the returned `access_token` into the connection. The response includes the token lifetime as `expires_in` in seconds. MP CRM does not host a Yandex OAuth callback.
+Register one [Yandex OAuth web application](https://yandex.ru/dev/id/doc/ru/codes/code-url) per installation. Register the trusted browser origin followed by `/api/web/admin/storage/oauth/yandex_disk/callback`, for example `https://crm.example.com/api/web/admin/storage/oauth/yandex_disk/callback`. Grant [Disk information, read and write permissions](https://yandex.ru/dev/yandex-360/disk/rest/ru/concepts/quickstart) (`cloud_api:disk.info`, `cloud_api:disk.read`, `cloud_api:disk.write`). The provider grant covers the entire Disk. The chosen folder limits where CRM stores files.
 
-On connection creation and credential rotation, the daemon sends an authenticated GET to the [Disk API](https://www.yandex.ru/support/yandex-360/business/admin/en/security-service-applications) at `https://cloud-api.yandex.net/v1/disk?fields=user.uid`. The returned numeric account ID identifies the disk. If `user_id` is supplied, it must be a positive decimal string and match that response. A different account requires a new connection.
+Set `YANDEX_OAUTH_CLIENT_ID` and `YANDEX_OAUTH_CLIENT_SECRET` in [System → Environment variables](../ARCHITECTURE.md#installation-variables). In **Integrations → Storage**, choose **Yandex Disk** and **Sign in with Yandex**. Each sign-in prompts for account selection and consent. CRM exchanges a single-use code with PKCE on the server. Choose an existing folder or create one, then save. A folder created during setup remains on the Disk even if setup is canceled.
+
+On creation and replacement the [adapter](../../mp-backend/internal/adapters/storage/yandex_oauth.go) checks the numeric owner ID through the [Disk API](https://yandex.ru/dev/yandex-360/disk/rest/ru/reference/capacity) at `https://cloud-api.yandex.net/v1/disk?fields=user.uid`. For browser sign-in it also verifies that the selected directory still exists. The encrypted configuration retains the access token, owner ID and relative path across restarts. Yandex issues a [refresh token with the same lifetime](https://yandex.ru/dev/id/doc/ru/tokens/refresh-client) as the access token. CRM discards the refresh token. If access expires or is revoked, choose **Replace credentials**, sign in with the original account, save and check the connection. Another account requires a separate connection. Removing the shared client disables new sign-ins. Checks and transfers with a valid saved token continue.
+
+#### Manual Yandex tokens
+
+Earlier manual connections and the manual API remain supported independently of the installation client. To [obtain a token manually](https://yandex.com/dev/id/doc/ru/tokens/debug-token), use the same Disk permissions and register `https://oauth.yandex.ru/verification_code` as a redirect URI. Sign in as the Disk owner. Replace an expired or revoked token with another token for the same disk and path. If provided, `user_id` must be a positive decimal string matching the verified owner ID. Credential replacement preserves the original sign-in method.
 
 With the session variables above, submit the token from a private file. The daemon obtains the account ID itself. The application client ID and secret are not connection options.
 
@@ -83,8 +105,6 @@ jq -Rs '{name:"Yandex Disk",type:"yandex_disk",options:{access_token:(rtrimstr("
 ```
 
 The native adapter uses the Disk REST API to obtain a signed upload or download link. The OAuth token goes only to the API. Signed transfers use HTTPS Yandex hosts in the `yandex.net`, `yandex.ru` and `yandex.com` domains. The adapter confirms the uploaded size and SHA-256 through the API, allowing up to 30 seconds for the provider's metadata to become visible. An unconfirmed write is reported as a failure and can be verified again by repair.
-
-An access token lasts until the issuer expires or revokes it. Replace it through the credentials route with another token for the same disk. There is no browser consent flow, automatic refresh or operator-managed rclone profile. The native implementation allows this credential lifecycle without the refresh token required by [rclone's Yandex backend](https://github.com/rclone/rclone/blob/v1.60.1/backend/yandex/yandex.go#L239-L245).
 
 ## Deployment and failure behaviour
 

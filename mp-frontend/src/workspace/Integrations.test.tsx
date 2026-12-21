@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { OutgoingExample } from './OutgoingExample'
 import { Integrations } from './Integrations'
 import { Memberships } from './Memberships'
 
@@ -128,10 +129,82 @@ it('keeps read-only integrations free of key mutations and memberships', async (
   expect(screen.queryByRole('button', { name: /New integration|Rotate key|Revoke key|Webhooks|Roles/ })).toBeNull()
 })
 
-it('allows issuing a key without fetching the integration directory', async () => {
+it('hides issuance for an incomplete grant without key directory access', async () => {
   const { calls } = mount(() => Response.json(list), false, { admin: false, canRead: false, canCreate: true, canManage: false })
-  await userEvent.click(await screen.findByRole('button', { name: 'New integration' }))
-  expect(await screen.findByRole('dialog')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'New integration' })).toBeNull()
   expect(screen.queryByText('Albums')).toBeNull()
   expect(calls).not.toHaveBeenCalled()
+})
+
+it('keeps outgoing subscriptions independent of key editing and hides writes for a webhook reader', async () => {
+  const client = new QueryClient()
+  const rights = { admin: false, canCreate: true, canRead: true, canManage: true }
+  const calls = vi.fn(async (path: string) => {
+    if (path === hooks + '?keyId=' + id) return Response.json({ items: [
+      { id: subscription, keyId: id, object: 'Album', actions: ['create'], origin: 'https://receiver.example.org' },
+    ] })
+    if (path === '/api/web/records') return Response.json(catalog)
+    return Response.json(list)
+  })
+  vi.stubGlobal('fetch', calls)
+  const directory = (canReadHooks: boolean) =>
+    <I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+      <Integrations {...props} {...rights} canReadHooks={canReadHooks} canEditHooks={false} />
+    </QueryClientProvider></I18nProvider>
+  const { rerender } = render(directory(false))
+  expect(await screen.findByRole('button', { name: 'Rotate key' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Outgoing webhooks' })).toBeNull()
+  rerender(directory(true))
+  await userEvent.click(await screen.findByRole('button', { name: 'Outgoing webhooks' }))
+  expect(await screen.findByText('https://receiver.example.org')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Add webhook|Delete webhook/ })).toBeNull()
+})
+
+it('allows an outgoing reader to check delivery results without reading keys or editing rules', async () => {
+  const client = new QueryClient()
+  const calls = vi.fn(async (path: string) => path.endsWith('/history')
+    ? Response.json({ items: [
+      { id, destination: 'primary', at: '2026-03-20T08:30:00Z', state: 'delivered', status: 204 },
+      { id: subscription, destination: 'additional', at: '2026-03-20T08:30:00Z', state: 'failed', status: 503 },
+    ] })
+    : Response.json({ items: [{ id, revision: 7, active: true, label: 'Notify', object: 'Album', additionalActive: false }], more: false }))
+  vi.stubGlobal('fetch', calls)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <Integrations {...props} admin={false} outgoing canRead={false} canCreate={false} canManage={false} canReadHooks canEditHooks={false} />
+  </QueryClientProvider></I18nProvider>)
+  expect(await screen.findByRole('heading', { name: 'Notify' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /New webhook|Delete webhook|Edit webhook/ })).toBeNull()
+  expect(screen.queryByRole('switch')).toBeNull()
+  expect(screen.getByText(/Additional address.*Inactive/)).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Delivery history' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const primary = within(await dialog.findByRole('region', { name: 'Primary address' }))
+  const additional = within(dialog.getByRole('region', { name: 'Additional address' }))
+  expect(primary.getByText(/Delivered.*204/)).toBeVisible()
+  expect(additional.getByText(/Delivery failed.*503/)).toBeVisible()
+  expect(primary.queryByText(/503/)).toBeNull()
+  expect(calls.mock.calls.every(([path]) => path.startsWith('/api/web/admin/outgoing'))).toBe(true)
+})
+
+it('tests a schedule without a record and reports a quota response without retrying', async () => {
+  const origin = 'https://receiver.example.test'
+  const url = origin + '/test'
+  const preparedAt = '2026-03-20T08:30:00Z'
+  const rule = { label: 'Schedule', active: false, object: 'Album', scope: 'object' as const,
+    trigger: { startAt: '2030-01-01T10:00:00Z' }, http: { method: 'POST' as const, origin, url: { literal: '/test' } } }
+  const calls = vi.fn(async (path: string, init: RequestInit) => {
+    const send = path.endsWith('/test')
+    expect(JSON.parse(String(init.body))).toEqual({ ...rule, ...send && { preparedAt } })
+    return Response.json({ method: 'POST', preparedAt, items: [{ destination: 'primary', url, status: send ? 429 : undefined }] })
+  })
+  vi.stubGlobal('fetch', calls)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <OutgoingExample {...props} path="admin/outgoing" rule={rule} checking={vi.fn()} valid />
+  </QueryClientProvider></I18nProvider>)
+  expect(screen.queryByRole('combobox')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Preview request' }))
+  expect(await screen.findByText('POST ' + url)).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Send test request' }))
+  expect(await screen.findByText(/HTTP 429.*Too many requests/)).toBeVisible()
+  expect(calls.mock.calls.map(([path]) => path)).toEqual(['/api/web/admin/outgoing/preview', '/api/web/admin/outgoing/test'])
 })

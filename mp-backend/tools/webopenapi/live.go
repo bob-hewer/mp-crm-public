@@ -47,10 +47,19 @@ func liveSchemas(recordQuery obj) map[string]obj {
 	cursor := maps.Clone(queryFields["cursor"].(obj))
 	cursor["description"] = "Page continuation. The same socket can keep its current position or advance to its latest nextCursor while changing columns."
 	window["cursor"] = cursor
+	continuation := maps.Clone(window)
+	continuation["cursor"] = queryFields["cursor"]
+	continuation["includeRuleStates"] = obj{"const": true, "description": "Use the same display rules as the live list."}
+	listPage := object([]string{"fields", "cursor", "includeRuleStates"}, continuation)
+	listPage["not"] = obj{"required": []string{"filter", "filterText"}}
+	window["watchContinuation"] = obj{"const": true, "description": "On the first page also notify the client to refresh loaded continuations."}
 	window["offset"] = obj{"type": "integer", "minimum": 0, "maximum": 2147483647}
 	query := object([]string{"fields"}, window)
 	query["allOf"] = []any{
 		obj{"not": obj{"required": []string{"cursor", "offset"}}},
+		obj{"if": obj{"required": []string{"watchContinuation"}}, "then": obj{
+			"not": obj{"required": []string{"cursor"}}, "properties": obj{"offset": obj{"const": 0}},
+		}},
 		obj{"not": obj{"required": []string{"filter", "filterText"}}},
 	}
 	subscribe := object([]string{"csrfToken"}, obj{
@@ -79,6 +88,9 @@ func liveSchemas(recordQuery obj) map[string]obj {
 			"description": "Projected card fields with edits to readable linked records. Refresh the affected relation tables even when page is absent."},
 		"comments": boolean,
 		"personal": boolean,
+		"settings": obj{"type": "array", "minItems": 1, "uniqueItems": true,
+			"items":       obj{"type": "string", "enum": []string{"theme", "workspace", "layout", "views", "tags", "profile", "tasks", "taskLists"}},
+			"description": "Changed workspace collections. Refresh through the authorized HTTP endpoints."},
 		"presence": array(object([]string{"userId"}, obj{"userId": identity, "field": str})),
 	})
 	frame["dependentRequired"] = obj{"page": []string{"selection"}, "relations": []string{"selection"}}
@@ -86,13 +98,14 @@ func liveSchemas(recordQuery obj) map[string]obj {
 	frame["if"] = obj{"properties": obj{"type": obj{"const": "ready"}}, "required": []string{"selection"}}
 	frame["then"] = obj{"required": []string{"page"}, "properties": obj{"page": obj{"required": []string{"order"}}}}
 	return map[string]obj{
-		"LiveSubscribe": subscribe,
-		"LiveQuery":     query,
-		"LiveCardQuery": object([]string{"fields"}, projection),
-		"LiveReselect":  object([]string{"query"}, obj{"query": ref("LiveQuery")}),
-		"LiveFocus":     object([]string{"field"}, obj{"field": str}),
-		"LiveChange":    object(required, fields),
-		"LivePage":      page,
+		"LiveSubscribe":    subscribe,
+		"ListContinuation": listPage,
+		"LiveQuery":        query,
+		"LiveCardQuery":    object([]string{"fields"}, projection),
+		"LiveReselect":     object([]string{"query"}, obj{"query": ref("LiveQuery")}),
+		"LiveFocus":        object([]string{"field"}, obj{"field": str}),
+		"LiveChange":       object(required, fields),
+		"LivePage":         page,
 		"LiveExtension": object([]string{"id", "version", "values"}, obj{
 			"id": ref("RecordId"), "version": ref("RecordVersion"), "values": ref("RecordValues"), "relatedValues": ref("RelatedValues"),
 		}),

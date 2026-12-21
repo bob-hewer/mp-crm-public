@@ -6,6 +6,8 @@ func credentialEndpoints() []endpoint {
 		{"POST", "/iam/password/reset", "Redeem an administrator-issued key and revoke all sessions", "204", "PasswordReset"},
 		{"POST", "/iam/session/rotate", "Replace this session cookie and CSRF token without restarting its lifetime", "200", "SessionRotation"},
 		{"POST", "/iam/sessions/revoke", "Revoke all sessions of the current account, including this one", "204", ""},
+		{"GET", "/admin/iam/accounts/{id}/administrator", "Read a human account's administrator grant and ACL revision", "200", ""},
+		{"PUT", "/admin/iam/accounts/{id}/administrator", "Change a human account's administrator grant while keeping an active administrator", "204", "AdministratorGrant"},
 		{"POST", "/admin/iam/accounts/{id}/block", "Block or unblock another human account", "204", "AccountBlock"},
 		{"POST", "/admin/iam/accounts/{id}/password-reset", "Issue a one-use password reset authorization for another human account", "201", ""},
 	}
@@ -40,6 +42,10 @@ func credentialSchemas() map[string]obj {
 			object([]string{"error", "retryAfterSeconds"}, obj{"error": throttled, "retryAfterSeconds": retryAfterSeconds()}),
 			object([]string{"error", "requiresManualReset"}, obj{"error": throttled, "requiresManualReset": obj{"type": "boolean", "const": true, "description": "The restriction has no automatic expiry."}}),
 		}},
+		"AdministratorGrant": object([]string{"administrator", "aclRevision"}, obj{
+			"administrator": obj{"type": "boolean"},
+			"aclRevision":   obj{"type": "integer", "minimum": 1},
+		}),
 		"AccountBlock":        object([]string{"blocked"}, obj{"blocked": obj{"type": "boolean"}}),
 		"PasswordChange":      object([]string{"currentPassword", "newPassword"}, obj{"currentPassword": secret, "newPassword": password}),
 		"PasswordReset":       object([]string{"resetKey", "newPassword"}, obj{"resetKey": secret, "newPassword": password}),
@@ -53,6 +59,13 @@ func addCredentialResponses(r endpoint, success, responses obj) {
 	switch r.path {
 	case "/iam/session/rotate", "/iam/login", "/iam/login/challenge":
 		success["content"] = jsonContent(ref("SessionCSRF"))
+	case "/admin/iam/accounts/{id}/administrator":
+		responses["404"] = webError("404")
+		if r.method == "GET" {
+			success["content"] = jsonContent(ref("AdministratorGrant"))
+		} else {
+			responses["409"] = webError("409")
+		}
 	case "/admin/iam/accounts/{id}/password-reset":
 		success["content"] = jsonContent(ref("IssuedPasswordReset"))
 	case "/iam/password/change", "/iam/password/reset", "/iam/sessions/revoke", "/admin/iam/accounts/{id}/block":
