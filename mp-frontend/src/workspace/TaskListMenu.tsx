@@ -62,6 +62,8 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
   const latest = selected?.entry.group === 'crm' && navigation.current?.crm?.[selected.entry.id]
   const dialog = latest ? { ...selected, entry: { id: selected.entry.id, group: selected.entry.group, ...latest } } : selected
   const lists = catalog.find(item => item.object === 'TaskList')
+  const types = catalog.find(item => item.object === 'TaskType' && item.actions.includes('read'))
+  const boards = catalog.some(item => item.object === 'TaskBoard' && item.actions.includes('read'))
   const folderAccess = catalog.find(item => item.object === 'TaskFolder')
   const manageFolder = inTasks && !!folderAccess?.actions.includes('update')
   const createList = inTasks && !!lists?.actions.includes('create')
@@ -117,7 +119,8 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
     const crm = entry.group === 'crm'
     const actions = commandGroups<ActionMenuEntry>(
       crm || entry.renameVersion !== undefined ? [rename(entry.group, 'list', entry.id, entry.label, entry.renameVersion)] : [],
-      crm || entry.settings ? [{ id: 'settings', label: labels('settings'), onClick: () => show({ command: 'settings', entry }) }] : [],
+      crm || entry.settings || types ? [{ id: 'settings', label: labels('settings'),
+        onClick: () => show({ command: 'settings', entry }) }] : [],
       placement,
       entry.deletable ? [{ id: 'delete', label: i18n._('navigation.delete'), tone: 'danger',
         onClick: () => show({ command: 'delete', entry }) }] : [],
@@ -363,7 +366,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
       title={unavailable ? text('listOrderUnavailable') : problem(move.error)}
       dismiss={{ label: t('close'), onClick: () => { setUnavailable(false); move.reset() } }} /> : null}
     {dialog && <TaskListSettings key={dialog.command + dialog.entry.id} dark={dark} csrfToken={csrfToken} edit={dialog}
-      close={() => show(undefined)} done={done} alias={saveAlias} />}
+      types={types} boards={boards} close={() => show(undefined)} done={done} alias={saveAlias} />}
   </>
   return { groups, content, weekStart, setWeekPeriod, crm: navigation.current?.crm }
 }
