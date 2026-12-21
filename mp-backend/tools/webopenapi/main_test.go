@@ -246,6 +246,9 @@ func TestWebContract(t *testing.T) {
 		}
 	})
 	t.Run("share a personal view", func(t *testing.T) {
+		if !strings.Contains(dump(op("/records/{object}/views/{id}", "put")["summary"]), "authorized scope change") {
+			t.Fatal("browser view replacement must document authorized scope changes")
+		}
 		const path = "/records/{object}/views/{id}/share"
 		if paths["/api/web"+path] == nil || paths["/api/v1"+path] != nil {
 			t.Fatal("expected browser-only view sharing")
@@ -607,9 +610,21 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing %s on attachment download", name)
 		}
 	}
-	for _, name := range []string{"CreateRecord", "UpdateRecord", "TaskRebooking", "ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "SavedView", "ViewPreferences"} {
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "TaskRebooking", "ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
+		}
+	}
+	for _, name := range []string{"ViewSpec", "ReplaceView", "SavedView"} {
+		props := schemas[name]["properties"].(obj)
+		publicProps := public.Components.Schemas[name]["properties"].(obj)
+		if props["display"] == nil || props["taskBoard"] == nil || publicProps["display"] != nil || publicProps["taskBoard"] != nil {
+			t.Fatalf("expected browser-only view presentation in %s", name)
+		}
+		for key, prop := range publicProps {
+			if dump(props[key]) != dump(prop) {
+				t.Fatalf("lost shared saved view property %s.%s", name, key)
+			}
 		}
 	}
 	t.Run("browser search pagination", func(t *testing.T) {

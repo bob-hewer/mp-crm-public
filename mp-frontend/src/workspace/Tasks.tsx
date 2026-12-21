@@ -24,7 +24,10 @@ import { listProjection, listSlots } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
 import { weekPeriods, type WeekPeriod, type WeekStart } from './task-lists'
 export { useTaskLists } from './task-lists'
-import { taskBoardViewKey, usePersonalDocument, useRecordImage, useViewSettings, type WorkspacePreferences } from './record-view-settings'
+import { ViewScope } from './ViewScope'
+import { useSavedViews, view as savedView } from './saved-views'
+import { savedDisplay, useViewDisplayWrites } from './useViewDisplayWrites'
+import { taskBoardViewKey, type ViewSettings, usePersonalDocument, useRecordImage, useViewSettings, type WorkspacePreferences } from './record-view-settings'
 import { calendarFields, taskCalendarSource } from './calendar-model'
 import { ListQueries } from './local-search'
 import { listAccessLost, ListViewport } from './ListViewport'
@@ -94,8 +97,33 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const fixedGroup = view === 'assignee' ? 'assignee' : view === 'week' ? 'deadline' : undefined
   const boardKey = fixedGroup ? 'task:' + view + ':' + scope : taskBoardViewKey(scope, boardSelection?.id)
   const settingsKey = summary || fixedGroup ? boardKey : 'board'
-  const boardSettings = { ...personal.tabs.board, ...personal.tabs[boardKey] }
-  const sort = descriptor && boardSort(descriptor, boardSettings?.sort ?? personal.tabs.table?.sort, undefined)
+  const catalogViews = useSavedViews('Task', view === 'board' && !!scoped)
+  const writes = useViewDisplayWrites('Task', csrfToken)
+  const definition = view === 'board' ? catalogViews.data?.items.find(item => item.taskBoard === boardKey) : undefined
+  const pending = definition && writes.drafts.get(definition.id)
+  const stored = pending?.value ?? definition
+  const boardSettings = stored?.display
+    ? { ...stored.display, ...!stored.editable && personal.own?.[boardKey] }
+    : { ...personal.tabs.board, ...personal.tabs[boardKey] }
+  const sort = descriptor && boardSort(descriptor, stored?.sort ?? boardSettings.sort ?? personal.tabs.table?.sort, undefined)
+  function updateBoard(patch: ViewSettings, key = settingsKey) {
+    if (!definition?.editable) return personal.update(stored ? boardKey : key, patch)
+    writes.update(definition, { display: savedDisplay({ ...boardSettings, ...patch }),
+      ...'sort' in patch && { sort: patch.sort } })
+  }
+  const scopeChange = useMutation({
+    mutationFn: async (shared: boolean) => {
+      const path = 'records/Task/views'
+      const display = savedDisplay({ ...boardSettings, mode: 'board' })
+      return savedView.parse(await request(definition ? path + '/' + definition.id : path, {
+        method: definition ? 'PUT' : 'POST', csrfToken, body: {
+          name: definition?.name ?? text('boards'), scope: shared ? 'shared' : 'personal',
+          display, taskBoard: boardKey, version: definition?.version, sort: stored?.sort ?? boardSettings.sort, filter: stored?.filter,
+        },
+      }))
+    },
+    onSettled: () => catalogViews.refetch(),
+  })
   const calendar = !!descriptor && (scope === 'all' ? calendarFields(descriptor).length > 0 :
     (byList || !!source) && !!taskCalendarSource(descriptor, scope))
   const gantt = timelineScope && descriptor?.fields.start?.type === 'datetime' &&
@@ -299,11 +327,15 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     boardModel && boardSelection && boardChoices.length ? [{ id: 'fields', content: <VisibleColumns
       dark={dark} keepOne={false} schema={boardModel} available={boardChoices}
       fields={displayKeys(boardModel, boardSettings.extra ?? (usesPresentation ? ['createdBy', 'updatedAt'] : [scheduleKey(boardModel) ?? 'deadline']))}
-      change={extra => personal.update(boardKey, { extra })} /> }] : [],
+      change={extra => updateBoard({ extra }, boardKey)} /> }] : [],
     selected === 'board' && usesPresentation ? (['automatic', 'manual'] as const).map(mode => ({
       id: mode, label: i18n._('board.' + mode), disabled: (boardSettings?.boardOrder ?? 'automatic') === mode,
-      onClick: () => personal.update(settingsKey, { boardOrder: mode }),
+      onClick: () => updateBoard({ boardOrder: mode }),
     })) : [],
+    selected === 'board' && boardSelection && catalogViews.data?.canCreateShared && catalogViews.data.canCreatePersonal &&
+      (!definition || definition.editable) ? [{ id: 'scope', content: <ViewScope dark={dark} kind="taskBoard"
+        shared={definition?.scope === 'shared'} disabled={!!pending || scopeChange.isPending || catalogViews.isFetching ||
+          !!preferences && (personal.busy || !!personal.failure)} change={shared => scopeChange.mutate(shared)} /> }] : [],
     choices.some(choice => choice.id === selected) ? [{ id: 'remove', label: t('remove'), onClick: () => {
       views.setDraft({ ...views.current, [scope]: active.filter(key => key !== selected) })
       switchView(taskView.parse(viewAfterRemoval(['list', ...tabs.map(tab => tab.id)], selected)))
@@ -323,6 +355,9 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       <ViewTab ref={tabTarget('list')} active={selected === 'list'} value="list" name={text('list')} icon={IconList} />
       {tabs.map(({ id, label, icon }) => <ViewTab key={id} ref={tabTarget(id)} active={selected === id} value={id} name={label} icon={icon} />)}
     </ViewTabList>
+    {scopeChange.isError && <Alert dark={dark} tone="error" title={problem(scopeChange.error)} />}
+    {!!pending?.error && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(pending.error)}
+      onClick={async () => { await catalogViews.refetch(); writes.discard(pending.value.id) }} />}
     {!!views.failure && <Alert dark={dark} tone="error" title={t('viewSettingsFailed')} onClick={views.reload} />}
     {!!personal.failure && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
@@ -362,9 +397,9 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
           {boardTab ? <TaskBoards key={scope + selected} fixedGroup={fixedGroup} dark={dark} csrfToken={csrfToken} schema={descriptor}
             scope={scope} weekStart={weekStart} open={id => open(id, 'board')} catalog={catalog} initial={canCreate ? initial : undefined}
             createInLane={canCreate && createInLane ? values => createInLane({ ...initial, ...values }) : undefined}
-            onSelection={setBoardSelection} options={summary || fixedGroup ? boardSettings : personal.tabs.board}
-            boardFields={id => personal.tabs[taskBoardViewKey(scope, id)]?.extra}
-            order={sort} updateSettings={patch => personal.update(settingsKey, patch)}
+            onSelection={setBoardSelection} options={stored || summary || fixedGroup ? boardSettings : personal.tabs.board}
+            boardFields={id => stored && taskBoardViewKey(scope, id) === boardKey ? boardSettings.extra : personal.tabs[taskBoardViewKey(scope, id)]?.extra}
+            order={sort} updateSettings={updateBoard}
             kanbanWidth={preferences?.values.kanbanColumnWidth} /> :
             selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
               <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={id => open(id, 'calendar')}

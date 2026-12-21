@@ -64,7 +64,7 @@ test('save columns, favorite and select the default view, then delete it', async
       items: stored ? [stored] : [], preferences, canCreatePersonal: true, canCreateShared: false,
     } })
     if (req.method() === 'POST') {
-      expect(req.postDataJSON()).toEqual({ name: 'Short', scope: 'personal', columns: [{ field: 'name' }] })
+      expect(req.postDataJSON()).toEqual({ name: 'Table 2', scope: 'personal' })
       stored = { ...req.postDataJSON(), version: 1, id: viewId, editable: true }
       return route.fulfill({ status: 201, json: stored })
     }
@@ -86,7 +86,6 @@ test('save columns, favorite and select the default view, then delete it', async
   await page.getByRole('tab', { name: 'Table' }).hover()
   const menu = page.getByRole('button', { name: 'View options' })
   await menu.click()
-  const modal = page.getByRole('dialog')
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
   await page.locator('[data-visible-fields]').getByRole('button', { name: 'Stage' }).click()
   await page.keyboard.press('Escape')
@@ -95,11 +94,16 @@ test('save columns, favorite and select the default view, then delete it', async
   expect(snapshot.workspace.values).toEqual({ 'recordViews.Order': { tabs: { table: { visibleFields: ['name'] } } } })
   await page.getByRole('tab', { name: 'Table' }).hover()
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Save view' }).click()
-  await modal.getByRole('textbox').fill('Short')
-  await modal.getByRole('button', { name: 'Save view' }).click()
-  const saved = page.getByRole('tab', { name: 'Short' })
+  await page.getByRole('menuitem', { name: 'Add', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Table', exact: true }).click()
+  const saved = page.getByRole('tab', { name: 'Table 2' })
   await expect(saved).toHaveAttribute('aria-selected', 'true')
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await page.locator('[data-visible-fields]').getByRole('button', { name: 'Stage' }).click()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
   // Restoring Stage on the built-in tab must leave the named view alone.
   await page.getByRole('tab', { name: 'Table', exact: true }).click()
   await page.getByRole('tab', { name: 'Table', exact: true }).hover()
@@ -832,23 +836,58 @@ test('dragging a column keeps its source through a jump across virtual columns',
   await expect(title).toBeFocused()
 })
 
-test('a saved table restores sticky columns and a keyboard-adjusted width', async ({ page }) => {
-  const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
-  const columns = [{ field: 'name', width: 180, pinned: 'left' }, { field: 'stage', width: 1900 }]
-  let definition = { id: viewId, name: 'Large', editable: true, scope: 'personal', version: 1, columns }
+test('switching the scope keeps the same named tab and its settings through conflicts and reloads', async ({ page, iam }) => {
+  iam.preferences = { locale: 'ru' }
+  const tabId = '95e42062-6aa6-4f4b-88be-bb32837def93'
+  let definition = { id: tabId, name: 'Short', editable: true, scope: 'personal', version: 1, columns: [{ field: 'name' }] }
+  const picker = page.getByRole('button', { name: 'Настройки представления', exact: true })
+  const toggle = page.getByRole('menuitemcheckbox', { name: 'Общая', exact: true })
+  const tab = page.getByRole('tab', { name: 'Short', exact: true })
+  await columnWorkspace(page, {}, { 'recordViews.Order': { tabs: { [tabId]: { mode: 'table', lines: 'twoLines' } } } })
   await page.route('**/api/web/records/Order/views**', route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: {
-      items: [definition], preferences: { version: 1, defaultId: viewId, favorites: [] },
-      canCreatePersonal: true, canCreateShared: false,
+      items: [definition], preferences: { version: 1, defaultId: tabId, favorites: [] },
+      canCreatePersonal: true, canCreateShared: true,
     } })
     expect(req.method()).toBe('PUT')
-    expect(req.postDataJSON()).toEqual({
-      name: definition.name, scope: 'personal', version: 1, columns: [{ ...columns[0], width: 170 }, columns[1]],
-    })
-    definition = { ...definition, ...req.postDataJSON(), version: 2 }
+    expect(req.url()).toContain('/views/' + tabId)
+    const body = req.postDataJSON()
+    expect(body).toEqual({ name: definition.name, scope: definition.scope === 'shared' ? 'personal' : 'shared',
+      columns: definition.columns, version: definition.version, display: { mode: 'table', lines: 'twoLines' } })
+    if (definition.version === 1) {
+      definition.version++
+      return route.fulfill({ status: 409, json: { error: 'record_version_conflict' } })
+    }
+    definition = { ...definition, ...body, version: definition.version + 1 }
     return route.fulfill({ json: definition })
   })
+  await page.goto('/crm/Order')
+  for (const [version, shared] of [[1, false], [2, false], [3, true]] as const) {
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(tab.locator('svg')).toHaveCount(1)
+    await picker.click()
+    await expect(toggle).toHaveAttribute('aria-checked', String(shared))
+    await expect(toggle.locator('svg')).toHaveCount(shared ? 1 : 0)
+    await toggle.click()
+    await expect.poll(() => definition.version).toBe(version + 1)
+    if (version === 1) await expect(page.getByRole('alert')).toBeVisible()
+    else await page.reload()
+  }
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab')).toHaveCount(2)
+  expect(definition.scope).toBe('personal')
+})
+
+test('a saved table restores sticky columns and a keyboard-adjusted width', async ({ page }) => {
+  const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
+  const columns = [{ field: 'name', width: 180, pinned: 'left' }, { field: 'stage', width: 1900 }]
+  const definition = { id: viewId, name: 'Large', editable: true, scope: 'personal', version: 1, columns }
+  const snapshot = await columnWorkspace(page)
+  await page.route('**/api/web/records/Order/views**', route => route.fulfill({ json: {
+    items: [definition], preferences: { version: 1, defaultId: viewId, favorites: [] },
+    canCreatePersonal: true, canCreateShared: false,
+  } }))
   await page.goto('/crm/Order')
   const name = page.getByRole('columnheader', { name: /Subject/ })
   await expect(name).toHaveCSS('position', 'sticky')
@@ -858,11 +897,9 @@ test('a saved table restores sticky columns and a keyboard-adjusted width', asyn
   const left = (await name.boundingBox())!.x
   await page.getByRole('table').evaluate(table => { table.parentElement!.scrollLeft = 800 })
   expect((await name.boundingBox())!.x).toBe(left)
-  await page.getByRole('tab', { name: 'Large' }).hover()
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Update view' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Update view' }).click()
-  await expect.poll(() => definition.version).toBe(2)
+  await expect.poll(() => snapshot.personal.values).toMatchObject({
+    'recordViews.Order': { columnLayouts: { [viewId]: [{ ...columns[0], width: 170 }, columns[1]] } },
+  })
   await page.reload()
   await expect(name).toHaveCSS('position', 'sticky')
   await expect(name).toHaveCSS('width', '170px')
@@ -1111,7 +1148,9 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await page.getByRole('menuitem', { name: 'Rename' }).click()
   await expect(name).toHaveValue('Gallery')
   await name.fill('Orders')
+  const renamed = page.waitForResponse(response => response.url().endsWith('/views/' + galleryId) && response.request().method() === 'PUT')
   await name.press('Enter')
+  expect((await renamed).ok()).toBeTruthy()
   await expect(bar.getByRole('tab', { name: 'Orders', selected: true })).toBeVisible()
   await page.reload()
   await expect(bar.getByRole('tab', { name: 'Orders', selected: true })).toBeVisible()
