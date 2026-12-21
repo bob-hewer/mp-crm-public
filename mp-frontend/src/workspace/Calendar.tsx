@@ -1,3 +1,4 @@
+import type { PluginInput } from '@fullcalendar/react'
 import { IconSettings } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
@@ -11,7 +12,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { standard } from '../ui/calendar/calendar-layouts'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
-import { ShellCalendar, timeSlots } from '../ui/shell/ShellCalendar'
+import { ShellCalendar, timeSlots, type CalendarSetup } from '../ui/shell/ShellCalendar'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import {
@@ -25,7 +26,7 @@ import { useCalendarPosition, usePlanningLabels } from './planning-labels'
 import { usePresentationUpdates } from './presentation'
 import { quiet, capabilities, type Screen } from './runtime'
 import type { Criteria } from './board-model'
-import type { ViewSettings } from './record-view-settings'
+import type { ViewSettings, WorkspacePreferences } from './record-view-settings'
 import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
@@ -35,6 +36,7 @@ type Props = Screen & {
   criteria?: Criteria
   membersOf?: Source['membersOf']
   order?: RelationTable['sort']
+  preferences?: WorkspacePreferences
   settingsOpen?: boolean
   onCloseSettings?: () => void
   options?: ViewSettings
@@ -43,12 +45,41 @@ type Props = Screen & {
   pickResources?: (ids: string[]) => void
 }
 
-function calendarSetup(display = initialDisplay) {
+// FullCalendar's snapDuration subdivides the five-minute slots and also
+// affects moves and selections. Quantize only an edge change, before the
+// library draws its preview and commits the same mutation on release.
+const timedResize: PluginInput = {
+  name: 'workspace-calendar',
+  deps: [standard.plugin],
+  eventDefMutationAppliers: [(event, change) => {
+    const { resizeStepMs, durationMs } = event.extendedProps
+    if (event.allDay || change.datesDelta || typeof resizeStepMs !== 'number' || typeof durationMs !== 'number') return
+    const start = !!change.startDelta
+    const delta = change.startDelta ?? change.endDelta
+    if (!delta || delta.days || delta.months || delta.years) return
+    const instant = start ? 'instantStartDeltaMs' : 'instantEndDeltaMs'
+    const distance = change[instant] ?? delta.milliseconds
+    const steps = Math.round(Math.abs(distance) / resizeStepMs)
+    // Never let rounding collapse the interval. The opposite edge is fixed,
+    // even when the original interval was shorter than a single step.
+    const shrinking = start ? distance > 0 : distance < 0
+    const limit = Math.ceil(durationMs / resizeStepMs) - 1
+    const snapped = Math.sign(distance) * (shrinking ? Math.min(steps, limit) : steps) * resizeStepMs
+    delta.milliseconds = snapped
+    if (change[instant] !== undefined) change[instant] = snapped
+  }],
+}
+
+function useCalendarSetup(display = initialDisplay): CalendarSetup {
+  const { calendarTiming: [step] } = useContext(PreferencesContext)
   const { period, startHour, endHour } = display
   const initialView = { month: 'dayGridMonth', week: 'timeGridWeek', day: 'timeGridDay',
     schedule: 'listMonth', year: 'multiMonthYear' }[period]
   const time = (hour: number) => String(hour).padStart(2, '0') + ':00:00'
-  return { ...standard, initialView, allDayHeight: display.allDayHeight, options: { ...standard.options, editable: false,
+  return { ...standard, plugin: timedResize, initialView, allDayHeight: display.allDayHeight, options: { ...standard.options, editable: false,
+    eventDataTransform: event => event.start instanceof Date && event.end instanceof Date && event.durationEditable
+      ? { ...event, extendedProps: { ...event.extendedProps, resizeStepMs: step * 60000, durationMs: +event.end - +event.start } }
+      : event,
     views: { ...standard.options.views, timeGrid: { ...timeSlots, slotMinTime: time(startHour), slotMaxTime: time(endHour) } } } }
 }
 
@@ -111,6 +142,7 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
   function reschedule(id: string, range: CalendarRange, _resource?: string, revert?: () => void) {
     const previous = records.find(item => item.id === id)
     if (!previous?.editable || range.end <= range.date || range.allDay !== previous.allDay) return revert?.()
+    if (+range.date === +previous.date && +range.end === +previous.end) return revert?.()
     const source = sourcesByObject.get(previous.object)!
     const body = calendarMove(source, { ...previous, id: previous.recordId }, range, timeZone)
     move.mutate({ body, idempotencyKey: crypto.randomUUID(), revert })
@@ -123,12 +155,13 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
   return { records, reschedule, retry, error: rights.find(item => item.error)?.error ?? move.error }
 }
 
-export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, update, failure, reload }: {
+export function WorkspaceCalendar({ dark, csrfToken, preferences, available, open, settings, update, failure, reload }: {
   dark: boolean; csrfToken: string; available: CalendarSource[]; open: (object: string, id: string) => void
+  preferences?: WorkspacePreferences
   settings: GlobalCalendar; update: (next: GlobalCalendar) => void; failure: unknown; reload: () => void
 }) {
   const { context, input, t, problem } = usePlanningLabels(dark)
-  const setup = calendarSetup(settings.display)
+  const setup = useCalendarSetup(settings.display)
   const { today, range, rangeOptions, initialView } = useCalendarPosition('main', setup)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const [dialog, show] = useState(false)
@@ -152,7 +185,7 @@ export function WorkspaceCalendar({ dark, csrfToken, available, open, settings, 
   const moves = useCalendarMoves(sources, active.map(item => item.schema), pages, timeZone, csrfToken, result.refetch)
   const error = result.error ?? moves.error
   return <div className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
-    {dialog && <CalendarSettings dark={dark} global sources={available.filter(item => !item.taskScope)}
+    {dialog && <CalendarSettings dark={dark} preferences={preferences} global sources={available.filter(item => !item.taskScope)}
       initial={settings} close={() => show(false)} apply={update} />}
     {!!failure && <div className="flex flex-wrap items-center gap-2">
       <Alert dark={dark} tone="error" title={t('saveFailed')} />
@@ -191,7 +224,7 @@ export function Calendar(props: Props) {
     !mapping || schema.object === 'PlanningResource' && !props.options?.calendar)
   return <FieldSet usage="admin" stretch>
     <div className={`flex min-h-0 flex-1 flex-col gap-2 overflow-auto ${props.membersOf ? 'bg-surface p-3' : ''}`}>
-      {props.settingsOpen && props.onCloseSettings && mapping && <CalendarSettings dark={dark}
+      {props.settingsOpen && props.onCloseSettings && mapping && <CalendarSettings dark={dark} preferences={props.preferences}
         sources={[{ schema, label: schema.object }]} initial={{ display: props.options?.display, objects: { [schema.object]: mapping } }}
         close={props.onCloseSettings} apply={next => {
           setPlanning(false)
@@ -212,7 +245,7 @@ export function Calendar(props: Props) {
 
 function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calendarKey }: Props & { source: Source; calendarKey: string }) {
   const { input, t, context, problem } = usePlanningLabels(dark)
-  const setup = calendarSetup(options?.display)
+  const setup = useCalendarSetup(options?.display)
   const { range, rangeOptions, today, initialView } = useCalendarPosition(calendarKey, setup)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const result = useInfiniteQuery({
