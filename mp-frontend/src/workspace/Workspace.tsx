@@ -590,7 +590,7 @@ function WorkspaceContent({ session, appearance }: Props) {
               {!!sourceErrors.length && <Alert dark={dark} tone="error" title={problem(sourceErrors[0].error) + ' · ' + t('retry')}
                 onClick={() => sourceErrors.forEach(item => void item.refetch())} />}
               {preferences.read.isPending || sources.some(item => item.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
-                <WorkspaceCalendar {...screen} available={calendars} open={open} settings={calendarPreferences.current ?? {}}
+                <WorkspaceCalendar {...screen} preferences={preferences} available={calendars} open={open} settings={calendarPreferences.current ?? {}}
                   update={calendarPreferences.setDraft} failure={calendarPreferences.failure ?? preferences.read.error}
                   reload={calendarPreferences.reload} />}
             </> :

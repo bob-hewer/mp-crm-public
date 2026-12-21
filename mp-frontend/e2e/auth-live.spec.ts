@@ -1040,6 +1040,52 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
   }
 })
 
+// Only the disposable installation may change defaults shared by all accounts.
+if (process.env.MPCRM_E2E_RECORD_MARKER) test('calendar timing stays in sync across two signed-in tabs', async ({ page }) => {
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  await expect(page.getByTestId('work-area')).toBeVisible()
+  const general = await page.context().newPage()
+  const duration = (tab: Page) => tab.getByRole('combobox', { name: /^(Default duration|Длительность по умолчанию)$/ })
+  const step = (tab: Page) => tab.getByRole('combobox', { name: /^(Resize step|Шаг растяжки)$/ })
+  const open = page.getByRole('button', { name: /^(Calendar settings|Настройки календаря)$/ })
+  async function save(tab: Page, button: RegExp, expected: number[]) {
+    const response = tab.waitForResponse('**/api/web/admin/workspace')
+    await tab.getByRole('button', { name: button }).click()
+    const result = await response
+    expect(result.status()).toBe(200)
+    const { workspace, personal } = await result.json()
+    expect(workspace.values.calendarTiming).toEqual(expected)
+    expect(personal.values.calendarTiming).toBeUndefined()
+  }
+  await general.goto('/crm/general')
+  await expect(step(general)).toHaveText(/^15 (min|мин)$/)
+  await page.goto('/crm/calendar')
+  await open.click()
+  await duration(page).click()
+  await page.getByRole('option', { name: /^45 (min|мин)$/ }).click()
+  await save(page, /^(Apply|Применить)$/, [15, 45])
+  await expect(duration(general)).toHaveText(/^45 (min|мин)$/)
+  await step(general).click()
+  await general.getByRole('option', { name: /^10 (min|мин)$/ }).click()
+  await expect(duration(general)).toHaveText(/^50 (min|мин)$/)
+  await save(general, /^(Save|Сохранить)$/, [10, 50])
+  await open.click()
+  await expect(duration(page)).toHaveText(/^50 (min|мин)$/)
+  await page.reload()
+  await open.click()
+  await expect(step(page)).toHaveText(/^10 (min|мин)$/)
+  await expect(duration(page)).toHaveText(/^50 (min|мин)$/)
+  await step(page).click()
+  await page.getByRole('option', { name: /^15 (min|мин)$/ }).click()
+  await duration(page).click()
+  await page.getByRole('option', { name: /^30 (min|мин)$/ }).click()
+  await save(page, /^(Apply|Применить)$/, [15, 30])
+  await expect(duration(general)).toHaveText(/^30 (min|мин)$/)
+})
+
 test('task list settings persist together on a disposable installation', async ({ page }) => {
   const marker = process.env.MPCRM_E2E_RECORD_MARKER
   test.skip(!marker, 'Creating a list requires the disposable installation.')
