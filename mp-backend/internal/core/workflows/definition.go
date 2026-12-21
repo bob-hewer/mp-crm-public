@@ -198,6 +198,8 @@ type PublishedInputs struct {
 }
 
 type Draft struct {
+	// Save precondition. Older clients submit only the draft revision.
+	ExpectedPublished *int64            `json:"-"`
 	IntegrationLabels map[string]string `json:"integrationLabels,omitempty"`
 	PublishedInputs   *PublishedInputs  `json:"publishedInputs,omitempty"`
 	Revision          int64             `json:"revision"`

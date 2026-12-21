@@ -463,7 +463,10 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
       let revision = base
       if (dirty) {
         revision = draftSchema.parse(await request(path, {
-          method: 'PUT', body: { revision: base.revision, definition: saveDefinition(definition, incompleteTrigger) }, csrfToken,
+          method: 'PUT', csrfToken, body: {
+            revision: base.revision, published: base.revision ? base.published : undefined,
+            definition: saveDefinition(definition, incompleteTrigger),
+          },
         }))
         if (operation === 'save') return revision
         // If publication is refused, retry against this exact saved revision.

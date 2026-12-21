@@ -20,7 +20,7 @@ func workflowEndpoints() []endpoint {
 		{"GET", "/admin/workflows/http-origins", "List approved direct HTTPS origins for an administrator", "200", ""},
 		{"GET", "/workflow-runs", "List accessible runs, newest first. Administrators can inspect all initiators", "200", ""},
 		{"GET", "/admin/workflows/{key}", "Read a workflow draft and active revision", "200", ""},
-		{"PUT", "/admin/workflows/{key}", "Save a draft at its current revision or create it at revision zero", "200", "SaveWorkflow"},
+		{"PUT", "/admin/workflows/{key}", "Save at the expected revision and optional published version or create at revision zero", "200", "SaveWorkflow"},
 		{"DELETE", "/admin/workflows/{key}", "Remove an unreferenced workflow as an administrator and preserve its run history", "204", "DeleteWorkflow"},
 		{"POST", "/admin/workflows/{key}/publish", "Publish the draft, resume the last publication or deactivate future launches", "200", "PublishWorkflow"},
 		{"GET", "/admin/workflow-assignments", "List pending human steps and visible assignee names as an administrator", "200", ""},
@@ -326,7 +326,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"WorkflowDraft": object(obj{"revision": ref("RecordVersion"), "published": revision, "publishedWebhook": flag,
 			"integrationLabels": obj{"type": "object", "additionalProperties": text}, "publishedInputs": object(obj{"label": text, "scope": enum("object", "record", "selection"), "parameters": ref("WorkflowParameters")}, "label", "scope"),
 			"previousVersion": ref("RecordVersion"), "previousWebhook": flag, "definition": ref("WorkflowDefinition")}, "revision", "published", "definition"),
-		"SaveWorkflow":   object(obj{"revision": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
+		"SaveWorkflow":   object(obj{"revision": revision, "published": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
 		"DeleteWorkflow": object(obj{"revision": ref("RecordVersion"), "published": revision}, "revision", "published"),
 		"PublishWorkflow": {"oneOf": []any{
 			object(obj{"revision": ref("RecordVersion"), "active": flag, "recover": enum("primary", "additional")}, "revision", "active"),

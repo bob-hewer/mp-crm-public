@@ -388,6 +388,8 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 		return workflows.Draft{}, records.ErrInvalid
 	}
 	expected, submitted := d.Revision, d.Definition
+	published := d.ExpectedPublished
+	d.ExpectedPublished = nil
 	err := r.runMutation(ctx, p, "", func(t *recordTx) error {
 		action := "update"
 		if expected == 0 {
@@ -406,6 +408,11 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 			if err != nil {
 				return err
 			}
+		}
+		// First publication can keep the same revision. Compare the active
+		// version under the same draft row lock as the revision check.
+		if published != nil && *published != current.Published {
+			return records.ErrConflict
 		}
 		def, readGraph, err := t.workflowEdit(editor, current, submitted)
 		if err != nil {

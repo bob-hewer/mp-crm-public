@@ -147,7 +147,7 @@ it('binds only entered inputs of a published subprocess and keeps the parent dra
   expect(link).toHaveAttribute('rel', 'noopener')
   expect(saves).toHaveLength(0)
   await click('Save')
-  await waitFor(() => expect(saves).toEqual([{ revision: 1, definition: { ...parent, nodes: {
+  await waitFor(() => expect(saves).toEqual([{ revision: 1, published: 0, definition: { ...parent, nodes: {
     ...parent.nodes, call: { ...call, process: 'child', with: { memo: { ref: 'input.summary' }, qty: { literal: 3 } } },
   } } }]))
 })
@@ -492,16 +492,17 @@ it('presents the graph read-only to an automation reader without management cont
   for (const name of ['Publish', 'Save', 'Unpublish']) expect(screen.queryByRole('button', { name })).toBeNull()
 })
 
-it('allows a delegated graph edit without granting publication', async () => {
+it('allows a delegated graph edit while preserving an active publication', async () => {
   let saved = false
   mount(false, (path, init) => {
-    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 0, definition })
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 1, definition })
     expect(path).toBe('PUT admin/workflows/review')
     const body = JSON.parse(String(init.body))
+    expect(body).toMatchObject({ revision: 1, published: 1 })
     expect(body.definition.nodes.later.seconds).toBe(91)
     expect(body.definition.placements).toEqual(['button'])
     saved = true
-    return Response.json({ revision: 2, published: 0, definition: body.definition })
+    return Response.json({ revision: 2, published: 1, definition: body.definition })
   }, '/crm/workflows/review', { canRead: true, canUpdate: true })
   await screen.findByLabelText('Seconds')
   fill('Seconds', '91')

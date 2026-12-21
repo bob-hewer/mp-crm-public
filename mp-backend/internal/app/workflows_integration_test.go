@@ -70,8 +70,14 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	if draft.Definition.Trigger.WebhookKey != keyID || draft.Definition.Label != definition.Label {
 		t.Fatal(draft)
 	}
+	// Both editors opened the same inactive draft. Publishing without editing
+	// leaves its revision unchanged, but invalidates the other editor's save.
+	other := draft
+	other.Definition.Label = "Local change"
 	web.call("POST", admin+"/publish", object{"revision": draft.Revision, "active": true}, 200, &draft)
-	if draft.Published != 1 {
+	web.call("PUT", admin, object{"revision": other.Revision, "published": other.Published, "definition": other.Definition}, 409, nil)
+	web.call("GET", admin, nil, 200, &draft)
+	if draft.Published != 1 || draft.Revision != 1 || draft.Definition.Label != definition.Label {
 		t.Fatal(draft)
 	}
 	const catalog = "/api/web/admin/workflows"
@@ -249,7 +255,7 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	draft.Definition.Nodes = map[string]workflows.Node{"done": {Kind: "end", Result: workflows.Binding{
 		Draft: &workflows.DraftInput{Kind: "json", Source: "["},
 	}}}
-	web.call("PUT", admin, object{"revision": draft.Revision, "definition": draft.Definition}, 200, &draft)
+	web.call("PUT", admin, object{"revision": draft.Revision, "published": draft.Published, "definition": draft.Definition}, 200, &draft)
 	web.call("PUT", admin, stale, 409, nil)
 	web.call("POST", admin+"/publish", object{"revision": stale["revision"], "active": true}, 409, nil)
 	var failure struct{ Issue workflows.Issue }
