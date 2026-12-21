@@ -488,6 +488,8 @@ Title matches on both routes require a searchable, permitted title. `POST /api/w
 
 Browser text search returns title matches across objects first, followed by [selected content matches](QUERIES.md#content-matching). Within each pass rows are ordered by object key and then ID. Each record appears once. Only a content match includes `items[].snippet`, for example `{"before":"Pay ","match":"Invoice","after":" by Friday"}`. Render these three strings as plain text, highlighting the middle one. Context on either side is limited to 48 characters plus an ellipsis where truncated. Markup and link destinations do not participate in matching.
 
+In browser global search, phone values, including phone titles, match with or without spaces, dots, dashes and parentheses. For example, `202 555-0129` matches `+12025550129` with `before` set to `+1` and `match` set to `2025550129` for a content hit. A complete international number can start with `00` in place of `+`. Other fields retain literal substring matching. An automatic number includes its prefix, padding and suffix. A match in multiple contacts returns one excerpt from the first matching value.
+
 Each `items[].row` contains the ID, version and the readable title in `values`. The title can be absent when only another field was readable. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it with current permissions.
 
 ```json
@@ -515,6 +517,8 @@ Only `POST /api/web/search` accepts `group`. Use `all` for combined suggestions,
 ```json
 {"search":"invoice","group":"records","object":"Invoice","offset":200,"limit":50,"includeAvatar":false}
 ```
+
+For national input, a grouped text request can include `phone` alongside the original `search`, for example `{"group":"all","search":"8 (495) 123-45-67","phone":"+74951234567"}`. The caller interprets the input with the [workspace phone region](PREFERENCES.md#phone-regions). The server requires a phone-like query and an [international number](FIELD_VALUES_GO.md#international-phone-numbers) and uses that form only for phone values. Tagged searches, object queries and the public API reject this option.
 
 The optional `object` restricts only the `records` group and must be a valid object key other than `Task`. The other groups reject this option. A hidden or unknown object contributes no rows. Each response includes `totals`, for example `{"records":243,"tasks":2}`. These are exact counts before the page boundary. Filtering records leaves the task count unchanged. The table groups request `updatedAt` alongside the title in `row.values`. The usual field and attribute grants apply independently to the date.
 

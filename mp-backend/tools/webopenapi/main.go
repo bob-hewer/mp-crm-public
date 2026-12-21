@@ -175,8 +175,8 @@ func generate(origin string, raw []byte) (obj, error) {
 				out["requestBody"] = body
 			}
 			if path == "/api/v1/search" && method == "post" {
-				out["summary"] = "Search accessible records by title or system tag"
-				out["description"] = "Use search for a title substring or tag for an exact system tag key. A group requests counts and offset pagination. The records and tasks groups include updatedAt when readable. Ungrouped tag results use a cursor."
+				out["summary"] = "Search accessible titles, selected fields or a system tag"
+				out["description"] = "Use search for titles and selected field content, or tag for an exact system tag key. Title results come first. Other results include a readable match snippet. A group requests counts and offset pagination. The records and tasks groups include updatedAt when readable. Ungrouped tag results use a cursor."
 				out["requestBody"] = obj{"required": true, "content": jsonContent(obj{"oneOf": []any{ref("RecordSearch"), ref("TagSearch"), ref("GroupedSearch")}})}
 			}
 			if path == "/api/v1/records/{object}/query" && method == "post" {
