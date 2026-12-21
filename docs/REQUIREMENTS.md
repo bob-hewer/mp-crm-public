@@ -114,6 +114,8 @@ New CRM objects start with a table. Scheduling adds a calendar and each availabl
 
 A click on either line or the padding of a record list item must open the card. Embedded controls and links keep their own actions. Text links must follow the theme’s primary color at medium weight without underlining. Hover changes their color slightly. A list item highlights as a unit and keeps its title color stable.
 
+On [CRM, pipeline and related-record boards](architecture/RECORD_VIEWS.md#kanban), each column must show its complete filtered count under the current permissions. Scrolling near the last loaded card must automatically continue that column. Retrying a failed page must preserve order and avoid duplicate cards. Keep neighbouring columns in place. Pointer and keyboard moves across page boundaries must preserve the chosen position in manual order and respect access and transition rules.
+
 CRM and task boards must support moving an entire column by dragging its header. Each column must keep its cards. The new order must survive a reload without changing the order of stages in the underlying pipeline. Column visibility belongs to the view settings. The column menu gives authorized users access to its WIP limits and stage transitions.
 
 Users with metadata read and update rights may change a column’s color when its grouping field uses an editable catalog. The dot to the left of the title must open the full standard palette without an icon selector or reset action. Choosing a color must update the shared option wherever the catalog is used. Inline options and protected catalogs must remain read-only on the board.

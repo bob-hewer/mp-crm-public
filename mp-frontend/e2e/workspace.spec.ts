@@ -4177,7 +4177,9 @@ test('pipeline columns stay inside the workspace while a record card changes wid
 
 test('expanded related views keep the saved membership and filter in Kanban and calendar', async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
-  const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
+  const other = '2a8f0d78-a4fd-4a26-8f2e-053b7066517e'
+  const members = [{ id: person, name: 'Anna', canOpen: true }, { id: other, name: 'Annette', canOpen: true },
+    { name: 'Restricted', canOpen: false }]
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   const customer = { ...schema, object: 'Person', fields: {
     name: { ...fields.name, update: false },
@@ -4213,16 +4215,22 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   } }))
   const scope = { objects: ['Order', 'Person'], revision: 'r', acl: 1, cursor: 9 }
   const item = { id: person, version: 1, values: { name: 'Anna', stage: 'new' } }
+  const second = { ...item, id: other, values: { ...item.values, name: 'Annette' } }
   await page.route('**/api/web/records/Person/' + person + '*', route => route.fulfill({ json: item }))
+  await page.route('**/api/web/records/Person/' + other + '*', route => route.fulfill({ json: second }))
   await page.route('**/api/web/presentation/analytics', route => {
     expect(route.request().postDataJSON()).toMatchObject({ kind: 'records', object: 'Person', membersOf, query: { filter } })
-    return route.fulfill({ json: { scope, records: { items: [item], total: 1 } } })
+    return route.fulfill({ json: { scope, records: { items: [item, second], total: 2 } } })
   })
   await page.route('**/api/web/presentation/kanban', route => {
     const body = route.request().postDataJSON()
     expect(body).toMatchObject({ object: 'Person', groupBy: 'stage', manual: true, membersOf, query: { filter, search: 'Ann' } })
-    const columns = body.columns.map(({ value }: { value: string }) =>
-      value === 'new' ? { items: [item], total: 1 } : { items: [], total: 0 })
+    const columns = body.columns.map(({ value, cursor }: { value: string; cursor?: string }) => {
+      if (value !== 'new') return { items: [], total: 0 }
+      if (!cursor) return { items: [item], total: 2, nextCursor: 'more' }
+      expect(body.columns).toEqual([{ value: 'new', cursor: 'more' }])
+      return { items: [second], total: 2 }
+    })
     return route.fulfill({ json: { scope, columns, boardVersion: 1 } })
   })
   await page.route('**/api/web/presentation/calendar', route => {
@@ -4245,6 +4253,7 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await page.getByRole('dialog', { name: 'Search records' }).getByRole('button', { name: 'Apply' }).click()
   await modal.getByRole('button', { name: 'Kanban', exact: true }).click()
   await expect(modal.getByText('Anna', { exact: true })).toBeVisible()
+  await expect(modal.getByText('Annette', { exact: true })).toBeVisible()
   await expect(table).toHaveCount(0)
   await expectBoardFit(modal)
   await page.setViewportSize({ width: 400, height: 310 })

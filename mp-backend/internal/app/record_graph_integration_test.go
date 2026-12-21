@@ -1181,6 +1181,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
 	t.Run("native transfer", func(t *testing.T) { testNativeTransfer(t, web, credentials) })
 	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })
+	t.Run("kanban continuation", func(t *testing.T) { testKanbanContinuation(t, web, login(t, false)) })
 	t.Run("read-only General survives a missing policy source", func(t *testing.T) {
 		const route = "/api/web/admin/acl/Team"
 		var team core.ACLView
