@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button'
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery } from '@tanstack/react-query'
 import { IconArrowDown, IconArrowUp, IconPlus } from '@tabler/icons-react'
-import { useState, type ReactNode } from 'react'
+import { useState, type ComponentProps, type ReactNode } from 'react'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -37,6 +37,7 @@ import { displayProjection, displayValues } from './display-path'
 import { useRelatedFields } from './useRelationColumns'
 import { displayKeys, label, listFields, valueFields, type CatalogItem, type Schema } from './schema'
 import { tableMeasures, type ViewSettings } from './record-view-settings'
+import { TaskStatusBoard } from './TaskStatusBoard'
 import type { ColorPlan } from './record-colors'
 
 type Props = Screen & {
@@ -334,6 +335,7 @@ function Columns(props: Props & {
   const byLane = new Map(totals.data?.groups.map(group => [group.keys[0], group.values[0]]))
   const previewCard = (row: RecordRow, group: Lane, values?: RecordValues) =>
     ({ ...row, values: { ...row.values, ...values, [groupBy]: group.value } })
+  const taskStatus = schema.object === 'Task' && groupBy === 'status'
   const pipelineStages = new Set(schema.pipelines?.flatMap(graph => graph.field === groupBy ? graph.stages : []))
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
@@ -352,7 +354,7 @@ function Columns(props: Props & {
       cursor = column.nextCursor
     }
     // Keep the cache authoritative. A failed operation simply drops this overlay.
-    const optimistic = move.isPending && move.variables
+    const optimistic = !taskStatus && move.isPending && move.variables
     if (optimistic && current.boardVersion === optimistic.position?.boardVersion && current.scope.acl === optimistic.acl) {
       const source = records.findIndex(item => item.id === optimistic.row.id)
       if (source !== -1) records.splice(source, 1)
@@ -399,6 +401,24 @@ function Columns(props: Props & {
     return row.ruleStates?.[key]?.visible === false ? '' : display(field, displayValues(row, key, field), key)
   }
   const name = (row: RecordRow) => title && value(row, title) || row.id
+  const board: ComponentProps<typeof RecordBoard<RecordRow>> = {
+    columns, label: b('board'), emptyLabel: t('empty'), columnWidth: width, readOnly: !canMove,
+    onMoveColumn: props.moveColumn, moveLabel: row => t('move') + ' · ' + name(row), rowId: row => row.id,
+    pending: move.isPending || prompt?.drop.acl === current.scope.acl,
+    automaticIndex: manual ? undefined : (row, column) => {
+      const group = groups[columns.findIndex(item => item.id === column.id)]
+      return automaticSlot(terms, previewCard(row, group), column.records)
+    },
+    onMove(row, column, slot) {
+      if (move.isPending || prompt?.drop.acl === current.scope.acl || !manual && column.records.some(item => item.id === row.id)) return
+      const position = current.boardVersion ? dropPosition(current.boardVersion, row, column.records, slot) : undefined
+      move.mutate({ row, index: columns.findIndex(item => item.id === column.id), slot, position, acl: current.scope.acl })
+    },
+    children: row => <RecordCard title={name(row)} color={fits ? props.decoration?.color(row) : undefined} onOpen={() => open(row.id)}
+      subtitle={props.extra[0] && value(row, props.extra[0])}
+      summary={value(row, groupBy)}
+      footer={props.extra.slice(1).map(key => value(row, key)).filter(Boolean).join(' · ')} />,
+  }
   return <>
     {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} edge={prompt.edge} title={groups[prompt.drop.index].label}
       pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
@@ -408,23 +428,9 @@ function Columns(props: Props & {
     {move.isError && !prompt && <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
         ? t('capacity') : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
-      <RecordBoard<RecordRow> columns={columns} label={b('board')} emptyLabel={t('empty')} columnWidth={width} readOnly={!canMove}
-        onMoveColumn={props.moveColumn} moveLabel={row => t('move') + ' · ' + name(row)} rowId={row => row.id}
-        pending={move.isPending || prompt?.drop.acl === current.scope.acl}
-        automaticIndex={manual ? undefined : (row, column) => {
-          const group = groups[columns.findIndex(item => item.id === column.id)]
-          return automaticSlot(terms, previewCard(row, group), column.records)
-        }}
-        onMove={(row, column, slot) => {
-          if (move.isPending || prompt?.drop.acl === current.scope.acl || !manual && column.records.some(item => item.id === row.id)) return
-          const position = current.boardVersion ? dropPosition(current.boardVersion, row, column.records, slot) : undefined
-          move.mutate({ row, index: columns.findIndex(item => item.id === column.id), slot, position, acl: current.scope.acl })
-        }}>
-        {row => <RecordCard title={name(row)} color={fits ? props.decoration?.color(row) : undefined} onOpen={() => open(row.id)}
-          subtitle={props.extra[0] && value(row, props.extra[0])}
-          summary={value(row, groupBy)}
-          footer={props.extra.slice(1).map(key => value(row, key)).filter(Boolean).join(' · ')} />}
-      </RecordBoard>
+      {taskStatus ? <TaskStatusBoard schema={schema} csrfToken={csrfToken} dark={dark} open={open}
+        board={board} groups={groups} acl={current.scope.acl} boardVersion={current.boardVersion}
+        saved={() => { append([]); refreshTotals() }} /> : <RecordBoard {...board} />}
     </div>
   </>
 }

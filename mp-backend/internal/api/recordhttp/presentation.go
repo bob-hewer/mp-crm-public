@@ -259,7 +259,7 @@ func (h *Handler) moveRecord(r *http.Request, p iam.Principal, op string, m map[
 			move.Order = order
 			delete(m, "order")
 		}
-		if !present || !viewText(m, "groupBy", &move.GroupBy) || len(m) != 0 {
+		if !present || !viewText(m, "groupBy", &move.GroupBy) || !optionalText(m, "taskOutcome", &move.TaskOutcome) || len(m) != 0 {
 			return Result{}, records.ErrInvalid
 		}
 		build = move.Change

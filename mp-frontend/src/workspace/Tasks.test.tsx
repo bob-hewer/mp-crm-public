@@ -13,6 +13,7 @@ import { TaskGantt } from './TaskGantt'
 import { taskLineCompletion, useTaskToggle } from './task-completion'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
 import { saveTaskListOrder } from './task-lists'
+import { useTaskTransition } from './task-transition'
 import { useTaskPlan } from './task-plan'
 import { useRelatedFields, useRelationColumns } from './useRelationColumns'
 import { workspaceStorage, WorkspaceStorageContext } from './workspace-state'
@@ -935,6 +936,31 @@ it('checks concurrent toggles independently and stops before applying a stale ve
   await waitFor(() => expect(result.current.pending.size).toBe(0))
   expect(release).toHaveBeenCalledTimes(2)
   expect(show).not.toHaveBeenCalled()
+})
+
+it('shares one pending command between a column and a checkbox and rechecks the destination before writing', async () => {
+  const { wrapper, fetch, calls } = setup()
+  let answer!: (response: Response) => void
+  fetch.mockImplementation(() => new Promise(resolve => { answer = resolve }))
+  const conflict = vi.fn()
+  const { result, rerender } = renderHook((canMove: boolean) => ({
+    stage: useTaskTransition({ ...props, schema: descriptor, allowed: () => canMove, conflict }),
+    header: useTaskToggle({ ...props, schema: descriptor, show: vi.fn(),
+      current: () => ({ row: task, grant: { version: task.version, actions: ['update'] } }) }),
+  }), { wrapper, initialProps: true })
+  const changes = [{ id: task.id, version: task.version, values: { stageId: second } }]
+  const submit = () => result.current.stage.submit({ row: task, status: 'completed', changes })
+  act(() => {
+    submit()
+    submit()
+    result.current.header.toggle({ id: task.id, version: task.version, status: 'completed' })
+  })
+  await waitFor(() => expect(result.current.header.pending.has(task.id)).toBe(true))
+  rerender(false)
+  answer(Response.json({ items: [{ ...task, version: 4, values: { status: 'completed', stageId: second } }] }))
+  await waitFor(() => expect(conflict).toHaveBeenCalledOnce())
+  expect(calls()).toEqual([{ url: '/api/web/tasks/preview', body: { changes } }])
+  await waitFor(() => expect(result.current.header.pending.size).toBe(0))
 })
 
 it('checks cancellation before writing and links to open children outside the list', async () => {

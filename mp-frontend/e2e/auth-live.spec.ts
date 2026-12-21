@@ -256,6 +256,11 @@ async function checkTaskCompletion(page: Page, marker: string) {
   await page.reload()
   await expect(toggle(name)).toBeChecked()
   await expect(toggle(child)).toBeChecked()
+  await page.getByRole('tab', { name: /^(Boards|Доски)$/ }).click()
+  const completed = page.locator('[data-column]').filter({ has: page.getByRole('button', { name, exact: true }) })
+  await expect(completed).toHaveAttribute('aria-label', /^(Completed|Выполнена)$/)
+  await completed.getByRole('button', { name, exact: true }).click()
+  await expect(page.locator('[data-card-timing]').getByRole('checkbox', { name: /^(Reopen task|Вернуть в работу)$/ })).toBeChecked()
 }
 
 async function checkSelectionButton(page: Page, process: string, key: string, marker: string, created: string) {
