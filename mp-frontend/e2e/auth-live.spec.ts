@@ -348,8 +348,16 @@ async function checkTaskMenu(page: Page, marker: string) {
     await expect(button(peer, false, renamed)).toBeVisible()
     await expect(section(peer, false).getByRole('button', { name: new RegExp(' · ' + renamed + '$') })).toHaveCount(0)
 
+    // A clipped folder exposes only its reorder edge. Center the section
+    // so the pointer actually lands inside the folder, away from autoscroll.
+    const source = button(page, false, name)
+    const destination = button(page, false, renamed)
+    await expect(source).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowRight/)
+    await section(page, false).evaluate(group => group.scrollIntoView({ block: 'center' }))
+    await expect(source).toBeInViewport({ ratio: 1 })
+    await expect(destination).toBeInViewport({ ratio: 1 })
     const moved = page.waitForResponse('**/records/TaskList/' + list.id)
-    await button(page, false, name).dragTo(button(page, false, renamed))
+    await source.dragTo(destination)
     const response = await moved
     expect(response.status()).toBe(200)
     expect(response.request().postDataJSON()).toEqual({ version: list.version, values: { folderId: folder.id } })
