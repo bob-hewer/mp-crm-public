@@ -79,7 +79,7 @@ func (h *Handler) executeViews(w http.ResponseWriter, r *http.Request, p iam.Pri
 		out, err := repo.SetViewPreferences(r.Context(), p, route.Object, settings)
 		return Result{http.StatusOK, out}, err
 	}
-	spec, err := decodeView(body)
+	spec, err := decodeView(body, p.KeyID == "")
 	if err != nil {
 		return Result{}, err
 	}
@@ -91,7 +91,7 @@ func (h *Handler) executeViews(w http.ResponseWriter, r *http.Request, p iam.Pri
 	return Result{http.StatusOK, view}, err
 }
 
-func decodeView(body map[string]any) (records.ViewSpec, error) {
+func decodeView(body map[string]any, browser bool) (records.ViewSpec, error) {
 	var v records.ViewSpec
 	name, _ := body["name"].(string)
 	scope, _ := body["scope"].(string)
@@ -112,6 +112,20 @@ func decodeView(body map[string]any) (records.ViewSpec, error) {
 			}
 		case "filter", "sort":
 			query[key] = value
+		case "taskBoard":
+			v.TaskBoard, _ = value.(string)
+			if !browser || v.TaskBoard == "" {
+				return v, records.ErrInvalid
+			}
+		case "display":
+			if _, ok := value.(map[string]any); !browser || !ok {
+				return v, records.ErrInvalid
+			}
+			display, err := json.Marshal(value)
+			if err != nil {
+				return v, records.ErrInvalid
+			}
+			v.Display = display
 		case "columns":
 			columns, ok := value.([]any)
 			if !ok || len(columns) == 0 || len(columns) > 1000 {

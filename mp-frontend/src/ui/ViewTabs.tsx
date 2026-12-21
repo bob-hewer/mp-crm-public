@@ -32,9 +32,9 @@ export function viewAfterRemoval(order: readonly string[], active: string) {
 // invalidates the edit instead of applying an old name to a different view.
 export function useViewRename(key: string, t: (key: 'viewName' | 'requiredName' | 'longName') => string, save?: (name: string) => void) {
   const input = useRef<HTMLInputElement>(null)
-  const [draft, setDraft] = useState<{ key: string; initial: string }>()
+  const [draft, setDraft] = useState<{ key: string; initial: string; value: string }>()
   if (draft && (draft.key !== key || !save)) setDraft(undefined)
-  const editor = draft && save && <input ref={input} aria-label={t('viewName')} defaultValue={draft.initial}
+  const editor = draft && save && <input ref={input} aria-label={t('viewName')} defaultValue={draft.value}
     className="field-sizing-content min-w-[1ch] max-w-full bg-transparent outline-none"
     onFocus={event => event.currentTarget.select()}
     onChange={event => {
@@ -55,7 +55,7 @@ export function useViewRename(key: string, t: (key: 'viewName' | 'requiredName' 
       // Move focus back to the same tab. Blur is the single commit path.
       event.currentTarget.closest('[role=presentation]')?.querySelector<HTMLElement>('[role=tab]')?.focus({ preventScroll: true })
     }} />
-  return { start: (initial: string) => setDraft({ key, initial }), finalFocus: () => input.current ?? true, editor }
+  return { start: (initial: string, value = initial) => setDraft({ key, initial, value }), finalFocus: () => input.current ?? true, editor }
 }
 
 type Variant = 'underline' | 'pill' | 'subtle-pill'

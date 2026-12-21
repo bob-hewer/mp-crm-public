@@ -20,7 +20,6 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ColumnLayout } from '../ui/records/table-window'
 import { ActionSubmenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { projectionKeys } from './display-path'
 import { displayAliases, displayKeys, listFields, valueFields, type CatalogItem } from './schema'
 import { ExchangeActions } from '../ui/shell/ShellActions'
 import { useShellLabels } from '../ui/shell/shell-labels'
@@ -34,7 +33,7 @@ import { combineFilter, filterPresets, type Preset } from './filter-model'
 import { useBulk } from './Bulk'
 import { useListActions } from './Actions'
 import type { BoardRequest } from './AddBoardDialog'
-import { Board, BoardVisibleFields, Analytics } from './Boards'
+import { Board, BoardVisibleFields, Analytics, type PipelineColumn } from './Boards'
 import { boardFields, boardSort, dimensions } from './board-model'
 import { useBookingAccess } from './useBookingAccess'
 import { calendarFields } from './calendar-model'
@@ -44,7 +43,9 @@ import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, t
 import { ListSettings } from './ListSettings'
 import { listProjection, listSlots } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
-import { SortDialog, ViewDialog, VisibleColumns, type ViewSubmission } from './RecordListDialogs'
+import { savedDisplay, useViewDisplayWrites } from './useViewDisplayWrites'
+import { ViewScope } from './ViewScope'
+import { SortDialog, VisibleColumns } from './RecordListDialogs'
 import { DirectoryToolbar } from './SettingsTabs'
 import { ListQueries, useLocalSearch } from './local-search'
 import { PendingRecordList, useViewBarHeight } from './PendingRecordList'
@@ -66,9 +67,10 @@ const identityOrder = new Map([
   ['Group', ['name', 'users', 'roles']],
   ['Role', ['name', 'key', 'users', 'groups']],
 ])
-type ViewWrite = (ViewSubmission & { quick?: boolean }) | { rename: Saved; name: string }
+type ViewWrite = { name: string; scope: Saved['scope']; mode: ViewKind; groupBy?: string }
+  | { rename: Saved; name: string } | { target: Saved; scope: Saved['scope']; display: ViewSettings }
   | { view: Saved; filter?: object } | { smart: SmartFilterWrite }
-type Dialog = 'filter' | 'viewFilter' | 'save' | 'update' | 'settings' | 'share' | 'sort' | 'colors' | 'publish' | 'addBoard' | 'boardUnavailable'
+type Dialog = 'privateDisplay' | 'filter' | 'viewFilter' | 'settings' | 'share' | 'sort' | 'colors' | 'addBoard' | 'boardUnavailable'
 type Props = Screen & {
   createAction?: ReactNode
   createInLane?: (preset: RecordValues) => void
@@ -133,30 +135,6 @@ export function RecordList({ catalogRevision, ...props }: Omit<Props, 'schema'> 
   </>
 }
 
-// Hidden columns remain part of a preset. Changing visibility or moving a
-// field must not discard widths or pinning set by another client.
-function savedColumns(selected: Saved | undefined, fields: string[], available: string[], styles: ColumnLayout, update: boolean) {
-  const original = selected?.columns ?? []
-  if (!original.length && update && fields.length === available.length && fields.every((key, index) => available[index] === key)
-    && !Object.values(styles).some(item => item.width || item.pinned)) return
-  const byKey = new Map(original.map(column => [column.field, column]))
-  const visible = fields.map(field => {
-    const column = byKey.get(field)
-    return { field, ...styles[field], hidden: column?.hidden ? false : column?.hidden }
-  })
-  const chosen = new Set(fields)
-  const next: NonNullable<Saved['columns']> = [...visible]
-  const offered = new Set(available)
-  original.forEach((column, index) => {
-    if (!chosen.has(column.field)) next.splice(index, 0, offered.has(column.field)
-      ? { field: column.field, ...styles[column.field], hidden: true } : column)
-  })
-  for (const [field, style] of Object.entries(styles)) {
-    if (!chosen.has(field) && !byKey.has(field) && (style.pinned || style.width)) next.push({ field, ...style, hidden: true })
-  }
-  return next
-}
-
 function RecordViews(props: Props & {
   directoryCommands: ReturnType<typeof useIdentityActions>['commands']
   list: Views; loading: boolean; reload: () => Promise<unknown>
@@ -178,6 +156,7 @@ function RecordViews(props: Props & {
   const { preferences, canCreatePersonal, canCreateShared } = list
   const { favorites, defaultId } = preferences
   const primaryKey = schema.pipelines?.[0]?.key
+  const writes = useViewDisplayWrites(item.object, csrfToken)
   const personal = useViewSettings(item.object, props.preferences, primaryKey)
   const [dialog, show] = useState<Dialog>()
   // The funnel follows the object. Sorting, search and selected rows belong
@@ -185,7 +164,7 @@ function RecordViews(props: Props & {
   const [global, setGlobal] = useState<Filters>(restored?.filters ?? {})
   const [tabTags, setTabTags] = useState<Record<string, Preset[]>>(restored?.tags ?? {})
   const [remove, confirmRemove] = useState<Saved>()
-  const [limit, setLimit] = useState<{ field: string; stage?: string; editStage?: boolean }>()
+  const [limit, setLimit] = useState<{ field: string } & Partial<PipelineColumn>>()
   const [status, setStatus] = useState<LiveRecords['status']>('connecting')
   const [generation, restart] = useState(0)
   function reloadRows() {
@@ -199,7 +178,7 @@ function RecordViews(props: Props & {
     return [...first.filter(key => fields.includes(key)), ...fields.filter(key => !first.includes(key))]
   }, [schema])
   // Named tabs can also contain just a filter. Keep every unflagged tab.
-  const saved = new Map(list.items.filter(view => !view.smartFilter).map(view => [view.id, view]))
+  const saved = new Map(list.items.filter(view => !view.smartFilter && !view.taskBoard).map(view => [view.id, view]))
   const ordered = [...favorites.filter(key => saved.has(key)), ...Array.from(saved.keys()).filter(key => !favorites.includes(key))]
   const canBook = useBookingAccess()
   const { boardGroups, automatic, hasDates } = useMemo(() => {
@@ -213,8 +192,17 @@ function RecordViews(props: Props & {
   if (boardGroups.length) modes.push('board')
   if (automatic.has('calendar') && hasDates) modes.push('calendar')
   if (dimensions(schema).length) modes.push('analytics')
+  function tabSettings(id: string): ViewSettings {
+    const stored = saved.get(id)
+    const draft = writes.drafts.get(id)
+    const display = stored?.editable && draft?.value.display || stored?.display
+    if (!display) return personal.tabs[id] ?? {}
+    // A previous personal display must not shadow later shared changes.
+    return stored?.scope === 'shared' && !canCreateShared ? { ...display, ...personal.own?.[id] }
+      : { ...display, listOrder: personal.own?.[id]?.listOrder }
+  }
   function savedMode(id: string): ViewKind {
-    const preferred = personal.tabs?.[id]?.mode
+    const preferred = tabSettings(id).mode
     return preferred && modes.includes(preferred) ? preferred : 'table'
   }
   // Validate a remembered tab against the complete first response. Losing an
@@ -240,15 +228,16 @@ function RecordViews(props: Props & {
   const pipeline = builtin?.pipeline
   const options: ViewSettings = pipeline
     ? { ...builtin?.inheritBoard && personal.tabs.board, ...personal.tabs[active], groupBy: pipeline.field, boardPipeline: pipeline.key }
-    : personal.tabs[active] ?? {}
+    : tabSettings(active)
   const colors = presentation === 'board' ? options.boardColors : presentation === 'table' ? options.tableColors : undefined
   const decoration = useMemo(() => colorPlan(schema, list.items, colors), [schema, list.items, colors])
   const group = presentation !== 'board' ? undefined :
     options.groupBy && boardGroups.includes(options.groupBy) ? options.groupBy : boardGroups[0]
   const workspace = props.preferences?.read.data
   const editModel = props.admin || canEditMetadata(workspace)
-  const openLimit = editModel && group && schema.pipelines?.some(graph => graph.field === group)
-    ? (stage?: string, editStage?: boolean) => setLimit({ field: group, stage, editStage }) : undefined
+  const openLimit = editModel && group && (pipeline || options.boardPipeline) && schema.pipelines?.some(graph =>
+    graph.field === group && graph.key === (options.boardPipeline ?? ''))
+    ? (column?: PipelineColumn) => setLimit({ field: group, ...column }) : undefined
   const showListImage = presentation === 'list' && !!options.listFields?.image && options.listFields.image !== 'none'
   const preview = useRecordImage(schema, presentation === 'gallery' || showListImage || presentation === 'list' && dialog === 'settings')
   const availableImage = preview.available?.mode
@@ -258,7 +247,15 @@ function RecordViews(props: Props & {
     imagePending: preview.pending && (showListImage || presentation === 'gallery' && options.image !== 'none'),
   }
   const parent = options.parentField && parentFields(schema).includes(options.parentField) ? options.parentField : undefined
-  const updateSettings = (patch: ViewSettings) => personal.update(active, patch)
+  const write = selected && writes.drafts.get(selected.id)
+  const writeDefinition = !!selected?.editable && (selected.scope === 'personal' ? !!selected.display : canCreateShared)
+  function updateSettings(patch: ViewSettings) {
+    if (!selected || !writeDefinition || 'filterFavorites' in patch) return personal.update(active, patch)
+    if ('listOrder' in patch) personal.update(active, { listOrder: patch.listOrder })
+    const changed = patch.groupBy && options.groupBy && patch.groupBy !== options.groupBy
+    const display = savedDisplay({ ...options, ...changed && { hidden: [], laneOrder: [], createInOptions: undefined }, ...patch })
+    writes.update(selected, { display, ...'sort' in patch && { sort: patch.sort } })
+  }
   const rows = rowModes.find(key => key === presentation)
   const reference = builtin && options.filterId ? options.filterId : undefined
   const referenced = reference ? list.items.find(view => view.id === reference && view.filter) : undefined
@@ -273,14 +270,13 @@ function RecordViews(props: Props & {
   }, [memory, key, scroll, schema.object, schema.revision, global, tabTags, draft])
   const defaults = personal.tabs?.table
   const personalView = selected?.scope === 'personal'
-  const visibleFields = personalView ? personal.own?.[active]?.visibleFields : personal.defaults?.[active]?.visibleFields
+  const visibleFields = selected?.display || write ? options.visibleFields : personalView ? personal.own?.[active]?.visibleFields : personal.defaults?.[active]?.visibleFields
   const layout = personal.columnLayouts?.[active]
-  const publishing = dialog === 'publish'
-  const slots = rows === 'list' || publishing ? options.listFields : undefined
+  const slots = rows === 'list' ? options.listFields : undefined
   const related = useRelatedFields(schema, [
-    ...(rows === 'table' || rows === 'gallery' || publishing ? visibleFields ?? [] : []),
+    ...(rows === 'table' || rows === 'gallery' ? visibleFields ?? [] : []),
     ...listSlots(slots),
-    ...(presentation === 'board' || publishing ? options.extra ?? [] : []),
+    ...(presentation === 'board' ? options.extra ?? [] : []),
   ])
   const displaySchema = related.schema
   const { fields, styles } = useMemo(() => {
@@ -314,10 +310,10 @@ function RecordViews(props: Props & {
     return { fields, styles }
   }, [available, defaults?.columns, layout, schema.titleField, selected, visibleFields, displaySchema])
   const initial = useMemo(() => {
-    const order = selected ? selected.sort : defaults?.sort?.filter(term =>
+    const order = selected ? boardSort(schema, options.sort, selected.sort) : defaults?.sort?.filter(term =>
       valueFields(schema).some(name => schema.fields[name].attributes.some(attr => attr.sortable && attr.key === term.field)))
     return { key, order: order?.length ? order : undefined }
-  }, [available, defaults, schema, selected, key])
+  }, [available, defaults, schema, selected, key, options.sort])
   const current: Selection = draft?.key === key ? draft : initial
   const { checked } = current
   const [typed, setSearch] = useLocalSearch('records.' + item.object + '.' + active)
@@ -334,11 +330,13 @@ function RecordViews(props: Props & {
     setSearch(value)
     change({ checked: undefined })
   }
-  const builtInBoard = builtin?.mode === 'board'
-  // The list has its own server sort for page membership and a private
-  // manual order among loaded rows. A table sort cannot lock the list.
-  const order = rows === 'list' ? boardSort(schema, options.sort, selected?.sort)
-    : builtInBoard ? boardSort(schema, options.sort, current.order) : current.order
+  const order = write ? write.value.sort : rows === 'list'
+    ? boardSort(schema, options.sort, selected?.sort) : boardSort(schema, options.sort, current.order)
+  function changeSort(order: LiveQuery['sort']) {
+    updateSettings({ sort: [...order ?? []], ...presentation === 'board' && { boardOrder: 'automatic' },
+      ...rows === 'list' && { listOrder: 'automatic' } })
+    change({ order, checked: undefined })
+  }
   const pageFields = rows === 'list' ? listProjection(displaySchema, options) : fields
   const allPresets = useMemo(() => filterPresets(schema, list.items), [schema, list.items])
   const presets = allPresets.filter(item => item.id !== selected?.id && item.id !== reference)
@@ -350,16 +348,15 @@ function RecordViews(props: Props & {
   const canEditBase = !!builtin || !!editable
   const columnsBusy = !!props.preferences && (personal.busy || !!personal.failure)
   const canChoose = personalView ? !!editable : !!(props.admin && workspace?.canManage)
-  const canPublish = props.admin && workspace?.canManage && (!!builtin || selected?.scope === 'shared' && editable)
-  // Publishing display options must leave shared membership and imported
-  // column defaults intact, even if the administrator has a personal import.
-  const display = { ...options }
-  delete display.listOrder
-  delete display.columns
-  delete display.visibleFields
-  delete display.filterFavorites
-  const publication = { ...personal.defaults?.[active], ...display }
-  const publishable = dialog === 'publish' && canPublish && shareableSettings(displaySchema, list.items, publication)
+  const canSwitchScope = !!selected && !!editable && canCreatePersonal && canCreateShared
+  function switchScope(shared: boolean) {
+    if (!selected || !canSwitchScope) return
+    const display = savedDisplay({ ...options, mode: options.mode ?? presentation })
+    if (display.filterId || shared && !shareableSettings(displaySchema, list.items, display)) {
+      return show('privateDisplay')
+    }
+    save.mutate({ target: selected, scope: shared ? 'shared' : 'personal', display })
+  }
   const input = { ...props, criteria }
   const explicit = checked?.all ? undefined : checked?.items
   const exclude = checked?.all && checked.excluded.size ? [...checked.excluded] : undefined
@@ -392,31 +389,24 @@ function RecordViews(props: Props & {
   const save = useMutation({
     mutationFn: async (change: ViewWrite) => {
       if ('smart' in change) return saveSmartFilter(path, csrfToken, change.smart)
-      if ('rename' in change || 'view' in change) {
+      if ('rename' in change || 'view' in change || 'target' in change) {
         // Updating the name or base filter must not publish the viewer's
         // temporary selection, column layout or order.
-        const stored = 'rename' in change ? change.rename : change.view
-        const { id, scope, version, sort, columns } = stored
+        const stored = 'rename' in change ? change.rename : 'target' in change ? change.target : change.view
+        const { id, version, columns } = stored
+        const sort = 'target' in change && options.sort ? boardSort(schema, options.sort, stored.sort) : stored.sort
+        const { scope, display } = 'target' in change ? change : stored
         const name = 'rename' in change ? change.name : stored.name
         const filter = 'view' in change ? change.filter : stored.filter
         return view.parse(await request(path + '/' + id, { method: 'PUT', csrfToken,
-          body: { name, scope, version, filter, sort, columns } }))
+          body: { name, scope, version, filter, sort, columns, display } }))
       }
-      const { name, scope, filterOnly, quick } = change
-      if (quick) return view.parse(await request(path, { method: 'POST', csrfToken, body: { name, scope } }))
-      const update = dialog === 'update' && selected
-      const columns = update && selected.scope === 'shared' ? selected.columns :
-        savedColumns(selected, projectionKeys(localFields, schema), projectionKeys(available, schema),
-          Object.fromEntries(Object.entries(styles).filter(([key]) => !key.includes('.'))
-            .flatMap(([key, style]) => projectionKeys([key], schema).map(field => [field, style]))), !!update)
-      const body = filterOnly ? { name, scope, filter, smartFilter: update ? undefined : true } : { name, scope, sort: order, filter, columns }
-      return view.parse(await (update
-        ? request(path + '/' + update.id, { method: 'PUT', csrfToken, body: { ...body, version: update.version } })
-        : request(path, { method: 'POST', csrfToken, body })))
+      const { name, scope } = change
+      return view.parse(await request(path, { method: 'POST', csrfToken, body: { name, scope } }))
     },
     onSuccess: async (result, change) => {
       await reload()
-      if ('rename' in change) return
+      if ('rename' in change || 'target' in change) return
       if ('view' in change) {
         setDraft({ ...current, key: selectionKey(active, result), checked: undefined })
         close()
@@ -428,14 +418,8 @@ function RecordViews(props: Props & {
         if (result.id === reference) setDraft({ ...current, key: selectionKey(active, result), checked: undefined })
         return
       }
-      const { mode, groupBy, filterOnly } = change
-      if (result.smartFilter) return close()
-      if (result.id !== active && !filterOnly) {
-        const copy = !change.quick && mode === presentation && groupBy === group && !pipeline
-        personal.update(result.id, { ...copy && options, columns: undefined, filterId: undefined, filterFavorites: undefined,
-          visibleFields: copy && result.scope === 'personal' && fields.length !== localFields.length ? fields : undefined, sort: undefined,
-          mode: mode === 'table' ? undefined : mode, groupBy })
-      }
+      const { mode, groupBy } = change
+      personal.update(result.id, { mode: mode === 'table' ? undefined : mode, groupBy })
       select(result.id)
     },
     onError: async (error, change) => {
@@ -450,14 +434,13 @@ function RecordViews(props: Props & {
     if (selected) save.mutate({ rename: selected, name })
     else personal.rename(active, name === defaultName(active) ? undefined : name)
   } : undefined)
-  const busy = adjust.isPending || loading || save.isPending
+  const busy = adjust.isPending || loading || save.isPending || !!write
   const saveDisabled = busy || !!search || unavailable || !fields.length
   const starred = favorites.includes(active)
   const tabCommands: Command[] = []
   const displayCommands: ActionMenuEntry[] = []
   const modeCommands: Command[] = []
   const dataCommands: Command[] = []
-  const defaultsCommands: Command[] = []
   const adminCommands: Command[] = []
   const removeCommands: Command[] = []
   const pendingStars = adjust.isPending && 'preferences' in adjust.variables ? adjust.variables.preferences.favorites : favorites
@@ -474,7 +457,7 @@ function RecordViews(props: Props & {
     return personal.names[key] ?? defaultName(key)
   }
   function createView(mode: ViewKind, name: string, groupBy?: string) {
-    save.mutate({ quick: true, name, scope: canCreatePersonal ? 'personal' : 'shared', mode, groupBy, filterOnly: false })
+    save.mutate({ name, scope: canCreatePersonal ? 'personal' : 'shared', mode, groupBy })
   }
   useLayoutEffect(() => {
     if (!props.createdBoard || !props.consume()) return
@@ -496,11 +479,9 @@ function RecordViews(props: Props & {
   const { visible, moveTab, overflow } = viewTabLayout({
     active, select, reorder: reorderTabs, overflowLabel: labels('otherViews'),
     items: tabKeys.map(key => {
-      const tab = saved.get(key)
       const kind = automatic.get(key)?.mode ?? savedMode(key)
       return {
         value: key, name: tabName(key), icon: icons[kind],
-        description: tab ? t(tab.scope === 'shared' ? 'sharedView' : 'personalView') : undefined,
       }
     }),
   })
@@ -544,7 +525,8 @@ function RecordViews(props: Props & {
       for (const key of displayKeys(displaySchema, options.visibleFields ?? [])) {
         if (key.includes('.') && !displaySchema.fields[key] && !chosen.has(key)) visibleFields.push(key)
       }
-      if (personalView) patch = { visibleFields }
+      if (selected && writeDefinition) updateSettings({ visibleFields })
+      else if (personalView) patch = { visibleFields }
       else {
         published = await personal.publish(active, { ...personal.defaults?.[active], visibleFields })
         if (!published) return close()
@@ -558,7 +540,6 @@ function RecordViews(props: Props & {
     personal.update(active, patch, moved || resized ? personalColumns(layout, next, sizes) : undefined, published)
     close()
   }
-  function editor(update = false) { save.reset(); show(update ? 'update' : 'save') }
   function editBase() { save.reset(); adjust.reset(); show('viewFilter') }
   function favorite(id: string) {
     adjust.mutate({ preferences: toggleFavorite(preferences, id) })
@@ -619,7 +600,11 @@ function RecordViews(props: Props & {
       onClick={() => changeFilters({ quick: [] })} />
   </div>
   if (builtin || editable) tabCommands.push({ id: 'rename', label: t('renameView'), icon: <IconPencil />,
-    disabled: busy, onClick: () => { save.reset(); rename.start(tabName(active)) } })
+    disabled: busy, onClick: () => {
+      const failed = save.isError && 'rename' in save.variables && save.variables.rename.id === active ? save.variables.name : undefined
+      save.reset()
+      rename.start(tabName(active), failed)
+    } })
   const canQuery = !unavailable && (presentation !== 'calendar' || hasDates)
   const sortable = !!(rows || presentation === 'board') &&
     (!!order?.length || valueFields(schema).some(key => schema.fields[key].attributes.some(attr => attr.sortable)))
@@ -630,7 +615,7 @@ function RecordViews(props: Props & {
       disabled: busy, onClick: editBase })
     if (selected) {
       for (const next of modes) if (next !== presentation) modeCommands.push({
-        id: next, label: t(next) + ' · ' + t('localMode'), onClick: () => {
+        id: next, label: writeDefinition && !personalView ? t(next) : t(next) + ' · ' + t('localMode'), onClick: () => {
           setStatus('connecting')
           updateSettings({ mode: next })
         },
@@ -671,16 +656,8 @@ function RecordViews(props: Props & {
     if (group || presentation === 'table') displayCommands.push({
       id: 'colors', label: t(group ? 'boardColors' : 'tableColors'), onClick: () => show('colors'),
     })
-    if (personal.own?.[active] || personal.resources?.[active] || personal.rowOrder?.[active] || layout) {
-      defaultsCommands.push({ id: 'reset', label: t('myDisplayReset'), onClick: () => personal.reset(active) })
-      if (canPublish && personal.own?.[active]) defaultsCommands.push({ id: 'publish', label: t('publishDisplay'), disabled: busy || personal.busy || !!personal.failure,
-        onClick: () => show('publish') })
-    }
   }
-  if (canCreate) tabCommands.push({ id: 'save', label: t('saveView'), disabled: saveDisabled, onClick: () => editor() })
   if (selected) {
-    if (editable) tabCommands.push({ id: 'update', label: t('updateView'),
-      disabled: saveDisabled || selected.scope === 'shared' && !canCreateShared && !filter, onClick: () => editor(true) })
     if (editable && selected.scope === 'personal') tabCommands.push({
       id: 'share', label: t('sendCopy'), disabled: busy, onClick: () => show('share'),
     })
@@ -692,10 +669,13 @@ function RecordViews(props: Props & {
     if (editable) removeCommands.push({ id: 'delete', label: t('deleteView'), tone: 'danger', disabled: busy, onClick: () => confirmRemove(selected) })
   }
   if (props.admin && props.onConfigure) adminCommands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
-  const commands = directory ? commandGroups<ActionMenuEntry>(displayCommands, dataCommands, defaultsCommands) : commandGroups<ActionMenuEntry>(
+  const commands = directory ? commandGroups<ActionMenuEntry>(displayCommands, dataCommands) : commandGroups<ActionMenuEntry>(
     canCreate ? [{ id: 'add', content: <ActionSubmenu label={primitive('add')} dark={dark} icon={<IconPlus />}
       disabled={saveDisabled} items={addItems} /> }] : [],
-    tabCommands, displayCommands, modeCommands, dataCommands, defaultsCommands, adminCommands, removeCommands)
+    tabCommands, displayCommands, modeCommands, dataCommands,
+    canSwitchScope ? [{ id: 'scope', content: <ViewScope dark={dark} kind={presentation} shared={!personalView}
+      disabled={busy || columnsBusy || related.loading} change={switchScope} /> }] : [],
+    adminCommands, removeCommands)
   const rowExchange = !unavailable && rows && exchange
   // Tables expose checkboxes directly. Lists and galleries need an explicit
   // selection mode so opening a record remains the default row action.
@@ -738,7 +718,7 @@ function RecordViews(props: Props & {
           directory={directory ? props.directoryCommands : undefined}
           rowCommands={workflows.rowCommands} canDelete={item.actions.includes('delete')}
           applyColumns={applyColumns}
-          order={order} sort={order => change({ order })} mode={rows}
+          order={order} sort={changeSort} mode={rows}
           label={item.label || item.object} status={setStatus} checked={checked} check={checked =>
             change({ checked: rows === 'table' && !checked.all && !checked.items.size ? undefined : checked })} />}
     </>
@@ -764,6 +744,10 @@ function RecordViews(props: Props & {
         if (!adjust.isPending) adjust.mutate({ remove, next: viewAfterRemoval(tabKeys, remove.id) })
       } }} />}
     {adjust.isError && <Alert dark={dark} tone="error" title={problem(adjust.error)} />}
+    {!!write?.error && <div className="flex items-center gap-2">
+      <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(write.error)} />
+      <ButtonControl label={t('reload')} appearance={action} onClick={async () => { await reload(); writes.discard(active) }} />
+    </div>}
     {!!personal.failure && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(personal.failure)} />
       <ButtonControl label={t('reload')} appearance={action} onClick={() => void personal.reload()} />
@@ -776,15 +760,8 @@ function RecordViews(props: Props & {
     {!unavailable && <>
       {dialog === 'colors' && (group || presentation === 'table') && <RecordColors {...props} views={list.items}
         settings={options} groupBy={group} close={close} apply={updateSettings} />}
-      {canPublish && dialog === 'publish' && <MessageDialog open dark={dark}
-        size="md" tone="warning" onClose={close} title={t('publishDisplay')}
-        description={t(publishable ? 'publishDisplayHint' : 'privateDisplay')}
-        cancelLabel={publishable ? t('cancel') : undefined}
-        confirm={publishable ? { label: t('publishDisplay'), onClick: () => {
-          if (busy || personal.busy) return
-          close()
-          void personal.publish(active, publication)
-        } } : { label: t('close'), onClick: close }} />}
+      {dialog === 'privateDisplay' && <MessageDialog open dark={dark} size="md" tone="warning" onClose={close}
+        title={t('viewSettingsFailed')} description={t('privateDisplay')} confirm={{ label: t('close'), onClick: close }} />}
       {dialog === 'boardUnavailable' && <MessageDialog open dark={dark} tone="warning" size="md" onClose={close}
         title={t('board')} description={i18n._('builder.boardFieldUnavailable')} confirm={{ label: t('close'), onClick: close }} />}
       {dialog === 'addBoard' && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
@@ -792,31 +769,21 @@ function RecordViews(props: Props & {
           pending={save.isPending} error={save.error} close={() => { save.reset(); close() }} add={({ name, groupBy }) => createView('board', name, groupBy)} />
       </Suspense>}
       {limit && openLimit && limit.field === group && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
-        <BoardWip {...props} {...limit} pipeline={options.boardPipeline || undefined} close={() => setLimit(undefined)} />
+        <BoardWip {...props} {...limit} editCatalog={props.admin || canEditMetadata(workspace, 'catalogs')}
+          pipeline={options.boardPipeline || undefined} close={() => setLimit(undefined)} />
       </Suspense>}
       {rows && exchange?.dialog}
       {rows && bulk?.dialog}
       {filters}
       {dialog === 'sort' && <SortDialog {...props} available={valueFields(schema)} order={order} close={close}
         apply={order => {
-          if (presentation === 'board') {
-            updateSettings({ boardOrder: 'automatic', ...builtInBoard && { sort: [...order ?? []] } })
-          }
-          if (rows === 'list') updateSettings({ sort: [...order ?? []], listOrder: 'automatic' })
-          if (builtInBoard || rows === 'list') close()
-          else change({ order })
+          changeSort(order)
           restart(n => n + 1)
         }} />}
       {dialog === 'share' && editable && selected?.scope === 'personal' &&
         <RecordViewShare dark={dark} csrfToken={csrfToken} path={path} source={selected} close={close} reload={reload} />}
       {dialog === 'settings' && rows === 'list' && <ListSettings dark={dark} schema={displaySchema} settings={options} hierarchy grouping imageAvailable={!!availableImage}
         close={close} apply={patch => { updateSettings(patch); close() }} />}
-      {(dialog === 'save' && canCreate || dialog === 'update' && editable) && <ViewDialog dark={dark} personal={canCreatePersonal}
-        shared={canCreateShared} sharedFilter={canShareFilter} close={() => { if (!save.isPending) { save.reset(); close() } }} pending={save.isPending}
-        error={save.error} active={dialog === 'update' ? selected : undefined} disabled={saveDisabled}
-        hasFilter={!!filter} preset={dialog === 'update' && preset}
-        schema={schema} modes={modes} groups={boardGroups} group={group}
-        presentation={modes.includes(presentation) ? presentation : 'table'} save={value => save.mutate(value)} />}
     </>}
   </>
   const menu = commands.length ? { label: t('viewOptions'), items: commands, finalFocus: rename.finalFocus } : undefined

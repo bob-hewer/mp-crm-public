@@ -85,6 +85,11 @@ func extendEditorSchemas(s map[string]obj) {
 		"version": update["version"], "values": update["values"], "related": update["related"],
 	}, "version", "values")
 	integer := obj{"type": "integer"}
+	for _, schema := range []string{"ViewSpec", "ReplaceView", "SavedView"} {
+		properties := s[schema]["properties"].(obj)
+		properties["display"] = obj{"type": "object", "description": "Browser tab display settings. Excludes smart filters, personal references and temporary criteria."}
+		properties["taskBoard"] = obj{"type": "string", "description": "Immutable Task board display binding. A board UUID or task:boards: followed by a task scope."}
+	}
 	s["ShareView"] = object(obj{"version": ref("RecordVersion"), "recipientId": ref("RecordId")}, "version", "recipientId")
 	text := obj{"type": "string"}
 	captions := obj{"type": "object", "additionalProperties": false, "properties": obj{

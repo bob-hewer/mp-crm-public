@@ -28,7 +28,7 @@ export const maxBoardLanes = 1001
 export { columnTotal, maxTableMeasures }
 const column = z.strictObject({ field, width: z.int().min(40).max(4096).optional() })
 const columnLayout = column.extend({ field: displayPath, pinned: z.enum(['left', 'right']).optional() }).array().max(1000)
-const tab = z.strictObject({
+export const viewDisplay = z.strictObject({
   mode: kind.optional(),
   filterId: z.guid().nullable().optional(),
   filterFavorites: z.array(z.guid()).max(200).optional(),
@@ -79,7 +79,7 @@ const baseSettings = z.strictObject({
   names: z.record(key, viewName).optional(),
   rowOrder: z.record(key, z.guid().array()).optional(),
   columnLayouts: z.record(key, columnLayout).optional(),
-  tabs: z.record(key, tab).optional(),
+  tabs: z.record(key, viewDisplay).optional(),
   resources: z.record(key, z.guid().array().max(100)).optional(),
 })
 export const publishedViewSettings = baseSettings.omit({ order: true, names: true, resources: true, rowOrder: true, columnLayouts: true })
@@ -89,13 +89,13 @@ const virtualList = z.string().regex(/^(?:inbox|crm-[A-Z][A-Za-z0-9]{0,127})$/)
 const taskList = z.union([z.guid(), virtualList, z.enum(taskScopes)])
 const personalKey = z.union([key, z.templateLiteral(['task:', virtualList]),
   z.templateLiteral(['task:', z.enum(['boards', 'assignee', 'week']), ':', taskList])])
-const settings = baseSettings.extend({ tabs: z.record(personalKey, tab).optional() })
+const settings = baseSettings.extend({ tabs: z.record(personalKey, viewDisplay).optional() })
 
 export function taskBoardViewKey(scope: string, boardId?: string) {
   return boardId ?? (taskList.safeParse(scope).success ? 'task:boards:' + scope : 'board')
 }
 
-export type ViewSettings = z.infer<typeof tab>
+export type ViewSettings = z.infer<typeof viewDisplay>
 export type WorkspacePreferences = ReturnType<typeof useWorkspacePreferences>
 type Settings = z.infer<typeof settings>
 type Layout = z.infer<typeof columnLayout>
@@ -256,6 +256,7 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
   const [draft, display] = useState<T>()
   const pending = useRef<T>(undefined)
   const [failure, setFailure] = useState<unknown>()
+  const rejectedBase = useRef<WorkspaceSnapshot>(undefined)
   const writing = useRef(false)
   const sectionWrite = useRef<{ timer: ReturnType<typeof setTimeout>; submit: () => void }>(undefined)
   useEffect(() => () => sectionWrite.current?.submit(), [])
@@ -267,7 +268,15 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
     const next = typeof change === 'function' ? change(pending.current) : change
     pending.current = next
     display(next)
-    if (!save || !base || failure) return
+    if (!save || !base) return
+    if (failure) {
+      if (!rejectedBase.current) return
+      // Correct a rejected edit against its own revision. An intervening
+      // update must still surface a conflict instead of being overwritten.
+      base = rejectedBase.current
+      rejectedBase.current = undefined
+      setFailure(undefined)
+    }
     if (!parsed.success) return setFailure(new RecordRequestError(409))
     if (writing.current) return
     if (written && written.base.personal.revision > base.personal.revision) base = written.base
@@ -306,6 +315,9 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
         void preferences?.read.refetch()
         return
       }
+      if (key.startsWith('recordViews.') && !(error instanceof RecordRequestError && error.status === 409)) {
+        rejectedBase.current = base
+      }
       setFailure(error)
     } finally {
       writing.current = false
@@ -325,6 +337,7 @@ export function usePersonalDocument<T extends object>(key: `recordViews.${string
     const result = await preferences?.read.refetch()
     if (result?.isError) return setFailure(result.error)
     pending.current = undefined
+    rejectedBase.current = undefined
     display(undefined)
     setWritten(undefined)
     setFailure(undefined)
@@ -393,7 +406,7 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
     setDraft(draft => {
       const base = draft ?? current
       return { ...base,
-        ...changedTab && { tabs: { ...base.tabs, [id]: tab.parse(next) } },
+        ...changedTab && { tabs: { ...base.tabs, [id]: viewDisplay.parse(next) } },
         ...layout && { columnLayouts: { ...base.columnLayouts, [id]: layout } },
       }
     }, published)
@@ -411,11 +424,11 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
     if (current.names?.[id] === value) return
     setDraft(draft => withName(draft ?? current, id, value))
   }
-  function remove(id: string, keepPosition = false) {
-    if (!current.order?.includes(id) && (keepPosition || !current.names?.[id]) && !current.tabs?.[id] &&
+  function remove(id: string) {
+    if (!current.order?.includes(id) && !current.names?.[id] && !current.tabs?.[id] &&
       !current.resources?.[id] && !current.rowOrder?.[id] && !current.columnLayouts?.[id]) return
-    const next = keepPosition ? { ...current } : withName(current, id)
-    if (next.order && !keepPosition) next.order = next.order.filter(key => key !== id)
+    const next = withName(current, id)
+    if (next.order) next.order = next.order.filter(key => key !== id)
     if (next.tabs) {
       next.tabs = { ...next.tabs }
       delete next.tabs[id]
@@ -441,7 +454,7 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
       setFailure(new RecordRequestError(409))
       return
     }
-    const tabs = { ...baseline.data.tabs, [id]: tab.parse(options) }
+    const tabs = { ...baseline.data.tabs, [id]: viewDisplay.parse(options) }
     writing.current = true
     let result: WorkspaceSnapshot | undefined
     try {
@@ -466,6 +479,6 @@ export function useViewSettings(object: string, preferences?: WorkspacePreferenc
     },
     resources: current.resources, pickResources: (id: string, resources: string[]) =>
       setDraft({ ...current, resources: { ...current.resources, [id]: resources } }),
-    update, remove, reset: (id: string) => remove(id, true), failure, reload,
+    update, remove, failure, reload,
     reorder: (order: string[]) => setDraft({ ...current, order }) }
 }

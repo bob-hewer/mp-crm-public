@@ -109,7 +109,8 @@ function ListBoards(props: Props) {
   const active = readable && !findPage ? exact ?? (picked !== 'all' ? visible[0] : undefined) : undefined
   const id = active?.id
   const descriptor = useQuery({ ...schemaQuery(subject, 'TaskBoard', i18n.locale),
-    enabled: !!active && !!item?.actions.includes('delete') })
+    enabled: !!active && !!item?.actions.some(action => action === 'delete' || action === 'update' &&
+      catalog.some(entry => entry.object === 'TaskStage' && entry.actions.includes('create'))) })
   const rights = useCapabilities(descriptor.data && { schema: descriptor.data, dark, csrfToken },
     active ? [active.id] : [], false, active?.version)
   const [removing, askRemove] = useState<RecordRow>()
@@ -126,7 +127,9 @@ function ListBoards(props: Props) {
         .map(name => client.invalidateQueries({ queryKey: ['crm', name] })))
     },
   })
-  const setup = useBoardColumns({ ...props, id })
+  const writable = active && rights.data?.some(row =>
+    row.id === active.id && row.version === active.version && row.actions.includes('update'))
+  const setup = useBoardColumns({ ...props, id, writableBoard: writable ? active : undefined })
   const editor = useTaskEditor({ dark, csrfToken })
   const settings = useMutation({
     ...quiet,
@@ -411,11 +414,10 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
     id: 'unplaced', label: b('unplaced'), heading: b('unplaced'), fixed: true, records: byColumn.get('unplaced') ?? [],
   })
   const start = columns.length
-  if (summary) summary.forEach((lane, index) => {
+  if (summary) summary.forEach(lane => {
     columns.push({
       id: lane.id, label: lane.label, heading: lane.label, ...laneAppearance(lane), records: lane.records,
-      ...entry(lane.label, lane.initial,
-        <ColumnMenu dark={dark} label={lane.label} commands={[]} index={index} length={summary.length} move={move} />),
+      ...entry(lane.label, lane.initial, null),
     })
   })
   stages.forEach((stage, index) => {
@@ -426,8 +428,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
       ...laneAppearance(stage),
       records: byColumn.get(stage.value) ?? [],
       ...entry(stage.label, stagePreset(stage),
-        <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(index, occupied)}
-          index={index} length={stages.length} move={busy ? undefined : move} />),
+        <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(index, occupied)} />),
     })
   })
   for (const lane of columns) {

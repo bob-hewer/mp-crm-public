@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -22,6 +22,10 @@
       "open": false
     },
     "outcome": {
+      "visible": true,
+      "open": false
+    },
+    "color": {
       "visible": true,
       "open": false
     },
