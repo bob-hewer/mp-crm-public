@@ -3,7 +3,16 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { RecordRequestError, type RecordRow } from '../records'
 import { quiet, useSubject } from './runtime'
 import { fieldVisible, options, type Schema } from './schema'
-import { canPlanTaskField, taskName, refreshTaskViews, taskPlan, type TaskEdit, type TaskGrant } from './task-model'
+import { canPlanTaskField, editableTaskField, taskName, refreshTaskViews, taskPlan, type TaskEdit, type TaskGrant } from './task-model'
+
+export function allowsTaskStatus(schema: Schema, row: Pick<RecordRow, 'values' | 'ruleStates'>, status: string, viaStage = false) {
+  // Moving between open columns does not restart a task already in progress.
+  if (row.values.status === status || viaStage && row.values.status === 'in_progress' && status === 'open') return true
+  const rules = row.ruleStates?.status
+  return editableTaskField(schema, 'status', false) && rules?.visible !== false && rules?.editable !== false &&
+    (!rules?.optionKeys || rules.optionKeys.includes(status)) &&
+    options(schema.fields.status).some(item => item.key === status && item.active)
+}
 
 // Only the factory Task has the completion contract. The source of a CRM
 // root task still uses its own authorized pipeline transitions.
@@ -17,9 +26,7 @@ export function taskCompletion(schema: Schema, row: Pick<RecordRow, 'values' | '
   if (status != null && !checked && status !== 'open' && status !== 'in_progress') return
   const mode = checked ? 'reopen' : 'complete'
   const target = checked ? 'open' : 'completed'
-  const allowed = row.ruleStates?.status?.optionKeys
-  const choices = options(field)
-  const canSet = (key: string) => (!allowed || allowed.includes(key)) && choices.some(item => item.key === key && item.active)
+  const canSet = (key: string) => allowsTaskStatus(schema, row, key)
   return { checked, cancelled: status === 'cancelled', mode, target, available: canSet(target), canCancel: !checked && canSet('cancelled') } as const
 }
 
@@ -34,17 +41,27 @@ type ToggleOptions = {
   conflict?: () => void
 }
 
-// The list, card header and subtask tree can show the same task at once.
+// Lists, boards and cards can show the same task at once.
 // Share the pending lock only. The last authorized projection remains
 // authoritative until the server accepts the change and publishes the row.
-export function useTaskToggle(options: ToggleOptions) {
+export function useTaskLock() {
   const client = useQueryClient()
   const mutationKey = ['crm', 'task-toggle', useSubject()]
   const changes = useMutationState({
     filters: { mutationKey, status: 'pending' },
-    select: mutation => mutation.state.variables as Toggle,
+    select: mutation => (mutation.state.variables as { id: string }).id,
   })
-  const pending = useMemo(() => new Map(changes.map(change => [change.id, change])), [changes])
+  const pending = useMemo(() => new Set(changes), [changes])
+  function locked(id: string) {
+    return pending.has(id) || client.isMutating({ mutationKey,
+      predicate: mutation => (mutation.state.variables as { id: string }).id === id }) > 0
+  }
+  return { mutationKey, pending, locked }
+}
+
+export function useTaskToggle(options: ToggleOptions) {
+  const client = useQueryClient()
+  const { mutationKey, pending, locked } = useTaskLock()
   const [failure, setFailure] = useState<Toggle & { error: Error }>()
   const latest = useRef(options)
   useLayoutEffect(() => { latest.current = options })
@@ -91,8 +108,7 @@ export function useTaskToggle(options: ToggleOptions) {
     },
   })
   function toggle(target: Toggle) {
-    if (pending.has(target.id) || client.isMutating({ mutationKey,
-      predicate: mutation => (mutation.state.variables as Toggle).id === target.id })) return
+    if (locked(target.id)) return
     const row = authorized(target)
     if (!row) return
     setFailure(undefined)

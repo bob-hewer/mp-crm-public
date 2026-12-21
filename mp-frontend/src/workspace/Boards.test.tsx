@@ -14,6 +14,14 @@ import { PreferencesContext, resolvePreferences } from './preferences'
 
 afterEach(() => vi.unstubAllGlobals())
 
+function showColumns() {
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private notify: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.notify([{ isIntersecting: true }]) }
+    disconnect() {}
+  })
+}
+
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
 const row = { id, version: 3, values: { name: 'Acme', phase: 'new' } }
 const scope = { cursor: 9, revision: 'v1', acl: 2, objects: ['Deal'] }
@@ -32,7 +40,7 @@ const props = { dark: false, csrfToken: 'token', schema, criteria }
 
 function mount(View: typeof Board, handler: (body: object) => unknown, extra: Partial<Parameters<typeof Board>[0]> = {}) {
   vi.stubGlobal('WebSocket', class { close() {} })
-  const fetcher = vi.fn(async (_: string, init: RequestInit) => Response.json(handler(JSON.parse(String(init.body)))))
+  const fetcher = vi.fn(async (_: string, init: RequestInit) => Response.json(await handler(JSON.parse(String(init.body)))))
   vi.stubGlobal('fetch', fetcher)
   const open = vi.fn()
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
@@ -161,6 +169,7 @@ it('loads a large catalog in order without merging different permission or manua
 it('uses the server totals, opens records and continues one column with unchanged criteria', async () => {
   expect(boardFields(schema)).toEqual(['phase'])
   expect(boardFields({ ...schema, fields: { name: schema.fields.name } })).toEqual([])
+  showColumns()
   const { fetcher, open } = mount(Board, body => JSON.stringify(body).includes('cursor') ?
     { scope, columns: [{ items: [{ ...row, id: '98f585b1-f172-4d4a-8678-5aae34108f96', values: { name: 'Second' } }], total: 25 }] } :
     { scope, columns: [{ items: [row], nextCursor: 'next', total: 25 }, { items: [], total: 0 }, { items: [], total: 0 }] })
@@ -169,13 +178,49 @@ it('uses the server totals, opens records and continues one column with unchange
   expect(screen.getByText('25')).toBeInTheDocument()
   expect(screen.queryByRole('combobox', { name: 'Group by' })).toBeNull()
   expect(screen.getByRole('region', { name: 'New' })).toHaveStyle({ width: '300px' })
-  fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+  expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
   await screen.findByRole('button', { name: 'Second' })
   expect(screen.getByRole('button', { name: 'Acme' })).toBeInTheDocument()
   const [first, next] = fetcher.mock.calls
   expect(first[0]).toBe('/api/web/presentation/kanban')
   expect(JSON.parse(String(first[1].body))).toMatchObject({ object: 'Deal', groupBy: 'phase', query: criteria })
   expect(JSON.parse(String(next[1].body))).toMatchObject({ columns: [{ value: 'new', cursor: 'next' }], query: criteria })
+})
+
+it('replaces the whole selection when a continuation observes different permissions', async () => {
+  showColumns()
+  let restricted = false
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const { fetcher } = mount(Board, async body => {
+    const columns = (body as { columns: { cursor?: string }[] }).columns
+    if (columns[0].cursor) {
+      restricted = true
+      return { scope: { ...scope, acl: 3 }, columns: [{ items: [], total: 0 }] }
+    }
+    if (restricted) await pending
+    const empty = { items: [], total: 0 }
+    return restricted ? { scope: { ...scope, acl: 3 }, columns: [empty, empty, empty] }
+      : { scope, columns: [{ items: [row], nextCursor: 'more', total: 2 }, empty, empty] }
+  })
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3))
+  await waitFor(() => expect(screen.queryByText('Acme')).toBeNull())
+  release()
+  const lane = await screen.findByRole('region', { name: 'New' })
+  expect(within(lane).getByText('0')).toBeVisible()
+})
+
+it('stops at a repeated cursor instead of requesting the same cards forever', async () => {
+  showColumns()
+  const { fetcher } = mount(Board, body => {
+    const first = { items: [row], nextCursor: 'same', total: 2 }
+    const columns = (body as { columns: { cursor?: string }[] }).columns
+    return { scope, columns: columns[0].cursor ? [first] : [first, { items: [], total: 0 }, { items: [], total: 0 }] }
+  })
+  const lane = await screen.findByRole('region', { name: 'New' })
+  expect(await within(lane).findByRole('button', { name: /Refresh/ })).toBeVisible()
+  expect(within(lane).getAllByRole('button', { name: 'Acme' })).toHaveLength(1)
+  expect(fetcher).toHaveBeenCalledTimes(3)
 })
 
 it('projects both endpoints when a legacy kanban card only selected one of the schedule fields', async () => {
