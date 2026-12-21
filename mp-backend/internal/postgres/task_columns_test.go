@@ -3,7 +3,9 @@ package postgres
 import (
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 )
@@ -58,6 +60,16 @@ func TestTaskBoardColumnPages(t *testing.T) {
 			t.Fatal(group, column, page, err)
 		}
 	}
+	// Measuring start must not switch the weekday grouping from the
+	// requested deadline-only projection to the unrequested start date.
+	grouped, err := r.TaskWorkspace(ctx, p, tasks.Query{
+		Scope: "crm", Object: "Deal", BoardID: board.ID, GroupBy: "start", Limit: 1,
+		Fields: []string{"deadline"}, Measure: &presentation.Measure{Op: "min", Field: "start"},
+	})
+	if err != nil || len(grouped.Columns) != 1 || grouped.Columns[0].ID != "undated" ||
+		grouped.Columns[0].Aggregate != "2026-03-09T00:30:00Z" || len(grouped.Items) != 1 || grouped.Items[0].Values["start"] != nil {
+		t.Fatal("the measure must preserve projection and membership", grouped, err)
+	}
 	check("stage", first, 0, 2, draft.ID)
 	check("stage", first, 1, 2, last.ID)
 	check("stage", second, 0, 1, review.ID)
@@ -72,6 +84,28 @@ func TestTaskBoardColumnPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("stage", first, 1, 3, review.ID)
+}
+
+func TestTaskBoardMeasureVisibility(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Task.json": {Data: []byte(`{"fields":{
+			"cost":{"type":"decimal","settings":{"rules":{"visible":[{"field":"name","op":"eq","value":"Hidden"}]}}}
+		}}`)},
+	})
+	for name, cost := range map[string]string{"A": "1.1", "B": "3", "Hidden": "90"} {
+		fCreate(t, r, p, "Task", map[string]any{"name": name, "cost": cost})
+	}
+	for op, want := range map[string]any{"sum": "4.1", "avg": "2.05", "count": int64(2), "min": "1.1", "max": "3"} {
+		page, err := r.TaskWorkspace(ctx, p, tasks.Query{
+			Scope: "all", GroupBy: "status", Fields: []string{"status"}, Limit: 1,
+			Measure: &presentation.Measure{Op: op, Field: "cost"},
+		})
+		if err != nil || len(page.Columns) != 1 || page.Columns[0].Total != 3 || page.Columns[0].Aggregate != want ||
+			len(page.Items) != 1 || len(page.Items[0].Values) != 1 {
+			t.Fatal("hidden values and rule inputs must stay private", op, page, err)
+		}
+	}
 }
 
 func TestTaskBoardLongColumns(t *testing.T) {

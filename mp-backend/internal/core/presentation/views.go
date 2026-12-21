@@ -117,6 +117,16 @@ type Measure struct {
 	Field string `json:"field,omitempty"`
 }
 
+func (m Measure) Valid() bool {
+	switch m.Op {
+	case "count":
+		return true
+	case "sum", "avg", "min", "max":
+		return m.Field != ""
+	}
+	return false
+}
+
 type DatasetPage struct {
 	HistoryAvailable *bool              `json:"historyAvailable,omitempty"`
 	HistoryComplete  *bool              `json:"historyComplete,omitempty"`
@@ -151,7 +161,7 @@ func (d Dataset) Validate() error {
 		q.CountOnly || q.CandidateField != "" || q.Source != nil {
 		return records.ErrInvalid
 	}
-	if m := d.MembersOf; m != nil && (d.Kind != "metric" && d.Kind != "records" || !m.valid()) {
+	if m := d.MembersOf; m != nil && (d.Kind != "metric" && d.Kind != "chart" && d.Kind != "records" || !m.valid()) {
 		return records.ErrInvalid
 	}
 	if m := d.PipelineMetric; m != nil {
@@ -190,13 +200,7 @@ func (d Dataset) Validate() error {
 		seen[field] = true
 	}
 	for _, m := range d.Measures {
-		switch m.Op {
-		case "count":
-		case "sum", "avg", "min", "max":
-			if m.Field == "" {
-				return records.ErrInvalid
-			}
-		default:
+		if !m.Valid() {
 			return records.ErrInvalid
 		}
 	}
