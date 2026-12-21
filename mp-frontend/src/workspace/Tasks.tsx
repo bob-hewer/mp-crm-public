@@ -53,15 +53,16 @@ const Calendar = lazy(() => import('./Calendar').then(module => ({ default: modu
 const TaskGantt = lazy(() => import('./TaskGantt').then(module => ({ default: module.TaskGantt })))
 
 type Props = {
-  dark: boolean; csrfToken: string; scope: string; open: (id: string) => void
-  assignments?: ReactNode; weekStart?: WeekStart; boardRequested?: boolean; onBoardOpened?: () => void
+  dark: boolean; csrfToken: string; scope: string; open: (id: string, source?: 'board' | 'calendar') => void
+  assignments?: ReactNode; weekStart?: WeekStart
   onWeekPeriod?: (period: WeekPeriod) => void
   catalog?: CatalogItem[]; preferences?: WorkspacePreferences; createAction?: ReactNode
+  createInLane?: (values: RecordValues) => void
 }
 type Setup = CatalogItem & { object: typeof taskObjects[number] }
 
-export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, createAction,
-  weekStart = 'monday', onWeekPeriod, boardRequested, onBoardOpened }: Props) {
+export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, createAction, createInLane,
+  weekStart = 'monday', onWeekPeriod }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const primitive = usePrimitiveLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const text = (key: string) => i18n._('tasks.' + key)
@@ -125,12 +126,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     if (!active.includes(id)) views.setDraft({ ...views.current, [scope]: [...active, id] })
     switchView(id)
   }
-  useEffect(() => {
-    if (boardRequested && board && !preferences?.read.isPending) {
-      switchView('board')
-      onBoardOpened?.()
-    }
-  }, [scope, boardRequested, board, preferences?.read.isPending])
   const available = choices.filter(option => option.enabled && !active.includes(option.id))
   const timeline = selected === 'gantt' || selected === 'planning'
   const dates = scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
@@ -245,7 +240,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const initial = useMemo(() => {
     const values: RecordValues = {}
     if (byList) values.listId = scope
-    if (scope === 'mine' && subject) values.assigneeId = subject
+    if (scope === 'mine' && subject && descriptor && editableTaskField(descriptor, 'assignee', true)) values.assigneeId = subject
     if (fixedGroup !== 'deadline' && (scope === 'today' || scope === 'week') && descriptor &&
       ['start', 'end', 'allDay'].every(name => editableTaskField(descriptor, name, true))) {
       const start = Temporal.Now.plainDateISO(timeZone).toZonedDateTime(timeZone)
@@ -374,13 +369,14 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       <CalendarToolbarContext value={calendarBar ? toolbar : undefined}>
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {boardTab ? <TaskBoards key={scope + selected} fixedGroup={fixedGroup} dark={dark} csrfToken={csrfToken} schema={descriptor}
-            scope={scope} weekStart={weekStart} open={open} catalog={catalog} initial={canCreate ? initial : undefined}
+            scope={scope} weekStart={weekStart} open={id => open(id, 'board')} catalog={catalog} initial={canCreate ? initial : undefined}
+            createInLane={canCreate && createInLane ? values => createInLane({ ...initial, ...values }) : undefined}
             onSelection={setBoardSelection} options={summary || fixedGroup ? boardSettings : personal.tabs.board}
             boardFields={id => personal.tabs[taskBoardViewKey(scope, id)]?.extra}
             order={sort} updateSettings={patch => personal.update(settingsKey, patch)}
             kanbanWidth={preferences?.values.kanbanColumnWidth} /> :
             selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
-              <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={open}
+              <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={id => open(id, 'calendar')}
                 calendarKey={'tasks.' + scope} taskScope={scope} options={personal.tabs.calendar} /> :
             loadState ?? <TaskGantt key={scope + selected} scope={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
               catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}

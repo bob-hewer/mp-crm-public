@@ -24,6 +24,8 @@ import { CardHeader } from '../ui/card/CardHeader'
 import { useCardSize, type CardDefault } from '../ui/card/card-columns'
 import { useWorkspaceStorage } from './workspace-state'
 import { proposedTaskPlacement } from './task-fields'
+import type { RelationRecord } from '../ui/RelationControl'
+import { TaskContextField } from './TaskContextField'
 import { busyBookingTask } from './task-model'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict } from './TaskPlanReview'
@@ -52,6 +54,7 @@ import { fieldVisible, label, priorityKey } from './schema'
 type DraftPatch = Pick<z.infer<typeof recordDraft>, 'revision' | 'values' | 'related'>
 
 type Props = Screen & {
+  taskOwner?: string
   tasksEnabled?: boolean
   covered?: boolean
   opening: ReturnType<typeof recordOpening>
@@ -175,6 +178,8 @@ function CardSession(props: Props & {
   const rebooking = useTaskRebooking(dark, csrfToken)
   const [departure, confirmLeave] = useState<() => void>()
   const [discard, confirmDiscard] = useState(false)
+  const [owner, selectOwner] = useState<RelationRecord | null>(null)
+  const taskContext = props.taskOwner && owner?.object === props.taskOwner ? { object: props.taskOwner, id: owner.id } : undefined
   const [edits, setEdits] = useState<RecordValues>({})
   const [previews, setPreviews] = useState<Record<string, RelationPreview>>({})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
@@ -285,7 +290,7 @@ function CardSession(props: Props & {
       }
       if (operation === 'create' || operation === 'backlog') {
         return recordRow.parse(await request(draftPath + '/save', { method: 'POST', csrfToken,
-          body: { revision, bookingBacklog: operation === 'backlog' || undefined } }))
+          body: { revision, taskContext, bookingBacklog: operation === 'backlog' || undefined } }))
       }
     },
     onSuccess(row, operation) {
@@ -299,7 +304,7 @@ function CardSession(props: Props & {
   const savingLayout = useContext(LayoutDraftsContext)?.saving
   const locked = saving === 'command' || save.isPending || publishing || !!savingLayout
   const blocked = pending || locked
-  const unsaved = !!(dirty || layoutDirty || failure)
+  const unsaved = !!(dirty || taskContext || layoutDirty || failure)
   function requestLeave(proceed: () => void) {
     if (locked || fieldIssues && !failure) return
     if (pending) {
@@ -411,7 +416,7 @@ function CardSession(props: Props & {
       <PipelineStrip {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
     </div>}
     row={{ ...projected, object, values: calculations.display(projected.values) }} version={snapshot?.version} revision={current?.revision}
-    taskPlacement={draft && current && object === 'Task' ? proposedTaskPlacement(edits, current.values) : undefined}
+    taskPlacement={draft && current && object === 'Task' ? proposedTaskPlacement(edits, current.values, taskContext) : undefined}
     relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
     onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
     writable={grants.includes('update')} canRelate={grants.includes('relate')} issues={inputIssues}
@@ -443,7 +448,7 @@ function CardSession(props: Props & {
         onClick={blocked ? undefined : () => leaveLayout(() => confirmDiscard(true))} />
       <CardHeaderButton dark={dark} label={t('draft')} icon={<IconDeviceFloppy />}
         onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
-      <ButtonControl label={t('create')} appearance={primary} disabled={disabled} onClick={() => leaveLayout(() => save.mutate('create'))} />
+      <ButtonControl label={t('create')} appearance={primary} disabled={disabled || !!props.taskOwner && !taskContext} onClick={() => leaveLayout(() => save.mutate('create'))} />
     </>}
     {(props.admin || props.canReadRoles) && !draft && !failed &&
       <IdentityActions {...props} row={paused ? undefined : snapshot} disabled={blocked} />}
@@ -487,6 +492,10 @@ function CardSession(props: Props & {
         else { refresh(); remount(true) }
       })} />}
       {!failed && (!row || waiting) && !error && <ShellLoading>{t('loading')}</ShellLoading>}
+      {projected && props.taskOwner && <div className="px-3">
+        <TaskContextField required dark={dark} csrfToken={csrfToken} targets={[props.taskOwner]}
+          value={owner} change={value => { save.reset(); selectOwner(value) }} disabled={blocked} />
+      </div>}
       {projected && <div className="relative flex min-h-0 flex-1 flex-col" inert={retiring || save.isPending || savingLayout}
         aria-busy={retiring || undefined}>
         <DatasetSubscriptions csrfToken={csrfToken} mode="changes">{content(projected, timing)}</DatasetSubscriptions>

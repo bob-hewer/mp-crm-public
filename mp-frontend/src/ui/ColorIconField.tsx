@@ -22,6 +22,7 @@ type IconChoice = { name: string; label: string; glyph: ReactNode }
 export type ColorIconFieldProps = ColorIconValue & {
   colors?: ColorChoice<string>[]; icons?: IconChoice[]
   dark: boolean; label: string; wide?: boolean; disabled?: boolean
+  only?: 'color' | 'icon'
   marker?: 'icon' | 'dot' | 'square' | 'tinted'
   onChange: (value: ColorIconValue) => void
 }
@@ -218,7 +219,7 @@ export function IconPickerButton({ disabled, ...props }: {
   return <Segment {...props} kind="icon" t={t} disabled={inactive} />
 }
 
-export function ColorIconField({ dark, label, colors, icons, color = 'neutral', icon, wide, disabled, marker = 'square', onChange }: ColorIconFieldProps) {
+export function ColorIconField({ dark, label, colors, icons, color = 'neutral', icon, wide, disabled, only, marker = 'square', onChange }: ColorIconFieldProps) {
   const props = { dark, disabled: useControlDisabled(disabled), t: usePickerLabels() }
   const glyph = icons?.find(item => item.name === icon)?.glyph ?? (icon ? <CatalogIcon name={icon} /> : <IconPlus />)
   const accent = colors?.find(item => item.name === color)?.accent ?? colorAccent(color)
@@ -231,9 +232,9 @@ export function ColorIconField({ dark, label, colors, icons, color = 'neutral', 
   }[marker]
   return <ControlGroup appearance={{ ...defaultAppearance, dark }} label={label} disabled={disabled}
     segmentClasses={[wide ? 'w-[calc(2*var(--spacing-control-md))]' : 'w-control-md', 'w-control-md']}>
-    <Segment {...props} kind="color" colors={colors ?? palette(props.t)} content={swatch} accent={accent} value={color}
-      select={color => onChange({ color, icon })} />
-    <Segment {...props} kind="icon" icons={icons} content={glyph} accent={marker === 'tinted' ? accent : undefined} value={icon}
-      select={icon => onChange({ color, icon })} />
+    {only !== 'icon' && <Segment {...props} kind="color" colors={colors ?? palette(props.t)} content={swatch} accent={accent} value={color}
+      select={color => onChange({ color, icon })} />}
+    {only !== 'color' && <Segment {...props} kind="icon" icons={icons} content={glyph} accent={marker === 'tinted' ? accent : undefined} value={icon}
+      select={icon => onChange({ color, icon })} />}
   </ControlGroup>
 }

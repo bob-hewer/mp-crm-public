@@ -184,6 +184,7 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 			// implicitName affects generated storage and is fixed at creation.
 			switch key {
 			case "openCard", "createCard", "openRelatedCard", "createRelatedCard",
+				"openCalendarCard", "createCalendarCard", "openBoardCard", "createBoardCard",
 				"pluralLabel", "translations", "color", "icon", "showNavigation", "titleField", "searchFields", "historyEnabled":
 				continue
 			case "kanbanEnabled", "kanbanField", "kanbanColorColumns", "kanbanCreateInOptions",

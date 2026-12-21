@@ -1,6 +1,6 @@
 import { IconChevronLeft, IconChevronRight, IconPlus, IconSettings, IconTrash } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import {
   getRecordFields, queryRecords, RecordRequestError, recordRow, request, type RecordRow, type RecordValues,
@@ -16,7 +16,7 @@ import { RecordBoard, type BoardColumn } from '../ui/records/RecordBoard'
 import { RecordCard } from '../ui/records/RecordCard'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
-import { Board, ColumnMenu, LoadError, useBoardLabels } from './Boards'
+import { Board, ColumnMenu, CreateInColumn, LoadError, useBoardLabels } from './Boards'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, schemaQuery, useCapabilities, useSubject, type Screen } from './runtime'
@@ -42,6 +42,7 @@ import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
   fixedGroup?: 'assignee' | 'deadline'
+  createInLane?: (values: RecordValues) => void
   onSelection: (selection?: { id?: string; aggregate: boolean }) => void
   boardFields: (id?: string) => string[] | undefined
   options?: ViewSettings; order?: LiveQuery['sort']; updateSettings: (patch: ViewSettings) => void
@@ -380,14 +381,25 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
     }
   }
   const busy = !!waiting || transfer.busy || !!setup?.busy || tasks.result.isError
-  function entry(stage?: Lane) {
+  function stagePreset(stage?: Lane) {
     if (!initial || !item?.actions.includes('create') || stage && id && !editableTaskField(schema, 'board', true)) return
     if (stage && setup?.custom && !editableTaskField(schema, 'stage', true)) return
     const preset = stage && setup?.custom ? { stageId: stage.value } :
       stage ? boardPreset(schema, 'status', stage, undefined, options?.createInOptions) : {}
-    if (preset) return <div className="mb-2 min-w-0"><TaskQuickEntry compact dark={dark} csrfToken={csrfToken}
-      crmObject={scope.startsWith('crm-') ? scope.slice(4) : undefined}
-      initial={{ ...initial, ...preset, ...id && { boardId: stage ? id : null } }} /></div>
+    if (preset) return { ...preset, ...id && { boardId: stage ? id : null } }
+  }
+  // Both entry points must carry the same stage and placement. An explicit
+  // null board keeps a new backlog task out of the list's default board.
+  function entry(label: string, preset: RecordValues | undefined, menu: ReactNode) {
+    const values = initial && preset
+    return {
+      quickEntry: values && <div className="mb-2 min-w-0"><TaskQuickEntry compact dark={dark} csrfToken={csrfToken}
+        crmObject={scope.startsWith('crm-') ? scope.slice(4) : undefined} initial={{ ...initial, ...values }} /></div>,
+      summary: <span className="inline-flex items-center gap-1">
+        {values && props.createInLane && <CreateInColumn dark={dark} label={label} preset={values} create={props.createInLane} />}
+        {menu}
+      </span>,
+    }
   }
   const byColumn = new Map<string, RecordRow[]>()
   const stageIds = new Set(stages.map(stage => stage.value))
@@ -415,8 +427,8 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
         aria-label={label} aria-expanded={false} onClick={() => expand(true)}>
         <IconChevronRight aria-hidden size={18} /><span className="[writing-mode:vertical-rl]">{label}</span>
       </button>,
-      summary: <ButtonControl iconOnly appearance={action} label={label} leading={<IconChevronLeft />} onClick={() => expand(false)} />,
-      quickEntry: expanded && entry(),
+      ...entry(label, expanded ? stagePreset() : undefined,
+        <ButtonControl iconOnly appearance={action} label={label} leading={<IconChevronLeft />} onClick={() => expand(false)} />),
     })
   }
   if (byColumn.has('unplaced') || tasks.columns.has('unplaced')) columns.push({
@@ -426,11 +438,8 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   if (summary) summary.forEach((lane, index) => {
     columns.push({
       id: lane.id, label: lane.label, heading: lane.label, ...laneAppearance(lane), records: lane.records,
-      quickEntry: initial && lane.initial && <div className="mb-2 min-w-0">
-        <TaskQuickEntry compact dark={dark} csrfToken={csrfToken} crmObject={scope.startsWith('crm-') ? scope.slice(4) : undefined}
-          initial={{ ...initial, ...lane.initial }} />
-      </div>,
-      summary: <ColumnMenu dark={dark} label={lane.label} commands={[]} index={index} length={summary.length} move={move} />,
+      ...entry(lane.label, lane.initial,
+        <ColumnMenu dark={dark} label={lane.label} commands={[]} index={index} length={summary.length} move={move} />),
     })
   })
   stages.forEach((stage, index) => {
@@ -439,9 +448,10 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
     columns.push({
       id: stage.value, label: stage.label, heading: stage.label,
       ...laneAppearance(stage),
-      records: byColumn.get(stage.value) ?? [], quickEntry: entry(stage),
-      summary: <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(index, occupied)}
-        index={index} length={stages.length} move={busy ? undefined : move} />,
+      records: byColumn.get(stage.value) ?? [],
+      ...entry(stage.label, stagePreset(stage),
+        <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(index, occupied)}
+          index={index} length={stages.length} move={busy ? undefined : move} />),
     })
   })
   for (const lane of columns) {

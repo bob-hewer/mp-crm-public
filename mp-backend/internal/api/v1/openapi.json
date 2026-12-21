@@ -6073,6 +6073,10 @@
                 "createCard": { "type": "string", "enum": ["panel", "dialog"] },
                 "openRelatedCard": { "type": "string", "enum": ["panel", "dialog"] },
                 "createRelatedCard": { "type": "string", "enum": ["panel", "dialog"] },
+                "openCalendarCard": { "type": "string", "enum": ["panel", "dialog"] },
+                "createCalendarCard": { "type": "string", "enum": ["panel", "dialog"] },
+                "openBoardCard": { "type": "string", "enum": ["panel", "dialog"] },
+                "createBoardCard": { "type": "string", "enum": ["panel", "dialog"] },
                 "tasksEnabled": {
                   "type": "boolean"
                 },

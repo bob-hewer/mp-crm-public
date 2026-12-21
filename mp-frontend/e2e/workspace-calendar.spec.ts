@@ -115,7 +115,7 @@ test('checks resource availability and submits a versioned booking', async ({ pa
 
 test('the calendar section uses authorized sources from Shell and opens the event card', async ({ page }) => {
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-    { object: 'Task', navigation: false, serviceOnly: true, label: 'Tasks', actions, openCard: 'dialog' },
+    { object: 'Task', navigation: false, serviceOnly: true, label: 'Tasks', actions, openCard: 'panel' },
     { object: 'TaskList', navigation: false, serviceOnly: true, actions },
     { object: 'Order', navigation: true, tasksEnabled: true, label: 'Orders', actions },
     { object: 'Project', navigation: true, tasksEnabled: true, label: 'Projects', actions },
@@ -186,7 +186,11 @@ test('the calendar section uses authorized sources from Shell and opens the even
   expect(contexts.status()).toBe(200)
   expect(subtree.status()).toBe(200)
   await expect(page).toHaveURL('/crm/Task/record/' + id)
-  await expect(page.getByRole('dialog', { name: 'Record', exact: true })).toBeVisible()
+  const dialog = page.getByRole('dialog', { name: 'Record', exact: true })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/calendar')
+  await expect(event).toBeVisible()
 })
 
 for (const modules of [['crm', 'tasks'], ['tasks'], ['crm'], []]) {
@@ -309,6 +313,53 @@ async function useMeetingCalendar(page: import('@playwright/test').Page) {
   await page.route('**/api/web/records/Meeting/capabilities', route =>
     route.fulfill({ json: { revision: 'r', items: [{ id, version: 3, actions }] } }))
 }
+
+test('an object calendar keeps its month through a side card and a cancelled creation', async ({ page }) => {
+  await useMeetingCalendar(page)
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Meeting', navigation: true, actions: [...actions, 'create'], openCard: 'dialog',
+      openCalendarCard: 'panel', createCalendarCard: 'panel' },
+  ] } }))
+  await page.route('**/api/web/records/Meeting/views', route => route.fulfill({ json: {
+    items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
+  } }))
+  const row = { id, version: 3, values: { name: 'Review', start: '', end: '' } }
+  await page.route('**/api/web/presentation/calendar', route => {
+    const day = new Date(route.request().postDataJSON().from + 'T09:00:00Z')
+    day.setUTCDate(day.getUTCDate() + 10)
+    row.values.start = day.toISOString()
+    row.values.end = new Date(+day + 3600000).toISOString()
+    return route.fulfill({ json: { scope: { ...scope, objects: ['Meeting'] },
+      items: [{ source: 0, row, allDay: false }], sources: [{}] } })
+  })
+  await page.route('**/api/web/records/Meeting/layouts/*', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Meeting/' + id + '/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Meeting/drafts**', route => route.fulfill({ json: { id: resource, revision: 1, values: {} } }))
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({
+    type: 'ready', selection: 1, cursor: 1, page: { items: [row], order: [id], total: 1, nextCursor: '' },
+  }))))
+  await page.goto('/crm/Meeting')
+  const tab = page.getByRole('tab', { name: 'Calendar', exact: true })
+  await tab.click()
+  const event = page.locator('.calendar-event').filter({ hasText: 'Review' })
+  await expect(event).toBeVisible()
+  const next = page.waitForResponse('**/api/web/presentation/calendar')
+  await page.getByRole('button', { name: 'Next month' }).click()
+  await next
+  const heading = page.locator('[data-shell=views]').getByRole('heading', { level: 2 })
+  const month = await heading.innerText()
+  for (const draft of [false, true]) {
+    await (draft ? page.getByRole('button', { name: 'New record', exact: true }) : event).click()
+    const panel = page.getByRole('region', { name: 'Record', exact: true })
+    await expect(panel.locator('[data-card-title]').getByRole('textbox')).toHaveValue(draft ? '' : 'Review')
+    await panel.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(panel).toHaveCount(0)
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(heading).toHaveText(month)
+    await expect(event).toBeVisible()
+  }
+})
 
 test('the weekly calendar follows the user locale and time zone independently of the rolling task period', async ({ page }) => {
   await useMeetingCalendar(page)
