@@ -9,9 +9,9 @@ import (
 	"mpcrm/internal/core/records"
 )
 
-func testKanbanContinuation(t *testing.T, web, other recordHTTPFixture) {
-	web.T, other.T = t, t
-	web.idempotencyKey = ""
+func TestKanbanContinuationAcrossBrowserSessions(t *testing.T) {
+	server := newRecordTestServer(t)
+	web, other := server.web, server.login(t)
 	const manager = "/api/web/admin/metadata"
 	const route = "/api/web/presentation/kanban"
 	type body = map[string]any
