@@ -12,6 +12,7 @@ const source = {
   id: 'old',
 };
 const candidate = { version: '0.1.0-alpha.4', id: 'new' };
+const alpha5 = { version: '0.1.0-alpha.5', id: 'latest' };
 const local = '127.0.0.1:5001/mp-crm';
 const compose = `name: crm
 x-crm-image: &crm-image ${source.image}
@@ -25,6 +26,17 @@ services:
     networks: [default, external-web]
 `;
 const env = 'COMPOSE_PROJECT_NAME=crm\nHTTP_PORT=3200\n';
+const taggedCompose = compose.replace(
+  source.image,
+  '${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}',
+);
+const taggedEnv =
+  env +
+  'MP_CRM_IMAGE_REPOSITORY=' +
+  local +
+  '\nMP_CRM_IMAGE_TAG=' +
+  candidate.version +
+  '\n';
 
 test('replacing the published image anchor preserves proxy settings and appends two settings', () => {
   const files = upgradeFiles(compose, env, source.image);
@@ -55,11 +67,82 @@ test('replacing the published image anchor preserves proxy settings and appends 
   );
 });
 
-function fixture(t) {
+test('the alpha.4 archive keeps its existing image anchor, mounts and settings', () => {
+  const files = upgradeFiles(taggedCompose, taggedEnv, source.image, true);
+  assert.equal(files.compose, taggedCompose);
+  assert.equal(
+    files.env(alpha5.version, local),
+    taggedEnv.replace(candidate.version, alpha5.version),
+  );
+  assert.throws(() =>
+    upgradeFiles(
+      taggedCompose,
+      taggedEnv + 'MP_CRM_IMAGE_TAG=second\n',
+      source.image,
+      true,
+    ),
+  );
+  assert.throws(() => upgradeFiles(taggedCompose, env, source.image, true));
+});
+
+const migratedSchema = `CREATE TABLE mpcrm_records.transfer_history (
+    id uuid NOT NULL
+);
+CREATE TABLE mpcrm_iam.registration (
+    card_opening_migrated boolean DEFAULT true NOT NULL,
+    workflow_action_store oid NOT NULL,
+    outgoing_action_store oid NOT NULL
+);
+CREATE TABLE mpcrm_records.comments (
+    version bigint NOT NULL,
+    status text NOT NULL
+);
+CREATE TABLE mpcrm_records.workflow_actions (
+    settings jsonb NOT NULL,
+    outgoing_id uuid
+);
+CREATE TABLE mpcrm_records.workflow_runs (
+    action_settings jsonb
+);
+CREATE TABLE mpcrm_records.outgoing_rules (
+    primary_since bigint NOT NULL,
+    additional_since bigint
+);
+CREATE TABLE mpcrm_records.outgoing_launches (
+    settings jsonb NOT NULL,
+    frame jsonb NOT NULL
+);
+CREATE TABLE mpcrm_records.http_quotas (
+    endpoint_digest bytea NOT NULL
+);
+CREATE TABLE mpcrm_records.inbox (
+    webhook_id uuid
+);
+CREATE TABLE mpcrm_records.search_documents (
+    content text NOT NULL
+);
+CREATE TABLE mpcrm_jobs.jobs (
+    serial_key text
+);
+CREATE TABLE mpcrm_filestore.connections (
+    oauth boolean DEFAULT false NOT NULL
+);
+`;
+
+function fixture(
+  t,
+  previous = source,
+  next = candidate,
+  schema = migratedSchema,
+) {
   const directory = mkdtempSync(join(tmpdir(), 'mp-crm-transition-test-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
-  writeFileSync(join(directory, 'compose.yaml'), compose);
-  writeFileSync(join(directory, '.env'), env);
+  const tagged = previous === candidate;
+  writeFileSync(
+    join(directory, 'compose.yaml'),
+    tagged ? taggedCompose : compose,
+  );
+  writeFileSync(join(directory, '.env'), tagged ? taggedEnv : env);
   const names = ['server', 'proxy', 'install'];
   const services = {};
   const actions = [];
@@ -67,6 +150,8 @@ function fixture(t) {
   let pulled;
   let initial = true;
   let dumps = 0;
+  let migrated = false;
+  let applied = false;
   function selected() {
     const settings = readFileSync(join(directory, '.env'), 'utf8');
     const registry = /^MP_CRM_IMAGE_REPOSITORY=(.+)$/m.exec(settings)?.[1];
@@ -88,10 +173,15 @@ function fixture(t) {
   const instance = {
     project: 'crm',
     start() {
-      launch(source, names);
+      launch(previous, names);
+    },
+    backup() {
+      actions.push(['backup', active.id]);
     },
     cli(command) {
       if (command === 'version') return 'mpcrm version ' + active.version;
+      if (command === 'migrate' && active === alpha5 && !migrated)
+        return 'required';
       if (command === 'migrate') return 'current';
       return 'metadata';
     },
@@ -114,24 +204,33 @@ function fixture(t) {
         case 'ps':
           return args.at(-1);
         case 'logs':
-          return initial
+          return initial || applied
             ? 'Applying installation migrations through mpcrm migrate --start.'
             : '';
         case 'exec':
+          if (args[1] === 'db' && migrated) return schema;
           return args[1] === 'db'
             ? `\\restrict key${++dumps}\nCREATE TABLE example;\n\\unrestrict key${dumps}`
             : 'identity';
         case 'pull':
-          pulled = [candidate, source].find(
+          pulled = [previous, next].find(
             (release) => selected() === local + ':' + release.version,
           );
           actions.push(['pull', pulled.id]);
           return;
         case 'up':
           initial = false;
+          if (pulled === alpha5 && !args.includes('server')) {
+            applied = !migrated;
+            migrated = true;
+          }
           launch(pulled, args.includes('server') ? ['server'] : names);
           actions.push(['up', active.id]);
           pulled = undefined;
+          return;
+        case 'rm':
+          pulled = active;
+          actions.push(['recreate', active.id]);
           return;
         case 'stop':
           services[args[0]].State.Status = 'exited';
@@ -153,9 +252,83 @@ function fixture(t) {
     actions,
     services,
     run: () =>
-      exerciseTransition(directory, instance, source, candidate, local),
+      exerciseTransition(directory, instance, previous, next, local, {
+        source: previous.version,
+        forward: next.version,
+        rollback: next === alpha5 ? null : previous.version,
+      }),
   };
 }
+
+for (const previous of [source, candidate]) {
+  test(
+    'alpha.5 recovers an interrupted migration from ' +
+      previous.version +
+      ' and starts again without repeating it',
+    async (t) => {
+      const { run, actions } = fixture(t, previous, alpha5);
+      const result = await run();
+      assert.equal(result.verification.backupRecovery, 'passed');
+      assert.notEqual(
+        result.verification.sourceSchemaDigest,
+        result.verification.schemaDigest,
+      );
+      assert.deepEqual(actions, [
+        ['setup', previous.id],
+        ['write', previous.id],
+        ['backup', previous.id],
+        ['pull', alpha5.id],
+        ['up', alpha5.id],
+        ['kill', 'server'],
+        ['pull', alpha5.id],
+        ['up', alpha5.id],
+        ['restart', alpha5.id],
+        ['write', alpha5.id],
+        ['recreate', alpha5.id],
+        ['up', alpha5.id],
+        ['restart', alpha5.id],
+        ['write', alpha5.id],
+      ]);
+    },
+  );
+}
+
+test('alpha.5 rejects incomplete migrations even when the installer reports success', async (t) => {
+  for (const column of [
+    'workflow_action_store oid',
+    'outgoing_action_store oid',
+    'outgoing_id uuid',
+    'action_settings jsonb',
+    'additional_since bigint',
+    'frame jsonb',
+    'endpoint_digest bytea',
+    'webhook_id uuid',
+    'content text',
+    'serial_key text',
+    'oauth boolean',
+  ]) {
+    // A matching column in another table must not satisfy the check.
+    const schema =
+      migratedSchema.replace(column, 'unrelated text') +
+      `CREATE TABLE mpcrm_records.other (\n    ${column}\n);\n`;
+    await assert.rejects(
+      fixture(t, candidate, alpha5, schema).run,
+      new RegExp(column),
+    );
+  }
+});
+
+test('alpha.5 cannot proceed without a verified backup or a pending migration', async (t) => {
+  const failed = fixture(t, candidate, alpha5);
+  failed.instance.backup = () => assert.fail('restore failed');
+  await assert.rejects(failed.run, /restore failed/);
+  assert.ok(!failed.actions.some(([action]) => action === 'pull'));
+  const missing = fixture(t, source, alpha5);
+  const cli = missing.instance.cli;
+  missing.instance.cli = (command, ...args) =>
+    command === 'migrate' ? 'current' : cli(command, ...args);
+  await assert.rejects(missing.run, /current.*required/s);
+});
 
 test('the drill exercises writes in both directions and retries the interrupted pull and up on the same project', async (t) => {
   const { run, actions } = fixture(t);

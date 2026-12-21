@@ -124,20 +124,24 @@ export function releaseCatalog() {
   return JSON.parse(readFileSync(catalogFile, 'utf8'));
 }
 
-// Only this pair has been evaluated for a tag-only change in both directions.
-// A new route or migration needs its own failure and recovery scenario.
-export function composeTransition(version, catalog) {
+// Keep the reversible drill for the published pair. A skipped version still
+// needs its own source archive, writes and interruption before migration.
+export function composeTransitions(version, catalog) {
   const cases = upgradeQualification(version, catalog);
   if (!cases.length && compareVersions(version, deploymentProtocolFloor) <= 0)
-    return;
-  const [route] = cases;
-  const [edge] = catalog.transitions;
+    return [];
+  const [edge, upgrade] = catalog.transitions;
+  const migrating = version === '0.1.0-alpha.5';
   if (
-    cases.length !== 1 ||
-    version !== '0.1.0-alpha.4' ||
-    route.source !== deploymentProtocolFloor ||
-    route.forward !== version ||
-    route.rollback !== route.source
+    (!migrating && version !== '0.1.0-alpha.4') ||
+    catalog.rollback_floor !== deploymentProtocolFloor ||
+    edge?.from !== deploymentProtocolFloor ||
+    edge.to !== '0.1.0-alpha.4' ||
+    !edge.reverse ||
+    (migrating &&
+      (upgrade?.from !== edge.to ||
+        upgrade.to !== version ||
+        upgrade.reverse !== null))
   )
     throw new Error('Unsupported Compose transition matrix');
   for (const step of [edge.forward, edge.reverse])
@@ -146,7 +150,17 @@ export function composeTransition(version, catalog) {
       [],
       'A tag-only change cannot run migrations',
     );
-  return route;
+  if (migrating)
+    assert.deepEqual(
+      upgrade.forward,
+      {
+        migrations: ['alpha5-access-and-records'],
+        backupRequired: true,
+        recovery: 'restore-backup-and-file-stores',
+      },
+      'Unexpected forward migration or recovery plan',
+    );
+  return cases;
 }
 
 export function releaseCompatibility(candidateVersion, catalogBytes) {
@@ -156,9 +170,10 @@ export function releaseCompatibility(candidateVersion, catalogBytes) {
     format: catalog.format,
     rollbackFloor: floor,
     catalogDigest: sha256(catalogBytes),
-    transitions: catalog.transitions.map(({ from, to, reverse }) => ({
+    transitions: catalog.transitions.map(({ from, to, forward, reverse }) => ({
       from,
       to,
+      ...(forward.migrations?.length && { forward }),
       rollback: reverse !== null && compareVersions(from, floor) >= 0,
     })),
   };
@@ -215,8 +230,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     });
   const version = JSON.parse(readFileSync(packageFile, 'utf8')).version;
   const bytes = readFileSync(catalogFile, 'utf8');
-  const route = composeTransition(version, JSON.parse(bytes));
-  const cases = route ? [route] : [];
+  const cases = composeTransitions(version, JSON.parse(bytes));
   const compatibility = releaseCompatibility(version, bytes);
   const embedded = run('docker', [
     'run',
@@ -235,21 +249,23 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   const images = transitionImages(run, candidate, version, cases);
   mkdirSync(reportDirectory, { recursive: true });
-  const evidence = route
-    ? await verifyComposeTransition(
-        run,
-        images.get(route.source),
-        images.get(route.forward),
-      )
-    : undefined;
+  const evidence = [];
+  for (const route of cases) {
+    const result = await verifyComposeTransition(
+      run,
+      images.get(route.source),
+      images.get(route.forward),
+      route,
+    );
+    evidence.push({ ...route, ...result });
+  }
   const result = {
     candidate,
     version,
     compatibility,
     images: [...images.values()],
     cases,
-    interruptedTransition: evidence?.interruptedTransition ?? null,
-    ...(evidence && { verification: evidence.verification }),
+    evidence,
     legacyConversion: null,
     configuredS3WithoutObjectChanges: null,
   };

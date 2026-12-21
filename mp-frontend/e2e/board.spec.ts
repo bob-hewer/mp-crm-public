@@ -77,7 +77,10 @@ test('a pointer held at the top of a scrolled column reveals more insertion poin
   await page.mouse.move(start.x + 5, start.y + 5)
   await page.mouse.down()
   await page.mouse.move(x, entry.y + entry.height + 12, { steps: 16 })
-  await expect(review.getByRole('button', { name: 'Review 1980' })).toBeInViewport()
+  // Auto-scroll can carry this card through the viewport between Playwright's default retries.
+  const target = review.getByRole('button', { name: 'Review 1980', exact: true })
+  await expect(() => expect(target).toBeInViewport({ ratio: 1, timeout: 100 }))
+    .toPass({ intervals: [50], timeout: 5000 })
   await page.mouse.move(x, area.y + area.height / 2)
   const moving = review.getByRole('button', { name: 'Open 1999' })
   await expect(moving).toBeInViewport()
