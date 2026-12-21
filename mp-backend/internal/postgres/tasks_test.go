@@ -427,3 +427,60 @@ func TestTaskTypeInUsePreservesTaskLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTaskBoardAssigneeCapacity(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, nil)
+	type values = map[string]any
+	manager := discussionMember(t, r, admin, "board@example.com")
+	role := fCreate(t, r, admin, "Role", values{"key": "manager", "name": "Manager", "users": []any{values{"id": manager.SubjectID}}})
+	if err := r.publishACL(ctx, admin, "TaskBoard", records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all"},
+		{RoleID: role.ID, Action: "update", Scope: "all"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	board := fCreate(t, r, admin, "TaskBoard", values{"name": "Visits"})
+	active := func(assignee any) records.Row {
+		t.Helper()
+		return fCreate(t, r, admin, "Task", values{"name": "Visit", "status": "in_progress", "assigneeId": assignee, "boardId": board.ID})
+	}
+	first := active(admin.SubjectID)
+	second := active(admin.SubjectID)
+	active(nil)
+	active(nil)
+	if _, err := r.Get(ctx, manager, "Task", first.ID); err == nil {
+		t.Fatal("manager must not see the task")
+	}
+	full := func(err error) {
+		t.Helper()
+		var field *records.FieldError
+		if !errors.As(err, &field) || field.Code != "task_wip" {
+			t.Fatal("expected board capacity rejection", err)
+		}
+	}
+	limit := records.Change{Version: board.Version, Values: values{"wipLimitPerAssignee": 1}}
+	_, err := r.Update(ctx, manager, "TaskBoard", board.ID, limit)
+	full(err)
+	if err := r.Delete(ctx, admin, "Task", second.ID, second.Version); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := r.Update(ctx, manager, "TaskBoard", board.ID, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := active(nil)
+	assign := records.Change{Version: other.Version, Values: values{"assigneeId": admin.SubjectID}}
+	_, err = r.Update(ctx, admin, "Task", other.ID, assign)
+	full(err)
+	_, err = r.Restore(ctx, admin, "Task", second.ID, second.Version+1)
+	full(err)
+	if _, err := r.Update(ctx, manager, "TaskBoard", board.ID, records.Change{
+		Version: saved.Version, Values: values{"wipLimitPerAssignee": nil},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Update(ctx, admin, "Task", other.ID, assign); err != nil {
+		t.Fatal(err)
+	}
+}

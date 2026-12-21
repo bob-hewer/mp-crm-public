@@ -6,6 +6,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { useBoardSourceGuard } from './BoardSettings'
 import { useBuilderLabels } from './BuilderFields'
 import type { PipelineColumn } from './Boards'
 import { manager, objectValue, receipt, review, setting, sourceFor, type Definition, type Publication } from './builder-model'
@@ -44,18 +45,20 @@ export function BoardWip(props: Props) {
     },
   })
   if (source.data && !source.isError) return <LimitEditor {...props} {...source.data} />
+  if (!stage && source.error instanceof RecordRequestError && source.error.status === 403) return null
   const missing = source.error instanceof RecordRequestError && source.error.code === 'no_pipeline'
-  return <Modal open onClose={close} title={stage ? i18n._('board.columnSettings') : t('boardLimit')}>
+  const feedback = <>
     <FieldSet usage="admin" locale={i18n.locale}>
       <div className="grid w-96 max-w-full gap-3 p-3">
         {source.isError ? <>
           <Alert tone="error" dark={dark} title={missing ? t('missingPipeline') : problem(source.error)} />
           <ButtonControl label={t('reload')} appearance={dialogSecondary(dark)} onClick={() => { close(); refresh() }} />
         </> : <ShellLoading>{t('loading')}</ShellLoading>}
-        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
+        {stage && <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />}
       </div>
     </FieldSet>
-  </Modal>
+  </>
+  return stage ? <Modal open onClose={close} title={i18n._('board.columnSettings')}>{feedback}</Modal> : feedback
 }
 
 function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, stage, side, inserted, editStage, editCatalog = false, close, refresh }: Props & {
@@ -68,7 +71,7 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
   const active = graph.stages.find(item => item.key === stage)
   const target = active ?? graph
   const assignee = graph.assignee ?? defaultAssignee(definition)
-  const { controls, values, valid } = useLimits(dark, target, assignee)
+  const { controls, values, valid, dirty } = useLimits(dark, target, assignee, !stage ? t('boardWip') : undefined)
   const [draft, change] = useState(definition)
   const [editing, edit] = useState<Selection | undefined>(editStage ? { type: 'stage', editCatalog,
     ...side && active ? { position: graph.stages.indexOf(active) + Number(side === 'right'), cancel: close } : { key: stage },
@@ -113,6 +116,7 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
     },
   })
   const busy = preview.isPending || publish.isPending
+  useBoardSourceGuard(dirty, busy)
   const error = publish.error ?? preview.error
   const stale = error instanceof RecordRequestError && error.status === 409
   const selected = schema.pipelines?.find(item => item.key === (graph.key ?? 'main'))
@@ -123,54 +127,56 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
   const start = amended.stages.find(item => item.kind === 'start')?.key
   const needsRoute = side && current && current.key !== start && !amended.transitions.some(edge => edge.to === current.key)
   const unlimited = t('noLimit')
+  const editor = <>
+    <h2 className="font-semibold">{title}</h2>
+    {editStage ? <>
+      {preview.data && <h3 className="font-semibold">{b('review')}</h3>}
+      {current ? <>
+        <p>{name(current.key)} · {pipe.t(current.kind)} · {pipe.t('wip')} {current.wip ?? unlimited}</p>
+        {!preview.data && <ButtonControl label={pipe.t('editStage')} appearance={pipe.action} disabled={busy}
+          onClick={() => edit({ type: 'stage', key: current.key, editCatalog })} />}
+      </> : <p>{pipe.t('keepOption')}</p>}
+      <h3 className="font-semibold">{pipe.t('transitions')}</h3>
+      {amended.transitions.map(({ from, to }, index) => {
+        if (from !== current?.key && to !== current?.key) return null
+        const caption = name(from) + ' → ' + name(to)
+        return preview.data ? <p key={index}>{caption}</p> : <ButtonControl key={index} label={caption}
+          appearance={pipe.action} disabled={busy} onClick={() => edit({ type: 'edge', index })} />
+      })}
+      {!preview.data && <ButtonControl label={pipe.t('addEdge')} appearance={pipe.action}
+        disabled={busy || amended.transitions.length >= 2000} onClick={() => edit(needsRoute ?
+          { type: 'edge', from: start, to: current.key } : { type: 'edge', from: current?.key })} />}
+      {issue && <Alert tone="warning" dark={dark} title={pipe.t(issue)} />}
+      {editing && <PipelineDialog dark={dark} object={object} csrfToken={csrfToken} definition={draft} graph={amended}
+        catalogs={catalogs} editing={editing} close={() => edit(undefined)} onChange={change} />}
+    </> : <>
+      {active && <h3 className="font-semibold">{t('laneLimit')}</h3>}
+      <p className="text-sm text-muted">{t('limitScope')}</p>
+      {!active && <p>{t('countedStages')} · {graph.stages.filter(item => !terminal(item)).map(item => option(item.key)).join(', ')}</p>}
+      {assignee && <p>{pipe.t('assignee')} · {schema.fields[assignee] ? label(assignee, schema.fields[assignee]) : assignee}</p>}
+      {preview.data ? <>
+        <h3 className="font-semibold">{b('review')}</h3>
+        <p>{pipe.t('wip')} · {target.wip ?? unlimited} → {values.wip ?? unlimited}</p>
+        <p>{pipe.t('perAssignee')} · {target.perAssignee ?? unlimited} → {values.perAssignee ?? unlimited}</p>
+      </> : <fieldset disabled={busy}>{controls}</fieldset>}
+    </>}
+    {error && <Alert dark={dark} tone="error"
+      title={error instanceof RecordRequestError && error.code === 'PIPELINE_CAPACITY' ? t('capacity') : problem(error)} />}
+    <footer className="flex flex-wrap justify-end gap-2">
+      {stage && <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />}
+      {stale || publish.isError ? <ButtonControl label={t('reload')} appearance={primary}
+        onClick={() => { close(); refresh() }} /> : preview.data ? <>
+        <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={busy} onClick={() => preview.reset()} />
+        <ButtonControl label={b('publish')} appearance={primary} disabled={busy}
+          onClick={() => { if (preview.data) publish.mutate(preview.data) }} />
+      </> : <ButtonControl label={b('preview')} appearance={primary} disabled={busy || !valid || !!issue || !changed}
+        onClick={() => preview.mutate()} />}
+    </footer>
+  </>
+  if (!stage) return <section className="grid min-w-0 grid-cols-1 gap-2.5">{editor}</section>
   return <Modal open onClose={() => { if (!busy) close() }} title={title}>
     <FieldSet usage="admin" locale={i18n.locale}>
-      <div className="grid max-h-[85dvh] w-[30rem] max-w-full grid-cols-1 gap-3 overflow-auto p-3">
-        <h2 className="font-semibold">{title}</h2>
-        {editStage ? <>
-          {preview.data && <h3 className="font-semibold">{b('review')}</h3>}
-          {current ? <>
-            <p>{name(current.key)} · {pipe.t(current.kind)} · {pipe.t('wip')} {current.wip ?? unlimited}</p>
-            {!preview.data && <ButtonControl label={pipe.t('editStage')} appearance={pipe.action} disabled={busy}
-              onClick={() => edit({ type: 'stage', key: current.key, editCatalog })} />}
-          </> : <p>{pipe.t('keepOption')}</p>}
-          <h3 className="font-semibold">{pipe.t('transitions')}</h3>
-          {amended.transitions.map(({ from, to }, index) => {
-            if (from !== current?.key && to !== current?.key) return null
-            const caption = name(from) + ' → ' + name(to)
-            return preview.data ? <p key={index}>{caption}</p> : <ButtonControl key={index} label={caption}
-              appearance={pipe.action} disabled={busy} onClick={() => edit({ type: 'edge', index })} />
-          })}
-          {!preview.data && <ButtonControl label={pipe.t('addEdge')} appearance={pipe.action}
-            disabled={busy || amended.transitions.length >= 2000} onClick={() => edit(needsRoute ?
-              { type: 'edge', from: start, to: current.key } : { type: 'edge', from: current?.key })} />}
-          {issue && <Alert tone="warning" dark={dark} title={pipe.t(issue)} />}
-          {editing && <PipelineDialog dark={dark} object={object} csrfToken={csrfToken} definition={draft} graph={amended}
-            catalogs={catalogs} editing={editing} close={() => edit(undefined)} onChange={change} />}
-        </> : <>
-          {active && <h3 className="font-semibold">{t('laneLimit')}</h3>}
-          <p className="text-sm text-muted">{t('limitScope')}</p>
-          {!active && <p>{t('countedStages')} · {graph.stages.filter(item => !terminal(item)).map(item => option(item.key)).join(', ')}</p>}
-          {assignee && <p>{pipe.t('assignee')} · {schema.fields[assignee] ? label(assignee, schema.fields[assignee]) : assignee}</p>}
-          {preview.data ? <>
-            <h3 className="font-semibold">{b('review')}</h3>
-            <p>{pipe.t('wip')} · {target.wip ?? unlimited} → {values.wip ?? unlimited}</p>
-            <p>{pipe.t('perAssignee')} · {target.perAssignee ?? unlimited} → {values.perAssignee ?? unlimited}</p>
-          </> : <fieldset disabled={busy}>{controls}</fieldset>}
-        </>}
-        {error && <Alert dark={dark} tone="error"
-          title={error instanceof RecordRequestError && error.code === 'PIPELINE_CAPACITY' ? t('capacity') : problem(error)} />}
-        <footer className="flex flex-wrap justify-end gap-2">
-          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />
-          {stale || publish.isError ? <ButtonControl label={t('reload')} appearance={primary}
-            onClick={() => { close(); refresh() }} /> : preview.data ? <>
-            <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={busy} onClick={() => preview.reset()} />
-            <ButtonControl label={b('publish')} appearance={primary} disabled={busy}
-              onClick={() => { if (preview.data) publish.mutate(preview.data) }} />
-          </> : <ButtonControl label={b('preview')} appearance={primary} disabled={busy || !valid || !!issue || !changed}
-            onClick={() => preview.mutate()} />}
-        </footer>
-      </div>
+      <div className="grid max-h-[85dvh] w-[30rem] max-w-full grid-cols-1 gap-3 overflow-auto p-3">{editor}</div>
     </FieldSet>
   </Modal>
 }

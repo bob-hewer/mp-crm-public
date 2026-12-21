@@ -14,6 +14,7 @@ import (
 
 type Query struct {
 	Filter        json.RawMessage       `json:"filter,omitempty"`
+	Sort          []records.QuerySort   `json:"sort,omitempty"`
 	Search        string                `json:"search,omitempty"`
 	Fields        []string              `json:"fields,omitempty"`
 	RelatedFields []string              `json:"relatedFields,omitempty"`
@@ -43,6 +44,9 @@ func (q Query) Valid() bool {
 	}
 	if q.GroupBy == "" && q.Column != "" || q.GroupBy != "" && (!metadata.ValidResourceKey(q.GroupBy) ||
 		q.Column == "" && q.Offset != 0 || len(q.Column) > 256) {
+		return false
+	}
+	if q.Sort != nil && (len(q.Sort) > 5 || q.BoardID == "" || q.GroupBy == "") {
 		return false
 	}
 	if m := q.Measure; m != nil && (q.GroupBy == "" || m.Field == "" || !m.Valid()) {

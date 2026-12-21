@@ -109,7 +109,7 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range workflowSchemas(shared.Components["schemas"]) {
 		shared.Components["schemas"][name] = schema
 	}
-	for name, schema := range taskSchemas() {
+	for name, schema := range taskSchemas(shared.Components["schemas"]["RecordQuery"]) {
 		shared.Components["schemas"][name] = schema
 	}
 	for name, schema := range transferSchemas() {
