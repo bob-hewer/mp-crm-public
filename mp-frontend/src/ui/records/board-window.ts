@@ -31,16 +31,27 @@ export function useBoardWindow<T>(
 
   const visible = cards.getVirtualItems()
   const nearEnd = (cards.range?.endIndex ?? -1) + 1 + cards.options.overscan >= records.length
+  // A wide board can start with very short pages. Track horizontal
+  // visibility before reaching the edge so keyboard steps can continue
+  // immediately without waiting for another intersection notification.
+  const [inView, show] = useState(false)
+  const paged = !!column.onEndReached || (column.total ?? 0) > column.records.length
+  useEffect(() => {
+    if (!paged || !viewport.current) return
+    const observer = new IntersectionObserver(([entry]) => show(entry.isIntersecting))
+    observer.observe(viewport.current)
+    return () => observer.disconnect()
+  }, [paged])
   const requested = useRef<number>(undefined)
   useEffect(() => {
     if (!column.onEndReached) {
       requested.current = undefined
       return
     }
-    if (!nearEnd || !viewport.current?.clientHeight || requested.current === column.records.length) return
+    if (!nearEnd || !inView || requested.current === column.records.length) return
     requested.current = column.records.length
     column.onEndReached()
-  }, [column.onEndReached, column.records.length, nearEnd])
+  }, [column.onEndReached, column.records.length, inView, nearEnd])
 
   // The virtualizer compensates for size changes. A refreshed order also
   // needs a key because moving a record above the fold can leave the count unchanged.
