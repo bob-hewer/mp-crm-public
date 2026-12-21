@@ -60,11 +60,11 @@ type Props = {
   dark: boolean; csrfToken: string; scope: string; open: (id: string, source?: 'board' | 'calendar') => void
   assignments?: ReactNode; weekStart?: WeekStart
   onWeekPeriod?: (period: WeekPeriod) => void
-  catalog?: CatalogItem[]; preferences?: WorkspacePreferences; createAction?: ReactNode
-  createInLane?: (values: RecordValues) => void
+  catalog?: CatalogItem[]; preferences?: WorkspacePreferences
+  renderCreateAction?: (board?: RecordValues) => ReactNode
   createAt?: (values: RecordValues) => void
 }
-export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, createAction, createInLane, createAt,
+export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, renderCreateAction, createAt,
   weekStart = 'monday', onWeekPeriod }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const primitive = usePrimitiveLabels(i18n.locale === 'ru' ? 'ru' : 'en')
@@ -358,10 +358,14 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     if (id === 'board') return drag?.placement({ listId: byList ? scope : undefined }, open)
     if (id === 'assignee' || id === 'week') return drag?.grouping(id, open)
   }
+  const boardId = selected === 'board' && boardSelection?.id
+  const createAction = boardTab && canCreate ? renderCreateAction?.({
+    ...initial, ...boardId && editableTaskField(descriptor, 'board', true) && { boardId },
+  }) : !source && renderCreateAction?.()
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} tools={workflows.buttons}
-      label={t('tasks')} reveal={selected} endActions={!source ? createAction : undefined}
+      label={t('tasks')} reveal={selected} endActions={createAction}
       menu={viewCommands.length ? { label: t('viewOptions'), items: viewCommands } : undefined}>
       <ViewTab ref={tabTarget('list')} active={selected === 'list'} value="list" name={text('list')} icon={IconList} />
       {tabs.map(({ id, label, icon }) => <ViewTab key={id} ref={tabTarget(id)} active={selected === id} value={id} name={label} icon={icon} />)}
@@ -412,7 +416,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           {boardTab ? <TaskBoards key={scope + selected} fixedGroup={fixedGroup} dark={dark} csrfToken={csrfToken} schema={descriptor}
             scope={scope} criteria={criteria} weekStart={weekStart} open={id => open(id, 'board')} catalog={catalog} initial={canCreate ? initial : undefined}
-            createInLane={canCreate && createInLane ? values => createInLane({ ...initial, ...values }) : undefined}
             onSelection={setBoardSelection} options={stored || summary || fixedGroup ? boardSettings : personal.tabs.board}
             boardSettings={id => stored && taskBoardViewKey(scope, id) === boardKey ? boardSettings : personal.tabs[taskBoardViewKey(scope, id)]}
             settingsOpen={configure === boardKey} onCloseSettings={() => setConfigure(undefined)}

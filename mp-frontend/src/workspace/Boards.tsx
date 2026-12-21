@@ -83,7 +83,7 @@ export function useBoardLabels(dark: boolean) {
   }
 }
 
-export function CreateInColumn({ dark, label, preset, create }: {
+function CreateInColumn({ dark, label, preset, create }: {
   dark: boolean; label: string; preset?: RecordValues; create: (values: RecordValues) => void
 }) {
   const { t, action } = useBoardLabels(dark)

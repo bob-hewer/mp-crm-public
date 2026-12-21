@@ -499,9 +499,13 @@ function WorkspaceContent({ session, appearance }: Props) {
     },
     discardOthers: () => discardAlternatives(creation.forms, calendarDraft.object, csrfToken),
   } : undefined
-  const createAction = canCreate ? <ShellActions context={{ t: labels, dark }} creating={opening}
-    createLabel={category ? planning('newResource') : t('new')}
-    onCreate={() => startCreate()} /> : undefined
+  function renderCreateAction(boardPreset?: RecordValues) {
+    const preset = boardPreset && Object.keys(boardPreset).length ? boardPreset : undefined
+    return canCreate ? <ShellActions context={{ t: labels, dark }} creating={opening}
+      createLabel={category ? planning('newResource') : t('new')}
+      onCreate={() => startCreate(preset, boardPreset ? 'board' : undefined)} /> : undefined
+  }
+  const createAction = renderCreateAction()
   const screen = { dark, csrfToken }
   const global = useWorkspaceSearch({ ...screen, items, requestLeave: leaveCard, aclRevision: preferences.read.data?.aclRevision,
     settings: { groups: settingsGroups, defaults: preferences.read.data?.canManage === true, email: !!profile?.email,
@@ -638,8 +642,7 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'tasks' && tasks && taskScopeAllowed ? <TaskDragContext value={taskDrag}>
               {taskDrag.content}
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
-              <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={(id, source) => open('Task', id, source)}
-                createInLane={canCreate && !opening ? values => startCreate(values, 'board') : undefined}
+              <Tasks key={taskScope} {...screen} assignments={assigned} renderCreateAction={renderCreateAction} scope={taskScope} open={(id, source) => open('Task', id, source)}
                 createAt={canCreate && !opening ? values => startCreate(values, 'calendar') : undefined}
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
                 catalog={items} preferences={preferences} />
