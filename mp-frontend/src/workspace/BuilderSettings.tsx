@@ -8,12 +8,9 @@ import {
   priorityCatalog, setting, titleName, translation, withSetting, withTranslation,
   type Definition, type DraftField, type Manager, type NewTitle, type ObjectSummary, type Settings,
 } from './builder-model'
-import { cardDefaults, cardMode } from './schema'
+import { cardColumns, cardDefaults, cardMode } from './schema'
 
-const cardRows = [
-  ['openRecord', 'openCard', 'openRelatedCard'],
-  ['createRecordCard', 'createCard', 'createRelatedCard'],
-] as const
+const cardRows = ['openRecord', 'createRecordCard'] as const
 
 const columns = 'grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[34rem]:grid-cols-2 @min-[52rem]:grid-cols-3'
 
@@ -180,18 +177,19 @@ export function BuilderSettings({ dark, admin, item, draft, fields, submittedFie
       {tasks && can('bookingEnabled') && <Toggle dark={dark} label={b('bookingEnabled')}
         checked={settings.bookingEnabled === true} change={bookingEnabled => set({ bookingEnabled })} />}
     </div>
-    {Object.keys(cardDefaults).some(can) && <div className="max-w-2xl overflow-x-auto">
-      <table className="w-full min-w-[36rem] table-fixed text-start text-sm">
+    {Object.keys(cardDefaults).some(can) && <div className="max-w-5xl overflow-x-auto">
+      <table className="w-full min-w-[56rem] table-fixed text-start text-sm">
         <caption className="pb-2 text-start font-bold text-base">{b('cardOpening')}</caption>
         <thead><tr className="text-muted">
-          <td className="w-1/4" />
-          <th scope="col" className="px-1 pb-1 text-start font-medium">{b('direct')}</th>
-          <th scope="col" className="px-1 pb-1 text-start font-medium">{b('relationSource')}</th>
+          <td className="w-1/6" />
+          {Object.values(cardColumns).map(({ label }) =>
+            <th key={label} scope="col" className="px-1 pb-1 text-start font-medium">{b(label)}</th>)}
         </tr></thead>
-        <tbody>{cardRows.map(([operation, direct, related]) => <tr key={operation}>
+        <tbody>{cardRows.map(operation => <tr key={operation}>
           <th scope="row" className="pe-2 text-start font-medium">{b(operation)}</th>
-          {[direct, related].map(key => {
-            const label = b(operation) + ' · ' + b(key === direct ? 'direct' : 'relationSource')
+          {Object.values(cardColumns).map(column => {
+            const key = column[operation]
+            const label = b(operation) + ' · ' + b(column.label)
             return <td key={key} className="p-1">
               <SelectControl label={label} emptyLabel={label} appearance={input} width="full" disabled={!can(key)}
                 items={cardMode.options} itemLabels={{ panel: b('sideCard'), dialog: b('modalCard') }}

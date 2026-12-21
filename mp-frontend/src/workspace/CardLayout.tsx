@@ -62,6 +62,7 @@ type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange'
   onLayoutChange?: (dirty: boolean) => void
   onRelatedFieldsChange?: (selection: string) => void
   timingFields?: ReadonlySet<string>
+  taskOwner?: string
   tasksEnabled?: boolean
   historyEnabled?: boolean
   disabled?: boolean; publishing?: (busy: boolean) => void; focusComments?: string; stages?: ReactNode
@@ -161,8 +162,8 @@ export function CardLayoutContent({ source, fieldRef: bind, ...props }: Props & 
   // An imported workspace can differ from the linked record. A missing
   // scope on an existing row may also mean that its list is unreadable.
   const location = contextPages?.[0].scope
-  const crmObject = !listId && location?.startsWith('crm:') ? location.slice(4) : undefined
-  const inbox = !listId && (!version || location === 'inbox')
+  const crmObject = props.taskOwner ?? (!listId && location?.startsWith('crm:') ? location.slice(4) : undefined)
+  const inbox = !listId && !crmObject && (!version || location === 'inbox')
   const displaySchema = useMemo(() => {
     const fields = taskFieldSchema(local, { listId, boardId, crmObject, inbox })
     return variant === 'compact' ? cardFieldSchema(fields, i18n.locale) : fields
@@ -202,6 +203,7 @@ export function CardLayoutContent({ source, fieldRef: bind, ...props }: Props & 
     row.ruleStates?.[selector]?.visible !== false
   const chosenPipeline = schema.pipelines?.find(item => selector && item.key === row.values[selector]) ?? primary
   function visible(name: string) {
+    if (props.taskOwner && (name === 'list' || name === 'parentTask')) return false
     if (name === selector || name === primary?.field || local.object === 'Task' && !showResources && taskRequests.includes(name)) return false
     const field = schema.fields[name]
     return field && !field.componentOnly && !field.schedule && row.ruleStates?.[name.split('.', 1)[0]]?.visible !== false && fieldVisible(field, variant)

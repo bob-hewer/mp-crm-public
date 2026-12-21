@@ -39,7 +39,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('uses the target object policy for every direct entry and for linked records', () => {
   const target = { openCard: 'dialog', createCard: 'panel', openRelatedCard: 'panel', createRelatedCard: 'dialog' } as const
-  for (const source of ['table', 'other', 'board', 'calendar', 'taskList', 'search', 'notification', 'direct'] as const) {
+  for (const source of ['table', 'other', 'taskList', 'search', 'notification', 'direct'] as const) {
     expect(recordOpening(target, cardEntry(source), false)).toMatchObject({ mode: 'dialog', back: true })
     expect(recordOpening(target, cardEntry(source), true)).toMatchObject({ mode: 'panel', back: false })
   }
@@ -50,6 +50,21 @@ it('uses the target object policy for every direct entry and for linked records'
   expect(recordOpening(undefined, null, true).mode).toBe('dialog')
   expect(recordOpening(undefined, cardEntry('relation'), false).mode).toBe('dialog')
   expect(recordOpening(undefined, cardEntry('relation'), true).mode).toBe('dialog')
+})
+
+it('selects the target calendar and Kanban rules independently of direct and linked cards', () => {
+  for (const source of ['calendar', 'board'] as const) {
+    expect(recordOpening(undefined, cardEntry(source), false)).toMatchObject({ mode: 'dialog', back: true })
+    expect(recordOpening(undefined, cardEntry(source), true)).toMatchObject({ mode: 'dialog', back: true })
+  }
+  const target = {
+    openCard: 'panel', createCard: 'panel', openRelatedCard: 'dialog', createRelatedCard: 'dialog',
+    openCalendarCard: 'dialog', createCalendarCard: 'panel', openBoardCard: 'panel', createBoardCard: 'dialog',
+  } as const
+  expect(recordOpening(target, cardEntry('calendar'), false).mode).toBe('dialog')
+  expect(recordOpening(target, cardEntry('calendar'), true).mode).toBe('panel')
+  expect(recordOpening(target, cardEntry('board'), false).mode).toBe('panel')
+  expect(recordOpening(target, cardEntry('board'), true).mode).toBe('dialog')
 })
 
 it('offers only scalar totals permitted by the current schema and preserves the logical column key', () => {

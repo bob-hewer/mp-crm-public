@@ -1,6 +1,6 @@
 import { matchPath, useLocation } from 'react-router'
 import { z } from 'zod'
-import { cardDefaults, type CardSettings } from './schema'
+import { cardColumns, cardDefaults, type CardSettings } from './schema'
 
 const cardSource = z.enum(['table', 'board', 'calendar', 'taskList', 'search', 'notification', 'relation', 'direct'])
 export type ViewSource = 'table' | 'board' | 'calendar' | 'other'
@@ -15,9 +15,8 @@ const cardState = z.object({ cardSource: cardSource.or(z.literal('other')), card
 export function recordOpening(target: CardSettings | undefined, state: unknown, draft: boolean) {
   const entry = cardState.safeParse(state).data
   const origin = entry?.cardSource ?? 'direct'
-  const key = origin === 'relation'
-    ? draft ? 'createRelatedCard' : 'openRelatedCard'
-    : draft ? 'createCard' : 'openCard'
+  const column = cardColumns[origin === 'relation' || origin === 'calendar' || origin === 'board' ? origin : 'direct']
+  const key = draft ? column.createRecordCard : column.openRecord
   const mode = target?.[key] ?? cardDefaults[key]
   return { origin, mode, back: !!entry?.cardBack && (origin === 'relation' || mode === 'dialog') }
 }

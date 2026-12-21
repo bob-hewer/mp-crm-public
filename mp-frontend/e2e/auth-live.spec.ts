@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import product from '../../package.json' with { type: 'json' }
 import { openUserMenu } from './user-menu'
+import { checkCardSources } from './card-sources-live'
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? ''
 const login = process.env.MPCRM_E2E_LOGIN?.trim() ?? ''
@@ -979,4 +980,16 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
     await expect(page).toHaveURL(new URL('/login', baseURL).href)
     await expect(signIn).toBeVisible()
   }
+})
+
+// Keep installation mutations sequential, independent of the long sign-in check.
+const cardMarker = process.env.MPCRM_E2E_RECORD_MARKER
+if (cardMarker) test('task cards reopen on the selected board and in the global calendar', async ({ page }) => {
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  const profile = page.waitForResponse('**/api/web/profile')
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  expect((await profile).status()).toBe(200)
+  await checkCardSources(page, cardMarker)
 })

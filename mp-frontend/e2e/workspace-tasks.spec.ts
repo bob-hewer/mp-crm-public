@@ -1083,7 +1083,7 @@ test('task board pages continue one column, retry and preserve the neighbouring 
     personal: { revision: 1, values: { taskViews: { mine: ['board'] } } },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read', 'update'] },
+    { object: 'Task', navigation: false, serviceOnly: true, openCard: 'dialog', openBoardCard: 'panel', actions: ['read', 'update'] },
   ] } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
   const tasks = Array.from({ length: 235 }, (_, index) => ({
@@ -1142,6 +1142,7 @@ test('task board pages continue one column, retry and preserve the neighbouring 
   await expect(open.locator('header')).toContainText('Open200')
   await expect(done.locator('header')).toContainText('Completed35')
   await expect(panel.getByRole('button', { name: 'Load more' })).toHaveCount(0)
+  await expect(board.getByRole('button', { name: /^New record · / })).toHaveCount(0)
   await expectBoardFit(panel)
   await view(done).evaluate(el => { el.scrollTop = 350 })
   await expect.poll(() => scroll(done)).toBeGreaterThan(200)
@@ -1322,6 +1323,74 @@ test('a keyboard drop at a loading boundary saves the position between both neig
   await expect.poll(() => commands).toEqual([plan, plan])
   await expect(done.locator('header')).toContainText('Completed32')
   await expect(done.getByRole('heading', { level: 3 })).toContainText([/^Issue 30$/, /^Print$/, /^Issue 31$/])
+})
+
+for (const crm of [false, true]) test(`a ${crm ? 'CRM' : 'list'} task draft keeps the selected Kanban column`, async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const path = '/crm/tasks/' + (crm ? 'crm-Deal' : list)
+  const column = { boardId: folder, stageId: member, ...!crm && { listId: list } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions,
+      createCard: crm ? 'dialog' : 'panel', ...crm && { createBoardCard: 'panel' } },
+    { object: 'TaskBoard', navigation: false, serviceOnly: true, actions: ['read'] },
+    { object: 'TaskStage', navigation: false, serviceOnly: true, actions: ['read'] },
+    crm ? { object: 'Deal', label: 'Sessions', navigation: true, actions, tasksEnabled: true } :
+      { object: 'TaskList', navigation: false, serviceOnly: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...schema.fields, board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage') },
+  } }))
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: {
+    items: [{ id: folder, version: 1, values: { name: 'Production' } }],
+  } }))
+  await page.route('**/api/web/records/TaskStage/query', route => route.fulfill({ json: {
+    items: [{ id: member, version: 1, values: { name: 'Review', boardId: folder, position: 0, outcome: 'open' } }],
+  } }))
+  await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
+    items: [{ id: list, version: 1, values: { name: 'Studio', boardId: null } }],
+  } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [], total: 0 } }))
+  await page.route('**/api/web/records/Task/layouts/{compact,create}', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Task/drafts', route => route.fulfill({ json: { id: task, revision: 1, values: {} } }))
+  await page.route('**/api/web/records/Task/drafts/' + task, route => {
+    if (route.request().method() === 'PATCH') expect(route.request().postDataJSON()).toEqual({ revision: 1, values: column })
+    return route.fulfill({ json: { id: task, revision: 2, values: column } })
+  })
+  if (crm) {
+    await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+      ...shared, object: 'Deal', fields: { name: field('name') },
+    } }))
+    await page.route('**/api/web/records/Deal/query', route => route.fulfill({ json: {
+      items: [{ id: previous, version: 1, values: { name: 'Session 5' } }],
+    } }))
+    await page.route('**/api/web/records/Task/drafts/' + task + '/save', route => route.fulfill({ status: 403 }))
+  }
+  await page.goto(path)
+  const boards = page.getByRole('tab', { name: 'Boards', exact: true })
+  await boards.click()
+  const lane = page.getByRole('region', { name: 'Review', exact: true })
+  await expect(lane.getByRole('textbox', { name: 'Add task' })).toBeVisible()
+  const add = lane.getByRole('button', { name: 'New record · Review' })
+  await expect(add).toBeVisible()
+  await add.click()
+  const card = page.getByRole(crm ? 'region' : 'dialog', { name: 'Record', exact: true })
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toBeVisible()
+  if (crm) {
+    const save = card.getByRole('button', { name: 'Create record', exact: true })
+    await expect(save).toBeDisabled()
+    const owner = card.getByRole('combobox', { name: 'CRM link' })
+    await owner.click()
+    await page.getByRole('option', { name: 'Session 5' }).click()
+    const result = page.waitForResponse('**/records/Task/drafts/*/save')
+    await save.click()
+    expect((await result).request().postDataJSON()).toEqual({ revision: 2, taskContext: { object: 'Deal', id: previous } })
+    await expect(card.getByText('Session 5')).toBeVisible()
+  }
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  if (crm) await page.getByRole('dialog').getByRole('button', { name: 'Leave without saving', exact: true }).click()
+  await expect(page).toHaveURL(path)
+  await expect(boards).toHaveAttribute('aria-selected', 'true')
+  await expect(add).toBeVisible()
 })
 
 test('a task board owns its named columns, order, quick entry and terminal moves', async ({ page, iam }) => {

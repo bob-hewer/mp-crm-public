@@ -4,14 +4,14 @@
 
 The [opening policy](../../mp-frontend/src/workspace/card-navigation.ts) reads the **target** object's settings from the [authorized catalog](../../mp-backend/internal/postgres/record_capabilities.go). The [object editor](../../mp-frontend/src/workspace/BuilderSettings.tsx) offers a side panel (`panel`) and a modal dialog (`dialog`) in each cell. The following defaults apply when a value is absent.
 
-| Action | Directly | From a relation |
-| --- | --- | --- |
-| Open record | `openCard` → panel | `openRelatedCard` → dialog |
-| Create record | `createCard` → dialog | `createRelatedCard` → dialog |
+| Action | Directly | From a relation | From calendar | From Kanban |
+| --- | --- | --- | --- | --- |
+| Open record | `openCard` → panel | `openRelatedCard` → dialog | `openCalendarCard` → dialog | `openBoardCard` → dialog |
+| Create record | `createCard` → dialog | `createRelatedCard` → dialog | `createCalendarCard` → dialog | `createBoardCard` → dialog |
 
-Direct entry covers tables, lists, galleries, boards, calendars, task lists, search results, notifications, favorites and direct addresses. A relation field, tag or section uses the second column regardless of the source card's mode. These settings affect presentation only. Record and relation permissions still determine available actions. The object manager exposes the choices on instance objects and the extensible Task. Protected factory objects, including the User, Group and Role [directories](RECORD_VIEWS.md#users-and-access), retain the defaults.
+Direct entry covers tables, lists, galleries, task lists, search results, notifications, favorites and direct addresses. The global calendar and calendar tabs use the calendar column. CRM boards, pipeline boards and task boards including By assignee and Week use the Kanban column. The source view stays mounted while the card is open so that the date, column and scroll position survive closing it. A relation field, tag or section uses the second column regardless of the source card's mode. These settings affect presentation only. Record and relation permissions still determine available actions. The object manager exposes the choices on instance objects and the extensible Task. Protected factory objects, including the User, Group and Role [directories](RECORD_VIEWS.md#users-and-access), retain the defaults.
 
-The [workspace upgrade](../../mp-backend/internal/postgres/preferences.go) removes all previous shared `recordOpening.<object>` source rules, including imported ones, in the transaction that installs `card_opening_migrated`. A failure rolls back both changes. Existing objects receive the same defaults as new objects through the catalog. Later publications preserve the administrator's selections in metadata. [Legacy imports](GO_LEGACY_IMPORT.md#views-and-dashboards) skip the obsolete rules. The reader's expanded panel preference remains independent.
+The [workspace upgrade](../../mp-backend/internal/postgres/preferences.go) removes all previous shared `recordOpening.<object>` source rules, including imported ones, in the transaction that installs `card_opening_migrated`. A failure rolls back both changes. Existing objects receive the same defaults as new objects through the catalog. Later publications preserve the administrator's selections in metadata. [Legacy imports](GO_LEGACY_IMPORT.md#views-and-dashboards) skip the obsolete rules. Existing direct and relation selections survive the addition of calendar and Kanban settings. The reader's expanded panel preference remains independent.
 
 The router stores the source of the action in the history entry. Opening a URL directly uses the direct rule and closing it returns to the object's list. A dialog opened from an existing workspace route can return to that route. Saving a new record selects the viewing rule for the original source. Paging retains the current panel size and a preference refresh leaves the open editor in place.
 
