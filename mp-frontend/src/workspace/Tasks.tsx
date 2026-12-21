@@ -58,10 +58,11 @@ type Props = {
   onWeekPeriod?: (period: WeekPeriod) => void
   catalog?: CatalogItem[]; preferences?: WorkspacePreferences; createAction?: ReactNode
   createInLane?: (values: RecordValues) => void
+  createAt?: (values: RecordValues) => void
 }
 type Setup = CatalogItem & { object: typeof taskObjects[number] }
 
-export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, createAction, createInLane,
+export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, createAction, createInLane, createAt,
   weekStart = 'monday', onWeekPeriod }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const primitive = usePrimitiveLabels(i18n.locale === 'ru' ? 'ru' : 'en')
@@ -377,6 +378,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
             kanbanWidth={preferences?.values.kanbanColumnWidth} /> :
             selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
               <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={id => open(id, 'calendar')}
+                createAt={canCreate && createAt ? values => createAt({ ...initial, ...values }) : undefined}
                 calendarKey={'tasks.' + scope} taskScope={scope} options={personal.tabs.calendar} /> :
             loadState ?? <TaskGantt key={scope + selected} scope={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
               catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}

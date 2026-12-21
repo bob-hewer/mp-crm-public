@@ -598,6 +598,11 @@ func TestWebContract(t *testing.T) {
 	}
 	t.Run("browser search pagination", func(t *testing.T) {
 		fields := schemas["GroupedSearch"]["properties"].(obj)
+		page := schemas["SearchPage"]["properties"].(obj)
+		hit := page["items"].(obj)["items"].(obj)["properties"].(obj)
+		if fields["phone"] == nil || hit["snippet"] == nil || strings.Contains(dump(public.Components.Schemas["SearchPage"]), "snippet") {
+			t.Fatal("missing browser-only phone input or match snippet")
+		}
 		if fields["offset"] == nil || fields["object"] == nil || fields["group"] == nil || fields["search"] == nil || fields["tag"] == nil ||
 			schemas["SearchPage"]["properties"].(obj)["totals"] == nil || public.Components.Schemas["GroupedSearch"] != nil {
 			t.Fatal("missing browser-only grouped search contract")

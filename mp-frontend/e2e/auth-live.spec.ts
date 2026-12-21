@@ -1,7 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import product from '../../package.json' with { type: 'json' }
+import { checkSearchContacts } from './search-contacts-live'
 import { openUserMenu } from './user-menu'
 import { checkCardSources } from './card-sources-live'
+import { checkCalendarCreation } from './calendar-create-live'
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? ''
 const login = process.env.MPCRM_E2E_LOGIN?.trim() ?? ''
@@ -450,12 +452,27 @@ async function checkTaskList(page: Page, name: string) {
   await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
   await dialog.getByRole('combobox', { name: /^(Badge on the right|Бейдж справа)$/ }).click()
   await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
-  const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/workspace/preferences'))
+  const saved = page.waitForResponse(response => {
+    const request = response.request()
+    if (request.method() !== 'PUT' || !response.url().endsWith('/api/web/workspace/preferences')) return false
+    const list = request.postDataJSON().values?.['recordViews.Task']?.tabs?.list
+    return list?.listGroupBy === 'status' && list.listFields?.endBadge === 'status'
+  })
   await dialog.getByRole('button', { name: /^(Apply|Применить)$/ }).click()
-  expect((await saved).status()).toBe(200)
-  await page.reload()
-  await expect(badges).toHaveCount(2)
+  const response = await saved
+  expect(response.status()).toBe(200)
+  expect((await response.json()).personal.values['recordViews.Task'].tabs.list).toMatchObject({
+    listGroupBy: 'status', listFields: { endBadge: 'status' },
+  })
   const group = page.getByRole('region', { name: /^(Open|Открыта)$/ })
+  await expect(dialog).toBeHidden()
+  await expect(group).toContainText(name)
+  await expect(badges).toHaveCount(2)
+  await page.reload()
+  await expect(page.getByRole('tab', { name: /^(List|Список)$/, selected: true })).toBeVisible()
+  await expect(task).toBeVisible()
+  await expect(group).toContainText(name)
+  await expect(badges).toHaveCount(2)
   await group.getByRole('button', { expanded: true, name: /^(Open|Открыта) / }).click()
   await expect(task).toHaveCount(0)
   await group.getByRole('button', { expanded: false, name: /^(Open|Открыта) / }).click()
@@ -1041,6 +1058,16 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
   }
 })
 
+const contactMarker = process.env.MPCRM_E2E_RECORD_MARKER
+if (contactMarker) test('global search finds a national number in the second contact', async ({ page }) => {
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  await expect(page.getByTestId('work-area')).toBeVisible()
+  await checkSearchContacts(page, contactMarker)
+})
+
 // Only the disposable installation may change defaults shared by all accounts.
 if (process.env.MPCRM_E2E_RECORD_MARKER) test('calendar timing stays in sync across two signed-in tabs', async ({ page }) => {
   await page.goto(baseURL)
@@ -1191,4 +1218,13 @@ test('task list settings persist together on a disposable installation', async (
     await menu.getByRole('button', { name: /^(Sign out|Выйти)$/ }).click()
     expect((await logout).status()).toBe(204)
   })
+})
+
+if (cardMarker) test('calendar creation preserves local time and task placement after reload', async ({ page }) => {
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  await expect(page.getByTestId('work-area')).toBeVisible()
+  await checkCalendarCreation(page, cardMarker)
 })
