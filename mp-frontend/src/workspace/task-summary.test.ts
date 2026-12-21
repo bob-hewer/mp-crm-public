@@ -153,6 +153,12 @@ it('distinguishes namesakes, hidden assignees and unassigned tasks and restores 
   expect(columns[3].initial).toEqual({ assigneeId: null })
 })
 
+it('allows unassigned quick entry in Inbox and keeps My tasks limited to the current assignee', () => {
+  const unassigned = (scope: string) => taskSummaryLanes({ ...base, scope, group: 'assignee', rows: [] })[0]
+  expect(unassigned('inbox').initial).toEqual({ assigneeId: null })
+  expect(unassigned('mine').initial).toBeUndefined()
+})
+
 it('presets a deadline without creating a schedule only when the new task can match the scope', () => {
   const week = { ...base, rows: [], group: 'deadline' }
   expect(taskSummaryLanes(week)[6].initial).toEqual({ deadline: '2026-03-09T06:59:00Z' })

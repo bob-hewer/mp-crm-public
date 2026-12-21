@@ -255,6 +255,7 @@ async function taskReader(page: Page, peer: Page, token: string) {
   await peer.goto('/crm/tasks/all')
   await expect(peer.getByRole('button', { name: /^(Add · Personal|Добавить · Личные)$/ })).toBeVisible()
   await expect(peer.getByRole('button', { name: /^(Add · Shared|Добавить · Общие)$/ })).toHaveCount(0)
+  return subjectId as string
 }
 
 async function checkTaskMenu(page: Page, marker: string) {
@@ -280,7 +281,7 @@ async function checkTaskMenu(page: Page, marker: string) {
     return response.json()
   }
   try {
-    await taskReader(page, peer, session.csrfToken)
+    const reader = await taskReader(page, peer, session.csrfToken)
     await page.goto('/crm/tasks/all')
     const personal = 'personal-' + marker
     const common = 'shared-' + marker
@@ -317,10 +318,54 @@ async function checkTaskMenu(page: Page, marker: string) {
     await update({ folderId: null })
     await expect(button(peer, false, common)).toBeVisible()
     await expect(button(peer, false, name)).toHaveCount(0)
+    await test.step('Inbox across sessions', () => checkTaskInbox(page, peer, reader, list.id, marker))
     await test.step('Configure task search fields', () => checkSearchFields(page, peer, session.csrfToken, marker))
   } finally {
     await peer.close()
   }
+}
+
+async function checkTaskInbox(page: Page, peer: Page, reader: string, listId: string, marker: string) {
+  const session = await (await page.request.get('/api/web/iam/auth')).json()
+  const name = 'inbox-' + marker
+  const row = peer.getByRole('button', { name, exact: true })
+  const lane = (id: string) => page.locator('[data-column="' + id + '"]')
+  await Promise.all([page.goto('/crm/tasks/inbox'), peer.goto('/crm/tasks/inbox')])
+  await expect(peer.getByRole('tab', { name: /^(List|Список)$/ })).toBeVisible()
+  const entry = page.getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
+  const saved = page.waitForResponse('**/records/Task/drafts/*/save')
+  await entry.fill(name)
+  await entry.press('Enter')
+  const task = await (await saved).json()
+  await expect(row).toBeVisible()
+  await page.getByRole('tab', { name: /^(By assignee|По исполнителю)$/ }).click()
+  await expect(lane('unassigned')).toContainText(name)
+  async function update(values: object) {
+    const reply = await page.request.patch('/api/web/records/Task/' + task.id, {
+      headers: { origin: new URL(baseURL).origin, 'x-csrf-token': session.csrfToken, 'idempotency-key': crypto.randomUUID() },
+      data: { version: task.version, values },
+    })
+    expect(reply.status()).toBe(200)
+    task.version = (await reply.json()).version
+  }
+  for (const assigneeId of [reader, session.subjectId]) {
+    await update({ assigneeId })
+    await expect(lane(assigneeId)).toContainText(name)
+    await expect(lane(assigneeId).locator('header').getByText('1', { exact: true })).toBeVisible()
+    await expect(row).toBeVisible()
+  }
+  // The list is restricted to the administrator. Moving there takes the
+  // task out of both Inboxes, even for the assignee who can still open it.
+  await update({ listId })
+  await expect(row).toHaveCount(0)
+  await expect(lane(session.subjectId)).toHaveCount(0)
+  await update({ listId: null })
+  await expect(row).toBeVisible()
+  await expect(lane(session.subjectId)).toContainText(name)
+  await peer.reload()
+  await expect(row).toBeVisible()
+  await peer.getByRole('tab', { name: /^(Boards|Доски)$/ }).click()
+  await expect(peer.locator('[data-column="open"]')).toContainText(name)
 }
 
 async function checkTaskList(page: Page, name: string) {

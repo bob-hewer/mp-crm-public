@@ -29,8 +29,6 @@ func (t *recordTx) taskCRMReader(object string, member access.Membership) (metad
 	return d, ok && d.AllowsObject(object, "read")
 }
 
-// Exclude the entire branch before projecting labels, paging or counting.
-// UNION terminates even with repeated anchors or malformed legacy cycles.
 func (t *recordTx) taskCRMVisibility(args *[]any) string {
 	var unrestricted, permitted []string
 	if t.membership != nil && t.cat.AllowsResource("admin", "crm", "read", *t.membership) {
@@ -54,6 +52,12 @@ func (t *recordTx) taskCRMVisibility(args *[]any) string {
 	if len(permitted) > 0 {
 		denied = " WHERE (" + strings.Join(permitted, " OR ") + ") IS NOT TRUE"
 	}
-	return "o.id NOT IN (WITH RECURSIVE hidden(id) AS (SELECT p.task_id FROM (" + t.taskCRMPlacements() + ") p" + denied +
+	return t.excludeTaskCRMBranches(denied)
+}
+
+// Access checks exclude denied placements. Inbox excludes all placements,
+// including descendants with a hidden parent. UNION also stops legacy cycles.
+func (t *recordTx) excludeTaskCRMBranches(placementFilter string) string {
+	return "o.id NOT IN (WITH RECURSIVE hidden(id) AS (SELECT p.task_id FROM (" + t.taskCRMPlacements() + ") p" + placementFilter +
 		" UNION SELECT child.id FROM " + objectTable("Task") + " child JOIN hidden h ON h.id=child." + attr("parentTaskId") + ") SELECT id FROM hidden)"
 }
