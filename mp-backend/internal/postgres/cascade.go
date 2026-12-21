@@ -290,6 +290,13 @@ func (r *RecordRepository) PreviewLifecycleWithValues(ctx context.Context, actor
 		if err = t.applyLifecycle(plan, action); err != nil {
 			return err
 		}
+		// Previews roll back before the normal commit-time checks. A task
+		// could have acquired this type since the menu read its capabilities.
+		if action != "restore" && len(plan.versions["TaskType"]) > 0 {
+			if err = t.validateTaskGraph(false); err != nil {
+				return err
+			}
+		}
 		result = records.LifecyclePreview{Total: len(plan.all), Counts: map[string]int{}}
 		for obj, rows := range plan.versions {
 			result.Counts[obj] = len(rows)
