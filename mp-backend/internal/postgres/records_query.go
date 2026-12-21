@@ -406,10 +406,18 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 }
 
 func (t *recordTx) matchTitle(object, search string, plan *selection) (string, error) {
+	title, predicate, err := t.titleMatch(object, search, plan)
+	if err == nil {
+		plan.from += " AND " + predicate
+	}
+	return title, err
+}
+
+func (t *recordTx) titleMatch(object, search string, plan *selection) (string, string, error) {
 	var field string
 	obj := t.defs.Objects[object]
 	if json.Unmarshal(obj.Settings["titleField"], &field) != nil || !expressions.QueryEnabled(obj.Fields[field], "search") {
-		return "", records.ErrInvalid
+		return "", "", records.ErrInvalid
 	}
 	for _, a := range t.cat.Attributes(object) {
 		if a.Field != field || a.Kind != "text" || a.Storage != "column" {
@@ -417,12 +425,12 @@ func (t *recordTx) matchTitle(object, search string, plan *selection) (string, e
 		}
 		guard, err := t.queryVisibility(object, a, &plan.args)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		plan.from += " AND (" + guard + ") AND strpos(" + lowerQueryText("o."+attr(a.Key)) + ", " + lowerQueryText(addArg(&plan.args, search)) + ") > 0"
-		return field, nil
+		match := "strpos(" + lowerQueryText("o."+attr(a.Key)) + ", " + lowerQueryText(addArg(&plan.args, search)) + ") > 0"
+		return field, guarded(guard, match), nil
 	}
-	return "", records.ErrInvalid
+	return "", "", records.ErrInvalid
 }
 
 func (t *recordTx) readableTitle(object string) string {
@@ -491,12 +499,13 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 		remaining := queryPageBytes
 		offset := int64(q.Offset)
 		var filesReadable *bool // One file permission check across all searched objects.
-		for _, object := range slices.Sorted(t.cat.RecordObjects()) {
+		for _, pass := range t.searchPasses(q) {
+			object := pass.object
 			use := t.cat.ObjectUse(object)
 			if object < after.Object || !use.Visible || q.Object != "" && q.Object != object && object != "Task" {
 				continue
 			}
-			// Tags span dedicated workspaces on both transports. Browser title
+			// Tags span dedicated workspaces on both transports. Browser text
 			// search also includes tasks, while v1 excludes all service objects.
 			if use.ServiceOnly && q.Tag == "" && (object != "Task" || p.KeyID != "") {
 				continue
@@ -517,6 +526,8 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			var title string
 			if q.Tag != "" {
 				title, err = t.matchTag(object, q.Tag, &plan)
+			} else if len(pass.fields) > 0 {
+				title, err = t.matchContent(object, q.Search, pass.fields, &plan)
 			} else {
 				title, err = t.matchTitle(object, q.Search, &plan)
 			}
@@ -569,8 +580,11 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			if err != nil {
 				return err
 			}
-			for _, row := range rows {
+			for i, row := range rows {
 				item := records.SearchItem{Object: object, Row: row}
+				if len(pass.fields) > 0 {
+					item.Snippet = &plan.snippets[i]
+				}
 				data, err := json.Marshal(item)
 				if err != nil {
 					return err

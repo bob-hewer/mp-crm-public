@@ -9,7 +9,15 @@ import { ControlPortalContext, popupSurface } from '../control-portal'
 import { Modal } from '../Modal'
 import { filterRecords, searchLabels, searchTerm, type SearchRecord } from './search-data'
 
-type Match = { id: string; object: string; title: string; detail?: string }
+type Snippet = { before: string; match: string; after: string }
+type Match = { id: string; object: string; title: string; detail?: string; snippet?: Snippet }
+
+export function SearchSnippet({ before, match, after }: Snippet) {
+  return <span className="block max-w-prose text-xs wrap-anywhere whitespace-normal text-muted">
+    {before}<mark className="rounded-sm bg-amber-300/40 font-semibold text-content">{match}</mark>{after}
+  </span>
+}
+
 export type SettingMatch = { id: string; title: string; detail: string; path?: string }
 type Choice<Row> = Row | { title: string; setting: SettingMatch } | { title: string; all: true }
 
@@ -154,8 +162,11 @@ export function SearchCombobox<Row extends Match>({
       {settingsFirst && group}
       {rows.map(item =>
         <Combobox.Item key={itemKey(item)} value={item} data-search-record={item.id}
-          className={`${row} justify-between px-2!`}>
-          <span className="truncate">{item.title}</span>
+          className={`${row} justify-between px-2! ${item.snippet ? 'h-auto! items-start! py-1!' : ''}`}>
+          <span className="min-w-0">
+            <span className="block truncate">{item.title}</span>
+            {item.snippet && <SearchSnippet {...item.snippet} />}
+          </span>
           <span className="max-w-2/5 truncate text-xs text-muted">{objectLabel(item.object)}</span>
         </Combobox.Item>)}
       {!settingsFirst && group}

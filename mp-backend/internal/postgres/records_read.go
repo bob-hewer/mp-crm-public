@@ -398,6 +398,8 @@ func (t *recordTx) lifecycleSelection(object, condition string) selection {
 }
 
 type selection struct {
+	searchSnippet      string
+	snippets           []records.SearchSnippet
 	manualBoard        bool
 	liveWindow         *records.LiveWindow
 	cursorProjection   *records.Query
@@ -464,8 +466,13 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	d := t.decisions[object]
 	expr := []string{"o.id::text", "COALESCE(l.version,1)", plan.mask}
 	expr = append(expr, plan.sortKeys...)
+	deletedColumn := len(expr)
 	if plan.deletedAt != nil {
 		expr = append(expr, "l.deleted_at")
+	}
+	snippetColumn := len(expr)
+	if plan.searchSnippet != "" {
+		expr = append(expr, plan.searchSnippet)
 	}
 	offset := len(expr)
 	columns := map[string]bool{}
@@ -607,7 +614,11 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		}
 		if plan.deletedAt != nil {
 			plan.deletedAt = append(plan.deletedAt, time.Time{})
-			dest[offset-1] = &plan.deletedAt[len(plan.deletedAt)-1]
+			dest[deletedColumn] = &plan.deletedAt[len(plan.deletedAt)-1]
+		}
+		if plan.searchSnippet != "" {
+			plan.snippets = append(plan.snippets, records.SearchSnippet{})
+			dest[snippetColumn] = &plan.snippets[len(plan.snippets)-1]
 		}
 		var variant *fieldtypes.ImageVariant
 		if picture.field != "" {

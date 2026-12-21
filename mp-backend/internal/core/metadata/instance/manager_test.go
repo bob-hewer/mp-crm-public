@@ -139,7 +139,7 @@ func TestTaskFieldScopeManager(t *testing.T) {
 	want := map[string]string{
 		"/settings/openCard": `"dialog"`, "/settings/createCard": "",
 		"/settings/openRelatedCard": "", "/settings/createRelatedCard": "",
-		"/settings/taskFieldScopes": `{"note":"inbox"}`,
+		"/settings/taskFieldScopes": `{"note":"inbox"}`, "/settings/searchFields": "",
 	}
 	for _, prop := range item.Properties {
 		value, found := want[prop.Path]

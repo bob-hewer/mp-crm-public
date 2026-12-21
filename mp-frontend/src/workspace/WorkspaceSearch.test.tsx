@@ -350,3 +350,24 @@ it('clears results while keeping focus and restores keyboard focus to the menu o
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.queryByRole('combobox')).toBeNull()
 })
+
+it('highlights literal content under the title in suggestions and table rows and drops it when access changes', async () => {
+  let visible = true
+  const snippet = { before: '<b>Studio ', match: 'Berlin', after: '</b>' }
+  const { change } = await mount(() => Response.json({
+    totals: { records: visible ? 1 : 0, tasks: 0 },
+    items: visible ? [{ ...match('Album', 1), snippet }] : [],
+  }))
+  change('berlin')
+  const suggestion = await screen.findByRole('option', { name: /Album 1/ })
+  expect(suggestion.querySelector('mark')).toHaveTextContent('Berlin')
+  expect(suggestion).toHaveTextContent('<b>Studio Berlin</b>')
+  await userEvent.keyboard('{Enter}')
+  const row = await screen.findByRole('row', { name: /Album 1/ })
+  expect(row.querySelector('mark')).toHaveTextContent('Berlin')
+  expect(within(row).getByRole('link', { name: 'Album 1' })).toBeVisible()
+  expect(row).toHaveTextContent('<b>Studio Berlin</b>')
+  visible = false
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh permissions' }))
+  await waitFor(() => expect(screen.queryByText('Berlin')).toBeNull())
+})

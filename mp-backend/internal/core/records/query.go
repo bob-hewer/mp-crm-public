@@ -183,9 +183,19 @@ type SearchPage struct {
 	Items      []SearchItem  `json:"items"`
 	NextCursor string        `json:"nextCursor,omitempty"`
 }
+
+// SearchSnippet contains only literal display text. The browser supplies
+// the highlight element and never interprets record content as markup.
+type SearchSnippet struct {
+	Before string `json:"before"`
+	Match  string `json:"match"`
+	After  string `json:"after"`
+}
+
 type SearchItem struct {
-	Object string `json:"object"`
-	Row    Row    `json:"row"`
+	Snippet *SearchSnippet `json:"snippet,omitempty"`
+	Object  string         `json:"object"`
+	Row     Row            `json:"row"`
 }
 
 type QueryRepository interface {
