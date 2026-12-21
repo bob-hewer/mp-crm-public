@@ -650,10 +650,9 @@ function RecordViews(props: Props & {
           extra={options.extra} change={extra => updateSettings({ extra })} />,
       })
       displayCommands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
-      if (openLimit) displayCommands.push({ id: 'wip', label: t('boardLimit'), onClick: () => openLimit() })
     }
-    if (group || presentation === 'table') displayCommands.push({
-      id: 'colors', label: t(group ? 'boardColors' : 'tableColors'), onClick: () => show('colors'),
+    if (presentation === 'table') displayCommands.push({
+      id: 'colors', label: t('tableColors'), onClick: () => show('colors'),
     })
   }
   if (selected) {
@@ -694,7 +693,12 @@ function RecordViews(props: Props & {
         pickResources={ids => personal.pickResources(active, ids)} />
     </Suspense> :
     presentation === 'board' ? <Board {...input} {...settings} editCatalog={props.admin || canEditMetadata(workspace, 'catalogs')} fixedPipeline={!!pipeline} order={order}
-      openLimit={openLimit} decoration={decoration} updateSettings={patch => updateSettings(
+      boardSource={openLimit && group && (pipeline || options.boardPipeline || schema.pipelines?.length === 1) &&
+        <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+          <BoardWip key={options.boardPipeline} {...props} field={group} pipeline={options.boardPipeline || undefined} close={close} />
+        </Suspense>}
+      colorViews={writeDefinition ? list.items.filter(view => view.scope === 'shared') : list.items}
+      displayError={write?.error ?? personal.failure} openLimit={openLimit} decoration={decoration} updateSettings={patch => updateSettings(
         active === 'board' && patch.groupBy && patch.groupBy !== group ? { ...patch, standaloneBoard: true } : patch
       )} /> :
     presentation === 'analytics' ? <Analytics {...input} {...settings} /> : <>
@@ -757,8 +761,8 @@ function RecordViews(props: Props & {
     {directory ? <div className={panelStyle}>{panel}</div> :
       <Tabs.Panel key={rows === 'list' || rows === 'gallery' ? 'page' : active} value={active} className={panelStyle}>{panel}</Tabs.Panel>}
     {!unavailable && <>
-      {dialog === 'colors' && (group || presentation === 'table') && <RecordColors {...props} views={list.items}
-        settings={options} groupBy={group} close={close} apply={updateSettings} />}
+      {dialog === 'colors' && presentation === 'table' && <RecordColors {...props} views={list.items}
+        settings={options} close={close} apply={updateSettings} />}
       {dialog === 'privateDisplay' && <MessageDialog open dark={dark} size="md" tone="warning" onClose={close}
         title={t('viewSettingsFailed')} description={t('privateDisplay')} confirm={{ label: t('close'), onClick: close }} />}
       {dialog === 'boardUnavailable' && <MessageDialog open dark={dark} tone="warning" size="md" onClose={close}

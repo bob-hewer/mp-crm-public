@@ -68,7 +68,7 @@ it('publishes the reviewed stage limit against the authored definition without c
 
 it('clears only a board limit and keeps the individual limit', async () => {
   const { fetcher } = open()
-  const total = await screen.findByRole('textbox', { name: 'Work in progress limit' })
+  const total = await screen.findByRole('textbox', { name: 'Board limit' })
   expect(total).toHaveValue('8')
   fireEvent.change(total, { target: { value: '' } })
   fireEvent.click(screen.getByRole('button', { name: 'Preview' }))

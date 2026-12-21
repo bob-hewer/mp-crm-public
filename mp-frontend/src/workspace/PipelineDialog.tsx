@@ -63,7 +63,7 @@ function Editor({ dark, title, apply, close, remove, detail, dirty, children }: 
   </SettingsDialog>
 }
 
-export function useLimits(dark: boolean, source: { wip?: number; perAssignee?: number }, assignee?: string) {
+export function useLimits(dark: boolean, source: { wip?: number; perAssignee?: number }, assignee?: string, boardLabel?: string) {
   const { t } = usePipelineLabels(dark)
   const [wip, setWip] = useState(String(source.wip ?? ''))
   const [perAssignee, setIndividual] = useState(String(source.perAssignee ?? ''))
@@ -74,7 +74,7 @@ export function useLimits(dark: boolean, source: { wip?: number; perAssignee?: n
     valid: valid(wip) && valid(perAssignee) && !individualIssue,
     values: { wip: Number(wip) || undefined, perAssignee: Number(perAssignee) || undefined },
     controls: <div className="grid gap-3 sm:grid-cols-2">
-      <TextEntry dark={dark} label={t('wip')} required={false} value={wip} change={setWip}
+      <TextEntry dark={dark} label={boardLabel ?? t('wip')} required={false} value={wip} change={setWip}
         issue={!valid(wip) ? t('invalidLimit') : undefined} />
       <TextEntry dark={dark} label={t('perAssignee')} required={false} value={perAssignee} change={setIndividual}
         disabled={!assignee && !perAssignee} issue={individualIssue ?? (!valid(perAssignee) ? t('invalidLimit') : undefined)} />

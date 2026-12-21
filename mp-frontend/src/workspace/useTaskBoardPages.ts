@@ -58,7 +58,8 @@ async function readPrefixes(read: Read, signal: AbortSignal, previous?: Board) {
 }
 
 export function useTaskBoardPages({ scope, weekStart, csrfToken, schema, criteria }: Screen & { scope: string; weekStart: WeekStart; criteria: Criteria },
-  boardId: string | undefined, enabled: boolean, groupBy: string, extra: string[], measure?: NonNullable<ViewSettings['boardTotal']>) {
+  boardId: string | undefined, enabled: boolean, groupBy: string, extra: string[], measure?: NonNullable<ViewSettings['boardTotal']>,
+  sort?: Readonly<ViewSettings['sort']>) {
   const client = useQueryClient()
   const subject = useSubject()
   const { timeZone } = useContext(PreferencesContext)
@@ -67,7 +68,7 @@ export function useTaskBoardPages({ scope, weekStart, csrfToken, schema, criteri
   const dates = groupBy === 'deadline' ? { timeZone, weekStart, deadlineWeek: true } :
     scope === 'week' || scope === 'today' || groupBy === 'start' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
   const fields = [...new Set(['name', 'position', 'status', ...(boardId ? ['stage'] : []), ...extra])].filter(key => schema.fields[key])
-  const filter = { ...selection, ...dates, ...criteria, boardId, groupBy, measure, ...displayProjection(fields, schema), limit: 30 }
+  const filter = { ...selection, ...dates, ...criteria, boardId, groupBy, measure, sort, ...displayProjection(fields, schema), limit: 30 }
   const queryKey = ['crm', 'task-workspace', subject, scope, 'board', schema.revision, filter]
   const read: Read = async (signal, column) => boardPage.parse(await request('tasks/query', {
     method: 'POST', csrfToken, body: { ...filter, column: column?.id, offset: column?.nextOffset ?? 0,

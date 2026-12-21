@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -43,9 +44,16 @@ function mount(View: typeof Board, handler: (body: object) => unknown, extra: Pa
   const fetcher = vi.fn(async (_: string, init: RequestInit) => Response.json(await handler(JSON.parse(String(init.body)))))
   vi.stubGlobal('fetch', fetcher)
   const open = vi.fn()
+  function InteractiveBoard() {
+    const [options, setOptions] = useState(extra.options)
+    return <View {...props} open={open} {...extra} options={options} updateSettings={extra.updateSettings && (patch => {
+      extra.updateSettings?.(patch)
+      setOptions(current => ({ ...current, ...patch }))
+    })} />
+  }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Asia/Colombo' }}>
-      <View {...props} open={open} {...extra} />
+      <InteractiveBoard />
     </PreferencesContext.Provider>
   </QueryClientProvider></I18nProvider>)
   return { fetcher, open }
@@ -123,8 +131,9 @@ it('clears field-specific settings when choosing an extensible catalog and saves
   await user.keyboard('{Escape}')
   await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
   expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
-    groupBy: 'channel', hidden: [], laneOrder: [], createInOptions: ['Online'],
+    groupBy: 'channel', hidden: [], laneOrder: [], createInOptions: [],
   }))
+  expect(updateSettings).toHaveBeenLastCalledWith({ groupBy: 'channel', createInOptions: ['Online'] })
   expect(updateSettings.mock.calls[0][0]).not.toHaveProperty('extra')
 })
 
