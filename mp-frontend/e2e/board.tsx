@@ -20,7 +20,7 @@ function Board() {
   const [columns, setColumns] = useState(() => [lane('Open', 2000), lane('Review', 2000), lane('Ready', 0), lane('Done', 1)])
   const [expanded, expand] = useState(false)
   const [open, ...others] = columns
-  const summary = <span className="inline-flex gap-2">
+  const actions = <span className="inline-flex gap-2">
     <button onClick={() => expand(true)}>Resize</button>
     <button onClick={() => {
       const records = [...open.records]
@@ -29,7 +29,7 @@ function Board() {
     }}>Refresh</button>
   </span>
   const [loaded, setLoaded] = useState<Record<string, number>>({})
-  const lanes = [{ ...open, summary }, ...others]
+  const lanes = [{ ...open, actions }, ...others]
   const paged = new URLSearchParams(location.search).has('pages')
   const visible = paged ? lanes.map(column => {
     const total = column.records.length

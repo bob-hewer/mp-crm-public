@@ -9,7 +9,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { buttonPalettes, type Tone } from '../ui/order-theme'
 import { ToneRow } from '../ui/TonePicker'
-import { Choice, Toggle } from './BuilderFields'
+import { Choice } from './BuilderFields'
 import type { Lane } from './board-model'
 import { catalogWrite } from './catalog-updates'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
@@ -99,8 +99,7 @@ export function useColumnColors({ dark, csrfToken, schema }: Screen, field?: Fie
 
 export type ColumnColorEditor = ReturnType<typeof useColumnColors>['editor']
 
-export function laneAppearance(lane: Lane, enabled = true, editor?: ColumnColorEditor) {
-  if (!enabled) return {}
+export function laneAppearance(lane: Lane, editor?: ColumnColorEditor) {
   const color = colorAccent(lane.color) ?? 'var(--color-slate-500)'
   const key = lane.value
   if (!editor || key === null || !editor.keys.has(key)) return { color }
@@ -122,7 +121,6 @@ export function RecordColors({ dark, schema, views, settings, groupBy, close, ap
   const enums = enumColors(schema)
   const [field, selectField] = useState(initial?.mode === 'field' ? initial.field : enums[0])
   const [rules, setRules] = useState(initial?.mode === 'rules' ? initial.rules : [])
-  const [columns, setColumns] = useState(settings.colorColumns ?? schema.views?.kanbanColorColumns ?? true)
   const available = useMemo(() => views.filter(view => view.filter && !colorPlan(schema, [view],
     { mode: 'rules', rules: [{ view: view.id, tone: defaultTone }] }).invalid), [schema, views])
   const choices = available.map(view => view.id)
@@ -137,7 +135,7 @@ export function RecordColors({ dark, schema, views, settings, groupBy, close, ap
   }
   function save() {
     const colors: ColorSettings = mode === 'field' ? { mode, field } : mode === 'rules' ? { mode, rules } : { mode }
-    apply(groupBy ? { boardColors: colors, groupBy, colorColumns: columns } : { tableColors: colors })
+    apply(groupBy ? { boardColors: colors, groupBy } : { tableColors: colors })
     close()
   }
   return <Modal open onClose={close} title={title}>
@@ -145,7 +143,6 @@ export function RecordColors({ dark, schema, views, settings, groupBy, close, ap
       <div className="flex max-h-[90dvh] w-[min(34rem,94vw)] max-w-full flex-col gap-3 p-3">
         <h2 className="font-semibold">{title}</h2>
         <div className="grid min-h-0 grid-cols-1 gap-3 overflow-auto p-1">
-          {groupBy && <Toggle dark={dark} label={t('colorColumns')} checked={columns} change={setColumns} />}
           <Choice dark={dark} label={t(groupBy ? 'cardColor' : 'rowColor')} items={['none', 'field', 'rules']}
             value={mode} display={key => t('color.' + key)}
             change={key => setMode(key === 'field' || key === 'rules' ? key : 'none')} />
