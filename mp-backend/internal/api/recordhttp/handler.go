@@ -535,20 +535,21 @@ func emptyBody(r *http.Request) bool {
 	return n == 0 && errors.Is(err, io.EOF)
 }
 
-func recordPagination(q url.Values) (limit, offset int, valid bool) {
-	read := func(key string, fallback int) (int, bool) {
-		values, found := q[key]
-		if !found {
-			return fallback, true
-		}
-		if len(values) != 1 {
-			return 0, false
-		}
-		n, err := strconv.Atoi(values[0])
-		return n, err == nil && values[0] == strconv.Itoa(n)
+func paginationInt(q url.Values, key string, fallback int) (int, bool) {
+	values, found := q[key]
+	if !found {
+		return fallback, true
 	}
-	limit, validLimit := read("limit", records.DefaultPageSize)
-	offset, validOffset := read("offset", 0)
+	if len(values) != 1 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(values[0])
+	return n, err == nil && values[0] == strconv.Itoa(n)
+}
+
+func recordPagination(q url.Values) (limit, offset int, valid bool) {
+	limit, validLimit := paginationInt(q, "limit", records.DefaultPageSize)
+	offset, validOffset := paginationInt(q, "offset", 0)
 	return limit, offset, validLimit && validOffset && limit >= 1 && limit <= records.MaxRequestRecords && offset >= 0 && offset <= 1<<31-1
 }
 
