@@ -65,6 +65,10 @@ export const test = base.extend<{ iam: BrowserIAM }>({
           expect(iam.state).toBe('authenticated')
           await route.fulfill({ json: { items: [] } })
           break
+        case 'GET /api/web/records/Task/views':
+          expect(iam.state).toBe('authenticated')
+          await route.fulfill({ json: { items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false } })
+          break
         case 'GET /api/web/records':
           expect(iam.state).toBe('authenticated')
           await route.fulfill({ json: { revision: 'fixture', items: [] } })

@@ -130,7 +130,8 @@ it('keeps Inbox, task lists and CRM scopes independent in filters, paging and mo
   const inbox = { ...taskCalendarSource(task, 'inbox')!, label: 'Inbox' }
   expect(taskCalendarSource({ ...task, fields: { start: task.fields.start } }, id)).toBeUndefined()
   const list = { ...taskCalendarSource(task, id)!, label: 'List' }
-  const crm = { ...taskCalendarSource(task, 'crm-Order')!, label: 'Orders' }
+  const criteria = { filter: { field: 'allDay', op: 'eq', value: true }, search: 'Private' }
+  const crm = { ...taskCalendarSource(task, 'crm-Order')!, label: 'Orders', criteria }
   const sources = [list, source, crm, inbox]
   const calls: object[] = []
   const values = { name: 'Private', start: '2026-03-08T00:00:00Z', duration: 86400, allDay: true }
@@ -151,8 +152,8 @@ it('keeps Inbox, task lists and CRM scopes independent in filters, paging and mo
   const span = { from: range.start.toISOString(), to: range.end.toISOString(), limit: 50,
     fields: ['start', 'end', 'duration', 'allDay', 'name'] }
   expect(calls).toEqual([{ scope: 'list', id, offset: 0, ...span },
-    { scope: 'crm', object: 'Order', offset: 0, ...span }, { scope: 'inbox', offset: 0, ...span },
-    { scope: 'crm', object: 'Order', offset: 1, ...span }])
+    { scope: 'crm', object: 'Order', offset: 0, ...criteria, ...span }, { scope: 'inbox', offset: 0, ...span },
+    { scope: 'crm', object: 'Order', offset: 1, ...criteria, ...span }])
   expect(second.scope).toEqual(first.scope)
   const entries = workspaceEntries(sources, [first, second], 'UTC')
   expect(entries).toHaveLength(2)

@@ -14,7 +14,7 @@ import (
 var _ tasks.Repository = (*RecordRepository)(nil)
 
 func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal, q tasks.Query) (tasks.Page, error) {
-	if !q.Valid() {
+	if !q.Valid() || q.Search != "" && !validSearch(q.Search) {
 		return tasks.Page{}, records.ErrInvalid
 	}
 	if q.Limit == 0 {
@@ -26,6 +26,7 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 			return err
 		}
 		query := records.Query{
+			Filter: q.Filter, Search: q.Search,
 			Fields: q.Fields, RelatedFields: q.RelatedFields,
 			IncludeAvatar: q.IncludeAvatar, IncludeCover: q.IncludeCover,
 			Limit: q.Limit, LiveOffset: q.Offset, IncludeTotal: q.IncludeTotal,

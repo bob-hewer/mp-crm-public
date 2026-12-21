@@ -1,9 +1,8 @@
 import { Tabs } from '@base-ui/react/tabs'
-import { IconFilter, IconSearch, IconSortAscending, IconTable } from '@tabler/icons-react'
+import { IconTable } from '@tabler/icons-react'
 import { createContext, useCallback, useContext, useRef, type ReactNode, type RefObject } from 'react'
 import { z } from 'zod'
-import { ButtonControl } from '../ui/ActionControls'
-import { ControlGroup } from '../ui/ControlGroup'
+import { ViewQueryToolbar } from './ViewQueryToolbar'
 import { ExchangeActions } from '../ui/shell/ShellActions'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { DirectoryToolbar } from './SettingsTabs'
@@ -55,26 +54,6 @@ export function TableSurface({ children }: { children: ReactNode }) {
   </div>
 }
 
-export function ViewQueryActions({ dark, filterActive, sortable, open, search }: {
-  search?: ReactNode
-  dark: boolean
-  filterActive?: boolean
-  sortable: boolean
-  open?: (dialog: 'filter' | 'sort') => void
-}) {
-  const { t, action } = useLabels(dark)
-  const appearance = { ...action, variant: 'subtle' } as const
-  return <div className="min-w-0 max-w-full has-[[data-shell=search]]:min-w-[min(100%,11rem)] @max-[36rem]:has-[[data-shell=search]]:basis-full">
-    <ControlGroup label={t('views')} appearance={appearance} growIndex={0}>
-      {search ?? <ButtonControl label={t('search')} iconOnly leading={<IconSearch />} appearance={appearance} />}
-      <ButtonControl label={t(filterActive ? 'filterActive' : 'filter')} iconOnly leading={<IconFilter />} appearance={appearance}
-        onClick={() => open?.('filter')} />
-      {sortable && <ButtonControl label={t('sortOrder')} iconOnly leading={<IconSortAscending />} appearance={appearance}
-        onClick={() => open?.('sort')} />}
-    </ControlGroup>
-  </div>
-}
-
 // Every record list offers Table. Keep the toolbar inert until this object's
 // schema and saved views determine the selection, columns and available commands.
 export function PendingRecordList({ createAction, item, schema, admin, dark }: {
@@ -86,7 +65,6 @@ export function PendingRecordList({ createAction, item, schema, admin, dark }: {
   const exchange = item.object !== 'User' && !view.startsWith('pipeline:') && !['calendar', 'board', 'analytics'].includes(view)
   const canImport = item.actions.includes('create') && (!schema || admin || Object.values(schema.fields).some(field => field.create))
   const actions = <>
-    <ViewQueryActions dark={dark} sortable={exchange} />
     {exchange && <ExchangeActions t={labels} dark={dark} pending canImport={canImport} />}
     {createAction}
   </>
@@ -97,6 +75,7 @@ export function PendingRecordList({ createAction, item, schema, admin, dark }: {
       <ViewTabList barRef={barRef} data-shell="views" variant="subtle-pill" dark={dark} label={t('views')} endActions={actions}>
         <ViewTab value="table" name={t('table')} icon={IconTable} active />
       </ViewTabList>
+      <ViewQueryToolbar dark={dark} />
     </Tabs.Root>}
     <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">
       <TableSurface>

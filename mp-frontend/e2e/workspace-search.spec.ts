@@ -56,8 +56,9 @@ test('local search filters only the live list while sidebar search previews all 
   await page.route('**/api/web/records/Artist/schema', route => route.fulfill({ status: 404, json: { error: 'not_found' } }))
   await page.goto('/crm/Album')
   const views = page.locator('[data-shell=views]')
-  const trigger = views.getByRole('button', { name: 'Search', exact: true })
-  const search = views.locator('[data-shell=search]')
+  const group = page.getByRole('group', { name: 'Filters and search' })
+  const trigger = group.getByRole('button', { name: 'Search', exact: true })
+  const search = group.locator('[data-shell=search]')
   const box = search.getByRole('textbox', { name: 'Search', exact: true })
   const list = page.getByRole('listbox', { name: 'Search' })
   const menu = page.locator('[data-shell=menu]')
@@ -65,10 +66,14 @@ test('local search filters only the live list while sidebar search previews all 
   const global = menu.getByRole('button', { name: 'Global search' })
   const window = page.getByRole('dialog', { name: 'Global search' })
   const input = window.getByRole('combobox', { name: 'Search' })
-  const group = views.locator('[data-control-group]').filter({ has: page.getByRole('button', { name: /Filter/ }) })
+  const filter = group.getByRole('button', { name: 'Filters' })
+  await expect(filter).toHaveText('Filters')
+  await expect(group.getByRole('button')).toHaveCount(2)
   const before = (await group.boundingBox())!
-  const filter = group.getByRole('button', { name: /Filter/ })
+  const tabs = (await views.boundingBox())!
+  expect(before.y).toBeGreaterThanOrEqual(tabs.y + tabs.height)
   const filterPosition = await filter.boundingBox()
+  expect(filterPosition!.x).toBeLessThan((await trigger.boundingBox())!.x)
   const motion = await group.evaluateHandle(element => {
     const widths: string[] = []
     element.addEventListener('transitionrun', event => {
@@ -79,7 +84,7 @@ test('local search filters only the live list while sidebar search previews all 
   await trigger.click()
   await expect(box).toBeFocused()
   await expect(list).toBeHidden()
-  await expect(search).toHaveCSS('width', '440px')
+  await expect(search).toHaveCSS('width', '256px')
   expect(await motion.jsonValue()).toContain('width')
   expect(await filter.boundingBox()).toEqual(filterPosition)
   expect((await group.boundingBox())!.height).toEqual(before.height)
@@ -544,7 +549,7 @@ test('return from a global result restores the scrolled view, local query and sa
   await expect(card).toHaveCount(0)
   await expect(area.getByRole('tab', { selected: true })).toHaveAccessibleName('New orders')
   await expect(local).toHaveValue('Order')
-  await expect(area.getByRole('button', { name: 'Filter applied' })).toBeVisible()
+  await expect(area.getByRole('button', { name: 'Filters' })).toHaveAccessibleDescription('Filter applied')
   await expect.poll(position).toBe(350)
   expect(searches.every(value => value === 'Order')).toBe(true)
   narrowed = true

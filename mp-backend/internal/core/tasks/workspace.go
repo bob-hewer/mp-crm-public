@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 )
 
 type Query struct {
+	Filter        json.RawMessage       `json:"filter,omitempty"`
+	Search        string                `json:"search,omitempty"`
 	Fields        []string              `json:"fields,omitempty"`
 	RelatedFields []string              `json:"relatedFields,omitempty"`
 	IncludeAvatar *bool                 `json:"includeAvatar,omitempty"`

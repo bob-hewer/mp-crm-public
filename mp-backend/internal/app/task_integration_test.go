@@ -181,6 +181,18 @@ func testTaskColumnPages(t *testing.T, web, other recordHTTPFixture) {
 			t.Fatal("wrong column totals", col)
 		}
 	}
+	// The search matches both Review and Publish. Only Review is open,
+	// and it falls beyond the first unfiltered page of that column.
+	query["search"] = "i"
+	query["filter"] = body{"field": "status", "op": "eq", "value": "open"}
+	var filtered board
+	web.call("POST", endpoint, query, 200, &filtered)
+	if len(filtered.Items) != 1 || filtered.Items[0].ID != last.ID || len(filtered.Columns) != 1 ||
+		filtered.Columns[0].ID != "open" || filtered.Columns[0].Total != 1 || filtered.Columns[0].Aggregate != "30" || filtered.Columns[0].NextOffset != nil {
+		t.Fatal("search and filter must narrow the list before counting and paging", filtered)
+	}
+	delete(query, "search")
+	delete(query, "filter")
 	query["column"], query["offset"] = "open", 1
 	var next board
 	web.call("POST", endpoint, query, 200, &next)
