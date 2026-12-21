@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import type { Definition, Step } from '../src/workspace/workflow-model'
 import { expect, test } from './iam'
 import { expectDanger } from './danger'
 import { id as orderId, workspaceRoutes } from './workspace-fixture'
@@ -2088,63 +2089,75 @@ test('a direct HTTPS step saves only the request for the approved origin', async
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
-test('HTTP steps retain selected fields, changes and raw substitutions across reloads', async ({ page, iam }) => {
-  iam.state = 'authenticated'
-  iam.canManageTheme = true
-  await page.setViewportSize({ width: 1760, height: 980 })
-  await configureOrders(page)
-  const origin = 'https://receiver.example.org'
-  const http = { method: 'POST', origin, url: { literal: '/orders' } }
-  let revision = 1
-  let definition = { label: 'Send order', object, scope: 'record', trigger: { events: ['update'] },
-    start: 'send', nodes: { send: { kind: 'http', http, next: 'end' }, end: { kind: 'end' } } }
-  await page.route('**/api/web/admin/workflows/http-origins', route => route.fulfill({ json: { origins: [origin] } }))
-  await page.route('**/api/web/admin/workflows/ship', route => {
-    if (route.request().method() === 'PUT') {
-      definition = route.request().postDataJSON().definition
-      revision++
+const requestBodies = {
+  'No body': {},
+  'Selected fields (JSON)': { bodyMode: 'fields', bodyFields: ['name'], batchSize: 15 },
+  'Changes only (JSON)': { bodyMode: 'changes' },
+  'Custom body': { bodyMode: 'raw', rawBody: '{{context.id}}' },
+} satisfies Record<string, Step['http']>
+
+for (const [from, to] of [
+  ['No body', 'Selected fields (JSON)'],
+  ['Selected fields (JSON)', 'Changes only (JSON)'],
+  ['Changes only (JSON)', 'Custom body'],
+] as const) {
+  test(`an HTTP step switches from ${from} to ${to} and retains the new body after reload`, async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    iam.canManageTheme = true
+    await page.setViewportSize({ width: 1760, height: 980 })
+    await configureOrders(page)
+    const origin = 'https://receiver.example.org'
+    const http = { method: 'POST', origin, url: { literal: '/orders' } } as const
+    const initial: Definition = { label: 'Send order', object, scope: 'record', trigger: { events: ['update'] },
+      start: 'send', nodes: { send: { kind: 'http', http: { ...http, ...requestBodies[from] }, next: 'end' }, end: { kind: 'end' } } }
+    let saved: Definition | undefined
+    await page.route('**/api/web/admin/workflows/http-origins', route => route.fulfill({ json: { origins: [origin] } }))
+    await page.route('**/api/web/admin/workflows/ship', route => {
+      if (route.request().method() === 'PUT') saved = route.request().postDataJSON().definition
+      return route.fulfill({ json: { definition: saved ?? initial, revision: saved ? 2 : 1, published: 0 } })
+    })
+    await page.goto('/crm/workflows/ship')
+    const body = page.getByRole('combobox', { name: 'Request body' })
+    const batch = page.getByRole('switch', { name: 'Batch delivery' })
+    const size = page.getByRole('textbox', { name: 'Batch size' })
+    const field = page.getByRole('button', { name: /^Remove name$/i })
+    await expect(body).toContainText(from)
+    if (from === 'Selected fields (JSON)') {
+      await expect(size).toHaveValue('15')
+      await batch.click()
+      await expect(size).toHaveCount(0)
+      await expect(field).toBeVisible()
     }
-    return route.fulfill({ json: { definition, revision, published: 0 } })
-  })
-  await page.goto('/crm/workflows/ship')
-  const body = page.getByRole('combobox', { name: 'Request body' })
-  async function choose(mode: string) {
     await body.click()
-    await page.getByRole('option', { name: mode, exact: true }).click()
-  }
-  async function reopen(mode: string, options: object) {
+    await page.getByRole('option', { name: to, exact: true }).click()
+    if (to === 'Selected fields (JSON)') {
+      await page.getByRole('combobox', { name: 'Fields to send' }).click()
+      await page.getByRole('option', { name: /^name$/i }).click()
+      await page.keyboard.press('Escape')
+      await expect(batch).not.toBeChecked()
+      await expect(size).toHaveCount(0)
+      await batch.click()
+      await size.fill('15')
+      await expect(page.getByRole('switch', { name: 'Rate limit' })).not.toBeChecked()
+    } else if (to === 'Custom body') {
+      const insert = page.getByRole('button', { name: 'Insert into body' })
+      await expect(insert).toBeEnabled({ timeout: 15_000 })
+      await insert.click()
+      await page.getByRole('menuitem', { name: 'Record ID', exact: true }).click()
+    }
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByText('Draft saved')).toBeVisible()
-    expect(definition.nodes.send.http).toEqual({ ...http, ...options })
+    expect(saved?.nodes.send.http).toEqual({ ...http, ...requestBodies[to] })
     await page.reload()
-    await expect(body).toContainText(mode)
-  }
-  await choose('Selected fields (JSON)')
-  await page.getByRole('combobox', { name: 'Fields to send' }).click()
-  await page.getByRole('option', { name: /^name$/i }).click()
-  await page.keyboard.press('Escape')
-  const batch = page.getByRole('switch', { name: 'Batch delivery' })
-  const size = page.getByRole('textbox', { name: 'Batch size' })
-  await expect(batch).not.toBeChecked()
-  await expect(size).toHaveCount(0)
-  await batch.click()
-  await size.fill('15')
-  await expect(page.getByRole('switch', { name: 'Rate limit' })).not.toBeChecked()
-  await reopen('Selected fields (JSON)', { bodyMode: 'fields', bodyFields: ['name'], batchSize: 15 })
-  await expect(size).toHaveValue('15')
-  await batch.click()
-  await expect(size).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /^Remove name$/i })).toBeVisible()
-  await choose('Changes only (JSON)')
-  await reopen('Changes only (JSON)', { bodyMode: 'changes' })
-  await choose('Custom body')
-  const insert = page.getByRole('button', { name: 'Insert into body' })
-  await expect(insert).toBeEnabled({ timeout: 15_000 })
-  await insert.click()
-  await page.getByRole('menuitem', { name: 'Record ID', exact: true }).click()
-  await reopen('Custom body', { bodyMode: 'raw', rawBody: '{{context.id}}' })
-  await expect(page.getByText('Record ID', { exact: true })).toBeVisible()
-})
+    await expect(body).toContainText(to)
+    if (to === 'Selected fields (JSON)') {
+      await expect(size).toHaveValue('15')
+      await expect(field).toBeVisible()
+    } else if (to === 'Custom body') {
+      await expect(page.getByText('Record ID', { exact: true })).toBeVisible()
+    }
+  })
+}
 
 test('a parallel split with independent exits needs no join and confirms removing its steps', async ({ page, iam }) => {
   iam.state = 'authenticated'
