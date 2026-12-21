@@ -458,7 +458,8 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 		q.Limit = records.DefaultPageSize
 	}
 	if q.Limit < 1 || q.Limit > records.MaxRequestRecords ||
-		q.Tag == "" && (!validSearch(q.Search) || q.Cursor != "") ||
+		!q.ValidPage(p.KeyID == "") ||
+		q.Tag == "" && !validSearch(q.Search) ||
 		q.Tag != "" && (q.Search != "" || !records.ValidSearchTag(q.Tag, p.KeyID != "")) {
 		return records.SearchPage{}, records.ErrInvalid
 	}
@@ -470,7 +471,9 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 		limit := q.Limit
 		var order queryOrder
 		var after queryPosition
-		if q.Tag != "" {
+		if q.Group != "" {
+			page.Totals = &records.SearchTotals{}
+		} else if q.Tag != "" {
 			// Look ahead across object boundaries to avoid a spurious final page.
 			limit++
 			shape := q
@@ -486,10 +489,11 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			}
 		}
 		remaining := queryPageBytes
+		offset := int64(q.Offset)
 		var filesReadable *bool // One file permission check across all searched objects.
 		for _, object := range slices.Sorted(t.cat.RecordObjects()) {
 			use := t.cat.ObjectUse(object)
-			if object < after.Object || !use.Visible {
+			if object < after.Object || !use.Visible || q.Object != "" && q.Object != object && object != "Task" {
 				continue
 			}
 			// Tags span dedicated workspaces on both transports. Browser title
@@ -526,10 +530,39 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			if title != "" {
 				plan.fields[title] = true
 			}
+			if page.Totals != nil {
+				// Count using the exact predicate used for projection, before the
+				// page boundary, including scopes on the matching attribute.
+				var count int64
+				if err := t.QueryRow(ctx, "SELECT count(*)"+plan.tables+plan.from, plan.args...).Scan(&count); err != nil {
+					return err
+				}
+				group := "records"
+				if object == "Task" {
+					group = "tasks"
+					page.Totals.Tasks += count
+				} else {
+					page.Totals.Records += count
+				}
+				if q.Group != "all" && q.Group != group || len(page.Items) == limit || remaining == 0 {
+					continue
+				}
+				if count <= offset {
+					offset -= count
+					continue
+				}
+				if q.Group != "all" {
+					plan.fields["updatedAt"] = true
+				}
+			}
 			if object == after.Object {
 				plan.from += " AND o.id > " + addArg(&plan.args, after.ID)
 			}
 			plan.from += " ORDER BY o.id LIMIT " + addArg(&plan.args, limit-len(page.Items))
+			if offset > 0 {
+				plan.from += " OFFSET " + addArg(&plan.args, offset)
+				offset = 0
+			}
 			plan.filesReadable = filesReadable
 			rows, err := t.loadSelection(object, &plan, false)
 			filesReadable = plan.filesReadable
@@ -542,10 +575,15 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 				if err != nil {
 					return err
 				}
-				if q.Tag != "" && len(page.Items) > 0 && (len(page.Items) == q.Limit || len(data) > remaining) {
+				if q.Tag != "" && page.Totals == nil && len(page.Items) > 0 && (len(page.Items) == q.Limit || len(data) > remaining) {
 					last := page.Items[len(page.Items)-1]
 					page.NextCursor, err = order.encode(queryPosition{Object: last.Object, ID: last.Row.ID})
 					return err
+				}
+				if page.Totals != nil && len(page.Items) > 0 && len(data) > remaining {
+					// Keep counting later objects even when this page is full.
+					remaining = 0
+					break
 				}
 				remaining -= len(data)
 				if remaining < 0 {
@@ -553,7 +591,7 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 				}
 				page.Items = append(page.Items, item)
 			}
-			if len(page.Items) == limit {
+			if page.Totals == nil && len(page.Items) == limit {
 				break
 			}
 		}

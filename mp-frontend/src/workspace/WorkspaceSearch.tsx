@@ -2,8 +2,8 @@ import { useLingui } from '@lingui/react'
 import { IconRefresh, IconSearch, IconTag } from '@tabler/icons-react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
-import { searchRecordPage, searchRecords, type RecordProjection } from '../records'
+import { Link, useLocation, useNavigate } from 'react-router'
+import { searchRecordPage } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { ComboboxControl } from '../ui/ChoiceControls'
 import { tagLabel } from '../ui/catalog-model'
@@ -12,9 +12,10 @@ import { RecordTable } from '../ui/records/RecordTable'
 import { textClasses } from '../ui/typography'
 import { SearchCombobox, SearchDialog, useSearchInput, type SettingMatch } from '../ui/shell/ShellSearch'
 import { searchLabels, searchTerm } from '../ui/shell/search-data'
+import { SearchResultsPage, initialSearch, searchMatch, searchRecordPath, type SearchSelection } from './SearchResultsPage'
 import { useAppearanceLabels } from './appearance-labels'
 import { useShellLabels } from '../ui/shell/shell-labels'
-import { filterSettings, settingMatches, type Settings, type SettingResults } from './settings-search'
+import { filterSettings, settingMatches, type Settings } from './settings-search'
 import { usePersonalLabels } from './Personal'
 import { useLinkedCard } from './card-navigation'
 import { quiet, useSubject, type Screen } from './runtime'
@@ -23,6 +24,7 @@ import type { CatalogItem } from './schema'
 
 type Workspace = Pick<Screen, 'dark' | 'csrfToken'> & {
   items: CatalogItem[]
+  aclRevision?: number
 }
 type Props = Workspace & {
   settings?: Settings
@@ -34,45 +36,57 @@ export const TagSearchContext = createContext<((id: string, label: string) => vo
 export function useWorkspaceSearch(props: Props) {
   const { locale, t, action } = usePersonalLabels(props.dark)
   const labels = searchLabels(locale)
-  const [target, setTarget] = useState<'global' | 'tags' | TagFilter | Selection>()
+  const [target, setTarget] = useState<'global' | 'tags' | TagFilter>()
+  const navigate = useNavigate()
+  const { state } = useLocation()
+  // Keep search input and viewport positions in this signed-in workspace.
+  // Router entries and nested card trails carry only the lookup key.
+  const [history, remember] = useState(() => new Map<string, SearchSelection>())
+  const key = state?.cardTrail?.[0]?.searchEntry ?? state?.searchEntry
+  const selection = history.get(key)
   const close = () => setTarget(undefined)
+  function show(query: Selection) {
+    const searchEntry = crypto.randomUUID()
+    close()
+    const leave = props.requestLeave ?? (proceed => proceed())
+    leave(() => {
+      remember(previous => new Map(previous).set(searchEntry, initialSearch(query.search)))
+      void navigate('/crm/search', { state: { searchEntry } })
+    })
+  }
+  const settings = useSettingResults(props.settings, selection?.search, props.dark)
+  const results = selection && <SearchResultsPage covered={!!state?.cardTrail} key={key} {...props} found={settings} selection={selection}
+    change={next => remember(previous => new Map(previous).set(key, next))} />
   const searchTag = (id: string, label: string) => setTarget({ id, label })
   const search = {
     label: labels('global'), open: () => setTarget('global'),
     field: <>
-      <WorkspaceSearch {...props} sidebar close={close} show={setTarget} />
+      <WorkspaceSearch {...props} sidebar initial={state?.cardTrail ? undefined : selection?.search} close={close} show={show} />
       <ButtonControl iconOnly label={labels('byTag')} appearance={{ ...action, size: 'sm' }} leading={<IconTag />}
         onClick={() => setTarget('tags')} />
     </>,
   }
   const title = !target || typeof target === 'string' ? search.label :
-    'search' in target ? labels('all') + ' · ' + target.search : t('tagged') + ' · ' + target.label
+    t('tagged') + ' · ' + target.label
   const actions = typeof target === 'string' && <ButtonControl appearance={action}
     leading={target === 'global' ? <IconTag /> : <IconSearch />}
     label={labels(target === 'global' ? 'byTag' : 'byTitle')}
     onClick={() => setTarget(target === 'global' ? 'tags' : 'global')} />
   const dialog = target && <SearchDialog dark={props.dark} locale={locale} title={title} close={close} actions={actions}>
     {target === 'tags' ? <TagPicker dark={props.dark} select={searchTag} /> :
-      typeof target === 'object' && 'id' in target ? <TagResults {...props} tag={target} close={close} /> :
-      <WorkspaceSearch {...props} close={close} show={setTarget}
-        selection={target === 'global' ? undefined : target.search} />}
+      typeof target === 'object' ? <TagResults {...props} tag={target} close={close} /> :
+      <WorkspaceSearch {...props} close={close} show={show} />}
   </SearchDialog>
-  return { search, searchTag, dialog }
+  return { search, searchTag, dialog, results }
 }
 
 export function useTagSearch() {
   return useContext(TagSearchContext)
 }
 
-type Match = { object: string; id: string; title: string }
+type Match = ReturnType<typeof searchMatch>
 type Selection = { search: string }
 const limit = 200
-const path = ({ object, id }: Match) => '/crm/' + object + '/record/' + id
-
-function match({ object, id, values }: RecordProjection): Match {
-  const title = Object.values(values)[0]
-  return { object, id, title: typeof title === 'string' && title || id }
-}
 
 function useObjectLabel(items: CatalogItem[]) {
   return useMemo(() => {
@@ -103,18 +117,18 @@ function TagPicker({ dark, select }: { dark: boolean; select: (id: string, label
     onValueChange={key => { if (key) select(key, names.get(key) ?? key) }} />
 }
 
-function TagResults({ dark, csrfToken, items, tag, close }: Workspace & { tag: TagFilter; close: () => void }) {
+function TagResults({ dark, csrfToken, items, aclRevision, tag, close }: Workspace & { tag: TagFilter; close: () => void }) {
   const { t, action, problem } = usePersonalLabels(dark)
   const objectLabel = useObjectLabel(items)
   const subject = useSubject()
   const results = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'search', subject, { tag: tag.id }], initialPageParam: '',
+    ...quiet, queryKey: ['crm', 'search', subject, aclRevision, { tag: tag.id }], initialPageParam: '',
     queryFn: ({ pageParam, signal }) => searchRecordPage({
       tag: tag.id, cursor: pageParam || undefined, limit, includeAvatar: false, includeCover: false,
     }, csrfToken, signal),
     getNextPageParam: page => page.nextCursor || undefined,
   })
-  const rows = useMemo(() => results.data?.pages.flatMap(page => page.items.map(match)) ?? [], [results.data])
+  const rows = useMemo(() => results.data?.pages.flatMap(page => page.items.map(searchMatch)) ?? [], [results.data])
   const note = results.isPending ? t('loading') : !rows.length && results.isSuccess ? t('noResults') : undefined
   return <>
     <SearchResults dark={dark} objectLabel={objectLabel} close={close} rows={rows} note={note} />
@@ -125,9 +139,9 @@ function TagResults({ dark, csrfToken, items, tag, close }: Workspace & { tag: T
   </>
 }
 
-function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => proceed(), close, show, settings, selection, sidebar = false }: Props & {
+function WorkspaceSearch({ dark, csrfToken, items, aclRevision, requestLeave = proceed => proceed(), close, show, settings, initial, sidebar = false }: Props & {
   sidebar?: boolean
-  selection?: string
+  initial?: string
   close: () => void; show: (selection: Selection) => void
 }) {
   const { t, action, locale, problem } = usePersonalLabels(dark)
@@ -135,10 +149,7 @@ function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => pro
   const subject = useSubject()
   const navigate = useNavigate()
   const entry = useLinkedCard('search')
-  const input = useSearchInput(sidebar)
-  const shell = useShellLabels(locale)
-  const { i18n } = useLingui()
-  const interfaceLabels = useAppearanceLabels(locale)
+  const input = useSearchInput(sidebar, initial)
   const [settled, settle] = useState('')
   const term = input.popup && !input.popup.open ? '' : searchTerm(input.query)
   const invalid = term === undefined
@@ -149,12 +160,14 @@ function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => pro
   }, [text])
   // Switch away from the previous query immediately so its matches cannot
   // be opened while the next search is waiting for the debounce timer.
-  const query = selection ?? (!invalid && text === settled ? text : '')
+  const query = !invalid && text === settled ? text : ''
   const results = useQuery({
-    ...quiet, queryKey: ['crm', 'search', subject, query], enabled: !!query, refetchOnMount: !selection,
-    queryFn: ({ signal }) => searchRecords({ search: query, limit, includeAvatar: false, includeCover: false }, csrfToken, signal),
+    ...quiet, queryKey: ['crm', 'search', subject, aclRevision, query], enabled: !!query,
+    queryFn: ({ signal }) => searchRecordPage({ search: query, group: 'all', limit: 10, includeAvatar: false, includeCover: false }, csrfToken, signal),
   })
-  const matches = useMemo(() => (results.data ?? []).map(match), [results.data])
+  const page = results.isSuccess ? results.data : undefined
+  const matches = useMemo(() => (page?.items ?? []).map(searchMatch), [page])
+  const total = page?.totals && page.totals.records + page.totals.tasks
   const objectLabel = useObjectLabel(items)
   const pending = !invalid && (!query || results.isPending)
   const empty = invalid ? labels('limit') : results.isError ?
@@ -163,32 +176,33 @@ function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => pro
       <ButtonControl label={t('retry')} leading={<IconRefresh />} appearance={{ ...action, size: 'md' }}
         disabled={results.isFetching} onClick={() => void results.refetch()} />
     </div> : undefined
-  const note = matches.length === limit ? t('narrow') : undefined
-  const found = settings && query ? filterSettings({
-    label: shell('settings'),
-    matches: settingMatches(settings, key => i18n._(key), interfaceLabels, t),
-    select: ({ path }: SettingMatch) => { close(); settings.open(path) },
-  }, query) : undefined
-  if (selection) return <>
-    {empty}
-    <SearchResults settings={found} dark={dark} objectLabel={objectLabel} close={close} rows={matches}
-      note={pending ? t('loading') : !matches.length && !found && !empty ? t('noResults') : note} />
-  </>
+  const found = useSettingResults(settings, query, dark, close)
   return <SearchCombobox {...input} settings={found} locale={locale} dark={dark} pendingLabel={pending ? t('loading') : undefined}
-    records={matches} objectLabel={objectLabel} empty={empty} note={note} placeholder={sidebar ? undefined : t('start')}
+    records={matches} objectLabel={objectLabel} empty={empty} total={total} placeholder={sidebar ? undefined : t('start')}
     onSelect={row => {
       close()
-      requestLeave(() => void navigate(path(row), { state: entry }))
+      requestLeave(() => void navigate(searchRecordPath(row), { state: entry }))
     }}
     onAll={search => show({ search })} />
 }
 
-function SearchResults({ rows, note, dark, objectLabel, close, settings: found }: {
+function useSettingResults(settings: Settings | undefined, query: string | undefined, dark: boolean, close?: () => void) {
+  const { t, locale } = usePersonalLabels(dark)
+  const shell = useShellLabels(locale)
+  const { i18n } = useLingui()
+  const interfaceLabels = useAppearanceLabels(locale)
+  return settings && query ? filterSettings({
+    label: shell('settings'),
+    matches: settingMatches(settings, key => i18n._(key), interfaceLabels, t),
+    select: ({ path }: SettingMatch) => { close?.(); settings.open(path) },
+  }, query) : undefined
+}
+
+function SearchResults({ rows, note, dark, objectLabel, close }: {
   rows: Match[]; note?: string
-  settings?: SettingResults
   dark: boolean; objectLabel: (object: string) => string; close: () => void
 }) {
-  const { t, action } = usePersonalLabels(dark)
+  const { t } = usePersonalLabels(dark)
   const entry = useLinkedCard('search')
   const groups = useMemo(() => {
     const groups = new Map<string, Match[]>()
@@ -202,21 +216,11 @@ function SearchResults({ rows, note, dark, objectLabel, close, settings: found }
   return <>
     {note && <p role="status" className="text-sm text-muted">{note}</p>}
     <div className="min-h-0 overflow-auto">
-      {found && <RecordTable label={found.label} emptyLabel={t('noResults')} data={found.matches}
-        rowId={row => row.id} columns={[{
-          id: 'title', header: found.label, cell: ({ row: { original } }) =>
-            <div className="grid">
-              {original.path ? <Link to={'/crm' + original.path} onClick={close} className={textClasses('link', 'sm')}>
-                {original.title}
-              </Link> : <ButtonControl appearance={action} label={original.title} onClick={() => found.select(original)} />}
-              <span className="text-xs text-muted">{original.detail}</span>
-            </div>,
-        }]} />}
       {[...groups].map(([object, rows]) =>
         <RecordTable key={object} label={objectLabel(object)} emptyLabel={t('noResults')} data={rows}
           rowId={row => row.id} columns={[{
             id: 'title', header: objectLabel(object), cell: ({ row }) =>
-              <Link to={path(row.original)} state={entry} onClick={close} className={textClasses('link', 'sm')}>{row.original.title}</Link>,
+              <Link to={searchRecordPath(row.original)} state={entry} onClick={close} className={textClasses('link', 'sm')}>{row.original.title}</Link>,
           }]} />)}
     </div>
   </>

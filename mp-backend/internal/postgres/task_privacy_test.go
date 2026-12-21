@@ -100,6 +100,10 @@ func checkPrivateTaskList(t *testing.T, createdByAPI bool) {
 		if err != nil || len(found.Items) != privateCount || visible && found.Items[0].Row.ID != task.ID {
 			t.Fatalf("search visible=%t: %+v, %v", visible, found, err)
 		}
+		grouped, err := r.Search(ctx, actor, records.Search{Search: "Confidential", Group: "tasks"})
+		if err != nil || grouped.Totals == nil || grouped.Totals.Tasks != int64(privateCount) || len(grouped.Items) != privateCount {
+			t.Fatalf("task tab visible=%t: %+v, %v", visible, grouped, err)
+		}
 	}
 	check(owner, true)
 	check(admin, false)

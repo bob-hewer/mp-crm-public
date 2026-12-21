@@ -364,6 +364,34 @@ func TestRootRecordLimits(t *testing.T) {
 	if page, err := repo.Search(ctx, p, records.Search{Search: "Example entry"}); err != nil || len(page.Items) != 50 {
 		t.Errorf("default search size: %d %v", len(page.Items), err)
 	}
+	// The first object ends mid-page. Jump across it and then restrict the
+	// table to one object without counting or skipping its neighbours.
+	fCreate(t, repo, p, "Container", map[string]any{"name": "Example entry"})
+	fCreate(t, repo, p, "Task", map[string]any{"name": "Example entry"})
+	for _, object := range []string{"", "Entry"} {
+		want := 202
+		if object != "" {
+			want = 201
+		}
+		found := map[string]bool{}
+		for start := 0; start < want; start += 50 {
+			page, err := repo.Search(ctx, p, records.Search{Group: "records", Object: object, Search: "Example entry", Offset: start, Limit: 50})
+			if err != nil || page.Totals == nil || page.Totals.Records != int64(want) || page.Totals.Tasks != 1 || len(page.Items) != min(50, want-start) {
+				t.Fatalf("search %q at %d: %+v %d %v", object, start, page.Totals, len(page.Items), err)
+			}
+			for _, hit := range page.Items {
+				if found[hit.Row.ID] || hit.Object == "Task" || object != "" && hit.Object != object || hit.Row.Values["updatedAt"] == nil {
+					t.Fatalf("duplicate, wrong object or missing date at %d: %+v", start, hit)
+				}
+				found[hit.Row.ID] = true
+			}
+		}
+		for _, id := range ids {
+			if !found[id] {
+				t.Fatal("missing search result", id)
+			}
+		}
+	}
 	for _, n := range []int{200, 201} {
 		check := func(name string, size int, err error) {
 			t.Helper()

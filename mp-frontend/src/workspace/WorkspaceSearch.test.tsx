@@ -2,6 +2,7 @@ import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
@@ -40,11 +41,14 @@ function workspace(response: (init: RequestInit) => Response | Promise<Response>
     defaults: true, email: true, open: openSetting,
   } : undefined
   function Host() {
-    const { search, searchTag, dialog } = useWorkspaceSearch({ dark: false, csrfToken: 'csrf', items, requestLeave, settings })
+    const [aclRevision, refresh] = useState(1)
+    const { search, searchTag, dialog, results } = useWorkspaceSearch({ dark: false, csrfToken: 'csrf', items, requestLeave, settings, aclRevision })
     return <TagSearchContext value={searchTag}>
       <button onClick={search.open}>{search.label}</button>
       <TagTrigger />
+      <button onClick={() => refresh(2)}>Refresh permissions</button>
       {dialog}
+      {results}
     </TagSearchContext>
   }
   render(<I18nProvider i18n={labels}><QueryClientProvider client={new QueryClient()}>
@@ -110,16 +114,19 @@ it('cancels the tag lookup when dismissed and opens an empty result without chan
   expect(screen.getByText('/')).toBeVisible()
 })
 
-it.each(['Albums', 'Other objects'])('previews the first ten matches and includes %s in all results without another search', async scope => {
+it('previews ten matches and opens a single table with the full authorized count', async () => {
   const items = ['Album', 'Artist'].flatMap(object => Array.from({ length: 6 }, (_, index) => match(object, index)))
-  const { change, mock } = await mount(() => Response.json({ items }))
+  const { change, mock } = await mount(init => {
+    const body = JSON.parse(String(init.body))
+    return Response.json({ items: items.slice(0, body.limit), totals: { records: 12, tasks: 0 } })
+  })
   change('x'.repeat(257))
   expect(await screen.findByText(/256 characters/)).toBeVisible()
   expect(mock).not.toHaveBeenCalled()
   change('  a ')
   const all = await screen.findByRole('option', { name: /Show all.*12/ })
   expect(JSON.parse(String(mock.mock.calls[0][1].body))).toEqual({
-    search: 'a', limit: 200, includeAvatar: false, includeCover: false,
+    search: 'a', group: 'all', limit: 10, includeAvatar: false, includeCover: false,
   })
   const options = within(screen.getByRole('listbox')).getAllByRole('option')
   expect(options).toHaveLength(11)
@@ -127,17 +134,17 @@ it.each(['Albums', 'Other objects'])('previews the first ten matches and include
   expect(options.slice(6, 10).every(option => option.textContent?.includes('Artist'))).toBe(true)
   expect(options.at(-1)).toBe(all)
   await userEvent.click(all)
-  const dialog = within(await screen.findByRole('dialog'))
-  const object = scope === 'Albums' ? 'Album' : 'Artist'
-  const table = dialog.getByRole('table', { name: object + 's' })
-  expect(within(table).getAllByRole('link')).toHaveLength(6)
-  const target = '/crm/' + object + '/record/' + match(object, 5).row.id
-  const link = dialog.getByRole('link', { name: object + ' 5' })
+  const table = within(await screen.findByRole('table', { name: 'Records' }))
+  expect(screen.getAllByRole('tab').map(tab => tab.getAttribute('aria-label'))).toEqual(['Records', 'Tasks', 'Settings'])
+  expect(table.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Name', 'Object', 'Date modified'])
+  expect(table.getAllByRole('link')).toHaveLength(12)
+  const target = '/crm/Artist/record/' + match('Artist', 5).row.id
+  const link = table.getByRole('link', { name: 'Artist 5' })
   expect(link).toHaveAttribute('href', target)
   await userEvent.click(link)
   expect(await screen.findByText(target)).toBeVisible()
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(mock).toHaveBeenCalledOnce()
+  expect(mock).toHaveBeenCalledTimes(2)
 })
 
 it.each([
@@ -164,15 +171,54 @@ it.each([
   expect(screen.queryAllByRole('option', { name: /^(Album|Task) \d/ })).toHaveLength(recordCount)
 })
 
-it('opens all results on Enter without a selection even before the suggestions arrive', async () => {
-  const { change, mock } = await mount(() => Response.json({ items: [match('Album', 1), match('Artist', 2)] }))
+it('waits for permission to leave and submits the original text on Enter before suggestions arrive', async () => {
+  const leave = vi.fn<(proceed: () => void) => void>()
+  const { change, mock } = await mount(() => Response.json({
+    items: [match('Album', 1), match('Artist', 2)], totals: { records: 2, tasks: 0 },
+  }), leave)
   change('  a ')
   await userEvent.keyboard('{Enter}')
-  const results = within(await screen.findByRole('dialog', { name: 'All results · a' }))
-  expect(await results.findByRole('link', { name: 'Album 1' })).toBeVisible()
-  expect(results.getByRole('link', { name: 'Artist 2' })).toBeVisible()
-  expect(mock).toHaveBeenCalledOnce()
+  expect(leave).toHaveBeenCalledOnce()
   expect(screen.getByText('/')).toBeVisible()
+  expect(mock).not.toHaveBeenCalled()
+  act(() => leave.mock.calls[0][0]())
+  expect(await screen.findByText('/crm/search')).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  const table = within(await screen.findByRole('table', { name: 'Records' }))
+  expect(await table.findByRole('link', { name: 'Album 1' })).toBeVisible()
+  expect(table.getByRole('link', { name: 'Artist 2' })).toBeVisible()
+  expect(mock).toHaveBeenCalledOnce()
+  expect(JSON.parse(String(mock.mock.calls[0][1].body))).toMatchObject({ search: 'a', group: 'records', offset: 0 })
+})
+
+it('rejects a table response missing the authorized count and retries the same group', async () => {
+  let failed = true
+  const { change, box } = await mount(() => Response.json(failed
+    ? { items: [match('Album', 1)] }
+    : { items: [], totals: { records: 0, tasks: 1 } }))
+  change('Album')
+  await userEvent.type(box, '{Enter}')
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(screen.queryByRole('table')).toBeNull()
+  failed = false
+  await userEvent.click(retry)
+  expect(await screen.findByText('No matches')).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Tasks' })).toHaveTextContent('Tasks1')
+})
+
+it('discards the previous rows and total as soon as the permissions change', async () => {
+  let granted = true
+  const { change, box } = await mount(() => Response.json({
+    items: granted ? [match('Album', 1)] : [], totals: { records: granted ? 1 : 0, tasks: 0 },
+  }))
+  change('Album')
+  await userEvent.type(box, '{Enter}')
+  expect(await screen.findByRole('link', { name: 'Album 1' })).toBeVisible()
+  granted = false
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh permissions' }))
+  expect(await screen.findByText('No matches')).toBeVisible()
+  expect(screen.queryByRole('link', { name: 'Album 1' })).toBeNull()
+  expect(screen.getByRole('navigation', { name: 'Record pages' })).toHaveTextContent('Total records 0')
 })
 
 it('opens a server result by keyboard in the view and cancels an obsolete query', async () => {
@@ -240,24 +286,23 @@ it('never changes a selected setting into a record when the server responds', as
   expect(screen.getByText('/')).toBeVisible()
 })
 
-it('retries a failed query, explains the server cap and clears matches immediately on edit', async () => {
+it('retries a failed query, shows the exact total and clears matches immediately on edit', async () => {
   let failed = true
   const { change } = await mount(() => failed
     ? Response.json({ error: 'unavailable' }, { status: 503 })
-    : Response.json({ items: Array.from({ length: 200 }, (_, index) => match('Album', index)) }))
+    : Response.json({ items: Array.from({ length: 10 }, (_, index) => match('Album', index)), totals: { records: 233, tasks: 2 } }))
   change('album')
   const retry = await screen.findByRole('button', { name: 'Retry' })
   failed = false
   await userEvent.click(retry)
-  expect(await screen.findByText(/first 200 results/)).toBeVisible()
+  expect(await screen.findByRole('option', { name: /Show all.*235/ })).toBeVisible()
   expect(screen.getAllByRole('option')).toHaveLength(11)
-  expect(screen.getByRole('option', { name: /Show all.*200/ })).toBeVisible()
   change('s')
   expect(screen.queryByRole('option')).toBeNull()
 })
 
 it('keeps a search query on blur, restores focus after all results and collapses an empty search', async () => {
-  const { change, box, mock } = await mount(() => Response.json({ items: [match('Album', 1)] }))
+  const { change, box, mock } = await mount(() => Response.json({ items: [match('Album', 1)], totals: { records: 1, tasks: 0 } }))
   change('   ')
   await userEvent.keyboard('{ArrowDown}')
   expect(screen.queryByRole('listbox')).toBeNull()
@@ -274,11 +319,10 @@ it('keeps a search query on blur, restores focus after all results and collapses
   expect(screen.getByRole('listbox')).toBeVisible()
   await userEvent.click(box)
   await userEvent.click(await screen.findByRole('option', { name: /Show all/ }))
-  const dialog = within(await screen.findByRole('dialog'))
-  await userEvent.click(dialog.getByRole('button', { name: 'Close' }))
+  expect(await screen.findByRole('table', { name: 'Records' })).toBeVisible()
   await waitFor(() => expect(trigger()).toHaveFocus())
   expect(screen.queryByRole('listbox')).toBeNull()
-  expect(mock).toHaveBeenCalledOnce()
+  expect(mock).toHaveBeenCalledTimes(2)
 
   await userEvent.keyboard('{Enter}')
   const empty = await screen.findByRole('combobox', { name: 'Search' })
@@ -287,7 +331,7 @@ it('keeps a search query on blur, restores focus after all results and collapses
   expect(screen.queryByRole('listbox')).toBeNull()
   await userEvent.keyboard('{Escape}')
   await waitFor(() => expect(trigger()).toHaveFocus())
-  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Search' })).toBeNull()
   expect(trigger()).toBeVisible()
 })
 
