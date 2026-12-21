@@ -388,6 +388,8 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 		return workflows.Draft{}, records.ErrInvalid
 	}
 	expected, submitted := d.Revision, d.Definition
+	published := d.ExpectedPublished
+	d.ExpectedPublished = nil
 	err := r.runMutation(ctx, p, "", func(t *recordTx) error {
 		action := "update"
 		if expected == 0 {
@@ -406,6 +408,11 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 			if err != nil {
 				return err
 			}
+		}
+		// First publication can keep the same revision. Compare the active
+		// version under the same draft row lock as the revision check.
+		if published != nil && *published != current.Published {
+			return records.ErrConflict
 		}
 		def, readGraph, err := t.workflowEdit(editor, current, submitted)
 		if err != nil {
@@ -477,7 +484,7 @@ type publicationSource struct {
 	bindings map[string]int64
 }
 
-func (t *recordTx) workflowPublication(key string, revision, resumeVersion int64, active, lock bool) (*publicationSource, error) {
+func (t *recordTx) workflowPublication(key string, change workflows.Publication, lock bool) (*publicationSource, error) {
 	editor, err := t.workflowEditor("read")
 	if err != nil {
 		return nil, err
@@ -496,7 +503,9 @@ func (t *recordTx) workflowPublication(key string, revision, resumeVersion int64
 	if err != nil {
 		return nil, err
 	}
-	if d.Revision != revision || resumeVersion != 0 && d.PreviousVersion != resumeVersion {
+	resumeVersion, active := change.ResumeVersion, change.Active
+	if d.Revision != change.Revision || change.ExpectedPublished != nil && d.Published != *change.ExpectedPublished ||
+		resumeVersion != 0 && d.PreviousVersion != resumeVersion {
 		return nil, records.ErrConflict
 	}
 	source := &publicationSource{draft: d, graph: d.Definition}
@@ -540,18 +549,22 @@ func (t *recordTx) workflowPublication(key string, revision, resumeVersion int64
 }
 
 func (r *RecordRepository) PublishWorkflow(ctx context.Context, p access.Principal, key string, revision int64, active bool) (workflows.Draft, error) {
-	return r.setWorkflowPublication(ctx, p, key, revision, 0, active)
+	return r.SetWorkflowPublication(ctx, p, key, workflows.Publication{Revision: revision, Active: active})
 }
 
 func (r *RecordRepository) ResumeWorkflow(ctx context.Context, p access.Principal, key string, revision, previous int64) (workflows.Draft, error) {
 	if previous <= 0 {
 		return workflows.Draft{}, records.ErrInvalid
 	}
-	return r.setWorkflowPublication(ctx, p, key, revision, previous, true)
+	return r.SetWorkflowPublication(ctx, p, key, workflows.Publication{Revision: revision, Active: true, ResumeVersion: previous})
 }
 
-func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.Principal, key string, revision, resumeVersion int64, active bool) (workflows.Draft, error) {
+func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.Principal, key string, change workflows.Publication) (workflows.Draft, error) {
 	var out workflows.Draft
+	revision, resumeVersion, active := change.Revision, change.ResumeVersion, change.Active
+	if resumeVersion < 0 || resumeVersion != 0 && !active {
+		return out, records.ErrInvalid
+	}
 	// Opening a sealed destination may need its own database connection.
 	// Inspect it before locking the draft, then compare the revision again
 	// inside publication. Delivery repeats the check for the executing actor.
@@ -559,7 +572,7 @@ func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.
 		var source *publicationSource
 		err := r.run(ctx, p, func(t *recordTx) error {
 			var err error
-			source, err = t.workflowPublication(key, revision, resumeVersion, active, false)
+			source, err = t.workflowPublication(key, change, false)
 			return err
 		})
 		if err != nil {
@@ -582,7 +595,7 @@ func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.
 		}
 	}
 	err := r.runMutation(ctx, p, "", func(t *recordTx) error {
-		source, err := t.workflowPublication(key, revision, resumeVersion, active, true)
+		source, err := t.workflowPublication(key, change, true)
 		if err != nil {
 			return err
 		}

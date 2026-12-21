@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 
 	"mpcrm/internal/core/storage"
-	"mpcrm/internal/utils/statefile"
 )
 
 type Restart struct {
@@ -26,6 +25,8 @@ type accepted struct {
 }
 
 const settingsFormat = "mpcrm/installation-settings/v1"
+
+var ErrSettingsRollback = errors.New("cannot verify restoration of accepted installation settings")
 
 func settingsCipher(dir string, first bool) (cipher.AEAD, error) {
 	load := storage.ReadCredentialKey
@@ -67,7 +68,8 @@ func readVersion(dir, name, format string) (accepted, cipher.AEAD, error) {
 	return saved, aead, nil
 }
 
-func writeAccepted(dir, expected string, saved accepted) error {
+func (s *Settings) writeAccepted(expected string, saved accepted) error {
+	dir := s.dir
 	root := filepath.Join(dir, "settings")
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
@@ -88,7 +90,37 @@ func writeAccepted(dir, expected string, saved accepted) error {
 			return err
 		}
 	}
-	return writeVersion(root, "accepted", settingsFormat, aead, saved)
+	if err := replaceVersion(root, "accepted", settingsFormat, aead, saved); err != nil {
+		return err
+	}
+	if err := s.syncDir(root); err != nil {
+		// The rename already changed what a new daemon opens. Restore the
+		// authenticated predecessor before reporting a failed publication.
+		if restoreErr := s.restoreAccepted(root, saved.Revision, current); restoreErr != nil {
+			return errors.Join(ErrSettingsRollback, err, restoreErr)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Settings) restoreAccepted(root, replaced string, previous accepted) error {
+	current, aead, err := readAccepted(s.dir)
+	if err != nil {
+		return err
+	}
+	if current.Revision != replaced {
+		return ErrSettingsConflict
+	}
+	if previous.Revision == "" {
+		err = os.Remove(filepath.Join(root, "accepted"))
+	} else {
+		err = replaceVersion(root, "accepted", settingsFormat, aead, previous)
+	}
+	if err != nil {
+		return err
+	}
+	return s.syncDir(root)
 }
 
 // Snapshot authenticates the durable version, then seals the current inputs
@@ -117,7 +149,7 @@ func sealVersion(format string, aead cipher.AEAD, saved accepted) ([]byte, error
 	return aead.Seal(nil, nil, raw, []byte(format)), nil
 }
 
-func writeVersion(root, name, format string, aead cipher.AEAD, saved accepted) error {
+func replaceVersion(root, name, format string, aead cipher.AEAD, saved accepted) error {
 	path := filepath.Join(root, name)
 	data, err := sealVersion(format, aead, saved)
 	if err != nil {
@@ -134,8 +166,5 @@ func writeVersion(root, name, format string, aead cipher.AEAD, saved accepted) e
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	return statefile.SyncDir(root)
+	return os.Rename(f.Name(), path)
 }

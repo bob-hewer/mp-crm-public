@@ -27,7 +27,7 @@ func (s *Settings) Stage(revision string, next *Settings) error {
 		return ErrSettingsConflict
 	}
 	if s.persisted != revision {
-		if err := writeAccepted(s.dir, s.persisted, accepted{Revision: revision, Inputs: s.workingSet(s.overrides), Restart: s.restart}); err != nil {
+		if err := s.writeAccepted(s.persisted, accepted{Revision: revision, Inputs: s.workingSet(s.overrides), Restart: s.restart}); err != nil {
 			return err
 		}
 		s.persisted = revision
@@ -40,12 +40,16 @@ func (s *Settings) Stage(revision string, next *Settings) error {
 		return ErrSettingsConflict
 	}
 	trial := accepted{Revision: next.revision, Inputs: next.workingSet(next.overrides)}
-	if err := writeVersion(filepath.Join(s.dir, "settings"), "trial", trialFormat, aead, trial); err != nil {
+	root := filepath.Join(s.dir, "settings")
+	if err := replaceVersion(root, "trial", trialFormat, aead, trial); err != nil {
+		return err
+	}
+	if err := s.syncDir(root); err != nil {
 		return err
 	}
 	// The fallback outcome is committed before the old listener can stop.
 	current.Restart = &Restart{Revision: next.revision, Failure: "interrupted"}
-	if err := writeAccepted(s.dir, revision, current); err != nil {
+	if err := s.writeAccepted(revision, current); err != nil {
 		return err
 	}
 	if next.current.HTTPTrustedOrigin != s.current.HTTPTrustedOrigin {
@@ -72,7 +76,7 @@ func (s *Settings) Confirm() error {
 		return err
 	}
 	trial := accepted{Revision: s.revision, Inputs: s.workingSet(s.overrides), Restart: &Restart{Revision: s.revision}}
-	if err := writeAccepted(s.dir, s.persisted, trial); err != nil {
+	if err := s.writeAccepted(s.persisted, trial); err != nil {
 		return err
 	}
 	s.persisted, s.restart = trial.Revision, trial.Restart
@@ -85,12 +89,15 @@ func (s *Settings) DiscardTrial() {
 	_ = os.Remove(filepath.Join(s.dir, "settings", "trial"))
 }
 
-// Reject records only a safe reason. Even if writing that diagnostic fails,
-// the previous version is already the only bootable one.
+// Reject reports the rollback only after the accepted version is durable.
 func (s *Settings) Reject(id, failure string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.restart = &Restart{Revision: id, Failure: failure}
 	defer s.DiscardTrial()
-	return writeAccepted(s.dir, s.persisted, accepted{Revision: s.revision, Inputs: s.workingSet(s.overrides), Restart: s.restart})
+	outcome := &Restart{Revision: id, Failure: failure}
+	if err := s.writeAccepted(s.persisted, accepted{Revision: s.revision, Inputs: s.workingSet(s.overrides), Restart: outcome}); err != nil {
+		return err
+	}
+	s.restart = outcome
+	return nil
 }

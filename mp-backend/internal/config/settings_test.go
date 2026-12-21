@@ -43,6 +43,106 @@ func TestOAuthInvalidBatchCannotPartiallyReplaceSettings(t *testing.T) {
 	}
 }
 
+func TestSettingsDirectorySyncFailureKeepsAcceptedInputs(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"GOOGLE_OAUTH_CLIENT_ID=original\nGOOGLE_OAUTH_CLIENT_SECRET=private\n")
+	for _, mode := range []string{"first", "hot", "restart"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			open := func() *Settings {
+				s, err := OpenSettings("settings", dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			s := open()
+			revision, _ := s.Environment()
+			want := "original"
+			if mode != "first" {
+				want = "accepted"
+				var err error
+				revision, _, err = s.Save(revision, []Change{{Name: "GOOGLE_OAUTH_CLIENT_ID", Value: &want}})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			failure := errors.New("directory sync failed")
+			failOnce := func(target *Settings) {
+				sync := target.syncDir
+				target.syncDir = func(string) error {
+					target.syncDir = sync
+					return failure
+				}
+			}
+			changes := []Change{{Name: "GOOGLE_OAUTH_CLIENT_ID", Value: new("candidate")}}
+			if mode == "restart" {
+				changes = append(changes, Change{Name: "SESSION_TTL_MINUTES", Value: new("42")})
+				next, restart, err := s.Prepare(revision, changes)
+				if err != nil || !restart {
+					t.Fatal(err)
+				}
+				if err := s.Stage(revision, next); err != nil {
+					t.Fatal(err)
+				}
+				failOnce(next)
+				if err := next.Confirm(); !errors.Is(err, failure) {
+					t.Fatal(err)
+				}
+				if err := s.Reject(next.revision, "settings_unavailable"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				failOnce(s)
+				if _, _, err := s.Save(revision, changes); !errors.Is(err, failure) {
+					t.Fatal(err)
+				}
+			}
+			for _, check := range []*Settings{s, open()} {
+				if id, _, ready := check.OAuth("google"); !ready || id != want {
+					t.Fatal("rejected client became active")
+				}
+			}
+			if _, _, err := s.Save(revision, changes[:1]); err != nil {
+				t.Fatal("could not retry the rejected change", err)
+			}
+		})
+	}
+}
+
+func TestSettingsDirectorySyncFailurePreservesNewerWriter(t *testing.T) {
+	cleanEnvironment(t)
+	dir := t.TempDir()
+	writeFile(t, "settings", credentials)
+	open := func() *Settings {
+		s, err := OpenSettings("settings", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	old, _ := s.Environment()
+	var latest string
+	s.syncDir = func(string) error {
+		other := open()
+		rev, _ := other.Environment()
+		var err error
+		latest, _, err = other.Save(rev, []Change{{Name: "SESSION_IDLE_MINUTES", Value: new("30")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("directory sync failed")
+	}
+	_, _, err := s.Save(old, []Change{{Name: "SESSION_IDLE_MINUTES", Value: new("20")}})
+	if !errors.Is(err, ErrSettingsRollback) || !errors.Is(err, ErrSettingsConflict) {
+		t.Fatal("unconfirmed rollback must report the conflict", err)
+	}
+	if got, _ := open().Environment(); got != latest {
+		t.Fatal("restoration overwrote a newer accepted revision")
+	}
+}
+
 func TestOAuthConcurrentSavesPublishOneVersion(t *testing.T) {
 	cleanEnvironment(t)
 	dir := t.TempDir()

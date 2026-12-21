@@ -92,6 +92,12 @@ func TestTaskBoardLongColumns(t *testing.T) {
 		first.Columns[1].Total != 2000 || first.Columns[1].NextOffset == nil || *first.Columns[1].NextOffset != 30 || first.Items[30].Values["name"] != "Task 31" {
 		t.Fatal("first page counts", first, err)
 	}
+	query.Column = "in_progress"
+	short, err := r.TaskWorkspace(ctx, p, query)
+	if err != nil || len(short.Items) != 1 || short.Items[0].ID != first.Items[0].ID || len(short.Columns) != 1 ||
+		short.Columns[0].Total != 1 || short.Columns[0].Revision != first.Columns[0].Revision {
+		t.Fatal("short column must match the full board", short, err)
+	}
 	query.Column, query.Offset = "open", *first.Columns[1].NextOffset
 	second, err := r.TaskWorkspace(ctx, p, query)
 	if err != nil || len(second.Items) != 30 || len(second.Columns) != 1 || second.Columns[0].Revision != first.Columns[1].Revision ||

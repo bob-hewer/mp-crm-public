@@ -78,9 +78,9 @@ func (p *workflowProbe) DeleteWorkflow(_ context.Context, _ iam.Principal, key s
 	return nil
 }
 
-func (p *workflowProbe) ResumeWorkflow(_ context.Context, _ iam.Principal, key string, revision, previous int64) (workflows.Draft, error) {
+func (p *workflowProbe) SetWorkflowPublication(_ context.Context, _ iam.Principal, key string, change workflows.Publication) (workflows.Draft, error) {
 	p.key = key
-	p.draft = workflows.Draft{Revision: revision, Published: previous}
+	p.draft = workflows.Draft{Revision: change.Revision, Published: change.ResumeVersion, ExpectedPublished: change.ExpectedPublished}
 	return p.draft, nil
 }
 
@@ -248,6 +248,8 @@ func TestWorkflowCommandBodies(t *testing.T) {
 		{"/actions/testAction/preview", values, []string{"a"}},
 		{draft + "/publish", `{"revision":0,"active":true}`, nil},
 		{draft + "/publish", `{"revision":1,"active":"true"}`, nil},
+		{draft + "/publish", `{"revision":1,"published":2,"active":false}`, nil},
+		{draft + "/publish", `{"revision":1,"published":null,"active":true}`, nil},
 		{draft + "/publish", `{"revision":5,"active":false,"resumeVersion":2}`, nil},
 		{draft + "/publish", `{"revision":5,"active":true,"resumeVersion":0}`, nil},
 		{draft + "/publish", `{"revision":5,"active":true,"resumeVersion":null}`, nil},

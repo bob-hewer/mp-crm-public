@@ -775,7 +775,7 @@ test('the workflow palette drops a step at the cursor after zoom and pan and sav
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     const body = req.postDataJSON()
     const position = { x: expect.any(Number), y: expect.any(Number) }
-    expect(body).toEqual({ revision: 1, definition: { ...definition, triggerPosition: position, start: 'approval', nodes: {
+    expect(body).toEqual({ revision: 1, published: 0, definition: { ...definition, triggerPosition: position, start: 'approval', nodes: {
       end: { ...definition.nodes.end, position },
       approval: { position, kind: 'approval', next: 'end', else: 'end', assignee: { ref: 'context.actor' }, task: { title: 'Проверить' } },
     } } })
@@ -970,13 +970,13 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
   await expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
   await seconds.fill('62')
   await expect(publish).toBeEnabled()
-  expect(changes).toEqual([{ revision: 1, active: false }])
+  expect(changes).toEqual([{ revision: 1, published: 1, active: false }])
   await publish.click()
   await expect(unpublish).toBeVisible()
   await expect(publish).toHaveAccessibleDescription('Published version is current')
   expect(changes.slice(1)).toEqual([
-    { revision: 2, definition: expect.objectContaining({ nodes: expect.objectContaining({ later: expect.objectContaining({ seconds: 62 }) }) }) },
-    { revision: 3, active: true },
+    { revision: 2, published: 0, definition: expect.objectContaining({ nodes: expect.objectContaining({ later: expect.objectContaining({ seconds: 62 }) }) }) },
+    { revision: 3, published: 0, active: true },
   ])
   await page.locator('.react-flow__node').filter({ hasText: 'Trigger' }).click()
   const trigger = page.getByRole('combobox', { name: 'Trigger type' })
@@ -986,12 +986,63 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
   await save.click()
   await expect(save).toBeDisabled()
   expect(changes.slice(3)).toEqual([
-    { revision: 3, active: false }, { revision: 4, definition: expect.objectContaining({ draftTrigger: 'webhook' }) },
+    { revision: 3, published: 3, active: false }, { revision: 4, published: 0, definition: expect.objectContaining({ draftTrigger: 'webhook' }) },
   ])
   await page.reload()
   await page.locator('.react-flow__node').filter({ hasText: 'Trigger' }).click()
   await expect(trigger).toContainText('Webhook')
   await expect(publish).toBeDisabled()
+})
+
+for (const previous of [0, 1]) test('publishing an unchanged draft conflicts with ' +
+  (previous ? 'a stale withdrawal' : 'a stale save') + ' in another tab', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const second = await page.context().newPage()
+  await iam.attach(second)
+  let revision = previous + 1, published = previous
+  let definition = { label: 'Review order', scope: 'object', object, start: 'later',
+    nodes: { end: { kind: 'end' }, later: { kind: 'wait', seconds: 60, next: 'end' } } }
+  const input = (tab: Page) => tab.getByLabel('Seconds', { exact: true })
+  for (const tab of [page, second]) {
+    await configureOrders(tab)
+    await tab.route('**/api/web/actions', route => route.fulfill({ json: { items: [] } }))
+    await tab.route('**/api/web/admin/workflows/review/publish', route => {
+      const body = route.request().postDataJSON()
+      if (body.revision !== revision || body.published !== undefined && body.published !== published) {
+        return route.fulfill({ status: 409, json: { error: 'conflict' } })
+      }
+      published = body.active ? revision : 0
+      if (!body.active) revision++
+      return route.fulfill({ json: { definition, revision, published } })
+    })
+    await tab.route('**/api/web/admin/workflows/review', route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON()
+        if (body.revision !== revision || body.published !== undefined && body.published !== published) {
+          return route.fulfill({ status: 409, json: { error: 'conflict' } })
+        }
+        definition = body.definition
+        revision++
+      }
+      return route.fulfill({ json: { definition, revision, published } })
+    })
+    await tab.goto('/crm/workflows/review')
+    await expect(input(tab)).toHaveValue('60')
+  }
+  const publish = page.getByRole('button', { name: 'Publish', exact: true })
+  await publish.click()
+  await expect(publish).toHaveAccessibleDescription('Published version is current')
+  await input(second).fill('78')
+  const save = second.getByRole('button', { name: 'Save', exact: true })
+  if (!previous) await save.click()
+  await expect(second.getByRole('alert')).toContainText(/data has changed/i)
+  if (previous) await expect(save).toBeDisabled()
+  await expect(input(second)).toHaveValue('78')
+  await second.reload()
+  await expect(input(second)).toHaveValue('60')
+  await expect(second.getByRole('button', { name: 'Unpublish', exact: true })).toBeVisible()
+  await second.close()
 })
 
 test('a second editor keeps local changes on conflict and reloads the saved unfinished step', async ({ page, iam }) => {
@@ -1149,7 +1200,7 @@ test('workflow bindings keep separate literal, substitution and expression draft
   await expect(field.locator('textarea.inputarea')).toHaveValue('{context.id}')
   expect(catalogs).toBe(1)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect.poll(() => saved).toEqual([{ revision: 1, definition: { ...definition,
+  await expect.poll(() => saved).toEqual([{ revision: 1, published: 0, definition: { ...definition,
     nodes: { ...definition.nodes, read: { ...read, id: { expression: '{context.id}' } } },
   } }])
 })
@@ -1196,7 +1247,7 @@ test('opening a child process in a new tab keeps unsaved input bindings in the p
   await expect(count).toHaveValue('5')
   expect(saved).toHaveLength(0)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect.poll(() => saved).toEqual([{ revision: 1, definition: { ...parent, nodes: {
+  await expect.poll(() => saved).toEqual([{ revision: 1, published: 0, definition: { ...parent, nodes: {
     ...parent.nodes, call: { ...call, process: 'pack', with: { count: { literal: 5 } } },
   } } }])
 })
@@ -1964,8 +2015,8 @@ test('the automation list publishes, stops, resumes and deletes the current vers
   await expect(activity).not.toBeChecked()
   await activity.click()
   await expect(activity).toBeChecked()
-  expect(changes).toEqual([{ revision: 1, active: true }, { revision: 1, active: false },
-    { revision: 2, active: true, resumeVersion: 1 }])
+  expect(changes).toEqual([{ revision: 1, published: 0, active: true }, { revision: 1, published: 1, active: false },
+    { revision: 2, published: 0, active: true, resumeVersion: 1 }])
   const remove = page.getByRole('button', { name: 'Delete automation · Ship order' })
   await expectDanger(remove)
   await remove.click()

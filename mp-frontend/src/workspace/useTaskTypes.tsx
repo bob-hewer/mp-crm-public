@@ -31,14 +31,15 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
   const client = useQueryClient()
   const schema = useQuery({ ...schemaQuery(subject, 'TaskType', i18n.locale), enabled: !!item })
   const scoped = !!item && readable && !!schema.data?.fields.board
-  const { list, boards, visible, selected } = useListBoards(scope, scoped, csrfToken)
+  const { list, boards, visible, selected, failed: boardFailure } = useListBoards(scope, scoped, csrfToken)
   useEffect(() => {
     if (scoped && boards.hasNextPage && !boards.isFetching && !boards.isError) void boards.fetchNextPage()
   }, [scoped, boards.hasNextPage, boards.isFetching, boards.isError, boards.fetchNextPage])
   const names = new Map((scoped ? visible : []).map(row => [row.id, taskName(row)]))
   const ids = [...names.keys()]
   const fields = taskSections.TaskType.filter(name => schema.data?.fields[name] && (name !== 'board' || scoped))
-  const ready = !!item && schema.isSuccess && (!scoped || boards.isSuccess && !boards.hasNextPage && !list.isFetching && !selected.isFetching)
+  const ready = !!item && schema.isSuccess && (!scoped || !boardFailure && boards.isSuccess && !boards.hasNextPage &&
+    !list.isFetching && !selected.isFetching)
   const types = useInfiniteQuery({
     ...quiet, enabled: ready, queryKey: ['crm', 'task-catalog', subject, 'TaskType', scope, fields, scoped, ids, search.trim()],
     initialPageParam: { start: 0, cursor: '' },
@@ -56,7 +57,7 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
   const pages = types.data?.pages ?? []
   const manage = item?.actions.some(action => action === 'update' || action === 'delete')
   const { grants, rights } = usePageRights(manage && ready ? schema.data : undefined, pages, csrfToken)
-  const failed = [schema, ...scoped ? [boards, list] : [], types, ...rights].find(result => result.isError)
+  const failed = [schema, scoped ? boardFailure : undefined, types, ...rights].find(result => result?.isError)
   const rows = pages.flatMap(page => page.items)
   function writable(row: RecordRow) {
     const grant = grants.get(row.id)

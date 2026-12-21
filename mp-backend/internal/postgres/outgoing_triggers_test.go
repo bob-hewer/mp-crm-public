@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -215,6 +216,21 @@ func TestOutgoingPipelineTransitionOnce(t *testing.T) {
 	if err != nil || code != 200 || json.Unmarshal([]byte(raw), &preview) != nil || preview.Body != "new to work" || len(s.got) != 1 {
 		t.Fatal("preview lost the transition context or sent a request", err)
 	}
+	for _, mode := range []string{`"bodyMode":"record"`, `"bodyMode":"fields","bodyFields":["name"]`} {
+		sample := strings.Replace(example, `"bodyMode":"raw","rawBody":"{{context.from}} to {{context.to}}"`, mode, 1)
+		code, raw, err := s.server.execute(t, "POST", outgoingPath+"/preview", sample, "")
+		var record workflows.HTTPRecord
+		if err != nil || code != 200 || json.Unmarshal([]byte(raw), &preview) != nil || json.Unmarshal([]byte(preview.Body), &record) != nil ||
+			record.Event != "test" || !record.Timestamp.Equal(preview.PreparedAt) || record.ID != row.ID || record.Data["name"] != "Invoice" {
+			t.Fatal("pipeline preview did not use the test envelope", mode, record, err)
+		}
+		count := len(s.got)
+		send := strings.Replace(sample, "{", fmt.Sprintf(`{"version":%d,"preparedAt":"%s",`, preview.Version, preview.PreparedAt.Format(time.RFC3339Nano)), 1)
+		code, _, err = s.server.execute(t, "POST", outgoingPath+"/test", send, "")
+		if err != nil || code != 200 || len(s.got) != count+1 || string(s.got[count].Body) != preview.Body {
+			t.Fatal("pipeline test differed from preview", mode, err)
+		}
+	}
 }
 
 func TestOutgoingSchedule(t *testing.T) {
@@ -227,6 +243,7 @@ func TestOutgoingSchedule(t *testing.T) {
 	if err != nil || j.SubjectID != s.admin.SubjectID || rule.Revision != 1 {
 		t.Fatal("missing occurrence", err)
 	}
+	rule = s.renameRule(rule)
 	step, err := s.RunOutgoingOccurrence(t.Context(), j)
 	if err != nil || !step.Committed {
 		t.Fatal("occurrence not committed", err)
@@ -253,7 +270,7 @@ func TestOutgoingSchedule(t *testing.T) {
 func TestOutgoingDateField(t *testing.T) {
 	ctx := t.Context()
 	s := watchOutgoing(workflowDB(t))
-	s.createRule(strings.Replace(outgoingInput, `"events":["create"]`, `"dateField":"due","zone":"Pacific/Honolulu","offsetSeconds":-3600`, 1))
+	rule := s.createRule(strings.Replace(outgoingInput, `"events":["create"]`, `"dateField":"due","zone":"Pacific/Honolulu","offsetSeconds":-3600`, 1))
 	row := fCreate(t, s.RecordRepository, s.admin, "Note", map[string]any{"name": "Order", "due": "2020-03-04T10:00:00Z"})
 	setDue := func(when any) {
 		t.Helper()
@@ -285,6 +302,7 @@ func TestOutgoingDateField(t *testing.T) {
 	if _, err := s.Restore(ctx, s.admin, "Note", row.ID, row.Version+1); err != nil {
 		t.Fatal(err)
 	}
+	s.renameRule(rule)
 	j, err := claim()
 	if err != nil {
 		t.Fatal("expected restored appointment to be due after applying the offset", err)

@@ -2,6 +2,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request, taskPage } from '../records'
+import { boardContinuations } from './board-continuation'
 import { displayProjection } from './display-path'
 import { listAccessLost } from './ListViewport'
 import { PreferencesContext } from './preferences'
@@ -85,27 +86,10 @@ export function useTaskBoardPages({ scope, weekStart, csrfToken, schema }: Scree
       return page
     },
   })) })
-  const pages = new Map(remaining.map((column, index) => {
-    const request = requests[index]
-    async function load() {
-      const { data, error } = await request.refetch({ cancelRefetch: false })
-      const latest = client.getQueryData<Board>(queryKey)
-      if (!latest || !latest.columns.includes(column) || client.isFetching({ queryKey, exact: true })) return
-      if (error) {
-        if (listAccessLost(error)) {
-          void client.resetQueries({ queryKey, exact: true })
-        } else if (error instanceof RecordRequestError && error.status === 409) void result.refetch()
-        return
-      }
-      if (!data) return
-      try {
-        client.setQueryData(queryKey, append(latest, column, data))
-      } catch {
-        // A different continuation could have completed in the meantime.
-        void result.refetch()
-      }
-    }
-    return [column.id, { load, error: request.error, pending: request.isFetching || result.isFetching }]
-  }))
+  const continuation = boardContinuations(client, queryKey, result)
+  const pages = new Map(remaining.map((column, index) => [column.id, continuation(requests[index], {
+    current: board => board.columns.includes(column),
+    append: (board, page) => append(board, column, page),
+  })]))
   return { result, pages, current, columns: new Map(current?.columns.map(column => [column.id, column])) }
 }

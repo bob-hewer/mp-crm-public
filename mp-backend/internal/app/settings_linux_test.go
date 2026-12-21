@@ -228,6 +228,19 @@ func TestInstallationRestartRejectsLostTrialAndReturnsToAccepted(t *testing.T) {
 	f.origins("https://original.example.org")
 }
 
+func TestInstallationRestartRefusesUnverifiedRollback(t *testing.T) {
+	f := settingsServer(t)
+	_, release := f.beginRestart(nil)
+	key := os.Getenv("XDG_STATE_HOME") + "/mpcrm/settings-key/key"
+	if err := os.Rename(key, key+".held"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if status := f.waitForState(drainFailed); status["settingsFailure"] != nil {
+		t.Fatal("claimed rollback without an authenticated accepted file", status)
+	}
+}
+
 func TestInstallationRestartInterruptedDuringDrain(t *testing.T) {
 	f := settingsServer(t)
 	attempt, _ := f.beginRestart(nil)

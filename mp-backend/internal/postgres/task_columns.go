@@ -152,6 +152,7 @@ func (t *recordTx) visitTaskGroups(q tasks.Query, query records.Query, plan sele
 	if err != nil {
 		return err
 	}
+	t.narrowTaskColumn(q, &plan, fallback)
 	plan.fields = fields
 	plan.liveRules, plan.taskOutcome, plan.includeAvatar, plan.includeCover = nil, false, new(false), false
 	t.enableLiveRules("Task", &plan)
@@ -179,6 +180,49 @@ func (t *recordTx) visitTaskGroups(q tasks.Query, query records.Query, plan sele
 			pos.Values = batch.positions[len(rows)-1]
 		}
 	}
+}
+
+// Restrict candidates only when the requested column implies a stored
+// value. Membership still depends on projected values and live field rules
+// in taskColumnID. Hidden values can belong to the fallback groups.
+func (t *recordTx) narrowTaskColumn(q tasks.Query, plan *selection, fallback map[string]string) {
+	if q.Column == "" || strings.ContainsRune(q.Column, 0) {
+		return
+	}
+	if _, computed := t.cat.Computation("Task", q.GroupBy); computed {
+		return
+	}
+	key, value := q.GroupBy, q.Column
+	switch key {
+	case "board", "start":
+		return
+	case "deadline":
+		if value == "undated" {
+			plan.from += " AND o." + attr(key) + " IS NULL"
+		}
+		return
+	case "stage", "assignee":
+		if !records.ValidID(value) {
+			return
+		}
+		for _, id := range fallback {
+			if value == id {
+				return
+			}
+		}
+		key += "Id"
+	case "status":
+		if value == "unplaced" {
+			return
+		}
+	default:
+		// visitTaskGroups accepts only single-select enum fields here.
+		var ok bool
+		if value, ok = strings.CutPrefix(value, "option:"); !ok {
+			return
+		}
+	}
+	plan.from += " AND o." + attr(key) + "=" + addArg(&plan.args, value)
 }
 
 func taskColumnID(group string, row records.Row, zone *time.Location, fallback map[string]string) string {

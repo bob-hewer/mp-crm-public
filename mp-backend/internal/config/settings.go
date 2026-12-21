@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"sync"
+
+	"mpcrm/internal/utils/statefile"
 )
 
 // Settings belongs to the instance holding the daemon lock. Only validated,
@@ -20,6 +22,7 @@ type Settings struct {
 	persisted string
 	current   Config
 	restart   *Restart
+	syncDir   func(string) error
 }
 
 type Change struct {
@@ -89,7 +92,7 @@ func OpenSettings(path, stateDir string) (*Settings, error) {
 	}
 	s := &Settings{
 		path: path, dir: stateDir, original: make(map[string]input), overrides: make(map[string]string),
-		revision: saved.Revision, persisted: saved.Revision, restart: saved.Restart,
+		revision: saved.Revision, persisted: saved.Revision, restart: saved.Restart, syncDir: statefile.SyncDir,
 	}
 	editable := EditableSettings()
 	for name, in := range saved.Inputs {
@@ -175,7 +178,7 @@ func (s *Settings) Prepare(revision string, changes []Change) (*Settings, bool, 
 	}
 	return &Settings{
 		path: s.path, dir: s.dir, original: s.original, current: next, overrides: overrides,
-		revision: rand.Text(), persisted: s.persisted,
+		revision: rand.Text(), persisted: s.persisted, syncDir: s.syncDir,
 	}, restart, nil
 }
 
@@ -197,7 +200,7 @@ func (s *Settings) Publish(revision string, next *Settings) (string, []Variable,
 		return "", nil, ErrSettingsConflict
 	}
 	saved := accepted{Revision: next.revision, Inputs: next.workingSet(next.overrides)}
-	if err := writeAccepted(s.dir, s.persisted, saved); err != nil {
+	if err := s.writeAccepted(s.persisted, saved); err != nil {
 		return "", nil, err
 	}
 	s.persisted = saved.Revision

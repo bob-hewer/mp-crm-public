@@ -173,9 +173,11 @@ func (t *recordTx) exampleTicket(rule integrations.OutgoingRule, id string) (out
 		}
 		return ticket, version, nil
 	}
-	ticket = outgoingTicket{EventID: page.Items[0].EventID}
-	if rule.Trigger.Pipeline {
-		ticket.Source = "pipeline"
+	// A transition supplies context.from/to even in a test request. Only a
+	// changes body takes its event identity and time from the journal.
+	ticket.EventID = page.Items[0].EventID
+	if rule.HTTP.BodyMode == "changes" {
+		ticket.Source = ""
 	}
 	return ticket, version, nil
 }

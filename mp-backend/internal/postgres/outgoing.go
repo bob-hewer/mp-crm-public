@@ -195,6 +195,8 @@ func (pub outgoingPublication) next(actor string, old integrations.OutgoingRule,
 	// PostgreSQL jsonb rewrites filter whitespace and object order.
 	// Compare decoded values without rounding exact JSON numbers.
 	shared := func(s integrations.RuleSettings) map[string]any {
+		// Renaming the rule does not change triggers or outgoing requests.
+		s.Label = ""
 		s.PrimaryDisabled, s.Additional = false, nil
 		s.HTTP.Origin, s.HTTP.URL = "", workflows.Binding{}
 		raw, err := json.Marshal(s)

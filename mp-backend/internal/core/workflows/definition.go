@@ -198,6 +198,8 @@ type PublishedInputs struct {
 }
 
 type Draft struct {
+	// Save precondition. Older clients submit only the draft revision.
+	ExpectedPublished *int64            `json:"-"`
 	IntegrationLabels map[string]string `json:"integrationLabels,omitempty"`
 	PublishedInputs   *PublishedInputs  `json:"publishedInputs,omitempty"`
 	Revision          int64             `json:"revision"`
@@ -206,6 +208,15 @@ type Draft struct {
 	PublishedWebhook  bool              `json:"publishedWebhook,omitempty"`
 	PreviousVersion   int64             `json:"previousVersion,omitempty"`
 	PreviousWebhook   bool              `json:"previousWebhook,omitempty"`
+}
+
+// Publication uses the same optimistic preconditions as a draft update.
+// ResumeVersion selects an earlier checked graph instead of the draft.
+type Publication struct {
+	Revision          int64
+	ExpectedPublished *int64
+	ResumeVersion     int64
+	Active            bool
 }
 
 // Plan is the immutable runtime representation. Node keys are globally
@@ -369,8 +380,7 @@ type Repository interface {
 	WorkflowRuns(context.Context, access.Principal, string, string, int) (Page[RunSummary], error)
 	WorkflowDraft(context.Context, access.Principal, string) (Draft, error)
 	SaveWorkflow(context.Context, access.Principal, string, Draft) (Draft, error)
-	PublishWorkflow(context.Context, access.Principal, string, int64, bool) (Draft, error)
-	ResumeWorkflow(context.Context, access.Principal, string, int64, int64) (Draft, error)
+	SetWorkflowPublication(context.Context, access.Principal, string, Publication) (Draft, error)
 	ManagedActions(context.Context, access.Principal, string, int) (Page[ManagedAction], error)
 	ManagedAction(context.Context, access.Principal, string) (ManagedAction, error)
 	SaveAction(context.Context, access.Principal, string, ActionEdit) (ManagedAction, error)

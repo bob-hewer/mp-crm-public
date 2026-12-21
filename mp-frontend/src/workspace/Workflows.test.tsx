@@ -147,7 +147,7 @@ it('binds only entered inputs of a published subprocess and keeps the parent dra
   expect(link).toHaveAttribute('rel', 'noopener')
   expect(saves).toHaveLength(0)
   await click('Save')
-  await waitFor(() => expect(saves).toEqual([{ revision: 1, definition: { ...parent, nodes: {
+  await waitFor(() => expect(saves).toEqual([{ revision: 1, published: 0, definition: { ...parent, nodes: {
     ...parent.nodes, call: { ...call, process: 'child', with: { memo: { ref: 'input.summary' }, qty: { literal: 3 } } },
   } } }]))
 })
@@ -447,7 +447,7 @@ it('keeps the rejected revision and points to the exact step when a server check
     writes.push(path)
     const body = JSON.parse(String(init.body))
     if (init.method === 'PUT') return Response.json({ revision: 4, published: 0, definition: body.definition })
-    expect(body).toEqual({ revision: 4, active: true })
+    expect(body).toEqual({ revision: 4, published: 0, active: true })
     return Response.json({ error: 'invalid_record', issue: { node: 'send', input: 'http.bodyMode' } }, { status: 400 })
   }, '/crm/workflows/review')
   await screen.findByLabelText('Seconds')
@@ -492,16 +492,17 @@ it('presents the graph read-only to an automation reader without management cont
   for (const name of ['Publish', 'Save', 'Unpublish']) expect(screen.queryByRole('button', { name })).toBeNull()
 })
 
-it('allows a delegated graph edit without granting publication', async () => {
+it('allows a delegated graph edit while preserving an active publication', async () => {
   let saved = false
   mount(false, (path, init) => {
-    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 0, definition })
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 1, definition })
     expect(path).toBe('PUT admin/workflows/review')
     const body = JSON.parse(String(init.body))
+    expect(body).toMatchObject({ revision: 1, published: 1 })
     expect(body.definition.nodes.later.seconds).toBe(91)
     expect(body.definition.placements).toEqual(['button'])
     saved = true
-    return Response.json({ revision: 2, published: 0, definition: body.definition })
+    return Response.json({ revision: 2, published: 1, definition: body.definition })
   }, '/crm/workflows/review', { canRead: true, canUpdate: true })
   await screen.findByLabelText('Seconds')
   fill('Seconds', '91')
@@ -533,7 +534,7 @@ it('blocks publication and saving after a failed withdrawal without dropping the
   await waitFor(() => expect(save).toBeEnabled())
   expect(publish).toBeEnabled()
   expect(screen.getByLabelText('Seconds')).toHaveValue('89')
-  expect(writes).toEqual([{ revision: 5, active: false }, { revision: 5, active: false }])
+  expect(writes).toEqual([{ revision: 5, published: 4, active: false }, { revision: 5, published: 4, active: false }])
 })
 
 it('resumes only the last publication from the list', async () => {
@@ -543,7 +544,7 @@ it('resumes only the last publication from the list', async () => {
     if (request === 'GET admin/workflows') return Response.json({ items: [{ ...action, ...state }] })
     if (request === 'GET admin/workflows/review') return Response.json({ definition, ...state })
     expect(request).toBe('POST admin/workflows/review/publish')
-    expect(JSON.parse(String(init.body))).toEqual({ revision: 5, active: true, resumeVersion: 2 })
+    expect(JSON.parse(String(init.body))).toEqual({ revision: 5, published: 0, active: true, resumeVersion: 2 })
     state = { revision: 6, published: 5 }
     return Response.json({ definition, ...state })
   }, path, { canRead: true, canUpdate: true, canPublish: true })
@@ -574,7 +575,7 @@ it('stops new runs from the list and asks before deleting the refreshed revision
   mount(true, (path, init) => {
     if (path === 'GET admin/workflows') return Response.json({ items: deleted ? [] : [{ ...action, ...state }] })
     if (path === 'POST admin/workflows/review/publish') {
-      expect(JSON.parse(String(init.body))).toEqual({ revision: 3, active: false })
+      expect(JSON.parse(String(init.body))).toEqual({ revision: 3, published: 1, active: false })
       state = { revision: 4, published: 0, previousVersion: 1 }
       return Response.json({ definition, ...state })
     }
