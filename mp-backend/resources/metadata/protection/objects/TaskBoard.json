@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -26,6 +26,10 @@
       "open": false
     },
     "wipLimit": {
+      "visible": true,
+      "open": false
+    },
+    "wipLimitPerAssignee": {
       "visible": true,
       "open": false
     },

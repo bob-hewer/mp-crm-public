@@ -32,7 +32,7 @@ The [folder policy](../../mp-backend/internal/postgres/task_folders.go) checks c
 
 Set the list's optional `icon` and `color` using the [catalog icon and color conventions](QUERY_API_GO.md#object-catalog-and-row-actions). A task has one list or none, one optional board, one optional type, an optional assignee and a collection of tags. Set `position` to order tasks or sidebar entries. The workspace orders tasks by position with missing values last, then by UUID. If the caller lacks read access to `position` across the full selection, the server orders by UUID alone. An assigned board must be compatible with the list and type. Each list also accepts [tasks without a board](#list-boards-and-backlog).
 
-A [task board](../../mp-backend/resources/metadata/definition/objects/TaskBoard.json) supplies constraints such as [allowed resources and booking mode](GO_RESOURCES.md#task-consistency) and a work-in-progress limit. The board relation identifies membership. A task retains a status even without a board. Boards without their own [columns](../../mp-backend/resources/metadata/definition/objects/TaskStage.json) display the four default status groups.
+A [task board](../../mp-backend/resources/metadata/definition/objects/TaskBoard.json) supplies constraints such as [allowed resources and booking mode](GO_RESOURCES.md#task-consistency) and [work-in-progress limits](#preview-and-commit). The board relation identifies membership. A task retains a status even without a board. Boards without their own [columns](../../mp-backend/resources/metadata/definition/objects/TaskStage.json) display the four default status groups.
 
 The [column editor](../../mp-frontend/src/workspace/TaskBoardColumns.tsx) operates on one selected board. Adding the first column replaces that board’s default groups. Deleting its last empty column restores them. Each column has a name, a position and a behavior on entry. Ordinary columns keep a task open, while terminal columns complete or cancel it. A board can have any combination of these behaviors, including several columns with the same behavior. The editor uses versioned record writes for edits, deletion and drag ordering. When a position gap is exhausted it repositions the nearest writable neighbors first. These updates can succeed independently, so the editor reloads the actual order even after a failure.
 
@@ -186,6 +186,8 @@ Send `{"id":"<task UUID>","version":2}` to `POST /tasks/seen` to acknowledge an 
 
 Add `groupBy` to `POST /tasks/query` to read independent [task board](RECORD_VIEWS.md#kanban) columns. For example, `{"scope":"mine","groupBy":"status","fields":["name","status","position"],"limit":30}` reads up to 30 tasks per status. The [column reader](../../mp-backend/internal/postgres/task_columns.go) applies the same scope, board, time and access restrictions as the list. On a continuation, SQL can narrow candidates by stored status, enum option, assignee ID, explicit stage without status fallback or a null deadline. Computed values, hidden and fallback groups, and local calendar dates retain the full scoped selection. The reader checks projected grouping fields and visibility dependencies in bounded batches before counting matches and hydrating the selected cards in task order. The first response shares the 200-record limit across columns. The page byte limit can shorten it further.
 
+With both `boardId` and `groupBy`, the browser can pass the usual [record sort](QUERY_API_GO.md) for a named board and its backlog. The same sort determines column membership at each offset and the order of hydrated cards. Omission retains the existing shared task positions. An empty array orders by ascending record ID. Changing these display options leaves task positions intact.
+
 | Group | Column ID |
 | --- | --- |
 | `status` | Status key or `unplaced` |
@@ -285,7 +287,7 @@ PostgreSQL batches these checks in the writing transaction. A WIP check locks th
 | `task_assignment` | The assignee needs read access to the task, its list membership and any CRM placement. |
 | `task_list_assignments` | Confirm the [affected assignments](#visibility-and-assignments) before changing list access. |
 | `task_outcome` | A board or type with `requireOutcome` requires nonblank `outcome` on completion. |
-| `task_wip` | The board's `wipLimit` counts tasks whose `status` is `in_progress`. Other states are `open`, `completed` and `cancelled`. |
+| `task_wip` | The board's `wipLimit` counts all tasks in `in_progress`. Its optional `wipLimitPerAssignee` counts those tasks separately for each nonempty assignee. Both include inaccessible tasks, accept integers from 1 to 2,147,483,647 and clear with null. A reassignment, restoration or limit change rechecks capacity with the same generic rejection. |
 | `task_recurrence` | A repeat rule requires a supported unit, time zone and compatible weekday options. |
 
 ## Recurrence and reminders
