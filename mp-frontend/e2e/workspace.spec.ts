@@ -3451,18 +3451,31 @@ test('a saved card restarts the primary inset on each change without interruptin
   publish()
   await expect(marked).toContainText('work')
   await expect(marked).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
-  await stage.evaluate(node => {
-    const fade = node.getAnimations({ subtree: true }).find(item =>
-      (item.effect as KeyframeEffect).pseudoElement === '::before')!
-    fade.pause()
-    fade.currentTime = 1200
+  const restart = await stage.evaluateHandle(node => {
+    const fade = () => node.getAnimations({ subtree: true }).find(item =>
+      (item.effect as KeyframeEffect).pseudoElement === '::before')
+    const first = fade()!
+    first.pause()
+    first.currentTime = 1200
+
+    // Capture the first frame in the page. A Playwright round trip can outlast full opacity.
+    const sample = { opacity: '', previous: '', current: '' }
+    new MutationObserver((_, observer) => {
+      if (!node.hasAttribute('data-crm-highlight') || !node.textContent?.includes('won')) return
+      sample.opacity = getComputedStyle(node, '::before').opacity
+      sample.previous = first.playState
+      sample.current = fade()?.playState ?? ''
+      observer.disconnect()
+    }).observe(node, { attributeFilter: ['data-crm-highlight'] })
+    return sample
   })
   await expect.poll(() => stage.evaluate(node => Number(getComputedStyle(node, '::before').opacity))).toBeLessThan(0.5)
   row.values.stage = 'won'
   row.version++
   publish()
   await expect(marked).toContainText('won')
-  await expect(marked).toHaveCSS('opacity', '1', { pseudo: 'before' })
+  expect(await restart.jsonValue()).toEqual({ opacity: '1', previous: 'idle', current: 'running' })
+  await restart.dispose()
   await expect(input).toBeFocused()
   await expect(input).toHaveValue('Local draft')
   await expect(marked).toHaveCount(0)
