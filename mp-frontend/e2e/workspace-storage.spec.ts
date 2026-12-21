@@ -1,5 +1,6 @@
 import { expect, test } from './iam'
 import { openLiveWorkspace, watchWorkspace } from './workspace-fixture'
+import type { Page } from '@playwright/test'
 
 test.use({ locale: 'en-US' })
 
@@ -1014,6 +1015,16 @@ test.describe('narrow storage catalog', () => {
   })
 })
 
+// The old document polls the same endpoint before triggering a full reload.
+// Only the new document's settings read can precede its final status message.
+async function waitForRestartedEnvironment(page: Page) {
+  await page.waitForEvent('framenavigated', frame =>
+    frame === page.mainFrame() && new URL(frame.url()).pathname === '/crm/environment')
+  const snapshot = await page.waitForResponse(response =>
+    response.url().endsWith('/api/web/admin/environment') && response.request().method() === 'GET' && response.ok())
+  expect(snapshot.headers()['x-settings-restart']).toBeTruthy()
+}
+
 test('workflow origins wait through a restart and reload System once without repeating Save', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
@@ -1060,7 +1071,9 @@ test('workflow origins wait through a restart and reload System once without rep
   await expect(input).toHaveValue(proposed)
   await expect(save).toBeDisabled()
   expect(navigations).toBe(1)
+  const reloaded = waitForRestartedEnvironment(page)
   ready = true
+  await reloaded
   await expect(area.getByText('Changes applied', { exact: true })).toBeVisible()
   await expect(input).toHaveValue(proposed)
   await area.getByRole('button', { name: 'Use original source' }).click()
@@ -1103,7 +1116,9 @@ test('System keeps the Redis password edit across a lost save response until the
   await expect(area.getByRole('status')).toContainText('Waiting for CRM')
   await expect(input).toHaveValue('sample')
   await expect(input).toBeDisabled()
+  const reloaded = waitForRestartedEnvironment(page)
   ready = true
+  await reloaded
   await expect(area.getByText('Changes applied', { exact: true })).toBeVisible()
   await expect(input).toHaveValue('')
   await expect(area.getByRole('button', { name: 'Use original source' })).toBeVisible()
@@ -1132,7 +1147,7 @@ test('System reads the rollback reason after losing the save response at the pro
   const area = page.getByTestId('work-area')
   const input = area.getByLabel(field, { exact: true })
   await input.fill('https://trial.example.org')
-  await area.getByRole('button', { name: 'Save', exact: true }).click()
+  await Promise.all([waitForRestartedEnvironment(page), area.getByRole('button', { name: 'Save', exact: true }).click()])
   await expect(area.getByRole('alert')).toContainText('CRM restored the previous settings. The restart was interrupted.')
   await expect(input).toHaveValue('https://previous.example.org')
   await expect(area.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
@@ -1275,7 +1290,7 @@ test('System keeps a mixed limit edit after rejection and resets it after a chec
   await expect(field(lifetime)).toHaveValue('13')
   await expect(field(client)).toHaveValue('changed')
   await field(size).fill('1')
-  await save.click()
+  await Promise.all([waitForRestartedEnvironment(page), save.click()])
   await expect(area.getByText('Changes applied', { exact: true })).toBeVisible()
   await expect(field(size)).toHaveValue('1')
   await expect(field(lifetime)).toHaveValue('13')
@@ -1284,7 +1299,7 @@ test('System keeps a mixed limit edit after rejection and resets it after a chec
   await expect(field(size)).toHaveValue('2')
   await expect(field(lifetime)).toHaveValue('37')
   await expect(field(client)).toHaveValue('original')
-  await save.click()
+  await Promise.all([waitForRestartedEnvironment(page), save.click()])
   await expect(area.getByText('Changes applied', { exact: true })).toBeVisible()
   await expect(field(size)).toHaveValue('2')
   await expect(field(lifetime)).toHaveValue('37')
