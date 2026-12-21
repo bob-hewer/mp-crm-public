@@ -255,6 +255,7 @@ async function taskReader(page: Page, peer: Page, token: string) {
   await peer.goto('/crm/tasks/all')
   await expect(peer.getByRole('button', { name: /^(Add · Personal|Добавить · Личные)$/ })).toBeVisible()
   await expect(peer.getByRole('button', { name: /^(Add · Shared|Добавить · Общие)$/ })).toHaveCount(0)
+  return subjectId
 }
 
 async function checkTaskMenu(page: Page, marker: string) {
@@ -279,8 +280,25 @@ async function checkTaskMenu(page: Page, marker: string) {
     await expect(button(tab, personal, name)).toBeVisible()
     return response.json()
   }
+  async function update(list: { id: string; version: number }, values: object) {
+    const result = await page.request.patch('/api/web/records/TaskList/' + list.id, {
+      headers: { origin: new URL(baseURL).origin, 'x-csrf-token': session.csrfToken, 'idempotency-key': crypto.randomUUID() },
+      data: { values, version: list.version },
+    })
+    expect(result.status()).toBe(200)
+    list.version = (await result.json()).version
+  }
+  async function placePersonal(tab: Page, list: string, folder: string) {
+    await section(tab, true).getByRole('button', { name: new RegExp(' · ' + list + '$') }).click()
+    await tab.getByRole('menuitem', { name: /^(Move to folder|Переместить в папку)$/ }).hover()
+    const saved = tab.waitForResponse('**/workspace/preferences')
+    await tab.getByRole('menuitem', { name: folder, exact: true }).click()
+    expect((await saved).status()).toBe(200)
+    await button(tab, true, folder).click()
+    await expect(button(tab, true, list)).toBeHidden()
+  }
   try {
-    await taskReader(page, peer, session.csrfToken)
+    const reader = await taskReader(page, peer, session.csrfToken)
     await page.goto('/crm/tasks/all')
     const personal = 'personal-' + marker
     const common = 'shared-' + marker
@@ -301,21 +319,57 @@ async function checkTaskMenu(page: Page, marker: string) {
     await expect(button(peer, true, personal)).toHaveCount(0)
     await expect(button(peer, true, privateList)).toBeVisible()
     await expect(button(page, true, privateList)).toHaveCount(0)
-    async function update(values: object) {
-      const result = await page.request.patch('/api/web/records/TaskList/' + list.id, {
-        headers: { origin: new URL(baseURL).origin, 'x-csrf-token': session.csrfToken, 'idempotency-key': crypto.randomUUID() },
-        data: { values, version: list.version },
-      })
-      expect(result.status()).toBe(200)
-      list.version = (await result.json()).version
-    }
-    await update({ folderId: folder.id })
-    await update({ members: [{ id: session.subjectId }] })
+    const guestFolder = 'reader-' + marker
+    const invitation = 'invited-' + marker
+    await create(peer, true, true, guestFolder)
+    const invited = await create(page, true, false, invitation)
+    await placePersonal(page, invitation, personal)
+    await update(invited, { sharingEnabled: true, members: [{ id: reader }] })
+    await expect(button(peer, true, invitation)).toBeVisible()
+    await expect(button(peer, true, personal)).toHaveCount(0)
+    await placePersonal(peer, invitation, guestFolder)
+    await page.reload()
+    await peer.reload()
+    await expect(button(page, true, guestFolder)).toHaveCount(0)
+    await expect(button(peer, true, personal)).toHaveCount(0)
+    await button(page, true, personal).click()
+    await expect(button(page, true, invitation)).toBeVisible()
+    await expect(button(peer, true, invitation)).toBeHidden()
+    await button(peer, true, guestFolder).click()
+    await expect(button(peer, true, invitation)).toBeVisible()
+
+    const renamed = 'renamed-' + marker
+    await section(page, false).getByRole('button', { name: new RegExp(' · ' + common + '$') }).click()
+    await page.getByRole('menuitem', { name: /^(Rename|Переименовать)$/ }).click()
+    const input = section(page, false).getByRole('textbox', { name: /^(Menu label|Название в меню)$/ })
+    await expect(input).toHaveValue(common)
+    await input.fill(renamed)
+    await input.press('Enter')
+    await expect(button(peer, false, renamed)).toBeVisible()
+    await expect(section(peer, false).getByRole('button', { name: new RegExp(' · ' + renamed + '$') })).toHaveCount(0)
+
+    const moved = page.waitForResponse('**/records/TaskList/' + list.id)
+    await button(page, false, name).dragTo(button(page, false, renamed))
+    const response = await moved
+    expect(response.status()).toBe(200)
+    expect(response.request().postDataJSON()).toEqual({ version: list.version, values: { folderId: folder.id } })
+    list.version = (await response.json()).version
+    await expect(button(peer, false, name)).toBeVisible()
+    await update(list, { members: [{ id: session.subjectId }] })
     await expect(button(peer, false, name)).toHaveCount(0)
-    await expect(button(peer, false, common)).toHaveCount(0)
-    await expect(button(page, false, common)).toBeVisible()
-    await update({ folderId: null })
-    await expect(button(peer, false, common)).toBeVisible()
+    await expect(button(peer, false, renamed)).toHaveCount(0)
+    await expect(button(page, false, renamed)).toBeVisible()
+
+    const second = 'second-' + marker
+    const readable = await create(page, false, false, second)
+    await update(readable, { folderId: folder.id })
+    await expect(button(peer, false, renamed)).toBeVisible()
+    await expect(button(peer, false, second)).toBeVisible()
+    await expect(button(peer, false, name)).toHaveCount(0)
+    await update(readable, { folderId: null })
+    await expect(button(peer, false, renamed)).toHaveCount(0)
+    await update(list, { folderId: null })
+    await expect(button(peer, false, renamed)).toBeVisible()
     await expect(button(peer, false, name)).toHaveCount(0)
   } finally {
     await peer.close()
