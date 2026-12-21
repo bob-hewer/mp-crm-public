@@ -1,6 +1,7 @@
 import { IconGripVertical } from '@tabler/icons-react'
 import { InputControl } from '../../ui/ActionControls'
 import { SelectControl } from '../../ui/ChoiceControls'
+import { colorAccent } from '../../ui/catalog-colors'
 import { CrmField } from '../../ui/CrmField'
 import { MultiChoiceControl } from '../../ui/MultiChoiceControl'
 import { RecordList } from '../../ui/records/RecordList'
@@ -10,13 +11,13 @@ import { PipelineRules } from './Pipeline'
 import { defaultAppearance } from '../../ui/control-appearance'
 import { ViewFilter } from './ViewFilter'
 import { FieldPicker } from './Cards'
-import { isStart, move, t, type Board, type Edit, type Lane } from './model'
+import { dark, isStart, move, t, type Board, type Edit, type Lane } from './model'
 
 function Choice<T extends string>({ label, value, labels, change, disabled }: {
   label: string; value: T; labels: Record<T, string>; change: (next: T) => void; disabled?: boolean
 }) {
   const items = Object.keys(labels) as T[]
-  return <CrmField dark={false} standalone widthUnits="full" label={label} fieldType="enum" disabled={disabled}>
+  return <CrmField dark={dark} standalone widthUnits="full" label={label} fieldType="enum" disabled={disabled}>
     {control => <SelectControl {...control} width="full" items={items} itemLabels={labels} value={value}
       emptyLabel={t('Нет вариантов')} onValueChange={next => {
         const selected = items.find(item => item === next)
@@ -37,7 +38,7 @@ function MainSettings({ board, edit }: { board: Board; edit: Edit }) {
       change={group => { if (group !== board.group) edit({ group, lanes: board.alternate, alternate: board.lanes, creation: [] }) }} />}
     <Choice label={t('Порядок карточек')} value={board.order} change={order => edit({ order })}
       labels={{ automatic: t('По сортировке'), manual: t('Ручной (общий для доски)') }} />
-    <CrmField dark={false} standalone widthUnits="full" fieldType="multi_enum" label={t('Создание в колонках')}>
+    <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum" label={t('Создание в колонках')}>
       {control => <MultiChoiceControl {...control} width="full" items={creation.map(lane => lane.id)} itemLabels={names}
         value={board.creation} placeholder={board.creation.length ? undefined : board.kind === 'pipeline' ? creation[0]?.name : t('Все колонки')}
         emptyLabel={t('Нет вариантов')} removeLabel={t('Убрать')} onValueChange={creation => edit({ creation })} />}
@@ -52,7 +53,7 @@ function MainSettings({ board, edit }: { board: Board; edit: Edit }) {
     <Choice label={t('Поле')} value={board.colorField} change={colorField => edit({ colorField })} disabled={board.coloring === 'none'}
       labels={{ stage: board.kind === 'tasks' ? t('Колонка') : board.kind === 'pipeline' ? t('Этап') : board.group === 'payment' ? t('Оплата') : t('Статус'), priority: t('Приоритет') }} />
     {board.kind !== 'board' && (['limit', 'personal'] as const).map(key =>
-      <CrmField key={key} dark={false} standalone widthUnits="full" fieldType="integer"
+      <CrmField key={key} dark={dark} standalone widthUnits="full" fieldType="integer"
         label={key === 'limit' ? t('Общий лимит на доску') : t('Лимит на исполнителя')}>
         {control => <InputControl {...control} inputMode="numeric" value={board[key]} placeholder={t('Без лимита')}
           onValueChange={value => {
@@ -74,12 +75,12 @@ function Columns({ lanes, change }: { lanes: Lane[]; change: (lanes: Lane[]) => 
       if (!lanes[to]?.fixed) change(move(lanes, lanes.indexOf(lane), to))
     }}>
     {lane => <div className="flex min-w-0 flex-1 items-center gap-2 pe-2">
-      <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', size: 'sm' }} label={lane.name}
+      <CheckboxControl appearance={{ ...defaultAppearance, dark, variant: 'none', size: 'sm' }} label={lane.name}
         checked={!lane.hidden} disabled={!lane.hidden && visible.length === 1}
         onCheckedChange={checked => change(lanes.map(item => item === lane ? { ...item, hidden: !checked } : item))}>
         {false}
       </CheckboxControl>
-      <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: lane.color }} />
+      <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colorAccent(lane.color) }} />
       <span className="truncate select-none">{lane.name}</span>
       {!lane.fixed && <IconGripVertical aria-hidden size={11} className="pointer-events-none ms-auto shrink-0 text-muted" />}
     </div>}
@@ -87,7 +88,7 @@ function Columns({ lanes, change }: { lanes: Lane[]; change: (lanes: Lane[]) => 
 }
 
 export function BoardSettings({ board, change, close }: { board: Board; change: Edit; close: () => void }) {
-  return <SettingsDialog title={t('Настроить') + ' · ' + board.name} dark={false} onClose={close}>
+  return <SettingsDialog title={t('Настроить') + ' · ' + board.name} dark={dark} onClose={close}>
     <MainSettings board={board} edit={change} />
     <section className="grid min-w-0 grid-cols-1 gap-1.5">
       <h3 className="px-1 font-medium">{t('Видимые колонки')}</h3>

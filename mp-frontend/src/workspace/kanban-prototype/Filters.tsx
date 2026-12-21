@@ -8,7 +8,7 @@ import { CheckboxControl } from '../../ui/ValueControls'
 import { ControlPortalContext, popupSurface } from '../../ui/control-portal'
 import { LocalSearch } from '../../ui/shell/ShellSearch'
 import type { Row } from './Cards'
-import { t } from './model'
+import { dark, t } from './model'
 
 export type Query = { search: string; filters: string[] }
 type Selection = { query: Query; update: (query: Query) => void }
@@ -19,7 +19,7 @@ const presets = [
   { id: 'undated', label: t('Без срока'), test: (row: Row) => !row.date },
   { id: 'tagged', label: t('С тегами'), test: (row: Row) => row.tags.length > 0 },
 ]
-const action = dialogSecondary(false, 'sm')
+const action = dialogSecondary(dark, 'sm')
 const ghost = { ...action, variant: 'ghost' } as const
 
 export function matches(row: Row, query: Query): boolean {
@@ -76,17 +76,17 @@ export function Filters({ query, update, base, configure, calendar, toolbarRef }
             </Popover.Positioner>
           </Popover.Portal>
         </Popover.Root>
-        <LocalSearch dark={false} locale="ru" value={query.search} onSearch={search => update({ ...query, search })} />
+        <LocalSearch dark={dark} locale="ru" value={query.search} onSearch={search => update({ ...query, search })} />
       </ControlGroup>
     </div>
     {base && <Tag shape="pill" leading={<IconFilter />} onClick={configure}
       label={t('Фильтр записей')}
-      appearance={{ dark: false, border: action.border, variant: 'subtle', tone: 'accent' }} />}
+      appearance={{ dark, border: action.border, variant: 'subtle', tone: 'accent' }} />}
     {visible.length > 0 && <div role="group" aria-label={t('Быстрые фильтры')} className="flex flex-wrap items-center gap-1">
       {visible.map(({ id, label }) => {
         const active = query.filters.includes(id)
         return <Tag key={id} shape="pill" label={label} pressed={active}
-          appearance={{ dark: false, border: action.border, variant: 'soft', tone: active ? 'accent' : 'content' }}
+          appearance={{ dark, border: action.border, variant: 'soft', tone: active ? 'accent' : 'content' }}
           onClick={() => change(toggle(query.filters, id))} />
       })}
     </div>}

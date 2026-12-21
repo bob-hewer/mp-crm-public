@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import studio from '../../../resources/i18n/ru/record-views.json'
-import { calendarFormats } from '../../ui/calendar-values'
+import { colorAccent } from '../../ui/catalog-colors'
+import { calendarFormats, rangeSeparator } from '../../ui/calendar-values'
 import { PriorityTag } from '../../ui/card/CardPriority'
 import { coverAspect, type CoverFormat } from '../../ui/CoverFormat'
 import { ControlAvatar } from '../../ui/ControlAvatar'
@@ -10,7 +11,7 @@ import { OrderArtwork } from '../../ui/records/OrderArtwork'
 import { RecordCard } from '../../ui/records/RecordCard'
 import { textClasses } from '../../ui/typography'
 import { VisibleFields } from '../../ui/VisibleFields'
-import { t, type Board, type Kind, type PickerProps } from './model'
+import { dark, t, type Board, type Kind, type PickerProps } from './model'
 
 export type Row = {
   id: string
@@ -24,8 +25,10 @@ export type Row = {
   tags: string[]
   cover?: CoverFormat
   avatar?: string
+  taskSchedule?: ScheduleValue
   start?: string
   client?: string
+  reason?: string
   project?: string
   contact?: string
   email?: string
@@ -102,7 +105,7 @@ export function FieldPicker({ kind, fields, change, inMenu }: PickerProps) {
   const names = captions(kind)
   const local = Object.keys(names).filter(key => !key.includes('.'))
   const order = new Set([...fields, ...local])
-  return <VisibleFields dark={false} inMenu={inMenu} label={t('Отображаемые поля')}
+  return <VisibleFields dark={dark} inMenu={inMenu} label={t('Отображаемые поля')}
     searchLabel={t('Поиск поля')} emptyLabel={t('Нет доступных полей')}
     items={[...order].map(key => ({ key, label: label(key, names), visible: fields.includes(key) }))}
     relations={{ active, expand, groups: relations.map(key => ({ key, label: names[key] })),
@@ -139,13 +142,14 @@ function value(row: Row, key: string): ReactNode {
     case 'updatedBy': return row.updatedAt && row.owner
     case 'duration': return hours.format(row.duration)
     case 'amount': return currency.format(row.amount)
-    case 'priority': return <PriorityTag dark={false} locale="ru" value={row.priority} {...priorities[row.priority]} />
+    case 'priority': return <PriorityTag dark={dark} locale="ru" value={row.priority} {...priorities[row.priority]} />
   }
 }
 
 export const initialTags: CardTag[] = Object.entries(tagColors).map(([name, color]) => ({ id: name, name, color }))
 
 function dates(row: Row): ScheduleValue {
+  if (row.taskSchedule) return row.taskSchedule
   return { ...emptySchedule, allDay: true, endpoints: { start: row.start ?? '', end: row.date } }
 }
 
@@ -161,7 +165,7 @@ export function Card({ row, board, open, update, tags, addTag }: {
   const details = board.fields.filter(key => key !== 'schedule' && names[key])
   const cover = row.cover
   const color = board.coloring === 'none' ? undefined : board.colorField === 'priority'
-    ? priorities[row.priority].color : board.lanes.find(lane => lane.id === row.lane)?.color
+    ? priorities[row.priority].color : colorAccent(board.lanes.find(lane => lane.id === row.lane)?.color)
   return <div className={cover || row.avatar ? '[&>article>header]:-mx-3 [&>article>header]:-mt-3 [&>article>header>span]:w-full' : ''}>
     <RecordCard title={row.title} color={color} onOpen={open}
       reference={cover ? <span data-cover={cover} className={'block overflow-hidden rounded-t-lg ' + coverAspect(cover)}><OrderArtwork id={row.id} /></span>
@@ -176,12 +180,17 @@ export function Card({ row, board, open, update, tags, addTag }: {
           </div>)}
         </dl>}
         <div className="w-full min-w-0">
-          <CardTags dark={false} locale="ru" compact options={tags} value={row.tags} onCreate={addTag}
+          <CardTags dark={dark} locale="ru" compact options={tags} value={row.tags} onCreate={addTag}
             onChange={next => update({ tags: next })} />
         </div>
       </>}
-      footer={board.fields.includes('schedule') && <CardSchedule dark={false} locale="ru" compact value={dates(row)}
-        available={{ interval: true, start: true, end: true, deadline: false }}
-        onChange={({ endpoints }) => update({ start: endpoints?.start || undefined, date: endpoints?.end ?? '' })} />} />
+      footer={board.fields.includes('schedule') && <CardSchedule dark={dark} locale="ru" compact value={dates(row)}
+        available={{ interval: true, start: true, end: true, deadline: !!row.taskSchedule, allDay: !!row.taskSchedule }}
+        onChange={next => {
+          if (!row.taskSchedule) return update({ start: next.endpoints?.start || undefined, date: next.endpoints?.end ?? '' })
+          const [start, end] = next.range.split(rangeSeparator)
+          update({ taskSchedule: next, start: start || undefined, date: end || next.deadline.slice(0, 10),
+            duration: (next.duration ?? 0) / 3600 })
+        }} />} />
   </div>
 }

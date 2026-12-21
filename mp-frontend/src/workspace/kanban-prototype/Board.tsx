@@ -1,13 +1,16 @@
+import './board.css'
 import { IconChevronLeft, IconChevronRight, IconPlus } from '@tabler/icons-react'
 import { useContext, useState, type ComponentProps } from 'react'
 import { ButtonControl } from '../../ui/ActionControls'
+import { colorAccent } from '../../ui/catalog-colors'
+import { TaskEntry } from './TaskEntry'
 import { Tag } from '../../ui/Tag'
 import { defaultAppearance } from '../../ui/control-appearance'
 import { RecordBoard, type BoardColumn } from '../../ui/records/RecordBoard'
 import { PreferencesContext } from '../preferences'
 import { Card, defaultFields, type Row } from './Cards'
 import { ColumnActions, type LaneAction } from './Columns'
-import { isStart, move, t, type Board, type Edit, type Kind, type Lane, type Variant } from './model'
+import { dark, allowed, isStart, move, t, type Board, type Edit, type Kind, type Lane, type Variant } from './model'
 
 export function initialBoard(kind: Kind): Board {
   const tasks = kind === 'tasks'
@@ -48,27 +51,31 @@ function total(board: Board, rows: Row[]) {
   })[board.metric]
   const unit = board.metric === 'count' ? '' : field === 'duration' ? t(' ч') : ' ₽'
   const label = { sum: t('Сумма'), average: t('Среднее'), min: t('Минимум'), max: t('Максимум'), count: t('Заполнено') }
-  return <span title={label[board.metric]} className="tabular-nums">
-    {result.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}{unit}
+  const caption = field === 'duration' ? t('Длительность') : t('Сумма')
+  return <span data-aggregate="" className="pointer-events-none relative flex items-center justify-between gap-2 bg-surface px-3">
+    <span className="truncate">{caption === label[board.metric] ? caption : caption + ' · ' + label[board.metric]}</span>
+    <span className="shrink-0 font-medium text-content tabular-nums">
+      {result.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}{unit}
+    </span>
   </span>
 }
 
-const action = { ...defaultAppearance, size: 'xs', variant: 'ghost', tone: 'content' } as const
+const action = { ...defaultAppearance, dark, size: 'xs', variant: 'ghost', tone: 'content' } as const
 const compare = (a: Row, b: Row) => a.title.localeCompare(b.title, 'ru')
 function Dot({ lane }: { lane: Lane }) {
   return <span aria-hidden data-lane-color="" className="block size-2.5 shrink-0 rounded-full ring ring-outline"
-    style={{ backgroundColor: lane.color }} />
+    style={{ backgroundColor: colorAccent(lane.color) }} />
 }
 
 function Heading({ lane, variant }: { lane: Lane; variant: Variant }) {
   if (variant === 'B') return <span className="pointer-events-none min-w-0">
     <Tag label={lane.name} labelControl={<span className="truncate font-semibold text-content">{lane.name}</span>}
-      shape="pill" accent={lane.color} leading={<span className="grid size-full place-items-center"><Dot lane={lane} /></span>}
-      appearance={{ dark: false, border: defaultAppearance.border, size: 'sm', variant: 'soft', tone: 'accent' }} />
+      shape="pill" accent={colorAccent(lane.color)} leading={<span className="grid size-full place-items-center"><Dot lane={lane} /></span>}
+      appearance={{ dark, border: defaultAppearance.border, size: 'sm', variant: 'soft', tone: 'accent' }} />
   </span>
   return <>
-    {variant === 'C' && <span aria-hidden className="pointer-events-none absolute inset-0 rounded-t-lg"
-      style={{ backgroundColor: lane.color, opacity: 0.13 }} />}
+    {variant === 'C' && <span aria-hidden data-heading-fill="" className="pointer-events-none absolute inset-0"
+      style={{ backgroundColor: colorAccent(lane.color), opacity: 0.13 }} />}
     <span className="pointer-events-none relative flex min-w-0 items-center gap-2">
       <Dot lane={lane} />{lane.name}
     </span>
@@ -85,28 +92,31 @@ export function Kanban({ board, variant, tags, addTag, rows, filtered, change, r
   const automatic = board.order === 'automatic'
   const columns = lanes.map((lane): BoardColumn<Row> => {
     const records = filtered.filter(row => row.lane === lane.id)
-    const allowed = board.kind === 'pipeline' ? isStart(lane) : !board.creation.length || board.creation.includes(lane.id)
+    const canCreate = board.kind === 'pipeline' ? isStart(lane) : !board.creation.length || board.creation.includes(lane.id)
     return {
       id: lane.id, label: lane.name,
       fixed: lane.fixed, heading: <Heading lane={lane} variant={variant} />, records: automatic ? records.sort(compare) : records,
       collapsed: lane.fixed && folded && <button className="flex w-full cursor-pointer flex-col items-center gap-2 py-3"
         onClick={() => fold(false)}><IconChevronRight size={16} /><Dot lane={lane} />
         <span className="font-semibold [writing-mode:vertical-rl]">{lane.name}</span>{records.length}</button>,
-      summary: <span className="flex items-center gap-1">
-        {allowed && <ButtonControl iconOnly label={t('Создать') + ' · ' + lane.name} leading={<IconPlus />}
-          appearance={action} onClick={() => create(lane.id)} />}
+      quickEntry: canCreate && board.kind === 'tasks' && <TaskEntry lane={lane} create={row => replace([row, ...rows])} />,
+      summary: <>
+        <span className="relative ms-auto flex min-h-6 items-center gap-1">
+          {canCreate && board.kind !== 'tasks' && <ButtonControl iconOnly label={t('Создать') + ' · ' + lane.name} leading={<IconPlus />}
+            appearance={action} onClick={() => create(lane.id)} />}
+          {lane.fixed ? <ButtonControl iconOnly appearance={action} label={t('Свернуть')} leading={<IconChevronLeft />}
+            onClick={() => fold(true)} /> : <ColumnActions board={board} change={change} lane={lane} show={select} />}
+        </span>
         {total(board, records)}
-        {lane.fixed ? <ButtonControl iconOnly appearance={action} label={t('Свернуть')} leading={<IconChevronLeft />}
-          onClick={() => fold(true)} /> : <ColumnActions pipeline={board.kind === 'pipeline'} lane={lane} show={select} />}
-      </span>,
+      </>,
     }
   })
   function relocate(row: Row, column: BoardColumn<Row>, index: number) {
     const source = board.lanes.find(item => item.id === row.lane)!
     const target = board.lanes.find(item => item.id === column.id)!
+    if (source !== target && !allowed(board, source, target))
+      return notify(t('Переход запрещён') + ' · ' + source.name + ' → ' + target.name)
     if (board.kind === 'pipeline' && source !== target) {
-      if (!board.transitions.some(edge => edge.from === source.id && edge.to === target.id))
-        return notify(t('Переход запрещён') + ' · ' + source.name + ' → ' + target.name)
       const active = (id: string) => board.lanes.find(item => item.id === id)?.outcome === 'open'
       const rest = rows.filter(item => item !== row)
       const full = (items: Row[], config: Pick<Lane, 'limit' | 'personal'>) =>

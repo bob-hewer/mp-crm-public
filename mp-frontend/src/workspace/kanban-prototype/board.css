@@ -1,0 +1,80 @@
+/* Keep RecordBoard's drag handle over both rows. Its summary slot hosts
+   the trailing commands and the optional full-width second row. */
+.kanban-prototype .record-board > [data-column] {
+  --header-shadow: 0 4px 8px -4px light-dark(rgb(0 0 0 / 15%), rgb(0 0 0 / 25%));
+  --header-border: 1px solid color-mix(in srgb, var(--color-divider) 65%, transparent);
+
+  & > header, & > [data-task-entry] {
+    box-shadow: var(--header-shadow);
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      border: var(--header-border);
+      border-radius: inherit;
+    }
+  }
+
+  /* Join the quick-entry slot to the header without putting its controls
+     inside the column drag handle or clipping the date picker. */
+  & > header:has(+ [data-task-entry]) {
+    margin-bottom: 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    box-shadow: none;
+
+    &:not(:has([data-aggregate]))::after {
+      border-bottom: none;
+    }
+  }
+
+  & > [data-task-entry] {
+    &::after {
+      border-top: none;
+    }
+
+    & form {
+      border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+      background: transparent;
+    }
+  }
+}
+
+.kanban-prototype .record-board > [data-column] > header {
+  padding-block: 0.4375rem;
+  margin-bottom: 0.5rem;
+  row-gap: 0;
+  border-radius: var(--radius-lg);
+  isolation: isolate;
+  overflow: clip;
+
+  & > span:last-child {
+    display: contents;
+  }
+
+  &:has([data-aggregate]) {
+    --aggregate-height: 1.875rem;
+    padding-bottom: 0;
+
+    & [data-heading-fill] {
+      bottom: var(--aggregate-height);
+    }
+  }
+
+  & [data-aggregate] {
+    flex: none;
+    width: calc(100% + 1.5rem);
+    margin: 0.4375rem -0.75rem 0;
+    height: var(--aggregate-height);
+  }
+}
+
+/* The pointer is captured outside the card while its preview is moving. */
+@layer base {
+  :root:has(.kanban-prototype [data-dnd-overlay][data-dnd-dragging] article) {
+    &, & * {
+      cursor: grabbing !important;
+    }
+  }
+}

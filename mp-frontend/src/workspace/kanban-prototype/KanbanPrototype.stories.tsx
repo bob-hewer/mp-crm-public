@@ -30,11 +30,15 @@ import { CheckItem, ColumnDialog, primary, type LaneAction } from './Columns'
 import { Filters, matches } from './Filters'
 import { recordPredicate, ViewFilter } from './ViewFilter'
 import { BoardSettings } from './Settings'
-import { i18n, isStart, t, type Board, type Edit, type Kind, type Variant } from './model'
+import { dark, i18n, isStart, t, type Board, type Edit, type Kind, type Variant } from './model'
 
 const variants = { A: t('Точка'), B: t('Метка'), C: t('Фон') }
 const keys: Variant[] = ['A', 'B', 'C']
 const glyphs = { board: IconLayoutKanban, tasks: IconListCheck, pipeline: IconGitBranch, calendar: IconCalendarMonth }
+function sharingLabel(type: Kind | 'calendar' | 'list' | 'gallery' | 'table') {
+  if (type === 'pipeline') return ''
+  return type === 'tasks' || type === 'table' || type === 'gallery' ? t('Общая') : t('Общий')
+}
 const today = new Date(2026, 11, 21)
 type View = Board & { id: string; calendar?: boolean; search: string }
 function view(kind: Kind): View {
@@ -75,10 +79,10 @@ function NameDialog({ title, initial, apply, close }: {
   title: string; initial: string; apply: (name: string) => void; close: () => void
 }) {
   const [name, set] = useState(initial)
-  return <SettingsDialog title={title} dark={false} onClose={close} cancelLabel={t('Отмена')}
+  return <SettingsDialog title={title} dark={dark} onClose={close} cancelLabel={t('Отмена')}
     onSubmit={() => { if (name.trim()) { apply(name.trim()); close() } }}
     actions={<ButtonControl type="submit" label={t('Сохранить')} appearance={primary} disabled={!name.trim()} />}>
-    <CrmField fieldType="text" widthUnits="full" dark={false} label={t('Название')}>
+    <CrmField fieldType="text" widthUnits="full" dark={dark} label={t('Название')}>
       {control => <InputControl {...control} autoFocus value={name} onValueChange={set} />}
     </CrmField>
   </SettingsDialog>
@@ -113,7 +117,7 @@ function updateView(current: View, active: View, patch: Partial<View>): View {
 
 function Workspace() {
   const [params] = useState(() => new URLSearchParams(location.search))
-  const [variant, choose] = useState<Variant>(() => keys.find(k => params.get('variant') === k) ?? 'A')
+  const [variant, choose] = useState<Variant>(() => keys.find(k => params.get('variant') === k) ?? 'C')
   const [active, select] = useState(() => initialViews.find(tab => tab.id === params.get('board'))?.id ?? 'pipeline')
   const [views, setViews] = useState(initialViews)
   const [tags, setTags] = useState(initialTags)
@@ -139,13 +143,13 @@ function Workspace() {
   const { kind, calendar } = board
   const source = board.group === 'payment' ? 'payment' : kind
   const rows = records[source]
-  const context = { t: labels, dark: false, locale: 'ru' } as const
+  const context = { t: labels, dark, locale: 'ru' } as const
   const pipeline = kind === 'pipeline' && !calendar
   const area = kind === 'tasks' ? 'tasks' : 'crm'
   const query = { filters: filters[area], search: board.search }
   const accepts = recordPredicate(board)
   const filtered = rows.filter(row => matches(row, query) && accepts(row))
-  const actions = useListActions({ dark: false, csrfToken: '', ready: true,
+  const actions = useListActions({ dark, csrfToken: '', ready: true,
     schema: { object: kind === 'tasks' ? 'Task' : 'Order', revision: 'demo', maxHops: 0, fields: {} } })
   const update = (patch: Partial<View>) => setViews(views.map(view => updateView(view, board, patch)))
   const change: Edit = update
@@ -169,7 +173,7 @@ function Workspace() {
     history.replaceState(history.state, '', url)
   }, [variant, active, kind, dialog])
   const entries = commandGroups<ActionMenuEntry>([
-    { id: 'add', content: <ActionSubmenu label={t('Добавить')} icon={<IconPlus size={16} />} dark={false}
+    { id: 'add', content: <ActionSubmenu label={t('Добавить')} icon={<IconPlus size={16} />} dark={dark}
       items={initialViews.filter(tab => tab.id !== 'pipeline').map(tab => {
         const Icon = glyphs[tab.calendar ? 'calendar' : tab.kind]
         return { id: tab.id, label: tab.name, icon: <Icon size={16} />, onClick: () => copy(views.find(v => v.id === tab.id)!) }
@@ -180,12 +184,14 @@ function Workspace() {
     ...calendar ? [] : [{ id: 'fields', content: <FieldPicker inMenu kind={kind} fields={board.fields} change={fields => change({ fields })} /> }],
     { id: 'edit', label: t('Настроить'), icon: <IconSettings size={16} />, onClick: configure },
   ], pipeline ? [] : [
-    { id: 'share', content: <CheckItem label={t('Общий')} checked={board.shared} onChange={shared => change({ shared })} /> },
+    { id: 'share', content: <CheckItem label={sharingLabel(calendar ? 'calendar' : kind)} checked={board.shared} onChange={shared => change({ shared })} /> },
   ], [
     { id: 'object', label: t('Настройки объектов'), icon: <IconAdjustments size={16} />, onClick: outside },
   ])
   const tabs = views.map(tab => ({
-    id: tab.id, label: tab.name, shared: tab.shared, icon: glyphs[tab.calendar ? 'calendar' : tab.kind], select: () => { select(tab.id); menu.closeOverlay() },
+    id: tab.id, label: tab.name, shared: tab.shared,
+    badge: tab.shared && sharingLabel(tab.calendar ? 'calendar' : tab.kind),
+    icon: glyphs[tab.calendar ? 'calendar' : tab.kind], select: () => { select(tab.id); menu.closeOverlay() },
   }))
   const content = <Tabs.Root value={active} onValueChange={id => select(String(id))} className="@container flex min-h-0 flex-1 flex-col">
     <ViewTabList label={labels('views')} variant="subtle-pill" reveal={active}
@@ -193,13 +199,13 @@ function Workspace() {
       tools={actions.buttons}
       endActions={<ShellActions context={context} onCreate={() => create(firstLane ?? 'new')} />}>
       {tabs.map(tab => <ViewTab key={tab.id} value={tab.id} name={tab.label} icon={tab.icon}
-        badge={tab.id !== 'pipeline' && tab.shared && <IconUsers size={14} aria-label={t('Общий')} />}
+        badge={tab.badge && <IconUsers size={14} aria-label={tab.badge} />}
         active={tab.id === active} editor={tab.id === active ? rename.editor : undefined} />)}
     </ViewTabList>
     {actions.controls}
     <Filters base={board.base} configure={configure} calendar={!!calendar} toolbarRef={setToolbar} query={query}
       update={value => { filter({ ...filters, [area]: value.filters }); update({ search: value.search }) }} />
-    <Tabs.Panel key={active} value={active} className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col outline-none
+    <Tabs.Panel key={active} value={active} className="kanban-prototype shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col outline-none
       [&_.record-board>section.bg-elevated]:inset-ring [&_.record-board>section.bg-elevated]:inset-ring-divider/60">
       {calendar ? <CalendarToolbarContext value={toolbar}>
         <ShellCalendar context={context} today={today} open={record => open(record.row)}
@@ -210,14 +216,14 @@ function Workspace() {
         open={open} create={create} select={show} notify={notify} />}
     </Tabs.Panel>
   </Tabs.Root>
-  return <ShellLayout locale="ru" dark={false} settings={{ ...initialShell, sizes: { ...initialShell.sizes, menu: width } }} menu={menu}
+  return <ShellLayout locale="ru" dark={dark} settings={{ ...initialShell, sizes: { ...initialShell.sizes, menu: width } }} menu={menu}
     rail={<SectionRail t={labels} section={calendar ? 'calendar' : area}
       onSection={key => select(key === 'crm' ? 'pipeline' : key)}>
       <ShellAction t={labels} action="help">{t('Варианты заголовков переключаются стрелками. Изменения доступны до перезагрузки.')}</ShellAction>
     </SectionRail>}
     sidebar={{ t: labels, current: active, setWidth,
       search: { label: t('Поиск представлений'), open: () => menu.setCollapsed(false), field: <InputControl
-        label={t('Поиск представлений')} leading={<IconSearch />} placeholder={t('Поиск')} appearance={defaultAppearance}
+        label={t('Поиск представлений')} leading={<IconSearch />} placeholder={t('Поиск')} appearance={{ ...defaultAppearance, dark }}
         value={find} onValueChange={search} /> },
       groups: [{ label: t('Заказы'), items: tabs.filter(tab => tab.label.toLowerCase().includes(find.trim().toLowerCase())) }],
       account: { name: t('Анна Орлова'), avatar: { initials: 'АО' }, content: () => t('Демонстрационные данные') },
@@ -227,12 +233,12 @@ function Workspace() {
       <Switcher variant={variant} choose={choose} />
     </div>}
     {dialog === 'settings' && (calendar
-      ? <SettingsDialog dark={false} title={t('Настроить') + ' · ' + board.name} onClose={close}>
+      ? <SettingsDialog dark={dark} title={t('Настроить') + ' · ' + board.name} onClose={close}>
           <ViewFilter board={board} change={change} />
         </SettingsDialog>
       : <BoardSettings board={board} change={change} close={close} />)}
     {typeof dialog === 'object' && (dialog.action === 'open'
-      ? <SettingsDialog title={dialog.row.title} dark={false} onClose={close}>
+      ? <SettingsDialog title={dialog.row.title} dark={dark} onClose={close}>
           <RecordDetails fields={[
             { key: 'owner', label: t('Ответственный'), value: dialog.row.owner },
             { key: 'tags', label: t('Теги'), value: dialog.row.tags.join(', ') },
@@ -256,12 +262,15 @@ function Workspace() {
 function KanbanPrototype() {
   const [client] = useState(() => {
     const demo = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity } } })
+    for (const object of ['Order', 'Task']) {
+      demo.setQueryData(['crm', 'views', undefined, object], { items: [], preferences: { version: 1, favorites: [] } })
+    }
     demo.setQueryData(['crm', 'actions', undefined], [])
     demo.setQueryData(['crm', 'expressions', 'functions'], { functions: [] })
     return demo
   })
   return <I18nProvider i18n={i18n}><QueryClientProvider client={client}>
-    <NotificationProvider label={t('Уведомления')} closeLabel={t('Закрыть')} dark={false}><Workspace /></NotificationProvider>
+    <NotificationProvider label={t('Уведомления')} closeLabel={t('Закрыть')} dark={dark}><Workspace /></NotificationProvider>
   </QueryClientProvider></I18nProvider>
 }
 

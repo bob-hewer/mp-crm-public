@@ -7,13 +7,13 @@ import { FilterPanel } from '../Filter'
 import { attributes, hasFormula, hasOpaque, operand, restore, type Draft } from '../filter-model'
 import type { FieldInfo, Schema } from '../schema'
 import type { Row } from './Cards'
-import { t, type Board, type Edit } from './model'
+import { dark, t, type Board, type Edit } from './model'
 
 const choices = ['eq', 'ne', 'oneOf', 'notOneOf', 'isNull']
 const text = ['contains', 'startsWith', 'endsWith', ...choices]
 const ordered = [...choices, 'gt', 'gte', 'lt', 'lte']
 
-function recordSchema(board: Board): Schema {
+export function recordSchema(board: Board): Schema {
   const fields: Schema['fields'] = {}
   function add(key: keyof Row, label: string, kind = 'text', options?: { key: string; label: string }[]) {
     const multiple = kind === 'text[]'
@@ -108,11 +108,11 @@ export function ViewFilter({ board, change }: { board: Board; change: Edit }) {
   }
   return <>
     <ButtonControl leading={<IconFilter />} label={title} aria-pressed={!!board.base}
-      appearance={{ ...dialogSecondary(false), tone: board.base ? 'accent' : 'content' }}
+      appearance={{ ...dialogSecondary(dark), tone: board.base ? 'accent' : 'content' }}
       onClick={() => { warn(false); show(true) }} />
-    {open && <SettingsDialog wide dark={false} title={title} onClose={close}>
-      {invalid && <Alert dark={false} tone="warning" title={t('Для этой доски выберите условие по полю без формулы.')} />}
-      <FilterPanel dark={false} deterministic schema={schema} csrfToken="" value={board.base}
+    {open && <SettingsDialog wide dark={dark} title={title} onClose={close}>
+      {invalid && <Alert dark={dark} tone="warning" title={t('Для этой доски выберите условие по полю без формулы.')} />}
+      <FilterPanel dark={dark} deterministic schema={schema} csrfToken="" value={board.base}
         onApply={apply} onClose={close} onEdit={() => warn(false)} />
     </SettingsDialog>}
   </>

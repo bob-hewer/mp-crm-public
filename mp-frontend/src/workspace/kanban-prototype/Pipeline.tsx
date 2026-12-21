@@ -5,14 +5,13 @@ import { ButtonControl } from '../../ui/ActionControls'
 import { CardSection } from '../../ui/card/CardSection'
 import { Alert, useNotification } from '../../ui/feedback/Feedback'
 import { FieldSet } from '../../ui/field-presentation'
-import type { Definition } from '../builder-model'
 import { PipelineDialog, type Selection } from '../PipelineDialog'
-import { graphIssue, readGraph, stageOptions, writeGraph, type Graph, type Stage } from '../pipeline-editor'
+import { graphIssue, readGraph, writeGraph, type Graph, type Stage } from '../pipeline-editor'
 import { usePipelineLabels } from '../pipeline-labels'
 import type { Schema } from '../schema'
-import { t, type Board, type Edit, type Lane } from './model'
+import { dark, t, type Board, type Edit, type Lane } from './model'
 
-function stageOf(lane: Lane): Stage {
+export function stageOf(lane: Lane): Stage {
   const kind = lane.id === 'new' ? 'start' : lane.outcome === 'completed' ? 'success'
     : lane.outcome === 'cancelled' ? 'failure' : 'normal'
   return { key: lane.id, kind, ...lane.stage, wip: Number(lane.limit) || undefined, perAssignee: Number(lane.personal) || undefined }
@@ -51,48 +50,41 @@ function demoQueries() {
   return client
 }
 
-export function PipelineRules({ board, change, stage }: {
-  board: Board; change: Edit; stage?: { key: string; close: () => void }
-}) {
-  const [client] = useState(demoQueries)
-  const [editing, edit] = useState<Selection | undefined>(stage && { type: 'stage', key: stage.key })
-  const notify = useNotification()
-  const pipe = usePipelineLabels(false)
-  const graph: Graph = {
+export function graphOf(board: Board): Graph {
+  return {
     field: 'stage', stages: board.lanes.map(stageOf), transitions: board.transitions, assignee: 'owner',
     wip: Number(board.limit) || undefined, perAssignee: Number(board.personal) || undefined,
   }
+}
+
+export function definitionOf(board: Board, graph: Graph) {
   const options = board.lanes.map(lane => ({ key: lane.id, label: lane.name, color: lane.color }))
-  const definition = writeGraph({ fields: { ...fields, stage: { type: 'enum', settings: { label: t('Этап'), options } } } }, graph)
-  const name = (key: string) => options.find(item => item.key === key)?.label ?? key
+  return writeGraph({ fields: { ...fields, stage: { type: 'enum', settings: { label: t('Этап'), options } } } }, graph)
+}
+
+export function PipelineRules({ board, change }: { board: Board; change: Edit }) {
+  const [client] = useState(demoQueries)
+  const [editing, edit] = useState<Selection>()
+  const notify = useNotification()
+  const pipe = usePipelineLabels(dark)
+  const graph = graphOf(board)
+  const definition = definitionOf(board, graph)
+  const name = (key: string) => board.lanes.find(item => item.id === key)?.name ?? key
   const issue = graphIssue(graph)
-  function apply(next: Definition) {
-    const updated = readGraph(next)!
-    const values = stageOptions(next, updated.field, undefined, 'ru')
-    const lanes = updated.stages.map((stage): Lane => {
-      const option = values.find(item => item.key === stage.key)!
-      const lane = board.lanes.find(item => item.id === stage.key)
-      return { id: stage.key, name: option.label, color: option.color ?? '#94a3b8', hidden: lane?.hidden, stage,
-        outcome: stage.kind === 'success' ? 'completed' : stage.kind === 'failure' ? 'cancelled' : 'open',
-        limit: String(stage.wip ?? ''), personal: String(stage.perAssignee ?? '') }
-    })
-    change({ lanes, transitions: updated.transitions })
-  }
   const editor = editing && <QueryClientProvider client={client}>
     <FieldSet usage="admin" locale="ru">
-      <PipelineDialog dark={false} object="Order" csrfToken="" editing={editing} definition={definition}
-        graph={graph} onChange={apply} close={stage?.close ?? (() => edit(undefined))} />
+      <PipelineDialog dark={dark} object="Order" csrfToken="" editing={editing} definition={definition}
+        graph={graph} onChange={next => change({ transitions: readGraph(next)!.transitions })} close={() => edit(undefined)} />
     </FieldSet>
   </QueryClientProvider>
-  if (stage) return editor
-  return <CardSection title={pipe.t('transitions')} dark={false}>
+  return <CardSection title={pipe.t('transitions')} dark={dark}>
     <div className="grid gap-2 px-1 pt-1" onClickCapture={event => {
       if (event.target instanceof Element && event.target.closest('a[href^="/crm/workflows"]')) {
         event.preventDefault()
         notify({ tone: 'info', title: t('Редактор автоматизаций доступен в CRM') })
       }
     }}>
-      {issue && <Alert dark={false} tone="warning" title={pipe.t(issue)} />}
+      {issue && <Alert dark={dark} tone="warning" title={pipe.t(issue)} />}
       <div className="grid grid-cols-1 gap-1 @lg:grid-cols-2">
         {graph.transitions.map(({ from, to }, index) =>
           <ButtonControl key={from + '>' + to} label={name(from) + ' → ' + name(to)} appearance={pipe.action}
