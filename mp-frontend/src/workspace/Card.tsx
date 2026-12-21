@@ -22,6 +22,9 @@ import { frameLabels, type FrameLabels } from '../ui/card/card-frame-labels'
 import { CardHeaderButton, RecordCard } from '../ui/card/CardFrame'
 import { CardHeader } from '../ui/card/CardHeader'
 import { useCardSize, type CardDefault } from '../ui/card/card-columns'
+import { RelationObjectSelect } from '../ui/RelationObjects'
+import { useInputLabels } from './input-labels'
+import type { CalendarPicker } from './calendar-creation'
 import { useWorkspaceStorage } from './workspace-state'
 import { proposedTaskPlacement } from './task-fields'
 import type { RelationRecord } from '../ui/RelationControl'
@@ -54,6 +57,7 @@ import { fieldVisible, label, priorityKey } from './schema'
 type DraftPatch = Pick<z.infer<typeof recordDraft>, 'revision' | 'values' | 'related'>
 
 type Props = Screen & {
+  calendarPicker?: CalendarPicker
   taskOwner?: string
   tasksEnabled?: boolean
   covered?: boolean
@@ -180,8 +184,10 @@ function CardSession(props: Props & {
   const [discard, confirmDiscard] = useState(false)
   const [owner, selectOwner] = useState<RelationRecord | null>(null)
   const taskContext = props.taskOwner && owner?.object === props.taskOwner ? { object: props.taskOwner, id: owner.id } : undefined
-  const [edits, setEdits] = useState<RecordValues>({})
-  const [previews, setPreviews] = useState<Record<string, RelationPreview>>({})
+  const input = useInputLabels(locale)
+  const picker = props.calendarPicker
+  const [edits, setEdits] = useState<RecordValues>(picker?.initial?.edits ?? {})
+  const [previews, setPreviews] = useState<Record<string, RelationPreview>>(picker?.initial?.previews ?? {})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   const [editing, configure] = useState(false)
   const [layoutDirty, setLayoutDirty] = useState(false)
@@ -294,6 +300,10 @@ function CardSession(props: Props & {
       }
     },
     onSuccess(row, operation) {
+      if (operation === 'discard' || row) picker?.discardOthers()
+      if (row && props.opening.origin === 'calendar') {
+        for (const key of ['calendar', 'workspace-calendar']) void client.invalidateQueries({ queryKey: ['crm', key] })
+      }
       if (operation === 'discard') onClose()
       if (row) {
         refreshAfterSave()
@@ -302,7 +312,7 @@ function CardSession(props: Props & {
     },
   })
   const savingLayout = useContext(LayoutDraftsContext)?.saving
-  const locked = saving === 'command' || save.isPending || publishing || !!savingLayout
+  const locked = !!picker?.switching || saving === 'command' || save.isPending || publishing || !!savingLayout
   const blocked = pending || locked
   const unsaved = !!(dirty || taskContext || layoutDirty || failure)
   function requestLeave(proceed: () => void) {
@@ -443,6 +453,11 @@ function CardSession(props: Props & {
   })
   const actions = <div className="contents" inert={retiring}>
     {draft && current && <>
+      {picker && <RelationObjectSelect concrete value={object} appearance={action}
+        config={{ locale, objectLabel: input.t('objectType'), allLabel: input.t('allObjects'),
+          objects: picker.choices.map(({ key, label }) => ({ key, label, palette: 'sky' })) }}
+        {...disabled || picker.choices.length < 2 ? { locked: true } : { onChange: key =>
+          leaveLayout(() => picker.select(key, { id, revision: current.revision, edits, previews })) }} />}
       {save.isSuccess && save.variables === 'draft' && <span role="status" className="text-sm text-muted">{t('saved')}</span>}
       <CardHeaderButton dark={dark} label={t('discard')} icon={<IconTrash />}
         onClick={blocked ? undefined : () => leaveLayout(() => confirmDiscard(true))} />
@@ -478,6 +493,7 @@ function CardSession(props: Props & {
         close={draft && blocked ? undefined : close} task={timing?.task} actions={actions} />
       {retiring && <span role="status" className="sr-only">{t('loading')}</span>}
       {timing?.feedback}
+      {picker?.failed && <Alert dark={dark} tone="error" title={t('error')} />}
       {!!props.defaultSize?.error && <Alert dark={dark} tone="error" title={problem(props.defaultSize.error)} />}
       {!!observeError && <Alert dark={dark} tone="warning" title={problem(observeError)} />}
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
@@ -496,7 +512,7 @@ function CardSession(props: Props & {
         <TaskContextField required dark={dark} csrfToken={csrfToken} targets={[props.taskOwner]}
           value={owner} change={value => { save.reset(); selectOwner(value) }} disabled={blocked} />
       </div>}
-      {projected && <div className="relative flex min-h-0 flex-1 flex-col" inert={retiring || save.isPending || savingLayout}
+      {projected && <div className="relative flex min-h-0 flex-1 flex-col" inert={retiring || picker?.switching || save.isPending || savingLayout}
         aria-busy={retiring || undefined}>
         <DatasetSubscriptions csrfToken={csrfToken} mode="changes">{content(projected, timing)}</DatasetSubscriptions>
       </div>}

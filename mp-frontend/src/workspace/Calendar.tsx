@@ -7,7 +7,7 @@ import { useFieldDisplay } from './field-display'
 import { displayProjection, displayValues } from './display-path'
 import { displayKeys, listFields, type RelationTable } from './schema'
 import { PreferencesContext } from './preferences'
-import { recordRow, RecordRequestError, request } from '../records'
+import { recordRow, RecordRequestError, request, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { standard } from '../ui/calendar/calendar-layouts'
 import { Alert } from '../ui/feedback/Feedback'
@@ -16,7 +16,7 @@ import { ShellCalendar, timeSlots, type CalendarSetup } from '../ui/shell/ShellC
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import {
-  calendarMove, calendarSourceKey, calendarStreams, calendarTerms, configuredSource, defaultMapping, initialDisplay, loadCalendar,
+  calendarClick, calendarMove, calendarPreset, calendarSourceKey, calendarStreams, calendarTerms, configuredSource, defaultMapping, initialDisplay, loadCalendar,
   loadCalendarStreams, planningObjects, taskCalendarSource, workspaceEntries, type Source, type EventPage, type CalendarSource, type GlobalCalendar,
 } from './calendar-model'
 import { CalendarSettings } from './CalendarSettings'
@@ -31,6 +31,7 @@ import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
   open: (id: string) => void
+  createAt?: (values: RecordValues) => void
   calendarKey?: string
   taskScope?: string
   criteria?: Criteria
@@ -70,13 +71,21 @@ const timedResize: PluginInput = {
   }],
 }
 
-function useCalendarSetup(display = initialDisplay): CalendarSetup {
-  const { calendarTiming: [step] } = useContext(PreferencesContext)
+function useCalendarSetup(display = initialDisplay, create?: (range: CalendarRange) => void): CalendarSetup {
+  const { calendarTiming: [step, minutes], timeZone } = useContext(PreferencesContext)
   const { period, startHour, endHour } = display
   const initialView = { month: 'dayGridMonth', week: 'timeGridWeek', day: 'timeGridDay',
     schedule: 'listMonth', year: 'multiMonthYear' }[period]
   const time = (hour: number) => String(hour).padStart(2, '0') + ':00:00'
   return { ...standard, plugin: timedResize, initialView, allDayHeight: display.allDayHeight, options: { ...standard.options, editable: false,
+    ...create && {
+      selectable: true, selectMinDistance: 3,
+      select: ({ view, start, end, allDay }) => {
+        view.calendar.unselect()
+        create({ date: start, end, allDay })
+      },
+      dateClick: ({ date, allDay }) => create(calendarClick(date, allDay, minutes, timeZone)),
+    },
     eventDataTransform: event => event.start instanceof Date && event.end instanceof Date && event.durationEditable
       ? { ...event, extendedProps: { ...event.extendedProps, resizeStepMs: step * 60000, durationMs: +event.end - +event.start } }
       : event,
@@ -155,13 +164,14 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
   return { records, reschedule, retry, error: rights.find(item => item.error)?.error ?? move.error }
 }
 
-export function WorkspaceCalendar({ dark, csrfToken, preferences, available, open, settings, update, failure, reload }: {
+export function WorkspaceCalendar({ dark, csrfToken, preferences, available, open, createAt, settings, update, failure, reload }: {
   dark: boolean; csrfToken: string; available: CalendarSource[]; open: (object: string, id: string) => void
   preferences?: WorkspacePreferences
+  createAt?: (range: CalendarRange) => void
   settings: GlobalCalendar; update: (next: GlobalCalendar) => void; failure: unknown; reload: () => void
 }) {
   const { context, input, t, problem } = usePlanningLabels(dark)
-  const setup = useCalendarSetup(settings.display)
+  const setup = useCalendarSetup(settings.display, createAt)
   const { today, range, rangeOptions, initialView } = useCalendarPosition('main', setup)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const [dialog, show] = useState(false)
@@ -243,11 +253,15 @@ export function Calendar(props: Props) {
   </FieldSet>
 }
 
-function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calendarKey }: Props & { source: Source; calendarKey: string }) {
+function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calendarKey, createAt }: Props & { source: Source; calendarKey: string }) {
   const { input, t, context, problem } = usePlanningLabels(dark)
-  const setup = useCalendarSetup(options?.display)
-  const { range, rangeOptions, today, initialView } = useCalendarPosition(calendarKey, setup)
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
+  const preset = calendarPreset(schema, source, timeZone)
+  const setup = useCalendarSetup(options?.display, createAt && preset ? range => {
+    const values = preset(range)
+    if (values) createAt(values)
+  } : undefined)
+  const { range, rangeOptions, today, initialView } = useCalendarPosition(calendarKey, setup)
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'calendar', schema.object, schema.revision, source, range, timeZone], enabled: !!range,
     initialPageParam: undefined as string | number | undefined,
