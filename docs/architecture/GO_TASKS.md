@@ -120,6 +120,10 @@ The [display projection](../../mp-frontend/src/workspace/task-fields.ts) combine
 
 ## Browser workspace
 
+[Inbox](../../mp-backend/internal/postgres/task_workspace.go) selects ordinary tasks with a readable, empty list. It excludes [CRM ownership trees](../../mp-backend/internal/postgres/task_crm_access.go), including imported placements and descendants behind a hidden parent link. Attaching an ordinary reference to a CRM record leaves the task in Inbox. Assignment and status changes preserve membership while the task remains readable. Moving a task to a personal or shared list removes it from Inbox. Clearing its list brings it back. The same selection applies before list pagination, board grouping and counting.
+
+Quick entry in Inbox leaves the assignee unset unless the user selects one or creates the task in a person's column. **My tasks** still preselects the caller.
+
 The Inbox list displays [workflow assignments](GO_WORKFLOWS.md#workflow-assignments) alongside ordinary tasks. The [assignment card](../../mp-frontend/src/workspace/WorkflowAssignments.tsx) at `/crm/tasks/inbox/{runId}` requests the current question directly and opens the same answer dialog used during launch. The task list and assignments paginate independently. A failed assignment request offers a retry without blocking ordinary tasks. An assignee without access to Task records gets the Inbox entry for pending requests and only the assignment list. Workflow answers and ordinary completion use separate commands. Neither a task checkbox nor dismissing the dialog advances a waiting process.
 
 The block below the card title identifies the requested decision or form, its process and step, and links to the source record when present. The [answer dialog](../../mp-frontend/src/workspace/Actions.tsx) keeps the node and wait revision from the moment the assignee opens it. Validation and service errors preserve the draft. A conflict or access refusal refreshes the assignment before another attempt. The open card also checks every five seconds for a cancellation, access change or new question. If the previous question has gone, the old dialog stops offering a submission. A successful answer refreshes the inbox and displays the confirmation or the next question in the same card.
@@ -139,14 +143,14 @@ Set `"includeTotal": true` to receive `total`, the exact number of tasks visible
 | Body | Selection |
 | --- | --- |
 | `{"scope":"all"}` | All visible tasks outside the trash, including completed and cancelled tasks |
-| `{"scope":"inbox"}` | Open and in-progress assignments for the caller |
+| `{"scope":"inbox"}` | Visible ordinary tasks without a list, regardless of assignee or status |
 | `{"scope":"mine"}` | All visible tasks assigned to the caller, including completed tasks |
 | `{"scope":"unassigned"}` | Open and in-progress tasks with a readable, empty assignee |
 | `{"scope":"today","timeZone":"Europe/Berlin"}` | Tasks scheduled during the local day or due that day |
 | `{"scope":"week","weekStart":"monday","timeZone":"Europe/Berlin"}` | Tasks scheduled during the selected seven local days or due in the period |
 | `{"scope":"mine","deadlineWeek":true,"weekStart":"today","timeZone":"Europe/Berlin"}` | My tasks due in the next seven local days including today, plus my tasks with a readable empty deadline |
 | `{"scope":"overdue"}` | Unfinished tasks with a past deadline, using the scheduled end if the deadline is absent |
-| `{"scope":"digest"}` | Inbox tasks with a deadline at or before the next 24-hour cutoff, including past deadlines |
+| `{"scope":"digest"}` | Open and in-progress tasks assigned to the caller with a deadline at or before the next 24-hour cutoff, including past deadlines |
 | `{"scope":"list","id":"<list UUID>"}` | Tasks in the specified list |
 | `{"scope":"board","id":"<board UUID>"}` | Tasks assigned to the board |
 | `{"scope":"children","id":"<task UUID>"}` | Direct subtasks |
