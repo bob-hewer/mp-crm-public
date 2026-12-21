@@ -596,6 +596,13 @@ func TestWebContract(t *testing.T) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
 	}
+	t.Run("browser search pagination", func(t *testing.T) {
+		fields := schemas["GroupedSearch"]["properties"].(obj)
+		if fields["offset"] == nil || fields["object"] == nil || fields["group"] == nil || fields["search"] == nil || fields["tag"] == nil ||
+			schemas["SearchPage"]["properties"].(obj)["totals"] == nil || public.Components.Schemas["GroupedSearch"] != nil {
+			t.Fatal("missing browser-only grouped search contract")
+		}
+	})
 	validate := op("/records/{object}/{id}/validate", "post")
 	check := schemas["ValidateRecord"]
 	if !strings.Contains(dump(validate["requestBody"]), "ValidateRecord") || check["additionalProperties"] != false ||

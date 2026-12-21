@@ -262,6 +262,16 @@ async function checkSidebarSearch(page: Page, marker: string) {
   await expect(page).toHaveURL('/crm/ContainerSave')
   await expect(card).toHaveCount(0)
   await expect(search).toHaveValue(marker)
+  const full = page.waitForResponse(response => response.url().endsWith('/api/web/search') &&
+    response.request().postDataJSON().group === 'records' && response.status() === 200)
+  await search.press('Enter')
+  await expect(page).toHaveURL('/crm/search')
+  expect(await (await full).json()).toMatchObject({ totals: { records: 1, tasks: 0 } })
+  const table = page.getByRole('table', { name: /^(Records|Записи)$/ })
+  await expect(table.getByRole('link', { name: marker, exact: true })).toBeVisible()
+  await expect(table.locator('time')).toHaveCount(1)
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/ContainerSave')
 }
 
 async function checkTaskCompletion(page: Page, marker: string) {

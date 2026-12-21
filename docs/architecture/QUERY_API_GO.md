@@ -504,7 +504,19 @@ Results are ordered by object key and then ID. Each `items[].row` contains the I
 }
 ```
 
-Title search returns JSON without total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.
+An ungrouped title search returns JSON without a total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.
+
+### Browser result pages
+
+Only `POST /api/web/search` accepts `group`. Use `all` for combined suggestions, `records` for the records table or `tasks` for Task rows. Use one of `search` and [`tag`](#system-tag-lookup). For example, this request opens the fifth page of invoices.
+
+```json
+{"search":"invoice","group":"records","object":"Invoice","offset":200,"limit":50,"includeAvatar":false}
+```
+
+The optional `object` restricts only the `records` group and must be a valid object key other than `Task`. The other groups reject this option. A hidden or unknown object contributes no rows. Each response includes `totals`, for example `{"records":243,"tasks":2}`. These are exact counts before the page boundary. Filtering records leaves the task count unchanged. The table groups request `updatedAt` alongside the title in `row.values`. The usual field and attribute grants apply independently to the date.
+
+The zero-based `offset` ranges from 0 to 2147483647 and defaults to 0. Each page has the same limit and object-key and ID order as the original search. If the 4 MiB budget cuts a page short, advance by the number of rows received until the corresponding total is reached. For `all`, use the sum of both totals. One oversized item yields HTTP 413. Grouped requests reject `cursor`. See [selection and projection](QUERIES.md#selection-and-projection) for snapshot boundaries.
 
 ### System tag lookup
 
@@ -516,7 +528,7 @@ The browser uses `POST /api/web/search` with the exact internal key. Both endpoi
 {"tag":"client","limit":200,"includeAvatar":false,"includeCover":false}
 ```
 
-Results use the same `items` structure, object and ID order, image options and limit as title search. Tag lookup includes records from dedicated workspaces such as Tasks under the same module, object and row permissions as a direct query. The user must also have permission to filter by the tags on that row. The row can appear with an empty `values` object when access to the title is restricted. If the response includes `nextCursor`, repeat the request with its value as `cursor`. Continue until `nextCursor` is absent. A page may end early at the 4 MiB result budget. A single oversized item yields HTTP 413.
+Ungrouped results use the same `items` structure, object and ID order, image options and limit as title search. Tag lookup includes records from dedicated workspaces such as Tasks under the same module, object and row permissions as a direct query. The user must also have permission to filter by the tags on that row. The row can appear with an empty `values` object when access to the title is restricted. If the response includes `nextCursor`, repeat the request with its value as `cursor`. Continue until `nextCursor` is absent. A page may end early at the 4 MiB result budget. A single oversized item yields HTTP 413.
 
 ## Errors before streaming
 

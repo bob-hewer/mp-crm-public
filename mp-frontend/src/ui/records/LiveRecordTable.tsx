@@ -4,7 +4,7 @@ import { useLiveRecords, type LiveQuery, type LiveRecords, type LiveRecordsOptio
 import { useLiveHighlight } from '../live-highlight'
 import type { RecordRow } from '../../records'
 import { RecordTable, type EditColumns, type RecordColumns, type RowActions, type TableFooter, type TableWindow, type VirtualTable } from './RecordTable'
-import { maxPageOffset } from './TablePagination'
+import { maxPageOffset, pageBefore } from './TablePagination'
 
 type Props = Pick<LiveRecordsOptions, 'object' | 'csrfToken' | 'onReset'> & {
   dark?: boolean
@@ -42,16 +42,6 @@ function windowOffset(range: TableWindow, offset: number, limit: number) {
   const free = Math.max(0, limit - (range.end - range.start))
   const backward = range.start < offset
   return Math.max(0, range.start - Math.floor(free * (backward ? 0.75 : 0.25)))
-}
-
-// A direct jump does not visit every earlier page. Use its nominal predecessor
-// unless the server split that page and we know a closer confirmed start.
-function pageBefore(end: number, size: number, starts: readonly number[]) {
-  const last = Math.floor(Math.max(0, end - 1) / size) * size
-  const pages = starts.filter(start => start < end)
-  const offset = Math.max(last, pages.at(-1) ?? 0)
-  if (pages.at(-1) === offset) pages.pop()
-  return { offset, pages }
 }
 
 // A virtual table owns one subscription regardless of how often the viewport

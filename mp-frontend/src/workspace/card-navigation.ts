@@ -24,7 +24,7 @@ export function recordOpening(target: CardSettings | undefined, state: unknown, 
 
 const address = z.object({
   object: z.string().max(128), section: z.string().max(132).optional(), key: z.string().max(128).optional(),
-  cardSource: z.string().optional(), cardBack: z.boolean().optional(),
+  cardSource: z.string().optional(), cardBack: z.boolean().optional(), searchEntry: z.guid().optional(),
 })
 export type WorkspaceAddress = z.infer<typeof address>
 const trail = z.array(address)
@@ -34,9 +34,9 @@ const trail = z.array(address)
 export function linkedCard(source: Parameters<typeof cardEntry>[0], location: { pathname: string; state: unknown }) {
   const entry = cardEntry(source)
   const params = matchPath('/crm/:object/:section?/:key?', location.pathname)?.params
-  const state = z.object({ cardSource: z.string().optional(), cardBack: z.boolean().optional(), cardTrail: trail.optional() })
+  const state = z.object({ cardSource: z.string().optional(), cardBack: z.boolean().optional(), searchEntry: z.guid().optional(), cardTrail: trail.optional() })
     .safeParse(location.state).data
-  const parent = address.safeParse({ ...params, cardSource: state?.cardSource, cardBack: state?.cardBack })
+  const parent = address.safeParse({ ...params, searchEntry: state?.searchEntry, cardSource: state?.cardSource, cardBack: state?.cardBack })
   return parent.success ? { ...entry, cardTrail: [...state?.cardTrail ?? [], parent.data] } : entry
 }
 

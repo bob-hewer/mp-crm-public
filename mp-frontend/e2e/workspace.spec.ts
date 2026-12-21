@@ -1064,7 +1064,7 @@ test('one direct opening policy covers table rows, new records, search and direc
     personal: { revision: 0, values: {} }, canManage: true,
   } }))
   await page.route('**/api/web/search', route => route.fulfill({ json: {
-    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'Second' } } }],
+    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'Second' } } }], totals: { records: 1, tasks: 0 },
   } }))
   await page.goto('/crm/Order')
   await page.getByRole('table').getByRole('link', { name: 'First', exact: true }).click()
@@ -1080,7 +1080,7 @@ test('one direct opening policy covers table rows, new records, search and direc
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('combobox', { name: 'Global search' }).fill('Second')
   await page.getByRole('option', { name: /Show all/ }).click()
-  await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'Second', exact: true }).click()
+  await page.getByRole('table', { name: 'Records' }).getByRole('link', { name: 'Second', exact: true }).click()
   await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
   await page.goto('about:blank')
   await page.goto('/crm/Order/record/' + id)
