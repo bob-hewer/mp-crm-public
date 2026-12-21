@@ -219,3 +219,29 @@ test('one polymorphic delta replaces a studio without removing a contact with th
   await expect(field.getByRole('link', { name: 'Алёна Журавлёва' })).toHaveAttribute('href', '#/records/Contact/' + firstId)
   await expect(field.getByRole('link')).toHaveCount(3)
 })
+
+test('removing a row and selecting another member stages one delta until Enter', async ({ page }) => {
+  const changes: unknown[] = []
+  await page.route('**' + path + '/relations/people/delta', route => {
+    changes.push(route.request().postDataJSON())
+    return route.fulfill({ json: { id, version: 5, values: { people: [
+      { id: 'ce9100b6-47f4-4d37-b6ee-000000000002', name: 'Максим Котов', canOpen: true },
+      { id: singerId, name: 'Соня Левина', canOpen: true },
+    ] } } })
+  })
+  await page.goto('/e2e/relations.html?record&all')
+  const field = page.locator('[data-presentation=rows] [data-field-type=relation_many]')
+  await field.getByRole('button', { name: 'Очистить' }).first().click()
+  const input = field.getByRole('combobox')
+  await expect(input).toBeFocused()
+  expect(changes).toEqual([])
+  await input.fill('Соня')
+  await page.getByRole('option', { name: /Соня Левина/ }).click()
+  await expect(input).toBeFocused()
+  expect(changes).toEqual([])
+  await input.press('Enter')
+  await expect.poll(() => changes).toEqual([{
+    version: 4, add: [{ object: 'User', id: singerId }], remove: [{ object: 'User', id: firstId }],
+  }])
+  await expect(input).not.toBeFocused()
+})

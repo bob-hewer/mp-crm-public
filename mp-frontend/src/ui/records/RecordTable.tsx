@@ -39,7 +39,7 @@ function RowControl<T>({ row, page, render }: { row: T; page: T[]; render: RowAc
 const StableRowControl = memo(RowControl) as typeof RowControl
 
 export function RecordTitleLink({ href, onOpen, children }: { href: string; onOpen: () => void; children: ReactNode }) {
-  return <a href={href} className={textClasses('link', 'sm')} onClick={event => {
+  return <a href={href} data-record-open="" className={textClasses('link', 'sm')} onClick={event => {
     if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     event.preventDefault()
     onOpen()
