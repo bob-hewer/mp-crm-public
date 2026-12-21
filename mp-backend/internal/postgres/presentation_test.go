@@ -339,6 +339,16 @@ func TestPresentationRelationTotals(t *testing.T) {
 		}
 	}
 	request(body, nil, int64(1), "0.001", int64(1))
+	lanesQuery := strings.Replace(body, `"kind":"metric"`, `"kind":"chart","groupBy":["phase"]`, 1)
+	totals := run(lanesQuery, nil)
+	if len(totals.Groups) != 1 || !reflect.DeepEqual(totals.Groups[0].Keys, []any{"new"}) ||
+		!reflect.DeepEqual(totals.Groups[0].Values, []any{int64(1), "0.001", int64(1)}) || totals.Groups[0].Drilldown != nil {
+		t.Fatal("board totals must exclude hidden and unrelated members", totals)
+	}
+	run(strings.Replace(lanesQuery, `"version":1`, `"version":2`, 1), records.ErrVersionConflict)
+	if len(run(strings.Replace(lanesQuery, `"kind":"chart"`, `"kind":"chart","query":{"search":"Unmatched"}`, 1), nil).Groups) != 0 {
+		t.Fatal("search must narrow the board aggregate")
+	}
 	rows := run(page, nil).Records
 	if rows == nil || rows.Total == nil || *rows.Total != 1 || rows.NextCursor != "" || len(rows.Items) != 1 ||
 		rows.Items[0].ID != open.ID || rows.Items[0].Version != open.Version || rows.Items[0].Values == nil || len(rows.Items[0].Values) != 0 {

@@ -159,12 +159,14 @@ func testTaskColumnPages(t *testing.T, web, other recordHTTPFixture) {
 	first := create("Draft", "open", 10)
 	last := create("Review", "open", 30)
 	done := create("Publish", "completed", 20)
-	query := body{"scope": "list", "id": list.ID, "fields": []string{"status", "position"}, "groupBy": "status", "limit": 1}
+	query := body{"scope": "list", "id": list.ID, "fields": []string{"status", "position"}, "groupBy": "status", "limit": 1,
+		"measure": body{"op": "sum", "field": "position"}}
 	type board struct {
 		Items   []records.Row
 		Columns []struct {
 			ID         string
 			Total      int
+			Aggregate  string
 			NextOffset *int
 		}
 	}
@@ -174,21 +176,21 @@ func testTaskColumnPages(t *testing.T, web, other recordHTTPFixture) {
 		t.Fatal("expected a prefix per column", initial)
 	}
 	for _, col := range initial.Columns {
-		if col.ID == "open" && (col.Total != 2 || col.NextOffset == nil || *col.NextOffset != 1) ||
-			col.ID == "completed" && (col.Total != 1 || col.NextOffset != nil) {
+		if col.ID == "open" && (col.Total != 2 || col.Aggregate != "40" || col.NextOffset == nil || *col.NextOffset != 1) ||
+			col.ID == "completed" && (col.Total != 1 || col.Aggregate != "20" || col.NextOffset != nil) {
 			t.Fatal("wrong column totals", col)
 		}
 	}
 	query["column"], query["offset"] = "open", 1
 	var next board
 	web.call("POST", endpoint, query, 200, &next)
-	if len(next.Items) != 1 || next.Items[0].ID != last.ID || len(next.Columns) != 1 || next.Columns[0].Total != 2 || next.Columns[0].NextOffset != nil {
+	if len(next.Items) != 1 || next.Items[0].ID != last.ID || len(next.Columns) != 1 || next.Columns[0].Total != 2 || next.Columns[0].Aggregate != "40" || next.Columns[0].NextOffset != nil {
 		t.Fatal("expected only the rest of the open tasks", next)
 	}
 	other.call("PATCH", other.recordsPath("Task")+"/"+first.ID, body{"version": first.Version, "values": body{"status": "completed"}}, 200, nil)
 	var changed board
 	web.call("POST", endpoint, query, 200, &changed)
-	if len(changed.Items) != 0 || len(changed.Columns) != 1 || changed.Columns[0].Total != 1 {
+	if len(changed.Items) != 0 || len(changed.Columns) != 1 || changed.Columns[0].Total != 1 || changed.Columns[0].Aggregate != "30" {
 		t.Fatal("the second session moved a task before the offset", changed)
 	}
 	query["groupBy"] = "name"
