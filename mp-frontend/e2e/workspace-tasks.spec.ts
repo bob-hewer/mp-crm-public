@@ -653,6 +653,48 @@ test('nested tasks use only visible list thumbnails and keep the chosen appearan
   await expect(rows).toHaveCount(2)
 })
 
+test('task board scope follows the board display across reloads without changing the source', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { locale: 'ru' }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: [{ object: 'Task', navigation: true, actions }] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
+    scope: { revision: 'r', acl: 1, cursor: 1, objects: ['Task'] }, boardVersion: 1,
+    columns: route.request().postDataJSON().columns.map(() => ({ items: [], total: 0 })),
+  } }))
+  let stored: { id: string; version: number; scope: string } | undefined
+  await page.route('**/api/web/records/Task/views**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: {
+      items: stored ? [stored] : [], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: true,
+    } })
+    expect(req.method()).toBe(stored ? 'PUT' : 'POST')
+    const body = req.postDataJSON()
+    expect(body).toMatchObject({ taskBoard: 'task:boards:all', display: { mode: 'board' } })
+    if (stored) {
+      expect(body.version).toBe(stored.version)
+      expect(req.url()).toContain('/views/' + stored.id)
+    }
+    stored = { ...body, id: previous, version: (stored?.version ?? 0) + 1, editable: true }
+    return route.fulfill({ status: body.version ? 200 : 201, json: stored })
+  })
+  await page.goto('/crm/tasks/all')
+  const tab = page.getByRole('tab', { name: 'Доски', exact: true })
+  const menu = page.getByRole('button', { name: 'Настройки представления', exact: true })
+  for (const shared of [false, true]) {
+    await tab.click()
+    await menu.click()
+    const item = page.getByRole('menuitemcheckbox', { name: 'Общая', exact: true })
+    await expect(item).toHaveAttribute('aria-checked', String(shared), { timeout: 5000 })
+    await expect(item.locator('svg')).toHaveCount(shared ? 1 : 0)
+    await item.click()
+    await expect.poll(() => stored?.scope).toBe(shared ? 'personal' : 'shared')
+    await page.reload()
+  }
+})
+
 test('the manual status board preserves its anchor through a late result request and a conflicting drop', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const row = { id: task, version: 3, values: { name: 'Print', status: 'open' } }

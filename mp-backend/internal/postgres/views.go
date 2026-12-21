@@ -93,6 +93,9 @@ func (t *recordTx) listViews(object string, write bool, ids []string) ([]records
 		if err := json.Unmarshal(raw, &view.ViewSpec); err != nil || shared != (view.Scope == records.SharedView) {
 			return records.ErrUnavailable
 		}
+		if view.TaskBoard != "" && t.actor.KeyID != "" {
+			return nil
+		}
 		view.Editable = write && (!shared || t.canEditSharedView(object, view.ViewSpec))
 		items = append(items, view)
 		return nil
@@ -106,6 +109,7 @@ func (t *recordTx) listViews(object string, write bool, ids []string) ([]records
 	}
 	visible := items[:0]
 	for _, view := range items {
+		view.Display = nil
 		view.Filter, err = t.viewTagFilter(object, view.Filter, true)
 		if errors.Is(err, records.ErrInvalid) {
 			// A deleted tag has no public name. Hide the whole stale view
@@ -139,8 +143,6 @@ func encodeViewSpec(spec records.ViewSpec) ([]byte, error) {
 	return data, nil
 }
 
-// Scope and ownership are immutable. Creating a shared copy is a separate
-// operation, so editing another administrator's view cannot privatize it.
 func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object, id string, version int64, spec records.ViewSpec) (records.SavedView, error) {
 	input, err := encodeViewSpec(spec)
 	if err != nil {
@@ -156,14 +158,25 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 		if !write || spec.Scope == records.SharedView && !t.canEditSharedView(object, spec) {
 			return records.ErrForbidden
 		}
+		shared := spec.Scope == records.SharedView
+		var moving bool
+		var display json.RawMessage
 		if id != "" {
 			kind, err := t.lockView(object, id, version)
 			if err != nil {
 				return err
 			}
-			if kind.shared != (spec.Scope == records.SharedView) || kind.smartFilter != spec.SmartFilter {
+			moving = kind.shared != shared
+			display = kind.display
+			// The lock admits only the current owner or a shared definition.
+			// Neither a delegated predicate nor an integration can change scope.
+			_, human := humanPrincipal(p)
+			if kind.taskBoard != spec.TaskBoard || kind.smartFilter != spec.SmartFilter || moving && (kind.smartFilter || !human || !t.decisions[object].Admin) {
 				return records.ErrInvalid
 			}
+		}
+		if err := t.checkViewDisplay(object, spec); err != nil {
+			return err
 		}
 		valid, err := t.visibleViews(object, []records.SavedView{view})
 		if err != nil {
@@ -172,22 +185,60 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 		if len(valid) == 0 {
 			return records.ErrInvalid
 		}
-		data := input
-		if t.actor.KeyID != "" && len(spec.Filter) > 0 {
-			stored := spec
-			stored.Filter, err = t.viewTagFilter(object, spec.Filter, false)
+		// Each task board already has a stable source. Its presentation
+		// must remain unique within the target scope, including concurrent adds.
+		if spec.TaskBoard != "" && (id == "" || moving) {
+			var exists bool
+			err := t.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+savedViews+`
+ WHERE object_key=$1 AND spec->>'taskBoard'=$2 AND (owner_id=$3 OR owner_id IS NULL)
+ AND id IS DISTINCT FROM nullif($4,'')::uuid)`, object, spec.TaskBoard, p.SubjectID, id).Scan(&exists)
 			if err != nil {
 				return err
+			}
+			if exists {
+				return records.ErrConflict
+			}
+		}
+		data := input
+		if t.actor.KeyID != "" {
+			// Integrations cannot read or supply the browser display. Carry
+			// the locked version forward without echoing it in the response.
+			stored := spec
+			stored.Display = display
+			if len(spec.Filter) > 0 {
+				stored.Filter, err = t.viewTagFilter(object, spec.Filter, false)
+				if err != nil {
+					return err
+				}
+				// Echo the canonical label even when the input used a translation.
+				view.Filter, err = t.viewTagFilter(object, stored.Filter, true)
+				if err != nil {
+					return err
+				}
 			}
 			data, err = encodeViewSpec(stored)
 			if err != nil {
 				return err
 			}
-			// Echo the canonical label even when the input used a translation.
-			view.Filter, err = t.viewTagFilter(object, stored.Filter, true)
+		}
+		if moving {
+			// Enforce the same quota as creation in the serializable transaction.
+			var owner *string
+			if !shared {
+				owner = &p.SubjectID
+			}
+			err := t.QueryRow(ctx, `UPDATE `+savedViews+` SET version=version+1,spec=$2,owner_id=$3
+ WHERE id=$1 AND (SELECT count(*) FROM `+savedViews+`
+ WHERE object_key=$4 AND owner_id IS NOT DISTINCT FROM $3::uuid)<$5 RETURNING version`,
+				id, data, owner, object, records.MaxViewsPerScope).Scan(&view.Version)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return records.ErrConflict
+			}
 			if err != nil {
 				return err
 			}
+			// Both directions change the set of tabs available to other readers.
+			return t.advanceViews(true)
 		}
 		if id != "" {
 			if err := t.QueryRow(ctx, "UPDATE "+savedViews+" SET version=version+1,spec=$2 WHERE id=$1 RETURNING version", id, data).Scan(&view.Version); err != nil {
@@ -247,7 +298,7 @@ func (r *RecordRepository) ShareView(ctx context.Context, p iam.Principal, objec
 		if err != nil {
 			return err
 		}
-		if kind.shared {
+		if kind.shared || kind.taskBoard != "" {
 			return records.ErrForbidden
 		}
 		source, err := t.listViews(object, true, []string{id})
@@ -283,14 +334,16 @@ func (r *RecordRepository) ShareView(ctx context.Context, p iam.Principal, objec
 
 type viewKind struct {
 	shared, smartFilter bool
+	taskBoard           string
+	display             json.RawMessage
 }
 
 func (t *recordTx) lockView(object, id string, version int64) (viewKind, error) {
 	var kind viewKind
 	var current int64
-	err := t.QueryRow(t.ctx, `SELECT owner_id IS NULL, version, coalesce((spec->>'smartFilter')::boolean,false)
+	err := t.QueryRow(t.ctx, `SELECT owner_id IS NULL, version, coalesce((spec->>'smartFilter')::boolean,false), coalesce(spec->>'taskBoard',''), spec->'display'
  FROM `+savedViews+` WHERE object_key=$1 AND id=$2 AND (owner_id=$3 OR owner_id IS NULL) FOR UPDATE`,
-		object, id, t.actor.SubjectID).Scan(&kind.shared, &current, &kind.smartFilter)
+		object, id, t.actor.SubjectID).Scan(&kind.shared, &current, &kind.smartFilter, &kind.taskBoard, &kind.display)
 	if err != nil {
 		return viewKind{}, err
 	}

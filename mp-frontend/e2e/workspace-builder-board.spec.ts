@@ -1677,7 +1677,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
   return { state, primary, board, lane, first, marker, isPublished: () => published }
 }
 
-test('colors the board, shares only display keys, and previews a column WIP change before publishing', async ({ page }) => {
+test('colors the permanent pipeline board, keeps its scope fixed and previews a column WIP change before publishing', async ({ page }) => {
   const { state, primary, board, lane, first, marker, isPublished } = await openColorBoard(page, 'imported')
   const status = first.getByRole('article').locator('.tag-frame')
   // CSS color-mix may serialize as OKLab. Compare rendered sRGB colors and opacity.
@@ -1715,15 +1715,10 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await expect(marker('New')).toHaveCSS('background-color', 'rgb(251, 234, 172)')
   await expect(status).toHaveCount(0)
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Set for everyone' }).click()
-  expect(state.workspace.revision).toBe(1)
-  await page.getByRole('button', { name: 'Set for everyone' }).click()
-  await expect.poll(() => state.workspace.revision).toBe(2)
-  await menu.click()
-  await expect(page.getByRole('menuitem', { name: 'Reset', exact: true })).toBeVisible()
-  await expect(page.getByRole('menuitem', { name: 'Remove shared display settings' })).toHaveCount(0)
-  await page.getByRole('menuitem', { name: 'Reset', exact: true }).click()
-  await expect.poll(() => state.personal.revision).toBe(4)
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Shared' })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: /Set for everyone|Delete view|Reset|Hide view/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect.poll(() => state.personal.revision).toBe(3)
   await page.reload()
   await board.click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
@@ -1742,8 +1737,8 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await page.reload()
   await expect(page.getByRole('tab', { name: 'Sales', exact: true, selected: true })).toBeVisible()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
-  expect(state.personal.revision).toBe(4)
-  expect(state.workspace.revision).toBe(2)
+  expect(state.personal.revision).toBe(3)
+  expect(state.workspace.revision).toBe(1)
 })
 
 test('keeps column order personal and updates the catalog color on a published board', async ({ page }) => {
