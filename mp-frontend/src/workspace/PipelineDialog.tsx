@@ -25,7 +25,8 @@ import { quiet, useSubject } from './runtime'
 import { recordSchema, type Schema } from './schema'
 import { catalog } from './workflow-model'
 
-export type Selection = { type: 'settings' } | { type: 'stage'; key?: string; editCatalog?: boolean; position?: number } |
+export type Selection = { type: 'settings' } |
+  { type: 'stage'; key?: string; editCatalog?: boolean; position?: number; cancel?: () => void } |
   { type: 'edge'; index?: number; from?: string; to?: string }
 type Props = PipelineProps & { graph: Graph; close: () => void }
 
@@ -168,7 +169,7 @@ function StageDialog({ editing, ...props }: FormProps & { editing: Extract<Selec
     onChange(writeGraph(definition, removeStage(graph, key)))
     close()
   }
-  return <Editor {...props} title={t(existing ? 'editStage' : 'addStage')} apply={ok ? apply : undefined}
+  return <Editor {...props} close={editing.cancel ?? close} title={t(existing ? 'editStage' : 'addStage')} apply={ok ? apply : undefined}
     dirty={useDialogChanges(stage, chosen, name, color, position) || dirty}
     remove={existing?.kind === 'normal' ? remove : undefined} detail={t('keepOption')}>
     {!existing && !!available.length && <Choice dark={dark} label={t('option')} value={!canAppend && chosen === '$new' ? '' : chosen}

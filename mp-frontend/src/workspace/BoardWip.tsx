@@ -9,6 +9,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useBuilderLabels } from './BuilderFields'
 import type { PipelineColumn } from './Boards'
 import { manager, objectValue, receipt, review, setting, sourceFor, type Definition, type Publication } from './builder-model'
+import { catalogWrite } from './catalog-updates'
 import { PipelineDialog, useLimits, type Selection } from './PipelineDialog'
 import { defaultAssignee, graphIssue, readGraph, stageOptions, terminal, writeGraph, type Catalogs, type Graph } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
@@ -70,7 +71,7 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
   const { controls, values, valid } = useLimits(dark, target, assignee)
   const [draft, change] = useState(definition)
   const [editing, edit] = useState<Selection | undefined>(editStage ? { type: 'stage', editCatalog,
-    ...side && active ? { position: graph.stages.indexOf(active) + Number(side === 'right') } : { key: stage },
+    ...side && active ? { position: graph.stages.indexOf(active) + Number(side === 'right'), cancel: close } : { key: stage },
   } : undefined)
   const amended = readGraph(draft, graph.key) ?? graph
   const current = side ? amended.stages.find(item => !graph.stages.some(before => before.key === item.key)) :
@@ -100,7 +101,7 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
     },
   })
   const publish = useMutation({
-    ...quiet,
+    ...quiet, mutationKey: catalogWrite('options'),
     mutationFn: async (reviewed: NonNullable<typeof preview.data>) => {
       const result = receipt.parse(await request(path, { method: 'POST', csrfToken, body: reviewed.body }))
       if (result.revision !== reviewed.candidate) throw new RecordRequestError(409)

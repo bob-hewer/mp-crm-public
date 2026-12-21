@@ -109,7 +109,8 @@ function ListBoards(props: Props) {
   const active = readable && !findPage ? exact ?? (picked !== 'all' ? visible[0] : undefined) : undefined
   const id = active?.id
   const descriptor = useQuery({ ...schemaQuery(subject, 'TaskBoard', i18n.locale),
-    enabled: !!active && !!item?.actions.includes('delete') })
+    enabled: !!active && !!item?.actions.some(action => action === 'delete' || action === 'update' &&
+      catalog.some(entry => entry.object === 'TaskStage' && entry.actions.includes('create'))) })
   const rights = useCapabilities(descriptor.data && { schema: descriptor.data, dark, csrfToken },
     active ? [active.id] : [], false, active?.version)
   const [removing, askRemove] = useState<RecordRow>()
@@ -126,7 +127,9 @@ function ListBoards(props: Props) {
         .map(name => client.invalidateQueries({ queryKey: ['crm', name] })))
     },
   })
-  const setup = useBoardColumns({ ...props, id })
+  const writable = active && rights.data?.some(row =>
+    row.id === active.id && row.version === active.version && row.actions.includes('update'))
+  const setup = useBoardColumns({ ...props, id, writableBoard: writable ? active : undefined })
   const editor = useTaskEditor({ dark, csrfToken })
   const settings = useMutation({
     ...quiet,

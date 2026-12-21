@@ -1051,6 +1051,87 @@ test('the pipeline tab menu saves Schedule and related fields independently of K
   await expect(picker.getByRole('button', { name: 'Schedule', pressed: true })).toBeVisible()
 })
 
+test('ordinary column changes are shared across boards and respect revision conflicts and personal order', async ({ page }) => {
+  await savedTab(page, 'My board')
+  const tabs = { board: { mode: 'board', groupBy: 'phase', hidden: ['lost'], laneOrder: ['won', 'new', 'lost', null],
+    boardColors: { mode: 'field', field: 'phase' } },
+    [savedId]: { mode: 'board', groupBy: 'phase' } }
+  const state = { workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: true,
+    personal: { revision: 1, values: { 'recordViews.Deal': { tabs } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    state.personal = { revision: state.personal.revision + 1, values: route.request().postDataJSON().values }
+    return route.fulfill({ json: state })
+  })
+  let model = revision
+  const source = { key: 'phases', name: 'Phases', options: choices.map(choice =>
+    choice.key === 'won' ? { ...choice, icon: 'star', color: 'lime', labels: { en: 'Won', ru: 'Успех' } } : choice) }
+  let reject = 0
+  await page.route('**/api/web/admin/metadata/catalogs', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: model, objects: [], relationTargets: [], fieldTypes: [], optionCatalogs: { [id]: { ...source, multiUse: true } },
+    } })
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ id, revision: model, name: 'Phases', key: 'phases' })
+    if (reject) return route.fulfill({ status: reject, json: { error: reject === 409 ? 'metadata_revision_conflict' : 'metadata_forbidden' } })
+    source.options = body.options
+    model = model === revision ? candidate : 'c'.repeat(64)
+    return route.fulfill({ json: { revision: model } })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: model, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', titleField: 'name', revision: model, maxHops: 2, fields: { ...fields, phase: { ...fields.phase, update: true,
+      settings: { label: 'Stage', optionSource: { kind: 'catalog', catalogId: id }, options: source.options } } },
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
+    scope: { ...scope, revision: model }, columns: route.request().postDataJSON().columns.map(({ value }: { value: string }) =>
+      value === 'won' ? { items: [{ id, version: 1, values: { name: 'Acme', phase: 'won' } }], total: 1 } : { items: [], total: 0 }),
+  } }))
+  await page.goto('/crm/Deal')
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true })
+  await tab('Kanban').click()
+  const lanes = page.locator('[data-column]')
+  const menu = async (name: string, action: string) => {
+    await page.getByRole('button', { name: 'Column settings · ' + name }).click()
+    await expect(page.getByRole('menuitem', { name: 'Configure stage' })).toHaveCount(0)
+    await page.getByRole('menuitem', { name: action }).click()
+  }
+  await expect(lanes.first().getByRole('article')).toHaveAttribute('style', /--color-lime-500/)
+  await menu('Won', 'Add column to the right')
+  const name = page.getByRole('textbox', { name: 'Column name' })
+  const apply = page.getByRole('button', { name: 'Apply', exact: true })
+  await name.fill('Review')
+  await page.getByRole('textbox', { name: 'Option key' }).fill('review')
+  await apply.click()
+  await expect(lanes.nth(1)).toHaveAttribute('aria-label', 'Review')
+  expect(source.options.map(item => item.key)).toEqual(['new', 'won', 'review', 'lost'])
+  await tab('My board').click()
+  await expect(lanes.nth(2)).toHaveAttribute('aria-label', 'Review')
+  await menu('Won', 'Column settings')
+  await name.fill('Signed')
+  await page.getByRole('button', { name: 'Choose color' }).click()
+  await page.getByRole('button', { name: 'rose', exact: true }).click()
+  await apply.click()
+  await expect(lanes.nth(1)).toHaveAttribute('aria-label', 'Signed')
+  expect(source.options[1]).toMatchObject({ icon: 'star', labels: { en: 'Signed', ru: 'Успех' } })
+  await page.reload()
+  await tab('Kanban').click()
+  await expect(lanes.first()).toHaveAttribute('aria-label', 'Signed')
+  await expect(lanes.first().getByRole('article')).toHaveAttribute('style', /--color-rose-500/)
+  await expect(lanes.first().locator('[data-lane-color]')).toHaveAttribute('style', /--color-rose-500/)
+  await expect(lanes.nth(1)).toHaveAttribute('aria-label', 'Review')
+  await expect(page.getByRole('region', { name: 'Lost' })).toHaveCount(0)
+  for (reject of [403, 409]) {
+    await menu('Review', 'Column settings')
+    await name.fill('Blocked')
+    await apply.click()
+    await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+    await expect(name).toHaveValue('Blocked')
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(lanes.nth(1)).toHaveAttribute('aria-label', 'Review')
+  }
+})
+
 test('ordinary Kanban tabs remember their own single-select grouping beside a fixed pipeline', async ({ page }) => {
   await savedTab(page, 'My board')
   const channel = { ...fields.phase, settings: { label: 'Channel', options: [
@@ -1731,6 +1812,11 @@ test('insert a pipeline column on the selected side and require a route before p
   const { lane } = await openColorBoard(page, 'published')
   await page.route('**/api/web/records/Role/query', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/admin/workflows?limit=200', route => route.fulfill({ json: { items: [] } }))
+  await lane('New').getByRole('button', { name: 'Column settings · New' }).click()
+  await page.getByRole('menuitem', { name: 'Add column to the right' }).click()
+  await expect(page.getByRole('combobox', { name: 'Position' })).toHaveText('2')
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await lane('Won').getByRole('button', { name: 'Column settings · Won' }).click()
   await page.getByRole('menuitem', { name: 'Add column to the left' }).click()
   await expect(page.getByRole('combobox', { name: 'Position' })).toHaveText('2')

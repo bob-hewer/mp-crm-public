@@ -24,7 +24,7 @@ import { SummarySettings, SummaryTable } from './DashboardSummary'
 import { summaryRequest, validSummary, type Summary } from './dashboard-model'
 import {
   automaticSlot, boardFields, boardLanes, boardPreset, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure,
-  measuresFor, moveCard, scopedGroups, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
+  insertedLane, measuresFor, moveCard, scopedGroups, titleKey, type BoardRequest, type ColumnSide, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
 import { PreferencesContext } from './preferences'
 import { useBoardPages } from './useBoardPages'
@@ -43,7 +43,6 @@ import { tableMeasures, type ViewSettings } from './record-view-settings'
 import { TaskStatusBoard } from './TaskStatusBoard'
 import type { ColorPlan } from './record-colors'
 
-export type ColumnSide = 'left' | 'right'
 export type PipelineColumn = {
   stage: string
   editStage?: boolean
@@ -88,11 +87,12 @@ export function CreateInColumn({ dark, label, preset, create }: {
     onClick={() => { if (preset) create(preset) }} />
 }
 
-export function insertColumnCommands(b: (key: string) => string, add: (side: ColumnSide) => void): Command[] {
-  return [
-    { id: 'left', label: b('addLeft'), icon: <IconColumnInsertLeft size={16} />, onClick: () => add('left'), separatorBefore: true },
-    { id: 'right', label: b('addRight'), icon: <IconColumnInsertRight size={16} />, onClick: () => add('right') },
-  ]
+export function insertColumnCommands(b: (key: string) => string, add: (side: ColumnSide) => void,
+  allowed: (side: ColumnSide) => boolean = () => true): Command[] {
+  return (['left', 'right'] as const).filter(allowed).map((side, i) => ({
+    id: side, label: b(side === 'left' ? 'addLeft' : 'addRight'), separatorBefore: i === 0,
+    icon: side === 'left' ? <IconColumnInsertLeft size={16} /> : <IconColumnInsertRight size={16} />, onClick: () => add(side),
+  }))
 }
 
 export function ColumnMenu({ dark, label, commands }: {
@@ -262,6 +262,7 @@ export function Board(input: Props) {
   const identity = [schema.object, schema.revision, groupBy, props.membersOf, criteria, options?.boardOrder, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
   return <FieldSet usage="admin" locale={i18n.locale}>
     {colors.error && <LoadError dark={dark} error={colors.error} reload={colors.reload} />}
+    {colors.dialog}
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
     {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} {...props}
       displaySchema={related.schema} initialGroup={groupBy} />}
@@ -392,9 +393,8 @@ function Columns(props: Props & {
     const appearance = laneAppearance(group, props.colorEditor)
     const commands: Command[] = []
     function inserted(side: ColumnSide, key: string) {
-      if (!props.options?.laneOrder?.length) return
-      const laneOrder = props.all.map(item => item.value)
-      laneOrder.splice(props.all.indexOf(group) + Number(side === 'right'), 0, key)
+      if (!props.options?.laneOrder?.length || stage === null) return
+      const laneOrder = insertedLane(props.all.map(item => item.value), stage, side, key)
       props.updateSettings?.({ groupBy, laneOrder })
     }
     if (props.openLimit && typeof stage === 'string' && group.active && pipeline?.stages.includes(stage)) {
@@ -402,6 +402,13 @@ function Columns(props: Props & {
       commands.push({ id: 'stage', label: b('stageSettings'), icon: <IconGitBranch size={16} />, onClick: () => props.openLimit?.({ stage, editStage: true }) })
       if (available) commands.push(...insertColumnCommands(b, side =>
         props.openLimit?.({ stage, editStage: true, side, inserted: key => inserted(side, key) })))
+    } else if (stage !== null && !pipeline && props.colorEditor?.keys.has(stage)) {
+      const editor = props.colorEditor
+      const option = { key: stage, name: group.label, color: group.color }
+      commands.push({ id: 'settings', label: b('columnSettings'), icon: <IconSettings size={16} />,
+        disabled: editor.pending, onClick: () => editor.open(option) })
+      if (editor.canAppend && !editor.pipelineBound && !editor.pending) commands.push(...insertColumnCommands(b, side =>
+        editor.open({ ...option, side, inserted: key => inserted(side, key) })))
     }
     return {
       id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,

@@ -19,7 +19,7 @@ export function useTaskStages(boardId: string | undefined, csrfToken: string) {
       let cursor: string | undefined
       do {
         const criteria = {
-          fields: ['name', 'position', 'outcome', 'board'], filter: { field: 'board', op: 'has', value: boardId },
+          fields: ['name', 'position', 'outcome', 'board', 'color'], filter: { field: 'board', op: 'has', value: boardId },
           sort: [{ field: 'position' }], limit: 200, cursor, includeAvatar: false, includeCover: false,
         }
         const page = await queryRecords('TaskStage', criteria, csrfToken, signal)
