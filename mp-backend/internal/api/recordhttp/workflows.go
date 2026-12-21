@@ -244,18 +244,28 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 		if !ok || !isBool {
 			return Result{}, records.ErrInvalid
 		}
-		if raw, resume := body["resumeVersion"]; resume {
-			previous, ok := parseVersion(raw)
-			if !ok || !active || len(body) != 3 {
+		change := workflows.Publication{Revision: revision, Active: active}
+		fields := 2
+		if raw, supplied := body["published"]; supplied {
+			published, ok := workflowPublished(raw, revision)
+			if !ok {
 				return Result{}, records.ErrInvalid
 			}
-			draft, err := repo.ResumeWorkflow(ctx, p, path.ID, revision, previous)
-			return Result{http.StatusOK, draft}, err
+			change.ExpectedPublished = &published
+			fields++
 		}
-		if len(body) != 2 {
+		if raw, resume := body["resumeVersion"]; resume {
+			previous, ok := parseVersion(raw)
+			if !ok || !active {
+				return Result{}, records.ErrInvalid
+			}
+			change.ResumeVersion = previous
+			fields++
+		}
+		if len(body) != fields {
 			return Result{}, records.ErrInvalid
 		}
-		draft, err := repo.PublishWorkflow(ctx, p, path.ID, revision, active)
+		draft, err := repo.SetWorkflowPublication(ctx, p, path.ID, change)
 		return Result{http.StatusOK, draft}, err
 	case "answer", "cancel", "retry":
 		var answer workflows.Answer

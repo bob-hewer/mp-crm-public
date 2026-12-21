@@ -233,8 +233,22 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 		t.Fatal(history)
 	}
 	checkHistory(runs + "&cursor=" + history.NextCursor)
-	web.call("POST", admin+"/publish", object{"revision": draft.Revision, "active": false}, 200, &draft)
-	if draft.Published != 0 || draft.PreviousVersion != 1 {
+	// An editor with draft-only access can leave the old publication active.
+	// A later publication by another editor must survive stale withdrawals.
+	web.call("PUT", admin, object{"revision": 1, "definition": definition}, 200, &draft)
+	if draft.Revision != 2 || draft.Published != 1 {
+		t.Fatal(draft)
+	}
+	web.call("POST", admin+"/publish", object{"revision": 2, "published": 1, "active": true}, 200, &draft)
+	for _, active := range []bool{false, true} {
+		web.call("POST", admin+"/publish", object{"revision": 2, "published": 1, "active": active}, 409, nil)
+	}
+	web.call("GET", admin, nil, 200, &draft)
+	if draft.Revision != 2 || draft.Published != 2 {
+		t.Fatal("stale editor withdrew a newer publication", draft)
+	}
+	web.call("POST", admin+"/publish", object{"revision": draft.Revision, "published": draft.Published, "active": false}, 200, &draft)
+	if draft.Published != 0 || draft.PreviousVersion != 2 {
 		t.Fatal(draft)
 	}
 	// The editor withdraws before saving. A stale action or webhook must

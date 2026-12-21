@@ -250,7 +250,7 @@ function activity(row: Publication): Activity {
 }
 
 function publicationRequest(row: Publication, operation: Activity) {
-  return { revision: row.revision, active: operation !== 'deactivate',
+  return { revision: row.revision, published: row.published, active: operation !== 'deactivate',
     ...(operation === 'resume' ? { resumeVersion: row.previousVersion } : {}) }
 }
 

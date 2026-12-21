@@ -447,7 +447,7 @@ it('keeps the rejected revision and points to the exact step when a server check
     writes.push(path)
     const body = JSON.parse(String(init.body))
     if (init.method === 'PUT') return Response.json({ revision: 4, published: 0, definition: body.definition })
-    expect(body).toEqual({ revision: 4, active: true })
+    expect(body).toEqual({ revision: 4, published: 0, active: true })
     return Response.json({ error: 'invalid_record', issue: { node: 'send', input: 'http.bodyMode' } }, { status: 400 })
   }, '/crm/workflows/review')
   await screen.findByLabelText('Seconds')
@@ -534,7 +534,7 @@ it('blocks publication and saving after a failed withdrawal without dropping the
   await waitFor(() => expect(save).toBeEnabled())
   expect(publish).toBeEnabled()
   expect(screen.getByLabelText('Seconds')).toHaveValue('89')
-  expect(writes).toEqual([{ revision: 5, active: false }, { revision: 5, active: false }])
+  expect(writes).toEqual([{ revision: 5, published: 4, active: false }, { revision: 5, published: 4, active: false }])
 })
 
 it('resumes only the last publication from the list', async () => {
@@ -544,7 +544,7 @@ it('resumes only the last publication from the list', async () => {
     if (request === 'GET admin/workflows') return Response.json({ items: [{ ...action, ...state }] })
     if (request === 'GET admin/workflows/review') return Response.json({ definition, ...state })
     expect(request).toBe('POST admin/workflows/review/publish')
-    expect(JSON.parse(String(init.body))).toEqual({ revision: 5, active: true, resumeVersion: 2 })
+    expect(JSON.parse(String(init.body))).toEqual({ revision: 5, published: 0, active: true, resumeVersion: 2 })
     state = { revision: 6, published: 5 }
     return Response.json({ definition, ...state })
   }, path, { canRead: true, canUpdate: true, canPublish: true })
@@ -575,7 +575,7 @@ it('stops new runs from the list and asks before deleting the refreshed revision
   mount(true, (path, init) => {
     if (path === 'GET admin/workflows') return Response.json({ items: deleted ? [] : [{ ...action, ...state }] })
     if (path === 'POST admin/workflows/review/publish') {
-      expect(JSON.parse(String(init.body))).toEqual({ revision: 3, active: false })
+      expect(JSON.parse(String(init.body))).toEqual({ revision: 3, published: 1, active: false })
       state = { revision: 4, published: 0, previousVersion: 1 }
       return Response.json({ definition, ...state })
     }

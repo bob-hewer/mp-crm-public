@@ -329,8 +329,8 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"SaveWorkflow":   object(obj{"revision": revision, "published": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
 		"DeleteWorkflow": object(obj{"revision": ref("RecordVersion"), "published": revision}, "revision", "published"),
 		"PublishWorkflow": {"oneOf": []any{
-			object(obj{"revision": ref("RecordVersion"), "active": flag, "recover": enum("primary", "additional")}, "revision", "active"),
-			object(obj{"revision": ref("RecordVersion"), "active": obj{"const": true}, "resumeVersion": ref("RecordVersion")}, "revision", "active", "resumeVersion"),
+			object(obj{"revision": ref("RecordVersion"), "published": revision, "active": flag}, "revision", "active"),
+			object(obj{"revision": ref("RecordVersion"), "published": revision, "active": obj{"const": true}, "resumeVersion": ref("RecordVersion")}, "revision", "active", "resumeVersion"),
 		}, "description": "Use resumeVersion equal to the inactive workflow's previousVersion to reactivate that graph with its pinned children under the current publisher. The draft stays editable at the next revision."},
 		"WorkflowMonitor": page(object(obj{
 			"id": ref("RecordId"), "process": key, "version": ref("RecordVersion"), "node": key,
