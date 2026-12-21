@@ -832,16 +832,21 @@ test('starts with an empty menu and saves a pipeline with explicit reopening', a
 test('Kanban uses the direct opening mode of its object', async ({ page }) => {
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
-  const items = [...Array.from({ length: 19 }, (_, i) => ({
+  const items = Array.from({ length: 30 }, (_, i) => ({
     ...row, id: i.toString().padStart(8, '0') + id.slice(8), values: { ...row.values, name: 'Deal ' + i },
-  })), row]
+  }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [{ ...object, openCard: 'dialog' }] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
   } }))
   await page.route('**/api/web/presentation/kanban', route => {
-    const columns = route.request().postDataJSON().columns.map(({ value }: { value: string | null }) =>
-      value === row.values.phase ? { items, total: items.length } : { items: [], total: 0 })
+    const requested = route.request().postDataJSON().columns
+    const columns = requested.map(({ value, cursor }: { value: string | null; cursor?: string }) => {
+      if (value !== row.values.phase) return { items: [], total: 0 }
+      if (!cursor) return { items, total: 31, nextCursor: 'more' }
+      expect(requested).toEqual([{ value: 'new', cursor: 'more' }])
+      return { items: [row], total: 31 }
+    })
     return route.fulfill({ json: { scope, columns } })
   })
   await page.route('**/api/web/records/Deal/layouts/compact', route => route.fulfill({ status: 404 }))
@@ -858,6 +863,8 @@ test('Kanban uses the direct opening mode of its object', async ({ page }) => {
   await lane.getByRole('article').first().hover()
   await page.mouse.wheel(0, 4000)
   const acme = lane.getByRole('button', { name: 'Acme' })
+  await expect(acme).toBeAttached()
+  await acme.scrollIntoViewIfNeeded()
   await expect(acme).toBeInViewport()
   const position = await acme.boundingBox()
   await acme.click()
@@ -1097,31 +1104,40 @@ test('the board field picker shows related fields in a submenu and persists thei
     .toMatchObject({ values: { 'recordViews.Deal': { tabs: { 'pipeline:': { extra: ['parent.name'] } } } } })
 })
 
-test('Kanban fills the tab and scrolls a long column independently through its final page', async ({ page }) => {
+test('Kanban fills the tab and scrolls a long column independently through a manual move on its second page', async ({ page }) => {
   const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', boardOrder: 'manual' } } } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false,
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
-  const deals = Array.from({ length: 21 }, (_, index) => ({
+  const deals = Array.from({ length: 200 }, (_, index) => ({
     id: index.toString().padStart(8, '0') + id.slice(8), version: 1, values: { name: 'Deal ' + (index + 1), phase: 'new' },
   }))
   let boardVersion = 1
+  let attempts = 0
   const won = { id, version: 1, values: { name: 'Closed', phase: 'won' } }
   await page.route('**/api/web/presentation/kanban', route => {
-    const columns = route.request().postDataJSON().columns.map(({ value, cursor }: { value: string | null; cursor?: string }) => {
+    const { columns: requested, query } = route.request().postDataJSON()
+    expect(query.limit).toBe(30)
+    if (requested[0].cursor === '30' && ++attempts === 1) {
+      return route.fulfill({ status: 503, json: { error: 'UNAVAILABLE' } })
+    }
+    const columns = requested.map(({ value, cursor }: { value: string | null; cursor?: string }) => {
       if (value === 'won') return { items: [won], total: 1 }
       if (value !== 'new') return { items: [], total: 0 }
-      return cursor === 'next' ? { items: deals.slice(20), total: 21 } : { items: deals.slice(0, 20), total: 21, nextCursor: 'next' }
+      if (cursor) expect(requested).toEqual([{ value: 'new', cursor }])
+      const start = Number(cursor ?? 0)
+      const end = start + query.limit
+      return { items: deals.slice(start, end), total: deals.length, nextCursor: end < deals.length ? String(end) : undefined }
     })
     return route.fulfill({ json: { scope, columns, boardVersion } })
   })
   await page.route('**/api/web/presentation/kanban/move', route => {
     expect(route.request().postDataJSON()).toMatchObject({
-      id: deals[20].id, value: 'new', position: { boardVersion: 1, before: deals[19].id },
+      id: deals[30].id, value: 'new', position: { boardVersion: 1, before: deals[29].id },
     })
-    const moved = deals.pop()!
-    deals.splice(19, 0, moved)
+    const [moved] = deals.splice(30, 1)
+    deals.splice(29, 0, moved)
     boardVersion++
     return route.fulfill({ json: moved })
   })
@@ -1136,18 +1152,142 @@ test('Kanban fills the tab and scrolls a long column independently through its f
   await page.setViewportSize({ width: 1140, height: 460 })
   await expectBoardFit(panel)
   const before = await closed.boundingBox()
-  const last = lane.getByRole('button', { name: 'Deal 21' })
-  const more = lane.getByRole('button', { name: 'Load more' })
-  await more.click()
-  await expect(more).toHaveCount(0)
+  const last = lane.getByRole('button', { name: 'Deal 31' })
+  const count = lane.getByText('200', { exact: true })
+  await expect(count).toBeVisible()
   await expect(last).not.toBeAttached()
   await lane.getByRole('article').first().hover()
   await page.mouse.wheel(0, 4000)
+  await expect(lane.getByRole('button', { name: 'Deal 30' })).toBeInViewport()
+  await expect(count).toBeVisible()
+  await lane.getByRole('button', { name: /Refresh/ }).click()
+  await expect(last).toBeAttached()
+  await last.scrollIntoViewIfNeeded()
+  await expect(count).toBeVisible()
   await expect(last).toBeInViewport()
   expect(await closed.boundingBox()).toEqual(before)
   await expectBoardFit(panel)
-  await last.dragTo(lane.getByRole('button', { name: 'Deal 20' }), { steps: 12, targetPosition: { x: 8, y: 1 } })
+  await last.dragTo(lane.getByRole('button', { name: 'Deal 30' }), { steps: 12, targetPosition: { x: 8, y: 1 } })
   await expect.poll(() => boardVersion).toBe(2)
+  await expect.poll(() => attempts).toBe(3)
+  await expect(last).toBeInViewport()
+  await expect(lane.getByRole('article').filter({ hasText: /^Deal 3[01]/ })).toContainText(['Deal 31', 'Deal 30'])
+  await expect(count).toBeVisible()
+  expect(await closed.boundingBox()).toEqual(before)
+})
+
+test('Kanban keeps both scrolled columns after a live update and a rejected keyboard move, then reapplies a filter', async ({ page }) => {
+  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', boardOrder: 'manual' } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  const filter = { field: 'name', op: 'eq', value: 'new 30' }
+  await page.route('**/api/web/records/Deal/views', route => route.fulfill({ json: {
+    items: [{ id: savedId, scope: 'shared', name: 'My lead', version: 1, editable: false, smartFilter: true, filter }],
+    preferences: { version: 1, favorites: [savedId] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  let publish: (() => void) | undefined
+  let revision = 1
+  await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(message => {
+    const { query, object, after } = JSON.parse(String(message))
+    if (object === 'Deal' && !query) publish = () =>
+      ws.send(JSON.stringify({ type: 'update', cursor: ++revision, changes: [{ object }] }))
+    ws.send(JSON.stringify({ type: 'ready', cursor: after ?? revision, ...query && {
+      selection: 1, page: { items: [], order: [], total: 0, nextCursor: '' },
+    } }))
+  }))
+  const make = (phase: string, start: number) => Array.from({ length: 70 }, (_, i) => ({
+    id: (start + i).toString().padStart(8, '0') + id.slice(8), version: 1, values: { name: phase + ' ' + (i + 1), phase },
+  }))
+  const fresh = make('new', 0)
+  const closed = make('won', 100)
+  await page.route('**/api/web/presentation/kanban', route => {
+    const { query, columns: requested } = route.request().postDataJSON()
+    const columns = requested.map(({ value, cursor }: { value: string; cursor?: string }) => {
+      const source = value === 'won' ? closed : value === 'new' ? fresh : []
+      if (query.filter) expect(query.filter).toEqual(filter)
+      const found = query.filter ? source.filter(row => row.values.name === filter.value) : source
+      const start = cursor ? found.findIndex(row => row.id === cursor) + 1 : 0
+      const items = found.slice(start, start + query.limit)
+      return { items, total: found.length, nextCursor: start + items.length < found.length ? items.at(-1)?.id : undefined }
+    })
+    return route.fulfill({ json: { scope: { ...scope, cursor: revision }, boardVersion: revision, columns } })
+  })
+  let rejected = false
+  await page.route('**/api/web/presentation/kanban/move', route => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      id: fresh[29].id, value: 'new', position: { boardVersion: 1, before: fresh[31].id },
+    })
+    rejected = true
+    revision++
+    return route.fulfill({ status: 409, json: { error: 'VERSION_CONFLICT' } })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  const lane = (name: string) => page.getByRole('region', { name, exact: true })
+  for (const name of ['New', 'Won']) {
+    const column = lane(name)
+    await column.getByRole('article').first().hover()
+    await page.mouse.wheel(0, 4000)
+    const next = column.getByRole('button', { name: name.toLowerCase() + ' 31' })
+    await expect(next).toBeAttached()
+    await next.scrollIntoViewIfNeeded()
+  }
+  const won = lane('Won').getByRole('button', { name: 'won 31' })
+  const moving = lane('New').getByRole('group', { name: /Move.*new 30$/ })
+  await expect(won).toBeInViewport()
+  await moving.press('Space')
+  await expect(moving).toHaveAttribute('aria-grabbed', 'true')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => rejected).toBe(true)
+  await page.getByRole('alert').getByRole('button', { name: 'Dismiss message' }).click()
+  await expect(lane('New').getByRole('article').filter({ hasText: /^new 3[01]/ })).toContainText(['new 30', 'new 31'])
+  await expect(moving).toBeInViewport()
+  await expect(won).toBeInViewport()
+  await expect.poll(() => !!publish).toBe(true)
+  const changed = fresh.shift()!
+  changed.values.phase = 'won'
+  closed.push(changed)
+  publish!()
+  await expect(lane('New').getByText('69', { exact: true })).toBeVisible()
+  await expect(lane('Won').getByText('71', { exact: true })).toBeVisible()
+  await expect(won).toBeInViewport()
+  await expect(moving).toBeInViewport()
+  await page.getByRole('group', { name: 'Quick filters' }).getByRole('button', { name: 'My lead' }).click()
+  await expect(lane('New').getByText('1', { exact: true })).toBeVisible()
+  await expect(moving).toBeInViewport()
+  await expect(lane('Won').getByText('0', { exact: true })).toBeVisible()
+  await expect(won).not.toBeAttached()
+})
+
+test('a short first page continues when its column enters the horizontal viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 650 })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+  } }))
+  const reads: string[] = []
+  await page.route('**/api/web/presentation/kanban', route => {
+    const columns = route.request().postDataJSON().columns.map(({ value, cursor }: { value: string; cursor?: string }) => {
+      if (value !== 'new' && value !== 'lost') return { items: [], total: 0 }
+      if (cursor) reads.push(value)
+      const key = (value === 'new' ? '1' : '2') + (cursor ? '1' : '0')
+      const row = { id: key + id.slice(2), version: 1, values: { phase: value, name: value + (cursor ? ' second' : ' first') } }
+      return { items: [row], total: 2, nextCursor: cursor ? undefined : 'more' }
+    })
+    return route.fulfill({ json: { scope, columns } })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'new second' })).toBeInViewport()
+  const offscreen = page.getByRole('region', { name: 'Lost', exact: true })
+  await expect(offscreen).not.toBeInViewport()
+  expect(reads).toEqual(['new'])
+  await offscreen.scrollIntoViewIfNeeded()
+  await expect(offscreen.getByRole('button', { name: 'lost second' })).toBeInViewport()
+  expect(reads).toEqual(['new', 'lost'])
 })
 
 test('an automatic board places a drop by its decimal sort before the server replies', async ({ page }) => {

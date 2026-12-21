@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/integrations"
@@ -13,14 +14,16 @@ import (
 )
 
 type outgoingTicket struct {
-	LaunchID    string `json:"launchId,omitempty"`
-	Destination string `json:"destination"`
-	RuleID      string `json:"ruleId"`
-	Revision    int64  `json:"revision"`
-	EventID     int64  `json:"eventId,omitempty"`
-	Source      string `json:"source,omitempty"`
-	RecordID    string `json:"recordId,omitempty"`
-	Version     int64  `json:"version,omitempty"`
+	Started     time.Time `json:"started,omitzero"`
+	Batch       []string  `json:"batch,omitempty"`
+	LaunchID    string    `json:"launchId,omitempty"`
+	Destination string    `json:"destination"`
+	RuleID      string    `json:"ruleId"`
+	Revision    int64     `json:"revision"`
+	EventID     int64     `json:"eventId,omitempty"`
+	Source      string    `json:"source,omitempty"`
+	RecordID    string    `json:"recordId,omitempty"`
+	Version     int64     `json:"version,omitempty"`
 }
 
 // Each enabled recipient accepts tickets from its own continuous run
@@ -112,6 +115,9 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 		if err != nil {
 			return err
 		}
+		if previous.BatchDigest != "" && previous.BatchDigest != payload.BatchDigest {
+			return errHTTPBatchChanged
+		}
 		until, err := r.reserveHTTP(t, httpAddress(payload), payload.Interval)
 		if err != nil {
 			return err
@@ -126,6 +132,7 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 			counter := previous.Count
 			payload.RetryCount = &counter
 			sent = previous
+			sent.BatchDigest = payload.BatchDigest
 			sent.Attempts = append(sent.Attempts, integrations.DeliveryAttempt{At: now, RetryCount: counter})
 			// An indefinitely throttled receiver must not grow the job
 			// without bound. Retain the latest 50 starts and total count.
@@ -156,6 +163,10 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 		switch {
 		case errors.Is(err, records.ErrForbidden), errors.Is(err, records.ErrNotFound), errors.Is(err, access.ErrInvalidCredential):
 			previous.State = "skipped"
+		case errors.Is(err, errHTTPBatchChanged):
+			previous.State = "httpBatchChanged"
+		case errors.Is(err, workflows.ErrHTTPRecordTooLarge):
+			previous.State = "httpRecordTooLarge"
 		case errors.Is(err, records.ErrInvalid), errors.As(err, &issue):
 			previous.State = "failed"
 		default:

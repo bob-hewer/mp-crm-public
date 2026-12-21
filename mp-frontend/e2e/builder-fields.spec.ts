@@ -629,10 +629,10 @@ test('saved date and rich text defaults use the administrative calendar and docu
 
 async function searchProfile(page: Page) {
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
-  await page.getByRole('button', { name: 'Global search' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Global search' })
-  await dialog.getByRole('combobox').fill('Profile')
-  await dialog.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
+  const search = page.getByRole('combobox', { name: 'Global search' })
+  await search.click()
+  await search.fill('Profile')
+  await page.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
 }
 
 test('search keeps a new object draft until cancellation or successful creation', async ({ page }) => {

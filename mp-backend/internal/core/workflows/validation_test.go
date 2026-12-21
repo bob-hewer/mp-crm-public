@@ -98,7 +98,7 @@ func TestWorkflowPublicationRequiresCompatibleHTTPBody(t *testing.T) {
 		want        string
 	}{
 		{"no record", "object", workflows.HTTPOptions{BodyMode: "record"}, "http.bodyMode"},
-		{"many records", "selection", workflows.HTTPOptions{BodyMode: "fields", BodyFields: []string{"qty"}}, "http.bodyMode"},
+		{"selection without journal", "selection", workflows.HTTPOptions{BodyMode: "changes"}, "http.bodyMode"},
 		{"button", "record", workflows.HTTPOptions{BodyMode: "changes"}, "http.bodyMode"},
 		{"missing field", "record", workflows.HTTPOptions{BodyMode: "fields"}, "http.bodyFields"},
 		{"unknown field", "record", workflows.HTTPOptions{BodyMode: "fields", BodyFields: []string{"retired"}}, "http.bodyFields"},

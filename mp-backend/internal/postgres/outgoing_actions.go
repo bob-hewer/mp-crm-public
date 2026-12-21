@@ -51,7 +51,7 @@ func checkOutgoingActions(ctx context.Context, tx pgx.Tx, migrate bool) error {
 }
 
 func checkOutgoingTarget(rule integrations.OutgoingRule, settings workflows.ActionSettings) error {
-	// A selection launches a record-scoped request once for each explicit row.
+	// A selection applies a record-scoped request to every explicit row.
 	if settings.Scope == "selection" && rule.Scope == "record" {
 		settings.Scope = "record"
 	}
@@ -145,7 +145,7 @@ func (r *RecordRepository) outgoingActions(t *recordTx, add func(workflows.Actio
 	return nil
 }
 
-func (t *recordTx) beginOutgoingAction(rule integrations.OutgoingRule, settings workflows.ActionSettings, frame workflows.Frame, rows []records.Row, request string, fp []byte) (workflows.Receipt, error) {
+func (t *recordTx) beginOutgoingAction(rule integrations.OutgoingRule, settings workflows.ActionSettings, frame workflows.Frame, rows []records.Row, ends []int, request string, fp []byte) (workflows.Receipt, error) {
 	receipt := workflows.Receipt{ID: records.NewID(), Version: rule.Revision}
 	raw, err := json.Marshal(frame)
 	if err != nil || len(raw) > workflows.MaxBytes {
@@ -167,21 +167,50 @@ func (t *recordTx) beginOutgoingAction(rule integrations.OutgoingRule, settings 
 		}
 		return previous.Receipt, nil
 	}
-	return receipt, t.queueOutgoingAction(rule, receipt.ID, rows)
+	return receipt, t.queueOutgoingAction(rule, receipt.ID, rows, ends)
+}
+
+func (t *recordTx) outgoingActionBatches(rule integrations.OutgoingRule, publisher string, rows []records.Row) ([]int, error) {
+	d := rule.Definition()
+	node := d.Nodes[d.Start]
+	if !node.NeedsHTTPRecord() {
+		ends := make([]int, len(rows))
+		for i := range rows {
+			ends[i] = i + 1
+		}
+		return ends, nil
+	}
+	owner := newRecordTx(t.ctx, t.Tx, t.recordModel, workflowActor(publisher, ""), t.rules)
+	if err := owner.allow(rule.Object, "read"); err != nil {
+		return nil, err
+	}
+	return httpBatchEnds(node, len(rows), func(i int) (*workflows.HTTPRecord, error) {
+		return owner.outgoingActionRecord(t, rule, rows[i].ID, t.evaluationTime)
+	})
 }
 
 // Keep one launch identity and the caller's explicit order across both
 // recipients. A launch without rows has a single request per recipient.
-func (t *recordTx) queueOutgoingAction(rule integrations.OutgoingRule, launchID string, rows []records.Row) error {
+func (t *recordTx) queueOutgoingAction(rule integrations.OutgoingRule, launchID string, rows []records.Row, ends []int) error {
 	ticket := outgoingTicket{RuleID: rule.ID, Revision: rule.Revision, Source: "action", LaunchID: launchID}
 	if len(rows) == 0 {
 		return t.queueOutgoing(ticket, launchID, nil)
 	}
-	for _, row := range rows {
+	start := 0
+	ticket.Started = t.evaluationTime
+	for _, end := range ends {
+		row := rows[start]
 		ticket.RecordID, ticket.Version = row.ID, row.Version
+		if rule.HTTP.BatchSize != nil {
+			ticket.Batch = nil
+			for _, item := range rows[start:end] {
+				ticket.Batch = append(ticket.Batch, item.ID)
+			}
+		}
 		if err := t.queueOutgoing(ticket, launchID+":"+row.ID, nil); err != nil {
 			return err
 		}
+		start = end
 	}
 	return nil
 }

@@ -78,6 +78,7 @@ export function useLabels(dark: boolean) {
   const primary = { ...action, variant: 'solid', tone: 'accent' } as const
   function problem(reason: unknown) {
     if (reason instanceof RecordRequestError) {
+      if (reason.code === 'http_record_too_large') return i18n._('workflows.httpRecordTooLarge')
       if (reason.status === 409) return t('conflict')
       if ([401, 403, 404].includes(reason.status)) return t('denied')
     }
