@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 14,
+  "RevisionVersion": 15,
   "visible": true,
   "open": true,
   "addFields": true,
@@ -19,6 +19,22 @@
       "editable": true
     },
     "/settings/createRelatedCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/openCalendarCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/createCalendarCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/openBoardCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/createBoardCard": {
       "visible": true,
       "editable": true
     },
