@@ -20,6 +20,14 @@ async function savedTab(page: Page, name: string) {
   } }))
 }
 
+async function readOnlyPipeline(page: Page) {
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision: candidate, fieldTypes: [], relationTargets: [], objects: [
+      { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true, properties: [] },
+    ],
+  } }))
+}
+
 const object = { object: 'Deal', navigation: true, label: 'Deals', actions: ['read', 'create', 'update'] }
 const fields = Object.fromEntries(['name', 'phase'].map(key => [key, {
   type: key === 'name' ? 'short_text' : 'enum', multiple: false, create: true, update: key === 'name',
@@ -987,6 +995,7 @@ test('drags a pipeline card through preview and opens the corresponding analytic
 })
 
 test('the pipeline tab menu saves Schedule and related fields independently of Kanban settings', async ({ page }) => {
+  await readOnlyPipeline(page)
   const parent = { type: 'relation', relation: 'one', multiple: false, create: true, update: true,
     targets: ['Deal'], settings: { label: 'Parent' }, attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: false }] }
   const date = (key: string) => ({ type: 'date', multiple: false, create: true, update: true, componentOnly: true,
@@ -1046,8 +1055,8 @@ test('the pipeline tab menu saves Schedule and related fields independently of K
   await expect(dates).toBeVisible()
   await expect(lane.getByText('Parent deal')).toBeVisible()
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'View settings' }).click()
-  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
   await expect(settings.getByRole('checkbox', { name: 'Lost' })).not.toBeChecked()
   await settings.getByRole('button', { name: 'Visible fields' }).click()
   await expect(picker.getByRole('button', { name: 'Parent.Name', pressed: true })).toBeVisible()
@@ -1136,6 +1145,7 @@ test('ordinary column changes are shared across boards and respect revision conf
 })
 
 test('ordinary Kanban tabs remember their own single-select grouping beside a fixed pipeline', async ({ page }) => {
+  await readOnlyPipeline(page)
   await savedTab(page, 'My board')
   const channel = { ...fields.phase, settings: { label: 'Channel', options: [
     { key: 'email', label: 'Email' }, { key: 'phone', label: 'Phone' },
@@ -1164,12 +1174,12 @@ test('ordinary Kanban tabs remember their own single-select grouping beside a fi
   })
   const tab = (name: string) => page.getByRole('tab', { name, exact: true })
   const lane = (name: string) => page.getByRole('region', { name, exact: true })
-  const dialog = page.getByRole('dialog', { name: 'View settings' })
+  const dialog = page.getByRole('dialog', { name: 'Configure' })
   const picker = dialog.getByRole('combobox', { name: 'Group by' })
   async function settings(name: string) {
     await tab(name).click()
     await page.getByRole('button', { name: 'View options' }).click()
-    await page.getByRole('menuitem', { name: 'View settings' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
     await expect(dialog).toBeVisible()
   }
   async function groupBy(name: string) {
@@ -1346,6 +1356,7 @@ test('Kanban keeps each cover ratio and centers avatars only on cards with a vis
 })
 
 test('the board field picker shows related fields in a submenu and persists their values on cards', async ({ page, iam }) => {
+  await readOnlyPipeline(page)
   const parent = { type: 'relation', relation: 'one', multiple: false, create: true, update: true,
     targets: ['Deal'], settings: { label: 'Parent' }, attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: false }] }
   const detail = (key: string, label: string, type = 'short_text') => ({
@@ -1374,8 +1385,8 @@ test('the board field picker shows related fields in a submenu and persists thei
   await expect(lane.getByText('Acme')).toBeVisible()
   await expect(lane.getByText('Parent deal')).toHaveCount(0)
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'View settings' }).click()
-  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
   await settings.getByRole('button', { name: 'Visible fields' }).click()
   const picker = page.locator('[data-visible-fields]')
   await picker.getByRole('button', { name: 'Quantity', pressed: false }).click()
@@ -1397,7 +1408,7 @@ test('the board field picker shows related fields in a submenu and persists thei
   await expect(card).not.toContainText(/New|Secret/)
   await expect(card.locator('footer')).toHaveCount(0)
   expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-  await expect.poll(() => iam.requests.find(req => req.url().endsWith('/workspace/preferences'))?.postDataJSON())
+  await expect.poll(() => iam.requests.filter(req => req.url().endsWith('/workspace/preferences')).at(-1)?.postDataJSON())
     .toMatchObject({ values: { 'recordViews.Deal': { tabs: { 'pipeline:': { extra: ['parent.name', 'paid', 'hidden', 'withheld', 'empty', 'note', 'quantity'] } } } } })
 })
 
@@ -1677,6 +1688,7 @@ test('an automatic board places a drop by its decimal sort before the server rep
 })
 
 test('a manual board rolls back a rejected reorder and collects required transition fields before saving', async ({ page }) => {
+  await readOnlyPipeline(page)
   const first = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   const second = { id: '98f585b1-f172-4d4a-8678-5aae34108f96', version: 1, values: { name: 'Other', phase: 'new' } }
   let rows = [first, second]
@@ -1742,8 +1754,8 @@ test('a manual board rolls back a rejected reorder and collects required transit
   await board.click()
   await expect(board).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'View settings' }).click()
-  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
   await expect(settings.getByRole('combobox', { name: 'Group by' })).toHaveCount(0)
   await settings.getByRole('combobox', { name: 'Card order' }).click()
   await page.getByRole('option', { name: /Manual/ }).click()
@@ -1919,7 +1931,8 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
         return route.fulfill({ json: { revision, candidate, objects: [item] } })
       }
       expect(req.postDataJSON()).toEqual({ revision: candidate, objects: { Deal: { ...source, settings: { ...source.settings,
-        pipeline: { ...graph, stages: [{ ...graph.stages[0], wip: 4 }, ...graph.stages.slice(1)] } } } } })
+        pipeline: req.postDataJSON().objects.Deal.settings.pipeline.wip === 11 ? { ...graph, wip: 11 } :
+          { ...graph, stages: [{ ...graph.stages[0], wip: 4 }, ...graph.stages.slice(1)] } } } } })
       return route.fulfill({ json: { revision: candidate, candidate: revision, objects: [item] } })
     }
     expect(req.postData()).toBe(reviewed)
@@ -1934,6 +1947,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
       modelRevision = candidate
       return route.fulfill({ json: { revision: candidate } })
     }
+    graph.wip = req.postDataJSON().objects.Deal.settings.pipeline.wip
     modelRevision = revision
     return route.fulfill({ json: { revision } })
   })
@@ -1946,6 +1960,76 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
   await expect(first.locator('h2 button [data-lane-color]')).toBeVisible()
   return { state, primary, board, lane, first, marker, isPublished: () => published }
 }
+
+test('a reviewed board limit follows its source across reopening and reload without writing the view', async ({ page }) => {
+  const { state, board, isPublished } = await openColorBoard(page, 'imported')
+  const dialog = page.getByRole('dialog', { name: 'Configure' })
+  const open = async () => {
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toHaveCount(1)
+  }
+  await open()
+  const color = dialog.getByRole('combobox', { name: 'Card color' })
+  const field = dialog.getByRole('combobox', { name: 'Field', exact: true })
+  await expect(field).toBeDisabled()
+  const top = (control: Locator) => control.evaluate(element => element.getBoundingClientRect().top)
+  expect(await top(color)).toBe(await top(field))
+  const total = dialog.getByRole('textbox', { name: 'Board limit' })
+  await expect(total).toHaveValue('8')
+  await total.fill('11')
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+  const publish = dialog.getByRole('button', { name: 'Publish', exact: true })
+  await expect(publish).toBeVisible()
+  expect(isPublished()).toBe(false)
+  await publish.click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(isPublished).toBe(true)
+  await open()
+  await expect(total).toHaveValue('11')
+  await page.reload()
+  await board.click()
+  await open()
+  await expect(total).toHaveValue('11')
+  expect(state.personal.revision).toBe(2)
+  expect(state.workspace.revision).toBe(1)
+})
+
+test('a failed pipeline limit preview leaves autosaved display options and the metadata revision independent', async ({ page }) => {
+  const { state, board, isPublished } = await openColorBoard(page, 'published')
+  const dialog = page.getByRole('dialog', { name: 'Configure' })
+  const settings = async () => {
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
+  }
+  let preview = false
+  await page.route('**/api/web/admin/metadata/preview', route => {
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(revision)
+    expect(body.objects.Deal.settings.pipeline).not.toHaveProperty('wip')
+    preview = true
+    return route.fulfill({ status: 409, json: { code: 'CONFLICT' } })
+  })
+  await settings()
+  const total = dialog.getByRole('textbox', { name: 'Board limit' })
+  await expect(total).toHaveValue('8')
+  await expect(dialog.getByRole('textbox', { name: 'Limit per assignee' })).toBeDisabled()
+  await dialog.getByRole('checkbox', { name: 'Won' }).click()
+  await expect.poll(() => state.personal.revision).toBe(6)
+  await total.fill('1000000001')
+  const check = dialog.getByRole('button', { name: 'Preview', exact: true })
+  await expect(check).toBeDisabled()
+  await total.fill('')
+  await check.click()
+  await expect(dialog.getByRole('button', { name: 'Refresh' })).toBeVisible()
+  expect(preview).toBe(true)
+  expect(isPublished()).toBe(false)
+  await page.reload()
+  await board.click()
+  await settings()
+  await expect(total).toHaveValue('8')
+  await expect(dialog.getByRole('checkbox', { name: 'Won' })).not.toBeChecked()
+})
 
 test('the pipeline column menu opens its stage directly and publishes its catalog color with the selected stage', async ({ page }) => {
   const { first, marker } = await openColorBoard(page, 'published')
@@ -2025,16 +2109,18 @@ test('colors the permanent pipeline board, keeps its scope fixed and previews a 
   async function editColors() {
     await expect(board).toHaveAttribute('aria-selected', 'true')
     await menu.click()
-    await page.getByRole('menuitem', { name: 'Kanban colors' }).click()
+    await expect(page.getByRole('menuitem', { name: /Kanban colors|Board WIP limits/ })).toHaveCount(0)
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
   }
   await editColors()
-  const editor = page.getByRole('dialog', { name: 'Kanban colors' })
+  const editor = page.getByRole('dialog', { name: 'Configure' })
   await expect(editor.getByRole('switch', { name: 'Color column headers' })).toHaveCount(0)
   await editor.getByRole('combobox', { name: 'Card color' }).click()
   await page.getByRole('option', { name: 'By rules' }).click()
   await editor.getByRole('button', { name: 'Add color rule' }).click()
   await editor.getByRole('button', { name: 'Current deals · blue-700' }).click()
-  await editor.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => state.personal.revision).toBe(4)
+  await editor.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
   await expect(first.locator('[data-heading-fill]')).toHaveCSS('background-color', 'rgb(251, 234, 172)')
   await expect(marker('New')).toHaveCSS('background-color', 'rgb(251, 234, 172)')
@@ -2043,12 +2129,12 @@ test('colors the permanent pipeline board, keeps its scope fixed and previews a 
   await expect(page.getByRole('menuitemcheckbox', { name: 'Shared' })).toHaveCount(0)
   await expect(page.getByRole('menuitem', { name: /Set for everyone|Delete view|Reset|Hide view/ })).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await expect.poll(() => state.personal.revision).toBe(3)
+  await expect.poll(() => state.personal.revision).toBe(4)
   await page.reload()
   await board.click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
   await first.getByRole('button', { name: 'Column settings · New' }).click()
-  await expect(page.getByRole('menuitem', { name: /Hide column|View settings|Column WIP limits/ })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: /Hide column|Configure|Column WIP limits/ })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'Column settings' }).click()
   await expect(page.getByRole('heading', { name: 'Column WIP limits' })).toBeVisible()
   await page.getByRole('textbox', { name: 'Work in progress limit' }).fill('4')
@@ -2062,7 +2148,7 @@ test('colors the permanent pipeline board, keeps its scope fixed and previews a 
   await page.reload()
   await expect(page.getByRole('tab', { name: 'Sales', exact: true, selected: true })).toBeVisible()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
-  expect(state.personal.revision).toBe(3)
+  expect(state.personal.revision).toBe(4)
   expect(state.workspace.revision).toBe(1)
 })
 
@@ -2563,20 +2649,27 @@ test('keeps board order, lane totals and a multi-measure summary across reloads'
   const board = page.getByRole('tab', { name: 'Kanban', exact: true })
   const analytics = page.getByRole('tab', { name: 'Analytics', exact: true })
   const lanes = page.locator('[data-column]')
-  const settings = page.getByRole('dialog', { name: 'View settings' })
+  const settings = page.getByRole('dialog', { name: 'Configure' })
   const edit = async (tab: typeof board) => {
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('button', { name: 'View options' }).click()
-    await page.getByRole('menuitem', { name: 'View settings' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
   }
   await page.goto('/crm/Deal')
   await board.click()
   await expect(lanes.first()).toHaveAttribute('aria-label', 'Won')
   await edit(board)
-  await settings.getByRole('button', { name: 'Move up · New' }).click()
+  await expect(settings.getByRole('button', { name: 'Close', exact: true })).toHaveCount(1)
+  await expect(settings.getByRole('button', { name: /Move up|Move down/ })).toHaveCount(0)
+  const move = settings.getByRole('listitem', { name: 'Move · New' })
+  await move.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect(settings.getByRole('listitem').first()).toHaveAccessibleName('Move · New')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => state.personal.revision).toBe(3)
   await settings.getByRole('combobox', { name: 'Column total' }).click()
   await page.getByRole('option', { name: 'Price', exact: true }).click()
-  await settings.getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' }).click()
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(lanes.first()).toHaveAttribute('aria-label', 'New')
   const header = lanes.first().locator('header')
   const caption = header.getByText('Price · Sum', { exact: true })
@@ -2590,13 +2683,13 @@ test('keeps board order, lane totals and a multi-measure summary across reloads'
   expect(left.y).toBeCloseTo(right.y, 0)
   expect(right.x).toBeGreaterThan(left.x + left.width)
   await expect(lanes.nth(1).locator('header').getByText('0', { exact: true })).toHaveCount(2)
-  await expect.poll(() => state.personal.revision).toBe(3)
+  await expect.poll(() => state.personal.revision).toBe(4)
   await analytics.click()
   await edit(analytics)
   await settings.getByRole('switch', { name: 'Summary table' }).click()
   await settings.getByRole('button', { name: 'Add metric' }).click()
-  await settings.getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' }).click()
-  await expect.poll(() => state.personal.revision).toBe(4)
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect.poll(() => state.personal.revision).toBe(5)
   await page.reload()
   await board.click()
   await expect(lanes).toHaveCount(3)
@@ -2608,9 +2701,9 @@ test('keeps board order, lane totals and a multi-measure summary across reloads'
   await expect(page.getByRole('cell', { name: '42' })).toBeVisible()
   await edit(analytics)
   await settings.getByRole('textbox', { name: 'Unit' }).first().fill('X'.repeat(81))
-  await settings.getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' }).click()
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page.getByRole('cell', { name: '42' })).toBeVisible()
-  expect(state.personal.revision).toBe(4)
+  expect(state.personal.revision).toBe(5)
 })
 
 test('object settings preserve calendar bindings and tie booking sources to enabled tasks', async ({ page }) => {

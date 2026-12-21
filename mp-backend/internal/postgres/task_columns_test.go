@@ -73,6 +73,19 @@ func TestTaskBoardColumnPages(t *testing.T) {
 	check("stage", first, 0, 2, draft.ID)
 	check("stage", first, 1, 2, last.ID)
 	check("stage", second, 0, 1, review.ID)
+	// Changing the display order affects the entire column, including
+	// continuations, without overwriting anyone's manual task positions.
+	for offset, want := range []string{last.ID, draft.ID} {
+		page, err := r.TaskWorkspace(ctx, p, tasks.Query{
+			Scope: "crm", Object: "Deal", BoardID: board.ID, GroupBy: "stage", Column: first,
+			Sort: []records.QuerySort{{Field: "name", Desc: true}}, Limit: 1, Offset: offset,
+			Fields: []string{"stage", "status"},
+		})
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != want || page.Items[0].Values["name"] != nil {
+			t.Fatal("sorted stage page", offset, page, err)
+		}
+	}
+	check("stage", first, 0, 2, draft.ID)
 	check("assignee", p.SubjectID, 2, 3, last.ID)
 	check("start", "7", 1, 3, review.ID)
 	check("priority", "option:medium", 1, 3, review.ID)
