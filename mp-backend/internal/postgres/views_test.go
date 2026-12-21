@@ -18,7 +18,7 @@ import (
 
 func TestSavedViewTagNames(t *testing.T) {
 	ctx := t.Context()
-	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})
 	accounts := repo.service.Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "View reader", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -94,10 +94,19 @@ func TestSavedViewTagNames(t *testing.T) {
 		t.Fatal("expected base label", string(created.Filter))
 	}
 	path := "views/" + created.ID
+	// Simulate a definition with existing browser metadata. An integration
+	// can replace only the portion of the document exposed by its contract.
+	if _, err := pool.Exec(ctx, "UPDATE "+savedViews+` SET spec=jsonb_set(spec::jsonb,'{display}','{"mode":"list"}') WHERE id=$1`, created.ID); err != nil {
+		t.Fatal(err)
+	}
 	call("PUT", path, `{"version":1,`+strings.Replace(personal, "GREEN", "Missing", 1)+"}", 400, nil)
 	call("PUT", path, `{"version":1,`+personal+"}", 200, &replaced)
-	if replaced.Version != 2 || !bytes.Contains(replaced.Filter, []byte("Зелёный")) {
+	if replaced.Version != 2 || len(replaced.Display) != 0 || !bytes.Contains(replaced.Filter, []byte("Зелёный")) {
 		t.Fatal("replacement", replaced)
+	}
+	var mode string
+	if err := pool.QueryRow(ctx, "SELECT spec->'display'->>'mode' FROM "+savedViews+" WHERE id=$1", created.ID).Scan(&mode); err != nil || mode != "list" {
+		t.Fatal("integration replacement lost the display mode", err, mode)
 	}
 	// A tag rename changes the rendered predicate in both views. The
 	// original catalog version still works because saving a filter is read-only.

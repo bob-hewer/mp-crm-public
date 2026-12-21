@@ -160,12 +160,14 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 		}
 		shared := spec.Scope == records.SharedView
 		var moving bool
+		var display json.RawMessage
 		if id != "" {
 			kind, err := t.lockView(object, id, version)
 			if err != nil {
 				return err
 			}
 			moving = kind.shared != shared
+			display = kind.display
 			// The lock admits only the current owner or a shared definition.
 			// Neither a delegated predicate nor an integration can change scope.
 			_, human := humanPrincipal(p)
@@ -198,18 +200,23 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 			}
 		}
 		data := input
-		if t.actor.KeyID != "" && len(spec.Filter) > 0 {
+		if t.actor.KeyID != "" {
+			// Integrations cannot read or supply the browser display. Carry
+			// the locked version forward without echoing it in the response.
 			stored := spec
-			stored.Filter, err = t.viewTagFilter(object, spec.Filter, false)
-			if err != nil {
-				return err
+			stored.Display = display
+			if len(spec.Filter) > 0 {
+				stored.Filter, err = t.viewTagFilter(object, spec.Filter, false)
+				if err != nil {
+					return err
+				}
+				// Echo the canonical label even when the input used a translation.
+				view.Filter, err = t.viewTagFilter(object, stored.Filter, true)
+				if err != nil {
+					return err
+				}
 			}
 			data, err = encodeViewSpec(stored)
-			if err != nil {
-				return err
-			}
-			// Echo the canonical label even when the input used a translation.
-			view.Filter, err = t.viewTagFilter(object, stored.Filter, true)
 			if err != nil {
 				return err
 			}
@@ -328,14 +335,15 @@ func (r *RecordRepository) ShareView(ctx context.Context, p iam.Principal, objec
 type viewKind struct {
 	shared, smartFilter bool
 	taskBoard           string
+	display             json.RawMessage
 }
 
 func (t *recordTx) lockView(object, id string, version int64) (viewKind, error) {
 	var kind viewKind
 	var current int64
-	err := t.QueryRow(t.ctx, `SELECT owner_id IS NULL, version, coalesce((spec->>'smartFilter')::boolean,false), coalesce(spec->>'taskBoard','')
+	err := t.QueryRow(t.ctx, `SELECT owner_id IS NULL, version, coalesce((spec->>'smartFilter')::boolean,false), coalesce(spec->>'taskBoard',''), spec->'display'
  FROM `+savedViews+` WHERE object_key=$1 AND id=$2 AND (owner_id=$3 OR owner_id IS NULL) FOR UPDATE`,
-		object, id, t.actor.SubjectID).Scan(&kind.shared, &current, &kind.smartFilter, &kind.taskBoard)
+		object, id, t.actor.SubjectID).Scan(&kind.shared, &current, &kind.smartFilter, &kind.taskBoard, &kind.display)
 	if err != nil {
 		return viewKind{}, err
 	}
