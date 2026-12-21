@@ -1149,21 +1149,16 @@ it('previews completion with the outcome and retries only the approved versions 
   expect(keys[2]).toBe(keys[3])
 })
 
-it('marks only a versioned unseen task as viewed and opens settings for a non-navigation object', async () => {
+it('marks only a versioned unseen task as viewed without a separate task settings menu', async () => {
   const fetch = loadTasks((path, body) => {
-    if (path === 'POST tasks/seen') {
-      expect(body).toEqual({ id: first, version: 3 })
-      return new Response(null, { status: 204 })
-    }
-    expect(path).toBe('POST records/TaskFolder/query')
-    return Response.json({ items: [{ id: second, version: 1, values: { name: 'Marketing' } }] })
+    expect(path).toBe('POST tasks/seen')
+    expect(body).toEqual({ id: first, version: 3 })
+    return new Response(null, { status: 204 })
   })
   await click('Task actions · Prepare notes')
   await click('Mark as seen', 'menuitem')
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith('/tasks/seen'))).toBe(true))
-  await click('Task settings')
-  await click('Folders', 'menuitem')
-  await screen.findByRole('button', { name: 'Marketing' })
+  expect(screen.queryByRole('button', { name: 'Task settings' })).toBeNull()
 })
 
 it('loads every visible descendant before previewing a list transfer and preserves child versions', async () => {
