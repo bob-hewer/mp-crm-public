@@ -103,6 +103,7 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
         id: key, label: t(key), icon: icons[key], select: () => showObject(key),
       })),
     }]
+  const search = { locale, dark, records, objectLabel: t, onSelect: open, onAll: (query: string) => show({ current, results: query }) }
   const tools = (['notifications', 'updates', 'messages', 'help', 'trash', 'settings'] as const)
     .filter(action => action !== 'updates' || settings.updates)
   const viewActions = <>
@@ -121,7 +122,7 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
           </ShellAction>)}
       </SectionRail>}
       sidebar={{
-        search: { label: searchLabels(locale)('global'), open: () => setSearching(true) },
+        search: { label: searchLabels(locale)('global'), open: () => setSearching(true), field: <ShellSearch {...search} /> },
         t, current, groups, setWidth: width => setSizes(previous => changeSize(previous, 'menu', width)),
         account: {
           name, avatar: { initials: avatarInitials(name) },
@@ -150,8 +151,7 @@ export function ShellPreview({ initialLocale = 'ru', onCommand }: {
       {collection ? (
         <ShellViews key={current} createAction={viewActions} context={context} object={current} views={views}>{content}</ShellViews>
       ) : content}
-      {searching && <ShellSearch locale={locale} dark={dark} records={records} close={() => setSearching(false)}
-        objectLabel={t} onSelect={open} onAll={query => show({ current, results: query })} />}
+      {searching && <ShellSearch {...search} close={() => setSearching(false)} />}
       {creating && <CreateRecord context={context} object={current} onCreate={create} onClose={() => setCreating(false)} />}
     </ShellLayout>
   )
