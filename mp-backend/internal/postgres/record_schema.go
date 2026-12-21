@@ -336,10 +336,11 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	if t.actor.KeyID == "" && out.Settings["allowCustomOptions"] != nil && t.cat.CustomOptionCatalog(object, key) == "" {
 		delete(out.Settings, "allowCustomOptions")
 	}
-	// Task state and priority are closed factory dictionaries. Browser
+	// Task state, priority and workload use factory dictionaries. Browser
 	// controls need their choices even when their definitions cannot be edited.
 	if t.actor.KeyID == "" && ((object == "Task" && (key == "priority" || key == "status")) ||
-		(object == "TaskStage" && key == "outcome")) && t.cat.IsFactoryCatalog(t.cat.OptionSource(object, key)) {
+		(object == "TaskStage" && key == "outcome") || (object == "TaskType" && key == "personMode")) &&
+		t.cat.IsFactoryCatalog(t.cat.OptionSource(object, key)) {
 		out.Settings["options"] = f.Settings["options"]
 	}
 	if key == t.cat.TagField(object) {

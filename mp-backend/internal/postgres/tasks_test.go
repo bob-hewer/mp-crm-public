@@ -390,3 +390,40 @@ func TestTaskChecksIncludeDependantsAndRestores(t *testing.T) {
 		t.Fatal("restored above WIP limit", err)
 	}
 }
+
+func TestTaskTypeInUsePreservesTaskLinks(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	typ := fCreate(t, r, p, "TaskType", map[string]any{"name": "Review"})
+	task := fCreate(t, r, p, "Task", map[string]any{"name": "Listen", "taskTypeId": typ.ID})
+	updated, err := r.Update(ctx, p, "TaskType", typ.ID, records.Change{
+		Version: typ.Version, Values: map[string]any{"name": "Check", "personMode": "booking", "requireOutcome": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps, err := r.Capabilities(ctx, p, "TaskType", []string{typ.ID}, false)
+	if err != nil || len(caps.Items) != 1 || slices.Contains(caps.Items[0].Actions, "delete") {
+		t.Fatal("offered deletion for an assigned type", caps, err)
+	}
+	if _, err := r.PreviewLifecycle(ctx, p, "TaskType", typ.ID, "delete", updated.Version); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("expected an assigned type to fail preview", err)
+	}
+	if err := r.Delete(ctx, p, "TaskType", typ.ID, updated.Version); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("expected an assigned type to fail deletion", err)
+	}
+	current, err := r.Get(ctx, p, "Task", task.ID)
+	if err != nil || current.Values["taskTypeId"] != typ.ID || current.Values["taskTypeName"] != "Check" {
+		t.Fatal("lost task type", current, err)
+	}
+	if _, err := r.Update(ctx, p, "Task", task.ID, records.Change{Version: current.Version, Values: map[string]any{"taskTypeId": nil}}); err != nil {
+		t.Fatal(err)
+	}
+	caps, err = r.Capabilities(ctx, p, "TaskType", []string{typ.ID}, false)
+	if err != nil || len(caps.Items) != 1 || !slices.Contains(caps.Items[0].Actions, "delete") {
+		t.Fatal("unused type should be removable", caps, err)
+	}
+	if err := r.Delete(ctx, p, "TaskType", typ.ID, updated.Version); err != nil {
+		t.Fatal(err)
+	}
+}

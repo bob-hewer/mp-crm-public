@@ -97,7 +97,7 @@ export function SettingsDialog({ dark, title, onClose, wide, fullScreen, dirty =
       </ControlDisabledContext.Provider>
       {confirm && <MessageDialog open dark={dark} tone="warning" title={i18n._('builder.discardTitle')}
         cancelLabel={i18n._('crm.cancel')} onClose={() => ask(false)}
-        confirm={{ label: i18n._('builder.discard'), onClick: onClose }} />}
+        confirm={{ label: i18n._('builder.discard'), onClick: () => { ask(false); onClose() } }} />}
     </FieldSet>
   </Modal>
 }

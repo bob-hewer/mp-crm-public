@@ -172,6 +172,14 @@ func (r *RecordRepository) Capabilities(ctx context.Context, p access.Principal,
 		if object == "TaskBoard" && !trash && t.hasBoardOwners() {
 			owned = lastTaskBoard("o", "", "")
 		}
+		if object == "TaskType" && !trash {
+			// Match validateTaskGraph across all active references, without
+			// returning the linked tasks or relying on this reader's visibility.
+			if _, ok := t.cat.RelationBinding("Task", "taskType"); ok {
+				owned = "EXISTS (SELECT FROM " + objectTable("Task") + " x WHERE " +
+					activeKeyPredicate("Task", "x") + " x." + attr("taskTypeId") + "=o.id)"
+			}
+		}
 		stmt := "SELECT o.id::text,coalesce(l.version,1)," + mask + "," + owned + plan.tables + plan.from + " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[]) ORDER BY o.id"
 		rows, err := t.Query(ctx, stmt, plan.args...)
 		if err != nil {

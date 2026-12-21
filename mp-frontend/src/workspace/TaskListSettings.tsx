@@ -1,3 +1,4 @@
+import { Tabs } from '@base-ui/react/tabs'
 import { hashKey, useMutation, useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { getRecordFields, RecordRequestError, recordRow, request, type Rebooking, type RecordRow, type RecordValues } from '../records'
@@ -9,11 +10,14 @@ import { CrmField } from '../ui/CrmField'
 import { SwitchControl } from '../ui/ValueControls'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import type { RelationRecord } from '../ui/RelationControl'
 import { RecordInput } from './RecordInput'
 import { RecordPicker } from './RecordPicker'
 import { Lifecycle } from './Trash'
 import { taskField, taskIssueText } from './TaskPlanReview'
+import type { CatalogItem } from './schema'
+import { useTaskTypes } from './useTaskTypes'
 import { useTaskRebooking } from './TaskRebooking'
 import { listAssignees } from './task-model'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject } from './runtime'
@@ -21,7 +25,8 @@ import { writableListSettings, type ListEntry } from './task-lists'
 
 export type TaskListCommand = { command: 'settings' | 'delete'; entry: ListEntry }
 
-export function TaskListSettings({ edit, close, done, dark, csrfToken, alias }: {
+export function TaskListSettings({ edit, close, done, dark, csrfToken, alias, types, boards }: {
+  types?: CatalogItem; boards: boolean
   dark: boolean; csrfToken: string; edit: TaskListCommand
   close: () => void; done: (removed: boolean) => void
   alias: (entry: ListEntry) => Promise<void>
@@ -31,14 +36,16 @@ export function TaskListSettings({ edit, close, done, dark, csrfToken, alias }: 
   const subject = useSubject()
   const { entry, command } = edit
   const crm = entry.group === 'crm'
+  const [tab, select] = useState('list')
+  const showList = crm || !!entry.pending || !!entry.settings || command === 'delete'
   const [draft, change] = useState<RecordValues>({})
   const [invalid, report] = useState<Record<string, string | undefined>>({})
-  const schema = useQuery({ ...schemaQuery(subject, 'TaskList', i18n.locale), enabled: !crm })
+  const schema = useQuery({ ...schemaQuery(subject, 'TaskList', i18n.locale), enabled: !crm && showList })
   const fields = schema.data?.fields
   const requested = command === 'delete' ? ['name'] : ['icon', 'color', 'private', 'sharingEnabled', 'members', 'bookingEnabled']
   const projection = requested.filter(name => fields?.[name])
   const record = useQuery({
-    ...quiet, queryKey: ['crm', 'task-list', subject, entry.id, projection], enabled: !crm && !!projection.length,
+    ...quiet, queryKey: ['crm', 'task-list', subject, entry.id, projection], enabled: !crm && showList && !!projection.length,
     queryFn: ({ signal }) => getRecordFields('TaskList', entry.id, projection, csrfToken, signal,
       { includeAvatar: projection.includes('members') }),
   })
@@ -138,7 +145,11 @@ export function TaskListSettings({ edit, close, done, dark, csrfToken, alias }: 
   const error = crm ? save.error : schema.error ?? record.error ?? rights.error ?? save.error
   const ready = crm || fields && (!projection.length || row && rights.isSuccess)
   const only = !allowed.has('icon') ? 'color' : !allowed.has('color') ? 'icon' : undefined
-  const editable = command === 'settings' && allowed.size > 0
+  const editable = command === 'settings' && showList && allowed.size > 0
+  const typeTab = command === 'settings' && types
+  const general = showList && (!ready || editable || !typeTab)
+  const showTypes = !!typeTab && (!general || tab === 'types')
+  const typeEditor = useTaskTypes({ scope: entry.id, item: showTypes ? types : undefined, boards, dark, csrfToken })
   const disabled = !ready || !editable || save.isPending ||
     !Object.keys(patch).length || Object.values(invalid).some(Boolean)
   if (command === 'delete' && row && schema.data && grant?.actions.includes('delete')) {
@@ -150,15 +161,7 @@ export function TaskListSettings({ edit, close, done, dark, csrfToken, alias }: 
     if (disabled || review && !review.replacement) return
     save.mutate(review?.replacement?.id)
   }
-  return <>
-    <SettingsDialog title={title} dark={dark} onClose={close} busy={save.isPending}
-      dirty={!!Object.keys(patch).length || Object.values(invalid).some(Boolean)} cancelLabel={t('cancel')} onSubmit={submit}
-      actions={<>
-        {review && ready && editable && <ButtonControl label={text('unassignTasks')} appearance={dialogSecondary(dark)}
-          disabled={disabled} onClick={() => save.mutate(null)} />}
-        {ready && editable && <ButtonControl type="submit" label={retry ? i18n._('settings.retry') : text('save')}
-          appearance={{ ...primary, size: 'md' }} disabled={disabled || !!review && !review.replacement} />}
-      </>}>
+  const settings = <>
       {!!error && <Alert dark={dark} tone="error" title={error instanceof RecordRequestError && error.issues.length
         ? taskIssueText(error.issues, i18n) : problem(error)} />}
       {!ready ? !error && <ShellLoading>{t('loading')}</ShellLoading> : !editable ?
@@ -203,6 +206,25 @@ export function TaskListSettings({ edit, close, done, dark, csrfToken, alias }: 
             onChange={editValues} />
         </div>}
       </>}
+  </>
+  return <>
+    <SettingsDialog title={title} dark={dark} onClose={typeEditor.editing ? typeEditor.close : close}
+      busy={save.isPending || typeEditor.busy} cancelLabel={t('cancel')} onSubmit={showTypes ? typeEditor.submit : submit}
+      dirty={typeEditor.editing ? typeEditor.dirty : !!Object.keys(patch).length || Object.values(invalid).some(Boolean)}
+      actions={showTypes ? typeEditor.actions : <>
+        {review && ready && editable && <ButtonControl label={text('unassignTasks')} appearance={dialogSecondary(dark)}
+          disabled={disabled} onClick={() => save.mutate(null)} />}
+        {ready && editable && <ButtonControl type="submit" label={retry ? i18n._('settings.retry') : text('save')}
+          appearance={{ ...primary, size: 'md' }} disabled={disabled || !!review && !review.replacement} />}
+      </>}>
+      {typeTab ? <Tabs.Root value={showTypes ? 'types' : 'list'} onValueChange={select} className="grid min-w-0 gap-2">
+        {!typeEditor.editing && <ViewTabList label={title} variant="pill" dark={dark}>
+          {general && <ViewTab value="list" name={text('list')} active={!showTypes} />}
+          <ViewTab value="types" name={text('TaskType')} active={showTypes} />
+        </ViewTabList>}
+        {general && <Tabs.Panel value="list"><div className="grid min-w-0 gap-2.5">{settings}</div></Tabs.Panel>}
+        <Tabs.Panel value="types">{typeEditor.content}</Tabs.Panel>
+      </Tabs.Root> : settings}
     </SettingsDialog>
     {rebooking.dialog}
   </>

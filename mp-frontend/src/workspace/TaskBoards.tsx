@@ -1,9 +1,9 @@
 import { IconChevronLeft, IconChevronRight, IconPlus, IconSettings, IconTrash } from '@tabler/icons-react'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import {
-  getRecordFields, queryRecords, RecordRequestError, recordRow, request, type RecordRow, type RecordValues,
+  getRecordFields, RecordRequestError, recordRow, request, type RecordRow, type RecordValues,
 } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import type { LiveQuery } from '../record-live'
@@ -35,6 +35,7 @@ import { canReassignTask, deadlineForDay, taskGroupingProjection, taskGroupings,
 import { TaskDragContext } from './task-drag'
 import { taskOrder } from './task-order'
 import { allowsTaskStatus } from './task-completion'
+import { useListBoards } from './useListBoards'
 import { useTaskBoardPages } from './useTaskBoardPages'
 import { useTaskTransition } from './task-transition'
 import { usePageRights } from './page-rights'
@@ -92,42 +93,12 @@ function ListBoards(props: Props) {
   const { scope, dark, csrfToken, catalog } = props
   const { t, b, i18n, action, primary, problem } = useBoardLabels(dark)
   const subject = useSubject()
-  const byList = recordRow.shape.id.safeParse(scope).success
   const item = catalog.find(entry => entry.object === 'TaskBoard')
-  const readable = item?.actions.includes('read') && !!props.schema.fields.board
-  const crmObject = scope.startsWith('crm-') ? scope.slice(4) : undefined
-  const owner = byList ? { listId: scope } : { crmObject }
-  const [picked, select] = useWorkspaceState('tasks.board.' + scope, z.union([z.guid(), z.enum(['first', 'all'])]), 'first')
-  // An older list may reference a shared board. Keep it alongside the
-  // list's own boards without making it mandatory for every task.
-  const list = useQuery({
-    ...quiet, enabled: byList && readable, queryKey: ['crm', 'task-list', subject, scope, ['board']],
-    queryFn: ({ signal }) => getRecordFields('TaskList', scope, ['board'], csrfToken, signal),
-  })
-  const bound = byList && list.data?.ruleStates?.board?.visible !== false && list.data?.values.boardId
+  const readable = !!item?.actions.includes('read') && !!props.schema.fields.board
   const client = useQueryClient()
-  const boardsKey = ['crm', 'task-catalog', subject, 'TaskBoard', 'names', owner]
-  const boards = useInfiniteQuery({
-    enabled: !!readable,
-    ...quiet, queryKey: boardsKey, initialPageParam: '',
-    queryFn: ({ pageParam, signal }) => queryRecords('TaskBoard', {
-      fields: ['name'], includeAvatar: false, includeCover: false, cursor: pageParam || undefined, limit: 100,
-      filter: byList ? { field: 'list', op: 'has', value: scope } :
-        crmObject ? { field: 'crmObject', op: 'eq', value: crmObject } : undefined,
-    }, csrfToken, signal),
-    getNextPageParam: page => page.nextCursor || undefined,
-  })
-  const visible = boards.data?.pages.flatMap(page => page.items).filter(row => row.ruleStates?.name?.visible !== false) ?? []
+  const [picked, select] = useWorkspaceState('tasks.board.' + scope, z.union([z.guid(), z.enum(['first', 'all'])]), 'first')
+  const { byList, crmObject, owner, list, boards, boardsKey, visible, selected } = useListBoards(scope, readable, csrfToken)
   const remembered = z.guid().safeParse(picked).success
-  const extra = typeof bound === 'string' ? bound : undefined
-  const selected = useQuery({
-    ...quiet, queryKey: ['crm', 'task-catalog', subject, 'TaskBoard', extra, 'name'],
-    enabled: !!readable && !!extra && !!boards.data && !visible.some(row => row.id === extra),
-    queryFn: ({ signal }) => getRecordFields('TaskBoard', extra!, ['name'], csrfToken, signal),
-  })
-  if (selected.isSuccess && selected.data.ruleStates?.name?.visible !== false && !visible.some(row => row.id === extra)) {
-    visible.push(selected.data)
-  }
   const exact = visible.find(row => row.id === picked)
   const findPage = remembered && !exact && boards.hasNextPage
   useEffect(() => {

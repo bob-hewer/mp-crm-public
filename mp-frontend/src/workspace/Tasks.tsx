@@ -33,12 +33,11 @@ import { ListSettings } from './ListSettings'
 import { VisibleColumns } from './RecordListDialogs'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
 import { canReassignTask, taskGroupings } from './task-summary'
-import { TaskCatalog } from './TaskCatalog'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { taskCompletion, taskLineCompletion, useTaskToggle } from './task-completion'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { bookingAccess } from './useBookingAccess'
-import { canPlanTaskField, editableTaskField, subtaskInitial, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
+import { canPlanTaskField, editableTaskField, subtaskInitial, taskName as title, taskScopes as scopes, type TaskMode } from './task-model'
 import { TaskDragContext } from './task-drag'
 import { taskOrder } from './task-order'
 import { usePageRights } from './page-rights'
@@ -60,8 +59,6 @@ type Props = {
   createInLane?: (values: RecordValues) => void
   createAt?: (values: RecordValues) => void
 }
-type Setup = CatalogItem & { object: typeof taskObjects[number] }
-
 export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, createAction, createInLane, createAt,
   weekStart = 'monday', onWeekPeriod }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
@@ -75,9 +72,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const descriptor = schema.data
   const source = catalog.find(entry => !entry.serviceOnly && entry.tasksEnabled && scope === 'crm-' + entry.object)
   const byList = !scopes.includes(scope) && recordRow.shape.id.safeParse(scope).success
-  const setup = catalog.filter((entry): entry is Setup => (entry.object === 'TaskFolder' || entry.object === 'TaskType') &&
-    (entry.actions.includes('create') || entry.actions.includes('update')))
-  const [manager, manage] = useState<Setup>()
   const [deleting, remove] = useState<RecordRow>()
   const [view, switchView] = useWorkspaceState('tasks.view.' + scope, taskView, 'list')
   const views = usePersonalDocument('taskViews', taskViews, preferences)
@@ -289,9 +283,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     onReorder: (row: RecordRow, siblings: readonly RecordRow[], index: number, parent?: RecordRow) =>
       plan.propose(order.change(row, siblings, index, parent)),
   } : { readOnly: true as const, hierarchy }
-  const tools = setup.length > 0 && <ActionMenu label={text('setup')} appearance={action}
-    trigger={<ButtonControl label={text('setup')} appearance={action} iconOnly leading={<IconSettings />} />}
-    items={setup.map(entry => ({ id: entry.object, label: text(entry.object), onClick: () => manage(entry) }))} />
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const calendarBar = selected === 'calendar' || timeline
   const addItems = available.map(({ id, label, icon: Icon }) =>
@@ -327,7 +318,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} calendarRef={calendarBar ? setToolbar : undefined}
-      label={t('tasks')} reveal={selected} tools={tools} endActions={selected === 'list' && !source ? createAction : undefined}
+      label={t('tasks')} reveal={selected} endActions={selected === 'list' && !source ? createAction : undefined}
       menu={viewCommands.length ? { label: t('viewOptions'), items: viewCommands } : undefined}>
       <ViewTab ref={tabTarget('list')} active={selected === 'list'} value="list" name={text('list')} icon={IconList} />
       {tabs.map(({ id, label, icon }) => <ViewTab key={id} ref={tabTarget(id)} active={selected === id} value={id} name={label} icon={icon} />)}
@@ -358,7 +349,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
           void client.invalidateQueries({ queryKey: ['crm', key] })
         }
       }} />}
-    {manager && <TaskCatalog item={manager} dark={dark} csrfToken={csrfToken} close={() => manage(undefined)} />}
     {selected !== 'list' && descriptor && <Tabs.Panel value={selected} className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">
       {selected === 'week' && onWeekPeriod && <div role="group" aria-label={text('weekSettings')} className="mb-2 flex flex-wrap gap-1">
         {weekPeriods.map(period => {

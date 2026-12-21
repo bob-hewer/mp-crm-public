@@ -3,6 +3,7 @@ import product from '../../package.json' with { type: 'json' }
 import { checkSearchContacts } from './search-contacts-live'
 import { openUserMenu } from './user-menu'
 import { checkCardSources } from './card-sources-live'
+import { checkTaskTypes } from './task-types-live'
 import { checkCalendarCreation } from './calendar-create-live'
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? ''
@@ -1182,6 +1183,15 @@ test('task list settings persist together on a disposable installation', async (
     await menu.getByRole('button', { name: /^(Sign out|Выйти)$/ }).click()
     expect((await logout).status()).toBe(204)
   })
+})
+
+if (cardMarker) test('list settings keep the selected task type and board across edits', async ({ page }) => {
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  await expect(page.getByTestId('work-area')).toBeVisible()
+  await checkTaskTypes(page, cardMarker)
 })
 
 if (cardMarker) test('calendar creation preserves local time and task placement after reload', async ({ page }) => {
