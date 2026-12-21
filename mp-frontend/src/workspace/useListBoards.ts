@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { getRecordFields, queryRecords, recordRow } from '../records'
+import { listAccessLost } from './ListViewport'
 import { quiet, useSubject } from './runtime'
 
 export function useListBoards(scope: string, readable: boolean, csrfToken: string) {
@@ -27,13 +28,18 @@ export function useListBoards(scope: string, readable: boolean, csrfToken: strin
   })
   const visible = boards.data?.pages.flatMap(page => page.items).filter(row => row.ruleStates?.name?.visible !== false) ?? []
   const extra = typeof bound === 'string' ? bound : undefined
+  const needsExtra = readable && !!extra && !!boards.data && !visible.some(row => row.id === extra)
   const selected = useQuery({
     ...quiet, queryKey: ['crm', 'task-catalog', subject, 'TaskBoard', extra, 'name'],
-    enabled: readable && !!extra && !!boards.data && !visible.some(row => row.id === extra),
+    enabled: needsExtra,
     queryFn: ({ signal }) => getRecordFields('TaskBoard', extra!, ['name'], csrfToken, signal),
   })
-  if (selected.isSuccess && selected.data.ruleStates?.name?.visible !== false && !visible.some(row => row.id === extra)) {
+  if (needsExtra && selected.isSuccess && selected.data.ruleStates?.name?.visible !== false) {
     visible.push(selected.data)
   }
-  return { byList, crmObject, owner, list, boards, boardsKey, visible, selected }
+  // An inaccessible legacy binding may be omitted. A temporary failure
+  // must not turn the available boards or task types into a partial list.
+  const failed = [boards, list, needsExtra && !listAccessLost(selected.error) ? selected : undefined]
+    .find(result => result?.isError)
+  return { byList, crmObject, owner, list, boards, boardsKey, visible, selected, failed }
 }

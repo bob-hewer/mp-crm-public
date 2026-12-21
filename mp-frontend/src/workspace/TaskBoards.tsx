@@ -97,7 +97,7 @@ function ListBoards(props: Props) {
   const readable = !!item?.actions.includes('read') && !!props.schema.fields.board
   const client = useQueryClient()
   const [picked, select] = useWorkspaceState('tasks.board.' + scope, z.union([z.guid(), z.enum(['first', 'all'])]), 'first')
-  const { byList, crmObject, owner, list, boards, boardsKey, visible, selected } = useListBoards(scope, readable, csrfToken)
+  const { byList, crmObject, owner, list, boards, boardsKey, visible, selected, failed } = useListBoards(scope, readable, csrfToken)
   const remembered = z.guid().safeParse(picked).success
   const exact = visible.find(row => row.id === picked)
   const findPage = remembered && !exact && boards.hasNextPage
@@ -170,8 +170,7 @@ function ListBoards(props: Props) {
     boardActions.push({ id: 'delete', label: b('deleteBoard'), icon: <IconTrash />, tone: 'danger',
       onClick: () => { remove.reset(); askRemove(active) } })
   }
-  if (readable && (boards.isError || list.isError)) return <LoadError dark={dark} error={boards.error ?? list.error}
-    reload={() => { if (boards.isError) void boards.refetch(); if (list.isError) void list.refetch() }} />
+  if (readable && failed) return <LoadError dark={dark} error={failed.error} reload={() => void failed.refetch()} />
   if (selected.isFetching && !visible.some(row => row.id === picked)) return <ShellLoading>{t('loading')}</ShellLoading>
   if (readable && (byList && !list.data || !boards.data || findPage)) {
     return <ShellLoading>{t('loading')}</ShellLoading>

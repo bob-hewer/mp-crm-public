@@ -1419,7 +1419,7 @@ test('a task board owns its named columns, order, quick entry and terminal moves
     ...schema, fields: { ...schema.fields, board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage') },
   } }))
   await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
-    items: [{ id: folder, version: 1, values: { name: 'Studio', private: true, boardId: null } }],
+    items: [{ id: folder, version: 1, values: { name: 'Studio', private: true, boardId: previous } }],
   } }))
   await page.route('**/api/web/records/TaskBoard/schema', route => route.fulfill({ json: {
     ...shared, object: 'TaskBoard', fields: { name: field('name') },
@@ -1427,8 +1427,14 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await page.route('**/api/web/records/TaskBoard/capabilities', route => route.fulfill({ json: {
     revision: 'r', items: [{ id: list, version: 1, actions: ['update', 'delete'] }],
   } }))
+  let sharedLookups = 0
   await page.route('**/api/web/records/TaskBoard/query', route => {
-    expect(route.request().postDataJSON().filter).toEqual({ field: 'list', op: 'has', value: folder })
+    const { id, filter } = route.request().postDataJSON()
+    if (id === previous) {
+      if (++sharedLookups === 1) return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+      return route.fulfill({ json: { items: [{ id, version: 1, values: { name: 'Legacy' } }] } })
+    }
+    expect(filter).toEqual({ field: 'list', op: 'has', value: folder })
     return route.fulfill({ json: { items: [{ id: list, version: 1, values: { name: 'Editorial' } }] } })
   })
   await page.route('**/api/web/records/TaskStage**', route => {
@@ -1488,6 +1494,8 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   })
   await page.goto('/crm/tasks/' + folder)
   await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  await page.getByRole('button', { name: /· Refresh/ }).click()
+  await expect(page.getByRole('button', { name: 'Legacy', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Editorial', exact: true })).toHaveAttribute('aria-pressed', 'true')
   const title = page.getByRole('textbox', { name: 'Column name' })
   const save = page.getByRole('dialog').getByRole('button', { name: 'Apply' })
@@ -4770,7 +4778,7 @@ test('shared task folders use the published order and disappear with the last ac
   await expect(lists).toHaveText(['Empty', 'Travel'])
 })
 
-test('a list reader can inspect task types for its boards and boardless types without management grants', async ({ page, iam }) => {
+for (const status of [503, 403]) test('a list reader sees task types after a shared board returns ' + status, async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
     items: ['Task', 'TaskList', 'TaskBoard', 'TaskType'].map(object => ({ object, navigation: false, serviceOnly: true, actions: ['read'] })),
@@ -4783,10 +4791,13 @@ test('a list reader can inspect task types for its boards and boardless types wi
   await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: { items: [
     { id: list, version: 3, values: { name: 'Studio', private: false, boardId: previous } },
   ] } }))
+  let lookups = 0, typeQueries = 0
   await page.route('**/api/web/records/TaskBoard/query', route => {
     const { id, filter } = route.request().postDataJSON()
-    if (id) expect(id).toBe(previous)
-    else expect(filter).toEqual({ field: 'list', op: 'has', value: list })
+    if (id) {
+      expect(id).toBe(previous)
+      if (++lookups === 1) return route.fulfill({ status, json: { error: 'unavailable' } })
+    } else expect(filter).toEqual({ field: 'list', op: 'has', value: list })
     return route.fulfill({ json: { items: [{ id: id || member, version: 2, values: { name: id ? 'Legacy' : 'Recording' } }] } })
   })
   await page.route('**/api/web/records/TaskType/schema', route => route.fulfill({ json: {
@@ -4796,12 +4807,16 @@ test('a list reader can inspect task types for its boards and boardless types wi
   } }))
   await page.route('**/api/web/records/TaskType/query', route => {
     const { filter } = route.request().postDataJSON()
-    expect(filter).toEqual({ op: 'or', args: expect.arrayContaining([
-      { field: 'board', op: 'isNull' }, { field: 'board', op: 'has', value: member }, { field: 'board', op: 'has', value: previous },
-    ]) })
+    typeQueries++
+    expect(filter).toEqual({ op: 'or', args: [
+      { field: 'board', op: 'has', value: member },
+      ...status === 503 ? [{ field: 'board', op: 'has', value: previous }] : [],
+      { field: 'board', op: 'isNull' },
+    ] })
     return route.fulfill({ json: { items: [
       { id: task, version: 4, values: { name: 'Listen', boardId: member, personMode: 'booking', requireOutcome: true } },
       { id: folder, version: 2, values: { name: 'Print', boardId: null, personMode: 'none', requireOutcome: false } },
+      ...status === 503 ? [{ id: list, version: 1, values: { name: 'Mix', boardId: previous } }] : [],
     ] } })
   })
   await page.goto('/crm/tasks/' + list)
@@ -4811,7 +4826,16 @@ test('a list reader can inspect task types for its boards and boardless types wi
   await page.getByRole('menuitem', { name: 'Settings' }).click()
   const dialog = page.getByRole('dialog', { name: 'Settings · Studio' })
   await expect(dialog.getByRole('tab', { name: 'Task types' })).toHaveAttribute('aria-selected', 'true')
+  if (status === 503) {
+    const retry = dialog.getByText(/· Retry/)
+    await expect(retry).toBeVisible()
+    expect(typeQueries).toBe(0)
+    await retry.click()
+    await expect(dialog.getByRole('listitem').filter({ hasText: 'Mix' })).toContainText('Legacy')
+  }
   await expect(dialog.getByRole('listitem').filter({ hasText: 'Listen' })).toContainText('Recording')
+  expect(lookups).toBe(status === 503 ? 2 : 1)
+  if (status === 403) await expect(dialog.getByText(/Legacy|· Retry/)).toHaveCount(0)
   await expect(dialog.getByRole('listitem').filter({ hasText: 'Listen' })).toContainText('Personal attendance')
   await expect(dialog.getByRole('listitem').filter({ hasText: 'Listen' })).toContainText('Require a result')
   await expect(dialog.getByRole('listitem').filter({ hasText: 'Print' })).toContainText('No board')
