@@ -230,7 +230,7 @@ function ParameterOptions({ dark, value, change }: { dark: boolean } & Editable<
   return <>
     {value.map(name => <div key={name} className="flex items-center justify-between gap-1">
       <span className="wrap-anywhere">{name}</span>
-      <ButtonControl label={w('remove') + ' ' + name} appearance={action} iconOnly leading={<IconTrash />}
+      <ButtonControl label={w('remove') + ' ' + name} appearance={{ ...action, tone: 'danger' }} iconOnly leading={<IconTrash />}
         onClick={() => change(value.filter(item => item !== name))} />
     </div>)}
     <div className="flex items-end gap-1">
@@ -259,7 +259,7 @@ export function ParameterFields({ dark, value, change, objects, reserved = [], c
         <div className="flex items-end gap-1">
           <Choice dark={dark} label={w('typedValue')} items={valueTypes} value={kind} display={w}
             change={next => set({ kind: next + (array ? '[]' : ''), options: undefined, target: undefined, columns: undefined, component: undefined })} />
-          <ButtonControl label={w('remove') + ' ' + parameterTitle(name, parameter, w)} appearance={action} iconOnly leading={<IconTrash />}
+          <ButtonControl label={w('remove') + ' ' + parameterTitle(name, parameter, w)} appearance={{ ...action, tone: 'danger' }} iconOnly leading={<IconTrash />}
             onClick={() => { const next = { ...value }; delete next[name]; change(next) }} />
         </div>
         <Entry dark={dark} label={w('caption')} value={parameter.label ?? ''} placeholder={parameterTitle(name, {}, w)} maxLength={120} change={label => set({ label: label || undefined })} />
@@ -437,7 +437,7 @@ export function Bindings({ dark, value, change, options, fields, parameters, csr
           {board && <Toggle dark={dark} label={w('toBacklog')} value={backlog}
             change={enabled => change({ ...value, [key]: enabled ? { json: 'null' } : { literal: '' } })} />}
         </div>
-        {Object.hasOwn(value, key) && <ButtonControl label={w('remove') + ' ' + caption(key)} iconOnly leading={<IconTrash />} appearance={action}
+        {Object.hasOwn(value, key) && <ButtonControl label={w('remove') + ' ' + caption(key)} iconOnly leading={<IconTrash />} appearance={{ ...action, tone: 'danger' }}
           onClick={() => remove(key)} />}
       </div>
     })}

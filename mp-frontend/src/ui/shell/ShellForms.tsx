@@ -40,8 +40,8 @@ function ShellForm({ context: { t, dark, locale }, title, submit, onSubmit, onCl
           {children}
           <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-divider pt-3">
             <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={onClose} />
-            <ButtonControl type="submit" label={t(submit)} leading={<Icon />} appearance={submit === 'confirmRemove'
-              ? { ...action, variant: 'soft', tone: 'content' } : { ...action, variant: 'solid', tone: 'accent' }} />
+            <ButtonControl type="submit" label={t(submit)} leading={<Icon />}
+              appearance={{ ...action, variant: 'solid', tone: submit === 'confirmRemove' ? 'danger' : 'accent' }} />
           </footer>
         </form>
       </FieldSet>

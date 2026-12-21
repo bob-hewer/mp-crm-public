@@ -350,6 +350,8 @@ Standard application scenarios should be implemented through platform configurat
 
 Equivalent operations, mechanisms, and user interface elements must behave consistently across all areas of the application.
 
+Use the [danger color](architecture/CLIENT_RUNTIME.md#control-colors-and-grouping) for deletion commands and their confirmation buttons throughout the workspace and administration. Keep the action identifiable by a localized label or accessible name and reachable by keyboard in both themes. Clearing input, unlinking records, cancelling and restoring keep their own appearance.
+
 At every card width, editable controls use `ghost` for viewing and `none` for editing. Retain the leading segments of a value such as the URL scheme and phone country code. Keep copying inside the value on hover or focus in view mode and clearing inside editable inputs. Put other field actions to the right as separate ghost buttons. Stack collection rows with a small gap. Entering edit mode must preserve the phone control’s minimum width.
 
 Only record cards use two-state fields. Filters, settings, workflow forms and other dialogs use administrative fields. Settings and administrative action buttons match the height of their fields. Complete, cancel and reopen buttons are one size smaller than ordinary interface buttons.

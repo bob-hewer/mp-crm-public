@@ -142,7 +142,7 @@ export function Dashboard(props: Props) {
     { id: 'add', label: d('addWidget'), disabled: !sources.length || widgets.length >= 500, onClick: () => show({ kind: 'addWidget' }) },
     { id: 'rename', label: d('rename'), onClick: () => show({ kind: 'rename' }) },
     { id: 'first', label: d('startTab'), disabled: tab.id === startTab, onClick: () => update({ startTab: tab.id }) },
-    { id: 'remove', label: d('removeTab'), disabled: tabs.length === 1, onClick: () => show({ kind: 'removeTab' }) },
+    { id: 'remove', label: d('removeTab'), tone: 'danger', disabled: tabs.length === 1, onClick: () => show({ kind: 'removeTab' }) },
   ] : [
     { id: 'personal', label: d('personal'), onClick: () => edit({ layer: 'personal', value, base: data }) },
   ]
@@ -156,7 +156,7 @@ export function Dashboard(props: Props) {
     const options: Command[] = [{ id: 'expand', label: t('expand'), onClick: () => show({ kind: 'expand', widget }) }]
     if (editing) options.push(
       { id: 'settings', label: d('editWidget'), onClick: () => show({ kind: 'editWidget', widget }) },
-      { id: 'remove', label: d('removeWidget'), onClick: () => show({ kind: 'removeWidget', widget }) },
+      { id: 'remove', label: d('removeWidget'), tone: 'danger', onClick: () => show({ kind: 'removeWidget', widget }) },
     )
     const label = t('more') + ' · ' + widget.title
     // Keep the action menu beside a titleless widget. Editing still needs
@@ -245,7 +245,7 @@ export function Dashboard(props: Props) {
         widget={dialog.kind === 'editWidget' ? dialog.widget : undefined}
         accept={widget => { replace(setWidget(widgets, widget)); close() }} />}
     {(dialog?.kind === 'removeTab' || dialog?.kind === 'removeWidget') &&
-      <MessageDialog open dark={dark} tone="warning" size="md" title={d(dialog.kind)}
+      <MessageDialog open dark={dark} tone="error" size="md" title={d(dialog.kind)}
         description={dialog.kind === 'removeWidget' ? dialog.widget.title : tab.title} onClose={close} cancelLabel={t('cancel')}
         confirm={{ label: d(dialog.kind), onClick: () => {
           if (dialog.kind === 'removeWidget') replace(widgets.filter(item => item.id !== dialog.widget.id))

@@ -48,6 +48,7 @@ Published sections describe their respective releases. For current installation 
 ### Changed
 
 - **Upgrade notice.** Applying metadata restores [General’s standard record permissions](docs/architecture/ACL.md#role-templates-creation-and-migration) on every object, including archived objects. This replaces earlier object exceptions for General. Custom roles and memberships stay intact.
+- [Deletion commands](docs/architecture/CLIENT_RUNTIME.md#control-colors-and-grouping) use the same red theme color for buttons, icons, menu items and confirmations across CRM and administration.
 - Configure ownership, group and calendar fields from object settings. [Relations](docs/architecture/GO_METADATA.md#relation-authoring-in-react) support creation rules for each direction and target. Upgrades add missing reverse fields while preserving existing links and restrictions.
 - A one-time upgrade resets [card opening defaults](docs/architecture/RECORD_CARDS.md#panel-and-navigation). Direct links open a side panel. Creation and related records open in dialogs. Calendars and Kanban boards each have independent settings for opening and creating CRM records and tasks. Both default to dialogs. Task columns now offer a full card alongside quick entry.
 - [Complete or cancel tasks](docs/architecture/GO_TASKS.md#preview-and-commit) from a list, tree, card or board. Pending checks and required result prompts keep the previous status and position visible. If a task is blocked, open an accessible subtask or predecessor from the message and retry.

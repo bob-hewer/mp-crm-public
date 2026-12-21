@@ -168,7 +168,7 @@ export function SmartFilters(props: Props) {
                 {source && writable && <>
                   {source.scope === 'personal' && <ButtonControl label={t('sendCopy') + ' · ' + source.name} appearance={secondary}
                     iconOnly leading={<IconSend />} disabled={disabled} onClick={() => share(source)} />}
-                  <ButtonControl label={t('deleteFilter') + ' · ' + source.name} appearance={secondary}
+                  <ButtonControl label={t('deleteFilter') + ' · ' + source.name} appearance={{ ...secondary, tone: 'danger' }}
                     iconOnly leading={<IconTrash />} disabled={disabled} onClick={() => confirm(source)} />
                 </>}
               </div>
@@ -196,7 +196,7 @@ export function SmartFilters(props: Props) {
           </>}
         </div>
         {sharing && <RecordViewShare {...props} source={sharing} close={() => share(undefined)} />}
-        {deleting && <MessageDialog open dark={dark} tone="warning" size="md" title={t('deleteFilter')} description={deleting.name}
+        {deleting && <MessageDialog open dark={dark} tone="error" size="md" title={t('deleteFilter')} description={deleting.name}
           cancelLabel={t('cancel')} onClose={() => confirm(undefined)} confirm={{ label: t('deleteFilter'), onClick: () => {
             confirm(undefined)
             remove(deleting, () => finish())

@@ -235,7 +235,7 @@ function Reminders({ draft, update, t, locale, appearance, attempted }: EditorPr
                   change={preset => patch({ preset })} />}
               </CrmField>
               <ButtonControl iconOnly label={t('removeReminder')} leading={<IconX />}
-                appearance={{ ...appearance, variant: 'ghost', tone: 'content' }}
+                appearance={{ ...appearance, variant: 'ghost', tone: 'danger' }}
                 onClick={() => setRows(reminders.filter(item => item.id !== row.id))} />
             </div>
             {row.preset === 'custom' && <>

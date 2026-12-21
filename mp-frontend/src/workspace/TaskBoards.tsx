@@ -234,7 +234,7 @@ function ListBoards(props: Props) {
         onClick={() => { key.current = undefined; save.reset(); create('') }} />}
     </div>}
     {editor.content}
-    {removing && <MessageDialog open dark={dark} tone="warning" title={b('confirmDeleteBoard')}
+    {removing && <MessageDialog open dark={dark} tone="error" title={b('confirmDeleteBoard')}
       description={b('boardToBacklog')} cancelLabel={t('cancel')} onClose={() => { if (!remove.isPending) askRemove(undefined) }}
       confirm={{ label: b('deleteBoard'), onClick: () => {
         if (!remove.isPending) remove.mutate(removing, { onError: () => askRemove(undefined) })

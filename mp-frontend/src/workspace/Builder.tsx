@@ -7,7 +7,6 @@ import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { RecordRequestError } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
-import { buttonTone } from '../ui/button-preview'
 import { CrmValue } from '../ui/CrmField'
 import { ModalActivity } from '../ui/Modal'
 import { SettingsDialog } from '../ui/SettingsDialog'
@@ -258,7 +257,7 @@ function ObjectActionDialog({ item, revision, dark, csrfToken, close, reload, on
     publish.mutate({ revision, objects: { [item.key]: { ...source.data, settings } } })
   }
   return <SettingsDialog dark={dark} title={title} busy={busy} explicit onClose={close} cancelLabel={t('cancel')}
-    actions={!error && <ButtonControl label={command} appearance={deleting ? { ...primary, tone: buttonTone(dark, 'red') } : primary}
+    actions={!error && <ButtonControl label={command} appearance={deleting ? { ...primary, tone: 'danger' } : primary}
       disabled={!source.data} onClick={submit} />}>
     <CrmValue fieldType="text" label={b('key')} value={item.key} />
     {(deleting || !archived) && <Alert dark={dark} tone="warning" title={b(deleting ? 'deleteObjectHint' : 'archiveHint')} />}
@@ -755,7 +754,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
           {checked && problems[index] && <span className="text-danger">{b(problems[index])}</span>}
           {stageFields.has(field.key) ? <span className="ms-auto text-muted">{b('pipelineTab')}</span> :
             <ButtonControl label={b('remove') + ' · ' + field.label} leading={<IconTrash />} iconOnly className="ms-auto"
-              appearance={{ ...action, variant: 'ghost' }} onClick={() => replacePending(index)} />}
+              appearance={{ ...action, variant: 'ghost', tone: 'danger' }} onClick={() => replacePending(index)} />}
         </div>}
       </RecordList>}
       {editingField && relations && <BuilderRelationDialog {...relationProps} initial={fields[editingField.index]}

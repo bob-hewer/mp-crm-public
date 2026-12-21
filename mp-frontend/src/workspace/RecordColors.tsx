@@ -166,7 +166,7 @@ export function RecordColors({ dark, schema, views, settings, groupBy, close, ap
                     disabled={i === 0} onClick={() => move(i, -1)} />
                   <ButtonControl label={t('down') + ' · ' + name} appearance={button} iconOnly leading={<IconArrowDown />}
                     disabled={i === rules.length - 1} onClick={() => move(i, 1)} />
-                  <ButtonControl label={t('remove') + ' · ' + name} appearance={button} iconOnly leading={<IconTrash />}
+                  <ButtonControl label={t('remove') + ' · ' + name} appearance={{ ...button, tone: 'danger' }} iconOnly leading={<IconTrash />}
                     onClick={() => setRules(rules.filter((_, n) => n !== i))} />
                 </div>
                 <Choice dark={dark} label={t('savedFilter')} items={eligible} value={eligible.includes(rule.view) ? rule.view : ''}

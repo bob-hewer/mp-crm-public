@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import { expectDanger } from './danger'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import {
   actions, columnWorkspace, expectColumns, expectListFit, fields, id, schema, scrollAndPaint, steps, setupWorkspace,
@@ -123,8 +124,12 @@ test('save columns, favorite and select the default view, then delete it', async
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toHaveCount(0)
   await saved.hover()
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Delete view' }).click()
-  await page.getByRole('button', { name: 'Delete view' }).click()
+  const remove = page.getByRole('menuitem', { name: 'Delete view' })
+  await expectDanger(remove)
+  await remove.press('Enter')
+  const confirm = page.getByRole('button', { name: 'Delete view' })
+  await expectDanger(confirm, 'background-color')
+  await confirm.click()
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
   await expect(saved).toHaveCount(0)
   await expect(page.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
@@ -1967,7 +1972,7 @@ test('table actions check a window on demand and target one record independently
   await expect(remove).toHaveCount(0)
   await page.keyboard.press('Escape')
   await firstMenu.click()
-  await expect(remove).toBeVisible()
+  await expectDanger(remove)
   await page.mouse.move(0, 0)
   await expect(firstMenu).toHaveCSS('opacity', '1')
   const trigger = (await firstMenu.boundingBox())!
@@ -1979,8 +1984,12 @@ test('table actions check a window on demand and target one record independently
   await expect(dialog).toHaveCount(0)
   expect(submitted).toEqual([{ id }, { id }])
   await expect(checked).toBeChecked()
-  await firstMenu.click()
-  await remove.click()
+  await firstMenu.press('ArrowDown')
+  await expect(remove).toBeVisible()
+  await page.keyboard.press('End')
+  await expect(remove).toBeFocused()
+  await expectDanger(remove)
+  await page.keyboard.press('Enter')
   await expect(dialog).toContainText('Affected records · 3')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   expect(removed).toBe(false)

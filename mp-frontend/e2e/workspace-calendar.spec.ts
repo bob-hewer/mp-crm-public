@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import { expectDanger } from './danger'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const resource = 'ce9100b6-47f4-4d37-b6ee-000000000001'
@@ -872,8 +873,12 @@ for (const [minutes, duration, end] of [[15, 30, '17:15'], [270, 240, '21:30']] 
     await panel.getByRole('combobox', { name: 'Object type' }).click()
     await page.getByRole('option', { name: 'Meeting', exact: true }).click()
     await expect(title).toHaveValue('Only a draft')
-    await modal.getByRole('button', { name: 'Discard draft' }).click()
-    await page.getByRole('button', { name: 'Discard draft', exact: true }).click()
+    const remove = modal.getByRole('button', { name: 'Discard draft' })
+    await expectDanger(remove)
+    await remove.click()
+    const confirm = page.getByRole('button', { name: 'Discard draft', exact: true })
+    await expectDanger(confirm, 'background-color')
+    await confirm.click()
     await expect(page).toHaveURL('/crm/calendar')
     await expect(page.locator('.calendar-event')).toHaveCount(0)
     expect(opened).toEqual(['Meeting', 'Task'])

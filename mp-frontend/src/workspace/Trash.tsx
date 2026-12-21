@@ -4,7 +4,6 @@ import { z } from 'zod'
 import { RecordRequestError, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Modal } from '../ui/Modal'
-import { buttonTone } from '../ui/button-preview'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
@@ -94,11 +93,13 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
     preview.mutate(undefined)
   }
   const pending = preview.isPending || submit.isPending
+  // Both delete and archive move the record to the trash.
+  const restoring = operation === 'restore'
   return <>
     {onDismiss
       ? preview.isPending && <ShellLoading>{t('loading')}</ShellLoading>
       : trigger ? trigger(start, pending)
-        : <ButtonControl label={t(operation)} appearance={operation === 'restore' ? { ...action, size: 'md' } : action}
+        : <ButtonControl label={t(operation)} appearance={restoring ? { ...action, size: 'md' } : { ...action, tone: 'danger' }}
           disabled={pending} onClick={start} />}
     {correcting && <Modal open onClose={cancel} title={t('restore')}>
       <FieldSet usage="admin" locale={i18n.locale}>
@@ -131,7 +132,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
         </form>
       </FieldSet>
     </Modal>}
-    {preview.data && <MessageDialog open dark={dark} size={operation === 'restore' ? 'md' : undefined} tone="warning" title={t(operation)}
+    {preview.data && <MessageDialog open dark={dark} tone={restoring ? 'warning' : 'error'} title={t(operation)}
       description={t('affected') + ' · ' + preview.data.total + ' (' + Object.entries(preview.data.counts).map(pair => pair.join(' × ')).join(', ') + ')'}
       confirm={{ label: t('confirm'), onClick: () => { if (!submit.isPending) submit.mutate() } }}
       cancelLabel={t('cancel')} onClose={cancel} />}
@@ -226,7 +227,7 @@ export function Trash(props: Screen & { item: CatalogItem; admin: boolean }) {
   }, [refresh, status.data, status.isError])
   const current = status.data ?? purge.data
   const busy = purge.isPending || running(current)
-  const destructive = useMemo(() => ({ ...dialogSecondary(dark), variant: 'ghost' as const, tone: buttonTone(dark, 'red') }), [dark])
+  const destructive = useMemo(() => ({ ...dialogSecondary(dark), variant: 'ghost' as const, tone: 'danger' as const }), [dark])
   const permanent = t('purge')
   const record = t('record')
   const deleted = t('deleted')

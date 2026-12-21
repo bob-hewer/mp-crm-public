@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { RecordRow } from '../src/records'
 import { expect, test } from './iam'
+import { expectDanger, expectNonDestructive } from './danger'
 import { columnWorkspace, expectListFit, watchWorkspace } from './workspace-fixture'
 import { expectBoardFit } from './board-layout'
 
@@ -116,7 +117,10 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   await expect(area.getByText('Deleted task 0')).toHaveCount(0)
   await expect(area.getByText('Deleted task 1')).toHaveCount(0)
   const restored = page.getByRole('row', { name: /Deleted task 2/ })
-  await restored.getByRole('button', { name: 'Restore' }).click()
+  const restore = restored.getByRole('button', { name: 'Restore' })
+  await expectNonDestructive(restore)
+  await restore.click()
+  await expectNonDestructive(page.getByRole('dialog').getByRole('button', { name: 'Confirm' }))
   await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click()
   await expect(restored).toHaveCount(0)
   await area.getByRole('button', { name: 'Clear search' }).click()
@@ -124,6 +128,8 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   const row = page.getByRole('row', { name: /Deleted task 0/ })
   await expect(row.getByRole('button', { name: 'Restore' })).toHaveCount(0)
   const remove = row.getByRole('button', { name: 'Delete permanently' })
+  await expectDanger(remove)
+  await expectDanger(empty)
   const dialog = page.getByRole('dialog')
   await remove.click()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -1520,8 +1526,12 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await expect.poll(() => record.values.status).toBe('completed')
   await expect(lanes.first()).toContainText('Proofread')
   await page.getByRole('button', { name: 'Column settings · Review' }).click()
-  await page.getByRole('menuitem', { name: 'Delete column' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete column' }).click()
+  const remove = page.getByRole('menuitem', { name: 'Delete column' })
+  await expectDanger(remove)
+  await remove.click()
+  const confirm = page.getByRole('dialog').getByRole('button', { name: 'Delete column' })
+  await expectDanger(confirm, 'background-color')
+  await confirm.click()
   await expect(lanes).toHaveCount(1)
   await expect(lanes.first()).toHaveAttribute('aria-label', 'Signed off')
   await page.getByRole('button', { name: 'Column settings · Signed off' }).click()
@@ -1747,7 +1757,9 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
   await button('Board settings · Proofreading').click()
   await remove.click()
   await expect(dialog).toContainText('Without a board')
-  await dialog.getByRole('button', { name: 'Delete board' }).click()
+  const confirmBoard = dialog.getByRole('button', { name: 'Delete board' })
+  await expectDanger(confirmBoard, 'background-color')
+  await confirmBoard.click()
   await expect(button(extra.values.name)).toHaveCount(0)
   await expect(backlog).toContainText(row.values.name)
   await expect(backlog).not.toContainText(row.values.take)
@@ -1888,10 +1900,11 @@ test('the task menu creates a private list, separates CRM actions and applies th
   await group('Personal').getByRole('button', { name: 'List actions · Research' }).click()
   await expect(page.getByRole('menuitem')).toHaveText(['Rename', 'Delete'])
   const remove = page.getByRole('menuitem', { name: 'Delete', exact: true })
-  await expect(remove).toHaveClass(/text-danger/)
+  await expectDanger(remove)
   await remove.click()
   const confirm = page.getByRole('dialog', { name: 'Move to trash' })
   await expect(confirm).toContainText('TaskList × 1')
+  await expectDanger(confirm.getByRole('button', { name: 'Confirm' }), 'background-color')
   await confirm.getByRole('button', { name: 'Cancel' }).click()
   await expect(page).toHaveURL('/crm/tasks/' + list)
   await group('CRM').getByRole('button', { name: 'List actions · Contracts' }).click()

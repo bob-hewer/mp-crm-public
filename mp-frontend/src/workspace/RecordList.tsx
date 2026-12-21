@@ -699,7 +699,7 @@ function RecordViews(props: Props & {
       { id: 'default', label: t(defaultId === active ? 'unsetDefault' : 'makeDefault'), disabled: busy, onClick: () =>
         adjust.mutate({ preferences: { ...preferences, defaultId: defaultId === active ? undefined : active } }) },
     )
-    if (editable) removeCommands.push({ id: 'delete', label: t('deleteView'), disabled: busy, onClick: () => confirmRemove(selected) })
+    if (editable) removeCommands.push({ id: 'delete', label: t('deleteView'), tone: 'danger', disabled: busy, onClick: () => confirmRemove(selected) })
   }
   if (props.admin && props.onConfigure) adminCommands.push({ id: 'configure', label: t('builder'), onClick: props.onConfigure })
   const commands = directory ? commandGroups<ActionMenuEntry>(displayCommands, dataCommands, defaultsCommands) : commandGroups<ActionMenuEntry>(
@@ -768,7 +768,7 @@ function RecordViews(props: Props & {
     {!unavailable && workflows.controls}
     {!unavailable && decoration.invalid && <Alert dark={dark} tone="warning" title={t('invalidColor')} />}
     {remove && editable && selected?.id === remove.id && remove.version === selected.version && <MessageDialog open dark={dark}
-      tone="warning" size="md" title={t('deleteView')} description={remove.name}
+      tone="error" size="md" title={t('deleteView')} description={remove.name}
       onClose={() => { if (!adjust.isPending) confirmRemove(undefined) }} cancelLabel={t('cancel')}
       confirm={{ label: t('deleteView'), onClick: () => {
         if (!adjust.isPending) adjust.mutate({ remove, next: viewAfterRemoval(tabKeys, remove.id) })

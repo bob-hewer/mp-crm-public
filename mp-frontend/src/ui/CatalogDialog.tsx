@@ -219,7 +219,7 @@ export function CatalogChoices({ options, sourcePicker, dark, system, readOnly, 
         {adding ? <Hint content={b('addValue')} trigger={
           <ButtonControl label={b('addValue')} appearance={action} iconOnly leading={<IconPlus />} disabled={!canAdd} onClick={add} />
         } /> : !(priority && option.key === 'normal') && <Hint content={b('removeValue')} trigger={
-          <ButtonControl label={b('removeValue') + suffix} appearance={action} iconOnly leading={<IconTrash />}
+          <ButtonControl label={b('removeValue') + suffix} appearance={{ ...action, tone: 'danger' }} iconOnly leading={<IconTrash />}
             onClick={() => fixed && (tags || multiUse || usages.length > 1) ? confirm(row) : remove(row)} />
         } />}
       </div>}

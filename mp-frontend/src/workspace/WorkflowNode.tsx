@@ -298,7 +298,7 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
         <ButtonControl appearance={action} leading={<IconPlus />} className="min-w-0 flex-1 justify-start!"
           label={w('parallelBranch') + ' ' + (index + 1)} onClick={() => chooseBranch?.(index)} />
         {node.branches!.length > 2 && !Object.keys(graph.nodes).length &&
-          <ButtonControl appearance={action} leading={<IconTrash />} label={w('removeBranch')} onClick={() => {
+          <ButtonControl appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />} label={w('removeBranch')} onClick={() => {
             edit({ branches: node.branches?.filter((_, i) => i !== index) })
             chooseBranch?.(0)
           }} />}
@@ -386,7 +386,7 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
             commands: commands.map((current, index) => index === i ? item : current),
             delivery: singleCommand && movesTask(item) ? delivery : undefined,
           })} />
-        {commands.length > 1 && <ButtonControl label={w('removeCommand')} appearance={action}
+        {commands.length > 1 && <ButtonControl label={w('removeCommand')} appearance={{ ...action, tone: 'danger' }}
           onClick={() => edit({ commands: commands.filter((_, index) => index !== i) })} />}
       </div>)}
       {commands.length < (singleCommand ? 1 : 32) &&
@@ -394,7 +394,7 @@ export function WorkflowNode({ dark, csrfToken, items, definition, name, current
           onClick={() => edit({ commands: [...commands, newCommand(definition.object)] })} />}
     </>}
     <div className="col-span-full!">
-      <ButtonControl label={w('removeStep')} appearance={action} leading={<IconTrash />} onClick={remove} />
+      <ButtonControl label={w('removeStep')} appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />} onClick={remove} />
     </div>
   </section></BindingSources.Provider>
 }
