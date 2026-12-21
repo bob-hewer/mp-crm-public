@@ -72,6 +72,7 @@ type Dialog = 'filter' | 'viewFilter' | 'save' | 'update' | 'settings' | 'share'
 type Props = Screen & {
   createAction?: ReactNode
   createInLane?: (preset: RecordValues) => void
+  createAt?: (preset: RecordValues) => void
   onVisibleOrder?: (ids: string[], versions?: number[]) => void
   viewSource?: RefObject<ViewSource>
   item: CatalogItem

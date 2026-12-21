@@ -1,10 +1,10 @@
 import { addHours, parseISO } from 'date-fns'
 import { Temporal } from 'temporal-polyfill'
 import { z } from 'zod'
-import { page, recordRow, RecordRequestError, request, taskPage } from '../records'
+import { page, recordRow, RecordRequestError, request, taskPage, type RecordValues } from '../records'
 import { systemZone } from './preferences'
 import type { CalendarRange } from '../ui/shell/shell-records'
-import { objectKey, options, type RelationTable, type Schema } from './schema'
+import { fieldVisible, objectKey, options, type RelationTable, type Schema } from './schema'
 import { boardTerms, compareTerms, type Criteria } from './board-model'
 import { paint } from './pipeline'
 import { enumColors } from './record-colors'
@@ -47,7 +47,7 @@ export const calendarDisplay = z.strictObject({
 }).refine(value => value.startHour < value.endHour)
 export type Display = z.infer<typeof calendarDisplay>
 export const initialDisplay: Display = { period: 'month', startHour: 0, endHour: 24 }
-const taskScopeKey = z.union([recordRow.shape.id, z.string().refine(value =>
+const taskScopeKey = z.union([z.literal('inbox'), recordRow.shape.id, z.string().refine(value =>
   value.startsWith('crm-') && objectKey.safeParse(value.slice(4)).success)])
 export const globalCalendar = z.strictObject({
   hidden: z.union([objectKey, taskScopeKey]).array().optional(), objects: z.record(objectKey, calendarMapping).optional(),
@@ -228,7 +228,8 @@ async function batch(sources: Source[], streams: Stream[], range: Interval, csrf
 async function taskWindow(source: Source, { index, limit, offset = 0 }: Stream, range: Interval, csrfToken: string,
   signal?: AbortSignal) {
   const value = taskScopeKey.parse(source.taskScope)
-  const selection = value.startsWith('crm-') ? { scope: 'crm', object: value.slice(4) } : { scope: 'list', id: value }
+  const selection = value === 'inbox' ? { scope: 'inbox' }
+    : value.startsWith('crm-') ? { scope: 'crm', object: value.slice(4) } : { scope: 'list', id: value }
   const fields = [source.startField, source.endField, source.durationField, source.allDayField, source.titleField, source.colorField]
     .filter(field => field !== undefined)
   const body = { ...selection, fields, limit, offset, from: range.start.toISOString(), to: range.end.toISOString() }
@@ -359,6 +360,38 @@ export function workspaceEntries(sources: Source[], pages: EventPage[], zone = s
       [source.endField, source.durationField].every(key => !key || states?.[key]?.visible !== false && states?.[key]?.editable !== false)
     return { ...entry, object: source.object, recordId: row.id, sourceLabel: source.label || source.object, fieldsEditable }
   })
+}
+
+export function calendarClick(date: Date, allDay: boolean, minutes: number, zone: string): CalendarRange {
+  const end = allDay ? startOfDay(localDay(date, zone), zone, 1) : new Date(+date + minutes * 60000)
+  return { date, end, allDay }
+}
+
+export function calendarPreset(schema: Schema, source: Source, zone: string) {
+  const { startField, endField, durationField, allDayField } = source
+  const writable = (key: string) => schema.fields[key].create && fieldVisible(schema.fields[key], 'create')
+  if (!endField && !durationField || !writable(startField) || endField && !writable(endField) ||
+      durationField && !writable(durationField)) return
+  const civil = schema.fields[startField].attributes[0].kind === 'date'
+  return ({ date, end, allDay }: CalendarRange): RecordValues | undefined => {
+    if (civil) {
+      if (!allDay || !endField) return
+      const last = Temporal.PlainDate.from(localDay(end, zone))
+      return { [startField]: localDay(date, zone), [endField]: source.inclusiveDateEnd ? last.subtract({ days: 1 }).toString() : last.toString() }
+    }
+    // A whole day with duration alone counts civil days. A complete schedule stores elapsed
+    // seconds between the two instants, including clock changes.
+    if (allDay && allDayField && !writable(allDayField)) return
+    const seconds = allDay && allDayField && !endField
+      ? Temporal.PlainDate.from(localDay(date, zone)).until(localDay(end, zone)).days * 86400
+      : (+end - +date) / 1000
+    return {
+      [startField]: date.toISOString(),
+      ...endField && { [endField]: end.toISOString() },
+      ...durationField && { [durationField]: seconds },
+      ...allDayField && writable(allDayField) && { [allDayField]: allDay },
+    }
+  }
 }
 
 export function calendarMove(source: Source, item: Entry, range: CalendarRange, zone = systemZone) {
