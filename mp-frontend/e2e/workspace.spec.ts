@@ -154,6 +154,50 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
 })
 
+test('moving commands into the card menu leaves the list menu and existing widget independent', async ({ page }) => {
+  const group = { title: '', style: 'linear', labelWidth: 160, width: 'full' }
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema, layout: { revision: 'r', version: 2, fields: ['stage'], content: [{
+      title: 'Main', groups: [
+        { ...group, widget: 'fields', rows: [['stage']] },
+        { ...group, widget: 'recordActions', rows: [] },
+      ],
+    }] },
+  } }))
+  const label = 'Confirm shipment and send the customer a notification'
+  const action = { key: 'ship', object: 'Order', version: 1, scope: 'record', label, placements: ['button'] }
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [action] } }))
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const header = card.locator('[data-card-canvas] > header')
+  const command = header.getByRole('button', { name: label })
+  const widget = card.locator('[data-widget=recordActions]')
+  await expect(widget.getByRole('button', { name: label })).toHaveCount(1)
+  await expect(widget.getByRole('button', { name: label })).toBeVisible()
+  await expect(command).toBeVisible()
+  const row = page.getByRole('button', { name: 'Record actions · First' })
+  await row.click()
+  await expect(page.getByRole('menuitem', { name: label })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Favorite' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await command.focus()
+  await page.setViewportSize({ width: 420, height: 800 })
+  const more = header.getByRole('button', { name: 'Record actions' })
+  await expect(command).toBeHidden()
+  await expect(more).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitem', { name: label })).toBeFocused()
+  await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(more).toBeFocused()
+  await expect(widget.getByRole('button', { name: label })).toHaveCount(1)
+  await page.setViewportSize({ width: 1300, height: 800 })
+  await expect(command).toBeVisible()
+  await more.click()
+  await expect(page.getByRole('menuitem', { name: label })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible()
+})
+
 for (const operation of ['delete', 'archive'] as const) {
   test('card header Delete confirms the authorized ' + operation + ' operation', async ({ page }) => {
     const path = '**/api/web/records/Order/' + id
@@ -1491,7 +1535,7 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
     const watch = { done: false, missing }
     function sample() {
       const panel = document.querySelector('[data-record-panel]')
-      for (const selector of ['[data-card-title] textarea', '[data-card-tags] .tag-frame', 'header button[data-more-button]',
+      for (const selector of ['[data-card-title] textarea', '[data-card-tags] .tag-frame', 'header button[aria-label="Record actions"]',
         '[data-card-block=comments] form']) {
         if (!panel?.querySelector(selector)?.getClientRects().length) missing.add(selector)
       }
