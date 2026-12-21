@@ -8,7 +8,7 @@ import { Alert } from '../ui/feedback/Feedback'
 import { Choice } from './BuilderFields'
 import { WorkflowEventConditions, recordEvents, taskEvents, events } from './WorkflowEventConditions'
 import {
-  Entry, inspectorGrid, Multiple, ObjectChoice, OptionalChoice, ParameterFields, Toggle,
+  Entry, inspectorGrid, inspectorGroup, Multiple, ObjectChoice, OptionalChoice, ParameterFields, Toggle,
   useObjectFields, useWorkflowCatalog, useWorkflowLabels, type Editable,
 } from './WorkflowFields'
 import { WorkflowIntegration } from './WorkflowIntegration'
@@ -97,7 +97,7 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
       items={[...subscribe || embedded && editAction || onDemand ? ['action'] : [], ...outgoing ? [] : ['subworkflow'], ...availableEvents, 'conditions',
         'pipeline', ...outgoing ? [] : ['webhook'], 'schedule', 'dateField', 'combined']} />}
     {pickAction && <ActionTrigger list={actions} dark={dark} csrfToken={csrfToken} items={items} value={d} outgoing={outgoing} create={createAction} change={edit} />}
-    <fieldset className="contents" disabled={keepAction}>
+    <fieldset className={inspectorGroup} disabled={keepAction}>
       {(!onDemand || !!d.object) && <ObjectChoice dark={dark} items={items} value={d.object} change={object => {
         if (source === 'assigned' || taskEvents.includes(source) && object !== 'Task') selectSource('combined')
         edit({ object, actionKey: globalAction && !outgoing ? d.actionKey : undefined, trigger: !d.trigger ? d.trigger :
@@ -114,7 +114,7 @@ export function WorkflowTriggerSettings({ dark, csrfToken, items, current, canRe
         <Choice dark={dark} label={w('scope')} items={scopes} display={w} value={d.scope}
           change={scope => edit({ actionKey: undefined, scope: scopes.find(key => key === scope)!, trigger: { webhookKey: tr.webhookKey } })} />}
     </fieldset>
-    {manual && embedded && (editAction || keepAction) && <fieldset className="contents" disabled={keepAction}>
+    {manual && embedded && (editAction || keepAction) && <fieldset className={inspectorGroup} disabled={keepAction}>
       <Multiple dark={dark} label={w('placements')} items={['button', 'api']} value={d.placements ?? []}
         change={placements => edit({ placements })} display={w} />
       {d.placements?.includes('button') && <div className="col-span-full!">

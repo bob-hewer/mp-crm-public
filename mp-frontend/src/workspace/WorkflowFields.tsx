@@ -451,5 +451,8 @@ export function Bindings({ dark, value, change, options, fields, parameters, csr
   </div>
 }
 
-// Insets belong to each field so both inspectors keep four 160px tracks at full width.
-export const inspectorGrid = 'grid min-w-0 grid-cols-2 items-start @min-[600px]/inspector:grid-cols-4 *:col-span-2 *:min-w-0 *:p-[5px]'
+// A display: contents fieldset still owns its children for CSS selectors.
+// Give its fields the same two tracks and insets as direct grid children.
+const inspectorCells = '*:col-span-2 *:min-w-0 *:p-[5px]'
+export const inspectorGrid = 'grid min-w-0 grid-cols-2 items-start @min-[600px]/inspector:grid-cols-4 ' + inspectorCells
+export const inspectorGroup = 'contents ' + inspectorCells

@@ -906,6 +906,12 @@ test('the workflow editor keeps translated fields and keyboard insertion reachab
   await expect(modal).toHaveCount(0)
   const selectedAction = settings.getByRole('combobox', { name: 'Экшен', exact: true })
   await expect(selectedAction).toContainText('Проверить · check')
+  const objectField = settings.getByRole('combobox', { name: 'Объект', exact: true })
+  const scopeField = settings.getByRole('combobox', { name: 'Область запуска' })
+  const panelLeft = (await settings.boundingBox())!.x
+  const objectBox = (await objectField.boundingBox())!
+  expect(objectBox).toMatchObject({ x: panelLeft + 5, width: 310 })
+  expect(await scopeField.boundingBox()).toMatchObject({ x: panelLeft + 325, y: objectBox.y, width: 310 })
   await page.getByRole('button', { name: 'Чтение записи' }).press('Enter')
   const step = diagram.locator('[data-id="read"]')
   await expect(step).toBeInViewport()
@@ -928,6 +934,11 @@ test('the workflow editor keeps translated fields and keyboard insertion reachab
   await expect(panel).toContainText('Название заказа')
   await trigger.press('Enter')
   await expect(settings).toBeVisible()
+  await page.setViewportSize({ width: 690, height: 980 })
+  const narrow = (await settings.boundingBox())!
+  for (const field of [objectField, scopeField]) {
+    expect(await field.boundingBox()).toMatchObject({ x: narrow.x + 5, width: narrow.width - 10 })
+  }
 })
 
 test('human task templates display captions while retaining exact references after insertion', async ({ page, iam }) => {
