@@ -13,7 +13,7 @@ import { options, type CatalogItem } from './schema'
 import { editableTaskField } from './task-model'
 import { taskOrder } from './task-order'
 import { usePageRights } from './page-rights'
-import { useTaskStages } from './task-stages'
+import { stageOutcome, useTaskStages } from './task-stages'
 
 type Draft = { row?: RecordRow; name: string; outcome: string; key: string; occupied?: boolean }
 type Operation = { edit: Draft } | { remove: RecordRow } | { from: number; to: number }
@@ -40,7 +40,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen
   const choices = new Map(rows.map(row => [row.id, {
     value: row.id, active: true,
     label: typeof row.values.name === 'string' && row.ruleStates?.name?.visible !== false ? row.values.name : b('columnUnavailable'),
-    outcome: row.ruleStates?.outcome?.visible !== false ? row.values.outcome ?? 'open' : undefined,
+    outcome: stageOutcome(row),
     color: row.ruleStates?.outcome?.visible !== false ? statuses.find(status => status.key === row.values.outcome)?.color : undefined,
   }]))
   const path = 'records/TaskStage'

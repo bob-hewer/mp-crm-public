@@ -48,12 +48,13 @@ function BlockerLinks({ id, scope, csrfToken, dark, open }: Pick<Props, 'id' | '
 }
 
 export function TaskTransitionAlert({ error, status, inline, ...props }: Props) {
-  const { i18n, problem } = useLabels(props.dark)
+  const { i18n, problem, t } = useLabels(props.dark)
   const issues = error instanceof RecordRequestError ? error.issues : []
   const closing = status === 'completed' || status === 'cancelled'
   const scope = closing && issues.some(issue => issue.code === 'task_parent') ? 'openChildren' :
     status === 'completed' && issues.some(issue => issue.code === 'task_dependency') ? 'openPredecessors' : undefined
-  const title = scope ? i18n._('tasks.' + scope) : issues.length ? taskIssueText(issues, i18n) : problem(error)
+  const title = scope ? i18n._('tasks.' + scope) : issues.length ? taskIssueText(issues, i18n) :
+    error instanceof RecordRequestError && error.code === 'PIPELINE_CAPACITY' ? t('capacity') : problem(error)
   return <Alert dark={props.dark} inline={inline} tone="error" title={title}
     description={scope && <BlockerLinks {...props} scope={scope} />} />
 }

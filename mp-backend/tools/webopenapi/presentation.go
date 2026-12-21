@@ -88,7 +88,14 @@ func presentationSchemas() map[string]obj {
 	placement["not"] = obj{"required": []string{"before", "after"}}
 	placement["dependentRequired"] = obj{"modelRevision": []string{"values"}, "values": []string{"modelRevision"}}
 	placement["description"] = "Use one visible neighbor in the destination column, or omit both to append. Include modelRevision and values only when changing pipeline stages."
-	boardMove := object(obj{"object": text, "id": ref("RecordId"), "version": ref("RecordVersion"), "groupBy": text, "value": option, "orderField": text, "order": obj{"type": []string{"string", "integer"}}, "position": placement}, "object", "id", "version", "groupBy", "value")
+	boardMove := object(obj{"object": text, "id": ref("RecordId"), "version": ref("RecordVersion"), "groupBy": text, "value": option, "orderField": text, "order": obj{"type": []string{"string", "integer"}}, "position": placement,
+		"taskOutcome": obj{"type": "string", "pattern": `\S`, "description": "Result text when completing a Task in manual order."},
+	}, "object", "id", "version", "groupBy", "value")
+	boardMove["if"] = obj{"required": []string{"taskOutcome"}}
+	boardMove["then"] = obj{"required": []string{"position"}, "properties": obj{
+		"object": obj{"const": "Task"}, "groupBy": obj{"const": "status"}, "value": obj{"const": "completed"},
+		"position": obj{"not": obj{"required": []string{"modelRevision"}}},
+	}}
 	boardMove["description"] = "groupBy must be a filterable single-choice enum in both automatic and manual order."
 	boardMove["not"] = obj{"required": []string{"position", "orderField"}}
 	boardMove["dependentRequired"] = obj{"orderField": []string{"order"}, "order": []string{"orderField"}}

@@ -52,32 +52,45 @@ async function choose() {
   const option = await screen.findByRole('option', { name: 'Mix' })
   expect(screen.getAllByRole('option').map(item => item.textContent)).toEqual(['Recording', 'Mix'])
   await user.click(option)
-  await waitFor(() => expect(picker).toHaveTextContent('Mix'))
+  return picker
 }
 
-it('writes only the board column through the card queue, without sending a task state', async () => {
+it('previews the exact board column and waits for the saved task without writing a status', async () => {
   const { wrapper, fetch } = setup()
   const saved = vi.fn()
-  fetch.mockResolvedValueOnce(Response.json({ ...row, version: 4, values: { ...row.values, stageId: next, stageName: 'Mix' } }))
-  render(<RecordFields object="Task" snapshot={row} csrfToken="csrf" error="Error" conflict="Conflict" onSaved={saved}>
-    <TaskCardStage {...props} draft={false} />
-  </RecordFields>, { wrapper })
-  await choose()
-  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
-  expect(fetch).toHaveBeenCalledTimes(2)
-  const [[query, criteria], [url, patch]] = fetch.mock.calls
+  const changed = { ...row, version: 4, values: { ...row.values, stageId: next, stageName: 'Mix' } }
+  let accept!: (response: Response) => void
+  fetch.mockResolvedValueOnce(Response.json({ items: [changed] }))
+    .mockImplementationOnce(() => new Promise(resolve => { accept = resolve }))
+  const card = (snapshot: typeof row) =>
+    <RecordFields object="Task" snapshot={snapshot} csrfToken="csrf" error="Error" conflict="Conflict" onSaved={saved}>
+      <TaskCardStage {...props} row={snapshot} draft={false} />
+    </RecordFields>
+  const { rerender } = render(card(row), { wrapper })
+  const picker = await choose()
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+  expect(picker).toHaveTextContent('Recording')
+  expect(saved).not.toHaveBeenCalled()
+  const [[query, criteria], [preview, plan], [apply, write]] = fetch.mock.calls
   expect(query).toBe('/api/web/records/TaskStage/query')
   expect(JSON.parse(String(criteria.body)).filter).toEqual({ field: 'board', op: 'has', value: boardId })
-  expect(url).toBe('/api/web/records/Task/' + task)
-  expect(patch.method).toBe('PATCH')
-  expect(JSON.parse(String(patch.body))).toEqual({ version: 3, values: { stageId: next } })
+  expect([preview, apply]).toEqual(['/api/web/tasks/preview', '/api/web/tasks/apply'])
+  for (const request of [plan, write]) {
+    expect(request.method).toBe('POST')
+    expect(JSON.parse(String(request.body))).toEqual({ changes: [{ id: task, version: 3, values: { stageId: next } }] })
+  }
+  accept(Response.json({ items: [changed] }))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  rerender(card(changed))
+  expect(picker).toHaveTextContent('Mix')
 })
 
 it('keeps a board selection local while creating a task', async () => {
   const { wrapper, fetch } = setup()
   const onChange = vi.fn()
   render(<TaskCardStage {...props} draft onChange={onChange} />, { wrapper })
-  await choose()
+  const picker = await choose()
+  await waitFor(() => expect(picker).toHaveTextContent('Mix'))
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ stageId: next })
   expect(fetch).toHaveBeenCalledOnce()
 })
