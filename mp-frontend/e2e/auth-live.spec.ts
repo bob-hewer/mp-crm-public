@@ -1099,6 +1099,42 @@ if (cardMarker) test('task cards reopen on the selected board and in the global 
   await checkCardSources(page, cardMarker)
 })
 
+if (cardMarker) test('a permitted action runs on the signed-in user without enabling account edits', async ({ page }) => {
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  const profile = page.waitForResponse('**/api/web/profile')
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  expect((await profile).status()).toBe(200)
+  const { subjectId, csrfToken } = await (await page.request.get('/api/web/iam/auth')).json()
+  const headers = { origin: new URL(baseURL).origin, 'x-csrf-token': csrfToken }
+  const key = 'checkUser' + crypto.randomUUID().replaceAll('-', '')
+  const path = '/api/web/admin/workflows/' + key
+  const definition = {
+    label: 'Check user', object: 'User', scope: 'record', placements: ['button'], button: { position: -100 },
+    start: 'done', nodes: { done: { kind: 'end' } },
+  }
+  const saved = await page.request.put(path, { headers, data: { revision: 0, definition } })
+  expect(saved.status()).toBe(200)
+  const published = await page.request.post(path + '/publish', {
+    headers, data: { revision: (await saved.json()).revision, active: true },
+  })
+  expect(published.status()).toBe(200)
+  await page.goto('/crm/User/record/' + subjectId)
+  const header = page.locator('[data-card-canvas] > header')
+  await expect(header.getByRole('button', { name: /^(Roles and groups|Роли и группы)$/ })).toBeVisible()
+  await expect(header.getByRole('button', { name: /^(Accounts|Учётные записи)$/ })).toHaveCount(0)
+  const run = page.waitForResponse('**/api/web/actions/' + key + '/run')
+  await header.getByRole('button', { name: 'Check user' }).press('Enter')
+  const receipt = await run
+  expect(receipt.status()).toBe(202)
+  expect(receipt.request().postDataJSON()).toEqual({ id: subjectId })
+  const state = await page.request.get('/api/web/workflow-runs/' + (await receipt.json()).id)
+  expect(await state.json()).toMatchObject({ process: key, object: 'User', recordId: subjectId })
+  const schema = await page.request.get('/api/web/records/User/schema')
+  expect((await schema.json()).fields.login.update).toBe(false)
+})
+
 test('task list settings persist together on a disposable installation', async ({ page }) => {
   const marker = process.env.MPCRM_E2E_RECORD_MARKER
   test.skip(!marker, 'Creating a list requires the disposable installation.')

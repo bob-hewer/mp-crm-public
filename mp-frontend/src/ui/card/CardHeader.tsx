@@ -37,6 +37,7 @@ export type CardHeaderProps = {
   zoomLabels?: { expand: string; collapse: string }
   closeLabel?: string
 } & ({
+  singleRow?: boolean
   actions: ReactNode
   task?: TaskHeaderData
 } | {
