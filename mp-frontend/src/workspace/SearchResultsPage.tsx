@@ -1,5 +1,6 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useQuery } from '@tanstack/react-query'
+import { parsePhoneNumberFromString } from 'libphonenumber-js'
 import { useContext, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { searchRecordPage, type RecordProjection, type SearchHit } from '../records'
@@ -58,6 +59,19 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   found?: SettingResults
 }
 
+// Global search has no field-specific region. Keep the original text for
+// names and other fields, even when a national number is recognizable.
+export function useSearchTerms(search: string) {
+  const { defaultCountry } = useContext(PreferencesContext)
+  if (defaultCountry && /^[0-9().\s\p{Pd}]+$/u.test(search)) {
+    const number = parsePhoneNumberFromString(search, { defaultCountry, extract: false })
+    if (number?.isPossible() && !number.number.endsWith(search.replace(/\D/g, ''))) {
+      return { search, phone: number.number }
+    }
+  }
+  return { search }
+}
+
 export function searchMatch({ object, id, values, snippet }: SearchHit) {
   const title = Object.entries(values).find(([key]) => key !== 'updatedAt')?.[1]
   return { object, id, snippet, title: typeof title === 'string' && title || id }
@@ -78,7 +92,7 @@ export function SearchResultsPage({ dark, csrfToken, items, selection, change, f
   const position = positions[tab]
   const group = tab === 'tasks' ? 'tasks' : 'records'
   const { offset, size } = positions[group]
-  const query = { group, search, object: group === 'records' ? object : undefined, offset, limit: size,
+  const query = { group, ...useSearchTerms(search), object: group === 'records' ? object : undefined, offset, limit: size,
     includeAvatar: false, includeCover: false } as const
   const results = useQuery({
     ...quiet, queryKey: ['crm', 'search', subject, aclRevision, query],

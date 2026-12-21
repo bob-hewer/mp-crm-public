@@ -20,15 +20,21 @@ func extendTagSchemas(s map[string]obj) {
 	s["TagSearch"] = object(search, "tag")
 	fields := maps.Clone(s["RecordSearch"]["properties"].(obj))
 	fields["tag"] = key
+	fields["phone"] = obj{"type": "string", "pattern": "^[+][1-9][0-9]{1,14}$", "description": "International form of a national phone query interpreted with the workspace region. Applies only to phone values."}
 	fields["group"] = obj{"type": "string", "enum": []string{"all", "records", "tasks"}, "description": "Request exact counts and a page of combined suggestions, non-task records or tasks."}
 	fields["object"] = obj{"type": "string", "pattern": "^[A-Z][A-Za-z0-9]{0,127}$", "not": obj{"const": "Task"}}
 	fields["offset"] = obj{"type": "integer", "minimum": 0, "maximum": math.MaxInt32, "default": 0}
 	grouped := object(fields, "group")
 	grouped["oneOf"] = []any{obj{"required": []string{"search"}}, obj{"required": []string{"tag"}}}
+	grouped["dependentRequired"] = obj{"phone": []string{"search"}}
 	grouped["dependentSchemas"] = obj{"object": obj{"properties": obj{"group": obj{"const": "records"}}}}
 	s["GroupedSearch"] = grouped
 	count := obj{"type": "integer", "minimum": 0}
-	s["SearchPage"]["properties"].(obj)["totals"] = object(obj{"records": count, "tasks": count}, "records", "tasks")
+	page := s["SearchPage"]["properties"].(obj)
+	hit := page["items"].(obj)["items"].(obj)["properties"].(obj)
+	text := obj{"type": "string"}
+	hit["snippet"] = object(obj{"before": text, "match": text, "after": text}, "before", "match", "after")
+	page["totals"] = object(obj{"records": count, "tasks": count}, "records", "tasks")
 	color := obj{"oneOf": []any{
 		obj{"type": "string", "enum": []string{"primary", "secondary", "neutral", "red", "orange", "amber", "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose"}},
 		obj{"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},

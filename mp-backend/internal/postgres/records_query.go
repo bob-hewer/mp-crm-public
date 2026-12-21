@@ -527,9 +527,9 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			if q.Tag != "" {
 				title, err = t.matchTag(object, q.Tag, &plan)
 			} else if len(pass.fields) > 0 {
-				title, err = t.matchContent(object, q.Search, pass.fields, &plan)
+				title, err = t.matchContent(object, q, pass.fields, &plan)
 			} else {
-				title, err = t.matchTitle(object, q.Search, &plan)
+				title, err = t.matchTitle(object, t.globalTitleTerm(object, q), &plan)
 			}
 			if errors.Is(err, records.ErrInvalid) {
 				continue

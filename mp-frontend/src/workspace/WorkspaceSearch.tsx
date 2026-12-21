@@ -12,7 +12,7 @@ import { RecordTable } from '../ui/records/RecordTable'
 import { textClasses } from '../ui/typography'
 import { SearchCombobox, SearchDialog, useSearchInput, type SettingMatch } from '../ui/shell/ShellSearch'
 import { searchLabels, searchTerm } from '../ui/shell/search-data'
-import { SearchResultsPage, initialSearch, searchMatch, searchRecordPath, type SearchSelection } from './SearchResultsPage'
+import { SearchResultsPage, initialSearch, searchMatch, searchRecordPath, useSearchTerms, type SearchSelection } from './SearchResultsPage'
 import { useAppearanceLabels } from './appearance-labels'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import { filterSettings, settingMatches, type Settings } from './settings-search'
@@ -161,9 +161,10 @@ function WorkspaceSearch({ dark, csrfToken, items, aclRevision, requestLeave = p
   // Switch away from the previous query immediately so its matches cannot
   // be opened while the next search is waiting for the debounce timer.
   const query = !invalid && text === settled ? text : ''
+  const terms = useSearchTerms(query)
   const results = useQuery({
-    ...quiet, queryKey: ['crm', 'search', subject, aclRevision, query], enabled: !!query,
-    queryFn: ({ signal }) => searchRecordPage({ search: query, group: 'all', limit: 10, includeAvatar: false, includeCover: false }, csrfToken, signal),
+    ...quiet, queryKey: ['crm', 'search', subject, aclRevision, terms], enabled: !!query,
+    queryFn: ({ signal }) => searchRecordPage({ ...terms, group: 'all', limit: 10, includeAvatar: false, includeCover: false }, csrfToken, signal),
   })
   const page = results.isSuccess ? results.data : undefined
   const matches = useMemo(() => (page?.items ?? []).map(searchMatch), [page])

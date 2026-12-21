@@ -151,6 +151,7 @@ func ValidSearchTag(tag string, byName bool) bool {
 }
 
 type Search struct {
+	Phone         string `json:"phone,omitempty"`
 	Object        string `json:"object,omitempty"`
 	Offset        int    `json:"offset,omitempty"`
 	Group         string `json:"group,omitempty"`
@@ -165,6 +166,9 @@ type Search struct {
 // Grouped pages belong to the workspace. Existing title and tag queries
 // on either transport keep their original response and continuation rules.
 func (q Search) ValidPage(browser bool) bool {
+	if q.Phone != "" && (!browser || q.Group == "" || q.Tag != "" || phoneSearchDigits(q.Search) == "" || !possiblePhone(q.Phone)) {
+		return false
+	}
 	if q.Group == "" {
 		return q.Object == "" && q.Offset == 0 && (q.Cursor == "" || q.Tag != "")
 	}

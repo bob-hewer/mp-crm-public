@@ -29,17 +29,31 @@ func (t *recordTx) searchPasses(q records.Search) []searchPass {
 	return append(passes, content...)
 }
 
-func (t *recordTx) matchContent(object, search string, fields []string, plan *selection) (string, error) {
-	_, titleHit, err := t.titleMatch(object, search, plan)
+// A phone may also be the object title. Both global passes must use
+// the same predicate to avoid a duplicate content hit.
+func (t *recordTx) globalTitleTerm(object string, q records.Search) string {
+	if t.actor.KeyID == "" && t.defs.Objects[object].Fields[t.cat.TitleField(object)].Type == "phone" {
+		return q.PhoneTerm()
+	}
+	return q.Search
+}
+
+func (t *recordTx) matchContent(object string, q records.Search, fields []string, plan *selection) (string, error) {
+	_, titleHit, err := t.titleMatch(object, t.globalTitleTerm(object, q), plan)
 	if err == nil {
 		// A hidden or NULL title cannot suppress an authorized content match.
 		plan.from += " AND " + titleHit + " IS NOT TRUE"
 	} else if !errors.Is(err, records.ErrInvalid) {
 		return "", err
 	}
-	var candidates []string
+	var scalar, sources []string
+	hasPhone := false
 	for i, key := range fields {
+		kind := t.defs.Objects[object].Fields[key].Type
 		for _, a := range t.editorFields[object][key] {
+			if a.Role != "value" {
+				continue
+			}
 			guard, err := t.visibleAt(object, a, plan.mask, &plan.args)
 			if errors.Is(err, records.ErrInvalid) {
 				continue
@@ -47,24 +61,46 @@ func (t *recordTx) matchContent(object, search string, fields []string, plan *se
 			if err != nil {
 				return "", err
 			}
+			phone := kind == "phone" || kind == "multi_phone" || kind == "contact" || kind == "multi_contact"
+			hasPhone = hasPhone || phone
+			priority := strconv.Itoa(i)
+			if t.defs.FieldTypes[kind].Collection {
+				// Apply the value grant before expanding an array. A tuple's
+				// label and kind are independent attributes, never search text.
+				items := guarded(guard, "o."+attr(key))
+				value := "element #>> '{}'"
+				if kind == "multi_contact" {
+					value = "element->>'value'"
+				}
+				sources = append(sources, "SELECT "+priority+","+value+","+strconv.FormatBool(phone)+",ord"+
+					" FROM jsonb_array_elements("+items+") WITH ORDINALITY AS members(element,ord)")
+				continue
+			}
 			value := "o." + attr(a.Key)
-			if t.defs.Objects[object].Fields[key].Type == "rich_text" {
+			if kind == "rich_text" {
 				value = "(SELECT content FROM " + searchDocuments + " WHERE object_key=$1 AND field_key=" + addArg(&plan.args, key) + " AND record_id=o.id)"
 			}
-			value = guarded(guard, value)
-			candidates = append(candidates, "("+strconv.Itoa(i)+","+value+")")
+			scalar = append(scalar, "("+priority+","+guarded(guard, value)+","+strconv.FormatBool(phone)+",1)")
 		}
 	}
-	if len(candidates) == 0 {
+	if len(scalar) > 0 {
+		sources = append(sources, "VALUES "+strings.Join(scalar, ","))
+	}
+	if len(sources) == 0 {
 		return "", records.ErrInvalid
 	}
-	// Choose one readable value per row in the published order. A lateral
+	// Choose one readable value per row in field and member order. A lateral
 	// limit keeps the count and the page independent of matching field count.
-	term := addArg(&plan.args, search)
+	term := addArg(&plan.args, q.Search)
+	if normalized := q.PhoneTerm(); hasPhone && normalized != q.Search {
+		// Recognize a mixed contact by its canonical value without consulting
+		// its potentially hidden kind. Leave email and URL substrings literal.
+		term = "(CASE WHEN phone AND v ~ '^[+][1-9][0-9]{1,14}$' THEN " + addArg(&plan.args, normalized) + "::text ELSE " + term + "::text END)"
+	}
 	pos := "strpos(" + lowerQueryText("v") + "," + lowerQueryText(term) + ")"
 	plan.tables += " CROSS JOIN LATERAL (SELECT v, " + pos + " AS pos, char_length(" + term + "::text) AS n" +
-		" FROM (VALUES " + strings.Join(candidates, ",") + ") AS fields(priority,v)" +
-		" WHERE " + pos + " > 0 ORDER BY priority LIMIT 1) hit"
+		" FROM (" + strings.Join(sources, " UNION ALL ") + ") AS fields(priority,v,phone,ord)" +
+		" WHERE " + pos + " > 0 ORDER BY priority, ord LIMIT 1) hit"
 	plan.searchSnippet = `json_build_object(
 		'before', CASE WHEN hit.pos > 49 THEN '…' ELSE '' END || substr(hit.v,greatest(1,hit.pos-48),least(48,hit.pos-1)),
 		'match', substr(hit.v,hit.pos,hit.n),
