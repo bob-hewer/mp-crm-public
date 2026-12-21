@@ -111,7 +111,7 @@ The React analytics view shows a count for the selection or a bar for each group
 ```
 
 * `metric` returns one group without keys. A table can request totals separately from its row page.
-* `chart` groups by one to four direct scalar attributes. Each group contains `keys` and `values` in request order and a `drilldown` query. Set the desired `fields` and submit that query to the object's table endpoint. It retains the original search and predicate together with the group's exact values, including nulls. More than 200 groups returns 413 to avoid displaying partial totals.
+* `chart` groups by one to four direct scalar attributes. Each group contains `keys` and `values` in request order. Charts scoped by `recordId` or [`membersOf`](#totals-for-a-relation-table) omit the `drilldown` query. When present, set the desired `fields` and submit that query to the object's table endpoint. It retains the original search and predicate together with the group's exact values, including nulls. More than 200 groups returns 413 to avoid displaying partial totals.
 * `records` returns a `records` page, using an explicit field list and the usual row cursor.
 * `activity` returns `activity.items` with time and minimal change events for currently matching active rows. Both `read` and `read_feed` must cover each card. Send the returned `nextBefore` as top-level `before` to continue backwards. Use [card history](GO_HISTORY.md) for authorized values and actor details.
 

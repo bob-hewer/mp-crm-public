@@ -12,7 +12,8 @@ import (
 
 type presentationStore struct {
 	records.Repository
-	calls int
+	calls        int
+	chartMembers *presentation.Membership
 }
 
 func (s *presentationStore) Kanban(_ context.Context, p iam.Principal, b presentation.Board) (presentation.BoardPage, error) {
@@ -45,6 +46,7 @@ func (s *presentationStore) Analytics(_ context.Context, p iam.Principal, d pres
 	if p.SubjectID != "account" || d.Kind != "chart" || len(d.GroupBy) != 1 || d.GroupBy[0] != "phase" || len(d.Measures) != 1 || d.Measures[0].Op != "count" {
 		return presentation.DatasetPage{}, records.ErrInvalid
 	}
+	s.chartMembers = d.MembersOf
 	return presentation.DatasetPage{}, nil
 }
 
@@ -82,8 +84,16 @@ func TestPresentationBrowserRoutes(t *testing.T) {
 		t.Helper()
 		request("kanban", `{"object":"Deal","membersOf":`+raw+`,"groupBy":"phase","query":{"fields":[],"limit":2},"columns":[{"value":"new"}]}`, "session-csrf", want)
 		request("calendar", `{"from":"2026-03-01","to":"2026-04-01","timeZone":"UTC","sources":[{"object":"Deal","startField":"start","membersOf":`+raw+`}]}`, "session-csrf", want)
+		request("analytics", `{"object":"Deal","kind":"chart","groupBy":["phase"],"measures":[{"op":"count"}],"membersOf":`+raw+`}`, "session-csrf", want)
 	}
 	checkMembers(membership, 200)
+	wantMembers := presentation.Membership{
+		Target: presentation.Target{Object: "Order", ID: "f30bf683-20ab-407a-b45d-b220cd9852b7", Version: 1},
+		Field:  "items",
+	}
+	if store.chartMembers == nil || *store.chartMembers != wantMembers {
+		t.Fatal("chart lost the related board scope", store.chartMembers)
+	}
 	for _, invalid := range []string{
 		`null`,
 		`{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","field":"items"}`,
@@ -94,7 +104,9 @@ func TestPresentationBrowserRoutes(t *testing.T) {
 		request("analytics", `{"object":"Deal","kind":"metric","membersOf":`+invalid+`,"measures":[{"op":"count"}]}`, "session-csrf", 400)
 	}
 	request("analytics", `{"object":"Deal","kind":"chart","groupBy":["phase"],"measures":[{"op":"count"}],
-		"membersOf":{"object":"Order","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","field":"items","version":1}}`, "session-csrf", 400)
+		"recordId":"f30bf683-20ab-407a-b45d-b220cd9852b7","membersOf":`+membership+`}`, "session-csrf", 400)
+	request("analytics", `{"object":"Deal","kind":"chart","pipelineMetric":{"field":"phase","operation":"transition_count"},
+		"membersOf":`+membership+`}`, "session-csrf", 400)
 	for _, op := range []string{"kanban/move", "calendar/move"} {
 		request(op, "{}", "bad", 403)
 		request(op, "{}", "session-csrf", 400)
@@ -107,7 +119,7 @@ func TestPresentationBrowserRoutes(t *testing.T) {
 	for _, invalid := range []string{`null`, `{}`, `{"field":"phase","operation":"count"}`, `{"field":"phase","operation":"transition_count","stage":null}`, `{"field":"phase","operation":"transition_count","groupByStage":true}`} {
 		request("analytics", `{"object":"Deal","kind":"chart","pipelineMetric":`+invalid+`}`, "session-csrf", 400)
 	}
-	if store.calls != 8 {
+	if store.calls != 9 {
 		t.Fatal("unexpected repository calls", store.calls)
 	}
 }
