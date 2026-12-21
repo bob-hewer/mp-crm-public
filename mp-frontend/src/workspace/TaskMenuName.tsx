@@ -1,19 +1,21 @@
-import { useEffect, useRef, useState, type Ref } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { ButtonControl } from '../ui/ActionControls'
 import { RecordRequestError } from '../records'
 import { useLabels } from './runtime'
 import { taskIssueText } from './TaskPlanReview'
 
 type Props = {
-  ref: Ref<HTMLInputElement>
+  ref: RefObject<HTMLInputElement | null>
   dark: boolean
   initial?: string
   placeholder?: string
+  conflict?: string
   save: (name: string, key: string) => Promise<string | void> | void
   finish: (open?: string) => void
 }
 
-export function TaskMenuName({ ref, dark, initial = '', placeholder, save, finish }: Props) {
-  const { i18n, problem } = useLabels(dark)
+export function TaskMenuName({ ref, dark, initial = '', placeholder, conflict, save, finish }: Props) {
+  const { i18n, problem, action } = useLabels(dark)
   const attempt = useRef<{ name: string; key: string }>(undefined)
   const [error, report] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -37,7 +39,7 @@ export function TaskMenuName({ ref, dark, initial = '', placeholder, save, finis
     return () => controller.abort()
   }, [])
   async function commit(input: HTMLInputElement, enter: boolean) {
-    if (busy || error && !enter) return
+    if (busy || (error || conflict !== undefined) && !enter) return
     const name = input.value.trim()
     if (!name || name === initial) return finish()
     if (attempt.current?.name !== name) attempt.current = { name, key: crypto.randomUUID() }
@@ -48,6 +50,7 @@ export function TaskMenuName({ ref, dark, initial = '', placeholder, save, finis
       // A blur or another selection while saving owns the next destination.
       finish(enter && id && input === document.activeElement ? id : undefined)
     } catch (error) {
+      if (initial && error instanceof RecordRequestError && error.status === 409) attempt.current = undefined
       report(error instanceof RecordRequestError && error.issues.length ? taskIssueText(error.issues, i18n) : problem(error))
       setBusy(false)
     }
@@ -70,6 +73,13 @@ export function TaskMenuName({ ref, dark, initial = '', placeholder, save, finis
         if (event.key === 'Escape') finish()
         else void commit(event.currentTarget, true)
       }} />
-    {error && <div role="alert" className="text-sm text-danger">{error}</div>}
+    {(error || conflict !== undefined) && <div role="alert" className="text-sm wrap-anywhere text-danger">
+      {error}
+      {conflict !== undefined && <>
+        <p>{i18n._('builder.serverValue')} · {conflict}</p>
+        <ButtonControl label={i18n._('settings.retry')} appearance={{ ...action, size: 'xs' }} disabled={busy}
+          onClick={() => ref.current && void commit(ref.current, true)} />
+      </>}
+    </div>}
   </div>
 }

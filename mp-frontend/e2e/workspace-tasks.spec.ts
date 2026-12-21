@@ -1903,6 +1903,141 @@ test('the task menu creates shared entries independently, cancels empty edits an
   expect(lists).toHaveLength(1)
 })
 
+async function managedTaskMenu(page: Page) {
+  const folders: RecordRow[] = [
+    { id: folder, version: 5, values: { name: 'Projects', position: 10 } },
+    { id: previous, version: 4, values: { name: 'Read only', position: 50 } },
+  ]
+  const lists: RecordRow[] = [
+    { id: list, version: 3, values: { name: 'Research', private: false, folderId: null, position: 20 } },
+    { id: member, version: 7, values: { name: 'Design', private: false, folderId: null, position: 30 },
+      ruleStates: { name: { editable: false } } },
+  ]
+  const writes: { id: string; version: number; values: object }[] = []
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    ...['Task', 'TaskList', 'TaskFolder'].map(object => ({ object, navigation: false, serviceOnly: true, actions: [...actions, 'delete'] })),
+    { object: 'Deal', navigation: true, label: 'Contracts', tasksEnabled: true, actions },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields: { name: field('name') } } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  for (const object of ['TaskList', 'TaskFolder']) {
+    const rows = object === 'TaskFolder' ? folders : lists
+    await page.route('**/api/web/records/' + object + '/*', route => {
+      const request = route.request()
+      const id = request.url().split('/').at(-1)!
+      if (id === 'schema') return route.fulfill({ json: { ...shared, object, fields: {
+        name: field('name'), position: field('position', 'integer'),
+        ...object === 'TaskList' && { private: field('private', 'boolean'), folder: relation('folder', 'TaskFolder') },
+      } } })
+      const body = request.postDataJSON()
+      if (id === 'query') return route.fulfill({ json: { items: rows.map(row => {
+        const parent = folders.find(folder => folder.id === row.values.folderId)
+        return parent ? { ...row, values: { ...row.values, folderName: parent.values.name },
+          relatedValues: { 'folder.position': parent.values.position } } : row
+      }) } })
+      if (id === 'capabilities') return route.fulfill({ json: { revision: 'r',
+        items: rows.filter(row => body.ids.includes(row.id)).map(({ id, version }) =>
+          ({ id, version, actions: id === previous ? ['read'] : [...actions, 'delete'] })),
+      } })
+      const row = rows.find(row => row.id === id)!
+      expect(request.method()).toBe('PATCH')
+      expect(request.headers()['idempotency-key']).toBeTruthy()
+      expect(body.version).toBe(row.version)
+      writes.push({ id, ...body })
+      Object.assign(row.values, body.values)
+      row.version++
+      return route.fulfill({ json: row })
+    })
+  }
+  await page.goto('/crm/tasks/all')
+  const menu = page.locator('[data-shell=menu]')
+  const button = (name: string) => menu.getByRole('button', { name, exact: true })
+  await expect(button('List actions · Research')).toBeVisible()
+  return { button, menu, writes }
+}
+
+test('the task menu renames a shared folder and list in place and preserves the next click and CRM aliases', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { button, menu, writes } = await managedTaskMenu(page)
+  const input = menu.getByRole('textbox', { name: 'Menu label' })
+  const rename = page.getByRole('menuitem', { name: 'Rename', exact: true })
+  await expect(button('More · Projects')).toBeVisible()
+  await expect(button('More · Read only')).toHaveCount(0)
+  await button('More · Projects').press('Enter')
+  await rename.click()
+  await expect(input).toHaveValue('Projects')
+  await input.fill('Cancelled')
+  await input.press('Escape')
+  await button('More · Projects').click()
+  await rename.click()
+  await input.fill(' Primary ')
+  await button('List actions · Research').click()
+  await expect(button('Primary')).toBeVisible()
+  await expect(rename).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Folder and order' })).toHaveCount(0)
+  await rename.click()
+  await expect(input).toHaveValue('Research')
+  await input.fill('Archive')
+  await button('List actions · Design').click()
+  await expect(button('List actions · Archive')).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Delete list' })).toBeVisible()
+  await expect(rename).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(button('List actions · Design')).toBeFocused()
+  await button('List actions · Contracts').click()
+  await expect(rename).toBeVisible()
+  await rename.click()
+  await input.fill('My deals')
+  const saved = page.waitForResponse('**/workspace/preferences')
+  await button('Inbox').click()
+  await saved
+  await expect(page).toHaveURL('/crm/tasks/inbox')
+  await page.reload()
+  for (const name of ['My deals', 'Primary', 'Archive']) await expect(button(name)).toBeVisible()
+  expect(writes).toEqual([
+    { id: folder, version: 5, values: { name: 'Primary' } },
+    { id: list, version: 3, values: { name: 'Archive' } },
+  ])
+})
+
+test('shared lists and folders move by keyboard, menu and drag with no access changes', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const { button, menu, writes } = await managedTaskMenu(page)
+  const shared = menu.getByRole('group', { name: 'Shared', exact: true })
+  const labels = shared.getByRole('button', { name: /^(Projects|Read only|Research|Design)$/ })
+  await expect(button('Projects')).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowDown/)
+  await expect(button('Read only')).not.toHaveAttribute('aria-keyshortcuts')
+  await button('Projects').press('Shift+ArrowDown')
+  await expect(labels).toHaveText(['Research', 'Projects', 'Design', 'Read only'])
+  await expect(button('Design')).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowRight/)
+  await button('Design').press('Shift+ArrowRight')
+  await expect.poll(() => writes.length).toBe(2)
+  await expect(button('Design')).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowLeft/)
+  await button('Projects').click()
+  await expect(button('Design')).toBeHidden()
+  await button('Research').dragTo(button('Projects'))
+  await expect(button('Design')).toBeVisible()
+  await expect(button('Research')).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowLeft/)
+  await button('Research').press('Shift+ArrowLeft')
+  await expect(labels).toHaveText(['Projects', 'Design', 'Research', 'Read only'])
+  await expect(button('List actions · Design')).toBeVisible()
+  await button('List actions · Design').click()
+  await page.getByRole('menuitem', { name: 'Move to top level' }).click()
+  await expect.poll(() => writes.length).toBe(5)
+  await expect(button('Design')).toHaveAttribute('aria-keyshortcuts', /Shift\+ArrowUp/)
+  await button('Projects').click()
+  await expect(labels).toHaveCount(4)
+  await page.reload()
+  await expect(labels).toHaveCount(4)
+  expect(writes).toEqual([
+    { id: folder, version: 5, values: { position: expect.any(Number) } },
+    { id: member, version: 7, values: { folderId: folder } },
+    { id: list, version: 3, values: { folderId: folder, position: expect.any(Number) } },
+    { id: list, version: 4, values: { folderId: null } },
+    { id: member, version: 8, values: { folderId: null, position: expect.any(Number) } },
+  ])
+})
+
 test('the task menu keeps personal order per user, reorders writable shared lists and keeps filters and CRM sources fixed', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const rows = [
@@ -3485,24 +3620,29 @@ test('a list keeps the first edited revision across sessions and requires review
     })
     await tab.goto('/crm/tasks/all')
     await tab.getByRole('button', { name: 'List actions · Studio' }).click()
-    await tab.getByRole('menuitem', { name: /Rename/ }).click()
-    await tab.getByRole('textbox', { name: 'Name', exact: true }).fill(tab === peer ? 'Remote' : 'Local')
+    await expect(tab.getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible()
+    await tab.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+    const input = tab.locator('[data-shell=menu]').getByRole('textbox', { name: 'Menu label' })
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('Studio')
+    await expect.poll(() => input.evaluate((el: HTMLInputElement) => el.value.substring(el.selectionStart!, el.selectionEnd!))).toBe('Studio')
+    await input.fill(tab === peer ? 'Remote' : 'Local')
   }
-  await peer.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.locator('[data-shell=menu]')).toContainText('Remote')
-  const dialog = page.getByRole('dialog', { name: 'Name, icon and color' })
-  await expect(dialog.getByRole('textbox')).toHaveValue('Local')
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('The data has changed')
-  await expect(dialog.getByRole('alert')).toContainText('Saved value · Remote')
+  const refreshed = page.waitForResponse('**/records/TaskList/query')
+  await peer.getByRole('textbox', { name: 'Menu label' }).press('Enter')
+  await refreshed
+  await expect(peer.getByRole('button', { name: 'Remote', exact: true })).toBeVisible()
+  const menu = page.locator('[data-shell=menu]')
+  const input = menu.getByRole('textbox', { name: 'Menu label' })
+  await expect(input).toHaveValue('Local')
+  await input.press('Enter')
+  await expect(menu.getByRole('alert')).toContainText('The data has changed')
+  await expect(menu.getByRole('alert')).toContainText('Saved value · Remote')
+  await expect(input).toHaveValue('Local')
   expect(versions).toEqual([1, 1])
-  await page.keyboard.press('Escape')
-  await expect(dialog.getByRole('textbox')).toHaveValue('Local')
   expect(row.values.name).toBe('Remote')
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('dialog', { name: 'Discard unsaved changes?' }).getByRole('button', { name: 'Cancel' }).click()
-  await dialog.getByRole('button', { name: 'Apply to latest version' }).click()
-  await expect(dialog).toBeHidden()
+  await menu.getByRole('button', { name: 'Apply to latest version' }).click()
+  await expect(menu.getByRole('button', { name: 'Local', exact: true })).toBeVisible()
   expect(row.values.name).toBe('Local')
   expect(versions).toEqual([1, 1, 2])
 })
