@@ -2885,3 +2885,31 @@ it('creates a currency field with an initially empty unit and keeps the selected
   expect(body.objects.Order.fields.amount).toEqual({ type: 'currency',
     settings: { label: 'Сумма', defaultValue: { value: '12.70', currency: 'EUR' } } })
 })
+
+it('publishes only the chosen additional global search fields and keeps the title independent', async () => {
+  const item = { ...custom, properties: [...custom.properties,
+    { path: '/settings/searchFields', editable: true, declaration: { kind: 'textList', choices: ['code'] } },
+  ] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: { label: 'Orders' },
+        fields: { code: { type: 'short_text', settings: { label: 'Code' } } } } }, records: [],
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  const user = userEvent.setup()
+  const selector = await screen.findByRole('combobox', { name: 'Global search fields' })
+  await user.click(selector)
+  const option = await screen.findByRole('option', { name: 'Code · code' })
+  expect(screen.getAllByRole('option')).toHaveLength(1)
+  await user.click(option)
+  await user.keyboard('{Escape}')
+  await autosaved(calls)
+  const write = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(write?.[1].body)).objects.Order.settings.searchFields).toEqual(['code'])
+  await user.click(screen.getByRole('combobox', { name: 'Title field' }))
+  await user.click(await screen.findByRole('option', { name: 'Code · code' }))
+  await autosaved(calls, 2)
+  expect((await latestObject(calls)).settings).toMatchObject({ titleField: 'code', searchFields: [] })
+})

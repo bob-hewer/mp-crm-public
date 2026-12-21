@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ColorIconField } from '../ui/ColorIconField'
+import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { SelectControl } from '../ui/ChoiceControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Choice, Description, TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
@@ -64,6 +65,12 @@ export function BuilderSettings({ dark, admin, item, draft, fields, submittedFie
     }),
     ...fields.filter(field => ['short_text', 'long_text', 'email', 'phone'].includes(field.type)).map(field => field.key),
   ]
+  const searchSetting = setting(item, 'searchFields')
+  const searchChoices = (searchSetting?.declaration?.choices ?? []).filter(key => {
+    const options = definition.fields[key]?.settings
+    return key !== title && !options?.archived && !options?.deleted && !options?.hidden
+  })
+  const selected = settings.searchFields ?? searchSetting?.value
   const [editedPlural, setEditedPlural] = useState<string>()
   const plural = editedPlural ?? translation(settings, locale).pluralLabel
   const pluralTarget = captionTarget(item, locale, 'pluralLabel')
@@ -149,6 +156,13 @@ export function BuilderSettings({ dark, admin, item, draft, fields, submittedFie
       {item && can('titleField') && <Choice dark={dark} label={b('titleField')} items={titles} value={titles.includes(title) ? title : ''}
         display={fieldLabel} change={titleField => set({ titleField })} />}
     </div>
+    {searchSetting?.editable && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum"
+      label={b('searchFields')} description={b('searchFieldsInfo')} disabled={!searchChoices.length}>
+      {control => <MultiChoiceControl {...control} items={searchChoices} width="full"
+        itemLabels={Object.fromEntries(searchChoices.map(key => [key, fieldLabel(key)]))}
+        value={Array.isArray(selected) ? selected.filter((key): key is string => typeof key === 'string' && searchChoices.includes(key)) : []}
+        onValueChange={searchFields => set({ searchFields })} emptyLabel={b('searchFields')} removeLabel={b('removeValue')} />}
+    </CrmField>}
     {!item && <div className="grid min-w-0 gap-2.5 @min-[34rem]:grid-cols-2">
       <TextEntry dark={dark} label={b('titleKey')} value={firstTitle.key} description={b('invalidField')}
         issue={checked && titleIssue && titleIssue !== 'missingName' ? b(titleIssue) : undefined}

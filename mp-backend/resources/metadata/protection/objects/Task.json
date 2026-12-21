@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 14,
+  "RevisionVersion": 15,
   "visible": true,
   "open": true,
   "addFields": true,
@@ -35,6 +35,10 @@
       "editable": true
     },
     "/settings/createBoardCard": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/searchFields": {
       "visible": true,
       "editable": true
     },

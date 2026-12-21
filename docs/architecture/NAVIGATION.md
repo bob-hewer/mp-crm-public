@@ -98,7 +98,7 @@ The Russian and English [Workspace/Shell stories](../../mp-frontend/src/ui/shell
 
 The logo height matches the section rail width. Square section buttons fill that width as it changes unless a smaller button size is selected. The [shared sidebar](#entry-and-route-ownership) preserves its expanded width when collapsed. The Calendar section and object tabs use the same [FullCalendar views](RECORD_VIEWS.md#workspace-preview). In the Calendar section each event shows its source. Sidebar checkboxes filter these sources. A visually hidden page heading identifies the current destination for screen readers.
 
-The story supplies local records to the [shared search controls](../../mp-frontend/src/ui/shell/ShellSearch.tsx). Local search filters the selected view. Global search opens from the sidebar and includes matching sample objects. The application uses [authorized title matches](CLIENT_RUNTIME.md#search-favorites-and-notifications).
+The story supplies local records to the [shared search controls](../../mp-frontend/src/ui/shell/ShellSearch.tsx). Local search filters the selected view. Global search opens from the sidebar and includes matching sample objects. The application uses [authorized search results](CLIENT_RUNTIME.md#search-favorites-and-notifications).
 
 Chats sit on the section rail between the optional updates button and About. Profile opens a demo identity picker. Sign out and the [import and export buttons](../../mp-frontend/src/ui/shell/ShellActions.tsx) report commands to Storybook. Create opens a local form. A new sample row lasts until the story unmounts.
 

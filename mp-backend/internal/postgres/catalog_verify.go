@@ -67,6 +67,9 @@ func verifyPrivateStorage(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) e
 	if err := checkAccountStores(ctx, tx, false); err != nil {
 		return err
 	}
+	if _, err := checkSearchDocuments(ctx, tx, false); err != nil {
+		return err
+	}
 	if err := checkRecordStore(ctx, tx, false); err != nil {
 		return err
 	}
