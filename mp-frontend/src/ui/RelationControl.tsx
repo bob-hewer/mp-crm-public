@@ -22,7 +22,7 @@ import { Tag, type TagProps } from './Tag'
 import type { FieldControl } from './CrmField'
 import { buttonTone } from './button-preview'
 import { controlProps, defaultAppearance, minimumHeight, readOnlyAppearance } from './control-appearance'
-import { useCardField, useFieldDraft, useFieldSession, useRelationProjection } from './field-edit'
+import { useCardField, useFieldDraft, useFieldSession, useRecordEditor, useRelationProjection } from './field-edit'
 import { FieldSet, useFieldContent, useFieldPresentation } from './field-presentation'
 import { textClasses } from './typography'
 
@@ -284,9 +284,10 @@ function RelationRow({ appearance, label, disabled, prefix, className, segmentCl
 }
 
 // Each saved row owns its clear action. The surrounding group owns a single picker.
-function RelationRows({ options, children }: { options: Multiple & PickerCollection; children?: ReactNode }) {
+function RelationRows({ options, focusEntry, children }: {
+  options: Multiple & PickerCollection; focusEntry?: () => void; children?: ReactNode
+}) {
   const { values, onValuesChange, appearance, label, labels, disabled, readOnly, polymorphic, required, recordHref } = options
-  const field = useFieldSession()
   const card = useCardField()
   const type = useTypeSegment()
   const recordKey = identityFor(polymorphic)
@@ -313,7 +314,9 @@ function RelationRows({ options, children }: { options: Multiple & PickerCollect
                 <ButtonControl data-field-view="" label={labels.clear} iconOnly leading={<IconX />}
                   appearance={segmentButtonAppearance(appearance)} onClick={() => {
                     onValuesChange(values.filter((_, position) => position !== index))
-                    field?.finish(true)
+                    // The removed button loses focus with its row. Continue
+                    // the same edit in the entry until blur or Enter.
+                    focusEntry?.()
                   }} />
               )}
             </RelationRow>
@@ -344,11 +347,12 @@ function RelationEditor(props: Single | Multiple) {
   const selectedKeys = new Set(editable.map(recordKey))
   const disabled = useControlDisabled(disabledProp)
   const field = useFieldSession()
+  const savedCard = !!useRecordEditor() && card
   const missingIdentity = value && !hasTarget(value, polymorphic)
   const staticValue = readOnly || missingIdentity && (multiple || !props.replaceDraftValue)
   const frame = controlProps(staticValue ? readOnlyAppearance(appearance) : appearance)
   const focusOnClear = useRef(false)
-  const restoringChipFocus = useRef(false)
+  const restoringFocus = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const search = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -539,7 +543,7 @@ function RelationEditor(props: Single | Multiple) {
   )
   const entry = {
     ref: input, label, appearance, items: [], arrow: 'none', width: 'full',
-    emptyLabel: labels.empty, onFocus: () => { if (!restoringChipFocus.current) setOpen(true) },
+    emptyLabel: labels.empty, onFocus: () => { if (!restoringFocus.current) setOpen(true) },
   } as const
   const idleRow = props.presentation === 'rows' && (disabled || field?.editing === false)
   const editor = chips ? (
@@ -548,8 +552,8 @@ function RelationEditor(props: Single | Multiple) {
         // Base UI focuses the input synchronously after ChipRemove. Preserve
         // focus without opening a chooser the user did not ask for.
         if (details.reason === 'chip-remove-press') {
-          restoringChipFocus.current = true
-          queueMicrotask(() => { restoringChipFocus.current = false })
+          restoringFocus.current = true
+          queueMicrotask(() => { restoringFocus.current = false })
         }
         const command = next.find(item => item.id === null)
         if (command) {
@@ -596,7 +600,11 @@ function RelationEditor(props: Single | Multiple) {
     </Combobox.Root>
   ) : (
     <Combobox.Root<Option> {...chooser} value={null} onValueChange={option => {
-      if (option?.id) add(option)
+      if (option?.id && multiple && savedCard) {
+        props.onValuesChange([...props.values, option])
+        setObject('')
+        setQuery('')
+      } else if (option?.id) add(option)
       else if (option?.id === null) create(option)
     }}>
       <ComboboxEntry {...entry} addHint={idleRow} placeholder={idleRow && !disabled ? props.placeholder : undefined} />
@@ -633,7 +641,12 @@ function RelationEditor(props: Single | Multiple) {
       </ControlGroup>
     ) : editor
     const rows = (
-      <RelationRows options={props}>
+      <RelationRows options={props} focusEntry={() => {
+        if (!savedCard) return field?.finish(true)
+        restoringFocus.current = true
+        input.current?.focus({ preventScroll: true })
+        restoringFocus.current = false
+      }}>
         {card ? (
           <FieldGroup appearance={appearance} growIndex={0} sharePopupAnchor className={typeSelector ? type.className : undefined}>
             {entry}

@@ -245,6 +245,44 @@ async function checkTaskList(page: Page, name: string) {
   await expect(badges).toHaveCount(2)
 }
 
+async function checkSavedCardLeave(page: Page, marker: string, created: string) {
+  const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
+  const title = card.locator('[data-placement=name]').getByRole('textbox')
+  const table = page.getByRole('table')
+  const path = '**/api/web/records/ContainerSave/' + created
+  const original = 'browser-' + marker
+  const updated = 'edited-' + marker
+  // Hold the real acknowledgement until the list sees its live update.
+  // The selected row can move while the write is still pending.
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route(path, async route => {
+    const response = await route.fetch()
+    await held
+    await route.fulfill({ response })
+  }, { times: 1 })
+  const accepted = page.waitForResponse(path)
+  try {
+    await title.fill(updated)
+    await table.getByRole('link', { name: marker, exact: true }).click()
+    await expect(table.getByRole('link', { name: updated, exact: true })).toBeVisible()
+    await expect(title).toHaveValue(updated)
+  } finally {
+    release()
+  }
+  expect((await accepted).status()).toBe(200)
+  await expect(title).toHaveValue(marker)
+  await table.getByRole('link', { name: updated, exact: true }).click()
+  await expect(title).toHaveValue(updated)
+  await title.fill(original)
+  const restored = page.waitForResponse(path)
+  await card.getByRole('button', { name: /^(Close|Закрыть)$/ }).click()
+  expect((await restored).status()).toBe(200)
+  await expect(card).toBeHidden()
+  await page.reload()
+  await expect(table.getByRole('link', { name: original, exact: true })).toBeVisible()
+}
+
 async function checkSidebarSearch(page: Page, marker: string) {
   const search = page.getByRole('combobox', { name: /^(Global search|Глобальный поиск)$/ })
   const response = page.waitForResponse('**/api/web/search')
@@ -296,6 +334,11 @@ async function checkTaskCompletion(page: Page, marker: string) {
   await page.reload()
   await expect(toggle(name)).toBeChecked()
   await expect(toggle(child)).toBeChecked()
+  await page.getByRole('tab', { name: /^(Boards|Доски)$/ }).click()
+  const completed = page.locator('[data-column]').filter({ has: page.getByRole('button', { name, exact: true }) })
+  await expect(completed).toHaveAttribute('aria-label', /^(Completed|Выполнена)$/)
+  await completed.getByRole('button', { name, exact: true }).click()
+  await expect(page.locator('[data-card-timing]').getByRole('checkbox', { name: /^(Reopen task|Вернуть в работу)$/ })).toBeChecked()
 }
 
 async function checkSelectionButton(page: Page, process: string, key: string, marker: string, created: string) {
@@ -679,6 +722,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await title.click()
           await expect(page).toHaveURL(path)
           await expect(name).toHaveValue(value)
+          await test.step('Switch and close while saving a field', () => checkSavedCardLeave(page, marker, row.id))
           await test.step('Standalone outgoing webhook', () => checkOutgoingEditor(page))
           await test.step('Task list preferences', () => checkTaskList(page, 'list-' + marker))
           await test.step('Task completion', () => checkTaskCompletion(page, marker))
