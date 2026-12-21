@@ -62,10 +62,10 @@ export function useIdentityActions({ schema, dark, csrfToken }: Omit<Screen, 'sc
   return { commands, dialog }
 }
 
-export function useIdentityGroup(props: Screen & IdentityAccess & { row: RecordRow; disabled: boolean }) {
+export function useIdentityGroup(props: Screen & IdentityAccess & { row?: RecordRow; disabled: boolean }) {
   const { action } = useLabels(props.dark)
   const { commands, dialog } = useIdentityActions(props, props)
-  const items = commands(props.row).map(item => ({ ...item, disabled: props.disabled }))
+  const items = props.row ? commands(props.row).map(item => ({ ...item, disabled: props.disabled })) : []
   const controls = items.map(({ id, label, icon, onClick, disabled }) =>
     <Hint key={id} content={label} trigger={
       <ButtonControl iconOnly disabled={disabled} appearance={action} label={label} leading={icon} onClick={onClick} />

@@ -70,16 +70,16 @@ type Props = Screen & {
   id: string; draft: boolean; admin: boolean; canReadRoles?: boolean; previous?: string; next?: string; refresh: () => Promise<void>; onClose: () => void
 }
 
-function SavedCardCommands(props: Screen & Pick<Props, 'id' | 'admin' | 'canReadRoles'> & {
+function SavedCardCommands(props: Screen & {
+  id: string; directory?: CardCommandSlot
   row: RecordRow; layout: CardLayout; disabled: boolean; buttons: ReturnType<typeof useCardActions>['buttons']; more: Command[]
 }) {
   const { dark, layout, disabled, buttons, more } = props
   const { t } = useLabels(dark)
-  const identity = useIdentityGroup(props)
   const favorite = useFavoriteCommand(props)
   function row(resource?: CardCommandSlot) {
     const slots: CardCommandSlot[] = []
-    if (identity.group) slots.push(identity.group)
+    if (props.directory) slots.push(props.directory)
     if (resource) slots.push(resource)
     slots.push(favorite)
     for (const command of buttons) slots.push({
@@ -89,12 +89,9 @@ function SavedCardCommands(props: Screen & Pick<Props, 'id' | 'admin' | 'canRead
     slots.sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
     return <CardCommandRow dark={dark} layout={layout} label={t('recordActions')} disabled={disabled} slots={slots} more={more} />
   }
-  return <>
-    {props.schema.object === 'PlanningResource'
-      ? <ResourceSchedule dark={dark} csrfToken={props.csrfToken} row={props.row} disabled={disabled}>{row}</ResourceSchedule>
-      : row()}
-    {identity.dialog}
-  </>
+  return props.schema.object === 'PlanningResource'
+    ? <ResourceSchedule dark={dark} csrfToken={props.csrfToken} row={props.row} disabled={disabled}>{row}</ResourceSchedule>
+    : row()
 }
 
 export function Card(props: Props) {
@@ -432,6 +429,9 @@ function CardSession(props: Props & {
     schema, csrfToken, draft: draft ? current : undefined, edits, record: snapshot,
     enabled: !disabled && !paused && (draft ? !server.isError : !!currentGrants?.includes('update')),
   })
+  // A catalog refresh can temporarily remove the row. The role editor must
+  // keep its original draft until it can compare the new revision.
+  const identity = useIdentityGroup({ ...props, row: paused ? undefined : snapshot, disabled: blocked || checking })
   const launches = useCardActions(props, !draft && !failed && !paused && grants.includes('read'), blocked || checking || retiring)
   const [removing, remove] = useState<number>()
   const operation = grants.includes('delete') ? 'delete' : grants.includes('archive') ? 'archive' : undefined
@@ -500,8 +500,9 @@ function CardSession(props: Props & {
     {!draft && snapshot && !paused &&
       <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />}
     {modal && <LayoutActions dark={dark} />}
+    {!draft && !failed && identity.dialog}
     {!draft && !failed && snapshot && !paused &&
-      <SavedCardCommands {...props} layout={layout} row={snapshot} disabled={blocked || checking} buttons={launches.buttons}
+      <SavedCardCommands {...props} layout={layout} directory={identity.group} row={snapshot} disabled={blocked || checking} buttons={launches.buttons}
         more={operation ? [{ id: 'delete', label: labels('delete'), tone: 'danger', icon: <IconTrash className="size-icon-sm" />,
           disabled: blocked || checking || removing === snapshot.version,
           onClick: () => leaveLayout(() => remove(snapshot.version)) }] : []} />}
