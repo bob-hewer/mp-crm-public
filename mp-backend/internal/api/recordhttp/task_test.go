@@ -52,6 +52,12 @@ func TestTaskRoutesRequireExplicitTypedRequests(t *testing.T) {
 		valid    bool
 	}{
 		{"query", `{"scope":"inbox","limit":7}`, true},
+		{"query", `{"scope":"inbox","limit":7,"groupBy":"status","column":"open","offset":7}`, true},
+		{"query", `{"scope":"inbox","limit":7,"groupBy":"start","timeZone":"Europe/Berlin"}`, true},
+		{"query", `{"scope":"inbox","limit":7,"groupBy":"start","timeZone":"Local"}`, false},
+		{"query", `{"scope":"inbox","limit":7,"groupBy":"assignee","offset":7}`, false},
+		{"query", `{"scope":"inbox","limit":7,"column":"open"}`, false},
+		{"query", `{"scope":"inbox","limit":7,"groupBy":"status","column":42}`, false},
 		{"query", `{"scope":"inbox","limit":7,"includeAvatar":false,"includeCover":true}`, true},
 		{"query", `{"scope":"inbox","limit":7,"includeAvatar":null}`, false},
 		{"query", `{"scope":"inbox","limit":7,"includeCover":"true"}`, false},

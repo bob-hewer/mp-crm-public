@@ -22,6 +22,7 @@ func matchTasks(op string) (Route, bool) {
 func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 	var q tasks.Query
 	if !viewText(body, "scope", &q.Scope) || !optionalText(body, "object", &q.Object) || !optionalText(body, "id", &q.ID) ||
+		!optionalText(body, "groupBy", &q.GroupBy) || !optionalText(body, "column", &q.Column) ||
 		!optionalText(body, "boardId", &q.BoardID) || !optionalText(body, "timeZone", &q.TimeZone) ||
 		!optionalText(body, "weekStart", &q.WeekStart) || !optionalText(body, "from", &q.From) || !optionalText(body, "to", &q.To) {
 		return q, records.ErrInvalid

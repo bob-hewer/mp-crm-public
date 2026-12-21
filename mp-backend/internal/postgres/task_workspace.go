@@ -172,15 +172,21 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		if t.decisions["Task"].PermitsValue("read", metadata.ScopeAll, "position", "position") {
 			query.Sort = []records.QuerySort{{Field: "position"}}
 		}
-		result, err := t.pageFromSelection("Task", query, plan)
-		if err != nil {
-			return err
+		if q.GroupBy != "" {
+			if err := t.taskBoardPage(q, query, plan, &page); err != nil {
+				return err
+			}
+		} else {
+			result, err := t.pageFromSelection("Task", query, plan)
+			if err != nil {
+				return err
+			}
+			if result.NextCursor != "" {
+				next := q.Offset + len(result.Items)
+				page.NextOffset = &next
+			}
+			page.Items, page.Total = result.Items, result.Total
 		}
-		if result.NextCursor != "" {
-			next := q.Offset + len(result.Items)
-			page.NextOffset = &next
-		}
-		page.Items, page.Total = result.Items, result.Total
 		var assigned []string
 		for _, row := range page.Items {
 			if row.Values["assigneeId"] == p.SubjectID {

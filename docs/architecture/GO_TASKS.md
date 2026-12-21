@@ -28,7 +28,7 @@ On those earlier installations, the first publication adding the native fields c
 
 `TaskList.folder` and its inverse `TaskFolder.lists` store the shared structure. Existing personal placements remain readable to owners as defaults for their [personal menu](NAVIGATION.md#task-lists-and-folders). Personal menu edits leave the record graph intact.
 
-The [folder policy](../../mp-backend/internal/postgres/task_folders.go) checks current read grants on the list and its folder field before paging or counting folders. Inverse relations, predicates and history also omit inaccessible placements. A manager may still select a truly empty folder they created to attach its first list. A folder containing only inaccessible lists never qualifies for this exception. Folder access grants no rights on lists or tasks.
+The [folder policy](../../mp-backend/internal/postgres/task_folders.go) checks current read grants on the list and its folder field before paging or counting folders. Inverse relations, predicates and history also omit inaccessible placements. An empty shared folder is visible to any reader allowed by its own row and field grants. The server checks for the absence of any stored list link independently of the reader’s projection. Moving the last list out therefore reveals the empty folder, while revoking access to the last visible list hides a folder that still has links. Folder access grants no rights on lists or tasks.
 
 Set the list's optional `icon` and `color` using the [catalog icon and color conventions](QUERY_API_GO.md#object-catalog-and-row-actions). A task has one list or none, one optional board, one optional type, an optional assignee and a collection of tags. Set `position` to order tasks or sidebar entries. The workspace orders tasks by position with missing values last, then by UUID. If the caller lacks read access to `position` across the full selection, the server orders by UUID alone. An assigned board must be compatible with the list and type. Each list also accepts [tasks without a board](#list-boards-and-backlog).
 
@@ -166,15 +166,31 @@ For `today` and `week`, supply an IANA `timeZone` or use the UTC default. A week
 
 Set `deadlineWeek` to true to intersect a scope with the [Week tab](RECORD_VIEWS.md) before counting or paging. The extra condition accepts deadlines from the start of the selected local week up to the following week, exclusive, plus null deadlines. Its field visibility guard also applies to nulls. The filter accepts `weekStart` and `timeZone` in every scope. For example, Today retains its one-day schedule or deadline condition even with this seven-day restriction.
 
-For other scopes supply `from` and `to` together as RFC 3339 instants to select scheduled tasks overlapping that calendar interval. These scopes reject `timeZone` and `weekStart` unless `deadlineWeek` is true. The start is inclusive and the end exclusive. A deadline alone does not match this schedule filter. An event with only a start or a zero-duration milestone belongs to the interval containing its start. Select sources from readable `TaskList` records and [catalog objects](QUERY_API_GO.md#object-catalog-and-row-actions) with `tasksEnabled`. Use a `list` or `crm` query per selected source. The server rechecks the list or CRM permissions on every page. The CRM object must allow manual relation targeting and read access. An explicit imported placement takes precedence over links to other records.
+For other scopes supply `from` and `to` together as RFC 3339 instants to select scheduled tasks overlapping that calendar interval. Outside `deadlineWeek`, these scopes reject `weekStart` and accept `timeZone` only for weekday grouping. The start is inclusive and the end exclusive. A deadline alone does not match this schedule filter. An event with only a start or a zero-duration milestone belongs to the interval containing its start. Select sources from readable `TaskList` records and [catalog objects](QUERY_API_GO.md#object-catalog-and-row-actions) with `tasksEnabled`. Use a `list` or `crm` query per selected source. The server rechecks the list or CRM permissions on every page. The CRM object must allow manual relation targeting and read access. An explicit imported placement takes precedence over links to other records.
 
 Pass `boardId` to any scope other than `board` to restrict the result to one readable board, or use `"none"` for tasks without a board. Request just the logical field names needed in `fields`, for example `["name","board","status","assignee"]`. Include `assignee` to receive unseen assignments. Omit `fields` for the full readable task projection. An empty array omits local values but keeps identities and versions.
 
 Use the optional `relatedFields` array for [related display fields](QUERY_API_GO.md#related-display-fields). For example, `["list.name"]` requests the list title in each row’s `relatedValues`. The [repository](../../mp-backend/internal/postgres/task_workspace.go) applies task scope, board and date restrictions before counting and paging. It then uses the record page reader to check permissions on each link and target and enforce the page byte limit. Tasks retain their position order when the caller can read that field across the selection, with ID as the tie-breaker. Follow `nextOffset` even if the server returned fewer tasks than requested.
 
-The [workspace List viewport](RECORD_VIEWS.md#connected-workspace) follows those offsets automatically near the end of the loaded tasks. After an error, **Retry** requests the same offset. The existing task query remains responsible for refreshing loaded pages when the scope changes on the server. Boards, Gantt and subtasks embedded in a card keep their own loading controls.
+The [workspace List viewport](RECORD_VIEWS.md#connected-workspace) follows those offsets automatically near the end of the loaded tasks. After an error, **Retry** requests the same offset. The existing task query remains responsible for refreshing loaded pages when the scope changes on the server. Gantt and subtasks embedded in a card keep their own loading controls.
 
 Send `{"id":"<task UUID>","version":2}` to `POST /tasks/seen` to acknowledge an assignment. A successful command returns 204.
+
+### Task board columns
+
+Add `groupBy` to `POST /tasks/query` to read independent [task board](RECORD_VIEWS.md#kanban) columns. For example, `{"scope":"mine","groupBy":"status","fields":["name","status","position"],"limit":30}` reads up to 30 tasks per status. The [column reader](../../mp-backend/internal/postgres/task_columns.go) applies the same scope, board, time and access restrictions as the list. It scans the grouping fields and any visibility dependencies in bounded batches, then hydrates the selected cards in task order. The first response shares the 200-record limit across columns. The page byte limit can shorten it further.
+
+| Group | Column ID |
+| --- | --- |
+| `status` | Status key or `unplaced` |
+| `stage` with a selected `boardId` | Stage UUID following the [board rules](#visibility-and-assignments), or `unplaced`. The `occupied` flag indicates an explicit visible stage assignment. |
+| `board` with `boardId: "none"` | `none` for the list backlog |
+| `assignee` | User UUID with a readable `label`, `unassigned` for an explicit null, or `unavailable` for an inaccessible or omitted assignment |
+| `deadline` with `deadlineWeek: true` | Local date in YYYY-MM-DD form or `undated` for a readable null |
+| `start` | ISO weekday from local start or deadline, or `undated` |
+| Other single-select field | `option:<key>` or `missing` |
+
+Include the grouping fields in the projection, including status for stage fallback and both available dates for weekday grouping. The optional `columns` array lists nonempty columns with their `id`, full authorized `total`, `revision` and any `nextOffset`. An absent column starts empty. The flat `items` array holds the corresponding cards. To continue, resend the selection with `column` set to that ID and `offset` set to its `nextOffset`, including zero. The response describes only that column, even if it emptied. A changed `acl` or column `revision` invalidates the old prefix. The revision covers ordered visible task IDs and versions, so a move can invalidate the offset even if the count stays the same.
 
 ### CRM links and task templates
 

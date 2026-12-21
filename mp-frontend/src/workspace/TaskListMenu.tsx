@@ -1,4 +1,4 @@
-import { IconCalendarDue, IconCalendarWeek, IconClockExclamation, IconCheck, IconFolderOpen, IconFolderPlus, IconInbox, IconList, IconPlus, IconListCheck, IconUserCheck, IconUserMinus } from '@tabler/icons-react'
+import { IconCalendarDue, IconCalendarWeek, IconClockExclamation, IconCheck, IconFolderOpen, IconInbox, IconList, IconPlus, IconListCheck, IconUserCheck, IconUserMinus } from '@tabler/icons-react'
 import { hashKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -18,7 +18,7 @@ import { useShellLabels } from '../ui/shell/shell-labels'
 import type { ShellMenuGroup, ShellMenuItem } from '../ui/shell/ShellSidebar'
 import type { RelationRecord } from '../ui/RelationControl'
 import { moveSibling, removeSidebarEntry } from './navigation-model'
-import { NavigationEditor } from './Navigation'
+import { TaskMenuName } from './TaskMenuName'
 import { taskMenuLayout, type Folder, type TaskMenuRow } from './task-folders'
 import { RecordInput } from './RecordInput'
 import { RecordPicker } from './RecordPicker'
@@ -28,7 +28,7 @@ import { listAssignees, type TaskChange } from './task-model'
 import { usePersonalDocument, type WorkspacePreferences } from './record-view-settings'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
-import { saveTaskListOrder, taskNavigation, weekPeriods, type WeekPeriod, type ListEntry, type useTaskLists } from './task-lists'
+import { saveTaskListOrder, taskNavigation, useTaskFolders, weekPeriods, type WeekPeriod, type ListEntry, type useTaskLists } from './task-lists'
 
 const filterIcons = new Map([
   ['inbox', IconInbox], ['all', IconListCheck], ['mine', IconUserCheck], ['unassigned', IconUserMinus],
@@ -40,7 +40,9 @@ const sections = {
   listResources: ['bookingEnabled'],
 }
 type ListCommand = 'listAppearance' | 'listDelete' | keyof typeof sections
-type Edit = { command: ListCommand; entry: ListEntry } | { command: 'createPersonal' | 'createShared'; entry?: never }
+type Edit = { command: ListCommand; entry: ListEntry }
+type Group = 'personal' | 'shared'
+type Naming = { group: Group; kind: 'folder' | 'list'; id: string; initial?: string }
 type Screen = { dark: boolean; csrfToken: string }
 
 function FolderChoices({ dark, label, folders, row, place }: {
@@ -52,8 +54,8 @@ function FolderChoices({ dark, label, folders, row, place }: {
   }))} />
 }
 
-export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Screen & {
-  preferences: WorkspacePreferences; catalog: CatalogItem[]; go: (path: string) => void
+export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks }: Screen & {
+  inTasks: boolean; preferences: WorkspacePreferences; catalog: CatalogItem[]; go: (path: string) => void
 }) {
   const { t, i18n, action, problem } = useLabels(dark)
   const text = (key: string) => i18n._('tasks.' + key)
@@ -62,9 +64,20 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
   const period = navigation.current?.weekStart ?? 'calendar'
   const weekStart = period === 'today' ? period : preferences.values.firstDayOfWeek
   const setWeekPeriod = (value: WeekPeriod) => navigation.setDraft({ ...navigation.current, weekStart: value })
-  const [editing, editFolder] = useState<Folder>()
+  const [editing, editName] = useState<Naming>()
+  const input = useRef<HTMLInputElement>(null)
+  const subject = useSubject()
   const [dialog, show] = useState<Edit>()
   const lists = catalog.find(item => item.object === 'TaskList')
+  const folderAccess = catalog.find(item => item.object === 'TaskFolder')
+  const directory = useTaskFolders(inTasks && !!folderAccess?.actions.includes('read'), csrfToken)
+  const createList = inTasks && !!lists?.actions.includes('create')
+  const createFolder = inTasks && !!folderAccess?.actions.includes('create')
+  const listSchema = useQuery({ ...schemaQuery(subject, 'TaskList', i18n.locale), enabled: createList })
+  const folderSchema = useQuery({ ...schemaQuery(subject, 'TaskFolder', i18n.locale), enabled: createFolder })
+  const canNameList = createList && listSchema.isSuccess && listSchema.data.fields.name?.create
+  const canSetPrivate = !!listSchema.data?.fields.private?.create
+  const canNameFolder = createFolder && folderSchema.isSuccess && folderSchema.data.fields.name?.create
   const board = catalog.find(item => item.object === 'TaskBoard')
   const [target, setTarget] = useState<string>()
   const client = useQueryClient()
@@ -80,7 +93,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     },
   })
   function menu(label: string, items: ActionMenuEntry[]) {
-    return <ActionMenu appearance={action} label={label} items={items}
+    return <ActionMenu appearance={action} label={label} items={items} finalFocus={() => input.current ?? true}
       trigger={<MoreButton aria-label={label} className="h-control-sm w-5" />} />
   }
   function options(entry: ListEntry, placement: ActionMenuEntry[] = []) {
@@ -124,10 +137,13 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     const { rows, roots } = personal
     const folders = roots.filter(row => row.kind === 'folder')
     const editable = preferences.read.isSuccess && !!current && !navigation.failure
-    const create = editing && !folders.some(folder => folder.id === editing.id)
     function save(personal: TaskMenuRow[], expand?: string) {
-      navigation.setDraft({ ...current, personal,
-        ...expand && { collapsed: { ...current?.collapsed, ['personal-' + expand]: false } },
+      // The click that ends an edit can also change folder disclosure.
+      navigation.setDraft(previous => {
+        const latest = previous ?? current
+        return { ...latest, personal,
+          ...expand && { collapsed: { ...latest?.collapsed, ['personal-' + expand]: false } },
+        }
       })
     }
     function place(id: string, parentId: string | null, before?: string) {
@@ -146,31 +162,63 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
       }
       return [item(entry, row.parentId, placement)]
     }
-    function folderRow(folder: Folder, group: 'personal' | 'shared'): ShellMenuItem {
+    function folderRow(folder: Folder, group: Group): ShellMenuItem {
       const id = group + '-' + folder.id
       const expanded = !current?.collapsed?.[id]
       return { id, label: folder.label, layoutId: folder.id, icon: IconFolderOpen, expanded,
         select: () => navigation.setDraft({ ...current, collapsed: { ...current?.collapsed, [id]: expanded } }),
       }
     }
+    function add(group: Group, items: ShellMenuItem[]) {
+      const personal = group === 'personal'
+      const commands: Command[] = []
+      function command(kind: Naming['kind']) {
+        const folder = kind === 'folder'
+        const label = text(folder ? 'TaskFolderLabel' : 'list')
+        commands.push({ id: kind, label, icon: folder ? <IconFolderOpen /> : <IconList />,
+          onClick: () => editName({ group, kind, id: crypto.randomUUID() }) })
+        if (editing?.group !== group || editing.kind !== kind || editing.initial !== undefined) return
+        items.push({ id: editing.id, label, icon: folder ? IconFolderOpen : IconList, select: () => {},
+          editor: <TaskMenuName ref={input} dark={dark} placeholder={label} finish={finishName} save={async (name, key) => {
+            if (personal && folder) {
+              save([...rows, { id: editing.id, kind: 'folder', label: name, parentId: null }])
+              return
+            }
+            const values = { name, ...(!folder && canSetPrivate && { private: personal }) }
+            const row = recordRow.parse(await request('records/' + (folder ? 'TaskFolder' : 'TaskList'), {
+              method: 'POST', csrfToken, body: { values }, idempotencyKey: key,
+            }))
+            refresh()
+            if (!folder) return row.id
+          }} />,
+        })
+      }
+      if (personal ? editable : canNameFolder) command('folder')
+      if (canNameList && (personal ? canSetPrivate : !lists?.personalListsOnly)) command('list')
+      if (!commands.length) return
+      const label = i18n._('navigation.add') + ' · ' + text(group + 'Lists')
+      return <ActionMenu appearance={action} label={label} items={commands} finalFocus={() => input.current ?? true}
+        trigger={<ButtonControl label={label} iconOnly leading={<IconPlus />} appearance={{ ...action, size: 'xs' }} />} />
+    }
+    function finishName(open?: string) {
+      editName(current => current === editing ? undefined : current)
+      if (open) go('/tasks/' + open)
+    }
     const items: ShellMenuItem[] = []
-    for (const row of create ? [...roots, editing] : roots) {
+    for (const row of roots) {
       if (row.kind === 'list') {
         items.push(...leaf(row))
         continue
       }
       const folder = folderRow(row, 'personal')
       if (editing?.id === row.id) {
-        folder.editor = <NavigationEditor key={row.id} items={catalog}
-          row={{ ...row, icon: 'folder-open', color: 'neutral' }} finish={next => {
-            editFolder(undefined)
-            if (!next?.label || !create && next.label === row.label) return
-            const renamed = { ...row, label: next.label }
-            save(create ? [...rows, renamed] : rows.map(entry => entry === row ? renamed : entry))
-          }} />
+        folder.editor = <TaskMenuName ref={input} dark={dark} initial={editing.initial} finish={finishName}
+          save={label => save(rows.map(entry => entry === row ? { ...row, label } : entry))} />
       } else if (editable) {
         folder.actions = menu(t('more') + ' · ' + row.label, [
-          { id: 'rename', label: t('renameView'), onClick: () => editFolder(row) },
+          { id: 'rename', label: t('renameView'), onClick: () => editName({
+            group: 'personal', kind: 'folder', id: row.id, initial: row.label,
+          }) },
           { id: 'delete', label: i18n._('navigation.delete'), tone: 'danger', onClick: () => save(removeSidebarEntry(rows, row)) },
         ])
       }
@@ -179,17 +227,13 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     }
     result.push({
       id: 'tasks-personal', label: text('personalLists'), fixed: true, items,
-      place: editable && !editing ? place : undefined,
-      actions: <>
-        {editable && <ButtonControl label={text('createPersonalFolder')} iconOnly leading={<IconFolderPlus />}
-          appearance={{ ...action, size: 'xs' }} onClick={() => editFolder({
-            id: crypto.randomUUID(), kind: 'folder', label: i18n._('navigation.folder'), parentId: null,
-          })} />}
-        {lists?.actions.includes('create') && <ButtonControl label={text('createPersonal')} iconOnly leading={<IconPlus />}
-          appearance={{ ...action, size: 'xs' }} onClick={() => show({ command: 'createPersonal' })} />}
-      </>,
+      place: editable && !editing ? place : undefined, actions: add('personal', items),
     })
-    const shared = taskMenuLayout(entries.filter(entry => entry.group === 'shared'))
+    // A legacy folder containing just the owner's personal lists belongs
+    // only in Personal. Mixed folders also appear through their shared lists.
+    const owned = new Set(entries.filter(entry => entry.group === 'personal').map(entry => entry.folder?.id))
+    const shared = taskMenuLayout(entries.filter(entry => entry.group === 'shared'), [],
+      directory.entries.filter(folder => !owned.has(folder.id)))
     const sharedItems: ShellMenuItem[] = []
     const rankings = new Map<string | null, ReturnType<typeof order>>()
     function addList(row: TaskMenuRow) {
@@ -207,8 +251,7 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     }
     result.push({
       id: 'tasks-shared', label: text('sharedLists'), items: sharedItems,
-      add: lists?.actions.includes('create') && !lists.personalListsOnly ?
-        { label: text('createShared'), onClick: () => show({ command: 'createShared' }) } : undefined,
+      actions: add('shared', sharedItems),
       move: (id, index) => {
         const target = sharedItems[index]
         if (move.isPending || target?.parentId === undefined) return
@@ -228,17 +271,22 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go }: Scree
     // Release the dialog's navigation guard before routing to the saved list.
     if (id) flushSync(() => show(undefined))
     else show(undefined)
+    refresh()
+    if (id) go('/tasks/' + id)
+  }
+  function refresh() {
     for (const key of ['task-lists', 'task-list', 'task-workspace', 'task-catalog', 'workspace-calendar', 'trash-overview']) {
       void client.invalidateQueries({ queryKey: ['crm', key] })
     }
-    if (id) go('/tasks/' + id)
   }
   const content = <>
+    {directory.error && <Alert dark={dark} tone="error" title={problem(directory.error) + ' · ' + t('retry')}
+      onClick={() => void directory.refetch()} />}
     {!!navigation.failure && <Alert dark={dark} tone="error" title={problem(navigation.failure)} onClick={navigation.reload} />}
     {unavailable || move.isError ? <Alert dark={dark} tone="error"
       title={unavailable ? text('listOrderUnavailable') : problem(move.error)}
       dismiss={{ label: t('close'), onClick: () => { setUnavailable(false); move.reset() } }} /> : null}
-    {dialog && <ListDialog key={dialog.command + dialog.entry?.id} dark={dark} csrfToken={csrfToken} edit={dialog}
+    {dialog && <ListDialog key={dialog.command + dialog.entry.id} dark={dark} csrfToken={csrfToken} edit={dialog}
       close={() => show(undefined)} done={done}
       alias={entry => {
         const { id, label, color, icon } = entry
@@ -259,8 +307,7 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
   const text = (key: string) => i18n._('tasks.' + key)
   const subject = useSubject()
   const { entry, command } = edit
-  const crm = entry?.group === 'crm'
-  const create = !entry
+  const crm = entry.group === 'crm'
   const [patch, change] = useState<RecordValues>({})
   const [invalid, report] = useState<Record<string, string | undefined>>({})
   const schema = useQuery({ ...schemaQuery(subject, 'TaskList', i18n.locale), enabled: !crm })
@@ -271,13 +318,13 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
     command === 'listDelete' ? ['name'] : section
   const projection = requested.filter(name => fields?.[name])
   const record = useQuery({
-    ...quiet, queryKey: ['crm', 'task-list', subject, entry?.id, projection], enabled: !!entry && !crm && !!projection.length,
-    queryFn: ({ signal }) => getRecordFields('TaskList', entry!.id, projection, csrfToken, signal, { includeAvatar: access }),
+    ...quiet, queryKey: ['crm', 'task-list', subject, entry.id, projection], enabled: !crm && !!projection.length,
+    queryFn: ({ signal }) => getRecordFields('TaskList', entry.id, projection, csrfToken, signal, { includeAvatar: access }),
   })
   const row = record.isSuccess ? record.data : undefined
   const rights = useCapabilities(schema.data && { schema: schema.data, dark, csrfToken }, row ? [row.id] : [], false, row?.version)
   const grants = rights.isSuccess ? rights.data.find(item => item.id === row?.id && item.version === row?.version)?.actions : undefined
-  const can = (name: string) => crm || (create ? fields?.[name]?.create : !!grants?.includes('update') && fields?.[name]?.update &&
+  const can = (name: string) => crm || (!!grants?.includes('update') && fields?.[name]?.update &&
     (!fields[name].relation || grants.includes('relate')) &&
     row?.ruleStates?.[name]?.editable !== false && row?.ruleStates?.[name]?.visible !== false)
   const get = (name: string) => Object.hasOwn(patch, name) ? patch[name] : row?.values[name]
@@ -315,25 +362,25 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
   const save = useMutation({
     ...quiet,
     mutationFn: async (assigneeId: string | null | undefined) => {
+      if (!row) throw new RecordRequestError(409)
       // Legacy lists infer sharing from membership. Removing the last
       // invitation should not turn the switch off. An explicit pause from
       // another editor must survive a retry of a membership-only change.
-      const legacy = personal && row?.values.sharingEnabled === null && sharing &&
+      const legacy = personal && row.values.sharingEnabled === null && sharing &&
         Array.isArray(patch.members) && !patch.members.length
-      const values = { ...(legacy && { sharingEnabled: true }), ...patch, ...('name' in patch && { name: name.trim() }),
-        ...(create && can('private') && { private: command === 'createPersonal' }) }
+      const values = { ...(legacy && { sharingEnabled: true }), ...patch, ...('name' in patch && { name: name.trim() }) }
       const rebookings: Record<string, Rebooking> = {}
       for (;;) {
-        const body = row ? { version: baseline?.version ?? row.version, values,
+        const body = { version: baseline?.version ?? row.version, values,
           ...(review && { assignmentResolution: { revision: review.revision, assigneeId,
             ...(Object.keys(rebookings).length && { rebookings }),
           } }),
-        } : { values }
+        }
         const hash = hashKey([body])
         if (key.current?.hash !== hash) key.current = { hash, id: crypto.randomUUID() }
         try {
-          return recordRow.parse(await request('records/TaskList' + (row ? '/' + row.id : ''), {
-            method: row ? 'PATCH' : 'POST', csrfToken, body, idempotencyKey: key.current.id,
+          return recordRow.parse(await request('records/TaskList/' + row.id, {
+            method: 'PATCH', csrfToken, body, idempotencyKey: key.current.id,
           }))
         } catch (error) {
           if (!access || !(error instanceof RecordRequestError)) throw error
@@ -358,17 +405,17 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
       if (!row) return
       if ('revision' in row) return setReview(row)
       const lostAccess = access && !personal && !Object.keys(row.values).length
-      done(create ? row.id : lostAccess ? 'all' : undefined)
+      done(lostAccess ? 'all' : undefined)
     },
   })
   const title = text(command)
   const error = crm ? undefined : schema.error ?? record.error ?? rights.error ?? save.error
-  const ready = crm || fields && (create || !projection.length || row && grants)
-  const basic = create || command === 'listAppearance'
+  const ready = crm || fields && (!projection.length || row && grants)
+  const basic = command === 'listAppearance'
   const canShare = !!row && !record.error && !rights.error && Object.hasOwn(row.values, 'private') &&
     row.ruleStates?.private?.visible !== false && Array.isArray(members) && can('members') &&
     (!personal || Object.hasOwn(row.values, 'sharingEnabled') && can('sharingEnabled'))
-  const editable = basic ? can('name') && (command !== 'createPersonal' || can('private')) :
+  const editable = basic ? can('name') :
     access ? canShare : section.some(can)
   const disabled = !ready || !editable || save.isPending || basic && !name.trim() ||
     !Object.keys(patch).length || Object.values(invalid).some(Boolean)
@@ -388,7 +435,7 @@ function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
       actions={<>
         {review && ready && editable && <ButtonControl label={text('unassignTasks')} appearance={dialogSecondary(dark)}
           disabled={disabled} onClick={() => save.mutate(null)} />}
-        {ready && editable && <ButtonControl type="submit" label={retry ? i18n._('settings.retry') : text(create ? 'create' : 'save')}
+        {ready && editable && <ButtonControl type="submit" label={retry ? i18n._('settings.retry') : text('save')}
           appearance={{ ...primary, size: 'md' }} disabled={disabled || !!review && !review.replacement} />}
       </>}>
       {!!error && <Alert dark={dark} tone="error" title={error instanceof RecordRequestError && error.issues.length
