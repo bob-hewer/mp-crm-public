@@ -124,7 +124,7 @@ export function taskSummaryLanes({ schema, group, scope, rows, timeZone, weekSta
     }
   } else if (group === 'assignee') {
     const assignable = editableTaskField(schema, 'assignee', true)
-    const unassigned = add('unassigned', b('unassigned'), assignable && scope !== 'inbox' && scope !== 'mine' ?
+    const unassigned = add('unassigned', b('unassigned'), assignable && scope !== 'mine' ?
       { assigneeId: null } : undefined)
     // The shared page budget can leave a distant assignee column with a
     // count but no loaded card until it scrolls into view.

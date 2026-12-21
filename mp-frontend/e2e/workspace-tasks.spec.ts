@@ -801,7 +801,7 @@ test('summary boards group tasks independently without loading or changing actua
     const { scope, boardId, fields } = route.request().postDataJSON()
     expect(scopes).toContain(scope)
     expect(boardId).toBeUndefined()
-    const own = scope === 'mine' || scope === 'inbox'
+    const own = scope === 'mine'
     const dates = fields.includes('start') && fields.includes('deadline')
     return route.fulfill({ json: { items: [
       { id: task, version: 1, values: { name: 'Proofread', status: 'open',
@@ -834,7 +834,7 @@ test('summary boards group tasks independently without loading or changing actua
       await expect(column('No date')).toContainText('Format')
       await expect.poll(() => preferences.get(scope)).toBe('start')
     }
-    if (scope === 'overdue') {
+    if (scope === 'inbox' || scope === 'overdue') {
       await grouping.click()
       await page.getByRole('option', { name: 'Assignee' }).click()
       await expect(column('Alex')).toContainText('Proofread')
@@ -848,6 +848,39 @@ test('summary boards group tasks independently without loading or changing actua
   await expect(column('Monday')).toContainText('Proofread')
   expect(preferences.get('overdue')).toBe('assignee')
   expect(violations).toEqual([])
+})
+
+test('Inbox quick entry leaves the task unassigned while My tasks selects the current user', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.subjectId = member
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read', 'create', 'assign'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  const writes: unknown[] = []
+  let id = task
+  await page.route('**/api/web/records/Task/drafts**', route => {
+    const request = route.request()
+    if (request.url().endsWith('/drafts')) id = crypto.randomUUID()
+    if (request.url().endsWith('/save')) return route.fulfill({ json: { id, version: 1, values: writes.at(-1) } })
+    const patch = request.method() === 'PATCH'
+    if (patch) writes.push(request.postDataJSON().values)
+    return route.fulfill({ json: { id, revision: patch ? 2 : 1, values: patch ? writes.at(-1) : {} } })
+  })
+  const entry = page.getByRole('textbox', { name: 'Add task' })
+  await page.goto('/crm/tasks/inbox')
+  await entry.fill('Triage')
+  await entry.press('Enter')
+  await expect(entry).toHaveValue('')
+  expect(writes).toEqual([{ name: 'Triage' }])
+  await page.getByRole('tab', { name: 'By assignee' }).click()
+  await expect(page.getByRole('region', { name: 'Unassigned' }).getByRole('textbox', { name: 'Add task' })).toBeVisible()
+  await page.goto('/crm/tasks/mine')
+  await entry.fill('Review')
+  await entry.press('Enter')
+  await expect(entry).toHaveValue('')
+  expect(writes.at(-1)).toEqual({ name: 'Review', assigneeId: member })
 })
 
 test('the assignee tab moves only the visible assignment with fresh permissions and keeps the system filter', async ({ page, iam }) => {
