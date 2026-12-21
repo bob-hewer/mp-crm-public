@@ -365,8 +365,8 @@ func TestWebContract(t *testing.T) {
 		source, ok := props["membersOf"].(obj)
 		kind := props["kind"].(obj)["const"]
 		checkProjection(props["query"], kind == "records")
-		if ok != (kind == "metric" || kind == "records") {
-			t.Fatal("only metric and records accept membersOf", props)
+		if ok != (kind == "metric" || kind == "chart" || kind == "records") {
+			t.Fatal("only ordinary charts, metrics and records accept membersOf", props)
 		}
 		if ok {
 			for _, name := range []string{"object", "id", "version", "field"} {
@@ -396,13 +396,10 @@ func TestWebContract(t *testing.T) {
 			}
 			continue
 		}
-		if groups["minItems"] != 1 || groups["maxItems"] != 1 {
-			t.Fatal("nonempty card and membership totals have just one group", groups)
-		}
 		switch {
-		case keys["maxItems"] == 0:
+		case keys["maxItems"] == 0 && groups["minItems"] == 1 && groups["maxItems"] == 1:
 			foundTotal = true
-		case keys["minItems"] == 1 && keys["maxItems"] == 4:
+		case keys["minItems"] == 1 && keys["maxItems"] == 4 && groups["minItems"] == 1 && groups["maxItems"] == 200:
 			foundChart = true
 		default:
 			t.Fatal("invalid scoped group", group)

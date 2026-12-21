@@ -7,28 +7,30 @@ import (
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 )
 
 type Query struct {
-	Fields        []string `json:"fields,omitempty"`
-	RelatedFields []string `json:"relatedFields,omitempty"`
-	IncludeAvatar *bool    `json:"includeAvatar,omitempty"`
-	IncludeCover  bool     `json:"includeCover,omitempty"`
-	Scope         string   `json:"scope"`
-	Object        string   `json:"object,omitempty"`
-	ID            string   `json:"id,omitempty"`
-	BoardID       string   `json:"boardId,omitempty"`
-	GroupBy       string   `json:"groupBy,omitempty"`
-	Column        string   `json:"column,omitempty"`
-	TimeZone      string   `json:"timeZone,omitempty"`
-	WeekStart     string   `json:"weekStart,omitempty"`
-	DeadlineWeek  bool     `json:"deadlineWeek,omitempty"`
-	From          string   `json:"from,omitempty"`
-	To            string   `json:"to,omitempty"`
-	Limit         int      `json:"limit,omitempty"`
-	Offset        int      `json:"offset,omitempty"`
-	IncludeTotal  bool     `json:"includeTotal,omitempty"`
+	Fields        []string              `json:"fields,omitempty"`
+	RelatedFields []string              `json:"relatedFields,omitempty"`
+	IncludeAvatar *bool                 `json:"includeAvatar,omitempty"`
+	IncludeCover  bool                  `json:"includeCover,omitempty"`
+	Scope         string                `json:"scope"`
+	Object        string                `json:"object,omitempty"`
+	ID            string                `json:"id,omitempty"`
+	BoardID       string                `json:"boardId,omitempty"`
+	GroupBy       string                `json:"groupBy,omitempty"`
+	Measure       *presentation.Measure `json:"measure,omitempty"`
+	Column        string                `json:"column,omitempty"`
+	TimeZone      string                `json:"timeZone,omitempty"`
+	WeekStart     string                `json:"weekStart,omitempty"`
+	DeadlineWeek  bool                  `json:"deadlineWeek,omitempty"`
+	From          string                `json:"from,omitempty"`
+	To            string                `json:"to,omitempty"`
+	Limit         int                   `json:"limit,omitempty"`
+	Offset        int                   `json:"offset,omitempty"`
+	IncludeTotal  bool                  `json:"includeTotal,omitempty"`
 }
 
 func (q Query) Valid() bool {
@@ -38,6 +40,9 @@ func (q Query) Valid() bool {
 	}
 	if q.GroupBy == "" && q.Column != "" || q.GroupBy != "" && (!metadata.ValidResourceKey(q.GroupBy) ||
 		q.Column == "" && q.Offset != 0 || len(q.Column) > 256) {
+		return false
+	}
+	if m := q.Measure; m != nil && (q.GroupBy == "" || m.Field == "" || !m.Valid()) {
 		return false
 	}
 	if q.BoardID != "" && (q.Scope == "board" || q.BoardID != "none" && !records.ValidID(q.BoardID)) {
@@ -157,6 +162,7 @@ type Column struct {
 	Label      string `json:"label,omitempty"`
 	ID         string `json:"id"`
 	Total      int    `json:"total"`
+	Aggregate  any    `json:"aggregate,omitempty"`
 	NextOffset *int   `json:"nextOffset,omitempty"`
 	Revision   string `json:"revision"`
 }

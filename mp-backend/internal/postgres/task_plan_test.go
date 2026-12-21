@@ -10,6 +10,7 @@ import (
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/planning"
+	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 )
@@ -865,7 +866,9 @@ func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	hidden := fCreate(t, repo, admin, "Task", map[string]any{"name": "Hidden assignment", "position": 1})
+	hidden := fCreate(t, repo, admin, "Task", map[string]any{
+		"name": "Hidden assignment", "position": 1, "deadline": time.Now().Add(25 * time.Hour).UTC().Format(time.RFC3339),
+	})
 	own := fCreate(t, repo, reader, "Task", map[string]any{"name": "Ready", "position": 2, "status": "in_progress"})
 	page, err := repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "all", Fields: []string{"assignee"}})
 	if err != nil || len(page.Items) != 2 {
@@ -894,6 +897,13 @@ func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
 	}
 	if value, visible := page.Items[0].Values["deadline"]; !visible || value != nil {
 		t.Fatal("missing explicit null for a readable empty deadline", page.Items[0])
+	}
+	page, err = repo.TaskWorkspace(ctx, reader, tasks.Query{
+		Scope: "all", GroupBy: "status", Column: "open", Fields: []string{"status"}, Limit: 1,
+		Measure: &presentation.Measure{Op: "count", Field: "deadline"},
+	})
+	if err != nil || len(page.Columns) != 1 || page.Columns[0].Total != 2 || page.Columns[0].Aggregate != int64(1) {
+		t.Fatal("count tasks across pages but exclude the hidden deadline from the measure", page, err)
 	}
 	page, err = repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "all", GroupBy: "assignee", Fields: []string{"name"}, Limit: 1})
 	if err != nil || len(page.Columns) != 1 || page.Columns[0].ID != "unavailable" || page.Columns[0].Total != 3 {

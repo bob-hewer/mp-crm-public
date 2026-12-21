@@ -951,7 +951,22 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await page.goto('/crm/Deal')
   await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
   const won = page.getByRole('region', { name: 'Won', exact: true })
-  await page.getByRole('button', { name: 'Acme' }).dragTo(won.locator('[data-items]'), { steps: 12 })
+  const title = page.getByRole('button', { name: 'Acme' })
+  const body = page.locator('body')
+  await title.hover()
+  await page.mouse.down()
+  await expect(body).not.toHaveCSS('cursor', 'grabbing')
+  const area = (await won.locator('[data-items]').boundingBox())!
+  await page.mouse.move(area.x + 40, area.y + 48, { steps: 12 })
+  await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
+  await expect(body).toHaveCSS('cursor', 'grabbing')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(body).not.toHaveCSS('cursor', 'grabbing')
+  await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
+  expect(preview).toBeNull()
+  await title.dragTo(won.locator('[data-items]'), { steps: 12 })
+  await expect(body).not.toHaveCSS('cursor', 'grabbing')
   await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
   await expect.poll(() => row.version).toBe(2)
   await page.getByRole('tab', { name: 'Analytics', exact: true }).click()
@@ -1131,7 +1146,8 @@ test('the board field picker shows related fields in a submenu and persists thei
 })
 
 test('Kanban fills the tab and scrolls a long column independently through a manual move on its second page', async ({ page }) => {
-  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', boardOrder: 'manual' } } } }
+  const values = { kanbanColumnWidth: 320,
+    'recordViews.Deal': { tabs: { board: { groupBy: 'phase', boardOrder: 'manual', colorColumns: false } } } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false,
   } }))
@@ -1175,6 +1191,19 @@ test('Kanban fills the tab and scrolls a long column independently through a man
   await expect(closed).toBeInViewport()
   await expect(panel.getByRole('region', { name: 'Lost', exact: true })).toBeVisible()
   await expectBoardFit(panel)
+  const header = lane.getByRole('group', { name: 'New', exact: true })
+  const dot = header.locator('[data-lane-color]')
+  await expect(dot).toBeVisible()
+  await expect(lane).toHaveCSS('width', '320px')
+  await expect(header).not.toHaveCSS('box-shadow', 'none')
+  await expect(header.locator('[data-heading-fill]')).toHaveCSS('opacity', '0.13')
+  const light = await lane.evaluate(element => getComputedStyle(element).backgroundColor)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(lane).not.toHaveCSS('background-color', light)
+  await page.setViewportSize({ width: 530, height: 460 })
+  await expect(lane).toHaveCSS('width', '320px')
+  await expect(dot).toBeInViewport()
+  await expect(panel.getByRole('region', { name: 'Lost', exact: true })).not.toBeInViewport()
   await page.setViewportSize({ width: 1140, height: 460 })
   await expectBoardFit(panel)
   const before = await closed.boundingBox()
@@ -1193,11 +1222,31 @@ test('Kanban fills the tab and scrolls a long column independently through a man
   await expect(last).toBeInViewport()
   expect(await closed.boundingBox()).toEqual(before)
   await expectBoardFit(panel)
-  await last.dragTo(lane.getByRole('button', { name: 'Deal 30' }), { steps: 12, targetPosition: { x: 8, y: 1 } })
+  const pair = lane.getByRole('article').filter({ hasText: /^Deal 3[01]/ })
+  const active = lane.getByRole('group', { name: /Move · Deal 31/ })
+  await active.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect(pair).toContainText(['Deal 31', 'Deal 30'])
+  await page.keyboard.press('Escape')
+  await expect(pair).toContainText(['Deal 30', 'Deal 31'])
+  await expect(active).toBeFocused()
+  expect(boardVersion).toBe(1)
+
+  await last.hover()
+  const target = (await lane.getByRole('button', { name: 'Deal 30' }).boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(target.x + 8, target.y + 1, { steps: 12 })
+  await expect(pair).toContainText(['Deal 31', 'Deal 30'])
+  // A late measurement pushes the displayed slot down without a pointer move.
+  const y = (await active.boundingBox())!.y
+  await lane.getByRole('article').filter({ hasText: 'Deal 29' }).evaluate(card => { card.style.paddingBottom = '96px' })
+  await expect.poll(async () => (await active.boundingBox())!.y).toBeGreaterThan(y + 65)
+  await expect(pair).toContainText(['Deal 31', 'Deal 30'])
+  await page.mouse.up()
   await expect.poll(() => boardVersion).toBe(2)
   await expect.poll(() => attempts).toBe(3)
   await expect(last).toBeInViewport()
-  await expect(lane.getByRole('article').filter({ hasText: /^Deal 3[01]/ })).toContainText(['Deal 31', 'Deal 30'])
+  await expect(pair).toContainText(['Deal 31', 'Deal 30'])
   await expect(count).toBeVisible()
   expect(await closed.boundingBox()).toEqual(before)
 })
@@ -1540,7 +1589,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
     filter: { field: 'name', op: 'eq', value: 'Acme' } }
   const imported = { groupBy: 'phase', colorColumns: false }
   const sharedTabs = { board: imported, 'pipeline:main': {
-    groupBy: 'phase', boardPipeline: 'main', colorColumns: true,
+    groupBy: 'phase', boardPipeline: 'main', colorColumns: false,
     boardColors: { mode: 'rules', rules: [{ view: id, tone: { palette: 'blue', shade: '700' } }] },
   } }
   const state = { canManage: true, workspace: { revision: initial === 'published' ? 2 : 1, formatVersion: 1,
@@ -1643,21 +1692,14 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   }
   await editColors()
   const editor = page.getByRole('dialog', { name: 'Kanban colors' })
-  const headers = editor.getByRole('switch', { name: 'Color column headers' })
-  await expect(headers).not.toBeChecked()
-  await headers.click()
-  await editor.getByRole('button', { name: 'Apply' }).click()
-  await expect.poll(() => state.personal.revision).toBe(3)
-  expect((await renderedColors(marker('New')))[0]).toEqual(original[0])
-  await editColors()
-  await expect(headers).toBeChecked()
+  await expect(editor.getByRole('switch', { name: 'Color column headers' })).toHaveCount(0)
   await editor.getByRole('combobox', { name: 'Card color' }).click()
   await page.getByRole('option', { name: 'By rules' }).click()
   await editor.getByRole('button', { name: 'Add color rule' }).click()
   await editor.getByRole('button', { name: 'Current deals · blue-700' }).click()
   await editor.getByRole('button', { name: 'Apply' }).click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
-  await expect(first).toHaveCSS('border-top-color', 'rgb(251, 234, 172)')
+  await expect(first.locator('[data-heading-fill]')).toHaveCSS('background-color', 'rgb(251, 234, 172)')
   await expect(marker('New')).toHaveCSS('background-color', 'rgb(251, 234, 172)')
   await expect(status).toHaveCount(0)
   await menu.click()
@@ -1669,7 +1711,7 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await expect(page.getByRole('menuitem', { name: 'Reset', exact: true })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Remove shared display settings' })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'Reset', exact: true }).click()
-  await expect.poll(() => state.personal.revision).toBe(5)
+  await expect.poll(() => state.personal.revision).toBe(4)
   await page.reload()
   await board.click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
@@ -1688,7 +1730,7 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await page.reload()
   await expect(page.getByRole('tab', { name: 'Sales', exact: true, selected: true })).toBeVisible()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
-  expect(state.personal.revision).toBe(5)
+  expect(state.personal.revision).toBe(4)
   expect(state.workspace.revision).toBe(2)
 })
 
@@ -1718,7 +1760,7 @@ test('keeps column order personal and updates the catalog color on a published b
   const lime = palette.getByRole('button', { name: 'lime', exact: true })
   await lime.click()
   await expect(marker('New')).toHaveAttribute('style', /--color-lime-500/)
-  await expect(first).toHaveAttribute('style', /--color-lime-500/)
+  await expect(first.locator('[data-heading-fill]')).toHaveAttribute('style', /--color-lime-500/)
   await page.reload()
   await expect(marker('New')).toHaveAttribute('style', /--color-lime-500/)
   await expect(marker('Won')).toHaveCSS('background-color', 'rgb(25, 53, 90)')
@@ -2204,7 +2246,18 @@ test('keeps board order, lane totals and a multi-measure summary across reloads'
   await page.getByRole('option', { name: 'Price', exact: true }).click()
   await settings.getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' }).click()
   await expect(lanes.first()).toHaveAttribute('aria-label', 'New')
-  await expect(lanes.first()).toContainText('Price · Sum · 7,823.04')
+  const header = lanes.first().locator('header')
+  const caption = header.getByText('Price · Sum', { exact: true })
+  const result = header.getByText('7,823.04', { exact: true })
+  await expect(caption).toBeVisible()
+  await expect(result).toBeVisible()
+  const top = (await header.getByRole('heading').boundingBox())!
+  const left = (await caption.boundingBox())!
+  const right = (await result.boundingBox())!
+  expect(left.y).toBeGreaterThanOrEqual(top.y + top.height)
+  expect(left.y).toBeCloseTo(right.y, 0)
+  expect(right.x).toBeGreaterThan(left.x + left.width)
+  await expect(lanes.nth(1).locator('header').getByText('0', { exact: true })).toHaveCount(2)
   await expect.poll(() => state.personal.revision).toBe(3)
   await analytics.click()
   await edit(analytics)
@@ -2216,7 +2269,8 @@ test('keeps board order, lane totals and a multi-measure summary across reloads'
   await board.click()
   await expect(lanes).toHaveCount(3)
   await expect(lanes.first()).toHaveAttribute('aria-label', 'New')
-  await expect(lanes.first()).toContainText('Price · Sum · 7,823.04')
+  await expect(caption).toBeVisible()
+  await expect(result).toBeVisible()
   await analytics.click()
   await expect(page.getByRole('cell', { name: '7,823.04' })).toBeVisible()
   await expect(page.getByRole('cell', { name: '42' })).toBeVisible()

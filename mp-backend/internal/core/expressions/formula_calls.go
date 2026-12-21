@@ -245,3 +245,41 @@ func (a *aggregate) result() (numericValue, error) {
 	}
 	return numericValue{number: a.number}, nil
 }
+
+// ScalarReduction applies the formula engine's exact arithmetic one visible
+// scalar at a time, without retaining a column's records in memory.
+type ScalarReduction struct {
+	input aggregate
+	kind  string
+}
+
+func NewScalarReduction(name, kind string) (ScalarReduction, error) {
+	switch name {
+	case "SUM", "AVG", "COUNT", "MIN", "MAX":
+	default:
+		return ScalarReduction{}, records.ErrInvalid
+	}
+	if _, err := CallResult(name, []string{kind}); err != nil || strings.HasSuffix(kind, "[]") {
+		return ScalarReduction{}, records.ErrInvalid
+	}
+	return ScalarReduction{input: aggregate{name: name}, kind: kind}, nil
+}
+
+func (r *ScalarReduction) Add(value any) error {
+	return r.input.addScalar(Value{Kind: r.kind, Data: value})
+}
+
+// Result uses the same wire types as a grouped SQL reduction.
+func (r ScalarReduction) Result() (any, error) {
+	if r.input.name == "COUNT" {
+		return r.input.present, nil
+	}
+	if r.kind == "date" || r.kind == "datetime" {
+		return r.input.bound, nil
+	}
+	n, err := r.input.result()
+	if err != nil || n.null {
+		return nil, err
+	}
+	return n.number.String(), nil
+}

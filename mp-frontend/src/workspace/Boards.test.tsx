@@ -57,7 +57,8 @@ it('inherits board defaults and creates a draft only from an active allowed colu
     kanbanTotalField: 'name', kanbanTotalOperation: 'count' as const }
   const { fetcher } = mount(Board, body => 'kind' in body ? { scope, groups: [] } :
     { scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }, { items: [], total: 0 }] },
-  { schema: { ...schema, views }, item: { object: schema.object, navigation: true, actions: ['read', 'create'] }, createInLane })
+  { schema: { ...schema, views }, options: { boardTotal: undefined },
+    item: { object: schema.object, navigation: true, actions: ['read', 'create'] }, createInLane })
   fireEvent.click(await screen.findByRole('button', { name: 'New record · New' }))
   expect(createInLane).toHaveBeenCalledWith({ phase: 'new' })
   expect(screen.getByRole('button', { name: 'New record · Done' })).toBeDisabled()
@@ -305,7 +306,9 @@ it('orders lanes by stable key and requests one precise total for all matching r
   { schema: model, options: { ...options, laneOrder: ['deleted', 'done', null, 'done'] } })
   expect(await screen.findByRole('region', { name: 'New' })).toHaveTextContent('Acme')
   await screen.findByText(/9,007,199,254,740,993.25 EUR/)
-  expect(screen.getByRole('region', { name: 'Done' })).toHaveTextContent('Sum · 0 EUR')
+  const empty = within(screen.getByRole('region', { name: 'Done' }))
+  expect(empty.getByText('0 EUR')).toBeVisible()
+  expect(empty.getByText(/· Sum$/)).toBeVisible()
   expect(screen.getAllByRole('region').map(region => region.getAttribute('aria-label'))).toEqual(['Kanban', 'Done', 'No value', 'New'])
   const calls = fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)))
   expect(calls).toHaveLength(2)
@@ -347,7 +350,7 @@ it.each([true, false])('keeps the catalog marker on a neutral pipeline with colo
   expect(shown).not.toHaveAttribute('style')
   expect(suppressed).not.toHaveTextContent('New')
   expect(suppressed.querySelector('.tag-frame')).toBeNull()
-  expect(lane.style.borderTopColor).toBe('#FBEAAC')
+  expect(lane.querySelector<HTMLElement>('[data-heading-fill]')?.style.backgroundColor).toBe('#FBEAAC')
   expect(lane.style.backgroundColor).toBe('')
   expect(within(lane).queryByRole('button', { name: 'Column color · New' })).toBeNull()
   const heading = within(lane).getByRole('heading', { name: 'New' })
@@ -355,7 +358,7 @@ it.each([true, false])('keeps the catalog marker on a neutral pipeline with colo
   expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase'])
 })
 
-it('leaves non-stage columns neutral when their colors are disabled, even with a saved lane override', async () => {
+it('uses catalog colors even with disabled legacy colors and a saved lane override', async () => {
   const phase = { ...schema.fields.phase, settings: { options: [{ key: 'new', label: 'New', color: '#19355A' }] } }
   mount(Board, () => ({ scope, boardVersion: 1, columns: [{ items: [row], total: 1 }] }),
     { schema: { ...schema, fields: { ...schema.fields, phase } }, options: publishedViewSettings.parse({ tabs: { board: {
@@ -364,7 +367,7 @@ it('leaves non-stage columns neutral when their colors are disabled, even with a
     } } }).tabs?.board })
   const lane = await screen.findByRole('region', { name: 'New' })
   expect(lane.style.borderTopColor).toBe('')
-  expect(lane.style.getPropertyValue('--color-record-lane')).toBe('')
+  expect(lane.querySelector<HTMLElement>('[data-lane-color]')?.style.backgroundColor).toBe('#19355A')
   expect(within(lane).getByRole('article')).toHaveTextContent('New')
 })
 

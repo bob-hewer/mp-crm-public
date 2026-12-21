@@ -310,6 +310,7 @@
   :root:has([data-dnd-dragging][data-menu-slot]), :root:has([data-dnd-dragging][data-menu-slot]) *,
   :root:has([data-dnd-dragging][data-column]), :root:has([data-dnd-dragging][data-column]) *,
   :root:has([data-dnd-dragging][data-layout-section]), :root:has([data-dnd-dragging][data-layout-section]) *,
+  :root:has([data-board-preview]), :root:has([data-board-preview]) *,
   :root[data-record-grabbing], :root[data-record-grabbing] * {
     cursor: grabbing !important;
   }
