@@ -18,11 +18,12 @@ export function taskCompletion(schema: Schema, row: Pick<RecordRow, 'values' | '
   const mode = checked ? 'reopen' : 'complete'
   const target = checked ? 'open' : 'completed'
   const allowed = row.ruleStates?.status?.optionKeys
-  const available = (!allowed || allowed.includes(target)) && options(field).some(item => item.key === target && item.active)
-  return { checked, cancelled: status === 'cancelled', mode, target, available } as const
+  const choices = options(field)
+  const canSet = (key: string) => (!allowed || allowed.includes(key)) && choices.some(item => item.key === key && item.active)
+  return { checked, cancelled: status === 'cancelled', mode, target, available: canSet(target), canCancel: !checked && canSet('cancelled') } as const
 }
 
-type Toggle = { id: string; version: number; status: 'open' | 'completed' }
+type Toggle = { id: string; version: number; status: 'open' | 'completed' | 'cancelled'; review?: boolean }
 type ToggleOptions = {
   schema?: Schema
   csrfToken: string
@@ -34,8 +35,8 @@ type ToggleOptions = {
 }
 
 // The list, card header and subtask tree can show the same task at once.
-// Project pending changes over matching versions without writing into the
-// source pages. A rejection simply removes that task's projection.
+// Share the pending lock only. The last authorized projection remains
+// authoritative until the server accepts the change and publishes the row.
 export function useTaskToggle(options: ToggleOptions) {
   const client = useQueryClient()
   const mutationKey = ['crm', 'task-toggle', useSubject()]
@@ -44,7 +45,7 @@ export function useTaskToggle(options: ToggleOptions) {
     select: mutation => mutation.state.variables as Toggle,
   })
   const pending = useMemo(() => new Map(changes.map(change => [change.id, change])), [changes])
-  const [failure, setFailure] = useState<{ id: string; error: Error }>()
+  const [failure, setFailure] = useState<Toggle & { error: Error }>()
   const latest = useRef(options)
   useLayoutEffect(() => { latest.current = options })
   function authorized({ id, version, status }: Toggle) {
@@ -53,22 +54,30 @@ export function useTaskToggle(options: ToggleOptions) {
     if (!schema || !row || row.id !== id || row.version !== version || typeof row.values.status !== 'string' ||
       !canPlanTaskField(schema, row, grant, 'status')) return
     const completion = taskCompletion(schema, row)
-    if (completion?.available && completion.target === status) return row
+    if (status === 'cancelled' ? completion?.canCancel : completion?.available && completion.target === status) return row
   }
   const command = useMutation({
     ...quiet, mutationKey,
-    mutationFn: async ({ id, version, status }: Toggle) => {
+    mutationFn: async (target: Toggle) => {
+      const { id, version, status } = target
       const changes = [{ id, version, values: { status } }]
       const release = options.track?.()
       try {
-        // Apply validates the same status transition and the expected version.
+        if (status !== 'open') {
+          // Preview checks the whole graph, including rows outside the page.
+          // Apply must still validate this same version in its own transaction.
+          await taskPlan(changes, options.csrfToken)
+          const row = authorized(target)
+          if (!row) throw new RecordRequestError(409)
+          if (target.review && status === 'completed') return latest.current.show({ object: 'Task', mode: 'complete', row })
+        }
         const [saved] = await taskPlan(changes, options.csrfToken, crypto.randomUUID())
         options.saved?.(saved)
         await refreshTaskViews(client)
       } finally { release?.() }
     },
     onError: (reason, target) => {
-      if (reason instanceof RecordRequestError && (reason.status === 409 || reason.status === 403)) {
+      if (reason instanceof RecordRequestError && [403, 404, 409].includes(reason.status)) {
         void client.invalidateQueries({ queryKey: ['crm', 'rights', 'Task'] })
         void refreshTaskViews(client)
         options.conflict?.()
@@ -76,9 +85,9 @@ export function useTaskToggle(options: ToggleOptions) {
       if (reason instanceof RecordRequestError && target.status === 'completed' &&
         reason.issues.some(issue => issue.code === 'task_outcome')) {
         const row = authorized(target)
-        if (row) return latest.current.show({ object: 'Task', mode: 'complete', row })
+        if (row) return latest.current.show({ object: 'Task', mode: 'complete', row, requireOutcome: true })
       }
-      setFailure({ id: target.id, error: reason })
+      setFailure({ ...target, error: reason })
     },
   })
   function toggle(target: Toggle) {
@@ -88,32 +97,26 @@ export function useTaskToggle(options: ToggleOptions) {
     if (!row) return
     setFailure(undefined)
     if (target.status === 'completed' && row.ruleStates?.status?.requiresOutcome) {
-      options.show({ object: 'Task', mode: 'complete', row })
+      options.show({ object: 'Task', mode: 'complete', row, requireOutcome: true })
     } else command.mutate(target)
   }
-  function project<T extends Pick<RecordRow, 'id' | 'values' | 'ruleStates'> & { version?: number }>(row: T): T {
-    const change = pending.get(row.id)
-    if (!change || change.version !== row.version || typeof row.values.status !== 'string' ||
-      row.ruleStates?.status?.visible === false) return row
-    return { ...row, values: { ...row.values, status: change.status } }
-  }
-  const error = failure && options.current(failure.id).row ? failure.error : undefined
-  return { pending, error, toggle, project }
+  return { pending, failure: failure && options.current(failure.id).row ? failure : undefined, toggle }
 }
 
 export function taskLineCompletion(schema: Schema | undefined, row: RecordRow, grant: TaskGrant | undefined,
-  { dark, busy, toggle, text }: {
+  { dark, busy, pending, toggle, text }: {
     dark: boolean
     busy: boolean
+    pending?: boolean
     toggle: (change: Toggle) => void
     text: (action: 'complete' | 'reopen') => string
   }) {
   if (!schema || typeof row.values.status !== 'string') return
   const state = taskCompletion(schema, row)
   if (!state || !fieldVisible(schema.fields.status, 'list')) return
-  const disabled = busy || !state.available || !canPlanTaskField(schema, row, grant, 'status')
+  const disabled = pending || busy || !state.available || !canPlanTaskField(schema, row, grant, 'status')
   return {
-    dark, label: text(state.mode) + ' · ' + taskName(row), checked: state.checked, cancelled: state.cancelled, disabled,
+    dark, pending, label: text(state.mode) + ' · ' + taskName(row), checked: state.checked, cancelled: state.cancelled, disabled,
     onChange(checked: boolean) {
       if (!disabled && checked !== state.checked) toggle({ id: row.id, version: row.version, status: state.target })
     },

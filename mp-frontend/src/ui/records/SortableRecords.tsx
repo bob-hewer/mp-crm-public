@@ -49,12 +49,18 @@ export class SurfacePointer extends PointerSensor {
 // Step over logical destinations even when adjacent rows differ in height.
 export class SlotKeyboard extends KeyboardSensor {
   protected override handleMove(direction: Direction, event: KeyboardEvent) {
+    const source = this.manager.dragOperation.source
+    if (source?.type === 'lane') return super.handleMove(direction, event)
     event.preventDefault()
-    this.manager.dragOperation.source?.data.step(direction, event.shiftKey)
+    source?.data.step(direction, event.shiftKey)
   }
 }
 
-const boardSensors = [recordPointer, KeyboardSensor]
+const boardSensors = [recordPointer, SlotKeyboard]
+
+// Each virtual column maps a viewport coordinate to a slot in its complete
+// loaded order, including the unmounted prefix. Lists use layout offsets.
+export type BoardSlots = Map<string, (clientY: number) => number>
 
 export type RecordColumn<T> = { id: string; records: readonly T[] }
 
@@ -70,9 +76,10 @@ type SortableProps<T, Column extends RecordColumn<T>> = {
   automaticIndex?: (record: T, column: Column) => number
   onPointerDrag?: RecordPointerDrag<T>
   lockColumn?: boolean
+  boardSlots?: BoardSlots
   sensors?: ComponentProps<typeof DragDropProvider>['sensors']
   preview: (record: T, keyboard: boolean) => ReactNode
-  children: (column: Column, records: T[], active: boolean) => ReactNode
+  children: (column: Column, records: readonly T[], active: boolean, step: (direction: Direction) => void, dragged?: T) => ReactNode
 }
 
 // Anchor a move to a visible neighbour. Replacing the complete order with
@@ -101,15 +108,17 @@ export const pointerCollisions: DragDropEventHandlers['onCollision'] = (event, m
 
 type Slot = { column: string; index: number }
 
-function insertionSlot(viewport: HTMLElement, id: string, x: number, y: number): Slot | undefined {
+function insertionSlot(viewport: HTMLElement, id: string, x: number, y: number, boardSlots?: BoardSlots): Slot | undefined {
   for (const lane of viewport.querySelectorAll<HTMLElement>(':scope > [data-column]')) {
     const rect = lane.getBoundingClientRect()
     if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue
     const list = lane.querySelector<HTMLElement>('[data-items]')
     const column = lane.dataset.column
     if (!list || !column) continue
+    const locate = boardSlots?.get(column)
+    if (locate) return { column, index: locate(y) }
     const origin = list.getBoundingClientRect().top
-    // Lists reserve an empty row. Kanban cards retain their centre threshold.
+    // Lists reserve an empty row.
     const slotTop = list.querySelector<HTMLElement>(':scope > [data-drop-slot]')?.offsetTop
     let index = 0
     // Layout offsets reflect where the neighbours are now, even while the
@@ -126,14 +135,19 @@ function insertionSlot(viewport: HTMLElement, id: string, x: number, y: number):
 // Each group is a column. Boards and lists share pointer tracking,
 // keyboard previews and cancellation.
 export function SortableRecords<T, Column extends RecordColumn<T>>({
-  columns, label, className, onMove, onMoveColumn, rowId, sensors, preview, children, automaticIndex, lockColumn, onPointerDrag,
+  columns, label, className, boardSlots, onMove, onMoveColumn, rowId, sensors, preview, children, automaticIndex, lockColumn, onPointerDrag,
 }: SortableProps<T, Column>) {
   const viewport = useRef<HTMLElement>(null)
   const pointer = useRef<{ x: number; y: number } | null>(null)
   const [drag, setDrag] = useState<{ id: string; slot?: Slot }>()
   const keyboardId = useRef<string | undefined>(undefined)
   const activeId = drag?.id
-  const recordById = (id: string) => columns.flatMap(column => column.records).find(record => rowId(record) === id)
+  function recordById(id: string) {
+    for (const column of columns) {
+      const record = column.records.find(item => rowId(item) === id)
+      if (record !== undefined) return record
+    }
+  }
   const dragged = activeId !== undefined ? recordById(activeId) : undefined
   const slot = drag?.slot
   function accepts(column: Column, row: T) {
@@ -147,6 +161,37 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
     return { id: previous.id, slot }
   }), [])
 
+  function step(direction: Direction) {
+    if (!boardSlots) return
+    if (direction === 'up' || direction === 'down') {
+      if (automaticIndex || dragged === undefined) return
+      setDrag(current => {
+        if (!current?.slot) return current
+        const column = columns.find(item => item.id === current.slot?.column)
+        if (!column) return current
+        const index = current.slot.index + (direction === 'up' ? -1 : 1)
+        const length = column.records.length - Number(column.records.includes(dragged))
+        if (index < 0 || index > length) return current
+        return { ...current, slot: { column: column.id, index } }
+      })
+      return
+    }
+    // A horizontal step lands level with the source in the next expanded
+    // column, even when the two scroll offsets are completely different.
+    const rect = document.activeElement?.getBoundingClientRect()
+    if (!rect) return
+    const increment = direction === 'left' ? -1 : 1
+    const from = columns.findIndex(column => column.id === slot?.column)
+    for (let i = from + increment; columns[i]; i += increment) {
+      const column = columns[i].id
+      const locate = boardSlots.get(column)
+      if (locate) {
+        update({ column, index: locate(rect.top + rect.height / 2) })
+        return
+      }
+    }
+  }
+
   // Crossing a group boundary, including Escape back to the original group,
   // remounts the row. Restore focus after React has attached the new element.
   useLayoutEffect(() => {
@@ -154,19 +199,20 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
     if (!viewport.current || id === undefined) return
     const row = viewport.current.querySelector<HTMLElement>(`[data-record="${CSS.escape(id)}"]`)
     row?.focus({ preventScroll: true })
+    if (boardSlots) row?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     if (!drag) keyboardId.current = undefined
-  }, [drag])
+  }, [drag, boardSlots])
 
   // Auto-scroll can move a neighbour under a stationary pointer.
   useEffect(() => {
     if (activeId === undefined) return
     const refresh = () => {
       if (!viewport.current || !pointer.current) return
-      update(insertionSlot(viewport.current, activeId, pointer.current.x, pointer.current.y))
+      update(insertionSlot(viewport.current, activeId, pointer.current.x, pointer.current.y, boardSlots))
     }
     window.addEventListener('scroll', refresh, true)
     return () => window.removeEventListener('scroll', refresh, true)
-  }, [activeId, update])
+  }, [activeId, update, boardSlots])
 
   return (
     <DragDropProvider sensors={sensors ?? boardSensors} onCollision={pointerCollisions}
@@ -174,7 +220,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
         if (!isSortable(source) || source.type === 'lane') return
         if (activatorEvent instanceof KeyboardEvent) {
           keyboardId.current = String(source.id)
-          source.element?.scrollIntoView({ block: 'nearest', inline: 'start' })
+          if (!boardSlots) source.element?.scrollIntoView({ block: 'nearest', inline: 'start' })
           void manager.actions.setDropTarget(source.id)
         }
         if (onPointerDrag && activatorEvent instanceof PointerEvent) {
@@ -186,7 +232,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
       onDragMove={({ operation, to }) => {
         if (operation.source?.type === 'lane' || !viewport.current || !to || operation.activatorEvent instanceof KeyboardEvent) return
         pointer.current = to
-        update(insertionSlot(viewport.current, String(operation.source?.id), to.x, to.y))
+        update(insertionSlot(viewport.current, String(operation.source?.id), to.x, to.y, boardSlots))
       }}
       onDragOver={event => {
         // Column handles use dnd-kit's sortable group and its optimistic order.
@@ -211,7 +257,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
         const record = recordById(id)
         // The last pointer move may still be queued when the button is released.
         const slot = viewport.current && nativeEvent instanceof PointerEvent
-          ? insertionSlot(viewport.current, id, nativeEvent.clientX, nativeEvent.clientY)
+          ? insertionSlot(viewport.current, id, nativeEvent.clientX, nativeEvent.clientY, boardSlots)
           : drag?.slot
         if (!slot || record === undefined) return
         const destination = columns.find(column => column.id === slot.column)
@@ -224,12 +270,13 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
       }}>
       <section ref={viewport} aria-label={label} className={className}>
         {columns.map(column => {
-          const records = previewSlot ? column.records.filter(record => record !== dragged) : [...column.records]
           const active = previewSlot?.column === column.id
-          if (previewSlot && active && dragged !== undefined) {
-            records.splice(automaticIndex?.(dragged, column) ?? previewSlot.index, 0, dragged)
+          if (!previewSlot || dragged === undefined || !active && !column.records.includes(dragged)) {
+            return children(column, column.records, false, step, dragged)
           }
-          return children(column, records, active)
+          const records = column.records.filter(record => record !== dragged)
+          if (active) records.splice(automaticIndex?.(dragged, column) ?? previewSlot.index, 0, dragged)
+          return children(column, records, active, step, dragged)
         })}
       </section>
       {/* Only records have a custom preview. Let dnd-kit lift the whole

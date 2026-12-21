@@ -832,13 +832,16 @@ test('starts with an empty menu and saves a pipeline with explicit reopening', a
 test('Kanban uses the direct opening mode of its object', async ({ page }) => {
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  const items = [...Array.from({ length: 19 }, (_, i) => ({
+    ...row, id: i.toString().padStart(8, '0') + id.slice(8), values: { ...row.values, name: 'Deal ' + i },
+  })), row]
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [{ ...object, openCard: 'dialog' }] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
   } }))
   await page.route('**/api/web/presentation/kanban', route => {
     const columns = route.request().postDataJSON().columns.map(({ value }: { value: string | null }) =>
-      value === row.values.phase ? { items: [row], total: 1 } : { items: [], total: 0 })
+      value === row.values.phase ? { items, total: items.length } : { items: [], total: 0 })
     return route.fulfill({ json: { scope, columns } })
   })
   await page.route('**/api/web/records/Deal/layouts/compact', route => route.fulfill({ status: 404 }))
@@ -851,8 +854,19 @@ test('Kanban uses the direct opening mode of its object', async ({ page }) => {
   }))))
   await page.goto('/crm/Deal')
   await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
-  await page.getByRole('button', { name: 'Acme' }).click()
-  await expect(page.getByRole('dialog', { name: 'Record', exact: true }).locator('[data-card-title]').getByRole('textbox')).toHaveValue('Acme')
+  const lane = page.getByRole('region', { name: 'New', exact: true })
+  await lane.getByRole('article').first().hover()
+  await page.mouse.wheel(0, 4000)
+  const acme = lane.getByRole('button', { name: 'Acme' })
+  await expect(acme).toBeInViewport()
+  const position = await acme.boundingBox()
+  await acme.click()
+  const dialog = page.getByRole('dialog', { name: 'Record', exact: true })
+  await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Acme')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(acme).toBeInViewport()
+  expect(await acme.boundingBox()).toEqual(position)
 })
 
 test('drags a pipeline card through preview and opens the corresponding analytics group', async ({ page }) => {
@@ -1125,8 +1139,8 @@ test('Kanban fills the tab and scrolls a long column independently through its f
   const last = lane.getByRole('button', { name: 'Deal 21' })
   const more = lane.getByRole('button', { name: 'Load more' })
   await more.click()
-  await expect(last).toBeAttached()
-  await expect(last).not.toBeInViewport()
+  await expect(more).toHaveCount(0)
+  await expect(last).not.toBeAttached()
   await lane.getByRole('article').first().hover()
   await page.mouse.wheel(0, 4000)
   await expect(last).toBeInViewport()

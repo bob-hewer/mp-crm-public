@@ -48,7 +48,7 @@ func (q Query) Valid() bool {
 	switch q.Scope {
 	case "inbox", "all", "digest", "mine", "unassigned", "today", "week", "overdue":
 		return q.ID == "" && q.Object == ""
-	case "list", "children", "subtree", "board":
+	case "list", "children", "openChildren", "openPredecessors", "subtree", "board":
 		return records.ValidID(q.ID) && q.Object == ""
 	case "crm":
 		return q.ID == "" && metadata.ValidObjectKey(q.Object)

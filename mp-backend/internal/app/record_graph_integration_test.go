@@ -409,18 +409,26 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
 		return "http://" + server.Addr().String()
 	}
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	web := recordHTTPFixture{T: t, addr: serve(t, store), client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+	addr := serve(t, store)
 	credentials := map[string]string{"login": "graph-admin@example.com", "password": rand.Text()}
-	web.call("POST", "/api/web/iam/register", credentials, 201, nil)
-	var token struct{ CSRFToken string }
-	web.call("POST", "/api/web/iam/login/challenge", nil, 200, &token)
-	web.csrf = token.CSRFToken
-	web.call("POST", "/api/web/iam/login", credentials, 200, &token)
-	web.csrf = token.CSRFToken
+	login := func(t *testing.T, register bool) recordHTTPFixture {
+		t.Helper()
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		web := recordHTTPFixture{T: t, addr: addr, client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+		if register {
+			web.call("POST", "/api/web/iam/register", credentials, 201, nil)
+		}
+		var token struct{ CSRFToken string }
+		web.call("POST", "/api/web/iam/login/challenge", nil, 200, &token)
+		web.csrf = token.CSRFToken
+		web.call("POST", "/api/web/iam/login", credentials, 200, &token)
+		web.csrf = token.CSRFToken
+		return web
+	}
+	web := login(t, true)
 	var catalog struct{ Revision string }
 	const manager = "/api/web/admin/metadata"
 	web.call("GET", manager, nil, 200, &catalog)
@@ -1168,6 +1176,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	t.Run("protected fields and discovery", func(t *testing.T) { checkProtectedAPI(t, web, public, role.ID) })
 	t.Run("browser lifecycle and autosave", func(t *testing.T) { checkLifecycleAPI(t, web) })
 	t.Run("task plan replay", func(t *testing.T) { testTaskPlanReplay(t, web, public) })
+	t.Run("task completion", func(t *testing.T) { testTaskCompletion(t, web, login(t, false)) })
 	t.Run("task title search", func(t *testing.T) { testTaskTitleSearch(t, web, public) })
 	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
 	t.Run("native transfer", func(t *testing.T) { testNativeTransfer(t, web, credentials) })

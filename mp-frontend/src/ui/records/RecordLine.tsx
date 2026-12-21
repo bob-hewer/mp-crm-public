@@ -8,7 +8,7 @@ import { textClasses } from '../typography'
 export const lineLayouts = ['singleLine', 'twoLines'] as const
 export type LineLayout = typeof lineLayouts[number]
 
-type LineCheck = { cancelled?: boolean; dark: boolean; label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }
+type LineCheck = { pending?: boolean; cancelled?: boolean; dark: boolean; label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }
 
 type LineProps = {
   layout: LineLayout
@@ -37,7 +37,7 @@ function lineCheck(control?: LineCheck) {
   return control && (
     <div className="flex w-control-md shrink-0 justify-center">
       <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', dark: control.dark }} label={control.label}
-        checked={control.checked} indicator={control.cancelled ? 'cross' : undefined}
+        checked={control.checked} pending={control.pending} indicator={control.cancelled ? 'cross' : undefined}
         checkedTone={control.cancelled ? 'neutral' : undefined} disabled={control.disabled} onCheckedChange={control.onChange}>{false}</CheckboxControl>
     </div>
   )
