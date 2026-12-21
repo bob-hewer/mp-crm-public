@@ -5,9 +5,9 @@ import { queryRecords, RecordRequestError, recordRow, request, type RecordRow } 
 import type { FirstDayOfWeek } from '../ui/calendar-values'
 import { quiet, schemaQuery, useSubject } from './runtime'
 import type { CatalogItem, Schema } from './schema'
-import { editableTaskField, taskName, taskScopes, type TaskChange } from './task-model'
+import { canPlanTaskField, editableTaskField, taskName, taskScopes, type TaskChange } from './task-model'
 import { personalLayout } from './task-folders'
-import { taskOrder } from './task-order'
+import { rankPositions } from './task-order'
 import { usePageRights } from './page-rights'
 
 export const weekPeriods = ['today', 'calendar'] as const
@@ -25,9 +25,11 @@ export const taskNavigation = z.strictObject({
 export type TaskNavigation = z.infer<typeof taskNavigation>
 export type FolderEntry = { id: string; label: string; position?: number }
 export type ListEntry = z.infer<typeof appearance> & {
-  id: string; group: 'personal' | 'shared' | 'crm'; actions?: readonly string[]
-  position?: number; folder?: FolderEntry
+  id: string; group: 'personal' | 'shared' | 'crm'; actions?: readonly string[]; pending?: boolean
+  position?: number; folder?: FolderEntry; renameVersion?: number; placement?: RecordRow
 }
+export type MenuChange = TaskChange & { object?: 'TaskFolder' }
+type DirectoryEntry = FolderEntry & { row: RecordRow; sortable: boolean; rename: boolean; pending: boolean }
 type Filter = { id: string; label: string }
 
 function position(row: RecordRow) {
@@ -49,6 +51,10 @@ function listEntry(row: RecordRow): ListEntry {
   return { id: row.id, label: taskName(row), group: listGroup(row), folder,
     position: position(row),
     icon: typeof icon === 'string' ? icon : undefined, color: typeof color === 'string' ? color : undefined }
+}
+
+function comparePosition(a: RecordRow, b: RecordRow) {
+  return (position(a) ?? Infinity) - (position(b) ?? Infinity) || a.id.localeCompare(b.id)
 }
 
 async function menuRecords(object: 'TaskList' | 'TaskFolder', csrfToken: string, signal: AbortSignal, schema: () => Promise<Schema>) {
@@ -76,10 +82,21 @@ async function menuRecords(object: 'TaskList' | 'TaskFolder', csrfToken: string,
     if (cursor && cursors.has(cursor)) throw new RecordRequestError(409)
     if (cursor) cursors.add(cursor)
   } while (cursor)
-  return [...rows.values()].sort((a, b) => (position(a) ?? Infinity) - (position(b) ?? Infinity) || a.id.localeCompare(b.id))
+  return [...rows.values()].sort(comparePosition)
 }
 
-export function useTaskFolders(enabled: boolean, csrfToken: string) {
+function useMenuGrants(available: Schema | undefined, rows: RecordRow[], csrfToken: string) {
+  const pages = []
+  if (available) for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
+  const { grants, rights } = usePageRights(available, pages, csrfToken)
+  const pending = new Set<string>()
+  for (const [index, page] of rights.entries()) {
+    if (page.isPending) for (const row of pages[index].items) pending.add(row.id)
+  }
+  return { grants, pending }
+}
+
+export function useTaskFolders(enabled: boolean, csrfToken: string, schema?: Schema) {
   const { i18n } = useLingui()
   const subject = useSubject()
   const client = useQueryClient()
@@ -89,10 +106,16 @@ export function useTaskFolders(enabled: boolean, csrfToken: string) {
     queryFn: ({ signal }) => menuRecords('TaskFolder', csrfToken, signal, () => client.fetchQuery(descriptor)),
   })
   const rows = enabled && folders.isSuccess ? folders.data : []
-  const entries = rows.flatMap(row => {
+  const { grants, pending } = useMenuGrants(schema, rows, csrfToken)
+  const entries: DirectoryEntry[] = rows.flatMap(row => {
     const name = row.values.name
-    return typeof name === 'string' && name.trim() && row.ruleStates?.name?.visible !== false
-      ? [{ id: row.id, label: name, position: position(row) }] : []
+    if (typeof name !== 'string' || !name.trim() || row.ruleStates?.name?.visible === false) return []
+    const grant = grants.get(row.id)
+    return [{ id: row.id, label: name, position: position(row), row,
+      sortable: !!schema && canPlanTaskField(schema, row, grant, 'position'),
+      rename: !!schema && canPlanTaskField(schema, row, grant, 'name'),
+      pending: pending.has(row.id),
+    }]
   })
   return { entries, error: enabled ? folders.error : null, refetch: folders.refetch }
 }
@@ -116,9 +139,7 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
   const schema = useQuery({ ...descriptor, enabled: manage })
   const available = manage && schema.isSuccess ? schema.data : undefined
   const editable = available && editableTaskField(available, 'position', false) ? available : undefined
-  const pages = []
-  if (available) for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
-  const { grants } = usePageRights(available, pages, csrfToken)
+  const { grants, pending } = useMenuGrants(available, rows, csrfToken)
   const shared = new Map<string | null, RecordRow[]>()
   const lists = rows.map(row => {
     const entry = listEntry(row)
@@ -129,28 +150,43 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
       shared.set(parent, peers)
     }
     const grant = grants.get(row.id)
+    if (pending.has(row.id)) entry.pending = true
     if (grant?.version === row.version) entry.actions = grant.actions
+    if (available && typeof row.values.name === 'string' && canPlanTaskField(available, row, grant, 'name')) {
+      entry.renameVersion = row.version
+    }
+    if (available && entry.group === 'shared' && row.values.private !== true && Object.hasOwn(row.values, 'private') &&
+      row.ruleStates?.private?.visible !== false && Object.hasOwn(row.values, 'folderId') &&
+      grant?.actions.includes('relate') && canPlanTaskField(available, row, grant, 'folder')) entry.placement = row
     return entry
   })
-  function order(group: ListEntry['group'], parentId: string | null = null) {
-    if (!editable || group !== 'shared') return
-    const siblings = shared.get(parentId) ?? []
+  function order(group: ListEntry['group'], parentId: string | null = null,
+    folders: ReadonlyMap<string, DirectoryEntry> = new Map(), incoming?: RecordRow) {
+    if (group !== 'shared') return
+    const peers = shared.get(parentId) ?? []
+    const siblings = !parentId && folders.size
+      ? peers.concat([...folders.values()].map(entry => entry.row)).sort(comparePosition) : peers
     // Missing attributes can be withheld by the field policy. An explicitly
     // null position is readable and sorts after the assigned positions.
-    if (siblings.length < 2 || siblings.some(row => !Object.hasOwn(row.values, 'private') ||
-      row.ruleStates?.private?.visible === false || !Object.hasOwn(row.values, 'position') ||
+    if (siblings.length + Number(!!incoming) < 2 || peers.some(row => !Object.hasOwn(row.values, 'private') ||
+      row.ruleStates?.private?.visible === false) || siblings.some(row => !Object.hasOwn(row.values, 'position') ||
       row.ruleStates?.position?.visible === false)) return
     const records = new Map(siblings.map(row => [row.id, row]))
-    const ranking = taskOrder(editable, records, grants, false, false)
+    if (incoming) records.set(incoming.id, incoming)
+    function sortable(row: RecordRow) {
+      return Object.hasOwn(row.values, 'position') && (folders.get(row.id)?.sortable ??
+        (!!editable && canPlanTaskField(editable, row, grants.get(row.id), 'position')))
+    }
     return {
       canMove(id: string) {
         const row = records.get(id)
-        return !!row && ranking.canMove(row)
+        return !!row && sortable(row)
       },
-      change(id: string, index: number) {
+      change(id: string, index: number): MenuChange[] | string {
         const row = records.get(id)
-        if (!row || !Number.isInteger(index) || index < 0 || index >= siblings.length) return []
-        const changes = ranking.change(row, siblings, index)
+        if (!row || !Number.isInteger(index) || index < 0 || index >= records.size) return []
+        if (!sortable(row)) return 'orderUnavailable'
+        const changes = rankPositions(row, siblings, index, records, sortable, { id, version: row.version, values: {} }, false)
         if (typeof changes === 'string') return changes
         // List records have individual PATCH commands. Spread ties outwards
         // before writing the source to keep the other lists in relative order
@@ -162,7 +198,8 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
           if (Number(change.values.position) < (position(records.get(change.id)!) ?? Infinity)) left.push(change)
           else right.push(change)
         }
-        return [...left, ...right.reverse(), ...changes.filter(change => change.id === id)]
+        return [...left, ...right.reverse(), ...changes.filter(change => change.id === id)].map(change =>
+          folders.has(change.id) ? { ...change, object: 'TaskFolder' } : change)
       },
     }
   }
@@ -176,9 +213,9 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
     error: result.error, refetch: result.refetch }
 }
 
-export async function saveTaskListOrder(changes: TaskChange[], csrfToken: string) {
-  for (const { id, version, values } of changes) {
-    const saved = recordRow.parse(await request('records/TaskList/' + id, {
+export async function saveTaskListOrder(changes: MenuChange[], csrfToken: string) {
+  for (const { object = 'TaskList', id, version, values } of changes) {
+    const saved = recordRow.parse(await request('records/' + object + '/' + id, {
       method: 'PATCH', csrfToken, body: { version, values }, idempotencyKey: crypto.randomUUID(),
     }))
     if (saved.id !== id || saved.version <= version) throw new RecordRequestError(409)
