@@ -97,6 +97,47 @@ test('a pointer held at the top of a scrolled column reveals more insertion poin
   await expect(ready.getByRole('button', { name: 'Open 1999' })).toBeInViewport()
 })
 
+test('a late height measurement keeps the displayed insertion point when the pointer stops', async ({ page }) => {
+  const { open, review } = await setup(page)
+  const source = open.getByRole('button', { name: 'Open 1', exact: true })
+  const target = review.getByRole('button', { name: 'Review 4', exact: true })
+  const moving = review.getByRole('group', { name: 'Move Open 1', exact: true })
+  await source.hover()
+  const box = (await target.boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + 3, { steps: 12 })
+  await expect(moving).toBeInViewport()
+  const headings = review.getByRole('heading', { level: 3 })
+  const preview = await headings.allTextContents()
+  const slot = preview.indexOf('Open 1')
+  expect(slot).toBeGreaterThan(1)
+  const neighbors = preview.slice(slot - 1, slot + 2)
+  expect(neighbors).toHaveLength(3)
+  const before = (await moving.boundingBox())!.y
+  // A newly measured card above the pointer can displace the preview without scrolling.
+  await review.getByRole('group', { name: 'Move Review 1', exact: true })
+    .evaluate(card => { card.style.paddingBottom = '100px' })
+  await expect.poll(async () => (await moving.boundingBox())!.y).toBeGreaterThan(before + 90)
+  await expect(headings).toContainText(neighbors)
+  await page.mouse.up()
+  await expect(review.getByRole('group', { name: 'Review', exact: true })).toContainText('2001')
+  await expect(headings).toContainText(neighbors)
+})
+
+test('an immediate release in another column uses the final pointer coordinates', async ({ page }) => {
+  const { open, review, ready } = await setup(page)
+  const over = (await review.boundingBox())!
+  const end = (await ready.boundingBox())!
+  await open.getByRole('button', { name: 'Open 1', exact: true }).hover()
+  await page.mouse.down()
+  await page.mouse.move(over.x + over.width / 2, over.y + over.height / 2, { steps: 12 })
+  await expect(review.getByRole('group', { name: 'Move Open 1', exact: true })).toBeInViewport()
+  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2)
+  await page.mouse.up()
+  await expect(ready.getByRole('group', { name: 'Ready', exact: true })).toContainText('1')
+  await expect(ready.getByRole('button', { name: 'Open 1', exact: true })).toBeInViewport()
+})
+
 async function dragThumb(thumb: Locator, dx: number, dy: number) {
   await expect(thumb).toBeInViewport()
   const box = (await thumb.boundingBox())!

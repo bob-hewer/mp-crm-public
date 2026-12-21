@@ -81,6 +81,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- Dropping a card on a [Kanban board](docs/architecture/RECORD_VIEWS.md#kanban) keeps the position shown during the drag even if a nearby card changes height just before release.
 - A restored tab refreshes [workspace access](docs/architecture/CLIENT_RUNTIME.md#workspace-synchronization) and task lists even when the browser initially reports that a reachable local CRM is offline.
 - [Saved cards](docs/architecture/RECORD_CARDS.md#editing-and-leaving) close or open the selected record on the first click after a successful field save. After switching rows in the table, Back returns to the list even if the first card was still opening. Removing and adding links in a multiple relation sends one update. A rejected edit stays available for correction.
 - [Workflow drafts](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) retain unfinished JSON and formula inputs, including HTTP bindings cleared by **Create from template**.

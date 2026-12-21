@@ -138,7 +138,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
   columns, label, className, boardSlots, onMove, onMoveColumn, rowId, sensors, preview, children, automaticIndex, lockColumn, onPointerDrag,
 }: SortableProps<T, Column>) {
   const viewport = useRef<HTMLElement>(null)
-  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const pointer = useRef<{ x: number; y: number; slot?: Slot } | null>(null)
   const [drag, setDrag] = useState<{ id: string; slot?: Slot }>()
   const keyboardId = useRef<string | undefined>(undefined)
   const activeId = drag?.id
@@ -203,16 +203,24 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
     if (!drag) keyboardId.current = undefined
   }, [drag, boardSlots])
 
+  // A release may arrive before React renders the last move. Keep its coordinates
+  // together with the insertion point computed for that preview.
+  const trackPointer = useCallback((id: string, x: number, y: number) => {
+    if (!viewport.current) return
+    const slot = insertionSlot(viewport.current, id, x, y, boardSlots)
+    pointer.current = { x, y, slot }
+    update(slot)
+  }, [boardSlots, update])
+
   // Auto-scroll can move a neighbour under a stationary pointer.
   useEffect(() => {
     if (activeId === undefined) return
     const refresh = () => {
-      if (!viewport.current || !pointer.current) return
-      update(insertionSlot(viewport.current, activeId, pointer.current.x, pointer.current.y, boardSlots))
+      if (pointer.current) trackPointer(activeId, pointer.current.x, pointer.current.y)
     }
     window.addEventListener('scroll', refresh, true)
     return () => window.removeEventListener('scroll', refresh, true)
-  }, [activeId, update, boardSlots])
+  }, [activeId, trackPointer])
 
   return (
     <DragDropProvider sensors={sensors ?? boardSensors} onCollision={pointerCollisions}
@@ -230,9 +238,8 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
         setDrag({ id: String(source.id), slot: { column: String(source.group), index: source.index } })
       }}
       onDragMove={({ operation, to }) => {
-        if (operation.source?.type === 'lane' || !viewport.current || !to || operation.activatorEvent instanceof KeyboardEvent) return
-        pointer.current = to
-        update(insertionSlot(viewport.current, String(operation.source?.id), to.x, to.y, boardSlots))
+        if (!operation.source || operation.source.type === 'lane' || !to || operation.activatorEvent instanceof KeyboardEvent) return
+        trackPointer(String(operation.source.id), to.x, to.y)
       }}
       onDragOver={event => {
         // Column handles use dnd-kit's sortable group and its optimistic order.
@@ -246,6 +253,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
         else update({ column: String(target.id), index: 0 })
       }}
       onDragEnd={({ canceled, operation: { source, target, activatorEvent }, nativeEvent }) => {
+        const lastPointer = pointer.current
         pointer.current = null
         setDrag(undefined)
         if (canceled || !source) return
@@ -255,10 +263,15 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
         }
         const id = String(source.id)
         const record = recordById(id)
-        // The last pointer move may still be queued when the button is released.
-        const slot = viewport.current && nativeEvent instanceof PointerEvent
-          ? insertionSlot(viewport.current, id, nativeEvent.clientX, nativeEvent.clientY, boardSlots)
-          : drag?.slot
+        let slot = drag?.slot
+        if (viewport.current && nativeEvent instanceof PointerEvent) {
+          const { clientX, clientY } = nativeEvent
+          // Late card measurements can shift the virtual rows under a stationary
+          // pointer. Keep the displayed slot unless the final move is still queued.
+          slot = boardSlots && lastPointer?.x === clientX && lastPointer.y === clientY
+            ? lastPointer.slot
+            : insertionSlot(viewport.current, id, clientX, clientY, boardSlots)
+        }
         if (!slot || record === undefined) return
         const destination = columns.find(column => column.id === slot.column)
         if (!destination || destination.records[slot.index] === record || !accepts(destination, record)) return
