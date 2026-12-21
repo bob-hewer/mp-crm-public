@@ -1,5 +1,5 @@
 import { Menu } from '@base-ui/react/menu'
-import { IconCheck, IconColumnInsertLeft, IconColumnInsertRight, IconSettings } from '@tabler/icons-react'
+import { IconCheck, IconGitBranch, IconColumnInsertLeft, IconColumnInsertRight, IconSettings } from '@tabler/icons-react'
 import { useState } from 'react'
 import { ButtonControl, InputControl } from '../../ui/ActionControls'
 import { ActionMenu, commandGroups, type ActionMenuEntry } from '../../ui/ActionMenu'
@@ -10,6 +10,7 @@ import { defaultAppearance } from '../../ui/control-appearance'
 import { CrmField } from '../../ui/CrmField'
 import { MoreButton } from '../../ui/MoreButton'
 import { SettingsDialog } from '../../ui/SettingsDialog'
+import { PipelineRules } from './Pipeline'
 import { t, type Board, type Edit, type Lane } from './model'
 
 export function CheckItem({ label, checked, onChange }: {
@@ -24,15 +25,15 @@ export function CheckItem({ label, checked, onChange }: {
   </Menu.CheckboxItem>
 }
 
-type Action = 'edit' | 'left' | 'right'
+type Action = 'edit' | 'stage' | 'left' | 'right'
 export type LaneAction = { lane: Lane; action: Action }
 type Props = { board: Board; change: Edit }
 const operations = {
-  edit: t('Настройки колонки'), left: t('Добавить колонку слева'), right: t('Добавить колонку справа'),
+  edit: t('Настройки колонки'), stage: t('Настроить стадию'), left: t('Добавить колонку слева'), right: t('Добавить колонку справа'),
 }
-const icons = { edit: IconSettings, left: IconColumnInsertLeft, right: IconColumnInsertRight }
+const icons = { edit: IconSettings, stage: IconGitBranch, left: IconColumnInsertLeft, right: IconColumnInsertRight }
 
-export function ColumnActions({ lane, show }: { lane: Lane; show: (next: LaneAction) => void }) {
+export function ColumnActions({ lane, show, pipeline }: { lane: Lane; pipeline: boolean; show: (next: LaneAction) => void }) {
   const command = (action: Action) => {
     const Glyph = icons[action]
     return { id: action, label: operations[action], icon: <Glyph className="size-icon-sm" />, onClick: () => show({ lane, action }) }
@@ -40,7 +41,7 @@ export function ColumnActions({ lane, show }: { lane: Lane; show: (next: LaneAct
   const title = operations.edit + ' · ' + lane.name
   return <ActionMenu label={title} trigger={<MoreButton aria-label={title} />}
     appearance={{ ...defaultAppearance, size: 'sm', variant: 'ghost' }}
-    items={commandGroups<ActionMenuEntry>([command('edit')], [command('left'), command('right')])} />
+    items={commandGroups<ActionMenuEntry>([command('edit'), ...pipeline ? [command('stage')] : []], [command('left'), command('right')])} />
 }
 
 export const primary = { ...defaultAppearance, variant: 'solid', tone: 'accent' } as const
@@ -52,6 +53,7 @@ export function ColumnDialog({ board, change, selection: { action, lane }, close
   const [draft, edit] = useState<Lane>(() => adding ? {
     id: 'stage_' + crypto.randomUUID().slice(0, 8), color: '#8b5cf6', name: '', outcome: 'open',
   } : lane)
+  if (action === 'stage') return <PipelineRules board={board} change={change} stage={{ key: lane.id, close }} />
   const title = operations[action] + (adding ? '' : ' · ' + lane.name)
   const duplicate = board.lanes.some(item => (adding || item !== lane) && item.name.toLowerCase() === draft.name.trim().toLowerCase())
   function submit() {

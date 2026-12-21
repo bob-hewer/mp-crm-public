@@ -1,15 +1,14 @@
-import { DragDropProvider } from '@dnd-kit/react'
-import { isSortable, useSortable } from '@dnd-kit/react/sortable'
 import { IconGripVertical } from '@tabler/icons-react'
 import { InputControl } from '../../ui/ActionControls'
 import { SelectControl } from '../../ui/ChoiceControls'
 import { CrmField } from '../../ui/CrmField'
 import { MultiChoiceControl } from '../../ui/MultiChoiceControl'
+import { RecordList } from '../../ui/records/RecordList'
 import { SettingsDialog } from '../../ui/SettingsDialog'
 import { CheckboxControl } from '../../ui/ValueControls'
 import { PipelineRules } from './Pipeline'
 import { defaultAppearance } from '../../ui/control-appearance'
-import { ViewFilter } from './Filters'
+import { ViewFilter } from './ViewFilter'
 import { FieldPicker } from './Cards'
 import { isStart, move, t, type Board, type Edit, type Lane } from './model'
 
@@ -61,47 +60,30 @@ function MainSettings({ board, edit }: { board: Board; edit: Edit }) {
           }} />}
       </CrmField>)}
     <div className={board.kind === 'board' ? '@lg:col-span-2' : ''}>
-      <ViewFilter base={board.base} save={base => edit({ base })} />
+      <ViewFilter board={board} change={edit} />
     </div>
     {board.kind !== 'board' && fields}
   </div>
 }
 
-function Column({ lane, index, lastVisible, toggle, reorder }: {
-  lane: Lane; index: number; lastVisible: boolean; toggle: (checked: boolean) => void; reorder: (from: number, to: number) => void
-}) {
-  const drag = useSortable({ id: lane.id, index, disabled: !!lane.fixed, transition: { duration: 150 } })
-  return <li ref={drag.ref} className="flex min-w-0 items-center justify-between gap-2 bg-surface px-2 data-dnd-dragging:shadow-lg">
-    <CheckboxControl appearance={defaultAppearance} label={lane.name} checked={!lane.hidden} disabled={lastVisible}
-      onCheckedChange={toggle}>
-      <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: lane.color }} />{lane.name}
-    </CheckboxControl>
-    {!lane.fixed && <button type="button" ref={drag.handleRef} aria-label={t('Переместить') + ' · ' + lane.name}
-      className="grid size-8 shrink-0 touch-none cursor-grab place-items-center rounded-md text-muted hover:bg-elevated hover:text-content active:cursor-grabbing"
-      aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown" onKeyDown={event => {
-        if (!event.shiftKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
-        event.preventDefault()
-        reorder(index, index + (event.key === 'ArrowUp' ? -1 : 1))
-      }}>
-      <IconGripVertical aria-hidden size={14} />
-    </button>}
-  </li>
-}
-
 function Columns({ lanes, change }: { lanes: Lane[]; change: (lanes: Lane[]) => void }) {
   const visible = lanes.filter(lane => !lane.hidden)
-  function reorder(from: number, to: number) {
-    if (from !== to && lanes[from] && lanes[to] && !lanes[from].fixed && !lanes[to].fixed) change(move(lanes, from, to))
-  }
-  return <DragDropProvider onDragEnd={({ canceled, operation: { source } }) => {
-    if (!canceled && isSortable(source)) reorder(lanes.findIndex(lane => lane.id === source.id), source.index)
-  }}>
-    <ul aria-label={t('Видимые колонки')} className="divide-y divide-divider overflow-clip rounded-lg border border-divider">
-      {lanes.map((lane, index) => <Column key={lane.id} lane={lane} index={index} reorder={reorder}
-        lastVisible={!lane.hidden && visible.length === 1}
-        toggle={checked => change(lanes.map(item => item === lane ? { ...item, hidden: !checked } : item))} />)}
-    </ul>
-  </DragDropProvider>
+  return <RecordList data={lanes} rowId={lane => lane.id} dragSurface canMove={lane => !lane.fixed}
+    label={t('Видимые колонки')} emptyLabel={t('Нет колонок')} moveLabel={lane => t('Переместить') + ' · ' + lane.name}
+    onReorder={(lane, _, to) => {
+      if (!lanes[to]?.fixed) change(move(lanes, lanes.indexOf(lane), to))
+    }}>
+    {lane => <div className="flex min-w-0 flex-1 items-center gap-2 pe-2">
+      <CheckboxControl appearance={{ ...defaultAppearance, variant: 'none', size: 'sm' }} label={lane.name}
+        checked={!lane.hidden} disabled={!lane.hidden && visible.length === 1}
+        onCheckedChange={checked => change(lanes.map(item => item === lane ? { ...item, hidden: !checked } : item))}>
+        {false}
+      </CheckboxControl>
+      <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: lane.color }} />
+      <span className="truncate select-none">{lane.name}</span>
+      {!lane.fixed && <IconGripVertical aria-hidden size={11} className="pointer-events-none ms-auto shrink-0 text-muted" />}
+    </div>}
+  </RecordList>
 }
 
 export function BoardSettings({ board, change, close }: { board: Board; change: Edit; close: () => void }) {

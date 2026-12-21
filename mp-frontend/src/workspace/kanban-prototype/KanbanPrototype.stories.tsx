@@ -1,10 +1,11 @@
 // Compare three header treatments on the same board. All demo edits stay in this story.
 import { Tabs } from '@base-ui/react/tabs'
 import { I18nProvider } from '@lingui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import {
-  IconAdjustments, IconArrowLeft, IconArrowRight, IconBriefcase, IconCalendarMonth, IconCopy,
-  IconDeviceFloppy, IconGitBranch, IconLayoutKanban, IconListCheck, IconPencil,
+  IconAdjustments, IconArrowLeft, IconArrowRight, IconCalendarMonth,
+  IconGitBranch, IconLayoutKanban, IconListCheck, IconPencil,
   IconPlus, IconSearch, IconSettings, IconUsers,
 } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
@@ -22,10 +23,12 @@ import { useShellLabels } from '../../ui/shell/shell-labels'
 import { initialShell } from '../../ui/shell/shell-theme'
 import { ShellLayout, useShellMenu } from '../../ui/shell/ShellSidebar'
 import { CalendarToolbarContext, nextViewName, useViewRename, ViewTab, ViewTabList } from '../../ui/ViewTabs'
+import { useListActions } from '../Actions'
 import { initialBoard, Kanban } from './Board'
-import { FieldPicker, sampleRows, schedule, type Row } from './Cards'
+import { FieldPicker, initialTags, sampleRows, schedule, type Row } from './Cards'
 import { CheckItem, ColumnDialog, primary, type LaneAction } from './Columns'
-import { Filters, matches, ViewFilter } from './Filters'
+import { Filters, matches } from './Filters'
+import { recordPredicate, ViewFilter } from './ViewFilter'
 import { BoardSettings } from './Settings'
 import { i18n, isStart, t, type Board, type Edit, type Kind, type Variant } from './model'
 
@@ -113,6 +116,12 @@ function Workspace() {
   const [variant, choose] = useState<Variant>(() => keys.find(k => params.get('variant') === k) ?? 'A')
   const [active, select] = useState(() => initialViews.find(tab => tab.id === params.get('board'))?.id ?? 'pipeline')
   const [views, setViews] = useState(initialViews)
+  const [tags, setTags] = useState(initialTags)
+  function addTag(name: string) {
+    const tag = { id: name, name }
+    setTags(items => [...items, tag])
+    return tag
+  }
   const [records, setRecords] = useState(() => ({ pipeline: sampleRows('pipeline'), board: sampleRows('board'),
     payment: sampleRows('board').map(row => row.id === '2047' ? { ...row, lane: 'done' } : row), tasks: sampleRows('tasks') }))
   const [dialog, show] = useState<Dialog>()
@@ -134,7 +143,10 @@ function Workspace() {
   const pipeline = kind === 'pipeline' && !calendar
   const area = kind === 'tasks' ? 'tasks' : 'crm'
   const query = { filters: filters[area], search: board.search }
-  const filtered = rows.filter(row => matches(row, query) && matches(row, { search: '', filters: board.base }))
+  const accepts = recordPredicate(board)
+  const filtered = rows.filter(row => matches(row, query) && accepts(row))
+  const actions = useListActions({ dark: false, csrfToken: '', ready: true,
+    schema: { object: kind === 'tasks' ? 'Task' : 'Order', revision: 'demo', maxHops: 0, fields: {} } })
   const update = (patch: Partial<View>) => setViews(views.map(view => updateView(view, board, patch)))
   const change: Edit = update
   const replace = (next: Row[]) => setRecords({ ...records, [source]: next })
@@ -147,7 +159,6 @@ function Workspace() {
   const firstLane = pipeline ? board.lanes.find(isStart)?.id : board.creation[0]
   const copy = (source: View) => show({ action: 'copy', source })
   const outside = () => notify(t('В прототипе доступны только доски и панель представлений'))
-  const save = () => pipeline ? notify(t('Настройки пайплайна сохранены')) : copy(board)
   const configure = () => show('settings')
   useEffect(() => {
     const url = new URL(location.href)
@@ -165,7 +176,6 @@ function Workspace() {
       })} /> },
   ], [
     { id: 'rename', label: t('Переименовать'), icon: <IconPencil size={16} />, onClick: () => rename.start(board.name) },
-    { id: 'save', label: t('Сохранить представление'), icon: <IconDeviceFloppy size={16} />, onClick: save },
   ], [
     ...calendar ? [] : [{ id: 'fields', content: <FieldPicker inMenu kind={kind} fields={board.fields} change={fields => change({ fields })} /> }],
     { id: 'edit', label: t('Настроить'), icon: <IconSettings size={16} />, onClick: configure },
@@ -180,25 +190,23 @@ function Workspace() {
   const content = <Tabs.Root value={active} onValueChange={id => select(String(id))} className="@container flex min-h-0 flex-1 flex-col">
     <ViewTabList label={labels('views')} variant="subtle-pill" reveal={active}
       menu={{ label: t('Меню представления'), items: entries, finalFocus: rename.finalFocus }}
-      endActions={<>
-        <ShellActions context={context} actions={[{ id: 'copy', label: t('Действия'), more: [
-          { id: 'copy', label: t('Сохранить представление'), icon: <IconCopy size={16} />, onClick: save },
-        ] }]} />
-        <ShellActions context={context} onCreate={() => create(firstLane ?? 'new')} />
-      </>}>
+      tools={actions.buttons}
+      endActions={<ShellActions context={context} onCreate={() => create(firstLane ?? 'new')} />}>
       {tabs.map(tab => <ViewTab key={tab.id} value={tab.id} name={tab.label} icon={tab.icon}
         badge={tab.id !== 'pipeline' && tab.shared && <IconUsers size={14} aria-label={t('Общий')} />}
         active={tab.id === active} editor={tab.id === active ? rename.editor : undefined} />)}
     </ViewTabList>
+    {actions.controls}
     <Filters base={board.base} configure={configure} calendar={!!calendar} toolbarRef={setToolbar} query={query}
       update={value => { filter({ ...filters, [area]: value.filters }); update({ search: value.search }) }} />
-    <Tabs.Panel key={active} value={active} className="flex min-h-0 flex-1 flex-col px-2.5 pt-1.5 pb-2.5 outline-none">
+    <Tabs.Panel key={active} value={active} className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col outline-none
+      [&_.record-board>section.bg-elevated]:inset-ring [&_.record-board>section.bg-elevated]:inset-ring-divider/60">
       {calendar ? <CalendarToolbarContext value={toolbar}>
         <ShellCalendar context={context} today={today} open={record => open(record.row)}
-          records={filtered.filter(row => row.date).map(row => ({
-            row, id: row.id, title: row.title, date: new Date((row.start ?? row.date) + 'T10:00'), end: new Date(row.date + 'T12:00'), allDay: false,
+          records={filtered.filter(row => row.date || row.start).map(row => ({
+            row, id: row.id, title: row.title, date: new Date((row.start || row.date) + 'T10:00'), end: new Date((row.date || row.start) + 'T12:00'), allDay: false,
           }))} />
-      </CalendarToolbarContext> : <Kanban board={board} variant={variant} rows={rows} filtered={filtered} change={change} replace={replace}
+      </CalendarToolbarContext> : <Kanban board={board} variant={variant} tags={tags} addTag={addTag} rows={rows} filtered={filtered} change={change} replace={replace}
         open={open} create={create} select={show} notify={notify} />}
     </Tabs.Panel>
   </Tabs.Root>
@@ -220,7 +228,7 @@ function Workspace() {
     </div>}
     {dialog === 'settings' && (calendar
       ? <SettingsDialog dark={false} title={t('Настроить') + ' · ' + board.name} onClose={close}>
-          <ViewFilter base={board.base} save={base => change({ base })} />
+          <ViewFilter board={board} change={change} />
         </SettingsDialog>
       : <BoardSettings board={board} change={change} close={close} />)}
     {typeof dialog === 'object' && (dialog.action === 'open'
@@ -232,11 +240,10 @@ function Workspace() {
             { key: 'project', label: t('Проект'), value: dialog.row.project },
           ]} />
         </SettingsDialog>
-      : dialog.action === 'copy' ? <NameDialog title={t('Сохранить представление')} close={close}
+      : dialog.action === 'copy' ? <NameDialog title={t('Добавить представление')} close={close}
           initial={nextViewName(dialog.source.name, views.map(view => view.name))} apply={name => {
             const id = crypto.randomUUID()
-            setViews([...views, { ...dialog.source, id, name, shared: false, search: '',
-              base: [...new Set([...dialog.source.base, ...query.filters])] }])
+            setViews([...views, { ...dialog.source, id, name, shared: false, search: '', base: undefined }])
             select(id)
           }} />
       : dialog.action === 'create' ? <NameDialog title={kind === 'tasks' ? t('Новая задача') : t('Новый заказ')} initial="" close={close}
@@ -247,9 +254,15 @@ function Workspace() {
 }
 
 function KanbanPrototype() {
-  return <I18nProvider i18n={i18n}>
+  const [client] = useState(() => {
+    const demo = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, gcTime: Infinity } } })
+    demo.setQueryData(['crm', 'actions', undefined], [])
+    demo.setQueryData(['crm', 'expressions', 'functions'], { functions: [] })
+    return demo
+  })
+  return <I18nProvider i18n={i18n}><QueryClientProvider client={client}>
     <NotificationProvider label={t('Уведомления')} closeLabel={t('Закрыть')} dark={false}><Workspace /></NotificationProvider>
-  </I18nProvider>
+  </QueryClientProvider></I18nProvider>
 }
 
 const meta = { title: 'Workspace/Kanban Prototype', component: KanbanPrototype } satisfies Meta<typeof KanbanPrototype>

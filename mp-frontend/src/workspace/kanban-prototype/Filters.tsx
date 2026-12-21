@@ -1,10 +1,8 @@
 import { Popover } from '@base-ui/react/popover'
-import { IconCheck, IconFilter, IconStar, IconStarFilled } from '@tabler/icons-react'
+import { IconFilter, IconStar, IconStarFilled } from '@tabler/icons-react'
 import { useContext, useState } from 'react'
 import { ButtonControl, dialogSecondary } from '../../ui/ActionControls'
 import { ControlGroup, GroupSegment } from '../../ui/ControlGroup'
-import { CrmField } from '../../ui/CrmField'
-import { MultiChoiceControl } from '../../ui/MultiChoiceControl'
 import { Tag } from '../../ui/Tag'
 import { CheckboxControl } from '../../ui/ValueControls'
 import { ControlPortalContext, popupSurface } from '../../ui/control-portal'
@@ -51,12 +49,12 @@ function Conditions({ filters, change, favorites, star }: {
 }
 
 export function Filters({ query, update, base, configure, calendar, toolbarRef }: Selection & {
-  base: string[]; configure: () => void; calendar: boolean; toolbarRef: (node: HTMLDivElement | null) => void
+  base?: object; configure: () => void; calendar: boolean; toolbarRef: (node: HTMLDivElement | null) => void
 }) {
   const portal = useContext(ControlPortalContext)
   const [favorites, setFavorites] = useState(['mine', 'high', 'undated'])
   const change = (filters: string[]) => update({ ...query, filters })
-  const visible = presets.filter(item => favorites.includes(item.id) && !base.includes(item.id) || query.filters.includes(item.id))
+  const visible = presets.filter(item => favorites.includes(item.id) || query.filters.includes(item.id))
   return <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 bg-(--shell-tab-bg) px-[min(var(--shell-tab-gutter,10px),6cqw)] py-1">
     <div className="min-w-0 max-w-full [--shell-search-width:16rem]">
       <ControlGroup label={t('Фильтры и поиск')} appearance={action} growIndex={1}>
@@ -81,26 +79,17 @@ export function Filters({ query, update, base, configure, calendar, toolbarRef }
         <LocalSearch dark={false} locale="ru" value={query.search} onSearch={search => update({ ...query, search })} />
       </ControlGroup>
     </div>
-    {base.length > 0 && <Tag shape="pill" leading={<IconFilter />} onClick={configure}
-      label={presets.filter(item => base.includes(item.id)).map(item => item.label).join(', ')}
+    {base && <Tag shape="pill" leading={<IconFilter />} onClick={configure}
+      label={t('Фильтр записей')}
       appearance={{ dark: false, border: action.border, variant: 'subtle', tone: 'accent' }} />}
     {visible.length > 0 && <div role="group" aria-label={t('Быстрые фильтры')} className="flex flex-wrap items-center gap-1">
       {visible.map(({ id, label }) => {
         const active = query.filters.includes(id)
-        return <Tag key={id} shape="pill" label={label} pressed={active} leading={active && <IconCheck />}
+        return <Tag key={id} shape="pill" label={label} pressed={active}
           appearance={{ dark: false, border: action.border, variant: 'soft', tone: active ? 'accent' : 'content' }}
           onClick={() => change(toggle(query.filters, id))} />
       })}
     </div>}
     {calendar && <div ref={toolbarRef} data-calendar-toolbar="" className="ms-auto flex min-w-[min(35rem,100%)] flex-1 items-center" />}
   </div>
-}
-
-export function ViewFilter({ base, save }: { base: string[]; save: (value: string[]) => void }) {
-  return <CrmField label={t('Фильтр представления')} dark={false} standalone fieldType="multi_enum" widthUnits="full">
-    {control => <MultiChoiceControl {...control} width="full" items={presets.map(option => option.id)}
-      itemLabels={Object.fromEntries(presets.map(option => [option.id, option.label]))}
-      value={base} placeholder={base.length ? undefined : t('Все записи')} emptyLabel={t('Нет вариантов')} removeLabel={t('Убрать')}
-      onValueChange={save} />}
-  </CrmField>
 }

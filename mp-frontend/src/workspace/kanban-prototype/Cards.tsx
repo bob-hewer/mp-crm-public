@@ -1,16 +1,15 @@
-import { IconCalendar } from '@tabler/icons-react'
 import { useState, type ReactNode } from 'react'
 import studio from '../../../resources/i18n/ru/record-views.json'
 import { calendarFormats } from '../../ui/calendar-values'
 import { PriorityTag } from '../../ui/card/CardPriority'
+import { coverAspect, type CoverFormat } from '../../ui/CoverFormat'
 import { ControlAvatar } from '../../ui/ControlAvatar'
-import { defaultAppearance } from '../../ui/control-appearance'
+import { CardTags, type CardTag } from '../../ui/card/CardTags'
+import { CardSchedule, emptySchedule, scheduleSummary, type ScheduleValue } from '../../ui/card/CardSchedule'
 import { OrderArtwork } from '../../ui/records/OrderArtwork'
 import { RecordCard } from '../../ui/records/RecordCard'
-import { Tag } from '../../ui/Tag'
 import { textClasses } from '../../ui/typography'
 import { VisibleFields } from '../../ui/VisibleFields'
-import { scheduleText } from '../schedule'
 import { t, type Board, type Kind, type PickerProps } from './model'
 
 export type Row = {
@@ -23,7 +22,7 @@ export type Row = {
   amount: number
   date: string
   tags: string[]
-  cover?: boolean
+  cover?: CoverFormat
   avatar?: string
   start?: string
   client?: string
@@ -47,11 +46,11 @@ export function sampleRows(kind: Kind): Row[] {
       client: studio.clientB, positions: t('Запись диктора'), createdAt: '2026-12-20' },
     { id: '2043', title: studio.film, task: t('Подготовить музыкальные эскизы'), lane: 'new',
       owner: studio.ownerD, priority: 'low', duration: 12, amount: 124000, date: '2026-12-29', tags: [studio.cinema, studio.music],
-      client: studio.clientD, project: t('Фестиваль короткого метра'), createdAt: '2026-12-19', cover: true },
+      client: studio.clientD, project: t('Фестиваль короткого метра'), createdAt: '2026-12-19', cover: 'portrait' },
     { id: '2048', title: studio.album, task: t('Записать вокал для альбома'), lane: 'work',
       owner: anna, priority: 'high', duration: 24, amount: 245000, date: '2026-12-22', start: '2026-12-20', tags: [studio.music, studio.studio],
       client: studio.clientA, project: t('Девять песен'), contact: t('Павел Зимин'), email: 'pavel@example.org',
-      positions: t('Аренда студии, сведение'), createdAt: '2026-12-10', updatedAt: '2026-12-21', cover: true },
+      positions: t('Аренда студии, сведение'), createdAt: '2026-12-10', updatedAt: '2026-12-21', cover: 'square' },
     { id: '2046', avatar: 'ИЛ', title: studio.book, task: t('Проверить главы аудиокниги'), lane: 'work',
       owner: studio.ownerC, priority: 'high', duration: 16, amount: 168000, date: '2026-12-24', start: '2026-12-21', tags: [studio.voice],
       client: studio.clientE, project: t('Ветер с моря'), positions: t('Озвучка, монтаж'), createdAt: '2026-12-16' },
@@ -76,8 +75,8 @@ export function sampleRows(kind: Kind): Row[] {
 }
 
 export function defaultFields(kind: Kind): string[] {
-  return kind === 'tasks' ? ['owner', 'priority', 'tags', 'schedule'] :
-    ['client', 'owner', 'amount', 'tags', 'schedule']
+  return kind === 'tasks' ? ['owner', 'priority', 'schedule'] :
+    ['client', 'owner', 'amount', 'schedule']
 }
 
 const relations = ['client', 'contact', 'project']
@@ -86,7 +85,7 @@ function captions(kind: Kind): Record<string, string> {
   return {
     schedule: t('Сроки'), owner: kind === 'tasks' ? t('Исполнитель') : t('Ответственный'),
     client: t('Клиент'), contact: t('Контакт'), project: t('Проект'), positions: t('Позиции заказа'),
-    amount: t('Сумма'), duration: t('Длительность'), priority: t('Приоритет'), tags: t('Теги'),
+    amount: t('Сумма'), duration: t('Длительность'), priority: t('Приоритет'),
     number: t('Номер'), createdAt: t('Дата создания'), createdBy: t('Кто создал'),
     updatedAt: t('Дата изменения'), updatedBy: t('Кто изменил'),
     'client.name': t('Название'), 'client.contact': t('Контакт'), 'contact.name': t('Имя'),
@@ -141,37 +140,48 @@ function value(row: Row, key: string): ReactNode {
     case 'duration': return hours.format(row.duration)
     case 'amount': return currency.format(row.amount)
     case 'priority': return <PriorityTag dark={false} locale="ru" value={row.priority} {...priorities[row.priority]} />
-    case 'tags': return row.tags.length > 0 && <span className="flex flex-wrap gap-1">
-      {row.tags.map(tag => <Tag key={tag} shape="badge" label={tag} accent={tagColors[tag]}
-        appearance={{ dark: false, border: defaultAppearance.border, variant: 'soft', tone: 'accent' }} />)}
-    </span>
   }
 }
 
-export function schedule(row: Row) {
-  if (!row.date) return ''
-  return row.start ? scheduleText({ start: 'start', end: 'end' }, { start: row.start, end: row.date }, 'ru', 'UTC') : date(row.date)
+export const initialTags: CardTag[] = Object.entries(tagColors).map(([name, color]) => ({ id: name, name, color }))
+
+function dates(row: Row): ScheduleValue {
+  return { ...emptySchedule, allDay: true, endpoints: { start: row.start ?? '', end: row.date } }
 }
 
-export function Card({ row, board, open }: { row: Row; board: Board; open: () => void }) {
+export function schedule(row: Row) {
+  return scheduleSummary(dates(row), 'ru') ?? ''
+}
+
+export function Card({ row, board, open, update, tags, addTag }: {
+  row: Row; board: Board; open: () => void; update: (changes: Partial<Row>) => void
+  tags: CardTag[]; addTag: (name: string) => CardTag
+}) {
   const names = captions(board.kind)
   const details = board.fields.filter(key => key !== 'schedule' && names[key])
   const cover = row.cover
   const color = board.coloring === 'none' ? undefined : board.colorField === 'priority'
     ? priorities[row.priority].color : board.lanes.find(lane => lane.id === row.lane)?.color
-  return <div className={cover ? '[&>article>header]:-mx-3 [&>article>header]:-mt-3 [&>article>header>span]:w-full' : ''}>
+  return <div className={cover || row.avatar ? '[&>article>header]:-mx-3 [&>article>header]:-mt-3 [&>article>header>span]:w-full' : ''}>
     <RecordCard title={row.title} color={color} onOpen={open}
-      reference={cover ? <span className="block h-24 overflow-hidden rounded-t-lg"><OrderArtwork id={row.id} /></span>
-        : row.avatar && <ControlAvatar className="size-10 text-blue-500" avatar={{ initials: row.avatar }} />}
-      summary={details.length > 0 && <dl className="grid w-full min-w-0 grid-cols-[fit-content(42%)_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5">
-        {details.map(key => <div className="contents" key={key}>
-          <dt className={'min-w-0 wrap-anywhere text-muted ' + textClasses('small')}>{label(key, names)}</dt>
-          <dd className={'min-w-0 wrap-anywhere tabular-nums ' + textClasses('body', 'sm')}>{value(row, key)}</dd>
-        </div>)}
-      </dl>}
-      footer={board.fields.includes('schedule') && <>
-        <span className="flex items-center gap-1.5"><IconCalendar aria-hidden className="size-icon-sm" />{names.schedule}</span>
-        <span className="truncate text-content tabular-nums" title={schedule(row)}>{schedule(row)}</span>
-      </>} />
+      reference={cover ? <span data-cover={cover} className={'block overflow-hidden rounded-t-lg ' + coverAspect(cover)}><OrderArtwork id={row.id} /></span>
+        : row.avatar && <span data-avatar="" className="flex justify-center pt-3">
+          <ControlAvatar className="w-1/2 text-blue-500" avatar={{ initials: row.avatar }} />
+        </span>}
+      summary={<>
+        {details.length > 0 && <dl className="grid w-full min-w-0 grid-cols-[fit-content(42%)_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5">
+          {details.map(key => <div className="contents" key={key}>
+            <dt className={'min-w-0 wrap-anywhere text-muted ' + textClasses('small')}>{label(key, names)}</dt>
+            <dd className={'min-w-0 wrap-anywhere tabular-nums ' + textClasses('body', 'sm')}>{value(row, key)}</dd>
+          </div>)}
+        </dl>}
+        <div className="w-full min-w-0">
+          <CardTags dark={false} locale="ru" compact options={tags} value={row.tags} onCreate={addTag}
+            onChange={next => update({ tags: next })} />
+        </div>
+      </>}
+      footer={board.fields.includes('schedule') && <CardSchedule dark={false} locale="ru" compact value={dates(row)}
+        available={{ interval: true, start: true, end: true, deadline: false }}
+        onChange={({ endpoints }) => update({ start: endpoints?.start || undefined, date: endpoints?.end ?? '' })} />} />
   </div>
 }

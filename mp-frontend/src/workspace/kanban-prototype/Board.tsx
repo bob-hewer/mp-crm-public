@@ -1,9 +1,10 @@
 import { IconChevronLeft, IconChevronRight, IconPlus } from '@tabler/icons-react'
-import { useState } from 'react'
+import { useContext, useState, type ComponentProps } from 'react'
 import { ButtonControl } from '../../ui/ActionControls'
 import { Tag } from '../../ui/Tag'
 import { defaultAppearance } from '../../ui/control-appearance'
 import { RecordBoard, type BoardColumn } from '../../ui/records/RecordBoard'
+import { PreferencesContext } from '../preferences'
 import { Card, defaultFields, type Row } from './Cards'
 import { ColumnActions, type LaneAction } from './Columns'
 import { isStart, move, t, type Board, type Edit, type Kind, type Lane, type Variant } from './model'
@@ -27,7 +28,7 @@ export function initialBoard(kind: Kind): Board {
     ] : [],
     name: tasks ? t('Доска задач') : pipeline ? t('Основной пайплайн') : t('Канбан'),
     lanes, fields: defaultFields(kind), order: 'manual', creation: [], total: tasks ? 'none' : 'duration',
-    metric: 'sum', coloring: 'none', colorField: 'stage', limit: '', personal: '', shared: pipeline, base: [],
+    metric: 'sum', coloring: 'none', colorField: 'stage', limit: '', personal: '', shared: pipeline,
     transitions: pipeline ? [
       { from: 'new', to: 'work', hooks: ['notify'] }, { from: 'new', to: 'cancel' },
       { from: 'work', to: 'done' }, { from: 'work', to: 'cancel' }, { from: 'work', to: 'new' },
@@ -74,10 +75,11 @@ function Heading({ lane, variant }: { lane: Lane; variant: Variant }) {
   </>
 }
 
-export function Kanban({ board, variant, rows, filtered, change, replace, open, create, select, notify }: {
+export function Kanban({ board, variant, tags, addTag, rows, filtered, change, replace, open, create, select, notify }: Pick<ComponentProps<typeof Card>, 'tags' | 'addTag'> & {
   board: Board; variant: Variant; rows: Row[]; filtered: Row[]; change: Edit; replace: (next: Row[]) => void
   open: (row: Row) => void; create: (lane: string) => void; select: (action: LaneAction) => void; notify: (msg: string) => void
 }) {
+  const { kanbanColumnWidth } = useContext(PreferencesContext)
   const [folded, fold] = useState(true)
   const lanes = board.lanes.filter(lane => !lane.hidden)
   const automatic = board.order === 'automatic'
@@ -95,7 +97,7 @@ export function Kanban({ board, variant, rows, filtered, change, replace, open, 
           appearance={action} onClick={() => create(lane.id)} />}
         {total(board, records)}
         {lane.fixed ? <ButtonControl iconOnly appearance={action} label={t('Свернуть')} leading={<IconChevronLeft />}
-          onClick={() => fold(true)} /> : <ColumnActions lane={lane} show={select} />}
+          onClick={() => fold(true)} /> : <ColumnActions pipeline={board.kind === 'pipeline'} lane={lane} show={select} />}
       </span>,
     }
   })
@@ -121,7 +123,7 @@ export function Kanban({ board, variant, rows, filtered, change, replace, open, 
     next.splice(slot, 0, { ...row, lane: column.id })
     replace(next)
   }
-  return <RecordBoard label={board.name} columns={columns} emptyLabel={t('Нет записей')} rowId={row => row.id}
+  return <RecordBoard columnWidth={kanbanColumnWidth} label={board.name} columns={columns} emptyLabel={t('Нет записей')} rowId={row => row.id}
     moveLabel={row => row.title} onMove={relocate}
     automaticIndex={automatic ? (row, column) => column.records.filter(item => compare(item, row) < 0).length : undefined}
     onMoveColumn={(from, to) => {
@@ -129,6 +131,7 @@ export function Kanban({ board, variant, rows, filtered, change, replace, open, 
       let i = 0
       change({ lanes: board.lanes.map(lane => lane.hidden ? lane : visible[i++]) })
     }}>
-    {row => <Card row={row} board={board} open={() => open(row)} />}
+    {row => <Card row={row} board={board} open={() => open(row)} tags={tags} addTag={addTag}
+      update={patch => replace(rows.map(item => item.id === row.id ? { ...item, ...patch } : item))} />}
   </RecordBoard>
 }

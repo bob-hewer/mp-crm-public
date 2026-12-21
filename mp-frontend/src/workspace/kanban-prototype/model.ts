@@ -34,7 +34,7 @@ export type Board = {
   colorField: 'stage' | 'priority'
   limit: string
   personal: string
-  base: string[]
+  base?: object
   shared: boolean
   transitions: Transition[]
 }

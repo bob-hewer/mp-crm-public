@@ -5,7 +5,6 @@ import { ButtonControl } from '../../ui/ActionControls'
 import { CardSection } from '../../ui/card/CardSection'
 import { Alert, useNotification } from '../../ui/feedback/Feedback'
 import { FieldSet } from '../../ui/field-presentation'
-import { Choice } from '../BuilderFields'
 import type { Definition } from '../builder-model'
 import { PipelineDialog, type Selection } from '../PipelineDialog'
 import { graphIssue, readGraph, stageOptions, writeGraph, type Graph, type Stage } from '../pipeline-editor'
@@ -52,10 +51,11 @@ function demoQueries() {
   return client
 }
 
-export function PipelineRules({ board, change }: { board: Board; change: Edit }) {
+export function PipelineRules({ board, change, stage }: {
+  board: Board; change: Edit; stage?: { key: string; close: () => void }
+}) {
   const [client] = useState(demoQueries)
-  const [selected, select] = useState(() => board.lanes.find(lane => lane.id === 'work')?.id ?? board.lanes[0].id)
-  const [editing, edit] = useState<Selection>()
+  const [editing, edit] = useState<Selection | undefined>(stage && { type: 'stage', key: stage.key })
   const notify = useNotification()
   const pipe = usePipelineLabels(false)
   const graph: Graph = {
@@ -65,7 +65,6 @@ export function PipelineRules({ board, change }: { board: Board; change: Edit })
   const options = board.lanes.map(lane => ({ key: lane.id, label: lane.name, color: lane.color }))
   const definition = writeGraph({ fields: { ...fields, stage: { type: 'enum', settings: { label: t('Этап'), options } } } }, graph)
   const name = (key: string) => options.find(item => item.key === key)?.label ?? key
-  const current = graph.stages.find(stage => stage.key === selected) ?? graph.stages[0]
   const issue = graphIssue(graph)
   function apply(next: Definition) {
     const updated = readGraph(next)!
@@ -79,7 +78,14 @@ export function PipelineRules({ board, change }: { board: Board; change: Edit })
     })
     change({ lanes, transitions: updated.transitions })
   }
-  return <CardSection title={t('Этапы и переходы')} dark={false}>
+  const editor = editing && <QueryClientProvider client={client}>
+    <FieldSet usage="admin" locale="ru">
+      <PipelineDialog dark={false} object="Order" csrfToken="" editing={editing} definition={definition}
+        graph={graph} onChange={apply} close={stage?.close ?? (() => edit(undefined))} />
+    </FieldSet>
+  </QueryClientProvider>
+  if (stage) return editor
+  return <CardSection title={pipe.t('transitions')} dark={false}>
     <div className="grid gap-2 px-1 pt-1" onClickCapture={event => {
       if (event.target instanceof Element && event.target.closest('a[href^="/crm/workflows"]')) {
         event.preventDefault()
@@ -87,25 +93,14 @@ export function PipelineRules({ board, change }: { board: Board; change: Edit })
       }
     }}>
       {issue && <Alert dark={false} tone="warning" title={pipe.t(issue)} />}
-      <div className="grid grid-cols-2 items-end gap-2">
-        <Choice dark={false} label={t('Этап')} value={current.key} items={graph.stages.map(stage => stage.key)}
-          display={name} change={select} />
-        <ButtonControl label={pipe.t('editStage')} appearance={pipe.action}
-          onClick={() => edit({ type: 'stage', key: current.key })} />
-      </div>
       <div className="grid grid-cols-1 gap-1 @lg:grid-cols-2">
-        {graph.transitions.map(({ from, to }, index) => (from === current.key || to === current.key) &&
+        {graph.transitions.map(({ from, to }, index) =>
           <ButtonControl key={from + '>' + to} label={name(from) + ' → ' + name(to)} appearance={pipe.action}
             onClick={() => edit({ type: 'edge', index })} />)}
         <ButtonControl leading={<IconPlus />} label={pipe.t('addEdge')} appearance={pipe.action}
-          onClick={() => edit({ type: 'edge', from: current.key })} />
+          onClick={() => edit({ type: 'edge' })} />
       </div>
-      {editing && <QueryClientProvider client={client}>
-        <FieldSet usage="admin" locale="ru">
-          <PipelineDialog dark={false} object="Order" csrfToken="" editing={editing} definition={definition}
-            graph={graph} onChange={apply} close={() => edit(undefined)} />
-        </FieldSet>
-      </QueryClientProvider>}
+      {editor}
     </div>
   </CardSection>
 }
