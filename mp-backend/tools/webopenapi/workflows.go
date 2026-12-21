@@ -171,6 +171,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"headers": object(obj{
 			"Accept-Language": binding, "Content-Language": binding, "X-Correlation-ID": binding, "X-Request-ID": binding,
 		}),
+		"batchSize": obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "description": "Automatic JSON only. Send arrays of up to this many records from one launch, including a final array of one. Omit for one object per request."},
 		"rateLimit": object(obj{
 			"requests": obj{"type": "integer", "minimum": 1, "maximum": workflows.MaxRequestsPerPeriod},
 			"period":   enum("second", "minute", "hour"),
@@ -178,7 +179,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"timeoutSeconds": obj{"type": "integer", "minimum": 1, "maximum": workflows.MaxRequestSeconds},
 	})
 	httpOptions["description"] = "Signed subscriptions use POST, headers and at most 8 seconds. Direct requests require an administrator, a permitted origin, method and URL binding. Supply a path or a full URL at the same origin. Optional headerEntries bind each key and value separately. Direct requests allow at most 10 seconds and return status, contentType and body. Set rateLimit to space attempts evenly by destination. HTTP 429 defers delivery, including without a configured limit. " +
-		"Use bodyMode none for no body or raw with rawBody for unwrapped text. Single-record modes record, fields (with bodyFields) and changes (journal triggers only) send event, object, id, timestamp and data. Changes contain data.before and data.after. Omit bodyMode to bind JSON with body, with (signed) or bodyEntries (direct)."
+		"Use bodyMode none for no body or raw with rawBody for unwrapped text. Automatic modes record, fields (with bodyFields) and changes (journal triggers only) send event, object, id, timestamp and data. Changes contain data.before and data.after. Omit bodyMode to bind JSON with body, with (signed) or bodyEntries (direct)."
 	position := object(obj{"x": obj{"type": "number"}, "y": obj{"type": "number"}}, "x", "y")
 	selection := shared["RecordQuery"]["properties"].(obj)
 	query := object(obj{
@@ -293,7 +294,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	visibleRule["additional"] = object(obj{"active": flag, "origin": text, "keepURL": flag}, "active", "origin", "keepURL")
 	overview := object(obj{"id": ref("RecordId"), "revision": ref("RecordVersion"), "active": flag, "label": text, "object": text, "primaryDisabled": flag, "additionalActive": flag}, "id", "revision", "active", "label", "object")
 	attempt := object(obj{"at": obj{"type": "string", "format": "date-time"}, "status": obj{"type": "integer"}, "retryCount": obj{"type": "integer", "minimum": 0}}, "at", "retryCount")
-	delivery := object(obj{"nextAt": obj{"type": "string", "format": "date-time"}, "attempts": list(attempt), "id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled", "retrying", "waiting"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
+	delivery := object(obj{"nextAt": obj{"type": "string", "format": "date-time"}, "attempts": list(attempt), "id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled", "retrying", "waiting", "httpRecordTooLarge", "httpBatchChanged"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
 	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	return map[string]obj{
 		"PreviewOutgoing":       object(preview, "label", "object", "scope", "trigger", "active", "http"),

@@ -40,7 +40,7 @@ A human session with [`admin/outgoing`](ACL.md#file-and-administration-permissio
 }
 ```
 
-The primary address uses `http.origin` and `http.url`. Set `primaryDisabled` to true to pause just that recipient. The optional `additional` address has its own approved origin, URL and explicit `active` switch. Omit it on replacement to remove the address. Both recipients use the same method, timeout, headers, body and [rate setting](#address-rate-limits). The rule's `active` switch governs automatic and manual delivery to both. Directory rows include `primaryDisabled` when set and `additionalActive` when a second address exists.
+The primary address uses `http.origin` and `http.url`. Set `primaryDisabled` to true to pause just that recipient. The optional `additional` address has its own approved origin, URL and explicit `active` switch. Omit it on replacement to remove the address. Both recipients use the same method, timeout, headers, body, [batch size](#batch-delivery) and [rate setting](#address-rate-limits). The rule's `active` switch governs automatic and manual delivery to both. Directory rows include `primaryDisabled` when set and `additionalActive` when a second address exists.
 
 Use a literal path or a full URL at the chosen origin. The [rule service](../../mp-backend/internal/core/integrations/outgoing.go) encrypts the whole HTTP configuration with the [installation key](#recovery). It binds the ciphertext to the rule ID, revision, publisher and object. Saved settings omit the path, all header entries and custom bodies. On edit, keep the indicated `keepURL`, `keepHeaders` or `keepBody` flags to reuse the corresponding stored values. Omit a flag when supplying a replacement. An additional address has its own `keepURL` flag. Each saved URL stays bound to its slot and origin. Adding or replacing either URL requires supplying any private headers or custom body again, even when the new recipient starts disabled. Stale revisions return 409.
 
@@ -63,11 +63,11 @@ Choose **Add action** in the webhook list or select **Outgoing webhook** in **Wo
 }
 ```
 
-A record rule accepts a record or an explicit selection on its object. Both supply a single record to each request, including `context.id`, `context.version` and any selected fields. The automatic JSON envelope uses `event: "action"`. **Changes only** requires a journal event and cannot be used here. Object scope supplies no record. For a command independent of any object, set `scope` to `global` and `object` to `""` on both the rule and the action. Global buttons appear in the navigation rail and never inherit an open record.
+A record rule accepts a record or an explicit selection on its object. By default each request receives one record, including `context.id`, `context.version` and any selected fields. For a [batch](#batch-delivery), header bindings use the first record’s ID and version. The automatic JSON envelope uses `event: "action"`. **Changes only** requires a journal event and cannot be used here. Object scope supplies no record. For a command independent of any object, set `scope` to `global` and `object` to `""` on both the rule and the action. Global buttons appear in the navigation rail and never inherit an open record.
 
 Action-only rules can declare `parameters`. For instance, declare a required text input named `region` and include `{{input.region}}` in a custom body. A caller supplies `{"values":{"region":"north"}}`. For a manual launch `context.actor` identifies the caller. Before sending, the worker rechecks the publisher's rights and the caller's current access, including the API credential and input references.
 
-The [launch API](GO_WORKFLOWS.md#discover-and-invoke-actions) checks the placement, scopes, inputs and access to the entire selection before queuing any work. The [repository](../../mp-backend/internal/postgres/outgoing_actions.go) records one receipt and enqueues deliveries in selection order, one per record and enabled address, in the same transaction. Each address retains its own queue. Repeating the accepted request returns the same receipt, even after changing the action. The receipt identifies the command. Each individual delivery has its own idempotency key and appears in the rule's history.
+The [launch API](GO_WORKFLOWS.md#discover-and-invoke-actions) checks the placement, scopes, inputs and access to the entire selection before queuing any work. The [repository](../../mp-backend/internal/postgres/outgoing_actions.go) records one receipt and enqueues deliveries in selection order, one per record or batch and enabled address, in the same transaction. Each address retains its own queue. Repeating the accepted request returns the same receipt, even after changing the action. The receipt identifies the command. Each individual delivery has its own idempotency key and appears in the rule's history.
 
 ## Preview and test
 
@@ -108,6 +108,18 @@ In **Delivery history**, `retrying` indicates a failed request awaiting a probe.
 After success, the worker releases the accumulated backlog one delivery per second or slower if the configured quota requires it. A failed probe at or after one hour disables just that recipient and cancels its backlog. A changed publication fences any earlier in-flight failure. If the last enabled recipient fails, the same transaction disables the rule and updates the [administrator inboxes](GO_COLLABORATION.md#delivery-and-freshness). The server logs one error with the rule ID after commit. This does not create a task.
 
 In **Outgoing webhooks**, use **Restore** for a disabled address. If all recipients are off and the webhook is inactive, the command explicitly offers to enable it too. Restoration checks the current revision and permissions. It sends no probe and queues only future events. Use [Test](#preview-and-test) separately to check the remote endpoint.
+
+## Batch delivery
+
+For automatic JSON (`record`, `fields` or an eligible `changes` event), **Sending → Batch delivery** switches the body from one JSON object per request to an array. Omit `http.batchSize` for individual delivery. Set it to an integer between 1 and the [explicit selection limit](RECORDS.md#root-record-limit) of 200 to enable batches. Custom bodies retain the author’s format. Requests without a body have no batch setting.
+
+For example, use `"bodyMode": "fields", "bodyFields": ["name"], "batchSize": 10`. A selection of 21 records in a single [webhook action](#named-actions) or a selection-scoped [workflow](GO_WORKFLOWS.md#discover-and-invoke-actions) sends arrays of 10, 10 and 1 in selection order when the messages fit. Each independent event, single-record run or preview gets a one-element array. Separate launches never share a batch. Every attempted delivery consumes one [address quota](#address-rate-limits) slot when enabled.
+
+The [planner](../../mp-backend/internal/postgres/workflow_http.go) measures the complete selection before the first send, including encoded strings, commas and brackets. It closes a batch early when the next record would exceed 100,000 bytes for a direct request or 4 MiB for a signed step. If one record cannot fit, the webhook action rejects preview and launch with HTTP 413 (`HTTP_RECORD_TOO_LARGE` in v1). A workflow fails at the step with `httpRecordTooLarge` in history. Reduce the fields sent. The delivery worker checks the limit again before each request.
+
+The [webhook queue](../../mp-backend/internal/postgres/outgoing_actions.go) fixes each batch’s record IDs. A workflow saves the boundaries in its private frame and advances the step iteration only after a response. A direct step exposes the last response to the next step. The ordinary [response policy](#direct-workflow-requests) applies to each request. A transport retry, a quota wait or a worker restart preserves the pending batch and its key. Acknowledged batches stay complete.
+
+Before network I/O the worker records a digest of the encoded batch in its private checkpoint or frame. Each retry checks live permissions and reconstructs that same ordered array. If the authorized body has changed, the worker stops retrying that delivery and reports `httpBatchChanged` in history. A lost response can mean the recipient already processed the original request. Check its outcome there before starting a new launch. No payload, digest, private path or header appears in delivery history.
 
 ## Address rate limits
 
@@ -173,7 +185,7 @@ A workflow may reference a subscription UUID as its fixed outbound destination. 
 
 ## Workflow request bodies
 
-Signed deliveries and [direct requests](#direct-workflow-requests) share the [body editor](../../mp-frontend/src/workspace/WorkflowRequest.tsx). Choose the body independently of the trigger’s watched fields. A launch without a single record can send a custom body or no body.
+Signed deliveries and [direct requests](#direct-workflow-requests) share the [body editor](../../mp-frontend/src/workspace/WorkflowRequest.tsx). Choose the body independently of the trigger’s watched fields. A launch without records can send a custom body or no body. Record selections also support automatic JSON and [batch delivery](#batch-delivery).
 
 | `http.bodyMode` | Body |
 | --- | --- |

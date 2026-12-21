@@ -643,6 +643,8 @@ func Failure(err error) Problem {
 	switch {
 	case errors.As(err, &issue):
 		return Problem{Status: 400, Code: "INVALID_RECORD", Message: "Invalid workflow input.", Workflow: issue}
+	case errors.Is(err, workflows.ErrHTTPRecordTooLarge):
+		return Problem{Status: 413, Code: "HTTP_RECORD_TOO_LARGE", Message: "The record exceeds the HTTP request size limit. Select fewer fields."}
 	case errors.Is(err, records.ErrQueryTooLarge):
 		return Problem{Status: 413, Code: "QUERY_ROW_TOO_LARGE", Message: "The query result exceeds a size limit."}
 	case errors.Is(err, errTooLarge):

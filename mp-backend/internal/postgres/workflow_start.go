@@ -159,11 +159,12 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			}
 		}
 		var rule integrations.OutgoingRule
+		var pub outgoingPublication
 		var d process
 		var err error
 		if outgoingID != "" {
 			if version == 0 {
-				rule, _, err = r.loadOutgoing(t, outgoingID, false)
+				rule, pub, err = r.loadOutgoing(t, outgoingID, false)
 				if err != nil {
 					return err
 				}
@@ -239,11 +240,11 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			selection = rows
 			f.Put("context.ids", "uuid[]", input.IDs)
 		}
-		if outgoingID != "" && version == 0 && len(rule.HTTP.BodyFields) > 0 {
-			for _, row := range selection {
-				if err := t.checkOutgoingRecord(records.Ref{Object: d.Object, ID: row.ID}, "action", rule); err != nil {
-					return err
-				}
+		var ends []int
+		if outgoingID != "" && version == 0 && len(selection) > 0 {
+			ends, err = t.outgoingActionBatches(rule, pub.actor, selection)
+			if err != nil {
+				return err
 			}
 		}
 		if settings != nil {
@@ -265,7 +266,7 @@ func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal
 			return nil
 		}
 		if outgoingID != "" {
-			out, err = t.beginOutgoingAction(rule, *settings, f, selection, request, fp[:])
+			out, err = t.beginOutgoingAction(rule, *settings, f, selection, ends, request, fp[:])
 			return err
 		}
 		out, err = t.beginProcess(d, f, launch{Action: settings, Cause: mode, Key: request, Fingerprint: fp[:]})
