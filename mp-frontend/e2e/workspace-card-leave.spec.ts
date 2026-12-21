@@ -19,7 +19,9 @@ const many = { ...one, type: 'relation_many', multiple: true, relation: 'many', 
   { key: 'peopleNames', role: 'name', kind: 'json', sortable: false },
 ] }
 
-async function openOrders(page: Page, mode: 'table' | 'list' | 'dialog' = 'table') {
+type Mode = 'table' | 'list' | 'dialog'
+
+async function showOrders(page: Page, mode: Mode = 'table') {
   const first = { id, version: 1, values: {
     name: 'First', stage: 'new', ownerId: person, ownerName: 'Alex',
     people: [{ id: person, name: 'Alex', canOpen: true }],
@@ -69,12 +71,9 @@ async function openOrders(page: Page, mode: 'table' | 'list' | 'dialog' = 'table
   const row = (name: string) => page.locator(mode === 'list' ? 'li[data-record] [data-record-title]' : 'table a')
     .filter({ hasText: name })
   await expect(row('First')).toBeVisible()
-  await row('First').click()
   const card = page.getByRole(mode === 'dialog' ? 'dialog' : 'region', { name: 'Record', exact: true })
   const title = card.getByRole('textbox', { name: 'Subject' })
   const close = page.locator('[data-card-canvas] > header button[aria-label=Close]')
-  await expect(title).toHaveValue('First')
-  if (mode !== 'dialog') await expect(page.locator('[data-record-panel]')).toHaveCSS('transform', 'none')
   return { card, title, close, row, first, next, hideSecond() {
     rows.splice(1, 1)
     refresh()
@@ -83,6 +82,39 @@ async function openOrders(page: Page, mode: 'table' | 'list' | 'dialog' = 'table
     refresh()
   } }
 }
+
+async function openOrders(page: Page, mode: Mode = 'table') {
+  const orders = await showOrders(page, mode)
+  await orders.row('First').click()
+  await expect(orders.title).toHaveValue('First')
+  if (mode !== 'dialog') await expect(page.locator('[data-record-panel]')).toHaveCSS('transform', 'none')
+  return orders
+}
+
+test('switches table records in place during the opening transition', async ({ page }) => {
+  const { row, title } = await showOrders(page)
+  // Activate the next row in the same browser turn as the first click,
+  // before the router can finish the transition on a fast machine.
+  await row('Second').evaluate((link: HTMLAnchorElement) => {
+    document.addEventListener('click', () => queueMicrotask(() => link.click()), { once: true })
+  })
+  await row('First').click()
+  await expect(page).toHaveURL('/crm/Order/record/' + second)
+  await expect(title).toHaveValue('Second')
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/Order')
+})
+
+test('switching rows keeps the return destination of a direct record URL', async ({ page }) => {
+  const { row, title } = await showOrders(page)
+  await page.goto('/crm/Order/record/' + id)
+  await expect(title).toHaveValue('First')
+  await row('Second').click()
+  await expect(title).toHaveValue('Second')
+  await expect(page).toHaveURL('/crm/Order/record/' + second)
+  await page.goBack()
+  await expect(page).toHaveURL('/crm/Order')
+})
 
 const edits = {
   title: { version: 1, values: { name: 'Updated' } },
@@ -226,6 +258,8 @@ for (const [status, message] of [
     await expect(card.locator('[data-card-title] [data-field-help=issue]')).toHaveCount(0)
     await expect(page).toHaveURL('/crm/Order/record/' + id)
     expect(changes).toHaveLength(2)
+    await page.goBack()
+    await expect(page).toHaveURL('/crm/Order')
   })
 }
 
@@ -252,8 +286,13 @@ for (const destination of ['dialog', 'neighbor', 'suggestion'] as const) {
     } finally {
       release()
     }
-    if (destination === 'dialog') await expect(card).toBeHidden()
-    else {
+    if (destination === 'dialog') {
+      await expect(card).toBeHidden()
+      await expect(page).toHaveURL('/crm/Order')
+      await page.goForward()
+      await expect(page).toHaveURL('/crm/Order/record/' + id)
+      await expect(card).toBeVisible()
+    } else {
       await expect(page).toHaveURL('/crm/Order/record/' + second)
       if (destination === 'suggestion') {
         await page.goBack()
