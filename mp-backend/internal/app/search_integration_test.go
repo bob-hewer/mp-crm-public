@@ -93,7 +93,7 @@ func testSearchContacts(t *testing.T, web, public recordHTTPFixture) {
 	var row records.Row
 	web.call("POST", web.recordsPath(object), body{"values": body{
 		"name": "Cloud supply", "phone": "+12025550129", "mail": "hello@example.test", "site": "https://shop.example.test/items",
-		"phones": []string{"+12025550130", "+74951234567"}, "mails": []string{"first@example.test", "new@example.test", "news@example.test"},
+		"phones": []string{"+12025550130", "+74951234567"}, "mails": []string{"first@example.test", "new@example.test", "new@another.test"},
 		"sites":      []string{"https://first.example.test", "https://store.example.test/store"},
 		"officeKind": "email", "officeValue": "office@example.test", "officeLabel": "Unlisted",
 		"contacts": []body{{"kind": "url", "value": "https://vendor.example.test", "label": "Vendor"},
@@ -137,13 +137,19 @@ func testSearchContacts(t *testing.T, web, public recordHTTPFixture) {
 	web.call("POST", "/api/web/search", body{"group": "all", "search": "hello", "phone": "+74951234567"}, 400, nil)
 	check("20 7946 0123", 1, &records.SearchSnippet{Before: "+44", Match: "2079460123"})
 	check("HELLO@", 1, &records.SearchSnippet{Match: "hello@", After: "example.test"})
-	check("NEW", 1, &records.SearchSnippet{Match: "new", After: "@example.test"})
+	check("NEW@", 1, &records.SearchSnippet{Match: "new@", After: "example.test"})
 	check("office@", 1, &records.SearchSnippet{Match: "office@", After: "example.test"})
 	check("SHOP.Example", 1, &records.SearchSnippet{Before: "https://", Match: "shop.example", After: ".test/items"})
 	check("Store", 1, &records.SearchSnippet{Before: "https://", Match: "store", After: ".example.test/store"})
 	check("ref-00042z", 1, &records.SearchSnippet{Match: "REF-00042Z"})
+	// Other objects can legitimately have titles such as "Phone". Scope
+	// these negatives to the object whose stored contact JSON is under test.
 	for _, term := range []string{"Unlisted", "phone", "label", "first@example.testnew", "ref00042", "tel5550129"} {
-		check(term, 0, nil)
+		var result records.SearchPage
+		web.call("POST", "/api/web/search", body{"group": "records", "object": object, "search": term}, 200, &result)
+		if result.Totals == nil || result.Totals.Records != 0 || len(result.Items) != 0 {
+			t.Fatalf("unexpected supplier match %q: %+v", term, result)
+		}
 	}
 	var page records.SearchPage
 	public.call("POST", "/api/v1/search", body{"search": "REF-00042Z"}, 200, &page)
