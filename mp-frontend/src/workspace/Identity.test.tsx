@@ -4,7 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
-import { IdentityActions } from './Identity'
+import { useIdentityGroup } from './Identity'
 import type { FieldSummary, Grant } from './builder-model'
 
 const id = '1c575f49-85c3-493f-9539-f04e01f3cbaf'
@@ -52,9 +52,15 @@ function mount(object: 'Role' | 'Group' | 'User', respond: (url: string, init: R
   vi.stubGlobal('fetch', calls)
   const client = new QueryClient()
   client.setQueryData(['web', 'iam', 'auth'], { subjectId: subject })
+  function IdentityActions() {
+    const { dialog, group: buttons } = useIdentityGroup({
+      dark: false, csrfToken: 'csrf', disabled: false, ...rights,
+      schema: { object, revision, fields: {}, maxHops: 1 }, row: object === 'Role' ? selectedRole : object === 'Group' ? group : user,
+    })
+    return <>{buttons?.control}{dialog}</>
+  }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
-    <IdentityActions dark={false} csrfToken="csrf" disabled={false} {...rights}
-      schema={{ object, revision, fields: {}, maxHops: 1 }} row={object === 'Role' ? selectedRole : object === 'Group' ? group : user} />
+    <IdentityActions />
   </QueryClientProvider></I18nProvider>)
   return Object.assign(calls, { client })
 }
