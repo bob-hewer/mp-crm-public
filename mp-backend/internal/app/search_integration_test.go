@@ -6,6 +6,15 @@ import (
 	"mpcrm/internal/core/records"
 )
 
+func TestSearchFieldsThroughBrowserAndPublicAPI(t *testing.T) {
+	web := newRecordTestServer(t).web
+	public, key := web.issueRecordKey()
+	web.call("POST", web.recordsPath("Role"), graphOperatorRole(key.UserID), 201, nil)
+	web.grantGraphModules()
+	t.Run("search documents", func(t *testing.T) { testSearchDocuments(t, web, public) })
+	t.Run("search contacts", func(t *testing.T) { testSearchContacts(t, web, public) })
+}
+
 func testSearchDocuments(t *testing.T, web, public recordHTTPFixture) {
 	web.T, public.T = t, t
 	web.idempotencyKey, public.idempotencyKey = "", ""
@@ -53,6 +62,7 @@ func testSearchDocuments(t *testing.T, web, public recordHTTPFixture) {
 	for _, hidden := range []string{id, "hiddentarget", "paragraph", "Othernote"} {
 		search(hidden, nil)
 	}
+	public.get(object, meeting.ID)
 	var page records.SearchPage
 	public.call("POST", "/api/v1/search", body{"search": "duediligence"}, 200, &page)
 	if len(page.Items) != 0 {
@@ -151,6 +161,7 @@ func testSearchContacts(t *testing.T, web, public recordHTTPFixture) {
 			t.Fatalf("unexpected supplier match %q: %+v", term, result)
 		}
 	}
+	public.get(object, row.ID)
 	var page records.SearchPage
 	public.call("POST", "/api/v1/search", body{"search": "REF-00042Z"}, 200, &page)
 	if len(page.Items) != 0 {
