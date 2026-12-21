@@ -438,7 +438,7 @@ function useRowActions(props: Props) {
           onClick: () => props.open(id) }, ...props.directory(row))
       }
       if (props.canDelete && allowed.includes('delete')) {
-        commands.push({ id: 'delete', label: t('delete'), icon: <IconTrash />, onClick: () => confirm(row) })
+        commands.push({ id: 'delete', label: t('delete'), tone: 'danger', icon: <IconTrash />, onClick: () => confirm(row) })
       }
       if (!loading && !commands.length) {
         const info = rights.isError ? problem(rights.error) :

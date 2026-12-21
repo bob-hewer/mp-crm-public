@@ -270,7 +270,7 @@ export function CardComments({ t, dark, date, people, messages, composer, onJump
                 }} />
               {message.edit && <ButtonControl label={t('editComment')} iconOnly appearance={action} disabled={busy}
                 leading={<IconPencil />} onClick={message.edit} />}
-              {message.remove && <ButtonControl label={t('deleteComment')} iconOnly appearance={action} disabled={busy}
+              {message.remove && <ButtonControl label={t('deleteComment')} iconOnly appearance={{ ...action, tone: 'danger' }} disabled={busy}
                 leading={<IconTrash />} onClick={message.remove} />}
             </div>}
           </article>

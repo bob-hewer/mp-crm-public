@@ -250,8 +250,8 @@ function FilterEditor({ dark, csrfToken, value, active = [], onApply, baseFilter
     const fx = !deterministic && draft.kind === 'rule' && allowFx(draft.attr, draft.op)
     const result = draft.kind === 'rule' && draft.attr.kind === 'integer' ? 'decimal' : draft.kind === 'rule' ? draft.attr.kind : ''
     const formulas = catalog.formulas(fieldText('formula'), result)
-    const removeAction = !readOnly && remove && <ButtonControl label={f(draft.kind === 'group' ? 'removeGroup' : 'remove')} appearance={dialogSecondary(dark)} iconOnly
-      leading={<IconTrash />} onClick={remove} />
+    const removeAction = !readOnly && remove && <ButtonControl label={f(draft.kind === 'group' ? 'removeGroup' : 'remove')} iconOnly
+      appearance={{ ...dialogSecondary(dark), tone: 'danger' }} leading={<IconTrash />} onClick={remove} />
     const left = draft.kind === 'rule' && draft.leftFx ? expressions :
       draft.kind === 'rule' && draft.attr.linked && !fields.has(draft.attr.key) ? [entry(draft.attr), ...references] : references
     return <div key={draft.id} role={draft.kind === 'group' ? 'group' : undefined}

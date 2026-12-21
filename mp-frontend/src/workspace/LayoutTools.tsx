@@ -516,7 +516,7 @@ export function LayoutTools(props: LayoutToolsProps) {
                     return { tab: target, group: dest.groups.length - 1 }
                   })}>{title}</Menu.Item>)}
               </Submenu>}
-              {(special !== 'ordinary' || sections(tab).length > 1) && <Menu.Item className={row} onClick={() => {
+              {(special !== 'ordinary' || sections(tab).length > 1) && <Menu.Item className={row + ' text-danger'} onClick={() => {
                 if (table) onApply(removeRelationSection(layout, { tab: index, group: g, section: s }), index)
                 else edit((_, page) => {
                   if (sections(page).length > 1) removeSection(page, s)
@@ -537,7 +537,7 @@ export function LayoutTools(props: LayoutToolsProps) {
                 {destinations.map(to => <Menu.Item key={to.tab + '.' + to.section} className={row}
                   onClick={() => edit(next => transferWidget(next, location, to.tab, to.section))}>{to.caption}</Menu.Item>)}
               </Submenu>}
-              <Menu.Item className={row} onClick={() => edit((_, page) => removeGroup(page, g))}>
+              <Menu.Item className={row + ' text-danger'} onClick={() => edit((_, page) => removeGroup(page, g))}>
                 <IconTrash aria-hidden className="size-icon-sm" />{t('removeWidget')}
               </Menu.Item>
             </>}

@@ -95,12 +95,14 @@ it('uses the group width and tone while allowing a button to opt into its own co
       <InputControl appearance={appearance} label="Value" />
       <ButtonControl appearance={appearance} label="Add" />
       <ButtonControl appearance={{ ...appearance, tone: 'accent', variant: 'solid' }} label="Apply" />
+      <ButtonControl appearance={{ ...appearance, tone: 'danger', variant: 'ghost' }} label="Delete" />
     </ControlGroup>,
   )
   const group = within(screen.getByRole('group', { name: 'Amount' }))
   expect(group.getByRole('textbox')).toHaveClass('w-segment')
   const accent = (name: string) => group.getByRole('button', { name }).style.getPropertyValue('--color-accent')
   expect(accent('Add')).toBe('var(--color-content)')
+  expect(accent('Delete')).toBe('var(--color-danger)')
   expect(accent('Apply')).toBe('var(--color-control-accent, var(--color-blue-500))')
 })
 

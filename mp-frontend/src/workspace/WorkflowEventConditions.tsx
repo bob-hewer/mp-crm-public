@@ -37,7 +37,7 @@ export function WorkflowEventConditions({ value, combined, change, ...context }:
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold">{title}</h3>
           {(combined || rows.length > 1) && <ButtonControl label={w('removeCondition') + ' ' + (index + 1)}
-            appearance={{ ...action, variant: 'ghost' }} iconOnly leading={<IconTrash />}
+            appearance={{ ...action, variant: 'ghost', tone: 'danger' }} iconOnly leading={<IconTrash />}
             onClick={() => rows.length === 1 ? change(sources) : replace(rows.filter((_, i) => i !== index))} />}
         </div>
         <div className={inspectorGrid}>{controls}</div>

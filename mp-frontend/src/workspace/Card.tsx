@@ -491,7 +491,7 @@ function CardSession(props: Props & {
         {...disabled || picker.choices.length < 2 ? { locked: true } : { onChange: key =>
           leaveLayout(() => picker.select(key, { id, revision: current.revision, edits, previews })) }} />}
       {save.isSuccess && save.variables === 'draft' && <span role="status" className="text-sm text-muted">{t('saved')}</span>}
-      <CardHeaderButton dark={dark} label={t('discard')} icon={<IconTrash />}
+      <CardHeaderButton dark={dark} label={t('discard')} tone="danger" icon={<IconTrash />}
         onClick={blocked ? undefined : () => leaveLayout(() => confirmDiscard(true))} />
       <CardHeaderButton dark={dark} label={t('draft')} icon={<IconDeviceFloppy />}
         onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
@@ -578,7 +578,7 @@ function CardSession(props: Props & {
     {rebooking.dialog}
     {departure && <MessageDialog open tone="warning" dark={dark} title={t('unsaved')} onClose={() => confirmLeave(undefined)}
       confirm={{ label: t('leave'), onClick: () => { confirmLeave(undefined); if (!blocked) departure() } }} cancelLabel={t('cancel')} />}
-    {draft && current && <MessageDialog open={discard} tone="warning" dark={dark} title={t('discardCheck')} onClose={() => confirmDiscard(false)}
+    {draft && current && <MessageDialog open={discard} tone="error" dark={dark} title={t('discardCheck')} onClose={() => confirmDiscard(false)}
       confirm={{ label: t('discard'), onClick: () => { confirmDiscard(false); save.mutate('discard') } }} cancelLabel={t('cancel')} />}
   </RecordCard>
 }

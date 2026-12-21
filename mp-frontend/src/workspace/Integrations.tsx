@@ -254,7 +254,7 @@ function Webhooks({ dark, csrfToken, item, close, editable }: Props & {
     actions={!editable ? undefined : reveal ? <CopyValue dark={dark} data={reveal} /> : adding || remove ? <>
       <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')}
         onClick={() => { add(false); confirm(undefined); save.reset() }} />
-      <ButtonControl appearance={primary} label={text(remove ? 'unsubscribe' : 'newWebhook')}
+      <ButtonControl appearance={remove ? { ...primary, tone: 'danger' } : primary} label={text(remove ? 'unsubscribe' : 'newWebhook')}
         disabled={!remove && !valid} onClick={() => save.mutate()} />
     </> : <ButtonControl appearance={primary} label={text('newWebhook')}
       disabled={!choices.length || !result.isSuccess || result.data.items.length >= 64} onClick={() => add(true)} />}>
@@ -278,7 +278,7 @@ function Webhooks({ dark, csrfToken, item, close, editable }: Props & {
               <p>{entry.origin}</p>
               <p>{entry.object} · {entry.actions.map(actionName).join(', ')}</p>
               <p className="text-sm text-muted">{entry.id}</p>
-              {editable && <ButtonControl label={text('unsubscribe')} appearance={action} onClick={() => confirm(entry)} />}
+              {editable && <ButtonControl label={text('unsubscribe')} appearance={{ ...action, tone: 'danger' }} onClick={() => confirm(entry)} />}
             </div>}
           </RecordList>}
         </>}

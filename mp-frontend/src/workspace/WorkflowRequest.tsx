@@ -82,7 +82,7 @@ function SignedRequest(props: Props) {
         <BindingField dark={dark} label={name} value={value}
           change={entry => update({ headers: { ...headers, [name]: entry } })} />
       </div>
-      <ButtonControl label={w('remove') + ' ' + name} appearance={action} iconOnly leading={<IconTrash />}
+      <ButtonControl label={w('remove') + ' ' + name} appearance={{ ...action, tone: 'danger' }} iconOnly leading={<IconTrash />}
         onClick={() => {
           const next = { ...headers }
           delete next[name]
@@ -111,7 +111,7 @@ function RequestEntries({ dark, entries, headers, change }: {
           ? <BindingField dark={dark} label={valueLabel} value={value} change={value => update(i, { value })} kind="text" />
           : <TypedBinding dark={dark} label={valueLabel} value={value} change={value => update(i, { value })} />}
       </div>
-      <ButtonControl label={w('remove') + ' ' + keyLabel + ' ' + (i + 1)} appearance={action}
+      <ButtonControl label={w('remove') + ' ' + keyLabel + ' ' + (i + 1)} appearance={{ ...action, tone: 'danger' }}
         leading={<IconTrash />} iconOnly onClick={() => change(entries.filter((_, n) => n !== i))} />
     </div>)}
     {entries.length < (headers ? 20 : 100) &&

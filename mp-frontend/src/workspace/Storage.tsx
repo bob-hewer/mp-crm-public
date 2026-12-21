@@ -403,7 +403,7 @@ function ConnectionRow({ dark, item, assignments, duplicate, busy, rotate, remov
     <div className="flex flex-wrap items-center gap-1 @max-[32rem]:basis-full">
       <ButtonControl label={s('check')} appearance={action} disabled={check.isFetching} onClick={() => void check.refetch()} />
       {rotate && item.type !== 'local' && <ButtonControl label={s('rotate')} appearance={action} onClick={rotate} />}
-      {remove && item.id !== 'local' && <ButtonControl label={s('remove')} appearance={{ ...action, tone: buttonTone(dark, 'red') }}
+      {remove && item.id !== 'local' && <ButtonControl label={s('remove')} appearance={{ ...action, tone: 'danger' }}
         disabled={busy || uses.length > 0} onClick={remove} />}
     </div>
   </div>

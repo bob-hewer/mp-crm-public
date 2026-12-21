@@ -288,10 +288,10 @@ export function CardTitleControl({ control, value, onChange }: {
     autoRows={2} placeholder={control.label} value={value} onValueChange={text => onChange(text.replace(/[\r\n]+/g, ' '))} />
 }
 
-export function CardHeaderButton({ dark, label, icon, onClick, pending }: {
-  dark: boolean; label: string; icon: ReactNode; onClick?: () => void; pending?: boolean
+export function CardHeaderButton({ dark, label, icon, onClick, pending, tone = 'content' }: {
+  dark: boolean; label: string; icon: ReactNode; onClick?: () => void; pending?: boolean; tone?: 'content' | 'danger'
 }) {
-  const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' } as const
+  const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone } as const
   return <Hint content={label} placement={{ side: 'bottom' }} trigger={
     <ButtonControl label={label} appearance={appearance} iconOnly leading={icon} focusableWhenDisabled disabled={!onClick || pending}
       className={pending && onClick ? 'data-disabled:opacity-100!' : undefined} onClick={onClick} />

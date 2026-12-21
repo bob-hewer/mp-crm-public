@@ -63,7 +63,7 @@ export function BuilderIndexes({ dark, item, draft, update }: {
       <CrmValue widthUnits="full" fieldType="text" label={b('indexedField')} value={labels[index.field] ?? index.field} framed />
       {(['unique', 'dedup'] as const).map(flag => <Toggle key={flag} dark={dark} label={b(flag)} checked={!!index[flag]}
         change={enabled => save(singles.map((v, j) => i === j ? { ...v, [flag]: enabled } : v), groups)} />)}
-      <ButtonControl label={b('removeIndex') + ' · ' + index.field} appearance={action} iconOnly leading={<IconTrash />}
+      <ButtonControl label={b('removeIndex') + ' · ' + index.field} appearance={{ ...action, tone: 'danger' }} iconOnly leading={<IconTrash />}
         onClick={() => save(singles.filter((_, j) => j !== i), groups)} />
     </div>)}
     {available.length > 0 && <div className="grid items-end gap-2 sm:grid-cols-[1fr_auto]">
@@ -85,7 +85,7 @@ export function BuilderIndexes({ dark, item, draft, update }: {
               ? save(singles, groups.map((v, j) => i === j ? { ...v, fields: next } : v))
               : choose(next)} />}
         </CrmField>
-        {group ? <ButtonControl label={b('removeIndex') + ' · ' + (i + 1)} appearance={action}
+        {group ? <ButtonControl label={b('removeIndex') + ' · ' + (i + 1)} appearance={{ ...action, tone: 'danger' }}
           leading={<IconTrash />} iconOnly onClick={() => save(singles, groups.filter((_, j) => i !== j))} /> :
           <ButtonControl label={b('addGroup')} appearance={action} leading={<IconPlus />} disabled={invalid(members)}
             onClick={() => { save(singles, [...groups, { fields: members, unique: true }]); choose([]) }} />}

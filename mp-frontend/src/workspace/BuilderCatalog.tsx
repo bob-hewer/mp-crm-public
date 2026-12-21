@@ -90,7 +90,7 @@ export function BuilderCatalog({ dark, objects, select, canManage, transfer, arc
         <ButtonControl label={command + ' · ' + caption(row)} iconOnly appearance={appearance}
           leading={tab === 'archived' ? <IconArchiveRestore /> : <IconArchive />} onClick={() => archive(row.key)} />} />}
       {remove && canDelete(row) && <Hint content={b('deleteObject')} trigger={
-        <ButtonControl label={b('deleteObject') + ' · ' + caption(row)} iconOnly appearance={appearance}
+        <ButtonControl label={b('deleteObject') + ' · ' + caption(row)} iconOnly appearance={{ ...appearance, tone: 'danger' }}
           leading={<IconTrash />} onClick={() => remove(row.key)} />} />}
     </div>
   }

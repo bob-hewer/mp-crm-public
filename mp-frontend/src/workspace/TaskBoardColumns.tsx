@@ -140,7 +140,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id }: Screen
         </footer>
       </form>
     </Modal>}
-    {removing && <MessageDialog open dark={dark} tone="warning" title={b('confirmDeleteColumn')}
+    {removing && <MessageDialog open dark={dark} tone="error" title={b('confirmDeleteColumn')}
       description={rows.length === 1 ? b('lastColumn') : choices.get(removing.id)?.label}
       onClose={() => { if (!busy) ask(undefined) }} cancelLabel={t('cancel')}
       confirm={{ label: b('deleteColumn'), onClick: () => {

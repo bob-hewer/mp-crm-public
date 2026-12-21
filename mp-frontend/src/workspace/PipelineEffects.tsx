@@ -56,7 +56,7 @@ export function PipelineEffects({ dark, object, csrfToken, definition, graph, sc
                 if (selected && selected !== effect.kind) update({ field: effect.field, kind: selected })
               }} />
           </div>
-          <ButtonControl appearance={action} label={t('remove')} iconOnly leading={<IconTrash />}
+          <ButtonControl appearance={{ ...action, tone: 'danger' }} label={t('remove')} iconOnly leading={<IconTrash />}
             onClick={() => change(effects.filter(item => item.id !== id))} />
         </div>
         {effect.kind === 'set' && effect.field && <EffectValue key={effect.field} dark={dark} object={object} csrfToken={csrfToken}
