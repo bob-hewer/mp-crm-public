@@ -121,6 +121,7 @@ export function BoardSettings(props: Props) {
   const active = operations && operations.includes(total.op) ? total : undefined
   const names = Object.fromEntries(groups.flatMap(group => group.value === null ? [] : [[group.value, group.label]]))
   const selected = options.createInOptions?.filter(value => creation.includes(value)) ?? []
+  const fields = <div className="min-w-0 self-end">{props.fields}</div>
   return <SettingsDialog title={t('viewSettings')} dark={dark} onClose={props.close} {...status}>
     <div className="grid min-w-0 grid-cols-1 items-start gap-2.5 @lg:grid-cols-2">
       {props.grouping}
@@ -133,8 +134,8 @@ export function BoardSettings(props: Props) {
           emptyLabel={t('empty')} removeLabel={t('remove')}
           onValueChange={createInOptions => updateSettings({ groupBy, createInOptions })} />}
       </CrmField>}
-      <div className="min-w-0 self-end">{props.fields}</div>
-      {!!totals.length && <>
+      {!!props.grouping && fields}
+      {!!totals.length && <div className="grid min-w-0 grid-cols-1 items-start gap-2.5 @lg:col-span-2 @lg:grid-cols-2">
         <Choice dark={dark} label={t('columnTotal')} items={['$none', ...totals]} value={active?.field ?? '$none'}
           display={key => key === '$none' ? t('total.none') : label(key, schema.fields[key])}
           change={field => {
@@ -146,12 +147,13 @@ export function BoardSettings(props: Props) {
             const op = operations && operations.find(item => item === value)
             if (active && op) updateSettings({ boardTotal: { ...active, op } })
           }} />
-      </>}
+      </div>}
     </div>
     <ColorControls dark={dark} schema={schema} views={props.colorViews ?? []} stage={props.stage}
       initial={options.boardColors} change={boardColors => updateSettings({ boardColors })} />
     {!!props.displayError && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(props.displayError)} />}
     <SourceGuard value={report}>{props.source}</SourceGuard>
+    {!props.grouping && fields}
     {!!groups.length && <VisibleLanes {...props} />}
   </SettingsDialog>
 }

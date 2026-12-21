@@ -29,7 +29,7 @@ import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { TaskBoardLimits } from './TaskBoardLimits'
 import { useBoardColumns } from './TaskBoardColumns'
 import type { WeekStart } from './task-lists'
-import { automaticSlot, boardCardFields, boardFields, boardPreset, boardTerms, insertedLane, lanes, type ColumnSide, type Criteria, type Lane } from './board-model'
+import { automaticSlot, boardCardFields, boardFields, boardPreset, boardSort, boardTerms, insertedLane, lanes, type ColumnSide, type Criteria, type Lane } from './board-model'
 import { combineFilter } from './filter-model'
 import { maxBoardLanes, useRecordImage, type ViewSettings } from './record-view-settings'
 import { BoardSettings, hiddenLanes, reorderedLanes } from './BoardSettings'
@@ -136,9 +136,7 @@ function ListBoards(props: Props) {
         .map(name => client.invalidateQueries({ queryKey: ['crm', name] })))
     },
   })
-  const writable = active && rights.data?.some(row =>
-    row.id === active.id && row.version === active.version && row.actions.includes('update'))
-  const setup = useBoardColumns({ ...props, id, writableBoard: writable ? active : undefined })
+  const setup = useBoardColumns({ ...props, id, writableBoard: grant?.actions.includes('update') ? active : undefined })
   const editor = useTaskEditor({ dark, csrfToken })
   const settings = useMutation({
     ...quiet,
@@ -289,14 +287,17 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   const automatic = !!id && options?.boardOrder === 'automatic'
   const sort = automatic ? props.order ?? [] : undefined
   const terms = boardTerms(schema, sort)
-  const projection = [...grouping ? taskGroupingProjection(schema, grouping) : [], ...cardFields, ...decoration.fields, ...terms.map(term => term.key)]
+  // A board-specific sort field may be outside the list backlog's scope.
+  const freeSort = automatic ? boardSort(freeSchema, sort, undefined) ?? [] : undefined
+  const projection = [...grouping ? taskGroupingProjection(schema, grouping) : [], ...cardFields,
+    ...decoration.fields, ...terms.map(term => term.key)]
   const total = useBoardTotal(schema, options?.boardTotal, dark)
   const freeTotal = useBoardTotal(freeSchema, options?.boardTotal, dark)
   const ready = !related.loading && !image.pending
   const tasks = useTaskBoardPages({ ...props, schema: related.schema }, id, ready && !setup?.loading,
     groupBy, projection, total?.measure, image.available, sort)
   const free = useTaskBoardPages({ ...props, schema: freeSchema }, 'none', backlog && expanded && ready, 'board',
-    projection, freeTotal?.measure, image.available, sort)
+    projection, freeTotal?.measure, image.available, freeSort)
   const assigned = tasks.current?.items ?? []
   const unassigned = free.current?.items ?? []
   const item = catalog.find(entry => entry.object === 'Task')
@@ -512,7 +513,8 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
     [...backlog && stagePreset() ? ['none'] : [], ...stages.flatMap(stage => stage.value && stagePreset(stage) ? [stage.value] : [])]
   const settings = props.settingsOpen && <BoardSettings dark={dark} schema={schema} options={options ?? {}}
     source={props.boardSource} groupBy={groupBy} groups={all} fixedOrder={fixedOrder} grouping={props.groupingControl} order={!!id}
-    creation={creation.length <= 1000 ? creation : []} stage={setup?.custom ? label('stage', schema.fields.stage) : undefined} colorViews={props.colorViews} displayError={props.displayError}
+    creation={creation.length <= 1000 ? creation : []} stage={setup?.custom ? label('stage', schema.fields.stage) : undefined}
+    colorViews={props.colorViews} displayError={props.displayError}
     close={props.onCloseSettings} updateSettings={updateSettings}
     fields={<BoardVisibleFields inMenu={false} dark={dark} schema={related.schema} groupBy={groupBy}
       extra={selected} change={extra => updateSettings({ extra })} />} />
@@ -551,12 +553,13 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
       <RecordBoard<RecordRow> columns={columns} label={b('board')} emptyLabel={t('empty')} readOnly={readOnly}
         columnWidth={props.kanbanWidth ?? 300} pending={busy} rowId={row => row.id} moveLabel={row => t('move') + ' · ' + name(row)}
         canMove={row => !transfer.pending.has(row.id) && (byDeadline ? canWrite(row, 'deadline') : byAssignee ? canWrite(row, 'assigneeId') :
-          [...(backlog ? ['boardId'] : []), setup?.custom ? 'stageId' : 'status', 'position'].some(key => canWrite(row, key)))}
+          [...(backlog ? ['boardId'] : []), setup?.custom ? 'stageId' : 'status', ...automatic ? [] : ['position']]
+            .some(key => canWrite(row, key)))}
         automaticIndex={automatic ? (row, lane) => {
           const next = stages.find(stage => stage.value === lane.id)
           const status = next && (setup?.custom ? setup.choices.get(lane.id)?.outcome : lane.id)
           const values = { ...row.values, ...status && { status: status === 'open' && row.values.status === 'in_progress' ? 'in_progress' : status } }
-          return automaticSlot(terms, { ...row, values }, lane.records)
+          return automaticSlot(lane.id === 'none' ? boardTerms(freeSchema, freeSort) : terms, { ...row, values }, lane.records)
         } : undefined}
         onMoveColumn={move && ((from, to) => move(from - start, to - start))}
         onMove={(row, lane, index) => {

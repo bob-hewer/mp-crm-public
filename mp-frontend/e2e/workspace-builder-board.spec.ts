@@ -1408,7 +1408,7 @@ test('the board field picker shows related fields in a submenu and persists thei
   await expect(card).not.toContainText(/New|Secret/)
   await expect(card.locator('footer')).toHaveCount(0)
   expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-  await expect.poll(() => iam.requests.find(req => req.url().endsWith('/workspace/preferences'))?.postDataJSON())
+  await expect.poll(() => iam.requests.filter(req => req.url().endsWith('/workspace/preferences')).at(-1)?.postDataJSON())
     .toMatchObject({ values: { 'recordViews.Deal': { tabs: { 'pipeline:': { extra: ['parent.name', 'paid', 'hidden', 'withheld', 'empty', 'note', 'quantity'] } } } } })
 })
 
@@ -1931,7 +1931,8 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
         return route.fulfill({ json: { revision, candidate, objects: [item] } })
       }
       expect(req.postDataJSON()).toEqual({ revision: candidate, objects: { Deal: { ...source, settings: { ...source.settings,
-        pipeline: { ...graph, stages: [{ ...graph.stages[0], wip: 4 }, ...graph.stages.slice(1)] } } } } })
+        pipeline: req.postDataJSON().objects.Deal.settings.pipeline.wip === 11 ? { ...graph, wip: 11 } :
+          { ...graph, stages: [{ ...graph.stages[0], wip: 4 }, ...graph.stages.slice(1)] } } } } })
       return route.fulfill({ json: { revision: candidate, candidate: revision, objects: [item] } })
     }
     expect(req.postData()).toBe(reviewed)
@@ -1946,6 +1947,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
       modelRevision = candidate
       return route.fulfill({ json: { revision: candidate } })
     }
+    graph.wip = req.postDataJSON().objects.Deal.settings.pipeline.wip
     modelRevision = revision
     return route.fulfill({ json: { revision } })
   })
@@ -1958,6 +1960,40 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
   await expect(first.locator('h2 button [data-lane-color]')).toBeVisible()
   return { state, primary, board, lane, first, marker, isPublished: () => published }
 }
+
+test('a reviewed board limit follows its source across reopening and reload without writing the view', async ({ page }) => {
+  const { state, board, isPublished } = await openColorBoard(page, 'imported')
+  const dialog = page.getByRole('dialog', { name: 'Configure' })
+  const open = async () => {
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toHaveCount(1)
+  }
+  await open()
+  const color = dialog.getByRole('combobox', { name: 'Card color' })
+  const field = dialog.getByRole('combobox', { name: 'Field', exact: true })
+  await expect(field).toBeDisabled()
+  const top = (control: Locator) => control.evaluate(element => element.getBoundingClientRect().top)
+  expect(await top(color)).toBe(await top(field))
+  const total = dialog.getByRole('textbox', { name: 'Board limit' })
+  await expect(total).toHaveValue('8')
+  await total.fill('11')
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+  const publish = dialog.getByRole('button', { name: 'Publish', exact: true })
+  await expect(publish).toBeVisible()
+  expect(isPublished()).toBe(false)
+  await publish.click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(isPublished).toBe(true)
+  await open()
+  await expect(total).toHaveValue('11')
+  await page.reload()
+  await board.click()
+  await open()
+  await expect(total).toHaveValue('11')
+  expect(state.personal.revision).toBe(2)
+  expect(state.workspace.revision).toBe(1)
+})
 
 test('a failed pipeline limit preview leaves autosaved display options and the metadata revision independent', async ({ page }) => {
   const { state, board, isPublished } = await openColorBoard(page, 'published')

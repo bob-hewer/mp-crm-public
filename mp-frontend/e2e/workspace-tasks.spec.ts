@@ -1567,8 +1567,12 @@ for (const crm of [false, true]) test(`a ${crm ? 'CRM' : 'list'} task draft keep
   await expect(add).toBeVisible()
 })
 
-test('a named board inserts a cancellation column between dense stages in one versioned command', async ({ page, iam }) => {
+for (const order of ['source', 'personal']) test('a named board inserts a cancellation column between dense stages in one versioned command with ' + order + ' order', async ({ page, iam }) => {
   iam.state = 'authenticated'
+  const personal = order === 'personal'
+  if (personal) await columnWorkspace(page, {}, {
+    'recordViews.Task': { tabs: { [folder]: { groupBy: 'stage', laneOrder: [previous, member] } } },
+  })
   const board = { id: folder, version: 3, values: { name: 'Studio' } }
   let writable = false
   const stages = [
@@ -1628,9 +1632,12 @@ test('a named board inserts a cancellation column between dense stages in one ve
   await page.getByRole('button', { name: 'Choose color' }).click()
   await page.getByRole('button', { name: 'rose', exact: true }).click()
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
-  const lane = page.locator('[data-column]').nth(1)
+  const columns = page.locator('[data-column]')
+  const lane = columns.nth(personal ? 0 : 1)
   await expect(lane).toHaveAttribute('aria-label', 'Rejected')
+  await expect(columns.nth(personal ? 1 : 2)).toHaveAttribute('aria-label', 'Print')
   await page.reload()
+  await expect(lane).toHaveAttribute('aria-label', 'Rejected')
   await expect(lane.locator('[data-lane-color]')).toHaveAttribute('style', /--color-rose-500/)
   await lane.getByRole('button', { name: 'Column settings · Rejected' }).click()
   await page.getByRole('menuitem', { name: 'Column settings' }).click()
@@ -5348,6 +5355,14 @@ test('a named task board remembers card order, creation, hidden columns and disp
   await close()
   const finished = page.getByRole('region', { name: 'Finished', exact: true })
   await expect(finished.getByRole('textbox', { name: 'Add task' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Sort order' }).click()
+  const sorting = page.getByRole('dialog', { name: 'Sort order' })
+  await sorting.getByRole('button', { name: 'Add field' }).click()
+  await sorting.getByRole('combobox', { name: 'Direction' }).click()
+  await page.getByRole('option', { name: 'Descending' }).click()
+  await sorting.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(order).toEqual([{ field: 'name', desc: true }])
   await open()
   await dialog.getByRole('checkbox', { name: 'Review' }).click()
   await close()
@@ -5361,6 +5376,7 @@ test('a named task board remembers card order, creation, hidden columns and disp
   await expect(rows.first()).toHaveAccessibleName('Move · Finished')
   await expect(dialog.getByRole('checkbox', { name: 'Review' })).not.toBeChecked()
   await expect(sort).toHaveText(/Automatic/)
+  await expect.poll(order).toEqual([{ field: 'name', desc: true }])
 })
 
 test('task limits use the board version, survive a rejected edit and disappear after access loss', async ({ page, iam }) => {

@@ -108,7 +108,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const boardSettings = stored?.display
     ? { ...stored.display, ...!stored.editable && personal.own?.[boardKey] }
     : { ...personal.tabs.board, ...personal.tabs[boardKey] }
-  const sort = descriptor && boardSort(descriptor, stored?.sort ?? boardSettings.sort ?? personal.tabs.table?.sort, undefined)
+  const savedOrder = stored && !stored.editable ? personal.own?.[boardKey]?.sort ?? stored.sort : stored?.sort
+  const sort = descriptor && boardSort(descriptor, savedOrder ?? boardSettings.sort ?? personal.tabs.table?.sort, undefined)
   function updateBoard(patch: ViewSettings, key = boardKey) {
     if (!definition?.editable) return personal.update(stored ? boardKey : key, patch)
     writes.update(definition, { display: savedDisplay({ ...boardSettings, ...patch }),

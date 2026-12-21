@@ -31,7 +31,7 @@ export const taskSections = {
   dependencies: ['predecessors'],
   TaskList: ['name', 'folder', 'position', 'private', 'members'],
   TaskFolder: ['name', 'position'],
-  TaskBoard: ['name', 'wipLimit', 'requireOutcome', 'resources', 'autoBooking'],
+  TaskBoard: ['name', 'requireOutcome', 'resources', 'autoBooking'],
   TaskType: ['name', 'board', 'personMode', 'requireOutcome'],
 }
 export type TaskMode = keyof typeof taskSections

@@ -157,7 +157,9 @@ export function ColorControls({ dark, schema, views, initial, stage, change, clo
   }
   function setRules(next: typeof rules) {
     chooseRules(next)
-    if (!close) change(next.length ? { mode: 'rules', rules: next } : { mode: 'none' })
+    if (close) return
+    if (next.length) change({ mode: 'rules', rules: next })
+    else setMode('none')
   }
   function move(index: number, step: number) {
     const next = [...rules]
@@ -169,39 +171,42 @@ export function ColorControls({ dark, schema, views, initial, stage, change, clo
     change(colors)
     close?.()
   }
+  const modes = ['none']
+  if (enums.length || mode === 'field') modes.push('field')
+  if (choices.length || mode === 'rules') modes.push('rules')
   return <>
     <div className="grid min-w-0 grid-cols-1 items-start gap-2.5 @lg:grid-cols-2">
-      <Choice dark={dark} label={t(close ? 'rowColor' : 'cardColor')} items={['none', ...enums.length || mode === 'field' ? ['field'] : [], ...choices.length || mode === 'rules' ? ['rules'] : []]}
+      <Choice dark={dark} label={t(close ? 'rowColor' : 'cardColor')} items={modes}
         value={mode} display={key => t('color.' + key)}
         change={key => setMode(key === 'field' || key === 'rules' ? key : 'none')} />
-      {mode === 'field' && (enums.length
-        ? <Choice dark={dark} label={t('field')} value={enums.includes(field) ? field : ''} items={enums}
+      {(mode === 'field' || !close && mode === 'none' && !!enums.length) && (enums.length
+        ? <Choice dark={dark} label={t('field')} value={enums.includes(field) ? field : ''} items={enums} disabled={mode === 'none'}
             display={key => stage && key === 'stage' ? stage : label(key, schema.fields[key])} change={selectField} />
         : <p>{t('noColorFields')}</p>)}
     </div>
     {mode === 'rules' && <>
-        <p className="text-sm text-muted">{t('colorRuleHint')}</p>
-        {rules.map((rule, i) => {
-          const eligible = choices.filter(id => id === rule.view || !rules.some(other => other.view === id))
-          const name = available.find(item => item.id === rule.view)?.name ?? t('missingView')
-          const replace = (next: typeof rule) => setRules(rules.map((item, index) => i === index ? next : item))
-          return <div key={i} className="grid min-w-0 grid-cols-1 gap-1 rounded-lg border border-divider p-2">
-            <div className="flex items-center gap-1">
-              <span className="me-auto min-w-0 truncate font-semibold">{i + 1} · {name}</span>
-              <ButtonControl label={t('up') + ' · ' + name} appearance={button} iconOnly leading={<IconArrowUp />}
-                disabled={i === 0} onClick={() => move(i, -1)} />
-              <ButtonControl label={t('down') + ' · ' + name} appearance={button} iconOnly leading={<IconArrowDown />}
-                disabled={i === rules.length - 1} onClick={() => move(i, 1)} />
-              <ButtonControl label={t('remove') + ' · ' + name} appearance={{ ...button, tone: 'danger' }} iconOnly leading={<IconTrash />}
-                onClick={() => setRules(rules.filter((_, n) => n !== i))} />
-            </div>
-            <Choice dark={dark} label={t('savedFilter')} items={eligible} value={eligible.includes(rule.view) ? rule.view : ''}
-              display={id => available.find(item => item.id === id)?.name ?? t('missingView')} change={view => replace({ ...rule, view })} />
-            <Swatch dark={dark} name={name} tone={rule.tone} change={tone => replace({ ...rule, tone })} />
+      <p className="text-sm text-muted">{t('colorRuleHint')}</p>
+      {rules.map((rule, i) => {
+        const eligible = choices.filter(id => id === rule.view || !rules.some(other => other.view === id))
+        const name = available.find(item => item.id === rule.view)?.name ?? t('missingView')
+        const replace = (next: typeof rule) => setRules(rules.map((item, index) => i === index ? next : item))
+        return <div key={i} className="grid min-w-0 grid-cols-1 gap-1 rounded-lg border border-divider p-2">
+          <div className="flex items-center gap-1">
+            <span className="me-auto min-w-0 truncate font-semibold">{i + 1} · {name}</span>
+            <ButtonControl label={t('up') + ' · ' + name} appearance={button} iconOnly leading={<IconArrowUp />}
+              disabled={i === 0} onClick={() => move(i, -1)} />
+            <ButtonControl label={t('down') + ' · ' + name} appearance={button} iconOnly leading={<IconArrowDown />}
+              disabled={i === rules.length - 1} onClick={() => move(i, 1)} />
+            <ButtonControl label={t('remove') + ' · ' + name} appearance={{ ...button, tone: 'danger' }} iconOnly leading={<IconTrash />}
+              onClick={() => setRules(rules.filter((_, n) => n !== i))} />
           </div>
-        })}
-        <ButtonControl label={t('addRule')} appearance={dialogSecondary(dark)} disabled={!first || rules.length >= 16}
-          onClick={() => { if (first) setRules([...rules, { view: first, tone: defaultTone }]) }} />
+          <Choice dark={dark} label={t('savedFilter')} items={eligible} value={eligible.includes(rule.view) ? rule.view : ''}
+            display={id => available.find(item => item.id === id)?.name ?? t('missingView')} change={view => replace({ ...rule, view })} />
+          <Swatch dark={dark} name={name} tone={rule.tone} change={tone => replace({ ...rule, tone })} />
+        </div>
+      })}
+      <ButtonControl label={t('addRule')} appearance={dialogSecondary(dark)} disabled={!first || rules.length >= 16}
+        onClick={() => { if (first) setRules([...rules, { view: first, tone: defaultTone }]) }} />
     </>}
     {close && <footer className="flex flex-wrap justify-end gap-2">
       <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />

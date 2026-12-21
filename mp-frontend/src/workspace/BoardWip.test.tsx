@@ -34,11 +34,11 @@ function open(stage?: string, current = revision, editable = true) {
   })
   vi.stubGlobal('fetch', fetcher)
   const refresh = vi.fn()
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+  const { container } = render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <BoardWip schema={schema} csrfToken="session" dark={false} field="stage" stage={stage}
       close={vi.fn()} refresh={refresh} />
   </QueryClientProvider></I18nProvider>)
-  return { fetcher, refresh }
+  return { fetcher, refresh, container }
 }
 
 it('publishes the reviewed stage limit against the authored definition without changing board limits or transition hooks', async () => {
@@ -79,8 +79,9 @@ it('clears only a board limit and keeps the individual limit', async () => {
 })
 
 it.each([[candidate, true], [revision, false]] as const)('refuses stale or read-only metadata before export', async (value, editable) => {
-  const { fetcher } = open(undefined, value, editable)
-  await screen.findByRole('button', { name: 'Refresh' })
+  const { fetcher, container } = open(undefined, value, editable)
+  if (editable) await screen.findByRole('button', { name: 'Refresh' })
+  else await waitFor(() => expect(container).toBeEmptyDOMElement())
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
   expect(fetcher).toHaveBeenCalledOnce()
 })
