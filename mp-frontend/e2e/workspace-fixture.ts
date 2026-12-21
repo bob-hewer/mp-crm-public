@@ -45,6 +45,11 @@ export async function orderCardModes(page: Page, settings: CardSettings) {
   } }))
 }
 
+export async function openLiveWorkspace(page: Page, path: string) {
+  // window.load can precede the lazy workspace request. Its ACL revision enables the live subscription.
+  await Promise.all([page.waitForResponse('**/api/web/workspace'), page.goto(path)])
+}
+
 export async function watchWorkspace(page: Page, record?: (socket: WebSocketRoute, body: { id?: string }) => void) {
   const sessions: WebSocketRoute[] = []
   await page.routeWebSocket('**/api/web/live', socket => socket.onMessage(message => {
