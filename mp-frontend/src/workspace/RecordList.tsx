@@ -330,10 +330,11 @@ function RecordViews(props: Props & {
     setSearch(value)
     change({ checked: undefined })
   }
-  const order = write ? write.value.sort : rows === 'list'
-    ? boardSort(schema, options.sort, selected?.sort) : boardSort(schema, options.sort, current.order)
+  // Directories inherit the table order on entry, then keep sorting in the temporary query.
+  const order = directory ? current.order : write ? write.value.sort
+    : boardSort(schema, options.sort, rows === 'list' ? selected?.sort : current.order)
   function changeSort(order: LiveQuery['sort']) {
-    updateSettings({ sort: [...order ?? []], ...presentation === 'board' && { boardOrder: 'automatic' },
+    if (!directory) updateSettings({ sort: [...order ?? []], ...presentation === 'board' && { boardOrder: 'automatic' },
       ...rows === 'list' && { listOrder: 'automatic' } })
     change({ order, checked: undefined })
   }
