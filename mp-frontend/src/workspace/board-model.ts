@@ -11,6 +11,15 @@ import type { LiveQuery } from '../record-live'
 export type Criteria = { search?: string; filter?: object }
 type Value = string | null
 export type Lane = { value: Value; label: string; color?: string; active: boolean }
+export type ColumnSide = 'left' | 'right'
+
+export function insertedLane(order: Value[], anchor: string, side: ColumnSide, key: string) {
+  const next = order.filter(item => item !== key)
+  const index = next.indexOf(anchor)
+  if (index < 0) return order
+  next.splice(index + Number(side === 'right'), 0, key)
+  return next
+}
 
 type Operation = z.infer<typeof operation>
 // Keep every displayed total in one presentation/analytics snapshot.

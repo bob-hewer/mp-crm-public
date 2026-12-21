@@ -526,6 +526,55 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		admin.call("DELETE", path+"/views/"+view.ID+"?version=1", operator.CSRFToken, nil, 204, nil)
 		tab("update", "views")
 	})
+	run("kanban stage and catalog publication", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
+		var operator struct{ CSRFToken string }
+		admin.call("GET", auth+"session", "", nil, 200, &operator)
+		var view struct{ Revision string }
+		admin.call("GET", manager, "", nil, 200, &view)
+		const baseGraph = `"field":"phase","key":"main","selector":"flow",
+			"stages":[{"key":"new","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+			"transitions":[{"from":"new","to":"won"},{"from":"new","to":"lost"}]`
+		const original = `{"fields":{"phase":{"type":"enum","settings":{"options":["new","won","lost"]}},
+			"flow":{"type":"enum","settings":{"options":["main","service"],"defaultValue":"main"}}},
+			"settings":{"pipeline":{` + baseGraph + `,"alternatives":[{"key":"service",
+			"stages":[{"key":"new","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+			"transitions":[{"from":"new","to":"won"},{"from":"new","to":"lost"}]}]}}}`
+		admin.call("POST", manager, operator.CSRFToken, save(view.Revision, "LaneTest", original), 200, &view)
+		const path = "/api/web/records/LaneTest/schema"
+		read := func() records.RecordSchema {
+			var model records.RecordSchema
+			admin.call("GET", path, "", nil, 200, &model)
+			return model
+		}
+		before := read()
+		var phase struct{ CatalogID string }
+		if err := json.Unmarshal(before.Fields["phase"].Settings["optionSource"], &phase); err != nil || phase.CatalogID == "" {
+			t.Fatal("missing phase catalog", err)
+		}
+		const revised = `{"fields":{"phase":{"type":"enum","settings":{"optionSource":%s}},
+			"flow":{"type":"enum","settings":{"optionSource":%s,"defaultValue":"main"}}},
+			"settings":{"pipeline":{` + baseGraph + `,"alternatives":[{"key":"service",
+			"stages":[{"key":"new","kind":"start"},{"key":"review","kind":"normal","wip":3},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+			"transitions":[{"from":"new","to":"won"},{"from":"new","to":"lost"},{"from":"new","to":"review"}]}]}}}`
+		updated := fmt.Sprintf(revised, before.Fields["phase"].Settings["optionSource"], before.Fields["flow"].Settings["optionSource"])
+		change := marshal(map[string]any{
+			"revision": before.Revision, "objects": map[string]json.RawMessage{"LaneTest": json.RawMessage(updated)},
+			"catalogOptions": map[string]json.RawMessage{phase.CatalogID: json.RawMessage(`["new","won","lost",{"key":"review","label":"Review","color":"lime"}]`)},
+		})
+		var preview struct{ Candidate string }
+		admin.call("POST", manager+"/preview", operator.CSRFToken, change, 200, &preview)
+		if preview.Candidate == "" || read().Revision != before.Revision {
+			t.Fatal("preview changed the live schema")
+		}
+		admin.call("POST", manager, operator.CSRFToken, change, 200, &view)
+		admin.call("POST", manager, operator.CSRFToken, change, 409, nil)
+		after := read()
+		if after.Revision != preview.Candidate || len(after.Pipelines) != 2 || !reflect.DeepEqual(after.Pipelines[0], before.Pipelines[0]) ||
+			!slices.Equal(after.Pipelines[1].Stages, []string{"new", "review", "won", "lost"}) ||
+			!bytes.Contains(after.Fields["phase"].Settings["options"], []byte(`"lime"`)) {
+			t.Fatal("catalog and selected pipeline diverged", after.Pipelines, after.Fields["phase"].Settings)
+		}
+	})
 	run("role copy", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		var operator struct{ CSRFToken string }
 		admin.call("GET", auth+"session", "", nil, 200, &operator)

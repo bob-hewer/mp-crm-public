@@ -10,6 +10,37 @@ import (
 	"mpcrm/internal/core/records"
 )
 
+func TestInsertTaskStageBetweenDenseColumns(t *testing.T) {
+	ctx := t.Context()
+	r, _, actor := recordFixture(t, nil)
+	type values = map[string]any
+	board := fCreate(t, r, actor, "TaskBoard", values{"name": "Delivery"})
+	first := fCreate(t, r, actor, "TaskStage", values{"name": "New", "boardId": board.ID, "position": 0})
+	last := fCreate(t, r, actor, "TaskStage", values{"name": "Done", "boardId": board.ID, "position": 1, "outcome": "completed"})
+	insert := records.Change{
+		Values: values{"name": "Rejected", "position": 10, "boardId": board.ID, "outcome": "cancelled", "color": "rose"},
+		Related: []records.Node{
+			{Object: "TaskBoard", ID: board.ID, Version: board.Version, Values: values{}},
+			{Object: "TaskStage", ID: last.ID, Version: last.Version, Values: values{"position": 20}},
+		},
+	}
+	added, err := r.Create(ctx, actor, "TaskStage", insert)
+	if err != nil || added.Values["color"] != "rose" || added.Values["outcome"] != "cancelled" {
+		t.Fatal("column settings", added, err)
+	}
+	if _, err := r.Create(ctx, actor, "TaskStage", insert); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("accepted stale neighbor", err)
+	}
+	if _, err := r.Update(ctx, actor, "TaskStage", added.ID, records.Change{Version: added.Version, Values: values{"color": "invalid"}}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("accepted an unknown palette color", err)
+	}
+	page, err := r.Query(ctx, actor, "TaskStage", records.Query{Limit: 10, Sort: []records.QuerySort{{Field: "position"}}})
+	if err != nil || len(page.Items) != 3 || page.Items[0].ID != first.ID || page.Items[1].ID != added.ID ||
+		page.Items[1].Values["color"] != "rose" || page.Items[2].ID != last.ID {
+		t.Fatal("incorrect column order or partial insertion", page, err)
+	}
+}
+
 func TestTaskBoardCustomStage(t *testing.T) {
 	f := workflowDB(t)
 	ctx := t.Context()

@@ -839,8 +839,11 @@ test('the task board inherits manual order and can return to the saved automatic
   await expect.poll(() => state.personal.revision).toBe(3)
   await expect(columns.first().getByRole('button', { name: 'Column color · Completed' })).toHaveCount(0)
   await expect(columns.first().locator('[data-lane-color]')).toHaveAttribute('style', /--color-emerald-500/)
-  await columns.first().getByRole('button', { name: 'Column settings · Completed' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Move right' })).toBeVisible()
+  await expect(columns.first().getByRole('button', { name: 'Column settings · Completed' })).toHaveCount(0)
+  await expect(page.locator('[data-column][data-dnd-dragging]')).toHaveCount(0)
+  await columns.first().locator('[data-board-handle]').press('Shift+ArrowRight')
+  await expect.poll(() => state.personal.revision).toBe(4)
+  await expect(columns.last()).toHaveAttribute('aria-label', 'Completed')
 })
 
 test('one schedule replaces saved date fields in the task list and summary board', async ({ page, iam }) => {
@@ -1540,6 +1543,76 @@ for (const crm of [false, true]) test(`a ${crm ? 'CRM' : 'list'} task draft keep
   await expect(add).toBeVisible()
 })
 
+test('a named board inserts a cancellation column between dense stages in one versioned command', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const board = { id: folder, version: 3, values: { name: 'Studio' } }
+  let writable = false
+  const stages = [
+    { id: member, version: 2, values: { name: 'Review', position: 0, outcome: 'open', boardId: folder } },
+    { id: previous, version: 4, values: { name: 'Print', position: 1, outcome: 'completed', boardId: folder } },
+  ]
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: ['Task', 'TaskBoard', 'TaskList', 'TaskStage'].map(object => ({ object, serviceOnly: true, navigation: false,
+      actions: object === 'TaskBoard' ? [...actions, 'delete'] : object === 'TaskList' ? ['read'] : actions })),
+  } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...schema.fields, board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage') },
+  } }))
+  await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
+    items: [{ id: list, version: 1, values: { name: 'Publishing', boardId: null } }],
+  } }))
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: { items: [board] } }))
+  await page.route('**/api/web/records/TaskBoard/schema', route => route.fulfill({ json: {
+    ...shared, object: 'TaskBoard', fields: { name: field('name') },
+  } }))
+  await page.route('**/api/web/records/TaskBoard/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: [{ id: folder, version: 3, actions: writable ? ['update'] : ['read'] }],
+  } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [], total: 0 } }))
+  await page.route('**/api/web/records/TaskStage/schema', route => route.fulfill({ json: {
+    ...shared, object: 'TaskStage', fields: { name: field('name'), color: field('color'), board: relation('board', 'TaskBoard'),
+      outcome: field('outcome', 'enum'), position: field('position', 'integer') },
+  } }))
+  await page.route('**/api/web/records/TaskStage/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: stages.map(({ id, version }) => ({ id, version, actions: ['update'] })),
+  } }))
+  await page.route('**/api/web/records/TaskStage/query', route => route.fulfill({ json: { items: stages } }))
+  await page.route('**/api/web/records/TaskStage', route => {
+    const { values, related } = route.request().postDataJSON()
+    expect(related).toEqual([{ object: 'TaskBoard', id: folder, version: 3, values: {} },
+      { object: 'TaskStage', id: previous, version: 4, values: { position: 20 } }])
+    expect(values).toEqual({ name: 'Rejected', position: 10, boardId: folder, outcome: 'cancelled', color: 'rose' })
+    const created = { id: task, version: 1, values }
+    stages[1].version++
+    stages[1].values.position = 20
+    stages.splice(1, 0, created)
+    return route.fulfill({ json: created })
+  })
+  await page.goto('/crm/tasks/' + list)
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  await page.getByRole('button', { name: 'Column settings · Print' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Add column to the right' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Add column to the left' })).toHaveCount(0)
+  writable = true
+  await page.reload()
+  await page.getByRole('button', { name: 'Column settings · Print' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Add column to the left' })).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Add column to the left' }).click()
+  await page.getByRole('textbox', { name: 'Column name' }).fill('Rejected')
+  await page.getByRole('combobox', { name: 'Task action' }).click()
+  await page.getByRole('option', { name: 'Cancels the task' }).click()
+  await page.getByRole('button', { name: 'Choose color' }).click()
+  await page.getByRole('button', { name: 'rose', exact: true }).click()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  const lane = page.locator('[data-column]').nth(1)
+  await expect(lane).toHaveAttribute('aria-label', 'Rejected')
+  await page.reload()
+  await expect(lane.locator('[data-lane-color]')).toHaveAttribute('style', /--color-rose-500/)
+  await lane.getByRole('button', { name: 'Column settings · Rejected' }).click()
+  await page.getByRole('menuitem', { name: 'Column settings' }).click()
+  await expect(page.getByRole('combobox', { name: 'Task action' })).toHaveText('Cancels the task')
+})
+
 test('a task board owns its named columns, order, quick entry and terminal moves', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const state = { workspace: { revision: 1, formatVersion: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: false }
@@ -1646,9 +1719,10 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await save.click()
   await expect(lanes).toHaveCount(1)
   await expect(lanes.first()).toContainText('Proofread')
-  await page.getByRole('button', { name: 'Add column' }).click()
+  await page.getByRole('button', { name: 'Column settings · Draft' }).click()
+  await page.getByRole('menuitem', { name: 'Add column to the right' }).click()
   await title.fill('Signed off')
-  await page.getByRole('combobox', { name: 'Task status' }).click()
+  await page.getByRole('combobox', { name: 'Task action' }).click()
   await page.getByRole('option', { name: 'Completes the task' }).click()
   await save.click()
   await expect(lanes).toHaveCount(2)
@@ -1656,7 +1730,7 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await page.setViewportSize({ width: 1160, height: 540 })
   await expectBoardFit(page.getByRole('tabpanel'))
   await page.getByRole('button', { name: 'Column settings · Draft' }).click()
-  await page.getByRole('menuitem', { name: 'Edit column' }).click()
+  await page.getByRole('menuitem', { name: 'Column settings' }).click()
   await title.fill('Review')
   await save.click()
   await expect(lanes.first()).toHaveAttribute('aria-label', 'Review')
@@ -1685,8 +1759,8 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await expect(lanes.first()).toHaveAttribute('aria-label', 'Signed off')
   await page.getByRole('button', { name: 'Column settings · Signed off' }).click()
   await expect(page.getByRole('menuitem', { name: 'Delete column' })).toBeDisabled()
-  await page.getByRole('menuitem', { name: 'Edit column' }).click()
-  await expect(page.getByRole('combobox', { name: 'Task status' })).toBeDisabled()
+  await page.getByRole('menuitem', { name: 'Column settings' }).click()
+  await expect(page.getByRole('combobox', { name: 'Task action' })).toBeDisabled()
   await title.fill('Published')
   await save.click()
   await expect(lanes.first()).toHaveAttribute('aria-label', 'Published')

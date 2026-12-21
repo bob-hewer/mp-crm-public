@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "settings": {
     "titleField": "name"
   },
@@ -26,6 +26,12 @@
           "cancelled"
         ],
         "defaultValue": "open"
+      }
+    },
+    "color": {
+      "type": "short_text",
+      "settings": {
+        "maxLength": 32
       }
     },
     "position": {
