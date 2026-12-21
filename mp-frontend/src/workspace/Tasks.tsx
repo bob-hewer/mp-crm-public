@@ -245,7 +245,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const initial = useMemo(() => {
     const values: RecordValues = {}
     if (byList) values.listId = scope
-    if ((scope === 'inbox' || scope === 'mine') && subject) values.assigneeId = subject
+    if (scope === 'mine' && subject) values.assigneeId = subject
     if (fixedGroup !== 'deadline' && (scope === 'today' || scope === 'week') && descriptor &&
       ['start', 'end', 'allDay'].every(name => editableTaskField(descriptor, name, true))) {
       const start = Temporal.Now.plainDateISO(timeZone).toZonedDateTime(timeZone)

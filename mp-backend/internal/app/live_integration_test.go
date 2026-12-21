@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 )
 
 type socketEvent struct {
@@ -315,6 +316,22 @@ func testLiveTaskWorkspace(t *testing.T, web, public recordHTTPFixture) {
 	var task records.Row
 	public.call("POST", public.recordsPath("Task"), body{"values": body{"name": "Remote"}}, 201, &task)
 	expect("update", "tasks")
+	checkInbox := func(count int) {
+		t.Helper()
+		for _, group := range []string{"", "status", "assignee"} {
+			var page tasks.Page
+			web.call("POST", "/api/web/tasks/query", tasks.Query{
+				Scope: "inbox", Fields: []string{"status", "assignee"}, GroupBy: group, IncludeTotal: true,
+			}, 200, &page)
+			if page.Total == nil || *page.Total != int64(count) || len(page.Items) != count || count == 1 && page.Items[0].ID != task.ID {
+				t.Fatal("inbox", group, count, page)
+			}
+			if group != "" && (len(page.Columns) != count || count == 1 && page.Columns[0].Total != 1) {
+				t.Fatal("inbox columns", group, page.Columns)
+			}
+		}
+	}
+	checkInbox(1)
 	path := public.recordsPath("Task") + "/" + task.ID
 	public.call("PATCH", path, body{"values": body{"name": "Renamed"}, "version": task.Version}, 200, &task)
 	expect("update", "tasks")
@@ -326,6 +343,9 @@ func testLiveTaskWorkspace(t *testing.T, web, public recordHTTPFixture) {
 	expect("update", "taskLists")
 	public.call("PATCH", path, body{"values": body{"listId": list.ID}, "version": task.Version}, 200, &task)
 	expect("resync")
+	checkInbox(0)
+	public.call("PATCH", path, body{"values": body{"listId": nil}, "version": task.Version}, 200, &task)
+	checkInbox(1)
 	public.call("DELETE", fmt.Sprintf("%s?version=%d", path, task.Version), nil, 204, nil)
 	public.call("DELETE", fmt.Sprintf("%s?version=%d", listPath, list.Version), nil, 204, nil)
 }

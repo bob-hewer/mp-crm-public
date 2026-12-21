@@ -79,6 +79,19 @@ func TestTaskCRMTreeAccess(t *testing.T) {
 				t.Fatal("related tasks", row, err)
 			}
 		}
+		// The ordinary task stays in Inbox even when its reference is
+		// invisible. Neither real nor imported CRM trees belong there.
+		for _, group := range []string{"", "status", "assignee"} {
+			inbox, err := r.TaskWorkspace(ctx, employee, tasks.Query{
+				Scope: "inbox", GroupBy: group, Fields: []string{"status", "assignee"}, IncludeTotal: true, Limit: 1,
+			})
+			if err != nil || inbox.Total == nil || *inbox.Total != 1 || len(inbox.Items) != 1 || inbox.Items[0].ID != ordinary.ID {
+				t.Fatal("inbox", group, visible, inbox, err)
+			}
+			if group != "" && (len(inbox.Columns) != 1 || inbox.Columns[0].Total != 1) {
+				t.Fatal("inbox columns", group, inbox.Columns)
+			}
+		}
 		links, err := r.TaskContexts(ctx, employee, ordinary.ID, 0)
 		if err != nil || !links.Multiple || len(links.Items) != linked {
 			t.Fatal("ordinary links", links, err)

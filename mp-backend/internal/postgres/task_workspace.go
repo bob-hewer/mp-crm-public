@@ -39,7 +39,10 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		t.enableLiveRules("Task", &plan)
 		var required []string
 		switch q.Scope {
-		case "inbox", "digest", "mine", "unassigned":
+		case "inbox":
+			required = []string{"listId"}
+			plan.from += " AND o." + attr("listId") + " IS NULL AND " + t.excludeTaskCRMBranches("")
+		case "digest", "mine", "unassigned":
 			required = []string{"assigneeId"}
 			if q.Scope == "unassigned" {
 				plan.from += " AND o." + attr("assigneeId") + " IS NULL"
