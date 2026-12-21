@@ -14,14 +14,14 @@ export async function checkCardSources(page: Page, marker: string) {
 
   await page.goto('/crm/settings/Task')
   const create = page.getByRole('combobox', { name: /^(Create record · From Kanban|Создать запись · Из канбана)$/ })
-  await expect(create).toHaveText(/^(Modal dialog|Модальная карточка)$/)
+  await expect(create).toHaveText(/^(Modal dialog|Модальная)$/)
   await create.click()
   const publish = page.waitForResponse(response =>
     response.request().method() === 'POST' && response.url().endsWith('/api/web/admin/metadata'))
-  await page.getByRole('option', { name: /^(Side panel|Боковая карточка)$/ }).click()
+  await page.getByRole('option', { name: /^(Side panel|Боковая)$/ }).click()
   expect((await publish).status()).toBe(200)
   await page.reload()
-  await expect(create).toHaveText(/^(Side panel|Боковая карточка)$/)
+  await expect(create).toHaveText(/^(Side panel|Боковая)$/)
   const catalog = await page.request.get('/api/web/records')
   expect((await catalog.json()).items).toContainEqual(expect.objectContaining({
     object: 'Task', createBoardCard: 'panel', openBoardCard: 'dialog', openCalendarCard: 'dialog', createCalendarCard: 'dialog',
@@ -42,7 +42,7 @@ export async function checkCardSources(page: Page, marker: string) {
   const panel = page.getByRole('region', { name: record })
   await panel.locator('[data-placement=name]').getByRole('textbox').fill(name)
   const saved = page.waitForResponse('**/records/Task/drafts/*/save')
-  await panel.getByRole('button', { name: /^(Create record|Создать запись)$/ }).click()
+  await panel.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
   const response = await saved
   expect(response.status()).toBe(201)
   const task = await response.json()

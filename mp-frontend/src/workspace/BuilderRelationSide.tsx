@@ -1,4 +1,5 @@
 import { CrmValue } from '../ui/CrmField'
+import { FieldHelp } from '../ui/FieldActions'
 import { TextEntry, Toggle, useBuilderLabels } from './BuilderFields'
 import { BuilderRelationTables } from './BuilderRelationTables'
 import {
@@ -37,9 +38,9 @@ export function BuilderRelationSide({ dark, object, objects, revision,
         issue={issue === 'missingName' ? b(issue) : undefined} /> :
         <CrmValue fieldType="text" widthUnits="full" label={b('fieldName')} value={label} framed />}
     </div>
-    {editable && cascade && <div className="grid gap-1">
+    {editable && cascade && <div className="flex w-fit max-w-full items-center gap-1">
       <Toggle dark={dark} label={b('cascade')} checked={value.cascade} change={cascade => change({ cascade })} />
-      <p className="text-sm text-muted">{b('cascadeHint')}</p>
+      <FieldHelp description={b('cascadeHint')} focusable />
     </div>}
     {tables && visible && multipleRelation(type) && <BuilderRelationTables dark={dark}
       source={published && { object, name: key, revision }} value={value.cardTable} change={cardTable => change({ cardTable })} />}

@@ -117,6 +117,10 @@ func generate(origin string, raw []byte) (obj, error) {
 	}
 	extendEditorSchemas(shared.Components["schemas"])
 	extendTagSchemas(shared.Components["schemas"])
+	shared.Components["responses"]["SearchPage"] = obj{
+		"description": "A search page or a complete browser snapshot with both totals.",
+		"content":     jsonContent(obj{"anyOf": []any{ref("SearchPage"), ref("SearchSnapshot")}}),
+	}
 	// Board and assignee pickers accept task placement. Tag and option creation
 	// above reuse just the saved or draft card identity.
 	source["properties"].(obj)["taskPlacement"] = ref("TaskBoardPlacement")
@@ -176,8 +180,8 @@ func generate(origin string, raw []byte) (obj, error) {
 			}
 			if path == "/api/v1/search" && method == "post" {
 				out["summary"] = "Search accessible titles, selected fields or a system tag"
-				out["description"] = "Use search for titles and selected field content, or tag for an exact system tag key. Title results come first. Other results include a readable match snippet. A group requests counts and offset pagination. The records and tasks groups include updatedAt when readable. Ungrouped tag results use a cursor."
-				out["requestBody"] = obj{"required": true, "content": jsonContent(obj{"oneOf": []any{ref("RecordSearch"), ref("TagSearch"), ref("GroupedSearch")}})}
+				out["description"] = "Use search for titles and selected field content, or tag for an exact system tag key. Title results come first. Other results include a readable match snippet. Use group snapshot for one complete result with both counts and no pagination or images (100 MiB maximum). The other groups return a counted page. All groups except all include updatedAt when readable. Ungrouped tag results use a cursor."
+				out["requestBody"] = obj{"required": true, "content": jsonContent(obj{"oneOf": []any{ref("RecordSearch"), ref("TagSearch"), ref("GroupedSearch"), ref("SearchSnapshotRequest")}})}
 			}
 			if path == "/api/v1/records/{object}/query" && method == "post" {
 				out["requestBody"] = obj{"required": true, "content": jsonContent(obj{"oneOf": []any{ref("RecordQuery"), ref("ListContinuation")}})}

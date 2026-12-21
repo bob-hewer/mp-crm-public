@@ -636,7 +636,7 @@ test('card header keeps the open panel in place when a draft becomes a record', 
   await panel.getByRole('textbox', { name: 'Subject' }).fill('Second')
   await expect(panel).toHaveCSS('transform', 'none')
   const motion = await observeCardMotion(page)
-  await panel.getByRole('button', { name: 'Create record' }).click()
+  await panel.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(panel.getByRole('button', { name: 'Record actions' })).toBeVisible()
   await expect(panel.getByRole('textbox', { name: 'Subject' })).toHaveValue('Second')
   expect(await motion.jsonValue()).toEqual({ entering: false, leaving: false, expanding: false, collapsing: false, reflow: false })
@@ -1122,7 +1122,7 @@ test('one direct opening policy covers table rows, new records, search and direc
   await expect(dialog).toHaveCount(0)
   await page.getByRole('button', { name: 'New record' }).click()
   await panel.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' }).fill('Second')
-  await panel.getByRole('button', { name: 'Create record' }).click()
+  await panel.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('combobox', { name: 'Global search' }).fill('Second')
@@ -1131,19 +1131,21 @@ test('one direct opening policy covers table rows, new records, search and direc
   await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
   await page.goto('about:blank')
   await page.goto('/crm/Order/record/' + id)
-  await dialog.getByRole('button', { name: 'User menu' }).click()
-  await page.getByRole('button', { name: 'Layout settings' }).click()
-  await expect(dialog.locator('[data-layout-actions]')).toBeVisible()
-  await expect(layoutActions(page)).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'User menu' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await editLayout(page)
+  await page.getByRole('row', { name: /Second/ }).getByRole('link', { name: 'Second', exact: true }).click()
+  await expect(dialog.locator('[data-layout-actions]')).toHaveCount(0)
+  await expect(layoutActions(page)).toBeVisible()
   await dialog.getByRole('button', { name: 'Main block' }).click()
   await page.getByRole('menuitem', { name: 'Visible fields' }).click()
   await expect(page.getByRole('textbox', { name: 'Find a field' })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
-  await dialog.locator('[data-layout-actions]').getByRole('button', { name: 'Cancel' }).click()
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page).toHaveURL('/crm/Order')
   await expect(page.getByRole('row', { name: /Second/ })).toBeVisible()
+  await finishLayout(page, 'Cancel')
 })
 
 test('imported placements keep read-only and hidden fields across card sizes', async ({ page, iam }) => {
@@ -1183,6 +1185,20 @@ test('imported placements keep read-only and hidden fields across card sizes', a
   await expect(card.locator('[data-placement=name]').getByRole('textbox')).toHaveCount(0)
 })
 
+// The form sends a draft patch and the final save in one action. A failed
+// final validation must leave the accepted patch available after a reload.
+async function rejectOrderSave(page: Page, card: Locator, revision: number) {
+  const path = '**/api/web/records/Order/drafts/' + id + '/save'
+  await page.route(path, route => route.fulfill({ status: 400,
+    json: { error: 'invalid_record', issues: [{ field: 'stage', code: 'required' }] },
+  }), { times: 1 })
+  const save = page.waitForResponse(path)
+  await card.getByRole('button', { name: 'Save', exact: true }).click()
+  expect((await save).request().postDataJSON()).toEqual({ revision })
+  await expect(card.getByRole('alert').first()).toBeVisible()
+  await expect(page).toHaveURL('/crm/Order/draft/' + id)
+}
+
 test('creation uses one draft across reload and switches to the saved card', async ({ page }) => {
   await page.goto('/crm/Order')
   await page.getByRole('button', { name: 'New record' }).click()
@@ -1190,7 +1206,11 @@ test('creation uses one draft across reload and switches to the saved card', asy
   const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   await expect(card.locator('[data-card-canvas]')).toHaveCSS('width', '640px')
   await expect(title).toHaveAttribute('placeholder', 'Subject')
-  await expect(card.getByRole('group', { name: 'Record actions' }).getByRole('button', { name: 'Save draft' })).toBeVisible()
+  const save = card.getByRole('button', { name: 'Save', exact: true })
+  await expect(card.locator('footer').getByRole('button', { name: 'Save', exact: true })).toBeVisible()
+  await expect(save).toHaveCount(1)
+  await expect(card.locator('header').getByRole('button', { name: /^(Save|Create record|Save draft|Discard draft|User menu)$/ })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
   const titleLines = () => title.evaluate(el => {
     const style = getComputedStyle(el)
     return (el.getBoundingClientRect().height - 2 * parseFloat(style.paddingTop)) / parseFloat(style.lineHeight)
@@ -1202,14 +1222,34 @@ test('creation uses one draft across reload and switches to the saved card', asy
   expect(await titleLines()).toBeCloseTo(2, 1)
   await title.fill('Second')
   expect(await titleLines()).toBeCloseTo(1, 1)
-  await card.getByRole('button', { name: 'Save draft' }).click()
-  await expect(card.getByText('Draft saved')).toBeVisible()
+  await rejectOrderSave(page, card, 2)
   await page.reload()
   await expect(title).toHaveValue('Second')
-  await card.getByRole('button', { name: 'Create record' }).click()
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  const discard = page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
+  await discard.getByRole('button', { name: 'Cancel' }).click()
+  await expect(title).toHaveValue('Second')
+  await save.click()
   await expect(page).toHaveURL('/crm/Order/record/' + id)
   await expect(card).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Record' }).locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
+})
+
+for (const status of [404, 409]) test('closing a draft stops after a single conditional delete on ' + status, async ({ page }) => {
+  const deletes: string[] = []
+  await page.route('**/api/web/records/Order/drafts/' + id + '**', async route => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    deletes.push(new URL(route.request().url()).search)
+    await route.fulfill({ status, json: { error: status === 404 ? 'not_found' : 'conflict' } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('button', { name: 'New record' }).click()
+  const card = page.getByRole('dialog', { name: 'Record' })
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toBeVisible()
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/crm/Order')
+  await expect(card).toHaveCount(0)
+  expect(deletes).toEqual(['?revision=1'])
 })
 
 test('closing a new record in layout mode still asks before discarding unsaved data', async ({ page }) => {
@@ -1220,7 +1260,7 @@ test('closing a new record in layout mode still asks before discarding unsaved d
   const card = page.getByRole('region', { name: 'Record' })
   const title = card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' })
   const close = card.getByRole('button', { name: 'Close', exact: true })
-  const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
+  const leave = page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
   await expect(title).toBeVisible()
   await editLayout(page)
   await title.fill('Unsaved subject')
@@ -1229,7 +1269,7 @@ test('closing a new record in layout mode still asks before discarding unsaved d
   await expect(title).toHaveValue('Unsaved subject')
   await expect(layoutActions(page)).toBeVisible()
   await close.click()
-  await leave.getByRole('button', { name: 'Leave without saving' }).click()
+  await leave.getByRole('button', { name: 'Discard draft' }).click()
   await expect(card).toHaveCount(0)
   await finishLayout(page, 'Cancel')
 })
@@ -1442,7 +1482,7 @@ test('tag choices stay open and catalog changes reach a second card without losi
 
   await page.route('**/api/web/search', route => {
     expect(route.request().postDataJSON()).toEqual({
-      tag: 'design', group: 'records', offset: 0, limit: 50, includeAvatar: false, includeCover: false,
+      tag: 'design', group: 'snapshot', includeAvatar: false, includeCover: false,
     })
     return route.fulfill({ json: { totals: { records: 1, tasks: 0 },
       items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }] } })
@@ -5109,7 +5149,7 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
   })
 }
 
-async function polymorphicCreation(page: Page, createTargets: string[], table = false) {
+async function polymorphicCreation(page: Page, createTargets: string[], table = false, mode?: 'panel' | 'dialog') {
   const targets = ['Person', 'Company', 'Place']
   const contact = { ...peopleField, type: table ? 'parent_many' : 'parent', relation: table ? 'parents' : 'parent',
     multiple: table, targets, createTargets, settings: { label: 'Contact' }, attributes: [
@@ -5120,8 +5160,8 @@ async function polymorphicCreation(page: Page, createTargets: string[], table = 
   const owner = { ...schema, fields: { name: fields.name, contact } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Order', navigation: true, actions },
-    { object: 'Person', label: 'Individual', navigation: false, actions, createRelatedCard: 'dialog' },
-    { object: 'Company', label: 'Business', navigation: false, actions, createRelatedCard: 'panel' },
+    { object: 'Person', label: 'Individual', navigation: false, actions, createRelatedCard: mode ?? 'dialog' },
+    { object: 'Company', label: 'Business', navigation: false, actions, createRelatedCard: mode ?? 'panel' },
     { object: 'Place', label: 'Office', navigation: false, actions: ['read'] },
   ] } }))
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
@@ -5154,8 +5194,8 @@ async function polymorphicCreation(page: Page, createTargets: string[], table = 
   return { parent, subject, path, values }
 }
 
-test('the related creation header switches the permitted type, form and mode without saving the parent', async ({ page }) => {
-  const { parent, subject, path, values } = await polymorphicCreation(page, ['Person', 'Company'])
+for (const mode of ['panel', 'dialog', undefined] as const) test('the related creation header switches the permitted type and form without saving the parent in ' + (mode ?? 'mixed modes'), async ({ page }) => {
+  const { parent, subject, path, values } = await polymorphicCreation(page, ['Person', 'Company'], false, mode)
   await page.route(path, route => {
     const body = route.request().postDataJSON()
     expect(body).toEqual({ revision: 1, values: { contactId: body.related[0].id, contactParentType: 'Company' },
@@ -5164,27 +5204,33 @@ test('the related creation header switches the permitted type, form and mode wit
   })
   await parent.getByRole('combobox', { name: 'Contact', exact: true }).fill('Acme')
   await page.getByRole('option', { name: 'Create', exact: true }).click()
-  const first = page.getByRole('dialog', { name: 'Add to draft' })
+  const first = page.getByRole(mode === 'panel' ? 'region' : 'dialog', { name: 'Add to draft' })
   const fullName = first.getByRole('textbox', { name: 'Full name' })
   await expect(fullName).toHaveValue('Acme')
   await fullName.fill('Sam')
   const type = first.locator('header').getByRole('combobox', { name: 'Object type' })
   await expect(type).toHaveText('Individual')
+  const frame = await type.evaluateHandle(select => [select.closest('[data-card-columns]'), select.closest('header'), select])
   await type.click()
   await expect(page.getByRole('option')).toHaveText(['Individual', 'Business'])
   await page.getByRole('option', { name: 'Business' }).click()
-  const second = page.getByRole('region', { name: 'Add to draft' })
+  const second = page.getByRole(mode === 'dialog' ? 'dialog' : 'region', { name: 'Add to draft' })
   await expect(second.getByRole('textbox', { name: 'Trading name' })).toHaveValue('Acme')
+  if (mode) {
+    await expect(type).toHaveText('Business')
+    expect(await frame.evaluate(nodes => nodes.every(node => node?.isConnected))).toBe(true)
+  }
   await second.locator('header').getByRole('combobox', { name: 'Object type' }).click()
   await page.getByRole('option', { name: 'Individual' }).click()
   await expect(fullName).toHaveValue('Sam')
+  if (mode) expect(await frame.evaluate(nodes => nodes.every(node => node?.isConnected))).toBe(true)
   await type.click()
   await page.getByRole('option', { name: 'Business' }).click()
   await expect(second.locator('[data-placement=orders]')).toContainText('Unsaved parent')
   await second.getByRole('button', { name: 'Add to draft' }).click()
   await expect(subject).toHaveValue('Unsaved parent')
   await parent.getByRole('button', { name: 'Acme', exact: true }).click()
-  const edit = page.getByRole('region', { name: 'Edit', exact: true })
+  const edit = page.getByRole(mode === 'dialog' ? 'dialog' : 'region', { name: 'Edit', exact: true })
   await expect(edit.getByRole('textbox', { name: 'Trading name' })).toHaveValue('Acme')
   await expect(edit.locator('header').getByRole('combobox')).toHaveCount(0)
 })
@@ -5377,7 +5423,7 @@ test('a related draft node can be edited after reload and unlinked before commit
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(table.getByText('Edited member')).toBeVisible()
   await table.getByRole('button', { name: 'Unlink Edited member' }).click()
-  await card.getByRole('button', { name: 'Save draft' }).click()
+  await rejectOrderSave(page, card, 4)
   await expect.poll(() => removed).toBe(true)
   await expect(table.getByText('Edited member')).toHaveCount(0)
 })
@@ -5544,7 +5590,7 @@ test('editing a reopened related node replaces a required link and preserves uns
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect.poll(() => revision === 5 && disposed()).toBe(true)
   await expect(subject).toHaveValue('Local change')
-  await expect(card.getByRole('button', { name: 'Save draft' })).toBeEnabled()
+  await expect(card.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
 })
 
 test('card analytics table separates the reader selection from layout edits', async ({ page }) => {
@@ -5693,7 +5739,7 @@ test('chooses a pipeline on creation and keeps the selected graph across draft r
   await expect(strip.getByRole('button', { name: 'review', exact: true })).toHaveCount(0)
   await card.locator('[data-card-title]').getByRole('textbox', { name: 'Subject' }).fill('Second')
   const saved = page.waitForResponse(response => response.url().endsWith('/drafts/' + id) && response.request().method() === 'PATCH')
-  await card.getByRole('button', { name: 'Save draft', exact: true }).click()
+  await rejectOrderSave(page, card, 2)
   expect((await saved).request().postDataJSON().values).toEqual({ name: 'Second', flow: 'support' })
   await page.reload()
   await expect(choose).toContainText('Support')

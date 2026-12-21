@@ -872,6 +872,10 @@ test('Kanban defaults to a dialog and restores the last loaded card and column',
     }
     return route.fulfill({ json: draft })
   })
+  await page.route('**/api/web/records/Deal/drafts/' + savedId + '?revision=2', route => {
+    expect(route.request().method()).toBe('DELETE')
+    return route.fulfill({ status: 204 })
+  })
   await page.goto('/crm/Deal')
   await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
   const lane = page.getByRole('region', { name: 'New', exact: true })

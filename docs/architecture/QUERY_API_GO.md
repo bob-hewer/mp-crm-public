@@ -482,9 +482,9 @@ An empty page still has an end frame. Only advance after receiving that frame. F
 
 ## Global search
 
-Send `{"search":"invoice","limit":5}` to either search route. The literal substring in `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
+Send `{"search":"invoice","limit":5}` to either search route. The literal substring in `search` follows the rules above. For a page, the optional `limit` (1–200, default 50) applies across all objects. Pages accept `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
 
-Title matches on both routes require a searchable, permitted title. `POST /api/web/search` includes `Task` alongside ordinary objects and skips other [service-only objects](#object-catalog-and-row-actions). Each request checks module, object, row, field and attribute access, including [private list visibility](GO_TASKS.md#visibility-and-assignments), before applying the shared limit. `POST /api/v1/search` searches only titles and excludes all service-only objects from title results. A [query for one object](#query-one-object) can still match a service object's title on either route.
+Title matches on both routes require a searchable, permitted title. `POST /api/web/search` includes `Task` alongside ordinary objects and skips other [service-only objects](#object-catalog-and-row-actions). Each request checks module, object, row, field and attribute access, including [private list visibility](GO_TASKS.md#visibility-and-assignments), before matching and projecting rows. `POST /api/v1/search` searches only titles and excludes all service-only objects from title results. A [query for one object](#query-one-object) can still match a service object's title on either route.
 
 Browser text search returns title matches across objects first, followed by [selected content matches](QUERIES.md#content-matching). Within each pass rows are ordered by object key and then ID. Each record appears once. Only a content match includes `items[].snippet`, for example `{"before":"Pay ","match":"Invoice","after":" by Friday"}`. Render these three strings as plain text, highlighting the middle one. Context on either side is limited to 48 characters plus an ellipsis where truncated. Markup and link destinations do not participate in matching.
 
@@ -512,13 +512,21 @@ An ungrouped text search returns JSON without a total or continuation. Narrow th
 
 ### Browser result pages
 
-Only `POST /api/web/search` accepts `group`. Use `all` for combined suggestions, `records` for the records table or `tasks` for Task rows. Use one of `search` and [`tag`](#system-tag-lookup). For example, this request opens the fifth page of invoices.
+Only `POST /api/web/search` accepts `group`. Supply either `search` or [`tag`](#system-tag-lookup). The sidebar uses `all` for suggestions. Submitting a [full search](CLIENT_RUNTIME.md#search-favorites-and-notifications) requests a single snapshot.
+
+```json
+{"search":"invoice","group":"snapshot","includeAvatar":false,"includeCover":false}
+```
+
+**Snapshot.** Set `includeAvatar` to `false` and omit `includeCover` or set it to `false`. Omit `object`, `offset`, `limit` and `cursor`. The JSON response contains every authorized match in `items`, including tasks, with `updatedAt` when readable. The counts in `totals.records` and `totals.tasks` cover exactly those items. There is no continuation. The [server](QUERIES.md#selection-and-projection) reads the entire selection in one transaction. If the encoded response exceeds 100 MiB, the request fails with HTTP 413 before any rows are sent. Narrow the search and submit it again.
+
+**Pages.** The `all`, `records` and `tasks` groups still support counted pages. For example, this request retrieves the fifth page of invoices.
 
 ```json
 {"search":"invoice","group":"records","object":"Invoice","offset":200,"limit":50,"includeAvatar":false}
 ```
 
-For national input, a grouped text request can include `phone` alongside the original `search`, for example `{"group":"all","search":"8 (495) 123-45-67","phone":"+74951234567"}`. The caller interprets the input with the [workspace phone region](PREFERENCES.md#phone-regions). The server requires a phone-like query and an [international number](FIELD_VALUES_GO.md#international-phone-numbers) and uses that form only for phone values. Tagged searches, object queries and the public API reject this option.
+For national input, both snapshots and grouped text pages can include `phone` alongside the original `search`, for example `{"group":"all","search":"8 (495) 123-45-67","phone":"+74951234567"}`. The caller interprets the input with the [workspace phone region](PREFERENCES.md#phone-regions). The server requires a phone-like query and an [international number](FIELD_VALUES_GO.md#international-phone-numbers) and uses that form only for phone values. Tagged searches, object queries and the public API reject this option.
 
 The optional `object` restricts only the `records` group and must be a valid object key other than `Task`. The other groups reject this option. A hidden or unknown object contributes no rows. Each response includes `totals`, for example `{"records":243,"tasks":2}`. These are exact counts before the page boundary. Filtering records leaves the task count unchanged. The table groups request `updatedAt` alongside the title in `row.values`. The usual field and attribute grants apply independently to the date.
 
@@ -528,10 +536,10 @@ The zero-based `offset` ranges from 0 to 2147483647 and defaults to 0. Each page
 
 For a [system tag](FIELD_VALUES_GO.md#system-tags), send `{"tag":"Urgent"}` to `POST /api/v1/search`. Matching uses the whole name or translation and ignores case. An unknown name returns an empty result without creating a tag. Use `{"filter":{"field":"tags","op":"contains","value":"Urgent"}}` with `POST /api/v1/records/{object}/query` to restrict the search to one object.
 
-The browser uses `POST /api/web/search` with the exact internal key. Both endpoints reject a request combining `search` and `tag`. The [results page](CLIENT_RUNTIME.md#search-favorites-and-notifications) uses [grouped requests](#browser-result-pages) for tagged records and tasks.
+The browser uses `POST /api/web/search` with the exact internal key. Both endpoints reject a request combining `search` and `tag`. The [results page](CLIENT_RUNTIME.md#search-favorites-and-notifications) requests [one snapshot](#browser-result-pages) for tagged records and tasks.
 
 ```json
-{"tag":"client","group":"records","offset":0,"limit":50,"includeAvatar":false,"includeCover":false}
+{"tag":"client","group":"snapshot","includeAvatar":false,"includeCover":false}
 ```
 
 Ungrouped results use the same `items` structure, object and ID order, image options and limit as title search. Tag lookup includes records from dedicated workspaces such as Tasks under the same module, object and row permissions as a direct query. The user must also have permission to filter by the tags on that row. The row can appear with an empty `values` object when access to the title is restricted. If the response includes `nextCursor`, repeat the request with its value as `cursor`. Continue until `nextCursor` is absent. A page may end early at the 4 MiB result budget. A single oversized item yields HTTP 413.
@@ -559,6 +567,6 @@ Use the error code for decisions and a localized explanation for the user. A 400
 | 403 | Insufficient access or browser origin/CSRF failure. Check the caller and the request context. |
 | 404 / 405 | Unknown resource or unsupported method. Check the route and object key. |
 | 409 | A browser source draft changed, a saved view or preferences version is stale, or creation would exceed the saved view limit. |
-| 413 | Request, projected row, continuation or search results exceed a size limit. Reduce the body, projection, size of sort values or global result limit as applicable. Fields are never silently truncated. |
+| 413 | Request, projected row, continuation or search results exceed a size limit. Reduce the body, projection, size of sort values or page limit as applicable. Narrow the search for a smaller snapshot. Fields are never silently truncated. |
 | 415 | Expected application/json input, even when requesting NDJSON output. |
 | 503 | Authentication or record storage unavailable. Retry once service is restored. |

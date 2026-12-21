@@ -3,6 +3,7 @@
   "storage.connect": "Connect",
   "storage.another": "Add another account",
   "storage.addLocal": "Add local folder",
+  "storage.localFolders": "Local folders",
   "storage.google_driveHint": "Service account",
   "storage.google_driveOAuthHint": "Google sign-in or service account",
   "storage.google_driveSignIn": "Sign in with Google",

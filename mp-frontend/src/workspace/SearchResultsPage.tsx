@@ -1,9 +1,9 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useQuery } from '@tanstack/react-query'
 import { parsePhoneNumberFromString } from 'libphonenumber-js'
-import { useContext, useEffect, useRef } from 'react'
+import { useContext, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router'
-import { searchRecordPage, type RecordProjection, type SearchHit } from '../records'
+import { searchSnapshot, type RecordProjection, type SearchHit } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { SelectControl } from '../ui/ChoiceControls'
 import { Tag } from '../ui/Tag'
@@ -11,7 +11,7 @@ import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable, RecordTitleLink, type RecordColumns } from '../ui/records/RecordTable'
 import type { TableScroll } from '../ui/records/table-window'
-import { maxPageOffset, pageBefore, tablePageSize, type Pagination } from '../ui/records/TablePagination'
+import { tablePageSize, type Pagination } from '../ui/records/TablePagination'
 import { SearchSnippet } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { usePersonalLabels } from './Personal'
@@ -23,40 +23,40 @@ import type { SettingResults } from './settings-search'
 
 const tabs = ['records', 'tasks', 'settings'] as const
 type Tab = typeof tabs[number]
-type Position = { offset: number; size: number; pages: number[]; scroll: TableScroll }
-const first = (size: number = tablePageSize): Position => ({ offset: 0, size, pages: [], scroll: {} })
+type Position = { offset: number; size: number; scroll: TableScroll }
+const first = (size: number = tablePageSize): Position => ({ offset: 0, size, scroll: {} })
 export type SearchTarget = { search: string; tag?: never } | { tag: string; label: string; search?: never }
 export type SearchSelection = SearchTarget & {
+  entry: string
+  aclRevision?: number
+  settings: SettingResults['matches']
   tab: Tab
   object?: string
   positions: Record<Tab, Position>
 }
 
-export function initialSearch(target: SearchTarget): SearchSelection {
-  return { ...target, tab: 'records', positions: { records: first(), tasks: first(), settings: first() } }
+export function initialSearch(entry: string, target: SearchTarget, aclRevision?: number, settings: SettingResults['matches'] = []): SearchSelection {
+  return { ...target, entry, aclRevision, settings, tab: 'records', positions: { records: first(), tasks: first(), settings: first() } }
 }
 
-function resultPagination(dark: boolean, locale: string, position: Position, total: number, count: number,
+function resultPagination(dark: boolean, locale: string, position: Position, total: number,
   move: (position: Position) => void): Pagination {
-  const { offset, size, pages, scroll } = position
-  const go = (start: number) => move({ ...position, offset: start,
-    pages: start > offset ? [...pages, offset] : pages.filter(page => page < start) })
-  const next = offset + count
+  const { offset, size, scroll } = position
+  const go = (offset: number) => move({ ...position, offset })
   return { dark, locale, size, scroll, onSizeChange: size => move(first(size)), page: {
     total, offset, go,
-    previous: offset ? () => move({ ...position, ...pageBefore(offset, size, pages) }) : undefined,
-    next: count && next < total && next <= maxPageOffset ? () => go(next) : undefined,
+    previous: offset ? () => go(offset - size) : undefined,
+    next: offset + size < total ? () => go(offset + size) : undefined,
   } }
 }
 
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   items: CatalogItem[]
-  covered: boolean
   aclRevision?: number
   selection: SearchSelection
   change: (selection: SearchSelection) => void
   requestLeave?: (proceed: () => void) => void
-  found?: SettingResults
+  selectSetting: SettingResults['select']
 }
 
 // Global search has no field-specific region. Keep the original text for
@@ -83,7 +83,7 @@ export function searchRecordPath(row: Pick<RecordProjection, 'object' | 'id'>) {
   return '/crm/' + row.object + '/record/' + row.id
 }
 
-export function SearchResultsPage({ dark, csrfToken, items, selection, change, found, covered, aclRevision, requestLeave = proceed => proceed() }: Props) {
+export function SearchResultsPage({ dark, csrfToken, items, selection, change, selectSetting, aclRevision, requestLeave = proceed => proceed() }: Props) {
   const { locale, t, action, problem, input } = usePersonalLabels(dark)
   const labels = searchLabels(locale)
   const { timeZone } = useContext(PreferencesContext)
@@ -92,36 +92,37 @@ export function SearchResultsPage({ dark, csrfToken, items, selection, change, f
   const entry = useLinkedCard('search')
   const { tab, positions, object } = selection
   const position = positions[tab]
-  const group = tab === 'tasks' ? 'tasks' : 'records'
-  const { offset, size } = positions[group]
-  const query = { group, ...useSearchTerms(selection), object: group === 'records' ? object : undefined, offset, limit: size,
-    includeAvatar: false, includeCover: false } as const
+  const terms = useSearchTerms(selection)
+  const expired = selection.aclRevision !== aclRevision
+  // Only an explicit submission gets a new entry. Keep its data outside
+  // live workspace invalidations, even while a setting covers the table.
   const results = useQuery({
-    ...quiet, queryKey: ['crm', 'search', subject, aclRevision, query],
-    queryFn: ({ signal }) => searchRecordPage(query, csrfToken, signal),
+    ...quiet, staleTime: 'static', gcTime: Infinity, retryOnMount: false, enabled: !expired,
+    queryKey: ['search-snapshot', subject, selection.aclRevision, selection.entry],
+    queryFn: async ({ signal }) => {
+      // A render abandoned in this turn (including Strict Mode's initial
+      // remount) must not start a second full database read.
+      await Promise.resolve()
+      signal.throwIfAborted()
+      return searchSnapshot(terms, csrfToken, signal)
+    },
   })
-  const { refetch } = results
-  const wasCovered = useRef(covered)
-  useEffect(() => {
-    if (wasCovered.current && !covered) void refetch()
-    wasCovered.current = covered
-  }, [covered, refetch])
-  const totals = results.isSuccess ? results.data.totals : undefined
-  const counts = { records: object && group === 'tasks' ? undefined : totals?.records, tasks: totals?.tasks,
-    settings: found?.matches.length ?? 0 }
+  const data = expired ? undefined : results.data
+  const settings = expired ? [] : selection.settings
+  const counts = { records: expired ? 0 : data?.records.length, tasks: expired ? 0 : data?.tasks.length, settings: settings.length }
+  const records = useMemo(() => object ? data?.records.filter(row => row.object === object) : data?.records, [object, data])
+  const matches = tab === 'tasks' ? data?.tasks : records
   // Exact tags can also match records in dedicated workspaces.
   const choices = Object.fromEntries(items.filter(item => item.object !== 'Task' && item.actions.includes('read') &&
     (!item.serviceOnly || selection.tag !== undefined))
     .map(item => [item.object, item.label ?? item.object]))
-  const settings = found?.matches ?? []
-  const rows = settings.slice(position.offset, position.offset + position.size)
-  const total = tab === 'settings' ? settings.length : totals?.[tab]
+  const total = tab === 'settings' ? settings.length : matches?.length ?? 0
   const move = (next: Position) => change({ ...selection, positions: { ...positions, [tab]: next } })
-  const count = tab === 'settings' ? rows.length : results.data?.items.length ?? 0
-  const pagination = resultPagination(dark, locale, position, total ?? count, count, move)
+  const pagination = resultPagination(dark, locale, position, total, move)
+  const { offset, size } = position
   useEffect(() => {
-    // A revoked grant or a deletion can empty a previously valid page.
-    if (total !== undefined && position.offset && position.offset >= total) move(first(position.size))
+    // Losing access can remove the last row of the current page.
+    if (offset && offset >= total) move(first(size))
   }, [total, position])
   const open = (row: RecordProjection) => requestLeave(() => void navigate(searchRecordPath(row), { state: entry }))
   const columns: RecordColumns<SearchHit>[number][] = [{
@@ -165,18 +166,18 @@ export function SearchResultsPage({ dark, csrfToken, items, selection, change, f
               positions: { ...positions, records: first(positions.records.size) } })
           }} />}
       </div>
-      {tab === 'settings' ? <RecordTable label={labels(tab)} emptyLabel={labels('empty')} data={rows} pagination={pagination}
-        rowId={row => row.id} onRowOpen={found?.select} columns={[{
+      {tab === 'settings' ? <RecordTable label={labels(tab)} emptyLabel={labels('empty')} data={settings.slice(offset, offset + size)} pagination={pagination}
+        rowId={row => row.id} onRowOpen={selectSetting} columns={[{
           id: 'title', header: labels('name'), cell: ({ row: { original } }) =>
-            original.path ? <RecordTitleLink href={'/crm' + original.path} onOpen={() => found?.select(original)}>
+            original.path ? <RecordTitleLink href={'/crm' + original.path} onOpen={() => selectSetting(original)}>
               {original.title}
-            </RecordTitleLink> : <ButtonControl appearance={action} label={original.title} onClick={() => found?.select(original)} />,
+            </RecordTitleLink> : <ButtonControl appearance={action} label={original.title} onClick={() => selectSetting(original)} />,
         }, { id: 'detail', header: labels('settings'), cell: ({ row }) => row.original.detail }]} /> :
-        results.isPending ? <p role="status">{t('loading')}</p> :
-        results.isError ? <div className="flex flex-wrap items-center gap-2">
+        !expired && results.isPending ? <p role="status">{t('loading')}</p> :
+        !expired && results.isError ? <div className="flex flex-wrap items-center gap-2">
           <Alert tone="error" dark={dark} title={problem(results.error)} />
           <ButtonControl appearance={action} label={t('retry')} disabled={results.isFetching} onClick={() => void results.refetch()} />
-        </div> : <RecordTable label={labels(tab)} emptyLabel={labels('empty')} data={results.data.items} pagination={pagination}
+        </div> : <RecordTable label={labels(tab)} emptyLabel={labels('empty')} data={matches?.slice(offset, offset + size) ?? []} pagination={pagination}
           rowId={row => row.object + ':' + row.id} onRowOpen={open} columns={columns} />}
     </Tabs.Panel>
   </Tabs.Root>

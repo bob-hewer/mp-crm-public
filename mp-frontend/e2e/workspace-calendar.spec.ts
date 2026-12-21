@@ -1,5 +1,6 @@
 import { expect, test } from './iam'
 import { expectDanger } from './danger'
+import { openUserMenu } from './user-menu'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
 const resource = 'ce9100b6-47f4-4d37-b6ee-000000000001'
@@ -795,7 +796,7 @@ test('a click in the object calendar opens one private draft at local time and c
   await expect(page).toHaveURL('/crm/Meeting')
   await expect(panel).toHaveCount(0)
   await expect(page.locator('.calendar-event')).toHaveCount(0)
-  expect(writes).toEqual(['POST', 'PATCH'])
+  expect(writes).toEqual(['POST', 'PATCH', 'DELETE'])
   // A short horizontal drag begins and ends in the same slot. FullCalendar
   // can report both dateClick and select on the one pointer release.
   await page.mouse.move(x + width / 2, y + height / 2)
@@ -804,27 +805,30 @@ test('a click in the object calendar opens one private draft at local time and c
   await page.mouse.up()
   await expect(panel.locator('[data-card-title]').getByRole('textbox')).toBeVisible()
   await expect(page).toHaveURL('/crm/Meeting/draft/' + draft.id)
-  expect(writes).toEqual(['POST', 'PATCH', 'POST', 'PATCH'])
+  expect(writes).toEqual(['POST', 'PATCH', 'DELETE', 'POST', 'PATCH'])
 })
 
 for (const [minutes, duration, end] of [[15, 30, '17:15'], [270, 240, '21:30']] as const) {
   test('a ' + minutes + ' minute selection survives changing object, card mode and back without creating a record', async ({ page }) => {
+    const sameMode = minutes === 270
     await page.clock.setFixedTime(new Date('2026-02-19T04:00:00Z'))
     const display = { period: 'day', startHour: 8, endHour: 14 }
     await page.route('**/api/web/workspace', route => route.fulfill({ json: {
       workspace: { formatVersion: 1, revision: 1, values: { calendarTiming: [15, duration] } },
-      personal: { revision: 1, values: { timeZone: 'America/Los_Angeles', calendar: { display } } }, canManage: false,
+      personal: { revision: 1, values: { timeZone: 'America/Los_Angeles', calendar: { display } } }, canManage: sameMode,
     } }))
     const writable = [...actions, 'create']
     await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
       { object: 'Meeting', navigation: true, label: 'Meeting', actions: writable },
-      { object: 'Task', navigation: false, serviceOnly: true, label: 'Task', actions: writable, createCalendarCard: 'panel' },
+      { object: 'Task', navigation: false, serviceOnly: true, label: 'Task', actions: writable, createCalendarCard: sameMode ? 'dialog' : 'panel' },
       { object: 'Private', navigation: true, actions },
       { object: 'ReadOnlyTime', navigation: true, actions: writable },
     ] } }))
-    for (const object of ['Meeting', 'Private', 'ReadOnlyTime']) {
+    for (const object of ['Meeting', 'Task', 'Private', 'ReadOnlyTime']) {
       const fields = object === 'ReadOnlyTime' ? { ...schema.fields, end: { ...schema.fields.end, create: false } } : schema.fields
-      await page.route('**/api/web/records/' + object + '/schema', route => route.fulfill({ json: { ...schema, fields, object } }))
+      await page.route('**/api/web/records/' + object + '/schema', route => route.fulfill({ json: {
+        ...schema, fields, object, schedule: { start: 'start', end: 'end' },
+      } }))
     }
     await page.route('**/api/web/records/*/layouts/*', route => route.fulfill({ status: 404 }))
     await page.route('**/api/web/presentation/calendar', route => route.fulfill({ json: {
@@ -835,10 +839,13 @@ for (const [minutes, duration, end] of [[15, 30, '17:15'], [270, 240, '21:30']] 
     const opened: string[] = []
     const discarded: string[] = []
     const saved: string[] = []
+    let finishRead!: () => void
+    const taskRead = new Promise<void>(resolve => { finishRead = resolve })
     for (const [object, key] of [['Meeting', id], ['Task', resource]]) {
       const draft = { id: key, revision: 1, values: {} }
-      await page.route('**/api/web/records/' + object + '/drafts**', route => {
+      await page.route('**/api/web/records/' + object + '/drafts**', async route => {
         const request = route.request()
+        if (sameMode && object === 'Task' && request.method() === 'GET') await taskRead
         if (request.method() === 'POST') (request.url().endsWith('/save') ? saved : opened).push(object)
         if (request.method() === 'PATCH') {
           edits.push(request.postDataJSON().values)
@@ -852,6 +859,12 @@ for (const [minutes, duration, end] of [[15, 30, '17:15'], [270, 240, '21:30']] 
     await page.goto('/crm/calendar')
     const lanes = page.locator('.calendar-hour-lane')
     await expect(lanes).toHaveCount(6)
+    const toolbar = page.locator('[data-shell=layout]')
+    if (sameMode) {
+      const menu = await openUserMenu(page)
+      await menu.getByRole('button', { name: 'Layout settings' }).click()
+      await expect(toolbar).toBeVisible()
+    }
     const first = (await lanes.nth(1).boundingBox())!
     const hour = (await lanes.nth(2).boundingBox())!.y - first.y
     const x = first.x + first.width / 2
@@ -863,24 +876,53 @@ for (const [minutes, duration, end] of [[15, 30, '17:15'], [270, 240, '21:30']] 
     const panel = page.getByRole('region', { name: 'Record', exact: true })
     const title = modal.locator('[data-card-title]').getByRole('textbox')
     await expect(title).toBeVisible()
+    const picker = modal.getByRole('combobox', { name: 'Object type' })
+    const initial = await picker.elementHandle()
+    const header = await modal.locator('header').first().elementHandle()
+    if (sameMode) await expect(modal.getByRole('button', { name: 'Main block' })).toBeVisible()
     await title.fill('Only a draft')
     await modal.getByRole('combobox', { name: 'Object type' }).click()
     await expect(page.getByRole('option')).toHaveText(['Meeting', 'Task'])
     await page.getByRole('option', { name: 'Task', exact: true }).click()
-    await expect(panel.locator('[data-card-title]').getByRole('textbox')).toHaveValue('')
+    const task = sameMode ? modal : panel
+    if (sameMode) {
+      await expect(picker).toHaveText('Task')
+      await expect(task.locator('[data-card-timing]')).toBeVisible()
+      finishRead()
+    }
+    await expect(task.locator('[data-card-title]').getByRole('textbox')).toHaveValue('')
     const interval = { start: '2026-02-18T17:00:00.000Z', end: '2026-02-18T' + end + ':00.000Z' }
     expect(edits).toEqual([interval, interval])
-    await panel.getByRole('combobox', { name: 'Object type' }).click()
+    if (sameMode) {
+      expect(await initial.evaluate(node => node.isConnected)).toBe(true)
+      expect(await header.evaluate(node => node.isConnected)).toBe(true)
+      await expect(task.getByRole('button', { name: 'Main block' })).toBeVisible()
+      await task.getByRole('button', { name: 'Close', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
+        .getByRole('button', { name: 'Cancel' }).click()
+      expect(discarded).toEqual([])
+    }
+    await task.getByRole('combobox', { name: 'Object type' }).click()
     await page.getByRole('option', { name: 'Meeting', exact: true }).click()
     await expect(title).toHaveValue('Only a draft')
-    const remove = modal.getByRole('button', { name: 'Discard draft' })
-    await expectDanger(remove)
-    await remove.click()
+    if (sameMode) expect(await initial.evaluate(node => node.isConnected)).toBe(true)
+    await expect(modal.getByRole('button', { name: 'Discard draft' })).toHaveCount(0)
+    const close = modal.getByRole('button', { name: 'Close', exact: true })
+    await close.click()
+    await page.getByRole('dialog', { name: 'Delete this draft and all of its changes?' })
+      .getByRole('button', { name: 'Cancel' }).click()
+    await expect(title).toHaveValue('Only a draft')
+    expect(discarded).toEqual([])
+    await close.click()
     const confirm = page.getByRole('button', { name: 'Discard draft', exact: true })
     await expectDanger(confirm, 'background-color')
     await confirm.click()
     await expect(page).toHaveURL('/crm/calendar')
     await expect(page.locator('.calendar-event')).toHaveCount(0)
+    if (sameMode) {
+      await toolbar.getByRole('button', { name: 'Cancel' }).click()
+      await expect(toolbar).toHaveCount(0)
+    }
     expect(opened).toEqual(['Meeting', 'Task'])
     expect(saved).toEqual([])
     await expect.poll(() => discarded.sort()).toEqual(['Meeting', 'Task'])

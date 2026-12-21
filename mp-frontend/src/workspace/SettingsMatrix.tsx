@@ -1,8 +1,6 @@
-import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
 import { Fragment, useState } from 'react'
 import { z } from 'zod'
-import { ButtonControl } from '../ui/ActionControls'
-import { AccessChoice, columnHeading, rowHeading } from './AccessMatrix'
+import { AccessChoice, AccessHeading, AccessTable, rowHeading } from './AccessMatrix'
 import { useBuilderLabels } from './BuilderFields'
 
 const section = z.strictObject({
@@ -27,7 +25,7 @@ const sections = [
 export function SettingsMatrix({ dark, definition, change }: {
   dark: boolean; definition: Definition; change?: (next: Partial<Definition>) => void
 }) {
-  const { action, i18n } = useBuilderLabels(dark)
+  const { i18n } = useBuilderLabels(dark)
   const [expanded, expand] = useState<Record<string, boolean>>({})
   const { settings } = definition
   const columns = { read: i18n._('identity.matrix.view'), update: i18n._('identity.matrix.edit') }
@@ -63,76 +61,53 @@ export function SettingsMatrix({ dark, definition, change }: {
     }, true)
   }
   const filters = definition.admin.sharedFilters
-  return <section className="grid min-w-0 gap-2">
-    <div className="max-h-[max(10rem,calc(100dvh-18rem))] min-w-0 overflow-auto rounded-md border border-divider">
-      <table aria-label={i18n._('builder.settings')} className="w-full border-separate border-spacing-0 text-start text-sm">
-        <thead><tr>
-          <th scope="col" className={columnHeading + ' left-0 z-10 border-r'}>{i18n._('identity.matrix.section')}</th>
-          {Object.values(columns).map(label => <th key={label} scope="col" className={columnHeading + ' z-1 w-1/4 min-w-48'}>{label}</th>)}
-        </tr></thead>
-        <tbody>
-          {sections.map(({ id, label, children }) => {
-            const title = i18n._(label)
-            const open = !!expanded[id]
-            return <Fragment key={id}>
-              <tr className="group">
-                <th scope="row" className={rowHeading + ' font-medium'}>
-                  <div className="flex items-center gap-1">
-                    <ButtonControl iconOnly appearance={{ ...action, variant: 'ghost', size: 'sm' }}
-                      leading={open ? <IconChevronDown /> : <IconChevronRight />} label={title} aria-expanded={open}
-                      onClick={() => expand({ ...expanded, [id]: !open })} />
-                    {title}
-                  </div>
-                </th>
-                <td className={cell}>{permission(id, 'read', title)}</td>
-                <td className={cell}>{permission(id, 'update', title)}</td>
-              </tr>
-              {open && Object.entries(children).map(([key, text]) => {
-                const name = i18n._(text)
-                return <tr className="group" key={key}>
-                  <th scope="row" className={rowHeading + ' pl-10 font-normal'}>{name}</th>
-                  <td className={cell}>{permission(id, 'read', name, key)}</td>
-                  <td className={cell}>{permission(id, 'update', name, key)}</td>
-                </tr>
-              })}
-            </Fragment>
-          })}
-          {filters && <tr className="group">
-            <th scope="row" className={rowHeading + ' font-medium'}>{i18n._('identity.sharedFilters')}</th>
-            <td className={cell}>{unavailable}</td>
-            <td className={cell}>{choice(i18n._('identity.sharedFilters'), 'update', filters.update, update =>
-              change?.({ admin: { ...definition.admin, sharedFilters: { ...filters, update } } }))}</td>
-          </tr>}
-        </tbody>
-      </table>
-    </div>
-    {expanded.access && <p className="text-sm text-muted">{i18n._('identity.matrix.directoryHint')}</p>}
-    <div className="overflow-auto rounded-md border border-divider">
-      <table aria-label={transfers} className="w-full border-separate border-spacing-0 text-start text-sm">
-        <thead><tr>
-          <th scope="col" className={columnHeading + ' left-0 z-10 border-r'}>{transfers}</th>
-          {[download, upload].map(label => <th key={label} scope="col" className={columnHeading + ' z-1 w-1/4 min-w-28'}>{label}</th>)}
-        </tr></thead>
-        <tbody>
-          {['files', 'logs', 'backups'].map(key => {
-            const resource = definition.files[key]
-            if (!resource) return null
-            const name = i18n._('identity.' + key)
-            function transfer(label: string, action: 'read' | 'create') {
-              return <AccessChoice dark={dark} binary label={label + ' · ' + name} options={['none', 'all']}
-                value={resource[action] ? 'all' : 'none'} change={change && (next => change({
-                  files: { ...definition.files, [key]: { ...resource, [action]: next === 'all' } },
-                }))} />
-            }
+  return <section className="@container grid min-w-0 grid-cols-1 gap-2">
+    <AccessTable label={i18n._('builder.settings')} heading={i18n._('identity.matrix.section')} columns={Object.values(columns)}>
+      {sections.map(({ id, label, children }) => {
+        const title = i18n._(label)
+        const open = !!expanded[id]
+        return <Fragment key={id}>
+          <tr className="group">
+            <AccessHeading name={title} dark={dark} open={open} toggle={() => expand({ ...expanded, [id]: !open })} />
+            <td className={cell}>{permission(id, 'read', title)}</td>
+            <td className={cell}>{permission(id, 'update', title)}</td>
+          </tr>
+          {open && Object.entries(children).map(([key, text]) => {
+            const name = i18n._(text)
             return <tr className="group" key={key}>
-              <th scope="row" className={rowHeading + ' font-medium'}>{name}</th>
-              <td className={cell}>{transfer(download, 'read')}</td>
-              <td className={cell}>{transfer(upload, 'create')}</td>
+              <th scope="row" className={rowHeading + ' pl-10 font-normal'}>{name}</th>
+              <td className={cell}>{permission(id, 'read', name, key)}</td>
+              <td className={cell}>{permission(id, 'update', name, key)}</td>
             </tr>
           })}
-        </tbody>
-      </table>
-    </div>
+        </Fragment>
+      })}
+      {filters && <tr className="group">
+        <th scope="row" className={rowHeading + ' font-medium'}>{i18n._('identity.sharedFilters')}</th>
+        <td className={cell}>{unavailable}</td>
+        <td className={cell}>{choice(i18n._('identity.sharedFilters'), 'update', filters.update, update =>
+          change?.({ admin: { ...definition.admin, sharedFilters: { ...filters, update } } }))}</td>
+      </tr>}
+    </AccessTable>
+    {expanded.access && <p className="text-sm text-muted">{i18n._('identity.matrix.directoryHint')}</p>}
+    <AccessTable label={transfers} heading={transfers} columns={[download, upload]}>
+      {['files', 'logs', 'backups'].map(key => {
+        const resource = definition.files[key]
+        if (!resource) return null
+        const name = i18n._('identity.' + key)
+        function transfer(label: string, action: 'read' | 'create') {
+          return <AccessChoice dark={dark} binary label={label + ' · ' + name} options={['none', 'all']}
+            value={resource[action] ? 'all' : 'none'} change={change && (next => change({
+              files: { ...definition.files, [key]: { ...resource, [action]: next === 'all' } },
+            }))} />
+        }
+        return <tr className="group" key={key}>
+          <th scope="row" className={rowHeading + ' font-medium'}>{name}</th>
+          <td className={cell}>{transfer(download, 'read')}</td>
+          <td className={cell}>{transfer(upload, 'create')}</td>
+        </tr>
+      })}
+    </AccessTable>
     <p className="text-sm text-muted">{i18n._('identity.matrix.transfersHint')}</p>
   </section>
 }

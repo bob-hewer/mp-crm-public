@@ -112,6 +112,9 @@ export async function workspaceRoutes(page: Page) {
         expect(req.postData()).toBeNull()
         return route.fulfill({ status: 201, json: { id, revision, values: {} } })
       case 'GET /drafts/' + id: return send({ id, revision, values: draftValues })
+      case 'DELETE /drafts/' + id:
+        expect(new URL(req.url()).searchParams.get('revision')).toBe(String(revision))
+        return route.fulfill({ status: 204 })
       case 'PATCH /drafts/' + id:
         expect(req.postDataJSON().revision).toBe(revision)
         Object.assign(draftValues, req.postDataJSON().values)

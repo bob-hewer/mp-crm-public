@@ -440,7 +440,7 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
   })
   const picker = useAssignmentChoices(catalog, canManage, read.isSuccess, go)
   function closeEditor() {
-    if (!picker.purpose || editor?.current) return edit(undefined)
+    if (!catalog || !picker.purpose || editor?.current) return edit(undefined)
     // Release the dialog's navigation guard before returning to System.
     flushSync(() => edit(undefined))
     go('/storage')
@@ -460,11 +460,14 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
     finally { setBusy(false) }
   }
   const { assignments, connections } = canRead && read.data || { connections: [], assignments: [] }
+  // Both kinds of destination remain available to every assignment picker.
+  const visible = connections.filter(item => catalog ? item.type !== 'local' : item.type === 'local')
+  const listLabel = s(catalog ? 'connections' : 'localFolders')
   const nameCounts = new Map<string, number>()
   for (const item of connections) nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1)
   const duplicate = (item: Connection) => (nameCounts.get(item.name) ?? 0) > 1
   const names = new Map(connections.map(item => [item.id, duplicate(item) ? item.name + ' · ' + item.id : item.name]))
-  const error = read.error || check.error || oauth.error
+  const error = read.error || (catalog ? oauth.error : check.error)
   const removalName = remove && (names.get(remove.id) ?? remove.name)
   const returnLabel = s('assignments') + (picker.purpose ? ' · ' + s(picker.purpose) : '')
   const removalError = failure instanceof RecordRequestError && failure.status === 409
@@ -476,40 +479,37 @@ export function Storage(props: Props & { catalog: boolean; canManage: boolean; c
     {returning === 'failed' && <Alert dark={dark} tone="error" title={s('oauthFailed')} />}
     {(read.isFetching || check.isFetching || returning === 'waiting') && <ShellLoading>{t('loading')}</ShellLoading>}
   </>
-  if (!catalog) return <div className="shell-page">
-    <div className="grid max-w-3xl grid-cols-1 gap-5">
-      <div className="flex flex-wrap gap-2">
-        <ButtonControl label={s('openCatalog')} leading={<IconArrowUpRight />} appearance={{ ...action, tone: 'accent' }}
-          onClick={() => picker.openCatalog()} />
-        {canRead && <ButtonControl label={s('test')} appearance={action}
-          disabled={!read.data || check.isFetching} onClick={() => void check.refetch()} />}
-        {reload}
-      </div>
-      {feedback}
-      {assignments.map(value => <Purpose {...props} key={[value.purpose, value.primaryId, value.replicaId].join('/')}
-        picker={picker} names={names} value={value} changed={changed} status={check.data?.find(item => item.purpose === value.purpose)} />)}
-    </div>
-  </div>
   return <div className="shell-page">
-    <div className="@container grid grid-cols-1 gap-5">
-      <ProviderCatalog dark={dark} labels={s} connections={connections} oauthReady={oauthReady}
-        add={canManage ? type => edit({ type }) : undefined} />
+    <div className={`@container grid grid-cols-1 gap-5 ${catalog ? '' : 'max-w-3xl'}`}>
+      {catalog ? <ProviderCatalog dark={dark} labels={s} connections={visible} oauthReady={oauthReady}
+        add={canManage ? type => edit({ type }) : undefined} /> : <>
+        <div className="flex flex-wrap gap-2">
+          <ButtonControl label={s('openCatalog')} leading={<IconArrowUpRight />} appearance={{ ...action, tone: 'accent' }}
+            onClick={() => picker.openCatalog()} />
+          {canRead && <ButtonControl label={s('test')} appearance={action}
+            disabled={!read.data || check.isFetching} onClick={() => void check.refetch()} />}
+          {reload}
+        </div>
+        {feedback}
+        {assignments.map(value => <Purpose {...props} key={[value.purpose, value.primaryId, value.replicaId].join('/')}
+          picker={picker} names={names} value={value} changed={changed} status={check.data?.find(item => item.purpose === value.purpose)} />)}
+      </>}
       <section className="grid grid-cols-1 gap-2">
         <header className="flex flex-wrap items-center gap-2 [&_button]:max-w-full [&_button]:whitespace-normal!">
           {canRead && <h2 className="me-auto flex items-center gap-2 font-semibold">
-            {s('connections')}
-            {read.data && <Tag shape="badge" appearance={{ dark, border: action.border, variant: 'soft' }} label={String(connections.length)} />}
+            {listLabel}
+            {read.data && <Tag shape="badge" appearance={{ dark, border: action.border, variant: 'soft' }} label={String(visible.length)} />}
           </h2>}
-          {canManage && <ButtonControl label={s('addLocal')} appearance={action}
+          {!catalog && canManage && <ButtonControl label={s('addLocal')} appearance={action}
             leading={<IconPlus />} onClick={() => edit({ type: 'local' })} />}
-          {canRead && <ButtonControl label={returnLabel} appearance={{ ...action, tone: 'accent' }}
+          {catalog && canRead && <ButtonControl label={returnLabel} appearance={{ ...action, tone: 'accent' }}
             leading={<IconArrowUpRight />} onClick={() => go('/storage')} />}
-          {reload}
+          {catalog && reload}
         </header>
-        {feedback}
-        {canRead && read.data && <p className="text-sm text-muted">{s('checkLimits')}</p>}
-        {canRead && read.data && <RecordList readOnly label={s('connections')} emptyLabel={t('empty')}
-          data={connections} rowId={item => item.id}>
+        {catalog && feedback}
+        {!!visible.length && <p className="text-sm text-muted">{s('checkLimits')}</p>}
+        {canRead && read.data && <RecordList readOnly label={listLabel} emptyLabel={t('empty')}
+          data={visible} rowId={item => item.id}>
           {item => <ConnectionRow dark={dark} item={item} assignments={assignments} duplicate={duplicate(item)} busy={busy}
             missingOAuth={!!item.oauth && oauth.isSuccess && !oauthReady(item.type)}
             rotate={canManage && (!item.oauth || oauthReady(item.type)) ? () => edit({ type: item.type, current: item }) : undefined}

@@ -154,7 +154,7 @@ docker compose exec -T server mpcrm redis status
 docker compose exec -T server mpcrm storage status
 ```
 
-Verify sign-in, permissions, representative records, files, drafts that should still be valid and worker health. Compare **System → Environment variables** with the expected sources, accepted values and credential presence. Check a controlled write and read it back.
+Verify sign-in, permissions, representative records, files, drafts that should still be valid and worker health. Check accepted values and credential presence in **System → Environment variables**. To verify their sources, inspect the [administrator API response](ARCHITECTURE.md#installation-variables). Check a controlled write and read it back.
 
 If IAM reports lost or replaced session storage, keep the recovery marker and follow [session storage recovery](../mp-backend/README.md#session-storage-recovery). Restoring the original store after confirmed loss revokes pre-incident sessions. A fresh empty database or a deleted marker cannot recover them.
 

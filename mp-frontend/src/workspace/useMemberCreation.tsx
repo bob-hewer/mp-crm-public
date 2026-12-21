@@ -207,7 +207,7 @@ export function useMemberCreation(props: Props) {
   const title = t(existing ? 'edit' : onPatchMember ? 'addToDraft' : 'create')
   const card = <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
     <DraftFields>
-      <MemberCard key={child.id} schema={target} modal={draft.modal} dark={dark} csrfToken={csrfToken} title={title}
+      <MemberCard schema={target} modal={draft.modal} dark={dark} csrfToken={csrfToken} title={title}
         submitLabel={existing ? t('apply') : title} initialName={draft.initialName} child={child}
         owner={props.row} ownerSchema={schema} ownerDraft={!!onPatchMember} inverse={inverse}
         initialEdits={draft.forms?.get(target.object)?.edits} choices={choices} select={(key, edits) => {

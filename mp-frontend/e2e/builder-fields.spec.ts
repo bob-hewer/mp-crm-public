@@ -667,8 +667,8 @@ test('card opening matrix publishes independent settings and restores them on re
   const matrix = page.getByRole('table', { name: 'Открытие карточки' })
   await expect(matrix.getByRole('columnheader')).toHaveText(['Напрямую', 'Из связи', 'Из календаря', 'Из канбана'])
   await expect(matrix.getByRole('rowheader')).toHaveText(['Открыть запись', 'Создать запись'])
-  const panel = 'Боковая карточка'
-  const dialog = 'Модальная карточка'
+  const panel = 'Боковая'
+  const dialog = 'Модальная'
   const modes = matrix.getByRole('combobox')
   await expect(modes).toHaveText([panel, dialog, dialog, dialog, dialog, dialog, dialog, dialog])
   const changed = [dialog, panel, panel, dialog, panel, panel, dialog, panel]
@@ -967,6 +967,15 @@ test('configures a relation from both objects, retaining manual captions and end
   await left.getByRole('switch', { name: creation }).click()
   await expect(right.getByRole('switch', { name: creation })).toBeChecked()
   await expect(left.getByRole('switch', { name: cascade })).not.toBeChecked()
+  const hint = 'Отправлять эту запись в корзину, если удалена последняя связанная запись в этом поле.'
+  await expect(dialog.getByText(hint)).toHaveCount(0)
+  await left.getByRole('button', { name: hint }).hover()
+  await expect(page.getByRole('tooltip')).toHaveText(hint)
+  await right.getByRole('switch', { name: cascade }).hover()
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await right.getByRole('switch', { name: cascade }).press('Tab')
+  await expect(right.getByRole('button', { name: hint })).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText(hint)
   await left.getByRole('switch', { name: cascade }).click()
   await expect(right.getByRole('switch', { name: cascade })).not.toBeChecked()
   await apply.click()
@@ -1633,7 +1642,7 @@ test('object and field access publish role rows together and keep a failed draft
   const sales = '91c9a09e-0727-425c-b9fc-ad7fa5b9689b'
   const definition = { settings: { label: 'Deal' }, fields: { cost: { type: 'integer', settings: { label: 'Cost' } } } }
   const item = savedDealEntry(definition)
-  const objects = [{ ...item, fields: item.fields.map(field => ({ ...field, grantActions: ['read', 'create', 'update'] })) }]
+  const objects = [{ ...item, fields: item.fields.map(field => ({ ...field, grantActions: ['read', 'create', 'update', 'read_feed'] })) }]
   const grant = (roleId: string, scope: Policy['grants'][number]['scope']) => ({ roleId, scope, action: 'read' })
   const defaults = ['assign', 'attach', 'comment', 'create', 'delete', 'read', 'read_feed', 'relate', 'update']
     .map<Policy['grants'][number]>(action => ({ roleId: general, action, scope: action === 'delete' ? 'own' : 'all' }))
@@ -1708,7 +1717,8 @@ test('object and field access publish role rows together and keep a failed draft
   await expect(save).toBeInViewport({ ratio: 1 })
   await expect(table.getByRole('rowheader')).toHaveText(['Editors', 'General', 'Sales'])
   await expect(fixed.getByRole('combobox')).toHaveCount(0)
-  await expect(fixed.getByRole('cell')).toHaveText(['All', 'Yes', 'All', '—', '—', '—', '—', '—', '—', '—'])
+  await expect(table.getByRole('columnheader')).toHaveText(['Role', 'Read', 'Edit', 'Feed'])
+  await expect(fixed.getByRole('cell')).toHaveText(['All', 'All', 'All'])
   await expect(read('Editors · Cost')).toHaveText('Own')
   await read('Editors · Cost').click()
   await choose('Same as object')

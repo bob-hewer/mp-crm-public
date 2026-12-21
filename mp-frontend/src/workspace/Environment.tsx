@@ -1,3 +1,4 @@
+import { IconArrowBackUp, IconLinkOff, IconRestore } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useLayoutEffect, useState } from 'react'
 import { z } from 'zod'
@@ -188,64 +189,48 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
   }
 
   function editor(item: Variable) {
+    const { name } = item
+    const editable = !!revision && item.editable
+    const draft = edits[name]
     const secret = 'configured' in item
-    const draft = edits[item.name]
-    return <div className="grid min-w-48 gap-1 justify-items-start">
-      {draft === null || draft === '' ? <span>{label(draft === null ? 'restoring' : emptyValues[item.name])}</span> :
-        <InputControl label={item.name} appearance={{ ...input, size: 'sm' }}
-          type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'}
-          spellCheck={false} disabled={busy} value={draft ?? ''} placeholder={label('replace')}
-          aria-invalid={invalid?.field === item.name} onValueChange={next => edit(item.name, next || undefined)} />}
-      {(item.name === origins || item.name === proxy) && !secret && item.value !== '' && draft === undefined &&
-        <ButtonControl label={label(item.name === proxy ? 'useDirectPeer' : 'disableDirect')} appearance={action} disabled={busy} onClick={() => edit(item.name, '')} />}
-      {draft !== undefined ? <ButtonControl label={label('undo')} appearance={action} disabled={busy}
-        onClick={() => edit(item.name, undefined)} /> : item.source === 'override' &&
-        <ButtonControl label={label('reset')} appearance={action} disabled={busy} onClick={() => edit(item.name, null)} />}
-    </div>
-  }
+    const current = secret ? '' : item.value
+    const original = secret ? '' : item.original?.value ?? item.default
+    const value = draft === null ? original : draft ?? current
+    const configured = secret && (draft === null ? item.original?.configured : item.configured)
+    const placeholder = secret ? label(configured ? 'configured' : 'absent') : label(emptyValues[name] ?? 'none')
+    const hint = draft !== undefined && !secret ? current || placeholder :
+      item.oauthReady !== undefined ? label(item.oauthReady ? 'ready' : 'incomplete') : undefined
 
-  function value(item: Variable, key: 'default' | 'value') {
-    if ('configured' in item) {
-      if (key === 'default') return label('none')
-      return label(item.configured ? 'configured' : 'absent')
+    function command(key: string, icon: React.ReactNode, next: string | null | undefined) {
+      return <ButtonControl iconOnly label={label(key)} title={label(key)} leading={icon}
+        appearance={{ ...action, size: 'xs', variant: 'ghost' }} disabled={busy} onClick={() => edit(name, next)} />
     }
-    if (item[key] === '') return label(emptyValues[item.name] ?? 'none')
-    return <span className="block min-w-24 max-w-64 whitespace-pre-wrap wrap-anywhere">
-      {item[key]}{item.unit && ' ' + label(item.unit)}
-    </span>
-  }
-  function settingSource(item: Variable) {
-    const from = item.original
-    if (!from) return label(item.source)
-    return <div className="max-w-64 whitespace-normal wrap-anywhere">
-      <span>{label(item.source)}</span>
-      <div className="mt-1 text-muted">{label('original')} · <span>{label(from.source)}</span></div>
-      <span>{'configured' in from ? label(from.configured ? 'configured' : 'absent') :
-        from.value ? from.value + (item.unit ? ' ' + label(item.unit) : '') : label(emptyValues[item.name] ?? 'none')}</span>
-    </div>
+    return <InputControl label={name} appearance={{ ...input, size: 'sm', fontSize: 'sm' }} readOnly={!editable}
+      frameClassName={editable ? undefined : 'bg-record-header/60'}
+      type={secret ? 'password' : 'text'} autoComplete={secret ? 'new-password' : 'off'}
+      spellCheck={false} disabled={busy} value={value} placeholder={placeholder} title={hint}
+      aria-invalid={invalid?.field === name} onValueChange={next => {
+        if (editable) edit(name, next === current ? undefined : next)
+      }}
+      endContent={editable && <>
+        {draft === undefined && current !== '' && (name === origins || name === proxy) &&
+          command(name === proxy ? 'useDirectPeer' : 'disableDirect', <IconLinkOff />, '')}
+        {draft !== undefined ? command('undo', <IconArrowBackUp />, undefined) :
+          item.source === 'override' && command('reset', <IconRestore />, null)}
+      </>} />
   }
 
   const term = search.trim().toLowerCase()
   const rows = active.filter(row => row.name.toLowerCase().includes(term) || label(row.name).toLowerCase().includes(term))
-  return <div className="shell-page flex flex-col">
+  return <div className="shell-page flex flex-col [&_table]:table-fixed *:max-w-[640px]">
     <RecordTable label={i18n._('settings.environment')} emptyLabel={label('empty')} data={rows} rowId={row => row.name}
-      renderCell={(item, column, content) => revision && item.editable && column === 'pending' ? editor(item) : content}
+      renderCell={(item, column, content) => column === 'value' ? editor(item) : content}
       columns={[
-        { id: 'name', header: label('name'), cell: ({ row }) => <div className="min-w-56 max-w-80 whitespace-normal wrap-anywhere">
-          <code className="text-xs font-semibold">{row.original.name}</code>
-          <p className="mt-1 text-muted">{label(row.original.name)}</p>
-          {'value' in row.original && row.original.oauthReady !== undefined &&
-            <p className="mt-1 font-semibold">{label(row.original.oauthReady ? 'ready' : 'incomplete')}</p>}
-        </div> },
-        { id: 'current', header: label('current'), cell: ({ row }) => value(row.original, 'value') },
-        { id: 'source', header: label('source'), cell: ({ row }) => settingSource(row.original) },
-        { id: 'default', header: label('default'), cell: ({ row }) => value(row.original, 'default') },
-        { id: 'pending', header: label('pending'), cell: ({ row }) => row.original.pending ?? label('none') },
-        { id: 'apply', header: label('apply'), cell: ({ row }) =>
-          <span className="block min-w-28 max-w-44 whitespace-normal">
-            {!row.original.editable && <span className="block font-semibold">{label('operator')}</span>}
-            {label(row.original.apply)}
-          </span> },
+        { id: 'name', header: label('name'), cell: ({ row }) =>
+          <code className="block whitespace-normal wrap-anywhere text-sm" title={label(row.original.name)}>
+            {row.original.name}
+          </code> },
+        { id: 'value', header: label('value'), cell: () => null },
       ]} />
     {failure !== undefined && <Alert inline dark={dark} tone="error"
       title={invalid ? invalid.field + ' · ' + label(invalid.code) : problem(failure)} />}

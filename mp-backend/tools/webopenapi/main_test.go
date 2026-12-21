@@ -607,6 +607,13 @@ func TestWebContract(t *testing.T) {
 			schemas["SearchPage"]["properties"].(obj)["totals"] == nil || public.Components.Schemas["GroupedSearch"] != nil {
 			t.Fatal("missing browser-only grouped search contract")
 		}
+		request := schemas["SearchSnapshotRequest"]["properties"].(obj)
+		snapshot := schemas["SearchSnapshot"]["properties"].(obj)
+		if request["group"].(obj)["const"] != "snapshot" || request["limit"] != nil || request["offset"] != nil ||
+			snapshot["items"].(obj)["maxItems"] != nil || page["items"].(obj)["maxItems"] == nil ||
+			public.Components.Schemas["SearchSnapshotRequest"] != nil || public.Components.Schemas["SearchSnapshot"] != nil {
+			t.Fatal("the full browser snapshot must be separate from paged and public search")
+		}
 	})
 	validate := op("/records/{object}/{id}/validate", "post")
 	check := schemas["ValidateRecord"]

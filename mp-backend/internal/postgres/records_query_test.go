@@ -156,7 +156,17 @@ func TestTagSearch(t *testing.T) {
 	if err != nil || len(page.Items) != 2 || page.Items[1].Object != "Task" || page.Items[1].Row.ID != visible.ID {
 		t.Fatal("tag search must respect private task lists", page, err)
 	}
-	// The workspace uses independently paged groups with the same grants.
+	var matches []records.SearchItem
+	snapshot := records.Search{Tag: q.Tag, Group: "snapshot", IncludeAvatar: new(bool)}
+	err = repo.SearchSnapshot(ctx, reader, snapshot, func(item records.SearchItem) error {
+		matches = append(matches, item)
+		return nil
+	})
+	if err != nil || len(matches) != 2 || matches[0].Row.ID != own.ID || matches[0].Row.Values["name"] != nil ||
+		matches[1].Row.ID != visible.ID {
+		t.Fatal("snapshot must respect tag, title and private list permissions", matches, err)
+	}
+	// Independently paged groups apply the same grants.
 	table := records.Search{Tag: q.Tag, Group: "records", Object: "Proposal", Limit: 1}
 	page, err = repo.Search(ctx, reader, table)
 	if err != nil || page.Totals == nil || *page.Totals != (records.SearchTotals{Records: 1, Tasks: 1}) ||

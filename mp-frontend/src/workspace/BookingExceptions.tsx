@@ -2,7 +2,7 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { queryRecords } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
-import { AccessChoice } from './AccessMatrix'
+import { AccessChoice, rowHeading } from './AccessMatrix'
 import { useBuilderLabels } from './BuilderFields'
 import { usePlanningLabels } from './planning-labels'
 import { quiet, useSubject } from './runtime'
@@ -28,7 +28,7 @@ export function BookingExceptions({ dark, csrfToken, enabled, denied, change }: 
     {rows.map(row => {
       const name = resourceName(row, sections.data)
       return <tr key={row.id} className="group">
-        <th scope="row" className="sticky left-0 z-1 border-r border-b border-divider bg-surface py-2 ps-10 pe-3 text-start font-normal wrap-anywhere group-hover:bg-elevated">
+        <th scope="row" className={rowHeading + ' pl-10 font-normal'}>
           {name}
         </th>
         <td className="border-b border-divider p-1 group-hover:bg-elevated">

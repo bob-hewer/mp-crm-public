@@ -18,8 +18,6 @@
   "crm.create": "Create record",
   "crm.addToDraft": "Add to draft",
   "crm.memberDraftHint": "The linked record will be created when you save the main record.",
-  "crm.draft": "Save draft",
-  "crm.saved": "Draft saved",
   "crm.discard": "Discard draft",
   "crm.discardCheck": "Delete this draft and all of its changes?",
   "crm.leave": "Leave without saving",

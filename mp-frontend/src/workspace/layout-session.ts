@@ -129,7 +129,7 @@ export function useLayoutDrafts(csrfToken: string, admin: boolean) {
   return useDocuments(csrfToken, admin)
 }
 
-export const LayoutDraftsContext = createContext<(ReturnType<typeof useLayoutDrafts> & { saving?: boolean }) | undefined>(undefined)
+export const LayoutDraftsContext = createContext<(ReturnType<typeof useLayoutDrafts> & { editing?: boolean; saving?: boolean }) | undefined>(undefined)
 
 export function useLayoutSession(options: Options) {
   const { schema, admin, csrfToken, editing, disabled, configure } = options

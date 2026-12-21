@@ -74,6 +74,8 @@ async function checkStorageSignIn(page: Page, configured: boolean) {
   const response = await (await providers).response()
   expect(response?.status()).toBe(200)
   expect(await response!.json()).toEqual(configured ? ['google_drive', 'yandex_disk'] : [])
+  await expect(page.getByRole('heading', { name: /^(Connections|Подключения)\s*0$/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^(Add local folder|Локальная папка)$/ })).toHaveCount(0)
   await checkGoogleSignIn(page, configured)
   await checkYandexSignIn(page, configured)
 }
@@ -537,7 +539,7 @@ async function checkSidebarSearch(page: Page, marker: string) {
   await expect(card).toHaveCount(0)
   await expect(search).toHaveValue(marker)
   const full = page.waitForResponse(response => response.url().endsWith('/api/web/search') &&
-    response.request().postDataJSON().group === 'records' && response.status() === 200)
+    response.request().postDataJSON().group === 'snapshot' && response.status() === 200)
   await search.press('Enter')
   await expect(page).toHaveURL('/crm/search')
   expect(await (await full).json()).toMatchObject({ totals: { records: 1, tasks: 0 } })
@@ -896,14 +898,14 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         await page.goto('/crm/environment')
         const variables = page.getByRole('table', { name: /^(Environment variables|Переменные окружения)$/ })
         await expect(variables).toBeVisible()
-        async function hasCell(name: string, value: RegExp) {
-          const row = variables.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
-          return row.getByRole('cell', { name: value }).isVisible()
-        }
+        const variable = (name: string) => variables.getByLabel(name, { exact: true })
+        await expect(variables.getByRole('columnheader')).toHaveText([/^(Variable|Переменная)$/, /^(Value|Значение)$/])
         await expect(variables.getByText(/^(COMPOSE_|MP_CRM_IMAGE_|POSTGRES_PORT|REDIS_PUBLISH_PORT)/)).toHaveCount(0)
-        expect(await hasCell('DB_USER', /^mpcrm$/)).toBe(true)
-        expect(await hasCell('DB_PASSWORD', /^(Configured|Задан)$/)).toBe(true)
-        expect(await hasCell('WORKFLOW_HTTP_ORIGINS', /^(Default|По умолчанию)$/)).toBe(true)
+        expect(await variable('DB_USER').inputValue() === 'mpcrm').toBe(true)
+        await expect(variable('DB_PASSWORD')).toHaveAttribute('placeholder', /^(Configured|Задан)$/)
+        expect((await variable('DB_PASSWORD').inputValue()).length).toBe(0)
+        await expect(variable('WORKFLOW_HTTP_ORIGINS')).toHaveAttribute('placeholder', /^(Disabled|Отключено)$/)
+        expect((await variable('WORKFLOW_HTTP_ORIGINS').inputValue()).length).toBe(0)
 
         const client = 'GOOGLE_OAUTH_CLIENT_ID'
         const secret = 'GOOGLE_OAUTH_CLIENT_SECRET'
@@ -918,22 +920,23 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           expect((await result.text()).includes(sample)).toBe(false)
         }
         for (const name of ['DB_PASSWORD', 'REDIS_PASSWORD']) {
-          const field = variables.getByLabel(name, { exact: true })
+          const field = variable(name)
           await enterCredential(field, sample)
           await saveSettings(400)
           await expect(field).toHaveAttribute('aria-invalid', 'true')
           expect((await field.inputValue()) === sample).toBe(true)
           await field.fill('')
         }
-        const ready = variables.getByText(/^(OAuth configured|OAuth настроен)$/)
-        await variables.getByLabel(client, { exact: true }).fill('sample-' + marker)
-        await enterCredential(variables.getByLabel(secret, { exact: true }), sample)
-        await variables.getByLabel(yandexClient, { exact: true }).fill('sample-' + marker)
-        await enterCredential(variables.getByLabel(yandexSecret, { exact: true }), sample)
+        await variable(client).fill('sample-' + marker)
+        await enterCredential(variable(secret), sample)
+        await variable(yandexClient).fill('sample-' + marker)
+        await enterCredential(variable(yandexSecret), sample)
         await saveSettings()
-        await expect(ready).toHaveCount(2)
-        expect(await hasCell(secret, /^(Configured|Задан)$/)).toBe(true)
-        expect((await variables.getByLabel(secret, { exact: true }).inputValue()).length).toBe(0)
+        for (const name of [client, yandexClient]) await expect(variable(name)).toHaveAttribute('title', /OAuth configured|OAuth настроен/)
+        for (const name of [secret, yandexSecret]) {
+          await expect(variable(name)).toHaveAttribute('placeholder', /^(Configured|Задан)$/)
+          expect((await variable(name).inputValue()).length).toBe(0)
+        }
         await checkStorageSignIn(page, true)
         await page.goto('/crm/environment')
         for (const name of [client, secret, yandexClient, yandexSecret]) {
@@ -941,8 +944,8 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await row.getByRole('button', { name: /^(Use original source|Вернуть исходное значение)$/ }).click()
         }
         await saveSettings()
-        await expect(ready).toHaveCount(0)
-        expect(await hasCell(secret, /^(Not configured|Не задан)$/)).toBe(true)
+        for (const name of [client, yandexClient]) await expect(variable(name)).toHaveAttribute('title', /OAuth not configured|OAuth не настроен/)
+        for (const name of [secret, yandexSecret]) await expect(variable(name)).toHaveAttribute('placeholder', /^(Not configured|Не задан)$/)
         await checkStorageSignIn(page, false)
         await page.goto('/crm/environment')
 
@@ -953,7 +956,9 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         const uploadLimit = 'MAX_UPLOAD_SIZE_MIB'
         const sessionTTL = 'SESSION_TTL_MINUTES'
         const resetButton = /^(Use original source|Вернуть исходное значение)$/
-        const originField = variables.getByLabel(origins, { exact: true })
+        const originField = variable(origins)
+        const initialLimit = await variable(uploadLimit).inputValue()
+        const initialTTL = await variable(sessionTTL).inputValue()
         await originField.fill('http://invalid.example.org')
         await saveSettings(400)
         await expect(originField).toHaveValue('http://invalid.example.org')
@@ -967,15 +972,16 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
               }
             } else {
               await originField.fill(approved)
-              await variables.getByLabel(uploadLimit, { exact: true }).fill('1')
-              await variables.getByLabel(sessionTTL, { exact: true }).fill('13')
+              await variable(uploadLimit).fill('1')
+              await variable(sessionTTL).fill('13')
             }
             await Promise.all([page.waitForEvent('load'), saveSettings(202)])
             await expect(variables).toBeVisible()
             await expect(page).toHaveURL('/crm/environment')
             await expect(page.getByText(/^(Changes applied|Изменения применены)$/)).toBeVisible()
-            expect(await hasCell(uploadLimit, /^1 (MiB|МиБ)$/)).toBe(!reset)
-            expect(await hasCell(sessionTTL, /^13 (min|мин)$/)).toBe(!reset)
+            expect(await variable(uploadLimit).inputValue() === (reset ? initialLimit : '1')).toBe(true)
+            expect(await variable(sessionTTL).inputValue() === (reset ? initialTTL : '13')).toBe(true)
+            expect(await originField.inputValue() === (reset ? '' : approved)).toBe(true)
             const active = await page.request.get('/api/web/admin/workflows/http-origins')
             expect(active.status()).toBe(200)
             expect((await active.json()).origins).toEqual(reset ? [] : [approved])
@@ -1009,13 +1015,17 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           const draft = page.getByRole('dialog', { name: /^(Record|Карточка)$/ })
           const draftName = draft.locator('[data-placement=name]').getByRole('textbox')
           await draftName.fill(value)
-          await draft.getByRole('button', { name: /^(Save draft|Сохранить черновик)$/ }).click()
-          await expect(draft.getByText(/^(Draft saved|Черновик сохранён)$/)).toBeVisible()
-          await page.reload()
-          await expect(draftName).toHaveValue(value)
+          const patch = page.waitForResponse(r => r.request().method() === 'PATCH' &&
+            r.url().includes('/api/web/records/ContainerSave/drafts/'))
           const save = page.waitForResponse('**/api/web/records/ContainerSave/drafts/*/save')
-          await draft.getByRole('button', { name: /^(Create record|Создать запись)$/ }).click()
+          await draft.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+          const edited = await patch
+          expect(edited.status()).toBe(200)
+          const accepted = await edited.json()
+          expect(accepted.values.name).toBe(value)
           const created = await save
+          expect(created.url()).toContain('/drafts/' + accepted.id + '/save')
+          expect(created.request().postDataJSON().revision).toBe(accepted.revision)
           expect(created.status()).toBe(201)
           const row = await created.json()
           expect(row.values.name).toBe(value)

@@ -1,5 +1,5 @@
 import { expect, test } from './iam'
-import { watchWorkspace } from './workspace-fixture'
+import { openLiveWorkspace, watchWorkspace } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
 
@@ -25,6 +25,7 @@ test('a delegated storage reader sees assignments without administration command
   let probes = 0
   await page.route('**/api/web/admin/storage/connections/*/status', route => {
     expect(route.request().method()).toBe('GET')
+    if (route.request().url().endsWith('/connections/local/status')) return route.fulfill({ json: { id: 'local', reachable: true } })
     expect(route.request().url()).toContain('/connections/' + id + '/status')
     probes++
     return probes === 1 ? route.fulfill({ json: { id, reachable: true } })
@@ -36,27 +37,34 @@ test('a delegated storage reader sees assignments without administration command
   await expect(page.getByRole('group', { name: 'Backup archives' })).toContainText('Local')
   await expect(page.getByRole('button', { name: 'Test connections' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'New connection' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Add local folder' })).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Replica' })).toHaveCount(0)
+  const local = page.getByRole('list', { name: 'Local folders' }).getByRole('listitem')
+  await expect(local).toHaveCount(1)
+  await expect(local).toContainText('Local disk')
+  await expect(local).toContainText('Backup archives · Primary')
+  await expect(local).toContainText('Not checked')
+  await local.getByRole('button', { name: 'Check' }).click()
+  await expect(local).toContainText('Folder or parent can be listed')
   await expect(menu.getByRole('button', { name: 'Users and access', exact: true })).toHaveCount(0)
   await menu.getByRole('button', { name: 'Integrations', exact: true }).click()
   await expect(page.getByRole('tablist', { name: 'Integrations' }).getByRole('tab')).toHaveText(['Storage'])
   await expect(page).toHaveURL('/crm/storage-connections')
   const list = page.getByRole('list', { name: 'Connections' })
-  await expect(list.getByRole('listitem')).toHaveCount(2)
-  await expect(list).toContainText('Local disk')
+  await expect(list.getByRole('listitem')).toHaveCount(1)
+  await expect(page.getByRole('heading', { name: /^Connections\s*1$/ })).toBeVisible()
+  await expect(list).not.toContainText('Local disk')
+  await expect(local).toHaveCount(0)
   await expect(list).toContainText('Office')
   await expect(list).toContainText('Yandex Disk')
   await expect(page.getByRole('region', { name: 'Catalog' })).toContainText('Yandex Disk')
   expect(probes).toBe(0)
   const office = list.getByRole('listitem').filter({ hasText: 'Office' })
-  const local = list.getByRole('listitem').filter({ hasText: 'Local' })
-  await expect(local).toContainText('Backup archives · Primary')
   await expect(office).toContainText('Not assigned')
   await expect(office).toContainText('Not checked')
   await office.getByRole('button', { name: 'Check' }).click()
   await expect(office).toContainText('Folder or parent metadata is readable')
   await expect(page.getByText('Write access and free space are not checked.')).toBeVisible()
-  await expect(local).toContainText('Not checked')
   await office.getByRole('button', { name: 'Check' }).click()
   await expect(office).toContainText('You do not have permission to check this connection.')
   await expect(office).not.toContainText('readable')
@@ -164,9 +172,9 @@ test('storage assignment changes only the chosen purpose and probes on request',
   })
   await page.goto('/crm/storage-connections')
   const list = page.getByRole('list', { name: 'Connections' })
-  const disk = list.getByRole('listitem').filter({ hasText: 'Local' })
-  await expect(disk.getByRole('button')).toHaveCount(1)
-  await expect(disk.getByRole('button', { name: 'Check', exact: true })).toBeVisible()
+  await expect(list.getByRole('listitem')).toHaveCount(1)
+  await expect(list).toContainText('Reserve')
+  await expect(page.getByRole('button', { name: 'Add local folder' })).toHaveCount(0)
   const remove = list.getByRole('button', { name: 'Remove', exact: true })
   await remove.click()
   const confirmation = page.getByRole('dialog', { name: /Remove connection/ })
@@ -177,6 +185,11 @@ test('storage assignment changes only the chosen purpose and probes on request',
   await page.getByRole('button', { name: 'Storage assignments' }).click()
   await expect(page).toHaveURL('/crm/storage')
   await expect(list).toHaveCount(0)
+  const disk = page.getByRole('list', { name: 'Local folders' }).getByRole('listitem')
+  await expect(disk).toHaveCount(1)
+  await expect(disk).toContainText('Local disk')
+  await expect(disk.getByRole('button')).toHaveCount(1)
+  await expect(disk.getByRole('button', { name: 'Check', exact: true })).toBeVisible()
   const backup = page.getByRole('group', { name: 'Backup archives' })
   await backup.getByRole('combobox', { name: 'Replica' }).click()
   await page.getByRole('option', { name: 'Reserve' }).click()
@@ -239,7 +252,7 @@ test('canceling a new connection returns to the selected purpose with all choice
   await expect(files.getByRole('button', { name: 'Save' })).toBeDisabled()
 })
 
-test('a saved connection becomes a distinct choice without replacing the pending assignment', async ({ page, iam }) => {
+test('a local folder added in System becomes a distinct choice without replacing the pending assignment', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
@@ -279,13 +292,18 @@ test('a saved connection becomes a distinct choice without replacing the pending
   await page.getByRole('option', { name: 'Office' }).click()
   await copy.click()
   await page.getByRole('option', { name: 'Local' }).click()
-  await backup.getByRole('button', { name: 'New connection' }).click()
+  const local = page.getByRole('list', { name: 'Local folders' })
+  await expect(local.getByRole('listitem')).toHaveCount(2)
   await page.getByRole('button', { name: 'Add local folder' }).click()
   const dialog = page.getByRole('dialog', { name: 'New connection' })
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Office')
   await dialog.getByRole('textbox', { name: 'Folder path' }).fill('office-2')
   await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
   await expect(page).toHaveURL('/crm/storage')
+  await expect(local.getByRole('listitem')).toHaveCount(3)
+  await expect(local.getByRole('listitem').filter({ hasText: first.id }).getByRole('button', { name: 'Remove' })).toBeDisabled()
+  await expect(local.getByRole('listitem').filter({ hasText: second.id }).getByRole('button', { name: 'Remove' })).toBeEnabled()
   await expect(main).toContainText(first.id)
   await expect(copy).toContainText('Local')
   expect(updates).toEqual([])
@@ -342,7 +360,7 @@ test('removing a connection requires one explicit confirmation and allows retry 
   expect(requests).toBe(2)
 })
 
-test('a destination still used by older files stays in the catalog after a removal conflict', async ({ page, iam }) => {
+test('a local folder still used by older files stays in System after a removal conflict', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
   const item = { id: crypto.randomUUID(), name: 'Former archive', type: 'local' }
@@ -350,13 +368,13 @@ test('a destination still used by older files stays in the catalog after a remov
   await page.route('**/api/web/admin/storage/assignments', route => route.fulfill({ json: [] }))
   await page.route('**/api/web/admin/storage/connections/' + item.id, route =>
     route.fulfill({ status: 409, json: { error: 'storage_conflict' } }))
-  await page.goto('/crm/storage-connections')
+  await page.goto('/crm/storage')
   await page.getByRole('button', { name: 'Remove' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'Remove' }).click()
   await expect(dialog.getByRole('alert')).toContainText('This connection is still in use')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(page.getByRole('list', { name: 'Connections' })).toContainText(item.name)
+  await expect(page.getByRole('list', { name: 'Local folders' })).toContainText(item.name)
 })
 
 test('connection editor keeps actions on screen and preserves the draft for a corrected submission', async ({ page, iam }) => {
@@ -374,7 +392,7 @@ test('connection editor keeps actions on screen and preserves the draft for a co
     if (names.length === 1) return route.fulfill({ status: 400 })
     await route.fulfill({ status: 201, json: saved })
   })
-  await page.goto('/crm/storage-connections')
+  await page.goto('/crm/storage')
   const trigger = page.getByRole('button', { name: 'Add local folder' })
   await trigger.click()
   const dialog = page.getByRole('dialog', { name: 'New connection' })
@@ -402,6 +420,7 @@ test('connection editor keeps actions on screen and preserves the draft for a co
   await save.click()
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()
+  await expect(page.getByRole('list', { name: 'Local folders' })).toContainText(saved.name)
   expect(names).toEqual(['Draft', 'Corrected'])
 })
 
@@ -430,40 +449,52 @@ test('system keeps the authorized tab on direct links, Back, Forward and reload'
   await expect(tabs.getByRole('tab', { name: 'Storage' })).toHaveAttribute('aria-selected', 'true')
 })
 
-test('a jobs monitor finds status and authorized commands in System without opening adjacent settings', async ({ page, iam }) => {
-  iam.state = 'authenticated'
-  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
-    canManage: false, adminActions: { jobs: ['read'] },
-  } }))
+test.describe('a jobs monitor', () => {
   const job = { id: '87581744-fc40-4e03-bc8e-dfd34f388f11', group: 'bulk', kind: 'record_export',
     state: 'running', attempts: 1, processed: 24, createdAt: '2026-04-03T08:00:00Z', canCancel: true }
-  await page.route('**/api/web/admin/jobs/groups', route => route.fulfill({ json: [] }))
-  await page.route('**/api/web/admin/jobs/runs?*', route => route.fulfill({ json: [job,
-    { ...job, id: '67581744-fc40-4e03-bc8e-dfd34f388f11', kind: 'record_import', canCancel: undefined },
-  ] }))
-  await page.goto('/crm/jobs')
-  const menu = page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })
-  await expect(menu.getByRole('button')).toHaveText(['System'])
-  const tabs = page.getByRole('tablist', { name: 'System' })
-  await expect(tabs.getByRole('tab')).toHaveText(['Background jobs'])
-  const area = page.getByTestId('work-area')
-  const run = area.getByRole('row', { name: /Record export/ })
-  await expect(run).toContainText('Running')
-  await expect(area.getByRole('heading', { level: 1 })).toHaveText(['System'])
-  await expect(run.getByRole('button', { name: 'Cancel job' })).toBeVisible()
-  await expect(area.getByRole('row', { name: /Record import/ }).getByRole('button', { name: 'Cancel job' })).toHaveCount(0)
-  await expect(area.getByRole('button', { name: 'Update one record' })).toHaveCount(0)
-  await run.getByRole('button', { name: 'Details' }).click()
-  await expect(page.getByRole('dialog')).toContainText(job.id)
-  await page.keyboard.press('Escape')
-  for (const screen of ['audit', 'storage', 'storage-connections', 'environment', 'integrations', 'webhooks']) {
-    await page.goto('/crm/' + screen)
-    await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+
+  test.beforeEach(async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+      workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+      canManage: false, adminActions: { jobs: ['read'] },
+    } }))
+    await page.route('**/api/web/admin/jobs/groups', route => route.fulfill({ json: [] }))
+    await page.route('**/api/web/admin/jobs/runs?*', route => route.fulfill({ json: [job,
+      { ...job, id: '67581744-fc40-4e03-bc8e-dfd34f388f11', kind: 'record_import', canCancel: undefined },
+    ] }))
+  })
+
+  test('finds status and authorized commands in System', async ({ page }) => {
+    await openLiveWorkspace(page, '/crm/jobs')
+    const menu = page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })
     await expect(menu.getByRole('button')).toHaveText(['System'])
+    const tabs = page.getByRole('tablist', { name: 'System' })
+    await expect(tabs.getByRole('tab')).toHaveText(['Background jobs'])
+    const area = page.getByTestId('work-area')
+    const run = area.getByRole('row', { name: /Record export/ })
+    await expect(run).toContainText('Running')
+    await expect(area.getByRole('heading', { level: 1 })).toHaveText(['System'])
+    await expect(run.getByRole('button', { name: 'Cancel job' })).toBeVisible()
+    await expect(area.getByRole('row', { name: /Record import/ }).getByRole('button', { name: 'Cancel job' })).toHaveCount(0)
+    await expect(area.getByRole('button', { name: 'Update one record' })).toHaveCount(0)
+    await run.getByRole('button', { name: 'Details' }).click()
+    await expect(page.getByRole('dialog')).toContainText(job.id)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
+
+  for (const screen of ['audit', 'storage', 'storage-connections', 'environment', 'integrations', 'webhooks']) {
+    test(`cannot open /crm/${screen} directly and can return to jobs through System`, async ({ page }) => {
+      await openLiveWorkspace(page, '/crm/' + screen)
+      await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+      const menu = page.locator('[data-shell=menu]').getByRole('group', { name: 'Administration' })
+      await expect(menu.getByRole('button')).toHaveText(['System'])
+      await menu.getByRole('button', { name: 'System' }).click()
+      await expect(page).toHaveURL('/crm/jobs')
+      await expect(page.getByTestId('work-area').getByRole('row', { name: /Record export/ })).toContainText('Running')
+    })
   }
-  await menu.getByRole('button', { name: 'System' }).click()
-  await expect(run).toContainText('Running')
 })
 
 test('OAuth replacements survive a conflict and reset independently without a page reload', async ({ page, iam }) => {
@@ -494,32 +525,36 @@ test('OAuth replacements survive a conflict and reset independently without a pa
   await page.goto('/crm/environment')
   const area = page.getByTestId('work-area')
   const save = area.getByRole('button', { name: 'Save', exact: true })
+  const client = area.getByLabel(id, { exact: true })
   const control = area.getByLabel(secret, { exact: true })
   const secretRow = area.getByRole('row').filter({ has: page.getByText(secret, { exact: true }) })
-  await area.getByLabel(id, { exact: true }).pressSequentially('mine')
+  await client.pressSequentially('mine')
   const initialReads = reads
   await control.fill('synthetic')
   await save.click()
   await expect(area.getByRole('alert')).toContainText('The data has changed')
   await expect(save).toBeDisabled()
   await area.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await expect(area.getByText('concurrent', { exact: true })).toBeVisible()
-  await expect(area.getByLabel(id, { exact: true })).toHaveValue('mine')
+  await expect(client).toHaveAttribute('title', /concurrent/)
+  await expect(client).toHaveValue('mine')
   await expect(control).toHaveValue('synthetic')
   await save.click()
-  await expect(area.getByText('OAuth configured', { exact: true })).toBeVisible()
+  await expect(client).toHaveAttribute('title', /OAuth configured/)
+  await expect(client).toHaveValue('mine')
   await expect(control).toHaveValue('')
-  await expect(secretRow).toContainText('Configured')
+  await expect(control).toHaveAttribute('placeholder', 'Configured')
   await control.fill('rotated')
   await save.click()
   await expect(control).toHaveValue('')
   await page.setViewportSize({ width: 390, height: 760 })
   await secretRow.getByRole('button', { name: 'Use original source' }).click()
-  await expect(secretRow).toContainText('Return to original source')
-  await expect(secretRow).toContainText('Configured')
+  await expect(secretRow.getByRole('button', { name: 'Undo change' })).toBeVisible()
+  await expect(control).toHaveValue('')
+  await expect(client).toHaveValue('mine')
   await save.click()
-  await expect(area.getByText('OAuth not configured', { exact: true })).toBeVisible()
-  await expect(secretRow).toContainText('Not configured')
+  await expect(client).toHaveAttribute('title', /OAuth not configured/)
+  await expect(control).toHaveAttribute('placeholder', 'Not configured')
+  await expect(save).toBeDisabled()
   expect(writes).toEqual([
     { revision: 'v0', changes: [{ name: id, value: 'mine' }, { name: secret, value: 'synthetic' }] },
     { revision: 'v1', changes: [{ name: id, value: 'mine' }, { name: secret, value: 'synthetic' }] },
@@ -556,17 +591,28 @@ test('only an administrator can open and search the installation variables in Sy
   await tab.click()
   await expect(page).toHaveURL('/crm/environment')
   const table = area.getByRole('table', { name: 'Environment variables' })
-  await expect(table.getByRole('row', { name: /DB_USER/ })).toContainText('crm-user')
+  await expect(table.getByRole('columnheader')).toHaveText(['Variable', 'Value'])
+  await expect(table.getByRole('cell')).toHaveText(['DB_PASSWORD', '', 'DB_USER', '', 'WORKFLOW_HTTP_ORIGINS', ''])
+  const user = table.getByLabel('DB_USER', { exact: true })
+  const password = table.getByLabel('DB_PASSWORD', { exact: true })
+  await expect(user).toHaveValue('crm-user')
+  await expect(user).not.toBeEditable()
   const panel = (await area.getByRole('tabpanel', { name: 'Environment variables' }).boundingBox())!
-  expect(await table.boundingBox()).toMatchObject({ x: panel.x + 16, y: panel.y + 7, width: panel.width - 32 })
-  await expect(table.getByRole('row', { name: /DB_PASSWORD/ })).toContainText('Configured')
+  expect(await table.boundingBox()).toMatchObject({ x: panel.x + 16, y: panel.y + 7, width: 640 })
+  expect(await table.getByRole('columnheader').evaluateAll(headers =>
+    headers.map(header => header.getBoundingClientRect().width))).toEqual([320, 320])
+  await expect(password).toHaveAttribute('type', 'password')
+  await expect(password).toHaveAttribute('placeholder', 'Configured')
+  await expect(password).toHaveValue('')
+  await expect(password).not.toBeEditable()
   await area.getByRole('button', { name: 'Search', exact: true }).click()
   await area.getByRole('textbox', { name: 'Search', exact: true }).fill('WORKFLOW_HTTP_ORIGINS')
   await expect(table.getByRole('row')).toHaveCount(2)
-  await expect(table.getByRole('row', { name: /WORKFLOW_HTTP_ORIGINS/ })).toContainText('Disabled')
+  await expect(table.getByLabel('WORKFLOW_HTTP_ORIGINS', { exact: true })).toHaveAttribute('placeholder', 'Disabled')
   await page.setViewportSize({ width: 390, height: 760 })
   await page.reload()
-  await expect(table.getByRole('row', { name: /DB_USER/ })).toContainText('Process environment')
+  await expect(user).toHaveValue('crm-user')
+  await expect(table.getByRole('columnheader')).toHaveText(['Variable', 'Value'])
   await expect(tab).toHaveAttribute('aria-selected', 'true')
   const authorizedReads = reads
 
@@ -806,7 +852,11 @@ test('Google Drive returns to the same setup and needs a folder and explicit sav
   for (let index = 0; index < 2; index++) {
     await dialog.getByRole('button', { name: 'Sign in with Google' }).click()
     await warning.getByRole('button', { name: 'Continue to Google' }).click()
-    await page.getByRole('link', { name: 'Return' }).click()
+    const [resume] = await Promise.all([
+      page.waitForResponse('**/api/web/admin/storage/oauth/resume'),
+      page.getByRole('link', { name: 'Return' }).click(),
+    ])
+    expect(resume.ok()).toBe(true)
     await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Studio')
     await expect(page).toHaveURL('/crm/storage-connections')
     if (!index) await expect(dialog).toContainText('Sign-in canceled')
@@ -905,7 +955,7 @@ test('Google Drive links the selected folder to the uploaded service account', a
 
 test.describe('narrow storage catalog', () => {
   test.use({ locale: 'ru-RU' })
-  test('WebDAV can be added alongside an existing Yandex Disk and local folder', async ({ page, iam }) => {
+  test('WebDAV joins Yandex Disk in Integrations while local folders stay in System', async ({ page, iam }) => {
     iam.state = 'authenticated'
     iam.canManageTheme = true
     const list = [
@@ -927,9 +977,10 @@ test.describe('narrow storage catalog', () => {
     })
     await page.goto('/crm/storage-connections')
     const rows = page.getByRole('list', { name: 'Подключения' }).getByRole('listitem')
-    await expect(rows).toHaveCount(3)
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('Рабочий диск')
     await page.setViewportSize({ width: 360, height: 720 })
-    await expect(page.getByRole('button', { name: 'Локальная папка' })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: 'Локальная папка' })).toHaveCount(0)
     await page.getByRole('button', { name: 'Подключить WebDAV' }).click()
     const dialog = page.getByRole('dialog', { name: /WebDAV/ })
     await dialog.getByRole('textbox', { name: 'Название', exact: true }).fill('Документы')
@@ -938,18 +989,28 @@ test.describe('narrow storage catalog', () => {
     await dialog.getByLabel('Пароль').fill('example')
     await dialog.getByLabel('Путь к папке').fill('reports')
     await dialog.getByRole('button', { name: 'Сохранить' }).click()
-    await expect(rows).toHaveCount(4)
+    await expect(rows).toHaveCount(2)
+    await expect(page.getByRole('heading', { name: /^Подключения\s*2$/ })).toBeVisible()
     expect(writes).toEqual([{ name: 'Документы', type: 'webdav', root: 'reports',
       options: { url: 'https://dav.example.test/collection', user: 'crm', password: 'example' } }])
     const previous = rows.filter({ hasText: 'Рабочий диск' })
     await expect(previous).toContainText('Яндекс Диск')
     await expect(previous.getByRole('button', { name: 'Удалить' })).toBeDisabled()
-    await expect(rows.filter({ hasText: 'Архив' }).getByRole('button', { name: 'Удалить' })).toBeDisabled()
+    await expect(rows.filter({ hasText: 'Архив' })).toHaveCount(0)
     await rows.last().scrollIntoViewIfNeeded()
     await expect(rows.last().getByRole('button', { name: 'Удалить' })).toBeInViewport({ ratio: 1 })
     await previous.getByRole('button', { name: 'Обновить доступ' }).click()
     await expect(page.getByRole('dialog', { name: /Яндекс Диск/ }).getByLabel('Название')).toHaveValue('Рабочий диск')
     await expect(page.getByLabel('Токен доступа')).toHaveValue('')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Назначение хранилищ' }).click()
+    await expect(page).toHaveURL('/crm/storage')
+    const folders = page.getByRole('list', { name: 'Локальные папки' }).getByRole('listitem')
+    await expect(folders).toHaveCount(2)
+    await expect(folders.filter({ hasText: 'Архив' }).getByRole('button', { name: 'Удалить' })).toBeDisabled()
+    const add = page.getByRole('button', { name: 'Локальная папка' })
+    await add.scrollIntoViewIfNeeded()
+    await expect(add).toBeInViewport({ ratio: 1 })
   })
 })
 
@@ -1001,10 +1062,12 @@ test('workflow origins wait through a restart and reload System once without rep
   expect(navigations).toBe(1)
   ready = true
   await expect(area.getByText('Changes applied', { exact: true })).toBeVisible()
-  await expect(area.getByText(proposed, { exact: true })).toBeVisible()
-  await expect(area.getByText(original, { exact: true })).toBeVisible()
-  await expect(area.getByText('Process environment', { exact: true })).toBeVisible()
-  await expect(input).toHaveValue('')
+  await expect(input).toHaveValue(proposed)
+  await area.getByRole('button', { name: 'Use original source' }).click()
+  await expect(input).toHaveValue(original)
+  await area.getByRole('button', { name: 'Undo change' }).click()
+  await expect(input).toHaveValue(proposed)
+  await expect(save).toBeDisabled()
   expect(navigations).toBe(2)
   expect(writes).toBe(1)
 })
@@ -1071,8 +1134,8 @@ test('System reads the rollback reason after losing the save response at the pro
   await input.fill('https://trial.example.org')
   await area.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(area.getByRole('alert')).toContainText('CRM restored the previous settings. The restart was interrupted.')
-  await expect(area.getByText('https://previous.example.org', { exact: true })).toBeVisible()
-  await expect(input).toHaveValue('')
+  await expect(input).toHaveValue('https://previous.example.org')
+  await expect(area.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   expect(writes).toBe(1)
 })
 
@@ -1197,8 +1260,12 @@ test('System keeps a mixed limit edit after rejection and resets it after a chec
   const save = area.getByRole('button', { name: 'Save', exact: true })
   const field = (name: string) => area.getByLabel(name, { exact: true })
   const row = (name: string) => area.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
-  await expect(row('METADATA_DIR')).toContainText('Installation operator')
-  await expect(field('METADATA_DIR')).toHaveCount(0)
+  await expect(field('METADATA_DIR')).toHaveValue('/metadata')
+  await expect(field('METADATA_DIR')).not.toBeEditable()
+  await expect(row('METADATA_DIR').getByRole('button')).toHaveCount(0)
+  await expect(field(size)).toHaveValue('2')
+  await expect(field(lifetime)).toHaveValue('37')
+  await expect(field(client)).toHaveValue('original')
   await field(client).fill('changed')
   await field(lifetime).fill('13')
   await field(size).fill('0')
@@ -1209,15 +1276,20 @@ test('System keeps a mixed limit edit after rejection and resets it after a chec
   await expect(field(client)).toHaveValue('changed')
   await field(size).fill('1')
   await save.click()
-  await expect(row(size)).toContainText('1 MiB')
-  await expect(row(lifetime)).toContainText('13 min')
-  await expect(row(lifetime)).toContainText('37 min')
-  await expect(row(client)).toContainText('changed')
+  await expect(area.getByText('Changes applied', { exact: true })).toBeVisible()
+  await expect(field(size)).toHaveValue('1')
+  await expect(field(lifetime)).toHaveValue('13')
+  await expect(field(client)).toHaveValue('changed')
   for (const name of [client, lifetime, size]) await row(name).getByRole('button', { name: 'Use original source' }).click()
+  await expect(field(size)).toHaveValue('2')
+  await expect(field(lifetime)).toHaveValue('37')
+  await expect(field(client)).toHaveValue('original')
   await save.click()
-  await expect(row(size).getByRole('cell', { name: '2 MiB', exact: true })).toBeVisible()
-  await expect(row(lifetime).getByRole('cell', { name: '37 min', exact: true })).toBeVisible()
-  await expect(row(client)).not.toContainText('changed')
+  await expect(area.getByText('Changes applied', { exact: true })).toBeVisible()
+  await expect(field(size)).toHaveValue('2')
+  await expect(field(lifetime)).toHaveValue('37')
+  await expect(field(client)).toHaveValue('original')
+  await expect(area.getByRole('button', { name: 'Use original source' })).toHaveCount(0)
   expect(writes).toEqual([
     ...['0', '1'].map(value => ({ revision: 'v0', changes: [{ name: client, value: 'changed' }, { name: lifetime, value: '13' }, { name: size, value }] })),
     { revision: 'v2', changes: [client, lifetime, size].map(name => ({ name, reset: true })) },

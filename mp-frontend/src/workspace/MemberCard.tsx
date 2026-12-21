@@ -4,9 +4,8 @@ import { draftMembers, recordDraft, recordNeedsReload, RecordRequestError, reque
   type DraftNode, type RecordProjection, type RecordValues } from '../records'
 import { relationBinding } from '../relations'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import { RecordCard } from '../ui/card/CardFrame'
 import { CardHeader } from '../ui/card/CardHeader'
-import { initialCardLayout } from '../ui/card/card-layout'
+import { initialCardLayout, type CardLayout } from '../ui/card/card-layout'
 import { frameLabels } from '../ui/card/card-frame-labels'
 import { useCardSize } from '../ui/card/card-columns'
 import { FieldSet } from '../ui/field-presentation'
@@ -15,6 +14,7 @@ import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { RelationObjectSelect } from '../ui/RelationObjects'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { CardLayoutContent, useCardLayoutSource } from './CardLayout'
+import { CreationFrame, CreationHeader } from './CreationFrame'
 import { PreferencesContext } from './preferences'
 import type { RecordInputProps } from './RecordInput'
 import { useInputLabels } from './input-labels'
@@ -130,15 +130,24 @@ function sourceLink({ schema, owner, inverse }: Props, name: string) {
 }
 
 export default function MemberCard(props: Props) {
-  const { schema, child, owner, ownerSchema, dark, csrfToken, stale, disabled, close } = props
-  const { t, i18n, primary, action, problem } = useLabels(dark)
+  const { i18n } = useLabels(props.dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
-  const labels = frameLabels[locale]
-  const input = useInputLabels(locale)
   const size = useCardSize()
   const { cardWidth } = useContext(PreferencesContext)
   const width = props.modal ? initialCardLayout.width : cardWidth ?? initialCardLayout.width
   const layout = { ...initialCardLayout, modal: props.modal, width }
+  return <FieldSet usage="card" locale={locale}>
+    <CreationFrame label={props.title} resizeLabel={frameLabels[locale]('resizeCard')} layout={layout} size={size}>
+      <MemberForm key={props.child.id} {...props} layout={layout} locale={locale} />
+    </CreationFrame>
+  </FieldSet>
+}
+
+function MemberForm(props: Props & { layout: CardLayout; locale: keyof typeof frameLabels }) {
+  const { schema, child, owner, ownerSchema, dark, csrfToken, stale, disabled, close, layout, locale } = props
+  const { t, primary, action, problem } = useLabels(dark)
+  const labels = frameLabels[locale]
+  const input = useInputLabels(locale)
   const source = useCardLayoutSource({ schema, csrfToken, id: child.id, draft: true, editing: false })
   const display = useFieldDisplay()
   const title = ownerSchema.titleField
@@ -216,9 +225,8 @@ export default function MemberCard(props: Props) {
   for (const node of server ? draftMembers(server) : []) related.set(node.id, node)
   for (const node of edits.related) related.set(node.id, { ...node, values: { ...related.get(node.id)?.values, ...node.values } })
   const ready = !!server && !!source.current.data
-  return <RecordCard label={props.title} resizeLabel={labels('resizeCard')} layout={layout} size={size}
-    close={() => { if (!busy) close() }}>
-    <FieldSet usage="card" locale={locale}>
+  return <>
+    <CreationHeader close={() => { if (!busy) close() }} header={
       <CardHeader nested layout={layout} dark={dark} locale={locale} t={labels} task={timing.task}
         close={busy ? undefined : close} closeLabel={t('close')} disableZoom={busy}
         zoomLabels={{ expand: t('expand'), collapse: t('collapse') }}
@@ -231,27 +239,27 @@ export default function MemberCard(props: Props) {
           <ButtonControl appearance={primary} label={props.submitLabel} onClick={() => props.submit(edits)}
             disabled={!ready || stale || busy || Object.values(invalid).some(Boolean)} />
         </>} />
-      {props.ownerDraft && <p className="px-3 text-sm text-muted">{t('memberDraftHint')}</p>}
-      {timing.feedback}
-      {(stale || !!error) && <Alert tone="error" dark={dark} title={error ? problem(error) : t('conflict')}
-        description={issues.map(issue => describeIssue(issue, feedbackLabels(locale))).join(' ')} />}
-      {!!failure && <ButtonControl appearance={action} label={t('retry')} onClick={() => retry(previous => previous + 1)} />}
-      {!server && !failure && <ShellLoading>{t('loading')}</ShellLoading>}
-      {server && <div className="relative flex min-h-0 flex-1 flex-col" inert={busy}>
-        <LayoutCommandHost.Provider value="covered">
-          <LayoutDraftsContext.Provider value={undefined}>
-            <CardLayoutContent schema={schema} source={source} dark={dark} csrfToken={csrfToken} row={row}
-              revision={server.revision} issues={issues} timingFields={timing.fields}
-              member={{ source: { object: schema.object, id: server.id, draftRevision: server.revision },
-                pending: accepted?.edits !== edits || !!failure, owner, inverse: link?.key }}
-              relatedInputs={inputs} relatedDrafts={[...related.values()]}
-              onPatchMember={async patch => change(patch.values, patch)}
-              onRelatedFieldsChange={setFields} onChange={change} onOpen={props.onOpen}
-              onInvalid={(key, message) => setInvalid(previous => ({ ...previous, [key]: message }))}
-              admin={false} editing={false} configure={() => {}} writable={false} disabled={busy || stale} publishing={setPublishing} />
-          </LayoutDraftsContext.Provider>
-        </LayoutCommandHost.Provider>
-      </div>}
-    </FieldSet>
-  </RecordCard>
+    } />
+    {props.ownerDraft && <p className="px-3 text-sm text-muted">{t('memberDraftHint')}</p>}
+    {timing.feedback}
+    {(stale || !!error) && <Alert tone="error" dark={dark} title={error ? problem(error) : t('conflict')}
+      description={issues.map(issue => describeIssue(issue, feedbackLabels(locale))).join(' ')} />}
+    {!!failure && <ButtonControl appearance={action} label={t('retry')} onClick={() => retry(previous => previous + 1)} />}
+    {!server && !failure && <ShellLoading>{t('loading')}</ShellLoading>}
+    {server && <div className="relative flex min-h-0 flex-1 flex-col" inert={busy}>
+      <LayoutCommandHost.Provider value="covered">
+        <LayoutDraftsContext.Provider value={undefined}>
+          <CardLayoutContent schema={schema} source={source} dark={dark} csrfToken={csrfToken} row={row}
+            revision={server.revision} issues={issues} timingFields={timing.fields}
+            member={{ source: { object: schema.object, id: server.id, draftRevision: server.revision },
+              pending: accepted?.edits !== edits || !!failure, owner, inverse: link?.key }}
+            relatedInputs={inputs} relatedDrafts={[...related.values()]}
+            onPatchMember={async patch => change(patch.values, patch)}
+            onRelatedFieldsChange={setFields} onChange={change} onOpen={props.onOpen}
+            onInvalid={(key, message) => setInvalid(previous => ({ ...previous, [key]: message }))}
+            admin={false} editing={false} configure={() => {}} writable={false} disabled={busy || stale} publishing={setPublishing} />
+        </LayoutDraftsContext.Provider>
+      </LayoutCommandHost.Provider>
+    </div>}
+  </>
 }

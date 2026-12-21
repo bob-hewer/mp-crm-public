@@ -1362,6 +1362,10 @@ for (const crm of [false, true]) test(`a ${crm ? 'CRM' : 'list'} task draft keep
     if (route.request().method() === 'PATCH') expect(route.request().postDataJSON()).toEqual({ revision: 1, values: column })
     return route.fulfill({ json: { id: task, revision: 2, values: column } })
   })
+  await page.route('**/api/web/records/Task/drafts/' + task + '?revision=2', route => {
+    expect(route.request().method()).toBe('DELETE')
+    return route.fulfill({ status: 204 })
+  })
   if (crm) {
     await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
       ...shared, object: 'Deal', fields: { name: field('name') },
@@ -1382,7 +1386,7 @@ for (const crm of [false, true]) test(`a ${crm ? 'CRM' : 'list'} task draft keep
   const card = page.getByRole(crm ? 'region' : 'dialog', { name: 'Record', exact: true })
   await expect(card.locator('[data-card-title]').getByRole('textbox')).toBeVisible()
   if (crm) {
-    const save = card.getByRole('button', { name: 'Create record', exact: true })
+    const save = card.getByRole('button', { name: 'Save', exact: true })
     await expect(save).toBeDisabled()
     const owner = card.getByRole('combobox', { name: 'CRM link' })
     await owner.click()
@@ -1393,7 +1397,7 @@ for (const crm of [false, true]) test(`a ${crm ? 'CRM' : 'list'} task draft keep
     await expect(card.getByText('Session 5')).toBeVisible()
   }
   await card.getByRole('button', { name: 'Close', exact: true }).click()
-  if (crm) await page.getByRole('dialog').getByRole('button', { name: 'Leave without saving', exact: true }).click()
+  if (crm) await page.getByRole('dialog').getByRole('button', { name: 'Discard draft', exact: true }).click()
   await expect(page).toHaveURL(path)
   await expect(boards).toHaveAttribute('aria-selected', 'true')
   await expect(add).toBeVisible()

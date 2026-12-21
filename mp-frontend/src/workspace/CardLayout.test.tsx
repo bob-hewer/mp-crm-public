@@ -225,6 +225,7 @@ it.each([false, true])('requests linked card placements and keeps their compound
     relatedValues: { 'artist.cityValue': 'London', 'artist.lost': 'Hidden' } }
   const stream = vi.spyOn(live, 'useLiveRecords').mockReturnValue(draft ? { status: 'idle', rows: [] } : { status: 'ready', rows: [initial] })
   const reads: string[] = []
+  const commits: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (url.endsWith('capabilities')) return Response.json({ revision: schema.revision,
       items: [{ id: row.id, version: 1, actions: ['update'] }] })
@@ -233,6 +234,10 @@ it.each([false, true])('requests linked card placements and keeps their compound
     if (url.endsWith('/Artist/query')) {
       expect(JSON.parse(String(init.body))).toMatchObject({ fields: ['title', 'city'], candidateField: 'artist' })
       return Response.json({ items: [{ id: row.id, version: 1, values: { title: 'Jane', cityValue: 'Paris' } }] })
+    }
+    if (url.endsWith('/drafts/' + row.id + '/save')) {
+      commits.push([init.method, JSON.parse(String(init.body))])
+      return Response.json({ error: 'invalid_record', issues: [{ field: 'author', code: 'required' }] }, { status: 400 })
     }
     if (url.includes('/drafts/')) {
       reads.push(url)
@@ -263,7 +268,9 @@ it.each([false, true])('requests linked card placements and keeps their compound
       await userEvent.click(await screen.findByRole('option', { name: 'Jane' }))
       expect(await screen.findAllByText('Paris')).toHaveLength(2)
       expect(screen.queryByText('London')).toBeNull()
-      await click('Save draft')
+      await click('Save')
+      await screen.findAllByRole('alert')
+      expect(commits).toEqual([['POST', { revision: 2 }]])
       expect(await screen.findAllByText('Paris updated')).toHaveLength(2)
       expect(reads.at(-1)).toMatch(/\?relatedFields=artist.city$/)
     } else expect(stream).toHaveBeenLastCalledWith(expect.objectContaining({

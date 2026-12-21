@@ -3,6 +3,10 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 
 	"mpcrm/internal/api/recordhttp"
@@ -73,6 +77,61 @@ func TestSearchRequiresSessionAndCSRF(t *testing.T) {
 	}
 	if store.actor.SubjectID != "account" || store.actor.KeyID != "" {
 		t.Fatal(store.actor)
+	}
+}
+
+func (s *webQueryStore) SearchSnapshot(_ context.Context, p iam.Principal, q records.Search, emit func(records.SearchItem) error) error {
+	s.actor = p
+	if q.Group != "snapshot" || q.IncludeAvatar == nil || *q.IncludeAvatar || q.IncludeCover {
+		return records.ErrInvalid
+	}
+	if q.Tag == "empty" {
+		return nil
+	}
+	for i := range 301 {
+		item := records.SearchItem{Object: "Invoice", Row: records.Row{
+			ID: records.NewID(), Version: 1, Values: map[string]any{"name": strings.Repeat("x", 400)},
+		}}
+		if i == 300 {
+			item.Object = "Task"
+		}
+		if err := emit(item); err != nil {
+			return err
+		}
+	}
+	if q.Tag == "failed" {
+		return records.ErrUnavailable
+	}
+	return nil
+}
+
+func TestBrowserSearchSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	store := new(webQueryStore)
+	rt := NewRouter(origin, Providers{Sessions: new(testIAM), RecordAPI: &recordhttp.Handler{Repository: store}})
+	cookie := rt.cookie(sessionCookie, "signed-in").Name + "=signed-in"
+	lookup := func(tag string, csrf string) *httptest.ResponseRecorder {
+		return call(rt, "POST", "/search", `{"group":"snapshot","tag":"`+tag+`","includeAvatar":false,"includeCover":false}`,
+			"Origin", origin, "Cookie", cookie, "X-CSRF-Token", csrf, "Content-Type", "application/json")
+	}
+	if w := lookup("client", "bad"); w.Code != 403 || store.actor.SubjectID != "" {
+		t.Fatal("missing CSRF barrier", w.Code)
+	}
+	for tag, counts := range map[string]records.SearchTotals{"empty": {}, "client": {Records: 300, Tasks: 1}} {
+		w := lookup(tag, "session-csrf")
+		var page records.SearchPage
+		if w.Code != 200 || store.actor.SubjectID != "account" || w.Header().Get("Cache-Control") != "no-store" ||
+			w.Header().Get("Content-Length") != strconv.Itoa(w.Body.Len()) || json.Unmarshal(w.Body.Bytes(), &page) != nil ||
+			page.Totals == nil || *page.Totals != counts || page.Items == nil || int64(len(page.Items)) != counts.Records+counts.Tasks {
+			t.Fatal("incomplete snapshot", tag, w.Code, len(page.Items), page.Totals)
+		}
+	}
+	if w := lookup("failed", "session-csrf"); w.Code != 503 || strings.Contains(w.Body.String(), "Invoice") {
+		t.Fatal("failed transaction returned partial results", w.Code)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatal("snapshot files left after response", files, err)
 	}
 }
 

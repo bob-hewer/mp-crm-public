@@ -3,6 +3,7 @@
   "storage.connect": "Подключить",
   "storage.another": "Ещё аккаунт",
   "storage.addLocal": "Локальная папка",
+  "storage.localFolders": "Локальные папки",
   "storage.google_driveHint": "Сервисный аккаунт",
   "storage.google_driveOAuthHint": "Вход через Google или сервисный аккаунт",
   "storage.google_driveSignIn": "Войти через Google",

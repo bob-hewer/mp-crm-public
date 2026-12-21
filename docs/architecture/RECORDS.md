@@ -4,9 +4,10 @@
 
 ### Root record limit
 
-Count the records the client is listing or acting on. Both APIs accept up to **200 roots per request**. For example, 200 orders with several line items each occupy 200 slots. Fetching line items as the main object counts those items as roots. A relation picker counts candidates. References inside values, related records and cascade effects use their own graph limits. Byte limits still apply.
+Count the records the client is listing or acting on. Both APIs accept up to **200 roots per page or explicit batch**. For example, 200 orders with several line items each occupy 200 slots. Fetching line items as the main object counts those items as roots. A relation picker counts candidates. References inside values, related records and cascade effects use their own graph limits. Byte limits still apply.
 
 - Use 50 as the default list, search and picker size. Send an integer `limit` from 1 to 200. An explicit 0 or 201 returns HTTP 400. A [query](QUERY_API_GO.md#query-one-object) can return fewer items when it reaches the size budget. Continue with `nextCursor`. The full matching count can exceed 200.
+- The browser's [complete search snapshot](QUERY_API_GO.md#browser-result-pages) can return more than 200 matches in a single size-limited response. It accepts no paging arguments. The server reads bounded groups of rows within the same transaction.
 - Each explicit list of roots has the same maximum, including `ids` for row capabilities, `exclude` for a selection, `items` for either bulk mode, JSON import `rows` and export `ids`. An oversized request is rejected before execution. The server never silently discards the extra inputs.
 - For larger selections use [all matching records](#selecting-and-changing-multiple-records) and `mode: "chunked"`. Use [NDJSON file import or whole-object export](GO_JOBS_API.md#bulk-imports-and-exports) for larger transfers. The server processes at most 200 roots per step. A selection token carries its own total. Separate HTTP requests have independent commit boundaries.
 
@@ -204,7 +205,7 @@ A retry still authenticates and checks the required actions and current key scop
 
 ### Editing a server-side draft
 
-Each new creation form opens a separate draft. The client keeps its UUID and current revision for that form. A reload can fetch the same UUID. Opening another form starts another draft. Confirming cancellation sends DELETE. The server never picks a previous draft automatically. A draft belongs to its authenticated human subject. Integration keys have no draft routes. Redis holds its accepted input and extends the 24-hour expiry on access. Instances sharing the same configured database endpoint use the same draft namespace. Expiry or loss of the Redis state discards uncommitted input.
+Each new creation form opens a separate draft. The client keeps its UUID and current revision for that form. A reload can fetch the same UUID. Opening another form starts another draft. Closing the [creation card](RECORD_CARDS.md#editing-and-leaving) sends DELETE with the draft revision after any required confirmation. The server never picks a previous draft automatically. A draft belongs to its authenticated human subject. Integration keys have no draft routes. Redis holds its accepted input and extends the 24-hour expiry on access. Instances sharing the same configured database endpoint use the same draft namespace. Expiry or loss of the Redis state discards uncommitted input.
 
 Append [`relatedFields`](QUERY_API_GO.md#related-display-fields) to the open, GET or PATCH URL to project display values for the root. Paths can cross both new nodes in the accepted graph and readable saved records. PATCH uses the candidate graph and returns its projection only after the revision check succeeds. The response's `relatedValues` stay outside Redis, `values` and `related`. Read again with the desired paths to refresh an external dependency without editing the draft.
 

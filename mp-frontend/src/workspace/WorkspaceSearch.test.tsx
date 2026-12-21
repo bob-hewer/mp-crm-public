@@ -80,10 +80,9 @@ afterEach(() => vi.unstubAllGlobals())
 it('opens an exact tag on the results page after the card can be left, with retry and separate task results', async () => {
   const leave = vi.fn<(proceed: () => void) => void>()
   let retry = false
-  const mock = workspace(init => {
+  const mock = workspace(() => {
     if (!retry) return Response.json({ error: 'unavailable' }, { status: 503 })
-    const task = JSON.parse(String(init.body)).group === 'tasks'
-    return Response.json({ items: [task ? match('Task', 2) : match('Album', 1)], totals: { records: 1, tasks: 1 } })
+    return Response.json({ items: [match('Album', 1), match('Task', 2)], totals: { records: 1, tasks: 1 } })
   }, leave, vi.fn())
   await userEvent.click(screen.getByRole('button', { name: 'Product Design' }))
   expect(leave).toHaveBeenCalledOnce()
@@ -99,9 +98,9 @@ it('opens an exact tag on the results page after the card can be left, with retr
   await userEvent.click(screen.getByRole('tab', { name: 'Tasks' }))
   expect(await screen.findByRole('link', { name: 'Task 2' })).toBeVisible()
   expect(screen.queryByRole('combobox', { name: 'Object' })).toBeNull()
-  const body = { tag: 'design', group: 'records', limit: 50, offset: 0, includeAvatar: false, includeCover: false }
+  const body = { tag: 'design', group: 'snapshot', includeAvatar: false, includeCover: false }
   expect(mock.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
-    body, body, { ...body, group: 'tasks' },
+    body, body,
   ])
 })
 
@@ -114,9 +113,12 @@ it('allows a readable service object in the exact tag filter and keeps tasks in 
   await userEvent.click(screen.getByRole('combobox', { name: 'Object' }))
   expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['All objects', 'Albums', 'Artists', 'TaskLists'])
   await userEvent.click(screen.getByRole('option', { name: 'TaskLists' }))
-  await waitFor(() => expect(JSON.parse(String(mock.mock.calls.at(-1)?.[1].body))).toMatchObject({
-    tag: 'design', group: 'records', object: 'TaskList',
-  }))
+  expect(screen.getByRole('link', { name: 'TaskList 1' })).toBeVisible()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Object' }))
+  await userEvent.click(screen.getByRole('option', { name: 'Artists' }))
+  expect(await screen.findByText('No matches')).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Records' })).toHaveTextContent('Records1')
+  expect(mock).toHaveBeenCalledOnce()
 })
 
 it('cancels the pending tag lookup on Back and distinguishes an empty table from an error', async () => {
@@ -209,14 +211,14 @@ it('waits for permission to leave and submits the original text on Enter before 
   expect(await table.findByRole('link', { name: 'Album 1' })).toBeVisible()
   expect(table.getByRole('link', { name: 'Artist 2' })).toBeVisible()
   expect(mock).toHaveBeenCalledOnce()
-  expect(JSON.parse(String(mock.mock.calls[0][1].body))).toMatchObject({ search: 'a', group: 'records', offset: 0 })
+  expect(JSON.parse(String(mock.mock.calls[0][1].body))).toMatchObject({ search: 'a', group: 'snapshot' })
 })
 
-it('rejects a table response missing the authorized count and retries the same group', async () => {
+it('rejects a table response missing the authorized count and retries the same snapshot', async () => {
   let failed = true
   const { change, box } = await mount(() => Response.json(failed
     ? { items: [match('Album', 1)] }
-    : { items: [], totals: { records: 0, tasks: 1 } }))
+    : { items: [match('Task', 1)], totals: { records: 0, tasks: 1 } }))
   change('Album')
   await userEvent.type(box, '{Enter}')
   const retry = await screen.findByRole('button', { name: 'Retry' })
@@ -229,7 +231,7 @@ it('rejects a table response missing the authorized count and retries the same g
 
 it('discards the previous rows and total as soon as the permissions change', async () => {
   let granted = true
-  const { change, box } = await mount(() => Response.json({
+  const { change, box, mock } = await mount(() => Response.json({
     items: granted ? [match('Album', 1)] : [], totals: { records: granted ? 1 : 0, tasks: 0 },
   }))
   change('Album')
@@ -240,6 +242,7 @@ it('discards the previous rows and total as soon as the permissions change', asy
   expect(await screen.findByText('No matches')).toBeVisible()
   expect(screen.queryByRole('link', { name: 'Album 1' })).toBeNull()
   expect(screen.getByRole('navigation', { name: 'Record pages' })).toHaveTextContent('Total records 0')
+  expect(mock).toHaveBeenCalledOnce()
 })
 
 it('opens a server result by keyboard in the view and cancels an obsolete query', async () => {
@@ -410,6 +413,6 @@ it('uses the workspace phone region in suggestions and results without changing 
   await waitFor(() => expect(table.querySelector('mark')).toHaveTextContent(phone))
   expect(mock.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
     expect.objectContaining({ search, phone, group: 'all' }),
-    expect.objectContaining({ search, phone, group: 'records' }),
+    expect.objectContaining({ search, phone, group: 'snapshot' }),
   ])
 })

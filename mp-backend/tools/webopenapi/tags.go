@@ -29,12 +29,22 @@ func extendTagSchemas(s map[string]obj) {
 	grouped["dependentRequired"] = obj{"phone": []string{"search"}}
 	grouped["dependentSchemas"] = obj{"object": obj{"properties": obj{"group": obj{"const": "records"}}}}
 	s["GroupedSearch"] = grouped
+	snapshot := object(obj{
+		"search": fields["search"], "phone": fields["phone"], "tag": key,
+		"group": obj{"const": "snapshot"}, "includeAvatar": obj{"const": false}, "includeCover": obj{"const": false},
+	}, "group", "includeAvatar")
+	snapshot["oneOf"] = grouped["oneOf"]
+	snapshot["dependentRequired"] = grouped["dependentRequired"]
+	s["SearchSnapshotRequest"] = snapshot
 	count := obj{"type": "integer", "minimum": 0}
 	page := s["SearchPage"]["properties"].(obj)
 	hit := page["items"].(obj)["items"].(obj)["properties"].(obj)
 	text := obj{"type": "string"}
 	hit["snippet"] = object(obj{"before": text, "match": text, "after": text}, "before", "match", "after")
 	page["totals"] = object(obj{"records": count, "tasks": count}, "records", "tasks")
+	s["SearchSnapshot"] = object(obj{
+		"items": obj{"type": "array", "items": page["items"].(obj)["items"]}, "totals": page["totals"],
+	}, "items", "totals")
 	color := obj{"oneOf": []any{
 		obj{"type": "string", "enum": []string{"primary", "secondary", "neutral", "red", "orange", "amber", "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose"}},
 		obj{"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},

@@ -138,6 +138,14 @@ func testSearchContacts(t *testing.T, web, public recordHTTPFixture) {
 	if len(national.Items) != 1 || national.Items[0].Row.ID != row.ID || national.Items[0].Snippet == nil || national.Items[0].Snippet.Match != "+74951234567" {
 		t.Fatalf("missing national phone result %+v", national)
 	}
+	snapshot := body{"search": local["search"], "phone": local["phone"], "group": "snapshot", "includeAvatar": false, "includeCover": false}
+	var full records.SearchPage
+	web.call("POST", "/api/web/search", snapshot, 200, &full)
+	if len(full.Items) != 1 || full.Totals == nil || full.Totals.Records != 1 || full.Items[0].Row.ID != row.ID ||
+		full.Items[0].Snippet == nil || *full.Items[0].Snippet != *national.Items[0].Snippet {
+		t.Fatalf("full search lost the national phone match: %+v", full)
+	}
+	public.call("POST", "/api/v1/search", snapshot, 400, nil)
 	delete(local, "group")
 	public.call("POST", "/api/v1/search", local, 400, nil)
 	web.call("POST", "/api/web/search", local, 400, nil)

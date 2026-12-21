@@ -50,6 +50,9 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 			delete(m, "object")
 		}
 		if value, ok := m["offset"]; ok {
+			if search.Group == "snapshot" {
+				return Result{}, records.ErrInvalid
+			}
 			number, _ := value.(json.Number)
 			search.Offset, err = strconv.Atoi(number.String())
 			if err != nil {
@@ -85,6 +88,9 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 		search.IncludeAvatar, search.IncludeCover = q.IncludeAvatar, q.IncludeCover
 		if tag == "" && q.Search == "" || !search.ValidPage(p.KeyID == "") {
 			return Result{}, records.ErrInvalid
+		}
+		if search.Group == "snapshot" {
+			return h.searchSnapshot(r.Context(), p, search)
 		}
 		page, err := repo.Search(r.Context(), p, search)
 		return Result{http.StatusOK, page}, err
@@ -281,6 +287,10 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 // client cannot hold a database connection. Only an end frame confirms that the
 // client received a complete page and may advance to the next cursor.
 func (result Result) WriteStream(w http.ResponseWriter, r *http.Request) bool {
+	if snapshot, ok := result.Body.(*searchSnapshot); ok {
+		snapshot.send(w)
+		return true
+	}
 	page, ok := result.Body.(records.QueryPage)
 	if !ok {
 		return false

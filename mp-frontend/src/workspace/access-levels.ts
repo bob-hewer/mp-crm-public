@@ -11,9 +11,13 @@ export function effectiveScope(policy: GrantPolicy, key: Level): Level {
   return key === 'group' && !policy.availableScopes.includes('group') ? 'own' : key
 }
 
+export function assigneeField(policy: GrantPolicy) {
+  return policy.ownerField === 'createdBy' ? undefined : policy.ownerField
+}
+
 export function canAssign(policy: GrantPolicy, item?: ObjectSummary) {
   return policy.availableScopes.includes('group') ||
-    !!policy.ownerField && policy.ownerField !== 'createdBy' && setting(item, 'assigneeEnabled')?.value !== false
+    !!assigneeField(policy) && setting(item, 'assigneeEnabled')?.value !== false
 }
 
 const order = accessLevel.options
@@ -68,10 +72,9 @@ export function fieldOperation(policy: GrantPolicy, role: string, action: string
     return { ...parent, value: 'none', enabled: false }
   }
   const read = fieldScope(policy, role, 'read', field.key)
-  const inherited = action === 'read' || action === 'create' && read !== 'none'
-    ? parent.value : limit(parent.value, read)
+  const inherited = action === 'read' ? parent.value : limit(parent.value, read)
   const current = fieldScope(policy, role, action, field.key)
-  const matchesParent = parent.binary ? current !== 'none' : order.indexOf(current) >= order.indexOf(inherited)
+  const matchesParent = order.indexOf(current) >= order.indexOf(inherited)
   const value = inherited === 'none' ? 'none' : matchesParent ? 'inherit' : current
   const narrower = parent.options.filter(key => order.indexOf(key) < order.indexOf(inherited)).reverse()
   return { value, inherited, binary: parent.binary, enabled: inherited !== 'none', options: ['inherit', ...narrower] }

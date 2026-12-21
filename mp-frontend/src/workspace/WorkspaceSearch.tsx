@@ -1,6 +1,6 @@
 import { useLingui } from '@lingui/react'
 import { IconRefresh, IconSearch, IconTag } from '@tabler/icons-react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { searchRecordPage } from '../records'
@@ -36,6 +36,11 @@ export function useWorkspaceSearch(props: Props) {
   const { state } = useLocation()
   // Keep search input and viewport positions in this signed-in workspace.
   // Router entries and nested card trails carry only the lookup key.
+  const client = useQueryClient()
+  const subject = useSubject()
+  const findSettings = useSettingsSearch(props.settings, props.dark)
+  useEffect(() => () => client.removeQueries({ queryKey: ['search-snapshot', subject, props.aclRevision] }),
+    [client, subject, props.aclRevision])
   const [history, remember] = useState(() => new Map<string, SearchSelection>())
   const key = state?.cardTrail?.[0]?.searchEntry ?? state?.searchEntry
   const selection = history.get(key)
@@ -45,12 +50,13 @@ export function useWorkspaceSearch(props: Props) {
     close()
     const leave = props.requestLeave ?? (proceed => proceed())
     leave(() => {
-      remember(previous => new Map(previous).set(searchEntry, initialSearch(query)))
+      const entry = initialSearch(searchEntry, query, props.aclRevision, findSettings(query.search)?.matches)
+      remember(previous => new Map(previous).set(searchEntry, entry))
       void navigate('/crm/search', { state: { searchEntry } })
     })
   }
-  const settings = useSettingResults(props.settings, selection?.search, props.dark)
-  const results = selection && <SearchResultsPage covered={!!state?.cardTrail} key={key} {...props} found={settings} selection={selection}
+  const results = selection && <SearchResultsPage key={key} {...props} selection={selection}
+    selectSetting={match => props.settings?.open(match.path)}
     change={next => remember(previous => new Map(previous).set(key, next))} />
   const searchTag = (id: string, label: string) => show({ tag: id, label })
   const search = {
@@ -143,7 +149,7 @@ function WorkspaceSearch({ dark, csrfToken, items, aclRevision, requestLeave = p
       <ButtonControl label={t('retry')} leading={<IconRefresh />} appearance={{ ...action, size: 'md' }}
         disabled={results.isFetching} onClick={() => void results.refetch()} />
     </div> : undefined
-  const found = useSettingResults(settings, query, dark, close)
+  const found = useSettingsSearch(settings, dark, close)(query)
   return <SearchCombobox {...input} settings={found} locale={locale} dark={dark} pendingLabel={pending ? t('loading') : undefined}
     records={matches} objectLabel={objectLabel} empty={empty} total={total} placeholder={sidebar ? undefined : t('start')}
     onSelect={row => {
@@ -153,12 +159,12 @@ function WorkspaceSearch({ dark, csrfToken, items, aclRevision, requestLeave = p
     onAll={search => show({ search })} />
 }
 
-function useSettingResults(settings: Settings | undefined, query: string | undefined, dark: boolean, close?: () => void) {
+function useSettingsSearch(settings: Settings | undefined, dark: boolean, close?: () => void) {
   const { t, locale } = usePersonalLabels(dark)
   const shell = useShellLabels(locale)
   const { i18n } = useLingui()
   const interfaceLabels = useAppearanceLabels(locale)
-  return settings && query ? filterSettings({
+  return (query?: string) => settings && query ? filterSettings({
     label: shell('settings'),
     matches: settingMatches(settings, key => i18n._(key), interfaceLabels, t),
     select: ({ path }: SettingMatch) => { close?.(); settings.open(path) },

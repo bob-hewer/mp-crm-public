@@ -33,6 +33,7 @@
   "identity.matches": "Доступны для добавления",
   "identity.memberships": "Текущие назначения",
   "identity.permissions": "Права роли",
+  "identity.configureRole": "Настроить",
   "identity.copyRole": "Копировать роль",
   "identity.createCopy": "Создать копию",
   "identity.copyRoleHint": "Копия получит те же права, исключения и доступ к модулям. Пользователи и группы останутся у исходной роли.",

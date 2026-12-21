@@ -37,9 +37,9 @@ test('local search filters only the live list while sidebar search previews all 
     const request = route.request()
     expect(request.method()).toBe('POST')
     expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
-    const full = request.postDataJSON().group === 'records'
+    const full = request.postDataJSON().group === 'snapshot'
     const search = full || queries === 0 ? 'Spring' : 'Spring 5'
-    const projection = full ? { group: 'records', limit: 50, offset: 0 } : { group: 'all', limit: 10 }
+    const projection = full ? { group: 'snapshot' } : { group: 'all', limit: 10 }
     expect(request.postDataJSON()).toEqual({ search, ...projection, includeAvatar: false, includeCover: false })
     if (!full) queries++
     return route.fulfill({ json: { totals: { records: search === 'Spring' ? 7 : 1, tasks: 0 }, items: search === 'Spring' ? [
@@ -157,19 +157,19 @@ for (const byTag of [false, true]) test((byTag ? 'exact tag' : 'full text') +
       values: { updatedAt, name: index === 229 ? 'First' : 'First order ' + (index + 1) },
     },
   }))
-  let fail = true
+  const requests: string[] = []
   await page.route('**/api/web/search', route => {
-    const { group, limit, offset = 0, object, includeAvatar, includeCover, ...terms } = route.request().postDataJSON()
-    expect(terms).toEqual(byTag ? { tag: 'client' } : { search: 'First' })
-    expect([includeAvatar, includeCover]).toEqual([false, false])
-    expect(limit).toBe(group === 'all' ? 10 : 50)
-    if (group === 'tasks' && fail) {
-      fail = false
-      return route.fulfill({ status: 503, json: { error: 'unavailable' } })
-    }
-    const selected = object === 'Order' ? rows : [{ object: 'Album', row: { id, version: 1, values: { name: 'First album' } } }, ...rows]
-    return route.fulfill({ json: { items: group === 'tasks' ? [] : selected.slice(offset, offset + limit),
-      totals: { records: selected.length, tasks: 0 } } })
+    const body = route.request().postDataJSON()
+    requests.push(body.group)
+    expect(body).toEqual({
+      ...(byTag ? { tag: 'client' } : { search: 'First' }),
+      ...(body.group === 'all' ? { group: 'all', limit: 10 } : { group: 'snapshot' }),
+      includeAvatar: false, includeCover: false,
+    })
+    const items = [{ object: 'Album', row: { id, version: 1, values: { name: 'First album' } } }, ...rows]
+    return route.fulfill({ json: {
+      items: body.group === 'all' ? items.slice(0, 10) : items, totals: { records: items.length, tasks: 0 },
+    } })
   })
   const label = '8 (495) 123-45-67'
   if (byTag) await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 1, items: [
@@ -190,6 +190,8 @@ for (const byTag of [false, true]) test((byTag ? 'exact tag' : 'full text') +
   const table = page.getByRole('table', { name: 'Records' })
   await expect(table.getByRole('columnheader')).toHaveText(['Name', 'Object', 'Date modified'])
   await expect(table.getByRole('link', { name: 'First album' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Records' })).toContainText('244')
+  await expect(page.getByRole('tab', { name: 'Tasks' })).toContainText('0')
   const object = page.getByRole('combobox', { name: 'Object', exact: true })
   await object.click()
   await page.getByRole('option', { name: 'Orders', exact: true }).click()
@@ -218,15 +220,49 @@ for (const byTag of [false, true]) test((byTag ? 'exact tag' : 'full text') +
   await expect(object).toHaveText('Orders', { useInnerText: true })
   await expect(pages.getByRole('button', { name: 'Page 5' })).toHaveAttribute('aria-current', 'page')
   await expect.poll(top).toBe(position)
+  const tabs = page.getByRole('tablist', { name: 'All results' }).getByRole('tab')
+  const counts = await tabs.allTextContents()
   await page.getByRole('tab', { name: 'Tasks' }).click()
-  await expect(page.getByRole('alert')).toBeVisible()
-  await expect(page.getByRole('table')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Retry' }).click()
   await expect(page.getByRole('table', { name: 'Tasks' })).toContainText('No matches')
+  await expect(tabs).toHaveText(counts)
+  await page.getByRole('tab', { name: 'Settings' }).click()
+  await expect(tabs).toHaveText(counts)
   await page.getByRole('tab', { name: 'Records' }).click()
   await expect.poll(top).toBe(position)
   await pages.getByRole('button', { name: 'Previous page' }).click()
   await expect(table.getByRole('link').last()).toHaveText('First order 200')
+  await expect(tabs).toHaveText(counts)
+  expect(requests).toEqual(byTag ? ['snapshot'] : ['all', 'snapshot'])
+})
+
+test('a failed search waits for retry and only submitting the same text again replaces the results', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  let snapshots = 0
+  await page.route('**/api/web/search', route => {
+    const { group, search } = route.request().postDataJSON()
+    expect(search).toBe('First')
+    if (group === 'snapshot' && ++snapshots === 1) {
+      return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+    }
+    const name = snapshots > 2 ? 'First updated' : 'First'
+    return route.fulfill({ json: { totals: { records: 1, tasks: 0 },
+      items: [{ object: 'Order', row: { id, version: 1, values: { name } } }] } })
+  })
+  await page.goto('/crm/Order')
+  const search = page.getByRole('combobox', { name: 'Global search' })
+  await search.fill('First')
+  await search.press('Enter')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('table')).toHaveCount(0)
+  expect(snapshots).toBe(1)
+  await page.getByRole('button', { name: 'Retry' }).click()
+  const records = page.getByRole('table', { name: 'Records' })
+  await expect(records.getByRole('link')).toHaveText(['First'])
+  expect(snapshots).toBe(2)
+  await search.press('Enter')
+  await expect(records.getByRole('link')).toHaveText(['First updated'])
+  expect(snapshots).toBe(3)
 })
 
 test('the narrow menu scrolls through eight records and tasks to two settings and Escape preserves the query', async ({ page, iam }) => {
@@ -282,14 +318,16 @@ test('a stale suggestion, text result or tag result cannot reopen a private task
   await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 1, items: [
     { key: 'shipping', label: 'Time zone', active: true, color: 'green' },
   ] } }))
+  const snapshots: string[] = []
   await page.route('**/api/web/search', route => {
     const { group, tag, search } = route.request().postDataJSON()
+    if (group === 'snapshot') snapshots.push(tag ?? search)
     if (tag) {
       expect(tag).toBe('shipping')
       expect(search).toBeUndefined()
     } else expect(search).toBe('eliv')
     return route.fulfill({ json: { totals: { records: 0, tasks: Number(member) },
-      items: member && group !== 'records' ? [{ object: 'Task', row: task }] : [] } })
+      items: member ? [{ object: 'Task', row: task }] : [] } })
   })
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
     revision: 'r', object: 'Task', titleField: 'name', maxHops: 2, fields: { name: fields.name },
@@ -372,6 +410,7 @@ test('a stale suggestion, text result or tag result cannot reopen a private task
       if (mode === 'tag') await expect(page.getByRole('heading', { name: 'Search by tag · Time zone' })).toBeVisible()
       await expect(page.getByRole('tab', { name: 'Tasks', selected: true })).toBeVisible()
       await expect(page.getByRole('table', { name: 'Tasks' })).toContainText('No matches')
+      expect(snapshots).toEqual(mode === 'tag' ? ['eliv', 'shipping'] : ['eliv'])
       await page.goBack()
     }
     await expect(page).toHaveURL('/crm/Order')
@@ -390,7 +429,7 @@ test('sidebar search in settings resolves a translated tag to its exact key on t
   ] } }))
   await page.route('**/api/web/search', route => {
     expect(route.request().postDataJSON()).toEqual({
-      tag: 'priority', group: 'records', offset: 0, limit: 50, includeAvatar: false, includeCover: false,
+      tag: 'priority', group: 'snapshot', includeAvatar: false, includeCover: false,
     })
     return route.fulfill({ json: { items: [], totals: { records: 0, tasks: 0 } } })
   })

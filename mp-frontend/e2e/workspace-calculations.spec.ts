@@ -54,7 +54,13 @@ for (const mode of ['record', 'draft']) test('previews text and numeric inputs b
       const body = req.postDataJSON()
       writes.push(body)
       const values = { ...source, ...body.values }
+      if (draft) Object.assign(row.values, values)
       return send(draft ? { id, revision: 6, values } : { id, version: 4, values })
+    }
+    if (draft && url === path + '/save') {
+      expect(req.method()).toBe('POST')
+      expect(req.postDataJSON()).toEqual({ revision: 6 })
+      return route.fulfill({ status: 201, json: row })
     }
     return route.fallback()
   })
@@ -80,7 +86,9 @@ for (const mode of ['record', 'draft']) test('previews text and numeric inputs b
   await expect(title).toBeFocused()
   expect(checks.at(-1)).toEqual(draft ? { revision: 5, values: { qty: 4, title: 'Demo' } } : { version: 3, values: { title: 'Demo' } })
   expect(writes).toEqual([])
-  if (draft) await card.getByRole('button', { name: 'Save draft' }).click()
-  else await title.press('Enter')
+  if (draft) {
+    await card.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page).toHaveURL('/crm/Order/record/' + id)
+  } else await title.press('Enter')
   await expect.poll(() => writes).toEqual([checks.at(-1)])
 })

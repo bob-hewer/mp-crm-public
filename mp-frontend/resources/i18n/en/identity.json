@@ -33,6 +33,7 @@
   "identity.matches": "Available to add",
   "identity.memberships": "Current assignments",
   "identity.permissions": "Role permissions",
+  "identity.configureRole": "Configure",
   "identity.copyRole": "Copy role",
   "identity.createCopy": "Create copy",
   "identity.copyRoleHint": "The new role will have the same permissions, exceptions and module access. Users and groups stay with the original role.",

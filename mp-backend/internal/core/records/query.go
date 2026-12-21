@@ -172,6 +172,10 @@ func (q Search) ValidPage(browser bool) bool {
 	if q.Group == "" {
 		return q.Object == "" && q.Offset == 0 && (q.Cursor == "" || q.Tag != "")
 	}
+	if q.Group == "snapshot" {
+		return browser && q.Cursor == "" && q.Object == "" && q.Offset == 0 && q.Limit == 0 &&
+			q.IncludeAvatar != nil && !*q.IncludeAvatar && !q.IncludeCover
+	}
 	return browser && q.Cursor == "" && q.Offset >= 0 && q.Offset <= math.MaxInt32 &&
 		(q.Group == "records" || q.Group == "tasks" || q.Group == "all") &&
 		(q.Object == "" || q.Group == "records" && q.Object != "Task" && metadata.ValidObjectKey(q.Object))
@@ -205,6 +209,12 @@ type SearchItem struct {
 type QueryRepository interface {
 	Query(context.Context, access.Principal, string, Query) (QueryPage, error)
 	Search(context.Context, access.Principal, Search) (SearchPage, error)
+}
+
+// SearchSnapshotRepository visits every authorized hit within a single read
+// transaction. Callers must discard the entire result on error.
+type SearchSnapshotRepository interface {
+	SearchSnapshot(context.Context, access.Principal, Search, func(SearchItem) error) error
 }
 
 // ValidRelatedFields checks the wire syntax. Binding to a catalog and a

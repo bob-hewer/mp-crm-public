@@ -258,6 +258,12 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 		{"/search", `{"search":"term","group":"records","offset":2147483648}`, 400},
 		{"/search", `{"search":"term","group":"records","object":"Task"}`, 400},
 		{"/search", `{"search":"term","group":"tasks","object":"Team"}`, 400},
+		{"/search", `{"search":"term","group":"snapshot","includeAvatar":false,"offset":0}`, 400},
+		{"/search", `{"search":"term","group":"snapshot","includeAvatar":false,"limit":50}`, 400},
+		{"/search", `{"search":"term","group":"snapshot","includeAvatar":false,"object":"Team"}`, 400},
+		{"/search", `{"tag":"green","group":"snapshot","includeAvatar":false,"cursor":"x"}`, 400},
+		{"/search", `{"tag":"green","group":"snapshot","includeAvatar":false,"includeCover":true}`, 400},
+		{"/search", `{"tag":"green","group":"snapshot","includeAvatar":true}`, 400},
 		{"/search", `{"tag":"green","group":"records","cursor":"x"}`, 400},
 		{"/search", `{"search":"term","tag":"green"}`, 400},
 		{"/search", `{"tag":null}`, 400},
@@ -282,6 +288,14 @@ func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
 	}
 	if problem := Failure(records.ErrQueryTooLarge); problem.Status != 413 || problem.Code != "QUERY_ROW_TOO_LARGE" {
 		t.Fatal(problem)
+	}
+}
+
+func TestSearchSnapshotRejectsOversizeBeforeSpooling(t *testing.T) {
+	s := searchSnapshot{size: maxSearchSnapshotBytes}
+	s.buffer.WriteByte('}')
+	if err := s.flush(); !errors.Is(err, records.ErrQueryTooLarge) || s.file != nil {
+		t.Fatal("oversize search must abort before writing", err)
 	}
 }
 

@@ -60,6 +60,25 @@ func TestGlobalSearchPagesByTitleThenContent(t *testing.T) {
 	if page(202, 202, 1)[0].Row.ID == rows[2].Row.ID {
 		t.Fatal("repeated the first content match on the final page")
 	}
+	var matches []records.SearchItem
+	snapshot := records.Search{Group: "snapshot", Search: "заявка", IncludeAvatar: new(bool)}
+	err := repo.SearchSnapshot(ctx, admin, snapshot, func(hit records.SearchItem) error {
+		matches = append(matches, hit)
+		if len(matches) == 1 {
+			// A write between the title and content passes belongs to the next search.
+			fCreate(t, repo, admin, "Entry", map[string]any{"name": "Inserted", "memo": "заявка"})
+		}
+		return nil
+	})
+	if err != nil || len(matches) != 203 || matches[0].Row.ID != title.ID || matches[1].Row.ID != task.ID {
+		t.Fatalf("inconsistent full search: %d hits, %v", len(matches), err)
+	}
+	for i, hit := range matches {
+		if hit.Row.Values["updatedAt"] == nil || i >= 2 && (hit.Snippet == nil || *hit.Snippet != want) ||
+			i > 2 && hit.Row.ID <= matches[i-1].Row.ID {
+			t.Fatalf("unexpected snapshot hit at %d: %+v", i, hit)
+		}
+	}
 	context := strings.Repeat("💡", 49)
 	fCreate(t, repo, admin, "Entry", map[string]any{"name": "Ordinary", "memo": context + "Скидка 20%" + context})
 	p, err := repo.Search(ctx, admin, records.Search{Search: "скидка 20%", Group: "records"})

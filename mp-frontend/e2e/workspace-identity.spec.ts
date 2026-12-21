@@ -82,13 +82,14 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   } }))
   const read = { roleId: id, action: 'read', scope: 'group' }
   const managed = ['read', 'create', 'update', 'delete', 'relate'].map(action => ({ roleId: id, action, scope: 'all' }))
-  const objects = ['Invoice', 'Delivery', 'Task', 'TaskList', 'TaskFolder', 'TaskBoard', 'TaskStage', 'TaskType',
+  const objects = ['User', 'Invoice', 'Delivery', 'Task', 'TaskList', 'TaskFolder', 'TaskBoard', 'TaskStage', 'TaskType',
     'PlanningResource', 'ResourceSection', 'ResourceWorkingHours', 'Booking', 'Occupancy', ...Array.from({ length: 10 }, (_, index) => 'Note' + index)]
   const defaults = { ownerField: 'createdBy', availableScopes: ['all', 'own'], grants: [] }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], fieldTypes: [],
     objects: objects.map(key => ({ key, open: true, addFields: true, addRelations: true,
       fields: key === 'Task' ? [
+        { key: 'assignee', open: false, grantActions: ['read', 'assign'] },
         { key: 'deadline', open: false, grantActions: ['read', 'create', 'update', 'read_feed'] },
       ] : key === 'Delivery' ? [
         { key: 'fee', open: true, grantActions: ['read', 'create', 'update', 'read_feed'], properties: [{ path: '/settings/label', editable: true, value: 'Shipping fee' }] },
@@ -127,17 +128,32 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   await expect(dialog.getByRole('button', { name: 'Remove · Jordan' })).toBeVisible()
   expect(assigned).toBe(true)
   await dialog.getByRole('button', { name: 'Close' }).click()
-  await card.getByRole('button', { name: 'Role permissions' }).click()
+  const permissions = card.getByRole('button', { name: 'Configure', exact: true })
+  await expect(permissions).toHaveText('Configure')
+  await expect(permissions.locator('svg')).toBeVisible()
+  await permissions.click()
   await expect(dialog.getByRole('tab')).toHaveText(['Settings', 'CRM', 'Tasks'])
+  await page.setViewportSize({ width: 2048, height: 990 })
+  for (const [tab, counts] of [['Settings', [3, 3, 3]], ['CRM', [11]], ['Tasks', [11, 2]]] as const) {
+    await dialog.getByRole('tab', { name: tab, exact: true }).click()
+    const tables = dialog.getByRole('table')
+    await expect(tables).toHaveCount(counts.length)
+    for (const [index, count] of counts.entries()) {
+      const widths = await tables.nth(index).getByRole('columnheader').evaluateAll(headers =>
+        headers.map(header => header.getBoundingClientRect().width))
+      expect(widths).toEqual([224, ...Array(count - 1).fill(176)])
+    }
+  }
   await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(page.viewportSize()!.width)
   await dialog.getByRole('button', { name: 'Back' }).click()
   await expect(card).toBeVisible()
   await expect(page).toHaveURL('/crm/Role/record/' + id)
-  await card.getByRole('button', { name: 'Role permissions' }).click()
   await page.setViewportSize({ width: 390, height: 420 })
+  await expect(permissions).toBeInViewport({ ratio: 1 })
+  await permissions.click()
   const matrix = dialog.getByRole('table', { name: 'Settings' })
   await expect(matrix.getByRole('columnheader')).toHaveText(['Section', 'View', 'Edit'])
-  await matrix.getByRole('button', { name: 'Integrations' }).click()
+  await matrix.getByRole('rowheader', { name: 'Integrations' }).click()
   const api = matrix.getByRole('combobox', { name: 'Edit · API' })
   await api.click()
   await expect(page.getByRole('option')).toHaveText(['Same as section', 'No'])
@@ -216,7 +232,14 @@ test('a role card assigns a specific member and publishes a revision-bound resou
     } else {
       const table = dialog.getByRole('table', { name: 'Role permissions' })
       await expect(table.getByRole('rowheader')).toHaveText(['Task'])
-      await table.getByRole('button', { name: 'Task' }).click()
+      const task = table.getByRole('rowheader', { name: 'Task', exact: true })
+      await task.click({ position: { x: (await task.boundingBox())!.width - 5, y: 5 } })
+      await expect(task.getByRole('button')).toHaveAttribute('aria-expanded', 'true')
+      await task.getByRole('button').press('Space')
+      await expect(task.getByRole('button')).toHaveAttribute('aria-expanded', 'false')
+      await task.getByRole('button').press('Enter')
+      await expect(table.getByRole('rowheader')).toHaveText(['Task', 'Deadline'])
+      await expect(table.getByRole('combobox', { name: 'Assign · Task', exact: true })).toBeVisible()
       await table.getByRole('combobox', { name: 'Read · Task · Deadline' }).click()
       await page.getByRole('option', { name: 'No' }).click()
       await expect(table.getByRole('combobox', { name: 'Edit · Task · Deadline' })).toHaveCount(0)
@@ -229,7 +252,7 @@ test('a role card assigns a specific member and publishes a revision-bound resou
       await expect(page.getByRole('option')).toHaveText(['No', 'Yes'])
       await page.getByRole('option', { name: 'Yes' }).click()
       await expect(boards).toHaveText('Yes')
-      await services.getByRole('button', { name: 'Booking' }).click()
+      await services.getByRole('rowheader', { name: 'Booking', exact: true }).click()
       await expect(services.getByText('Studio')).toBeVisible()
       const exception = services.getByRole('combobox', { name: 'Management · Studio' })
       await expect(exception).toHaveCount(0)
@@ -421,7 +444,7 @@ for (const source of ['table', 'card']) {
       await page.getByRole('menuitem', { name: 'Role permissions' }).click()
     } else {
       await link.click()
-      await page.getByRole('button', { name: 'Role permissions' }).click()
+      await page.getByRole('button', { name: 'Configure', exact: true }).click()
     }
     const editor = page.getByRole('dialog', { name: 'Role permissions · Report editor' })
     await editor.getByRole('tab', { name: 'CRM' }).click()
@@ -506,7 +529,7 @@ test('directory row menus open the corresponding side card and return to that di
       await page.reload()
       await expect(card.locator('[data-card-title]')).toContainText(name)
     }
-    await expect(card.getByRole('button', { name: action })).toBeVisible()
+    await expect(card.getByRole('button', { name: object === 'Role' ? 'Configure' : action })).toBeVisible()
     if (object === 'Role') await expect(card.getByRole('button', { name: 'Copy role' })).toBeVisible()
     await card.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(page).toHaveURL('/crm/' + object)

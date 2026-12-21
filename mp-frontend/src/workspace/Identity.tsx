@@ -5,6 +5,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { ControlGroup } from '../ui/ControlGroup'
 import { Hint } from '../ui/Hint'
 import type { Command } from '../ui/ActionMenu'
+import type { CardCommandSlot } from '../ui/card/CardCommandRow'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { AccountDialog } from './Accounts'
 import { Memberships } from './Memberships'
@@ -62,10 +63,19 @@ export function useIdentityActions({ schema, dark, csrfToken }: Omit<Screen, 'sc
   return { commands, dialog }
 }
 
-export function useIdentityGroup(props: Screen & IdentityAccess & { row?: RecordRow; disabled: boolean }) {
-  const { action } = useLabels(props.dark)
+export function useIdentitySlots(props: Screen & IdentityAccess & { row?: RecordRow; disabled: boolean }) {
+  const { action, i18n } = useLabels(props.dark)
   const { commands, dialog } = useIdentityActions(props, props)
-  const items = props.row ? commands(props.row).map(item => ({ ...item, disabled: props.disabled })) : []
+  const slots: CardCommandSlot[] = []
+  const available = props.row ? commands(props.row).map(item => ({ ...item, disabled: props.disabled })) : []
+  // Allow the icon group to move into the menu before the main role command.
+  const permissions = available.find(item => item.id === 'permissions')
+  if (permissions) {
+    const label = i18n._('identity.configureRole')
+    slots.push({ commands: [{ ...permissions, label }], control: <ButtonControl disabled={props.disabled}
+      appearance={{ ...action, fontSize: 'sm' }} label={label} leading={permissions.icon} onClick={permissions.onClick} /> })
+  }
+  const items = available.filter(item => item !== permissions)
   const controls = items.map(({ id, label, icon, onClick, disabled }) =>
     <Hint key={id} content={label} trigger={
       <ButtonControl iconOnly disabled={disabled} appearance={action} label={label} leading={icon} onClick={onClick} />
@@ -73,5 +83,6 @@ export function useIdentityGroup(props: Screen & IdentityAccess & { row?: Record
   const control = items.length > 1
     ? <ControlGroup appearance={action} label={items.map(item => item.label).join(' · ')}>{controls}</ControlGroup>
     : controls
-  return { dialog, group: items.length ? { commands: items, control } : undefined }
+  if (items.length) slots.push({ commands: items, control })
+  return { dialog, slots }
 }

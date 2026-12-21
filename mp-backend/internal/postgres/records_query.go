@@ -462,10 +462,25 @@ func (t *recordTx) matchTag(object, tag string, plan *selection) (string, error)
 }
 
 func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q records.Search) (records.SearchPage, error) {
-	if q.Limit == 0 {
+	return r.search(ctx, p, q, nil)
+}
+
+func (r *RecordRepository) SearchSnapshot(ctx context.Context, p iam.Principal, q records.Search, emit func(records.SearchItem) error) error {
+	if emit == nil {
+		return records.ErrInvalid
+	}
+	_, err := r.search(ctx, p, q, emit)
+	return err
+}
+
+func (r *RecordRepository) search(ctx context.Context, p iam.Principal, q records.Search, emit func(records.SearchItem) error) (records.SearchPage, error) {
+	if (q.Group == "snapshot") != (emit != nil) {
+		return records.SearchPage{}, records.ErrInvalid
+	}
+	if emit == nil && q.Limit == 0 {
 		q.Limit = records.DefaultPageSize
 	}
-	if q.Limit < 1 || q.Limit > records.MaxRequestRecords ||
+	if q.Limit < 0 || q.Limit > records.MaxRequestRecords ||
 		!q.ValidPage(p.KeyID == "") ||
 		q.Tag == "" && !validSearch(q.Search) ||
 		q.Tag != "" && (q.Search != "" || !records.ValidSearchTag(q.Tag, p.KeyID != "")) {
@@ -541,6 +556,13 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			if title != "" {
 				plan.fields[title] = true
 			}
+			if emit != nil {
+				plan.fields["updatedAt"] = true
+				if err := t.visitSearchMatches(object, plan, emit); err != nil {
+					return err
+				}
+				continue
+			}
 			if page.Totals != nil {
 				// Count using the exact predicate used for projection, before the
 				// page boundary, including scopes on the matching attribute.
@@ -615,4 +637,34 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 		return records.SearchPage{}, err
 	}
 	return page, nil
+}
+
+// Seek by the same stable ID used by ordinary search. Each chunk gets fresh
+// projection buffers, while the predicates and the transaction stay fixed.
+func (t *recordTx) visitSearchMatches(object string, base selection, emit func(records.SearchItem) error) error {
+	var after string
+	for {
+		plan := base
+		if after != "" {
+			plan.from += " AND o.id > " + addArg(&plan.args, after)
+		}
+		plan.from += " ORDER BY o.id LIMIT " + addArg(&plan.args, maxQueryChunk)
+		rows, err := t.loadSelection(object, &plan, false)
+		if err != nil {
+			return err
+		}
+		for i, row := range rows {
+			item := records.SearchItem{Object: object, Row: row}
+			if plan.searchSnippet != "" {
+				item.Snippet = &plan.snippets[i]
+			}
+			if err := emit(item); err != nil {
+				return err
+			}
+		}
+		if len(rows) < maxQueryChunk {
+			return nil
+		}
+		after = rows[len(rows)-1].ID
+	}
 }

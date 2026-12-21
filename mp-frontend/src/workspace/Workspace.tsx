@@ -436,13 +436,21 @@ function WorkspaceContent({ session, appearance }: Props) {
           preset.showInCalendar = category.values.requiresPresence !== false
         }
       }
-      let id = selection?.forms.get(name)?.id
+      const existing = selection?.forms.get(name)
+      let id = existing?.draft.id
+      let presetRevision = existing?.presetRevision
       if (!id) {
         const result = await request(path, { method: 'POST', csrfToken, idempotencyKey: attempt.key })
         id = recordRow.pick({ id: true }).parse(result).id
         if (category || values) {
           const { revision } = recordDraft.parse(result)
-          recordDraft.parse(await request(path + '/' + id, { method: 'PATCH', csrfToken, body: { revision, values: preset } }))
+          const draft = recordDraft.extend({ id: z.literal(id) }).parse(await request(path + '/' + id, {
+            method: 'PATCH', csrfToken, body: { revision, values: preset },
+          }))
+          presetRevision = draft.revision
+          // Keep the authorized time projection available during the next
+          // GET. Each selection owns its forms until the calendar closes.
+          selection?.forms.set(name, { draft, presetRevision, edits: {}, previews: {} })
         }
       }
       if (openingKey.current !== attempt) return
@@ -450,8 +458,12 @@ function WorkspaceContent({ session, appearance }: Props) {
       if (selection) setCreation(selection)
       if (selection && calendarDraft) {
         // Replacing a choice keeps Back pointed at the same calendar.
-        void navigate('/crm' + next, { replace: true, state })
-      } else visit(next, category || object === 'tasks' || selection || cards.length ? linkedCard(origin, location) : cardEntry(origin))
+        void navigate('/crm' + next, { replace: true, state: { ...state, presetRevision } })
+      } else {
+        const originEntry = category || object === 'tasks' || selection || cards.length ? linkedCard(origin, location) : cardEntry(origin)
+        const entry = { ...originEntry, presetRevision }
+        visit(next, entry)
+      }
     } catch {
       if (openingKey.current === attempt) setFailed(true)
     } finally {
@@ -472,9 +484,12 @@ function WorkspaceContent({ session, appearance }: Props) {
   function startCreate(preset?: RecordValues, source?: 'calendar' | 'board') {
     leaveCard(() => void create(preset, source))
   }
-  const picker: CalendarPicker | undefined = creation && calendarDraft ? {
+  const form = calendarDraft && creation?.forms.get(calendarDraft.object)
+  const picker: CalendarPicker | undefined = creation && calendarDraft && form && form.draft.id === calendarDraft.key ? {
     choices: targets.filter(target => target.preset(creation.range)),
-    initial: creation.forms.get(calendarDraft.object), switching: opening, failed,
+    hasOtherEdits: [...creation.forms].some(([key, other]) => key !== calendarDraft.object &&
+      (Object.keys(other.edits).length > 0 || !!other.draft.related?.length || other.draft.revision !== other.presetRevision)),
+    initial: form, switching: opening, failed,
     select(key, current) {
       const target = targets.find(item => item.key === key)
       const values = target?.preset(creation.range)
@@ -517,7 +532,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   }
   return <PreferencesContext.Provider value={preferences.values}><CalendarLocaleContext value={preferences.values}>
     <FieldSet usage="admin" locale={locale}>
-    <WorkspaceLayouts csrfToken={csrfToken} admin={admin} avatar={accountAvatar} suspended={switching} navigation={navigation.commands}>
+    <WorkspaceLayouts csrfToken={csrfToken} admin={admin} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
     <SettingLocation value={location}>
     <LocalSearchProvider entry={location.key}>
@@ -681,7 +696,8 @@ function WorkspaceContent({ session, appearance }: Props) {
             <Alert dark={dark} tone="warning" title={t('denied')} />
             <ButtonControl label={t('close')} appearance={action} onClick={close} />
           </div>
-          return <ObjectPage key={index + ':' + item.object} {...screen} item={item} catalogRevision={result.data.revision}
+          const calendarForm = index === 0 && picker
+          return <ObjectPage key={calendarForm ? 'calendar-create' : index + ':' + item.object} {...screen} item={item} catalogRevision={result.data.revision}
             tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
             address={address} calendarPicker={index === 0 ? picker : undefined} taskOwner={taskOwner}
             covered={covered} keepPanel={index === panelIndex} close={close} showList={false} viewSource={viewSource}

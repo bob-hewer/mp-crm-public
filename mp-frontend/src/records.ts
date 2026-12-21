@@ -120,6 +120,25 @@ const results = z.object({
 })
 
 const searchTable = results.required({ totals: true })
+type SearchTerms = { search: string; phone?: string; tag?: never } | { tag: string; search?: never }
+export type SearchSnapshot = { records: SearchHit[]; tasks: SearchHit[] }
+
+// A submission is complete or fails as a whole. Never expose a truncated
+// result as a complete table, even if its first page would look correct.
+export async function searchSnapshot(terms: SearchTerms, csrfToken: string, signal: AbortSignal) {
+  const body = { ...terms, group: 'snapshot', includeAvatar: false, includeCover: false }
+  const response = await request('search', { method: 'POST', body, csrfToken }, signal)
+  const { items, totals } = searchTable.parse(response)
+  const snapshot: SearchSnapshot = { records: [], tasks: [] }
+  for (const { object, row, snippet } of items) {
+    const group = object === 'Task' ? snapshot.tasks : snapshot.records
+    group.push({ ...row, object, ...snippet && { snippet } })
+  }
+  if (snapshot.records.length !== totals.records || snapshot.tasks.length !== totals.tasks) {
+    throw new Error('Incomplete search snapshot')
+  }
+  return snapshot
+}
 
 type RequestOptions =
   | { method: 'GET' }
@@ -257,7 +276,7 @@ export async function queryCardTasks(root: CardSource, query: OffsetQuery & { fi
 type SearchQuery = ImageOptions & { limit?: number } & (
   | { search: string; tag?: never; cursor?: never; group?: never }
   | { tag: string; cursor?: string; search?: never; group?: never }
-  | (({ search: string; phone?: string; tag?: never } | { tag: string; search?: never }) & {
+  | (SearchTerms & {
       group: 'all' | 'records' | 'tasks'; offset?: number; object?: string; cursor?: never
     })
 )

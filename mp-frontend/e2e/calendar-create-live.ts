@@ -71,7 +71,7 @@ export async function checkCalendarCreation(page: Page, marker: string) {
     }
     await title.fill(name)
     const saved = page.waitForResponse('**/records/Task/drafts/*/save')
-    await dialog.getByRole('button', { name: /^(Create record|Создать запись)$/ }).click()
+    await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
     const response = await saved
     expect(response.status()).toBe(201)
     const task = await response.json()
