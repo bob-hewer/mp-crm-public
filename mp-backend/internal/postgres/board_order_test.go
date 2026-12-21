@@ -10,6 +10,7 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/core/transfer"
 )
 
@@ -223,5 +224,54 @@ func TestPresentationManualBoardPipeline(t *testing.T) {
 	history, err = r.Pipeline(ctx, p, ref, 0)
 	if err != nil || history.Stage != "work" || len(history.History) != 2 || history.Version != 2 {
 		t.Fatal("reorder must not apply the transition twice", history, err)
+	}
+}
+
+func TestPresentationManualTaskCompletion(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, nil)
+	type values = map[string]any
+	board := fCreate(t, r, admin, "TaskBoard", values{"name": "Print", "requireOutcome": true})
+	task := fCreate(t, r, admin, "Task", values{"name": "Proofs", "boardId": board.ID, "status": "open"})
+	anchor := fCreate(t, r, admin, "Task", values{"name": "Review", "status": "completed"})
+	other := fCreate(t, r, admin, "Task", values{"name": "Unfinished", "status": "open"})
+	body := func(status, before string) string {
+		return `{"object":"Task","groupBy":"status","id":"` + task.ID + `","version":1,"value":"` + status +
+			`","taskOutcome":"Approved","position":{"boardVersion":1,"before":"` + before + `"}}`
+	}
+	editor := discussionMember(t, r, admin, "editor@example.com")
+	role := fCreate(t, r, admin, "Role", values{"key": "editor", "name": "Editor", "users": []any{values{"id": editor.SubjectID}}})
+	acl := records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all"},
+		{RoleID: role.ID, Action: "update", Scope: "all"},
+	}}
+	if err := r.publishACL(ctx, admin, "Task", acl); err != nil {
+		t.Fatal(err)
+	}
+	proposal := []tasks.Edit{{ID: task.ID, Version: task.Version, Values: values{"status": "completed", "outcome": "Approved"}}}
+	if _, err := r.TaskPlan(ctx, editor, proposal, true); err != nil {
+		t.Fatal("preview", err)
+	}
+	acl.Grants[1].FieldAccess = map[string]metadata.AccessLevel{"outcome": metadata.AccessNone}
+	if err := r.publishACL(ctx, admin, "Task", acl); err != nil {
+		t.Fatal(err)
+	}
+	viewMove(t, r.RecordRepository, editor, "kanban", body("completed", anchor.ID), "lost-grant", records.ErrForbidden)
+	viewMove(t, r.RecordRepository, admin, "kanban", body("cancelled", anchor.ID), "not-completion", records.ErrInvalid)
+	viewMove(t, r.RecordRepository, admin, "kanban", body("completed", other.ID), "wrong-anchor", records.ErrVersionConflict)
+	if row, err := r.Get(ctx, admin, "Task", task.ID); err != nil || row.Version != 1 || row.Values["status"] != "open" || row.Values["outcome"] != nil {
+		t.Fatal("a failed drop saved part of the change", row, err)
+	}
+	for range 2 {
+		saved := viewMove(t, r.RecordRepository, admin, "kanban", body("completed", anchor.ID), "complete", nil)
+		if saved.Version != 2 || saved.Values["status"] != "completed" || saved.Values["outcome"] != "Approved" {
+			t.Fatal(saved)
+		}
+	}
+	page, err := r.Kanban(ctx, admin, presentation.Board{Object: "Task", GroupBy: "status", Manual: true,
+		Columns: []presentation.Column{{Value: "completed"}}, Query: records.Query{Fields: []string{"outcome"}}})
+	if err != nil || page.BoardVersion != 2 || len(page.Columns[0].Items) != 2 ||
+		page.Columns[0].Items[0].ID != task.ID || page.Columns[0].Items[1].ID != anchor.ID {
+		t.Fatal("wrong order after retry", page, err)
 	}
 }

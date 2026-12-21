@@ -259,7 +259,13 @@ func (w *Outbound) deliver(ctx context.Context, target Destination, id string, b
 	switch {
 	case errors.Is(err, jobs.ErrPermanent):
 		return jobs.ErrPermanent
-	case err != nil || status == http.StatusRequestTimeout || status == http.StatusTooEarly || status == http.StatusTooManyRequests || status >= 500:
+	case status == http.StatusTooManyRequests:
+		var pause *workflows.HTTPThrottle
+		if errors.As(err, &pause) {
+			return pause
+		}
+		return &workflows.HTTPThrottle{}
+	case err != nil || status == http.StatusRequestTimeout || status == http.StatusTooEarly || status >= 500:
 		return errDelivery
 	case status >= 200 && status < 300:
 		return nil

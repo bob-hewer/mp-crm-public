@@ -3,6 +3,7 @@ import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 import { useMemo } from 'react'
 import { ButtonControl } from '../ActionControls'
 import { SelectControl } from '../ChoiceControls'
+import type { TableScroll } from './table-window'
 import { defaultAppearance } from '../control-appearance'
 
 export const tablePageSizes = [25, 50, 100, 200] as const
@@ -25,11 +26,22 @@ type Page = {
 export type Pagination = {
   dark: boolean
   locale?: string
+  scroll?: TableScroll
   criteria?: string
   compact?: boolean
   page?: Page
   size?: number
   onSizeChange?: (size: number) => void
+}
+
+// A direct jump does not visit every earlier page. Use its nominal predecessor
+// unless the server split that page and we know a closer confirmed start.
+export function pageBefore(end: number, size: number, starts: readonly number[]) {
+  const last = Math.floor(Math.max(0, end - 1) / size) * size
+  const pages = starts.filter(start => start < end)
+  const offset = Math.max(last, pages.at(-1) ?? 0)
+  if (pages.at(-1) === offset) pages.pop()
+  return { offset, pages }
 }
 
 function pageNumbers(current: number, last: number) {

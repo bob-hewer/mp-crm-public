@@ -18,6 +18,7 @@ export COMPOSE_FILE="$PWD/scripts/ci/go-production.compose.yaml"
 unset COMPOSE_ENV_FILES COMPOSE_PROFILES DB_PORT REDIS_PORT POSTGRES_PORT REDIS_PUBLISH_PORT
 export MPCRM_TEST_IMAGE="$1" MPCRM_TEST_PORT="$port"
 export DB_NAME=mpcrm DB_USER=mpcrm DB_PASSWORD=fixture-pg-password REDIS_PASSWORD=fixture-redis-password
+export PGPASSWORD="$DB_PASSWORD"
 
 started=false
 cleanup() {
@@ -75,7 +76,7 @@ start() {
 # Query as the ordinary CRM login. The daemon connects from another
 # container. Both psql and the database healthcheck use loopback.
 database_connections() {
-    docker compose exec -T -e PGPASSWORD="$DB_PASSWORD" db \
+    docker compose exec -T -e PGPASSWORD db \
         psql -XwAtq -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -c \
         "SELECT count(*) FROM pg_catalog.pg_stat_activity
          WHERE datname=current_database() AND usename=current_user
@@ -205,28 +206,83 @@ server sh -ec '
     mkdir -p files/_staged
     echo excluded-snapshot-payload >files/_staged/omit-me
 '
-"${backup[@]}" create --project "$COMPOSE_PROJECT_NAME" "$temporary/snapshot"
+"${backup[@]}" create --project "$COMPOSE_PROJECT_NAME" "$temporary/no-settings"
 check_ready
 check_persistence
-if grep -aFq excluded-snapshot-payload "$temporary/snapshot/state.tar"; then
-    echo "Storage content leaked into the state archive" >&2
-    exit 1
-fi
+
+echo "Checking recovery of accepted settings after an interrupted address change"
+cat >"$temporary/inputs.yaml" <<'YAML'
+services:
+  server:
+    environment:
+      WORKFLOW_HTTP_ORIGINS: https://source.example.org
+      YANDEX_OAUTH_CLIENT_ID: source-client
+      YANDEX_OAUTH_CLIENT_SECRET: fixture-secret-yandex
+YAML
+export COMPOSE_FILE="$COMPOSE_FILE:$temporary/inputs.yaml"
+start ready
+"${probe[@]}" settings "$address" "$temporary" "$COMPOSE_PROJECT_NAME" "$address"
+wait_for_state ready
+"${probe[@]}" trial "$address" "$temporary" "$COMPOSE_PROJECT_NAME" "$address"
+wait_for_state awaiting_address_login
+# Leave a genuine encrypted trial in the paused source, as if its cleanup failed.
+server sh -ec 'cd /var/lib/mpcrm/mpcrm/settings; cp -p trial saved-trial'
+docker compose restart server
+wait_for_state ready
+server mpcrm --output ndjson status | grep -q '"settingsFailure":"interrupted"'
+server mpcrm maintenance enter
+server sh -ec 'cd /var/lib/mpcrm/mpcrm/settings; mv saved-trial trial'
+private="$temporary/secrets"
+"${backup[@]}" create --project "$COMPOSE_PROJECT_NAME" --secrets "$private" "$temporary/snapshot"
+wait_for_state maintenance
+check_disconnected
+server mpcrm maintenance leave
+check_ready
+check_persistence
+python3 -I - "$temporary/snapshot" "$private" <<'PYTHON'
+import pathlib, sys, tarfile
+root, private = map(pathlib.Path, sys.argv[1:])
+with tarfile.open(root / "state.tar") as archive:
+    assert [p for p in archive.getnames() if p.startswith("mpcrm/settings")] == ["mpcrm/settings/accepted"]
+for path in (root / "manifest.json", root / "state.tar"):
+    data = path.read_bytes()
+    assert b"excluded-snapshot-payload" not in data
+    assert b"fixture-secret" not in data and b"fixture-pg-password" not in data and b"fixture-redis-password" not in data
+    assert (private / "settings-key/key").read_bytes().strip() not in data
+PYTHON
+mv "$private/settings-key/key" "$private/held"
+for scenario in missing wrong; do
+    if [[ $scenario == wrong ]]; then
+        (umask 077; printf '%064d\n' 0 >"$private/settings-key/key")
+    fi
+    if "${backup[@]}" verify "$temporary/snapshot" --secrets "$private" >"$temporary/message" 2>&1; then
+        echo "Accepted $scenario settings key" >&2
+        exit 1
+    fi
+    grep -q 'settings-key/key' "$temporary/message"
+    if grep -Eq '[0-9a-f]{64}|fixture-secret' "$temporary/message"; then exit 1; fi
+done
+mv "$private/held" "$private/settings-key/key"
 
 (
+    marker=$COMPOSE_PROJECT_NAME
     unset COMPOSE_PROJECT_NAME COMPOSE_FILE
     export COMPOSE_FILE="$temporary/recovery/compose.yaml"
-    "${backup[@]}" restore "$temporary/snapshot" "$temporary/recovery"
+    "${backup[@]}" restore "$temporary/snapshot" "$temporary/recovery" --secrets "$private"
     trap 'docker compose down --volumes' EXIT
     [[ $(server mpcrm migrate status) == current ]]
     server sh -ec '
         cd /var/lib/mpcrm/mpcrm
         test -f metadata/maintenance
         test -f sessions/recovery-required
+        test ! -e settings/trial
+        for file in settings/accepted settings-key/key; do
+            test "$(stat -c %u:%a "$file")" = 10001:600
+        done
         test ! -e storage-data
     '
     record=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$temporary/browser-record.json")
-    [[ $(docker compose exec -T -e PGPASSWORD="$DB_PASSWORD" db psql -XwAtq -h 127.0.0.1 \
+    [[ $(docker compose exec -T -e PGPASSWORD db psql -XwAtq -h 127.0.0.1 \
         -U "$DB_USER" -d "$DB_NAME" -c "SELECT count(*) FROM mpcrm_records.lifecycle WHERE id='$record'") == 1 ]]
     docker compose exec -T redis sh -ec '
         export REDISCLI_AUTH="$REDIS_PASSWORD"
@@ -236,8 +292,12 @@ fi
     # Only this disposable fixture is resumed. A recovery in the CLI stays paused.
     server mpcrm maintenance leave
     [[ $(server mpcrm metadata status) == "$saved" ]]
-    [[ $(docker compose exec -T -e PGPASSWORD="$DB_PASSWORD" db psql -XwAtq -h 127.0.0.1 \
+    [[ $(docker compose exec -T -e PGPASSWORD db psql -XwAtq -h 127.0.0.1 \
         -U "$DB_USER" -d "$DB_NAME" -c "SELECT count(*) FROM mpcrm_web_sessions WHERE revoked_at IS NULL") == 0 ]]
+    server mpcrm status
+    server mpcrm postgres status
+    server mpcrm redis status
+    "${probe[@]}" recovery "$address" "$temporary" "$marker" "$address"
 )
 check_persistence
 
@@ -252,7 +312,7 @@ data["config"]["revision"] = "0" * 64
 file.write_text(json.dumps(data))
 (root / "manifest.sha256").write_text(hashlib.sha256(file.read_bytes()).hexdigest() + "\n")
 PYTHON
-if "${backup[@]}" restore "$temporary/snapshot" "$temporary/failed"; then
+if "${backup[@]}" restore "$temporary/snapshot" "$temporary/failed" --secrets "$private"; then
     echo "Accepted the wrong catalog" >&2
     exit 1
 fi

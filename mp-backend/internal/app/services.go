@@ -11,6 +11,7 @@ import (
 
 	"mpcrm/internal/adapters/outbound"
 	"mpcrm/internal/api"
+	"mpcrm/internal/api/web"
 	"mpcrm/internal/cli"
 	"mpcrm/internal/cli/metadatacmd"
 	"mpcrm/internal/config"
@@ -29,21 +30,34 @@ import (
 	"mpcrm/resources"
 )
 
+func loadInstallation() (installation, error) {
+	root, err := installationStateDir()
+	if err != nil {
+		return installation{}, err
+	}
+	settings, err := config.OpenSettings("", root)
+	if err != nil {
+		return installation{}, fmt.Errorf("load server configuration: %w", err)
+	}
+	return installation{cfg: settings.Current(), dir: root, settings: settings}, nil
+}
+
 // Called only after taking the instance lock. A command client never loads
 // credentials or opens a database connection.
 func openApplication(ctx context.Context) (*App, error) {
-	cfg, err := config.Load("")
-	if err != nil {
-		return nil, fmt.Errorf("load server configuration: %w", err)
-	}
-	root, err := installationStateDir()
+	i, err := loadInstallation()
 	if err != nil {
 		return nil, err
 	}
-	i := installation{cfg: cfg, dir: root}
+	return i.open(ctx)
+}
+
+func (i installation) open(ctx context.Context) (*App, error) {
 	a := New(nil, nil)
+	i.app = a
 	a.services = nil
-	a.control = &operatorActions{pause: i.pause, launch: i.launch, needed: i.needed, migrate: i.migrate, clear: i.clear}
+	i.settings.DiscardTrial()
+	a.useInstallation(i)
 	hold, err := i.paused()
 	if err != nil {
 		return nil, err
@@ -64,6 +78,12 @@ func openApplication(ctx context.Context) (*App, error) {
 		a.setState(migrationFailed, err)
 		return a, nil
 	}
+	if err != nil && i.settings.LastRestart().Failure != "" {
+		// A dependency can still be offline after an interrupted restart. Keep
+		// the private socket available until the operator can resume services.
+		a.setState(startPending, restoreError(err))
+		return a, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -72,9 +92,18 @@ func openApplication(ctx context.Context) (*App, error) {
 }
 
 func (i installation) launch(ctx context.Context) (*services, error) {
+	return i.launchChecked(ctx, nil)
+}
+
+func (i installation) launchChecked(ctx context.Context, admin *web.EnvironmentAdmin) (*services, error) {
 	cfg, stateDir := i.cfg, i.dir
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if admin != nil {
+		if err := i.checkProxy(startup, *admin); err != nil {
+			return nil, err
+		}
+	}
 	db, err := postgres.Open(startup, cfg.Postgres)
 	if err != nil {
 		return nil, err
@@ -86,6 +115,11 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 	check, stop := context.WithTimeout(ctx, 90*time.Second)
 	defer stop()
 	loaded, err := i.prepare(check, db, false)
+	// The target may have changed during drain. Reject it before starting
+	// session recovery, which can mark an incident in shared installation state.
+	if err == nil && admin != nil {
+		err = checkSession(check, db, loaded.identity, *admin)
+	}
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
@@ -111,7 +145,7 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 		stopSessions()
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
-	store = store.WithWorkflowTransport(hooks).WithWorkflowRequests(integrations.WorkflowRequests{Origins: cfg.WorkflowHTTPOrigins, Send: client.Request})
+	store = store.WithOutgoingRules(hooks).WithWorkflowTransport(hooks).WithWorkflowRequests(integrations.WorkflowRequests{Origins: cfg.WorkflowHTTPOrigins, Send: client.Request})
 	adminJobs, handlers := jobServices(queue, store, catalog.Snapshot, store.FileRepair(files))
 	handlers.Register(integrations.OutboundGroup, integrations.OutboundKind, hooks.Run, nil)
 	handlers.Register(bulk.Group, postgres.UploadCleanupKind, store.UploadCleanup(files), nil)
@@ -129,13 +163,41 @@ func (i installation) launch(ctx context.Context) (*services, error) {
 		accounts = accounts.WithPreferenceCache(cache.NewPreferenceCache(loaded.identity))
 		data := recordAPI{repository: store, drafts: drafts.NewService(draftStore, store), keys: accounts, snapshot: catalog.Snapshot}
 		providers := webProviders(accounts, sessions, catalog, store)
+		providers.Environment = systemSettings{i.settings, i}
 		providers.Webhooks = hooks
 		providers.Jobs = adminJobs
 		providers.StorageStatus = files.Status
+		providers.StorageProbe = files.ProbeConnection
+		providers.StorageOAuth = storage.NewOAuthFlows(cfg.HTTPTrustedOrigin, adapters, storageRepo.GetConnection)
 		providers.StorageFolders = adapters
 		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)
 		data.storage = fileAPI(files, store)
-		web, err = openHTTP(cfg, sessions, providers, data)
+		var login *addressLogin
+		if admin != nil && i.app.settings.Current().HTTPTrustedOrigin != cfg.HTTPTrustedOrigin {
+			login = newAddressLogin(i.app.settings, accounts, sessions)
+		}
+		var verify func() error
+		if admin != nil || i.settings != nil && i.settings.LastRestart().Failure != "" {
+			verify = func() error {
+				if !sessions.Ready() {
+					return errLogin
+				}
+				if admin == nil {
+					return checkLogin(check, db)
+				}
+				if err := checkSession(check, db, loaded.identity, *admin); err != nil {
+					return err
+				}
+				if login != nil {
+					return i.settings.VerifyTrial()
+				}
+				return i.settings.Confirm()
+			}
+		}
+		web, err = openCheckedHTTP(cfg, sessions, providers, data, verify, login)
+		if err == nil && login != nil {
+			err = login.serve(ctx, web, i)
+		}
 		if err != nil {
 			stopSessions()
 			return nil, errors.Join(fmt.Errorf("listen for HTTP: %w", err), cache.Close(), db.Close())

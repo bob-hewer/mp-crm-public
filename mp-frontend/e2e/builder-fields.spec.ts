@@ -629,10 +629,10 @@ test('saved date and rich text defaults use the administrative calendar and docu
 
 async function searchProfile(page: Page) {
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
-  await page.getByRole('button', { name: 'Global search' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Global search' })
-  await dialog.getByRole('combobox').fill('Profile')
-  await dialog.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
+  const search = page.getByRole('combobox', { name: 'Global search' })
+  await search.click()
+  await search.fill('Profile')
+  await page.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
 }
 
 test('search keeps a new object draft until cancellation or successful creation', async ({ page }) => {
@@ -665,26 +665,31 @@ test('card opening matrix publishes independent settings and restores them on re
   await page.getByRole('textbox', { name: 'Ключ объекта', exact: true }).fill('Deal')
   await page.getByRole('textbox', { name: 'Название в единственном числе' }).fill('Сделка')
   const matrix = page.getByRole('table', { name: 'Открытие карточки' })
-  await expect(matrix.getByRole('columnheader')).toHaveText(['Напрямую', 'Из связи'])
+  await expect(matrix.getByRole('columnheader')).toHaveText(['Напрямую', 'Из связи', 'Из календаря', 'Из канбана'])
   await expect(matrix.getByRole('rowheader')).toHaveText(['Открыть запись', 'Создать запись'])
   const panel = 'Боковая карточка'
   const dialog = 'Модальная карточка'
   const modes = matrix.getByRole('combobox')
-  await expect(modes).toHaveText([panel, dialog, dialog, dialog])
-  for (const [index, label] of [dialog, panel, panel, panel].entries()) {
+  await expect(modes).toHaveText([panel, dialog, dialog, dialog, dialog, dialog, dialog, dialog])
+  const changed = [dialog, panel, panel, dialog, panel, panel, dialog, panel]
+  for (const [index, label] of changed.entries()) {
+    if (index && label === dialog) continue
     await modes.nth(index).click()
     await page.getByRole('option', { name: label }).click()
   }
   const { settings } = await saveDeal(page, { ru: true, fieldTypes })
-  expect(settings).toMatchObject({ openCard: 'dialog', openRelatedCard: 'panel', createCard: 'panel', createRelatedCard: 'panel' })
+  expect(settings).toMatchObject({
+    openCard: 'dialog', openRelatedCard: 'panel', openCalendarCard: 'panel',
+    createCard: 'panel', createRelatedCard: 'panel', createBoardCard: 'panel',
+  })
   await page.reload()
-  await expect(modes).toHaveText([dialog, panel, panel, panel])
+  await expect(modes).toHaveText(changed)
   await page.setViewportSize({ width: 390, height: 670 })
   const updated = page.waitForRequest(request => request.url().endsWith('/api/web/admin/metadata') && request.method() === 'POST')
   await matrix.getByRole('combobox', { name: 'Создать запись · Из связи' }).click()
   await page.getByRole('option', { name: dialog }).click()
   expect((await updated).postDataJSON().objects.Deal.settings).toMatchObject({ ...settings, createRelatedCard: 'dialog' })
-  await expect(modes).toHaveText([dialog, panel, panel, dialog])
+  await expect(modes).toHaveText([dialog, panel, panel, dialog, panel, dialog, dialog, panel])
 })
 
 test('ownership and calendar switches are independent and reserve their field keys', async ({ page }) => {

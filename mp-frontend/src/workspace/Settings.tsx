@@ -15,6 +15,7 @@ import { availableCountry, phoneRegions } from '../ui/phone-regions'
 import { InterfaceSettings } from '../ui/InterfaceSettings'
 import { Alert, MessageDialog, SaveFeedback } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { CalendarTimingFields } from './CalendarTimingFields'
 import { Appearance } from './Appearance'
 import { resetShell } from './appearance-model'
 import { Choice, useBuilderLabels } from './BuilderFields'
@@ -29,7 +30,7 @@ import { useSettingTarget } from './setting-target'
 import { useInputLabels } from './input-labels'
 import {
   dayStart, incompatibleDefaults, LocaleConflict, phoneFormats, resolvePreferences, systemZone, widths, zones,
-  type WorkspaceSnapshot, type CurrencyDefaults, type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
+  type WorkspaceSnapshot, type CalendarTiming, type CurrencyDefaults, type PersonalSettings, type PhoneDefaults, type useWorkspacePreferences,
 } from './preferences'
 
 type Props = {
@@ -61,7 +62,7 @@ function FirstDayField({ dark, value, change }: {
     }} />
 }
 
-type SharedDefaults = PhoneDefaults & CurrencyDefaults & Pick<PersonalSettings, 'firstDayOfWeek'> & { timeZone?: string }
+type SharedDefaults = PhoneDefaults & CurrencyDefaults & Pick<PersonalSettings, 'firstDayOfWeek'> & { timeZone?: string; calendarTiming: CalendarTiming }
 
 function WorkspaceDefaults({ base, appearance, pending, save, recovered, clear }: {
   recovered?: Partial<SharedDefaults>; clear: () => void
@@ -116,6 +117,7 @@ function WorkspaceDefaults({ base, appearance, pending, save, recovered, clear }
       fallback={label('browserDefault') + ' · ' + systemZone} change={zone => change('timeZone', zone)} /></div>
     <div ref={target('firstDayOfWeek')}><FirstDayField dark={dark} value={draft.firstDayOfWeek}
       change={day => change('firstDayOfWeek', day)} /></div>
+    <CalendarTimingFields dark={dark} value={draft.calendarTiming} change={pair => change('calendarTiming', pair)} />
     <h2 ref={target('currencies')} className="font-semibold">{label('currencies')}</h2>
     <div ref={target('availableCurrencies')}><LocaleAvailability dark={dark} label={label('availableCurrencies')}
       items={currencyCodes} labels={currencies} fallback={label('allCurrencies')} value={draft.availableCurrencies}
@@ -167,7 +169,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   const [time, setTime] = useState<string>()
   const unsavedTheme = !!appearance.issue && Object.keys(appearance.issue.edit.patch).length > 0
   const layer = general ? 'workspace' : 'personal'
-  const workspace = usePreferenceAutosave<WorkspaceSnapshot, Partial<PersonalSettings & PhoneDefaults & CurrencyDefaults>>(read.data, {
+  const workspace = usePreferenceAutosave<WorkspaceSnapshot, Partial<PersonalSettings & SharedDefaults>>(read.data, {
     revision: data => data[layer].revision,
     write: (base, patch) => save.mutateAsync({ layer, patch, base }),
     read: async () => {
@@ -183,7 +185,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
   usePageAutosave(workspace.pending || time !== undefined, !!workspace.draft?.failure || time !== undefined)
   useDraftGuard(save.isPending || unsavedTheme)
   const { data, edit } = workspace
-  if (!data) return read.isError ? <div className="grid justify-items-start gap-2 p-4">
+  if (!data) return read.isError ? <div className="shell-page grid content-start justify-items-start gap-2">
     <Alert dark={dark} tone="error" title={label('unknownFormat')} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void read.refetch()} />
   </div> : <ShellLoading>{t('loading')}</ShellLoading>
@@ -210,8 +212,8 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
       disabled={appearance.overrides[key] === undefined} onClick={() => appearance.reset(key)} />
   const defaults = resolvePreferences({ ...data, personal: { revision: 0, values: {} },
     workspace: general ? { ...data.workspace, values: overrides } : data.workspace })
-  return <div className="min-h-0 flex-1 overflow-auto p-4">
-    <div className="grid max-w-xl gap-4">
+  return <div className="shell-page">
+    <div className="grid max-w-xl grid-cols-1 gap-4">
       <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave}
         workspace={recovered ? undefined : { ...workspace, discard: clear }} />
       {read.isError && !workspace.pending && <Alert dark={dark} tone="error" dismiss={false} title={problem(read.error)}
@@ -229,7 +231,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
           {data.canManage && <WorkspaceDefaults key={recovered ? 'review' : 'edit'} recovered={recovered} clear={clear}
             appearance={appearance} pending={!recovered && workspace.pending} save={edit}
             base={{ defaultCurrency: values.defaultCurrency, availableCurrencies: values.availableCurrencies,
-              firstDayOfWeek: defaults.firstDayOfWeek,
+              firstDayOfWeek: defaults.firstDayOfWeek, calendarTiming: defaults.calendarTiming,
               availableCountries: values.availableCountries, defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
               timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />}
         </> : <>

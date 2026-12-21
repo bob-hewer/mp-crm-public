@@ -104,6 +104,7 @@ func (t *recordTx) objectCatalog(write bool) (records.ObjectCatalog, error) {
 		}
 		item := records.ObjectActions{
 			OpenCard: "panel", CreateCard: "dialog", OpenRelatedCard: "dialog", CreateRelatedCard: "dialog",
+			OpenCalendarCard: "dialog", CreateCalendarCard: "dialog", OpenBoardCard: "dialog", CreateBoardCard: "dialog",
 			Object: object, TasksEnabled: t.cat.TasksEnabled(object),
 			Navigation: use.Navigation, ServiceOnly: use.ServiceOnly,
 			Actions: actions(d, records.Ref{Object: object}, metadata.PotentialScopes, write, false),
@@ -115,6 +116,8 @@ func (t *recordTx) objectCatalog(write bool) (records.ObjectCatalog, error) {
 			"label": &item.Label, "pluralLabel": &item.PluralLabel, "icon": &item.Icon, "color": &item.Color,
 			"openCard": &item.OpenCard, "createCard": &item.CreateCard,
 			"openRelatedCard": &item.OpenRelatedCard, "createRelatedCard": &item.CreateRelatedCard,
+			"openCalendarCard": &item.OpenCalendarCard, "createCalendarCard": &item.CreateCalendarCard,
+			"openBoardCard": &item.OpenBoardCard, "createBoardCard": &item.CreateBoardCard,
 		} {
 			if raw := settings[key]; raw != nil && t.cat.ObjectSetting(object, "/settings/"+key).Visible {
 				_ = json.Unmarshal(raw, dst)
@@ -168,6 +171,14 @@ func (r *RecordRepository) Capabilities(ctx context.Context, p access.Principal,
 		}
 		if object == "TaskBoard" && !trash && t.hasBoardOwners() {
 			owned = lastTaskBoard("o", "", "")
+		}
+		if object == "TaskType" && !trash {
+			// Match validateTaskGraph across all active references, without
+			// returning the linked tasks or relying on this reader's visibility.
+			if _, ok := t.cat.RelationBinding("Task", "taskType"); ok {
+				owned = "EXISTS (SELECT FROM " + objectTable("Task") + " x WHERE " +
+					activeKeyPredicate("Task", "x") + " x." + attr("taskTypeId") + "=o.id)"
+			}
 		}
 		stmt := "SELECT o.id::text,coalesce(l.version,1)," + mask + "," + owned + plan.tables + plan.from + " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[]) ORDER BY o.id"
 		rows, err := t.Query(ctx, stmt, plan.args...)

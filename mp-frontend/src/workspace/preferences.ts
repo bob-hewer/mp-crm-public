@@ -18,6 +18,16 @@ export const widths = Array.from({ length: 13 }, (_, index) => 240 + index * 20)
 export const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 export const zones = [...new Set([systemZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])]
 export const dayStart = /^([01]\d|2[0-3]):[0-5]\d$/
+export const resizeSteps = [5, 10, 15, 30] as const
+export type CalendarTiming = [resizeStepMinutes: typeof resizeSteps[number], defaultDurationMinutes: number]
+export function calendarDurations(step: CalendarTiming[0]) {
+  return [...Array.from({ length: 60 / step }, (_, i) => (i + 1) * step), 90, 120, 150, 180, 210, 240]
+}
+// The merge algorithm treats a tuple as one choice. It must never combine a
+// step from one administrator with an incompatible duration from another.
+const calendarTiming = z.tuple([z.literal(resizeSteps), z.int()])
+  .refine(([step, duration]) => calendarDurations(step).includes(duration)).catch([15, 30])
+
 const actions = z.array(z.enum(['read', 'create', 'update'])).optional()
 const document = z.object({ revision: z.int().nonnegative(), values: z.record(z.string(), z.json()) })
 // The task menu used to store both the calendar boundary and the rolling
@@ -103,10 +113,11 @@ export function incompatibleDefaults(values: Partial<CurrencyDefaults & PhoneDef
   return invalid
 }
 
-// Phone and currency defaults belong to the instance. Never read them from personal overrides.
+// Read instance-wide defaults directly from the shared document, ignoring any personal copies.
 export function resolvePreferences(data?: WorkspaceSnapshot) {
   const shared = data?.workspace.values ?? {}
-  return { ...personalSettings.parse({ ...shared, ...data?.personal.values }), ...phoneDefaults.parse(shared), ...currencyDefaults.parse(shared) }
+  return { ...personalSettings.parse({ ...shared, ...data?.personal.values }), ...phoneDefaults.parse(shared), ...currencyDefaults.parse(shared),
+    calendarTiming: calendarTiming.parse(shared.calendarTiming) }
 }
 export const PreferencesContext = createContext(resolvePreferences())
 
@@ -142,6 +153,7 @@ export function useWorkspacePreferences(subject: string, csrfToken: string) {
     mutationFn: async ({ layer, patch, base }: {
       layer: 'workspace' | 'personal'
       patch: Partial<PersonalSettings & PhoneDefaults & CurrencyDefaults> & {
+        calendarTiming?: CalendarTiming
         navigation?: NavigationEntry[]
         sidebarFolders?: Record<string, boolean>
         cardExpanded?: boolean

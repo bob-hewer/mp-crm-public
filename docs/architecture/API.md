@@ -71,6 +71,7 @@ The server checks each settings grant and any additional conditions on the targe
 | Relative paths | Use and access |
 | --- | --- |
 | `/workspace` | Administrators can replace the instance [workspace settings](PREFERENCES.md#workspace-settings). |
+| `/environment` | Only human administrators can read [installation variables](../ARCHITECTURE.md#installation-variables) with GET and apply a versioned batch of replacements or resets with PUT. |
 | `/iam`, `/acl`, `/theme` | Administrator operations for [accounts and invitations](AUTHENTICATION.md#browser-profile-and-invitations-in-go), [object and role policies](ACL.md) and the installation theme. |
 | `/metadata` and `/metadata/preview` | Read, preview or publish [object definitions](GO_METADATA.md#saving-an-object) under metadata permissions and factory protection. |
 | `/configuration/export`, `/configuration/preview`, `/configuration/apply` | POST operations for [portable JSON packages](RECORD_EXCHANGE.md#portable-configuration) under human administrator and metadata update checks. |

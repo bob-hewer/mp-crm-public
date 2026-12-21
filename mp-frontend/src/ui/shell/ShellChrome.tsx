@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button'
 import { Popover } from '@base-ui/react/popover'
 import {
-  IconBell, IconCalendarMonth, IconDownload, IconHelpCircle, IconLayoutDashboard,
+  IconBell, IconBolt, IconCalendarMonth, IconDownload, IconHelpCircle, IconLayoutDashboard,
   IconListCheck, IconLogout, IconMessages, IconSelector, IconSettings, IconTrash, IconUser,
 } from '@tabler/icons-react'
 import { useContext, useState, type ReactNode } from 'react'
@@ -32,7 +32,7 @@ const accountButton = `flex shrink-0 cursor-pointer items-center rounded-lg bg-(
   data-popup-open:bg-(--shell-menu-active) data-popup-open:text-(color:--shell-menu-selected)`
 const sections = { crm: IconLayoutDashboard, tasks: IconListCheck, calendar: IconCalendarMonth }
 const actionIcons = { settings: IconSettings, trash: IconTrash, help: IconHelpCircle, updates: IconDownload,
-  messages: IconMessages, notifications: IconBell, account: IconUser }
+  messages: IconMessages, globalActions: IconBolt, notifications: IconBell, account: IconUser }
 export type ShellActionKey = keyof typeof actionIcons
 
 export function ShellAction({ action, t, children, onClick, active, badge, avatar, sidebar }: {
@@ -57,7 +57,7 @@ export function ShellAction({ action, t, children, onClick, active, badge, avata
   const iconSize = rail ? 'size-(--shell-rail-icon)' : sidebar ? avatarSize + ' shrink-0' : 'size-(--header-glyph)'
   const side = rail ? 'right' : sidebar ? 'top' : 'bottom'
   if (onClick) return <Hint content={label} hoverable={false} placement={{ side: 'right' }} trigger={
-    <Button aria-label={label} aria-current={active ? 'page' : undefined}
+    <Button aria-label={label} aria-haspopup={action === 'help' ? 'dialog' : undefined} aria-current={active ? 'page' : undefined}
       className={`${railButton} ${active
         ? 'bg-(--shell-rail-active) text-(color:--shell-rail-selected)' : railHover}`} onClick={onClick}>
       <Icon aria-hidden stroke={1.75} className="size-(--shell-rail-icon)" />

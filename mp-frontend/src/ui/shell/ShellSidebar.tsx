@@ -42,7 +42,6 @@ export type ShellMenuGroup = {
   actions?: ReactNode
   fixed?: boolean
   place?: (id: string, parent: string | null, before?: string) => void
-  move?: (id: string, index: number) => void
   add?: { label: string; onClick: () => void }
 }
 
@@ -51,7 +50,7 @@ type Props = {
   dark: boolean
   current?: string
   groups: readonly ShellMenuGroup[]
-  search: { label: string; open: () => void }
+  search: { label: string; open: () => void; field: ReactNode }
   account: {
     name: string
     avatar?: AvatarValue
@@ -129,14 +128,13 @@ export function ShellSidebar({
             </Button>
           } />
         </div>
-        <div className={`mt-2 flex shrink-0 justify-center ${compact ? 'px-1' : 'px-3'}`}>
-          <Hint content={search.label} onlyOverflow={!compact} placement={{ side: 'right' }} trigger={
+        <div className={`mt-2 flex shrink-0 items-center justify-center gap-1 ${compact ? 'px-1' : 'px-3'}`}>
+          {compact ? <Hint content={search.label} placement={{ side: 'right' }} trigger={
             <Button aria-label={search.label} aria-haspopup="dialog" onClick={search.open}
               className={`flex cursor-pointer items-center rounded-md text-base hover:bg-(--shell-menu-hover) ${itemSize} ${colorTransition}`}>
               <IconSearch aria-hidden className={menuIcon} stroke={1.75} />
-              {!compact && <span className="truncate">{search.label}</span>}
             </Button>
-          } />
+          } /> : search.field}
         </div>
         {/* Let the last menu item scroll clear of the floating actions. */}
         <MenuDrag groups={groups} compact={compact} label={t('sidebar')}
@@ -184,7 +182,7 @@ export function ShellSidebar({
                       </div>
                     )} />
                 }
-                const movable = !compact && row.draggable && group.move
+                const movable = !compact && row.draggable !== false && group.place
                 const picker = !compact && !row.editor && row.iconAction
                 const glyph = <Icon aria-hidden stroke={1.75} className={menuIcon} color={color} />
                 const active = key === current ? 'bg-(--shell-menu-active) font-semibold text-(color:--shell-menu-selected)' : ''
@@ -209,15 +207,8 @@ export function ShellSidebar({
                   <Hint key={key} content={label} onlyOverflow={!compact} placement={{ side: 'right' }} trigger={
                     <Button ref={row.ref} aria-label={label} aria-current={current === key ? 'page' : undefined} aria-expanded={expanded}
                       disabled={disabled}
-                      aria-keyshortcuts={movable || group.place && !compact ? 'Shift+ArrowUp Shift+ArrowDown' : undefined}
-                      onKeyDown={event => {
-                        if (!movable || !event.shiftKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
-                        event.preventDefault()
-                        const offset = event.key === 'ArrowUp' ? -1 : 1
-                        let target = index + offset
-                        while (group.items[target] && group.items[target].parentId !== row.parentId) target += offset
-                        if (group.items[target]) movable(key, target)
-                      }}
+                      aria-keyshortcuts={movable ? 'Shift+ArrowUp Shift+ArrowDown' + (expanded === undefined
+                        ? ' Shift+ArrowLeft Shift+ArrowRight' : '') : undefined}
                       className={rowStyle} onClick={select}>
                       {picker ? <span aria-hidden className={menuIcon} /> : glyph}
                       {content}

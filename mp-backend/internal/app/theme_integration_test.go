@@ -102,7 +102,7 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 	// Workspace defaults are independent of theme and belong to the instance.
 	const workspace = "/api/web/workspace"
 	const settings = "/api/web/admin/workspace"
-	locale := []byte(`{"formatVersion":1,"revision":0,"values":{"defaultCountry":"RU","firstDayOfWeek":"sunday"}}`)
+	locale := []byte(`{"formatVersion":1,"revision":0,"values":{"defaultCountry":"RU","firstDayOfWeek":"sunday","calendarTiming":[10,50]}}`)
 	member.call("PUT", settings, b.CSRFToken, locale, 403, nil)
 	admin.call("PUT", settings, a.CSRFToken, locale, 200, nil)
 	first("update", "workspace")
@@ -116,8 +116,14 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 	tab("update", "workspace")
 	member.call("PUT", workspace+"/preferences", b.CSRFToken, change, 409, nil)
 	var prefs struct {
-		Workspace struct{ Values map[string]string }
-		Personal  struct {
+		Workspace struct {
+			Values struct {
+				DefaultCountry string
+				FirstDayOfWeek string
+				CalendarTiming []int
+			}
+		}
+		Personal struct {
 			Values struct {
 				KanbanColumnWidth int
 				FirstDayOfWeek    string
@@ -129,10 +135,13 @@ func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
 		}
 	}
 	member.call("GET", workspace, "", nil, 200, &prefs)
-	if prefs.Workspace.Values["defaultCountry"] != "RU" || prefs.Personal.Values.KanbanColumnWidth != 320 ||
-		prefs.Workspace.Values["firstDayOfWeek"] != "sunday" || prefs.Personal.Values.FirstDayOfWeek != "monday" ||
+	if prefs.Workspace.Values.DefaultCountry != "RU" || prefs.Personal.Values.KanbanColumnWidth != 320 ||
+		prefs.Workspace.Values.FirstDayOfWeek != "sunday" || prefs.Personal.Values.FirstDayOfWeek != "monday" ||
 		prefs.Personal.Values.TaskNavigation.WeekStart != "today" {
 		t.Fatal(prefs)
+	}
+	if pair := prefs.Workspace.Values.CalendarTiming; len(pair) != 2 || pair[0] != 10 || pair[1] != 50 {
+		t.Fatal("shared calendar resize step and default duration", pair)
 	}
 	rows := prefs.Personal.Values.TaskNavigation.Personal
 	if len(rows) != 2 || rows[0].Label != "Studio" || rows[1].ParentID != rows[0].ID {

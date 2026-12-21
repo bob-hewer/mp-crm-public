@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconDeviceFloppy, IconTrash } from '@tabler/icons-react'
 import { useIsPresent } from 'motion/react'
-import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { useLiveRecords } from '../record-live'
@@ -12,9 +12,9 @@ import {
 } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
-import { ActionMenu } from '../ui/ActionMenu'
-import { MoreButton } from '../ui/MoreButton'
-import { RecordFields } from '../ui/field-edit'
+import type { Command } from '../ui/ActionMenu'
+import { CardCommandRow, type CardCommandSlot } from '../ui/card/CardCommandRow'
+import { RecordFields, type RecordPending } from '../ui/field-edit'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
@@ -22,19 +22,26 @@ import { frameLabels, type FrameLabels } from '../ui/card/card-frame-labels'
 import { CardHeaderButton, RecordCard } from '../ui/card/CardFrame'
 import { CardHeader } from '../ui/card/CardHeader'
 import { useCardSize, type CardDefault } from '../ui/card/card-columns'
+import { RelationObjectSelect } from '../ui/RelationObjects'
+import { useInputLabels } from './input-labels'
+import type { CalendarPicker } from './calendar-creation'
 import { useWorkspaceStorage } from './workspace-state'
 import { proposedTaskPlacement } from './task-fields'
+import type { RelationRecord } from '../ui/RelationControl'
+import { TaskContextField } from './TaskContextField'
 import { busyBookingTask } from './task-model'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict } from './TaskPlanReview'
 import { useTaskHeader } from './useTaskHeader'
 import { projectionKeys } from './display-path'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { initialCardLayout } from '../ui/card/card-layout'
-import { IdentityActions } from './Identity'
+import { initialCardLayout, type CardLayout } from '../ui/card/card-layout'
+import { useCardActions } from './Actions'
+import { LaunchButton } from './WorkflowButton'
+import { useIdentityGroup } from './Identity'
 import { PreferencesContext } from './preferences'
 import { useLinkedCard, type recordOpening } from './card-navigation'
-import { Favorite } from './Personal'
+import { useFavoriteCommand } from './Personal'
 import { Presence } from './Presence'
 import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
@@ -52,6 +59,8 @@ import { fieldVisible, label, priorityKey } from './schema'
 type DraftPatch = Pick<z.infer<typeof recordDraft>, 'revision' | 'values' | 'related'>
 
 type Props = Screen & {
+  calendarPicker?: CalendarPicker
+  taskOwner?: string
   tasksEnabled?: boolean
   covered?: boolean
   opening: ReturnType<typeof recordOpening>
@@ -59,6 +68,30 @@ type Props = Screen & {
   defaultSize?: CardDefault & { error?: unknown }
   requestLeave: Ref<(proceed: () => void) => void>
   id: string; draft: boolean; admin: boolean; canReadRoles?: boolean; previous?: string; next?: string; refresh: () => Promise<void>; onClose: () => void
+}
+
+function SavedCardCommands(props: Screen & {
+  id: string; directory?: CardCommandSlot
+  row: RecordRow; layout: CardLayout; disabled: boolean; buttons: ReturnType<typeof useCardActions>['buttons']; more: Command[]
+}) {
+  const { dark, layout, disabled, buttons, more } = props
+  const { t } = useLabels(dark)
+  const favorite = useFavoriteCommand(props)
+  function row(resource?: CardCommandSlot) {
+    const slots: CardCommandSlot[] = []
+    if (props.directory) slots.push(props.directory)
+    if (resource) slots.push(resource)
+    slots.push(favorite)
+    for (const command of buttons) slots.push({
+      position: command.button?.position, commands: [command],
+      control: <LaunchButton dark={dark} {...command} />,
+    })
+    slots.sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    return <CardCommandRow dark={dark} layout={layout} label={t('recordActions')} disabled={disabled} slots={slots} more={more} />
+  }
+  return props.schema.object === 'PlanningResource'
+    ? <ResourceSchedule dark={dark} csrfToken={props.csrfToken} row={props.row} disabled={disabled}>{row}</ResourceSchedule>
+    : row()
 }
 
 export function Card(props: Props) {
@@ -161,13 +194,26 @@ function CardSession(props: Props & {
   const layout = { ...initialCardLayout, width: props.width, modal }
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const focusComments = retiring ? undefined : z.guid().safeParse(new URLSearchParams(search).get('comment')).data
-  const [pending, setPending] = useState(false)
+  const [saving, setSaving] = useState<RecordPending>(false)
+  const pending = !!saving
+  const afterSave = useRef<() => void>(undefined)
+  const cancelLeave = useCallback(() => { afterSave.current = undefined }, [])
+  const [fieldIssues, countIssues] = useState(0)
+  const onFieldIssue = useCallback(() => {
+    cancelLeave()
+    countIssues(count => count + 1)
+    return () => countIssues(count => count - 1)
+  }, [cancelLeave])
   const [failure, setFailure] = useState<unknown>()
   const rebooking = useTaskRebooking(dark, csrfToken)
   const [departure, confirmLeave] = useState<() => void>()
   const [discard, confirmDiscard] = useState(false)
-  const [edits, setEdits] = useState<RecordValues>({})
-  const [previews, setPreviews] = useState<Record<string, RelationPreview>>({})
+  const [owner, selectOwner] = useState<RelationRecord | null>(null)
+  const taskContext = props.taskOwner && owner?.object === props.taskOwner ? { object: props.taskOwner, id: owner.id } : undefined
+  const input = useInputLabels(locale)
+  const picker = props.calendarPicker
+  const [edits, setEdits] = useState<RecordValues>(picker?.initial?.edits ?? {})
+  const [previews, setPreviews] = useState<Record<string, RelationPreview>>(picker?.initial?.previews ?? {})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   const [editing, configure] = useState(false)
   const [layoutDirty, setLayoutDirty] = useState(false)
@@ -202,7 +248,7 @@ function CardSession(props: Props & {
         void refreshed.then(() => remount(true))
       } else {
         preserveQueue(undefined)
-        setPending(false)
+        setSaving(false)
       }
     },
   })
@@ -215,7 +261,7 @@ function CardSession(props: Props & {
   useLayoutEffect(() => {
     remember(snapshot)
     if (snapshot || live.status === 'ready') preserveQueue(undefined)
-    if (!snapshot && live.status === 'ready') setPending(false)
+    if (!snapshot && live.status === 'ready') setSaving(false)
   }, [snapshot, live.status])
   const [presented, setPresented] = useState<'ready' | 'recovery'>()
   // The table version only starts the request in parallel with the first
@@ -276,10 +322,14 @@ function CardSession(props: Props & {
       }
       if (operation === 'create' || operation === 'backlog') {
         return recordRow.parse(await request(draftPath + '/save', { method: 'POST', csrfToken,
-          body: { revision, bookingBacklog: operation === 'backlog' || undefined } }))
+          body: { revision, taskContext, bookingBacklog: operation === 'backlog' || undefined } }))
       }
     },
     onSuccess(row, operation) {
+      if (operation === 'discard' || row) picker?.discardOthers()
+      if (row && props.opening.origin === 'calendar') {
+        for (const key of ['calendar', 'workspace-calendar']) void client.invalidateQueries({ queryKey: ['crm', key] })
+      }
       if (operation === 'discard') onClose()
       if (row) {
         refreshAfterSave()
@@ -288,23 +338,41 @@ function CardSession(props: Props & {
     },
   })
   const savingLayout = useContext(LayoutDraftsContext)?.saving
-  const blocked = pending || save.isPending || publishing || !!savingLayout
-  const unsaved = !!(dirty || layoutDirty || failure)
+  const locked = !!picker?.switching || saving === 'command' || save.isPending || publishing || !!savingLayout
+  const blocked = pending || locked
+  const unsaved = !!(dirty || taskContext || layoutDirty || failure)
   function requestLeave(proceed: () => void) {
-    if (blocked) return
+    if (locked || fieldIssues && !failure) return
+    if (pending) {
+      afterSave.current ??= proceed
+      return
+    }
     if (!retiring && unsaved) confirmLeave(() => proceed)
     else proceed()
   }
   useImperativeHandle(props.requestLeave, () => requestLeave)
   const present = useIsPresent()
+  useLayoutEffect(() => {
+    if (!afterSave.current) return
+    if (locked || fieldIssues || retiring || !present || props.covered || !snapshot || failure) {
+      afterSave.current = undefined
+    } else if (!pending) {
+      const proceed = afterSave.current
+      afterSave.current = undefined
+      requestLeave(proceed)
+    }
+  }, [locked, fieldIssues, pending, retiring, present, props.covered, snapshot, failure])
   useDraftGuard(present && !retiring && (unsaved || blocked))
   useEffect(() => {
-    if (props.covered || !unsaved && !blocked) return
+    if (props.covered || !unsaved && !blocked && !fieldIssues) return
     const guard = (event: MouseEvent) => {
       if (!(event.target instanceof Element) || event.target.closest('[data-card-canvas]') ||
         event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return
       const link = event.target.closest<HTMLAnchorElement>('a[href]')
       if (!link || link === confirmedLink.current || link.target === '_blank' || link.hasAttribute('download')) return
+      // RecordTitleLink's onOpen already asks this guard with the chosen
+      // ID. Its table row may move or unmount before the write finishes.
+      if (link.hasAttribute('data-record-open')) return
       event.preventDefault()
       event.stopPropagation()
       const href = link.href
@@ -317,7 +385,7 @@ function CardSession(props: Props & {
     }
     document.addEventListener('click', guard, true)
     return () => document.removeEventListener('click', guard, true)
-  }, [unsaved, blocked, props.covered])
+  }, [unsaved, locked, pending, fieldIssues, failure, props.covered])
   const current = server.data
   const defaults = current?.preview?.find(item => item.id === id && item.object === object)?.values
   // As soon as PATCH accepts a link its server projection replaces the
@@ -361,6 +429,12 @@ function CardSession(props: Props & {
     schema, csrfToken, draft: draft ? current : undefined, edits, record: snapshot,
     enabled: !disabled && !paused && (draft ? !server.isError : !!currentGrants?.includes('update')),
   })
+  // A catalog refresh can temporarily remove the row. The role editor must
+  // keep its original draft until it can compare the new revision.
+  const identity = useIdentityGroup({ ...props, row: paused ? undefined : snapshot, disabled: blocked || checking })
+  const launches = useCardActions(props, !draft && !failed && !paused && grants.includes('read'), blocked || checking || retiring)
+  const [removing, remove] = useState<number>()
+  const operation = grants.includes('delete') ? 'delete' : grants.includes('archive') ? 'archive' : undefined
   // Before the handoff this session owns no inputs, actions or layout commands.
   if (onReady || !presented && leaving) return null
   if (!modal && preparing) return <ShellLoading>{t('loading')}</ShellLoading>
@@ -384,13 +458,15 @@ function CardSession(props: Props & {
       <PipelineStrip {...props} paused={paused} row={{ ...snapshot, object }} version={snapshot.version} />
     </div>}
     row={{ ...projected, object, values: calculations.display(projected.values) }} version={snapshot?.version} revision={current?.revision}
-    taskPlacement={draft && current && object === 'Task' ? proposedTaskPlacement(edits, current.values) : undefined}
+    taskPlacement={draft && current && object === 'Task' ? proposedTaskPlacement(edits, current.values, taskContext) : undefined}
     relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
     onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
     writable={grants.includes('update')} canRelate={grants.includes('relate')} issues={inputIssues}
     onOpen={(target, key) => {
       // Following a relation pushes a level without leaving this edit session.
-      if (!blocked) void navigate('/crm/' + target + '/record/' + key, { state: relation })
+      const show = () => void navigate('/crm/' + target + '/record/' + key, { state: relation })
+      if (draft && !blocked) show()
+      else if (!draft) requestLeave(show)
     }}
     onChange={change}
     onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />
@@ -409,43 +485,44 @@ function CardSession(props: Props & {
   })
   const actions = <div className="contents" inert={retiring}>
     {draft && current && <>
+      {picker && <RelationObjectSelect concrete value={object} appearance={action}
+        config={{ locale, objectLabel: input.t('objectType'), allLabel: input.t('allObjects'),
+          objects: picker.choices.map(({ key, label }) => ({ key, label, palette: 'sky' })) }}
+        {...disabled || picker.choices.length < 2 ? { locked: true } : { onChange: key =>
+          leaveLayout(() => picker.select(key, { id, revision: current.revision, edits, previews })) }} />}
       {save.isSuccess && save.variables === 'draft' && <span role="status" className="text-sm text-muted">{t('saved')}</span>}
-      <CardHeaderButton dark={dark} label={t('discard')} icon={<IconTrash />}
+      <CardHeaderButton dark={dark} label={t('discard')} tone="danger" icon={<IconTrash />}
         onClick={blocked ? undefined : () => leaveLayout(() => confirmDiscard(true))} />
       <CardHeaderButton dark={dark} label={t('draft')} icon={<IconDeviceFloppy />}
         onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
-      <ButtonControl label={t('create')} appearance={primary} disabled={disabled} onClick={() => leaveLayout(() => save.mutate('create'))} />
+      <ButtonControl label={t('create')} appearance={primary} disabled={disabled || !!props.taskOwner && !taskContext} onClick={() => leaveLayout(() => save.mutate('create'))} />
     </>}
-    {(props.admin || props.canReadRoles) && !draft && !failed &&
-      <IdentityActions {...props} row={paused ? undefined : snapshot} disabled={blocked} />}
-    {object === 'PlanningResource' && !draft && snapshot && !paused &&
-      <ResourceSchedule dark={dark} csrfToken={csrfToken} row={snapshot} disabled={blocked} />}
-    {!draft && snapshot && !paused && <>
-      <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />
-      <Favorite {...props} />
-    </>}
+    {!draft && snapshot && !paused &&
+      <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />}
     {modal && <LayoutActions dark={dark} />}
-    {!draft && snapshot && !paused && (grants.includes('delete') || grants.includes('archive')) &&
-      <div className="contents" inert={checking || blocked}>
-        <Lifecycle key={snapshot.version} {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'}
-          done={onClose} trigger={(start, busy) => <ActionMenu label={t('recordActions')} appearance={action}
-            trigger={<MoreButton aria-label={t('recordActions')} disabled={busy || checking || blocked} />}
-            items={[{ id: 'delete', label: labels('delete'), tone: 'danger', icon: <IconTrash className="size-icon-sm" />,
-              disabled: busy || checking || blocked, onClick: () => leaveLayout(start) }]} />} />
-      </div>}
+    {!draft && !failed && identity.dialog}
+    {!draft && !failed && snapshot && !paused &&
+      <SavedCardCommands {...props} layout={layout} directory={identity.group} row={snapshot} disabled={blocked || checking} buttons={launches.buttons}
+        more={operation ? [{ id: 'delete', label: labels('delete'), tone: 'danger', icon: <IconTrash className="size-icon-sm" />,
+          disabled: blocked || checking || removing === snapshot.version,
+          onClick: () => leaveLayout(() => remove(snapshot.version)) }] : []} />}
   </div>
   function contents(projected?: NonNullable<typeof row>, timing?: Timing) {
     return <>
-      <CardHeader layout={layout} t={card} dark={dark} locale={locale}
+      <CardHeader singleRow={!draft} layout={layout} t={card} dark={dark} locale={locale}
         zoomLabels={{ expand: t('expand'), collapse: t('collapse') }} closeLabel={t('close')}
         nested={props.opening.origin === 'relation'} previous={neighbor(props.previous)} next={neighbor(props.next)}
-        pending={!draft && (blocked || timing?.busy)}
-        disableZoom={draft && blocked}
+        pending={!draft && (locked || timing?.busy)}
+        disableZoom={pending || draft && blocked}
         close={draft && blocked ? undefined : close} task={timing?.task} actions={actions} />
       {retiring && <span role="status" className="sr-only">{t('loading')}</span>}
       {timing?.feedback}
+      {picker?.failed && <Alert dark={dark} tone="error" title={t('error')} />}
       {!!props.defaultSize?.error && <Alert dark={dark} tone="error" title={problem(props.defaultSize.error)} />}
       {!!observeError && <Alert dark={dark} tone="warning" title={problem(observeError)} />}
+      {launches.controls}
+      {!draft && !paused && snapshot && operation && removing === snapshot.version &&
+        <Lifecycle {...props} row={snapshot} operation={operation} done={onClose} onDismiss={() => remove(undefined)} />}
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
       {draft && object === 'Task' && busyBookingTask(save.error) === id
         ? <TaskBookingConflict dark={dark} disabled={disabled} keep={() => save.mutate('backlog')} />
@@ -458,7 +535,11 @@ function CardSession(props: Props & {
         else { refresh(); remount(true) }
       })} />}
       {!failed && (!row || waiting) && !error && <ShellLoading>{t('loading')}</ShellLoading>}
-      {projected && <div className="relative flex min-h-0 flex-1 flex-col" inert={retiring || save.isPending || savingLayout}
+      {projected && props.taskOwner && <div className="px-3">
+        <TaskContextField required dark={dark} csrfToken={csrfToken} targets={[props.taskOwner]}
+          value={owner} change={value => { save.reset(); selectOwner(value) }} disabled={blocked} />
+      </div>}
+      {projected && <div className="relative flex min-h-0 flex-1 flex-col" inert={retiring || picker?.switching || save.isPending || savingLayout}
         aria-busy={retiring || undefined}>
         <DatasetSubscriptions csrfToken={csrfToken} mode="changes">{content(projected, timing)}</DatasetSubscriptions>
       </div>}
@@ -487,14 +568,17 @@ function CardSession(props: Props & {
           const field = schema.fields[name]
           if (fieldVisible(field, 'compact')) return label(name, field)
         }}
-        onPendingChange={setPending} onFailure={reason => { if (recordNeedsReload(reason)) setFailure(reason) }}
+        onPendingChange={setSaving} onFieldEdit={cancelLeave} onFieldIssue={onFieldIssue} onFailure={reason => {
+          cancelLeave()
+          if (recordNeedsReload(reason)) setFailure(reason)
+        }}
         paused={retiring || !snapshot || paused} access={checking ? 'checking' : membership || currentGrants?.includes('update') ? 'granted' : 'denied'}
-        error={t('error')} conflict={t('conflict')} /> : render(waiting ? undefined : row)}
+        error={t('error')} conflict={t('conflict')} problem={problem} /> : render(waiting ? undefined : row)}
     </FieldSet>
     {rebooking.dialog}
     {departure && <MessageDialog open tone="warning" dark={dark} title={t('unsaved')} onClose={() => confirmLeave(undefined)}
       confirm={{ label: t('leave'), onClick: () => { confirmLeave(undefined); if (!blocked) departure() } }} cancelLabel={t('cancel')} />}
-    {draft && current && <MessageDialog open={discard} tone="warning" dark={dark} title={t('discardCheck')} onClose={() => confirmDiscard(false)}
+    {draft && current && <MessageDialog open={discard} tone="error" dark={dark} title={t('discardCheck')} onClose={() => confirmDiscard(false)}
       confirm={{ label: t('discard'), onClick: () => { confirmDiscard(false); save.mutate('discard') } }} cancelLabel={t('cancel')} />}
   </RecordCard>
 }

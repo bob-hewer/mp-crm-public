@@ -5,30 +5,26 @@ import { createContext, useContext, useLayoutEffect, useState, type ComponentPro
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
-import { CardSection } from '../ui/card/CardSection'
 import { CalendarControl } from '../ui/CalendarControl'
 import { CrmField } from '../ui/CrmField'
 import { ExpressionField } from '../ui/ExpressionField'
 import { SelectControl } from '../ui/ChoiceControls'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
-import { NumberControl, SwitchControl, TextareaControl } from '../ui/ValueControls'
+import { SwitchControl, TextareaControl } from '../ui/ValueControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { parameterTitle, referenceMenu, referencePath, stepLabels, type ReferenceLabel } from './workflow-labels'
 import { WorkflowParameterLiteral } from './WorkflowParameterLiteral'
 import { Choice } from './BuilderFields'
 import { useExpressionCatalog } from './expression-catalog'
 import { localDateTime } from './field-display'
-import { Filter } from './Filter'
 import { parseFilterTime } from './filter-model'
 import { useInputLabels } from './input-labels'
-import { PreferencesContext, zones } from './preferences'
+import { PreferencesContext } from './preferences'
 import { quiet, schemaQuery, useLabels, useSubject } from './runtime'
-import { label, objectKey, type CatalogItem, type FieldInfo } from './schema'
+import { objectKey, type CatalogItem, type FieldInfo } from './schema'
 import { WorkflowChoices, workflowChoices } from './WorkflowChoices'
-import { LaunchButton } from './WorkflowButton'
-import { WorkflowIntegration } from './WorkflowIntegration'
 import { WorkflowTargets } from './WorkflowTargets'
-import { buttonSchema, catalog, draftSchema, newDraft, newProcessKey, parameterComponents, saveDefinition, scopes, valueTypes, workflowKey, type Binding, type Definition, type Parameters, type WorkflowButton } from './workflow-model'
+import { actionCatalog, catalog, draftSchema, newDraft, newProcessKey, parameterComponents, saveDefinition, valueTypes, workflowKey, type Binding, type Definition, type Parameters } from './workflow-model'
 
 export function useWorkflowLabels(dark: boolean) {
   const ui = useLabels(dark)
@@ -49,7 +45,7 @@ export function useObjectFields(object: string) {
 }
 
 type Props = { dark: boolean; label: string }
-type Editable<T> = { value: T; change: (value: T) => void }
+export type Editable<T> = { value: T; change: (value: T) => void }
 
 export function Entry({ value, change, multiline, placeholder, maxLength, ...props }: Props & Editable<string> & {
   issue?: string; disabled?: boolean; required?: boolean; description?: string; multiline?: boolean
@@ -61,7 +57,7 @@ export function Entry({ value, change, multiline, placeholder, maxLength, ...pro
   </CrmField>
 }
 
-export function Toggle({ value, change, ...props }: Props & Editable<boolean>) {
+export function Toggle({ value, change, ...props }: Props & Editable<boolean> & { disabled?: boolean }) {
   return <CrmField {...props} standalone hideLabel widthUnits="full" fieldType="boolean">
     {control => <SwitchControl {...control} checked={value} onCheckedChange={change}
       appearance={{ ...control.appearance, variant: 'none' }} />}
@@ -69,7 +65,7 @@ export function Toggle({ value, change, ...props }: Props & Editable<boolean>) {
 }
 
 export function Multiple({ value, change, items, display, ...props }: Props & Editable<string[]> & {
-  items: string[]; display: (key: string) => string
+  description?: string; items: string[]; display: (key: string) => string
 }) {
   const { w } = useWorkflowLabels(props.dark)
   return <CrmField {...props} standalone widthUnits="full" fieldType="multi_enum">
@@ -79,10 +75,15 @@ export function Multiple({ value, change, items, display, ...props }: Props & Ed
   </CrmField>
 }
 
+export function workflowObjectLabel(items: CatalogItem[], key: string, w: (key: string) => string) {
+  const item = items.find(item => item.object === key)
+  return item ? item.label || item.object : w('unavailableObject')
+}
+
 export function ObjectChoice({ dark, items, value, change }: Editable<string> & { dark: boolean; items: CatalogItem[] }) {
   const { w } = useWorkflowLabels(dark)
   return <Choice dark={dark} label={w('object')} value={value} change={change}
-    items={items.map(item => item.object)} display={key => items.find(item => item.object === key)?.label || w('unavailableObject')} />
+    items={items.map(item => item.object)} display={key => workflowObjectLabel(items, key, w)} />
 }
 
 export function OptionalChoice({ items, value, change, display, ...props }: Props & Editable<string> & {
@@ -94,12 +95,15 @@ export function OptionalChoice({ items, value, change, display, ...props }: Prop
     display={key => key === '$none' ? w('none') : display?.(key) || key} />
 }
 
-export function useWorkflowCatalog(enabled = true, fullGraph = true) {
+export function useWorkflowCatalog(enabled = true, fullGraph = true, actionsOnly = false) {
   const subject = useSubject()
   return useInfiniteQuery({
-    ...quiet, enabled, queryKey: ['crm', 'workflows', subject, fullGraph], initialPageParam: '',
-    queryFn: async ({ pageParam, signal }) =>
-      catalog.parse(await request('admin/workflows' + (pageParam ? '?cursor=' + pageParam : ''), { method: 'GET' }, signal)),
+    ...quiet, enabled, queryKey: ['crm', 'workflows', subject, fullGraph, actionsOnly], initialPageParam: '',
+    queryFn: async ({ pageParam, signal }): Promise<z.infer<typeof catalog>> => {
+      const path = actionsOnly ? 'admin/workflow-actions' : 'admin/workflows'
+      const result = await request(path + (pageParam ? '?cursor=' + pageParam : ''), { method: 'GET' }, signal)
+      return (actionsOnly ? actionCatalog : catalog).parse(result)
+    },
     getNextPageParam: result => result.nextCursor,
   })
 }
@@ -226,7 +230,7 @@ function ParameterOptions({ dark, value, change }: { dark: boolean } & Editable<
   return <>
     {value.map(name => <div key={name} className="flex items-center justify-between gap-1">
       <span className="wrap-anywhere">{name}</span>
-      <ButtonControl label={w('remove') + ' ' + name} appearance={action} iconOnly leading={<IconTrash />}
+      <ButtonControl label={w('remove') + ' ' + name} appearance={{ ...action, tone: 'danger' }} iconOnly leading={<IconTrash />}
         onClick={() => change(value.filter(item => item !== name))} />
     </div>)}
     <div className="flex items-end gap-1">
@@ -255,7 +259,7 @@ export function ParameterFields({ dark, value, change, objects, reserved = [], c
         <div className="flex items-end gap-1">
           <Choice dark={dark} label={w('typedValue')} items={valueTypes} value={kind} display={w}
             change={next => set({ kind: next + (array ? '[]' : ''), options: undefined, target: undefined, columns: undefined, component: undefined })} />
-          <ButtonControl label={w('remove') + ' ' + parameterTitle(name, parameter, w)} appearance={action} iconOnly leading={<IconTrash />}
+          <ButtonControl label={w('remove') + ' ' + parameterTitle(name, parameter, w)} appearance={{ ...action, tone: 'danger' }} iconOnly leading={<IconTrash />}
             onClick={() => { const next = { ...value }; delete next[name]; change(next) }} />
         </div>
         <Entry dark={dark} label={w('caption')} value={parameter.label ?? ''} placeholder={parameterTitle(name, {}, w)} maxLength={120} change={label => set({ label: label || undefined })} />
@@ -271,7 +275,7 @@ export function ParameterFields({ dark, value, change, objects, reserved = [], c
         {kind === 'text' && !parameter.component && <ParameterOptions dark={dark} value={parameter.options ?? []}
           change={options => set({ options: options.length ? options : undefined })} />}
         {kind === 'uuid' && objects && <OptionalChoice dark={dark} label={w('chooseObject')} value={parameter.target ?? ''}
-          items={objects.map(item => item.object)} display={key => objects.find(item => item.object === key)?.label || w('unavailableObject')}
+          items={objects.map(item => item.object)} display={key => workflowObjectLabel(objects, key, w)}
           change={target => set({ target: target || undefined })} />}
         {!columns && kind === 'json' && array && <ParameterFields dark={dark} columns objects={objects}
           value={parameter.columns ?? {}} change={next => set({ columns: Object.keys(next).length ? next : undefined })} />}
@@ -288,7 +292,7 @@ export function ParameterFields({ dark, value, change, objects, reserved = [], c
   </div>
 }
 
-export function TaskTemplate({ dark, label, value, change, insertLabel, kinds }: Props & Editable<string> & {
+export function TemplateField({ dark, label, value, change, insertLabel, kinds }: Props & Editable<string> & {
   insertLabel: string; kinds: ReadonlyMap<string, string>
 }) {
   const { t } = useInputLabels()
@@ -433,7 +437,7 @@ export function Bindings({ dark, value, change, options, fields, parameters, csr
           {board && <Toggle dark={dark} label={w('toBacklog')} value={backlog}
             change={enabled => change({ ...value, [key]: enabled ? { json: 'null' } : { literal: '' } })} />}
         </div>
-        {Object.hasOwn(value, key) && <ButtonControl label={w('remove') + ' ' + caption(key)} iconOnly leading={<IconTrash />} appearance={action}
+        {Object.hasOwn(value, key) && <ButtonControl label={w('remove') + ' ' + caption(key)} iconOnly leading={<IconTrash />} appearance={{ ...action, tone: 'danger' }}
           onClick={() => remove(key)} />}
       </div>
     })}
@@ -447,196 +451,5 @@ export function Bindings({ dark, value, change, options, fields, parameters, csr
   </div>
 }
 
-const events = ['create', 'read', 'update', 'delete', 'restore', 'relate', 'unrelate', 'purge']
-const taskEvents = ['task_assigned', 'task_rescheduled', 'task_completed', 'task_cancelled', 'task_reopened']
-
 // Insets belong to each field so both inspectors keep four 160px tracks at full width.
 export const inspectorGrid = 'grid min-w-0 grid-cols-2 items-start @min-[600px]/inspector:grid-cols-4 *:col-span-2 *:min-w-0 *:p-[5px]'
-
-function ButtonSettings({ dark, fallback, value, change, expanded }: Editable<WorkflowButton> & {
-  dark: boolean; fallback: string; expanded?: boolean
-}) {
-  const { w } = useWorkflowLabels(dark)
-  const set = (patch: WorkflowButton) => change({ ...value, ...patch })
-  const variants = buttonSchema.shape.variant.unwrap()
-  const icons = buttonSchema.shape.icon.unwrap()
-  const colors = buttonSchema.shape.color.unwrap()
-  return <CardSection title={w('appearance')} dark={dark} expanded={expanded}>
-    <div className="@container/button grid min-w-0 gap-2.5 pt-1.25">
-      <Entry dark={dark} label={w('buttonLabel')} value={value.label ?? ''} change={label => set({ label: label || undefined })} />
-      <div className="grid gap-2.5 @min-[480px]/button:grid-cols-2">
-        <Choice dark={dark} label={w('icon')} items={icons.options} display={key => w('icon.' + key)}
-          value={value.icon ?? 'bolt'} change={key => set({ icon: icons.parse(key) })} />
-        <Choice dark={dark} label={w('color')} items={colors.options} display={key => w('color.' + key)}
-          value={value.color ?? 'blue'} change={key => set({ color: colors.parse(key) })} />
-      </div>
-      <Choice dark={dark} label={w('variant')} items={variants.options} display={key => w(key === 'link' ? 'linkStyle' : key)}
-        value={value.variant ?? 'outline'} change={key => set({ variant: variants.parse(key) })} />
-      <Toggle dark={dark} label={w('iconOnly')} value={!!value.iconOnly} change={iconOnly => set({ iconOnly })} />
-      <CrmField standalone dark={dark} fieldType="integer" widthUnits="full" label={w('position')}>
-        {control => <NumberControl {...control} min={-100} max={100} value={value.position ?? 0}
-          decrease={w('decrease')} increase={w('increase')} onValueChange={position => set({ position: position ?? 0 })} />}
-      </CrmField>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm text-muted">{w('preview')}</span>
-        <LaunchButton dark={dark} button={value} label={fallback} disabled />
-      </div>
-    </div>
-  </CardSection>
-}
-
-function Compensation({ dark, current, value, change }: Editable<string> & { dark: boolean; current: string }) {
-  const { w, action, problem, t } = useWorkflowLabels(dark)
-  const list = useWorkflowCatalog()
-  const candidates = list.data?.pages.flatMap(page => page.items).filter(item =>
-    item.key !== current && item.published && item.publishedScope === 'object' && !item.hasPublishedInputs) ?? []
-  return <div className="grid gap-1">
-    <OptionalChoice dark={dark} label={w('compensate')} value={value} change={change}
-      items={candidates.map(item => item.key)} display={key => {
-        const match = candidates.find(row => row.key === key)
-        return match?.publishedLabel || match?.label || (list.isFetching ? t('loading') : w('unavailableProcess'))
-      }} />
-    {list.error && <Alert tone="error" dark={dark} title={problem(list.error)} />}
-    {(list.hasNextPage || list.error) && <ButtonControl label={list.error ? t('retry') : w('more')} appearance={action}
-      disabled={list.isFetching} onClick={() => list.error ? void list.refetch() : void list.fetchNextPage()} />}
-  </div>
-}
-
-export function Settings({ dark, csrfToken, items, current, canRead, value: d, change, actionsOnly, editAction = true, source, selectSource }: Editable<Definition> & {
-  dark: boolean; csrfToken: string; items: CatalogItem[]; current: string; canRead: boolean; actionsOnly?: boolean; editAction?: boolean; source: string; selectSource: (kind: string) => void
-}) {
-  const { w, problem, action } = useWorkflowLabels(dark)
-  const [filtering, filter] = useState(false)
-  const { t, locale } = useInputLabels()
-  const { timeZone } = useContext(PreferencesContext)
-  const tr = d.trigger ?? {}
-  const [schedule, setSchedule] = useState(tr.startAt ? 'calendarSchedule' : 'cronSchedule')
-  const combined = source === 'combined'
-  const keepAction = !editAction && !!d.placements?.length
-  const manual = actionsOnly || combined || source === 'action'
-  const byDate = !actionsOnly && (combined && d.scope === 'record' || source === 'dateField')
-  const watch = !actionsOnly && !!tr.events?.length && !tr.events.includes('purge')
-  const schema = useObjectFields(byDate || watch ? d.object : '')
-  const fields = schema.data?.fields ?? {}
-  const dates = Object.keys(fields).filter(key => ['date', 'datetime'].includes(fields[key].type))
-  const edit = (patch: Partial<Definition>) => change({ ...d, ...patch })
-  const trigger = (patch: Definition['trigger']) => edit({ trigger: { ...tr, ...patch } })
-  const eventName = (key: string) => w(key === 'read' ? 'viewRecord' : key)
-  const recordEvents = d.object === 'Task' ? [...events, ...taskEvents] : events
-  function select(kind: string) {
-    selectSource(kind)
-    if (kind === 'combined') return
-    if (kind === 'schedule') setSchedule('cronSchedule')
-    const event = recordEvents.includes(kind)
-    const record = event || kind === 'pipeline' || kind === 'dateField'
-    edit({
-      scope: record ? 'record' : kind === 'action' || kind === 'webhook' ? d.scope || 'object' : 'object',
-      placements: kind === 'action' ? d.placements?.length ? d.placements : ['button'] : undefined,
-      trigger: event ? { events: [kind] } : kind === 'pipeline' ? { pipeline: true } :
-        kind === 'dateField' ? { dateField: tr.dateField } : kind === 'schedule' ? { cron: tr.cron, zone: tr.zone } :
-          kind === 'webhook' ? { webhookKey: tr.webhookKey } : undefined,
-    })
-  }
-  return <div className={actionsOnly ? 'grid min-w-0 gap-2' : inspectorGrid}>
-    <div className="col-span-full!">
-      <Entry dark={dark} label={w('label')} required value={d.label} change={label => edit({ label })} />
-    </div>
-    {!actionsOnly && !keepAction && <Choice dark={dark} label={w('triggerType')} value={source} change={select} display={eventName}
-      items={[...editAction ? ['action'] : [], 'subworkflow', ...recordEvents, 'pipeline', 'webhook', 'schedule', 'dateField', 'combined']} />}
-    <fieldset className="contents" disabled={keepAction}>
-      <ObjectChoice dark={dark} items={items} value={d.object} change={object => {
-        if (!actionsOnly && taskEvents.includes(source) && object !== 'Task') selectSource('combined')
-        edit({ object, trigger: actionsOnly || !d.trigger ? d.trigger :
-          { ...tr, dateField: undefined, offsetSeconds: undefined, fields: undefined, fieldMode: undefined,
-            relationKey: undefined, targetKey: undefined, filter: undefined, events: tr.events?.filter(key => events.includes(key)) } })
-      }} />
-      {(manual || source === 'webhook') &&
-        <Choice dark={dark} label={w('scope')} items={scopes} display={w} value={d.scope}
-          change={scope => edit({ scope: scopes.find(key => key === scope)!, trigger: actionsOnly ? d.trigger : { webhookKey: tr.webhookKey } })} />}
-    </fieldset>
-    {manual && (editAction || keepAction) && <fieldset className="contents" disabled={keepAction}>
-      <Multiple dark={dark} label={w('placements')} items={['button', 'api']} value={d.placements ?? []}
-        change={placements => edit({ placements })} display={w} />
-      {d.placements?.includes('button') && <div className="col-span-full!">
-        <ButtonSettings dark={dark} value={d.button ?? {}} expanded={!!actionsOnly}
-          fallback={d.label || w('launch')} change={button => edit({ button })} />
-      </div>}
-    </fieldset>}
-    {!actionsOnly && <>
-      {combined && d.scope === 'record' && <>
-        <Multiple dark={dark} label={w('events')} items={recordEvents}
-          value={tr.events ?? []} change={events => trigger({ events,
-            ...events.includes('update') && !events.includes('purge') ? {} : { fields: undefined, fieldMode: undefined },
-            ...events.some(key => ['relate', 'unrelate'].includes(key)) ? {} : { relationKey: undefined, targetKey: undefined },
-            ...!events.length || events.includes('purge') ? { filter: undefined } : {},
-          })} display={eventName} />
-        <Toggle dark={dark} label={w('pipeline')} value={!!tr.pipeline} change={pipeline => trigger({ pipeline })} />
-      </>}
-      {schema.error && <Alert tone="error" dark={dark} title={problem(schema.error)} />}
-      {watch && schema.data && <>
-        {tr.events?.includes('update') && <>
-          <Multiple dark={dark} label={w('watchFields')} items={Object.keys(fields)} value={tr.fields ?? []}
-            display={key => fields[key] ? label(key, fields[key]) : w('unavailableField')}
-            change={fields => trigger({ fields, fieldMode: fields.length ? tr.fieldMode : undefined })} />
-          {!!tr.fields?.length && <Choice dark={dark} label={w('fieldMode')} items={['any', 'all']}
-            value={tr.fieldMode ?? 'any'} display={w} change={mode => trigger({ fieldMode: mode === 'all' ? 'all' : 'any' })} />}
-        </>}
-        {tr.events?.some(key => key === 'relate' || key === 'unrelate') && <>
-          <OptionalChoice dark={dark} label={w('watchRelation')} value={tr.relationKey ?? ''}
-            items={Object.keys(fields).filter(key => fields[key].targets?.length)}
-            display={key => fields[key] ? label(key, fields[key]) : w('unavailableField')}
-            change={key => trigger({ relationKey: key || undefined, targetKey: undefined })} />
-          {tr.relationKey && <OptionalChoice dark={dark} label={w('targetObject')} value={tr.targetKey ?? ''}
-            items={fields[tr.relationKey]?.targets ?? []} display={key => items.find(item => item.object === key)?.label || w('unavailableObject')}
-            change={key => trigger({ targetKey: key || undefined })} />}
-        </>}
-        <ButtonControl label={w(tr.filter ? 'changeFilter' : 'filterRecords')} appearance={action}
-          aria-pressed={!!tr.filter} onClick={() => filter(true)} />
-        {filtering && <Filter dark={dark} schema={schema.data} csrfToken={csrfToken} value={tr.filter}
-          onClose={() => filter(false)} onApply={value => {
-            trigger({ filter: value && z.record(z.string(), z.json()).parse(value) })
-            filter(false)
-          }} />}
-      </>}
-      {byDate && <>
-        <OptionalChoice dark={dark} label={w('dateField')} value={tr.dateField ?? ''} items={dates}
-          display={key => fields[key] ? label(key, fields[key]) : w('unavailableField')} change={key => trigger({ dateField: key || undefined,
-            ...key ? {} : { zone: undefined, offsetSeconds: undefined } })} />
-        {tr.dateField && <CrmField dark={dark} standalone widthUnits="full" fieldType="integer" label={w('offsetSeconds')}>
-          {control => <NumberControl {...control} min={-31536000} max={31536000} value={tr.offsetSeconds ?? 0}
-            decrease={w('decrease')} increase={w('increase')} onValueChange={n => trigger({ offsetSeconds: n || undefined })} />}
-        </CrmField>}
-      </>}
-      {(source === 'schedule' || combined && d.scope === 'object') && <>
-        <Choice dark={dark} label={w('scheduleKind')} display={w} items={['cronSchedule', 'calendarSchedule']}
-          value={schedule} change={mode => {
-            setSchedule(mode)
-            trigger({ cron: undefined, zone: undefined, startAt: undefined, intervalSeconds: undefined })
-          }} />
-        {schedule === 'cronSchedule' ? <Entry dark={dark} label={w('cron')} description={w('cronHelp')} value={tr.cron ?? ''}
-          change={cron => trigger({ cron: cron || undefined, zone: cron ? tr.zone || 'UTC' : undefined })} /> : <>
-          <CrmField dark={dark} standalone widthUnits="full" fieldType="datetime" label={w('firstRun')}>
-            {control => <CalendarControl {...control} kind="datetime" locale={locale} t={t} clearLabel={t('clear')}
-              value={tr.startAt && z.iso.datetime({ offset: true }).safeParse(tr.startAt).success
-                ? localDateTime(tr.startAt, timeZone) : tr.startAt ?? ''}
-              onValueChange={next => trigger({ startAt: next ? parseFilterTime(next, timeZone) : undefined })} />}
-          </CrmField>
-          <Entry dark={dark} label={w('period')} value={tr.intervalSeconds?.toString() ?? ''}
-            change={s => { if (/^\d*$/.test(s)) trigger({ intervalSeconds: s ? Number(s) : undefined }) }} />
-        </>}
-      </>}
-      {(tr.dateField || tr.cron) && <Choice dark={dark} label={w('zone')} value={tr.zone || 'UTC'}
-        items={tr.zone && !zones.includes(tr.zone) ? [tr.zone, ...zones] : zones} change={zone => trigger({ zone })} />}
-      {(combined || source === 'webhook') && <WorkflowIntegration dark={dark} value={tr.webhookKey}
-        change={webhookKey => trigger({ webhookKey })} />}
-      <Toggle dark={dark} label={w('suppress')} value={!!d.suppressTriggers}
-        change={suppressTriggers => edit({ suppressTriggers })} />
-      {canRead && <Compensation dark={dark} current={current} value={d.compensation ?? ''}
-        change={key => edit({ compensation: key || undefined })} />}
-    </>}
-    <h3 className="col-span-full! mt-1 text-sm font-semibold">{w('parameters')}</h3>
-    <fieldset className="col-span-full! min-w-0" disabled={keepAction}>
-      <ParameterFields dark={dark} objects={items} value={d.parameters ?? {}} change={parameters => edit({ parameters })} />
-    </fieldset>
-  </div>
-}

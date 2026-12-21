@@ -13,10 +13,14 @@ import (
 type Query struct {
 	Fields        []string `json:"fields,omitempty"`
 	RelatedFields []string `json:"relatedFields,omitempty"`
+	IncludeAvatar *bool    `json:"includeAvatar,omitempty"`
+	IncludeCover  bool     `json:"includeCover,omitempty"`
 	Scope         string   `json:"scope"`
 	Object        string   `json:"object,omitempty"`
 	ID            string   `json:"id,omitempty"`
 	BoardID       string   `json:"boardId,omitempty"`
+	GroupBy       string   `json:"groupBy,omitempty"`
+	Column        string   `json:"column,omitempty"`
 	TimeZone      string   `json:"timeZone,omitempty"`
 	WeekStart     string   `json:"weekStart,omitempty"`
 	DeadlineWeek  bool     `json:"deadlineWeek,omitempty"`
@@ -30,6 +34,10 @@ type Query struct {
 func (q Query) Valid() bool {
 	if q.Offset < 0 || q.Offset > math.MaxInt32 || q.Limit < 0 || q.Limit > records.MaxRequestRecords ||
 		len(q.Fields) > 1000 || !records.ValidRelatedFields(q.RelatedFields) {
+		return false
+	}
+	if q.GroupBy == "" && q.Column != "" || q.GroupBy != "" && (!metadata.ValidResourceKey(q.GroupBy) ||
+		q.Column == "" && q.Offset != 0 || len(q.Column) > 256) {
 		return false
 	}
 	if q.BoardID != "" && (q.Scope == "board" || q.BoardID != "none" && !records.ValidID(q.BoardID)) {
@@ -46,7 +54,7 @@ func (q Query) Valid() bool {
 	switch q.Scope {
 	case "inbox", "all", "digest", "mine", "unassigned", "today", "week", "overdue":
 		return q.ID == "" && q.Object == ""
-	case "list", "children", "subtree", "board":
+	case "list", "children", "openChildren", "openPredecessors", "subtree", "board":
 		return records.ValidID(q.ID) && q.Object == ""
 	case "crm":
 		return q.ID == "" && metadata.ValidObjectKey(q.Object)
@@ -62,12 +70,28 @@ func (q Query) DeadlineWindow(now time.Time) (time.Time, time.Time, error) {
 	return Query{Scope: "week", WeekStart: q.WeekStart, TimeZone: q.TimeZone}.Window(now)
 }
 
+func (q Query) Location() (*time.Location, error) {
+	if q.TimeZone == "Local" || len(q.TimeZone) > 128 {
+		return nil, records.ErrInvalid
+	}
+	zone, err := time.LoadLocation(q.TimeZone)
+	if err != nil {
+		return nil, records.ErrInvalid
+	}
+	return zone, nil
+}
+
 // Window returns the half-open schedule range. Civil days follow the caller's
 // time zone, including weeks with a daylight-saving transition.
 func (q Query) Window(now time.Time) (time.Time, time.Time, error) {
 	var zero time.Time
 	if q.Scope != "today" && q.Scope != "week" {
-		if !q.DeadlineWeek && (q.TimeZone != "" || q.WeekStart != "") {
+		if !q.DeadlineWeek && q.GroupBy == "start" && q.TimeZone != "" {
+			if _, err := q.Location(); err != nil {
+				return zero, zero, err
+			}
+		}
+		if !q.DeadlineWeek && (q.TimeZone != "" && q.GroupBy != "start" || q.WeekStart != "") {
 			return zero, zero, records.ErrInvalid
 		}
 		if q.From == "" && q.To == "" {
@@ -80,12 +104,12 @@ func (q Query) Window(now time.Time) (time.Time, time.Time, error) {
 		}
 		return from, to, nil
 	}
-	if q.From != "" || q.To != "" || q.TimeZone == "Local" || len(q.TimeZone) > 128 || q.Scope == "today" && !q.DeadlineWeek && q.WeekStart != "" {
+	if q.From != "" || q.To != "" || q.Scope == "today" && !q.DeadlineWeek && q.WeekStart != "" {
 		return zero, zero, records.ErrInvalid
 	}
-	zone, err := time.LoadLocation(q.TimeZone)
+	zone, err := q.Location()
 	if err != nil {
-		return zero, zero, records.ErrInvalid
+		return zero, zero, err
 	}
 	local := now.In(zone)
 	days, offset := 1, 0
@@ -128,7 +152,18 @@ func ValidEdits(edits []Edit) bool {
 	return true
 }
 
+type Column struct {
+	Occupied   bool   `json:"occupied,omitempty"`
+	Label      string `json:"label,omitempty"`
+	ID         string `json:"id"`
+	Total      int    `json:"total"`
+	NextOffset *int   `json:"nextOffset,omitempty"`
+	Revision   string `json:"revision"`
+}
+
 type Page struct {
+	ACL        int64         `json:"acl,omitempty"`
+	Columns    []Column      `json:"columns,omitempty"`
 	Items      []records.Row `json:"items"`
 	Unseen     []string      `json:"unseen,omitempty"`
 	NextOffset *int          `json:"nextOffset,omitempty"`

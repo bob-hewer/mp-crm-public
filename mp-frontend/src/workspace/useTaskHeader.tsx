@@ -16,6 +16,7 @@ import { catalogOnly, fieldVisible, options, priorityKey } from './schema'
 import { useTaskEditor } from './TaskEditor'
 import { taskCompletion, useTaskToggle } from './task-completion'
 import { busyBookingTask } from './task-model'
+import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { TaskBookingConflict, taskIssueText } from './TaskPlanReview'
 
 type Props = Screen & {
@@ -135,11 +136,9 @@ export function useTaskHeader(props: Props) {
       label={typeof field.settings?.label === 'string' ? field.settings.label : undefined}
       onChange={(value: string) => change({ [priority]: value })} />
   }
-  const completionError = completionChange.error
   const feedback = <>
     {editor.content}
-    {completionError && <Alert dark={dark} tone="error" title={completionError instanceof RecordRequestError && completionError.issues.length
-      ? taskIssueText(completionError.issues, i18n) : problem(completionError)} />}
+    {completionChange.failure && <TaskTransitionAlert {...completionChange.failure} dark={dark} csrfToken={props.csrfToken} />}
     {save.isError && busyBookingTask(save.error) === row.id && row.version === save.variables.version
       ? <TaskBookingConflict dark={dark} disabled={locked || !Object.keys(save.variables.changes).every(writable)}
         keep={() => save.mutate({ ...save.variables, backlog: true })} />
@@ -157,12 +156,12 @@ export function useTaskHeader(props: Props) {
       onChange: next => change(dates.changes(next)) }
   }
   if (schema.object !== 'Task') return { fields, task, feedback, busy }
-  const completion = taskCompletion(schema, completionChange.project(row))
+  const completion = taskCompletion(schema, row)
   if (completion && (draft || typeof values.status === 'string')) {
     const { checked, mode, target } = completion
     const disabled = locked || !completion.available || !writable('status')
     task.completionRef = snapshot && highlight(snapshot, 'status')
-    task.completion = { checked, indicator: completion.cancelled ? 'cross' : undefined,
+    task.completion = { checked, pending: completionChange.pending.has(row.id), indicator: completion.cancelled ? 'cross' : undefined,
       label: i18n._('tasks.' + mode), disabled, onCheckedChange() {
       if (disabled) return
       if (draft) change({ status: target })

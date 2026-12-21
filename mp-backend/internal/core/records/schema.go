@@ -33,6 +33,7 @@ type RecordSchema struct {
 	TitleField       string                      `json:"titleField,omitempty"`
 	TagField         string                      `json:"tagField,omitempty"`
 	DescriptionField string                      `json:"descriptionField,omitempty"`
+	AssigneeField    string                      `json:"assigneeField,omitempty"`
 	ObserveView      bool                        `json:"observeView,omitempty"`
 	Fields           map[string]FieldDescription `json:"fields"`
 	MaxHops          int                         `json:"maxHops"`

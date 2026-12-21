@@ -7,7 +7,6 @@ import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { RecordRequestError } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
-import { buttonTone } from '../ui/button-preview'
 import { CrmValue } from '../ui/CrmField'
 import { ModalActivity } from '../ui/Modal'
 import { SettingsDialog } from '../ui/SettingsDialog'
@@ -101,7 +100,7 @@ function BuilderPage({ admin = true, canManage = true, ...props }: Props) {
   const [selected, setSelected] = useState(props.object)
   if (selected === 'transfer' || selected === 'export' || selected === 'transfer-history') {
     if (!admin || !canManage) return <Alert dark={props.dark} tone="error" title={t('denied')} />
-    if (selected === 'transfer-history') return <TransferHistory dark={props.dark} />
+    if (selected === 'transfer-history') return <div className="shell-page"><TransferHistory dark={props.dark} /></div>
     return <BuilderTransfer {...props} admin={admin} canManage={canManage} importing={selected === 'transfer'} />
   }
   return <ObjectManager {...props} admin={admin} canManage={canManage} object={selected} onSelect={props.onSelect ?? setSelected} />
@@ -171,7 +170,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
     leading={<IconArrowsExchange />} onClick={() => leave(() => select('transfer'))} />
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className={listing ? 'flex min-h-0 flex-1 flex-col' : 'shell-inset shell-inset-top min-h-0 flex-1 overflow-auto'}>
-      <div className={listing ? 'contents' : 'mx-auto grid max-w-[960px] grid-cols-1 gap-4'}>
+      <div className={listing ? 'contents' : 'grid max-w-[960px] grid-cols-1 gap-4'}>
         {!listing && <header className="flex flex-wrap items-center gap-3">
           {selected && <ButtonControl label={languageObject ? i18n._('settings.localization') : b('catalog')} appearance={action} leading={<IconArrowLeft />}
             onClick={() => {
@@ -258,7 +257,7 @@ function ObjectActionDialog({ item, revision, dark, csrfToken, close, reload, on
     publish.mutate({ revision, objects: { [item.key]: { ...source.data, settings } } })
   }
   return <SettingsDialog dark={dark} title={title} busy={busy} explicit onClose={close} cancelLabel={t('cancel')}
-    actions={!error && <ButtonControl label={command} appearance={deleting ? { ...primary, tone: buttonTone(dark, 'red') } : primary}
+    actions={!error && <ButtonControl label={command} appearance={deleting ? { ...primary, tone: 'danger' } : primary}
       disabled={!source.data} onClick={submit} />}>
     <CrmValue fieldType="text" label={b('key')} value={item.key} />
     {(deleting || !archived) && <Alert dark={dark} tone="warning" title={b(deleting ? 'deleteObjectHint' : 'archiveHint')} />}
@@ -755,7 +754,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
           {checked && problems[index] && <span className="text-danger">{b(problems[index])}</span>}
           {stageFields.has(field.key) ? <span className="ms-auto text-muted">{b('pipelineTab')}</span> :
             <ButtonControl label={b('remove') + ' · ' + field.label} leading={<IconTrash />} iconOnly className="ms-auto"
-              appearance={{ ...action, variant: 'ghost' }} onClick={() => replacePending(index)} />}
+              appearance={{ ...action, variant: 'ghost', tone: 'danger' }} onClick={() => replacePending(index)} />}
         </div>}
       </RecordList>}
       {editingField && relations && <BuilderRelationDialog {...relationProps} initial={fields[editingField.index]}

@@ -85,7 +85,56 @@ test('the alpha.4 archive keeps its existing image anchor, mounts and settings',
   assert.throws(() => upgradeFiles(taggedCompose, env, source.image, true));
 });
 
-function fixture(t, previous = source, next = candidate) {
+const migratedSchema = `CREATE TABLE mpcrm_records.transfer_history (
+    id uuid NOT NULL
+);
+CREATE TABLE mpcrm_iam.registration (
+    card_opening_migrated boolean DEFAULT true NOT NULL,
+    workflow_action_store oid NOT NULL,
+    outgoing_action_store oid NOT NULL
+);
+CREATE TABLE mpcrm_records.comments (
+    version bigint NOT NULL,
+    status text NOT NULL
+);
+CREATE TABLE mpcrm_records.workflow_actions (
+    settings jsonb NOT NULL,
+    outgoing_id uuid
+);
+CREATE TABLE mpcrm_records.workflow_runs (
+    action_settings jsonb
+);
+CREATE TABLE mpcrm_records.outgoing_rules (
+    primary_since bigint NOT NULL,
+    additional_since bigint
+);
+CREATE TABLE mpcrm_records.outgoing_launches (
+    settings jsonb NOT NULL,
+    frame jsonb NOT NULL
+);
+CREATE TABLE mpcrm_records.http_quotas (
+    endpoint_digest bytea NOT NULL
+);
+CREATE TABLE mpcrm_records.inbox (
+    webhook_id uuid
+);
+CREATE TABLE mpcrm_records.search_documents (
+    content text NOT NULL
+);
+CREATE TABLE mpcrm_jobs.jobs (
+    serial_key text
+);
+CREATE TABLE mpcrm_filestore.connections (
+    oauth boolean DEFAULT false NOT NULL
+);
+`;
+
+function fixture(
+  t,
+  previous = source,
+  next = candidate,
+  schema = migratedSchema,
+) {
   const directory = mkdtempSync(join(tmpdir(), 'mp-crm-transition-test-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   const tagged = previous === candidate;
@@ -159,8 +208,7 @@ function fixture(t, previous = source, next = candidate) {
             ? 'Applying installation migrations through mpcrm migrate --start.'
             : '';
         case 'exec':
-          if (args[1] === 'db' && migrated)
-            return 'CREATE TABLE mpcrm_records.transfer_history (id uuid);\nCREATE TABLE mpcrm_iam.registration (card_opening_migrated boolean);\nCREATE TABLE mpcrm_records.comments (\n version bigint,\n status text\n);';
+          if (args[1] === 'db' && migrated) return schema;
           return args[1] === 'db'
             ? `\\restrict key${++dumps}\nCREATE TABLE example;\n\\unrestrict key${dumps}`
             : 'identity';
@@ -244,6 +292,31 @@ for (const previous of [source, candidate]) {
     },
   );
 }
+
+test('alpha.5 rejects incomplete migrations even when the installer reports success', async (t) => {
+  for (const column of [
+    'workflow_action_store oid',
+    'outgoing_action_store oid',
+    'outgoing_id uuid',
+    'action_settings jsonb',
+    'additional_since bigint',
+    'frame jsonb',
+    'endpoint_digest bytea',
+    'webhook_id uuid',
+    'content text',
+    'serial_key text',
+    'oauth boolean',
+  ]) {
+    // A matching column in another table must not satisfy the check.
+    const schema =
+      migratedSchema.replace(column, 'unrelated text') +
+      `CREATE TABLE mpcrm_records.other (\n    ${column}\n);\n`;
+    await assert.rejects(
+      fixture(t, candidate, alpha5, schema).run,
+      new RegExp(column),
+    );
+  }
+});
 
 test('alpha.5 cannot proceed without a verified backup or a pending migration', async (t) => {
   const failed = fixture(t, candidate, alpha5);

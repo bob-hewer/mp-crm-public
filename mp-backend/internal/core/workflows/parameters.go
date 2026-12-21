@@ -79,6 +79,10 @@ func (params Parameters) validTargets(c *metadata.Catalog) bool {
 	return true
 }
 
+func (params Parameters) DeclareInputs(f Frame) {
+	params.declare(f, "input")
+}
+
 func (params Parameters) declare(f Frame, prefix string) {
 	for key, p := range params {
 		path := prefix + "." + key

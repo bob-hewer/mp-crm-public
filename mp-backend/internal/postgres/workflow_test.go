@@ -292,3 +292,90 @@ func TestWorkflowRollbackFormTimersAndCancellation(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowNamedActionInputsAcrossRestart(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	f.publish("note", noteChild)
+	action := wf.ActionEdit{Process: "note", Settings: wf.ActionSettings{
+		Label: "Add", Object: "Note", Scope: "object", Placements: []string{"button", "api"},
+		Parameters: wf.Parameters{"label": {Kind: "text"}},
+	}}
+	if _, err := f.SaveAction(ctx, f.admin, "add", action); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("accepted weaker input contract", err)
+	}
+	action.Settings.Parameters["label"] = wf.Parameter{Kind: "text", Required: true, Label: "Name"}
+	created, err := f.SaveAction(ctx, f.admin, "add", action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := wf.Input{Values: map[string]any{"label": "First"}}
+	receipt, err := f.StartWorkflow(ctx, f.admin, "add", "run", input, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.RecordRepository = (&Service{sessionPool: f.pool}).Records(f.snapshot)
+	reopened, err := f.ManagedAction(ctx, f.admin, "add")
+	if err != nil || reopened.Revision != created.Revision || reopened.Settings.Parameters["label"].Label != "Name" {
+		t.Fatal(reopened, err)
+	}
+	f.publish("note", `{"label":"New","object":"Note","scope":"object","parameters":{"label":{"kind":"integer","required":true}},
+		"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	if visible, err := f.WorkflowActions(ctx, f.admin); err != nil || len(visible) != 0 {
+		t.Fatal("advertised an incompatible action", visible, err)
+	}
+	if _, err := f.StartWorkflow(ctx, f.admin, "add", "run", input, "another"); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal(err)
+	}
+	replayed, err := f.StartWorkflow(ctx, f.admin, "add", "run", input, "create")
+	if err != nil || replayed != receipt {
+		t.Fatal(replayed, err)
+	}
+	f.drain()
+	if rows := f.rows(); len(rows) != 1 || rows[0].Values["name"] != "First" {
+		t.Fatal("expected one write through the original version", rows)
+	}
+}
+
+func TestWorkflowSelectionButtonUsesPublishedInputs(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	f.publish("note", noteChild)
+	target := fCreate(t, f.RecordRepository, f.admin, "Note", map[string]any{"name": "Selected"})
+	edit := wf.ActionEdit{Process: "note", Settings: wf.ActionSettings{
+		Label: "Check selected", Object: "Note", Scope: "selection", Placements: []string{"button"},
+	}}
+	if _, err := f.SaveAction(ctx, f.admin, "check", edit); err != nil {
+		t.Fatal(err)
+	}
+	actions, err := f.WorkflowActions(ctx, f.admin)
+	if err != nil || len(actions) != 1 || actions[0].Scope != "selection" || !actions[0].Parameters["label"].Required {
+		t.Fatal(actions, err)
+	}
+	input := wf.Input{IDs: []string{target.ID}}
+	if _, err := f.StartWorkflow(ctx, f.admin, "check", "preview", input, ""); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("missing workflow input", err)
+	}
+	input.Values = map[string]any{"label": "Checked"}
+	if _, err := f.StartWorkflow(ctx, f.admin, "check", "preview", input, ""); err != nil {
+		t.Fatal(err)
+	}
+	input.IDs = append(input.IDs, records.NewID())
+	if _, err := f.StartWorkflow(ctx, f.admin, "check", "run", input, "changed"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("expanded the selection with an unavailable record", err)
+	}
+	input.IDs = input.IDs[:1]
+	receipt, err := f.StartWorkflow(ctx, f.admin, "check", "run", input, "selection")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := f.StartWorkflow(ctx, f.admin, "check", "run", input, "selection")
+	if err != nil || replay != receipt {
+		t.Fatal(replay, err)
+	}
+	f.drain()
+	if len(f.rows()) != 2 || f.run(receipt.ID).Status != "completed" {
+		t.Fatal("expected one write from the selection")
+	}
+}

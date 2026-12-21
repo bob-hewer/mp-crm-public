@@ -111,10 +111,15 @@ export const page = z.object({
   nextCursor: z.string().optional(),
   total: z.int().nonnegative().optional(),
 })
+const searchSnippet = z.object({ before: z.string(), match: z.string().min(1), after: z.string() })
+export type SearchHit = RecordProjection & { snippet?: z.infer<typeof searchSnippet> }
 const results = z.object({
-  items: z.array(z.object({ object: record.shape.object, row: recordRow })),
+  totals: z.object({ records: z.int().nonnegative(), tasks: z.int().nonnegative() }).optional(),
+  items: z.array(z.object({ object: record.shape.object, row: recordRow, snippet: searchSnippet.optional() })),
   nextCursor: z.string().optional(),
 })
+
+const searchTable = results.required({ totals: true })
 
 type RequestOptions =
   | { method: 'GET' }
@@ -250,13 +255,17 @@ export async function queryCardTasks(root: CardSource, query: OffsetQuery & { fi
 }
 
 type SearchQuery = ImageOptions & { limit?: number } & (
-  | { search: string; tag?: never; cursor?: never }
-  | { tag: string; cursor?: string; search?: never }
+  | { search: string; tag?: never; cursor?: never; group?: never }
+  | { tag: string; cursor?: string; search?: never; group?: never }
+  | (({ search: string; phone?: string; tag?: never } | { tag: string; search?: never }) & {
+      group: 'all' | 'records' | 'tasks'; offset?: number; object?: string; cursor?: never
+    })
 )
 
 export async function searchRecordPage(query: SearchQuery, csrfToken: string, signal?: AbortSignal) {
-  const result = results.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
-  return { ...result, items: result.items.map(({ object, row }) => ({ ...row, object })) }
+  const schema = query.group === 'records' || query.group === 'tasks' ? searchTable : results
+  const result = schema.parse(await request('search', { method: 'POST', body: query, csrfToken }, signal))
+  return { ...result, items: result.items.map(({ object, row, snippet }) => ({ ...row, object, ...snippet && { snippet } })) }
 }
 
 export async function searchRecords(

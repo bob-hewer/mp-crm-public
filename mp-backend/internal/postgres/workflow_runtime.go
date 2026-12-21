@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,7 @@ import (
 type continuation struct {
 	workflows.Run
 	actor                     access.Principal
+	createdAt                 time.Time
 	d                         process
 	frame                     workflows.Frame
 	iteration, depth, attempt int
@@ -39,7 +41,7 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 		return nil, records.ErrInvalid
 	}
 	sql := `SELECT key,version,actor::text,credential,status,node,iteration,coalesce(parent::text,''),cause,depth,
- coalesce(assignee::text,''),wake_at,frame,attempt,acl_revision,model FROM ` + workflowRuns + " WHERE id=$1"
+ coalesce(assignee::text,''),wake_at,frame,attempt,acl_revision,model,created_at FROM ` + workflowRuns + " WHERE id=$1"
 	if lock {
 		sql += " FOR UPDATE"
 	}
@@ -47,7 +49,7 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 	s.ID = id
 	var actor, key string
 	var raw []byte
-	err := t.QueryRow(t.ctx, sql, id).Scan(&s.Process, &s.Version, &actor, &key, &s.Status, &s.Node, &s.iteration, &s.Parent, &s.Cause, &s.depth, &s.Assignee, &s.WakeAt, &raw, &s.attempt, &s.revision, &s.model)
+	err := t.QueryRow(t.ctx, sql, id).Scan(&s.Process, &s.Version, &actor, &key, &s.Status, &s.Node, &s.iteration, &s.Parent, &s.Cause, &s.depth, &s.Assignee, &s.WakeAt, &raw, &s.attempt, &s.revision, &s.model, &s.createdAt)
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +144,8 @@ func (s *continuation) authorize(t *recordTx) error {
 // separate fenced transaction. A lost reply leaves the same delivery ID.
 type workflowDelivery struct {
 	id, destination string
+	more            bool
+	digest          []byte
 	payload         workflows.HTTPPayload
 	response        workflows.HTTPResponse
 }
@@ -153,8 +157,10 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 	}
 	p := workflowActor(j.SubjectID, ticket.KeyID)
 	var send *workflowDelivery
+	var step jobs.Step
 	err := r.runMutation(ctx, p, "", func(t *recordTx) error {
 		send = nil
+		step = jobs.Step{Done: true, Processed: 1}
 		if err := LockJobTx(ctx, t.Tx, j); err != nil {
 			return err
 		}
@@ -168,15 +174,38 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			}
 			t.workflowDepth, t.workflowCause, t.suppressWorkflows = s.depth+1, s.ID, s.d.SuppressTriggers
 			if n := s.d.Nodes[s.Node]; n.Kind == "http" {
-				payload, err := n.HTTPPayload(s.frame)
+				payload, more, err := s.httpPayload(t, n)
 				if err != nil {
 					return err
+				}
+				if prior, ok := s.frame[httpBatchDigest].Data.(string); ok && prior != payload.BatchDigest {
+					return errHTTPBatchChanged
 				}
 				if n.DirectHTTP() && !r.workflowRequests.Origins.Allows(payload.Origin, payload.URL) {
 					return records.ErrForbidden
 				}
-				send = &workflowDelivery{id: fmt.Sprintf("%s:%s:%d", s.ID, s.Node, s.iteration), destination: n.Destination, payload: payload}
-				s.Status = "running"
+				digest, err := t.workflowAddress(n.Destination, payload)
+				if err != nil {
+					return err
+				}
+				if digest != nil {
+					until, err := r.reserveHTTP(t, digest, payload.Interval)
+					if err != nil {
+						return err
+					}
+					if !until.IsZero() {
+						if err := s.waitForHTTP(t, until, ""); err != nil {
+							return err
+						}
+						step = jobs.Step{NotBefore: until}
+						return FinishJobTx(ctx, t.Tx, j, step)
+					}
+				}
+				if payload.BatchDigest != "" {
+					s.frame.Put(httpBatchDigest, "text", payload.BatchDigest)
+				}
+				send = &workflowDelivery{more: more, id: fmt.Sprintf("%s:%s:%d", s.ID, s.Node, s.iteration), destination: n.Destination, digest: digest, payload: payload}
+				s.Status, s.WakeAt = "running", nil
 				if err := s.remember(t, "sending", "", send.id); err != nil {
 					return err
 				}
@@ -186,10 +215,11 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 				return err
 			}
 		}
-		return FinishJobTx(ctx, t.Tx, j, jobs.Step{Done: true, Processed: 1})
+		return FinishJobTx(ctx, t.Tx, j, step)
 	})
 	if err == nil && send == nil {
-		return jobs.Step{Committed: true, Done: true}, nil
+		step.Committed = true
+		return step, nil
 	}
 	if err != nil && !workflowRejection(err) {
 		return jobs.Step{}, err
@@ -202,6 +232,10 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			outcome = jobs.ErrPermanent
 		} else {
 			outcome = r.workflowHTTP.SendWorkflow(ctx, p, send.destination, send.id, send.payload)
+			var pause *workflows.HTTPThrottle
+			if errors.As(outcome, &pause) && send.digest != nil {
+				send.response = workflows.HTTPResponse{Status: http.StatusTooManyRequests, RetryAfter: pause.RetryAfter}
+			}
 		}
 	} else {
 		send = nil
@@ -211,12 +245,26 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 		return jobs.Step{}, err
 	}
 	err = r.runMutation(ctx, p, "", func(t *recordTx) error {
+		step = jobs.Step{Done: true, Processed: 1}
 		if err := reserveJobFinish(ctx, t.Tx, j); err != nil {
 			return err
 		}
 		s, err := t.loadRun(ticket.ID, true)
 		if err != nil {
 			return err
+		}
+		if send != nil && send.response.Status == http.StatusTooManyRequests {
+			until, err := r.pauseHTTP(t, send.digest, send.response)
+			if err != nil {
+				return err
+			}
+			if s.eligible(ticket) {
+				if err := s.waitForHTTP(t, until, send.id); err != nil {
+					return err
+				}
+				step = jobs.Step{NotBefore: until}
+				return finishReservedJobTx(ctx, t.Tx, j, step)
+			}
 		}
 		if s.eligible(ticket) {
 			if err := s.outcome(t, send, outcome); err != nil {
@@ -226,21 +274,22 @@ func (r *RecordRepository) RunWorkflow(ctx context.Context, j jobs.Job) (jobs.St
 			// Cancellation cannot recall a request already in flight. Preserve
 			// the result without waking the cancelled continuation.
 			status := "unknown"
-			if outcome == nil {
-				status = "delivered"
-			} else if errors.Is(outcome, jobs.ErrPermanent) {
+			if send.response.Status == http.StatusTooManyRequests || errors.Is(outcome, jobs.ErrPermanent) {
 				status = "failed"
+			} else if outcome == nil {
+				status = "delivered"
 			}
 			if err := s.remember(t, status, "", send.id); err != nil {
 				return err
 			}
 		}
-		return finishReservedJobTx(ctx, t.Tx, j, jobs.Step{Done: true, Processed: 1})
+		return finishReservedJobTx(ctx, t.Tx, j, step)
 	})
 	if err != nil {
 		return jobs.Step{}, err
 	}
-	return jobs.Step{Committed: true, Done: true}, nil
+	step.Committed = true
+	return step, nil
 }
 
 func (s *continuation) eligible(a stepTicket) bool {
@@ -248,7 +297,8 @@ func (s *continuation) eligible(a stepTicket) bool {
 }
 
 func workflowRejection(err error) bool {
-	return errors.Is(err, records.ErrInvalid) || errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrConflict) || errors.Is(err, records.ErrNotFound) || errors.Is(err, access.ErrInvalidCredential)
+	return errors.Is(err, errHTTPBatchChanged) || errors.Is(err, workflows.ErrHTTPRecordTooLarge) ||
+		errors.Is(err, records.ErrInvalid) || errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrConflict) || errors.Is(err, records.ErrNotFound) || errors.Is(err, access.ErrInvalidCredential)
 }
 
 func (s *continuation) bindHTTPResponse(t *recordTx, response workflows.HTTPResponse) error {
@@ -278,7 +328,7 @@ func (s *continuation) outcome(t *recordTx, send *workflowDelivery, err error) e
 	status, delivery := "failed", ""
 	if send != nil {
 		delivery = send.id
-		if err == nil && send.payload.Origin != "" {
+		if err == nil && !send.more && send.payload.Origin != "" {
 			err = s.bindHTTPResponse(t, send.response)
 			if err != nil {
 				if !workflowRejection(err) {
@@ -292,6 +342,11 @@ func (s *continuation) outcome(t *recordTx, send *workflowDelivery, err error) e
 			if err := s.remember(t, "delivered", "", delivery); err != nil {
 				return err
 			}
+			delete(s.frame, httpBatchDigest)
+			if send.more {
+				return s.advance(t, s.Node, s.iteration+1)
+			}
+			delete(s.frame, httpPlan)
 			return s.advance(t, s.d.Nodes[s.Node].Next, 0)
 		}
 		if !errors.Is(err, jobs.ErrPermanent) {
@@ -311,6 +366,10 @@ func (s *continuation) outcome(t *recordTx, send *workflowDelivery, err error) e
 		status = "denied"
 	} else if errors.Is(err, records.ErrConflict) {
 		status = "conflict"
+	} else if errors.Is(err, errHTTPBatchChanged) {
+		status = "httpBatchChanged"
+	} else if errors.Is(err, workflows.ErrHTTPRecordTooLarge) {
+		status = "httpRecordTooLarge"
 	} else if errors.Is(err, records.ErrInvalid) {
 		status = "invalid"
 	} else if errors.Is(err, records.ErrNotFound) {

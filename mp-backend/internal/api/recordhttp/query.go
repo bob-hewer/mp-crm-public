@@ -3,6 +3,7 @@ package recordhttp
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"mpcrm/internal/core/metadata"
@@ -27,21 +28,65 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 		}
 		delete(m, "tag")
 	}
+	search := records.Search{Tag: tag}
+	if value, ok := m["group"]; route.search && ok {
+		search.Group, _ = value.(string)
+		if search.Group == "" || p.KeyID != "" {
+			return Result{}, records.ErrInvalid
+		}
+		delete(m, "group")
+		if value, ok := m["phone"]; ok {
+			search.Phone, _ = value.(string)
+			if search.Phone == "" {
+				return Result{}, records.ErrInvalid
+			}
+			delete(m, "phone")
+		}
+		if value, ok := m["object"]; ok {
+			search.Object, _ = value.(string)
+			if search.Object == "" {
+				return Result{}, records.ErrInvalid
+			}
+			delete(m, "object")
+		}
+		if value, ok := m["offset"]; ok {
+			number, _ := value.(json.Number)
+			search.Offset, err = strconv.Atoi(number.String())
+			if err != nil {
+				return Result{}, records.ErrInvalid
+			}
+			delete(m, "offset")
+		}
+	}
+	// Only browser list continuations can request the live projection.
+	// Keep this option out of shared query inputs and nested selections.
+	rules, continuation := m["includeRuleStates"]
+	if continuation {
+		if p.KeyID != "" || route.search || rules != true {
+			return Result{}, records.ErrInvalid
+		}
+		delete(m, "includeRuleStates")
+	}
 	q, err := decodeQuery(m, route.search)
 	if err != nil {
 		return Result{}, err
+	}
+	if continuation {
+		if q.Cursor == "" || q.Fields == nil || q.ID != "" || q.Source != nil || q.CandidateField != "" || q.CountOnly {
+			return Result{}, records.ErrInvalid
+		}
+		q.LiveList = true
 	}
 	if _, err := q.TaskPlacement(route.Object, p.KeyID == ""); err != nil {
 		return Result{}, err
 	}
 	if route.search {
-		if tag == "" && (q.Search == "" || q.Cursor != "") {
+		search.Search, search.Cursor, search.Limit = q.Search, q.Cursor, q.Limit
+		search.IncludeAvatar, search.IncludeCover = q.IncludeAvatar, q.IncludeCover
+		if tag == "" && q.Search == "" || !search.ValidPage(p.KeyID == "") {
 			return Result{}, records.ErrInvalid
 		}
-		page, err := repo.Search(r.Context(), p, records.Search{
-			Search: q.Search, Tag: tag, Cursor: q.Cursor, Limit: q.Limit,
-			IncludeAvatar: q.IncludeAvatar, IncludeCover: q.IncludeCover,
-		})
+		page, err := repo.Search(r.Context(), p, search)
 		return Result{http.StatusOK, page}, err
 	}
 	// Only the owner's current server-side draft can supply uncommitted values.

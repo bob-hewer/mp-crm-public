@@ -288,17 +288,17 @@ export function CardTitleControl({ control, value, onChange }: {
     autoRows={2} placeholder={control.label} value={value} onValueChange={text => onChange(text.replace(/[\r\n]+/g, ' '))} />
 }
 
-export function CardHeaderButton({ dark, label, icon, onClick, pending }: {
-  dark: boolean; label: string; icon: ReactNode; onClick?: () => void; pending?: boolean
+export function CardHeaderButton({ dark, label, icon, onClick, pending, tone = 'content' }: {
+  dark: boolean; label: string; icon: ReactNode; onClick?: () => void; pending?: boolean; tone?: 'content' | 'danger'
 }) {
-  const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone: 'content' } as const
+  const appearance = { ...defaultAppearance, dark, size: 'sm', fontSize: 'sm', variant: 'ghost', tone } as const
   return <Hint content={label} placement={{ side: 'bottom' }} trigger={
     <ButtonControl label={label} appearance={appearance} iconOnly leading={icon} focusableWhenDisabled disabled={!onClick || pending}
       className={pending && onClick ? 'data-disabled:opacity-100!' : undefined} onClick={onClick} />
   } />
 }
 
-export function CardToolbar({ layout, t, dark, pending, disableZoom, nested, previous, next, close, children, timing, zoomLabels, closeLabel }: {
+export function CardToolbar({ layout, t, dark, pending, disableZoom, nested, previous, next, close, children, timing, zoomLabels, closeLabel, singleRow }: {
   layout: CardLayout
   t: FrameLabels
   dark: boolean
@@ -309,6 +309,7 @@ export function CardToolbar({ layout, t, dark, pending, disableZoom, nested, pre
   next?: () => void
   close?: () => void
   children: ReactNode
+  singleRow?: boolean
   timing?: (compact: boolean) => ReactNode
   zoomLabels?: { expand: string; collapse: string }
   closeLabel?: string
@@ -322,6 +323,8 @@ export function CardToolbar({ layout, t, dark, pending, disableZoom, nested, pre
     return () => observer.disconnect()
   }, [!!timing])
   const extra = timing?.(compact)
+  const group = singleRow ? 'flex min-w-0 flex-1 items-center justify-end' : 'flex flex-wrap items-center justify-end'
+  const actions = singleRow ? group : group + ' ms-auto max-w-full'
   const expanded = useContext(CardColumnsContext) > 1
   const toggle = useContext(CardSizingContext)?.toggle
   const zoom = <CardSizeMenu t={t} dark={dark} disabled={disableZoom || pending}>
@@ -341,13 +344,13 @@ export function CardToolbar({ layout, t, dark, pending, disableZoom, nested, pre
       '--spacing-control-sm': layout.buttonSize + 'px', '--spacing-icon-sm': layout.iconSize + 'px',
       paddingInline: layout.headerInset,
     } as CSSProperties}>
-      <div className="flex flex-wrap items-center" style={{ gap: layout.buttonGap, minHeight: layout.headerHeight }}>
+      <div className={singleRow ? 'flex items-center' : 'flex flex-wrap items-center'} style={{ gap: layout.buttonGap, minHeight: layout.headerHeight }}>
         <div className="flex items-center" style={{ gap: layout.buttonGap }}>
           {nested || layout.navigationFirst ? <>{navigation}{zoom}</> : <>{zoom}{navigation}</>}
         </div>
         {!layout.scheduleBelow && extra}
-        <div className="ms-auto flex max-w-full flex-wrap items-center justify-end" style={{ gap: layout.buttonGap }}>
-          <div role="group" aria-label={t('actionSlot')} className="flex flex-wrap items-center justify-end"
+        <div className={actions} style={{ gap: layout.buttonGap }}>
+          <div role="group" aria-label={t('actionSlot')} className={group}
             style={{ gap: layout.actionGap }}>
             {children}
           </div>

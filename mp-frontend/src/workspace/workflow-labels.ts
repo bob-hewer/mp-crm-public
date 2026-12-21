@@ -4,6 +4,23 @@ import { stepTitle, type Definition, type Graph, type Location, type Step } from
 
 type Translate = (key: string) => string
 
+const issueLabels: Record<string, string> = {
+  process: 'publishChildFirst', result: 'returnValue', destination: 'pickDestination',
+  'http.origin': 'httpOrigin', 'http.url': 'httpURL', 'http.bodyMode': 'httpBodyMode',
+  'http.bodyFields': 'httpFields', 'http.rawBody': 'httpRawBody', 'http.body': 'httpBody',
+  'http.bodyEntries': 'httpProperties', 'http.headers': 'missingHeaders', 'http.headerEntries': 'missingHeaders',
+  'trigger.events': 'events', 'trigger.beforeFilter': 'beforeChange', 'trigger.filter': 'filterRecords',
+  'trigger.conditions': 'conditions', 'trigger.fields': 'watchFields', 'trigger.webhookKey': 'pickKey', 'trigger.dateField': 'dateField',
+}
+
+export function workflowIssueLabel(input: string, w: Translate) {
+  if (Object.hasOwn(issueLabels, input)) return w(issueLabels[input])
+  if (input.startsWith('trigger.')) return w('triggerSettings')
+  if (input.startsWith('with.')) return w('parameters')
+  return w(['seconds', 'next', 'items', 'assignee', 'object', 'limit', 'fields', 'parameters', 'scope', 'id', 'test',
+    'condition', 'form'].includes(input) ? input : 'invalidSetting')
+}
+
 // Older drafts have a user-entered name but no separate display caption.
 export function parameterTitle(key: string, field: { label?: string }, w: Translate) {
   if (field.label?.trim()) return field.label.trim()

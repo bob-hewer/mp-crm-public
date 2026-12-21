@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"time"
 
 	"mpcrm/internal/core/access"
@@ -96,11 +97,12 @@ func calendarSeconds(start, end time.Time, zone string) (int64, bool) {
 
 type BoardMove struct {
 	Target
-	Position   *BoardPosition `json:"position,omitempty"`
-	GroupBy    string         `json:"groupBy"`
-	Value      any            `json:"value"`
-	OrderField string         `json:"orderField,omitempty"`
-	Order      any            `json:"order,omitempty"`
+	Position    *BoardPosition `json:"position,omitempty"`
+	TaskOutcome string         `json:"taskOutcome,omitempty"`
+	GroupBy     string         `json:"groupBy"`
+	Value       any            `json:"value"`
+	OrderField  string         `json:"orderField,omitempty"`
+	Order       any            `json:"order,omitempty"`
 }
 
 // A manual move uses an authorized neighbor, never an offset into a page.
@@ -145,6 +147,13 @@ func (m BoardMove) Change(cat *metadata.Catalog) (records.Change, error) {
 		return records.Change{}, records.ErrInvalid
 	}
 	values := map[string]any{m.GroupBy: value}
+	if m.TaskOutcome != "" {
+		if m.Object != "Task" || m.GroupBy != "status" || value != "completed" || m.Position == nil ||
+			m.Position.ModelRevision != "" || strings.TrimSpace(m.TaskOutcome) == "" {
+			return records.Change{}, records.ErrInvalid
+		}
+		values["outcome"] = m.TaskOutcome
+	}
 	if m.OrderField != "" {
 		switch scalarKind(cat, m.Object, m.OrderField) {
 		case "integer", "decimal", "text":

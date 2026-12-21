@@ -140,15 +140,7 @@ func (r *RecordRepository) WebhookTarget(ctx context.Context, job jobs.Job, req 
 		row.Object, row.EventID = target.Object, req.EventID
 		// The history projector checks the live key and scopes, the current
 		// row, both read grants and each referenced identity from this event.
-		view, err := t.historyView(records.Ref{Object: row.Object, ID: row.ID})
-		if err != nil {
-			return err
-		}
-		targets, err := view.visibleTargets([]historyRow{row})
-		if err != nil {
-			return err
-		}
-		target.Event, visible, err = view.item(row, targets, records.HistoryQuery{})
+		target.Event, visible, err = t.projectHistoryEvent(row)
 		if err != nil || !visible {
 			return err
 		}

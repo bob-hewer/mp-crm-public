@@ -13,6 +13,7 @@ class Socket {
   send = vi.fn()
   close = vi.fn()
   onopen?: () => void
+  onclose?: () => void
   onmessage?: (event: { data: string }) => void
   receive(data: object) { this.onmessage?.({ data: JSON.stringify(data) }) }
 }
@@ -142,6 +143,57 @@ it('limits connections, catches up after transport failures and rereads all sour
   unmount()
   act(() => vi.advanceTimersByTime(15000))
   expect(refresh).toHaveBeenCalledTimes(2)
+})
+
+function watchSession() {
+  vi.stubGlobal('WebSocket', Socket)
+  const client = new QueryClient()
+  const check = vi.fn(async () => 'authenticated')
+  const { unmount } = renderHook(() => {
+    useWorkspaceUpdates({ state: 'authenticated', subjectId: 'user', csrfToken: 'token' }, true, vi.fn())
+    return useQuery({ queryKey: ['web', 'iam', 'auth'], queryFn: check, networkMode: 'always', staleTime: Infinity })
+  }, { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client, children }) })
+  return { check, unmount, client }
+}
+
+it('rechecks a reachable local workspace after page restoration even when the browser reports offline', async () => {
+  vi.stubGlobal('navigator', { onLine: false })
+  const { check, unmount, client } = watchSession()
+  await act(async () => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })) })
+  expect(check).toHaveBeenCalledTimes(2)
+  expect(current).toHaveLength(2)
+  await act(async () => current[1].onclose?.())
+  expect(check).toHaveBeenCalledTimes(3)
+  unmount()
+  client.clear()
+})
+
+it('defers session checks during an outage and backs off after failed reconnections', async () => {
+  vi.useFakeTimers()
+  const { check, unmount, client } = watchSession()
+  try {
+    await act(async () => {
+      window.dispatchEvent(new Event('offline'))
+      current[0].onclose?.()
+      await vi.advanceTimersByTimeAsync(30000)
+    })
+    expect(check).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+  }
+  expect(check).toHaveBeenCalledTimes(2)
+  const connected = current.length
+  await act(async () => {
+    current.at(-1)!.receive({ type: 'ready' })
+    current.at(-1)!.onclose?.()
+    await vi.advanceTimersByTimeAsync(500)
+    current.at(-1)!.onclose?.()
+    await vi.advanceTimersByTimeAsync(500)
+  })
+  expect(current).toHaveLength(connected + 1)
+  expect(check).toHaveBeenCalledTimes(3)
+  unmount()
+  client.clear()
 })
 
 it('replaces pending task counts on the personal stream without restarting unrelated reads', async () => {

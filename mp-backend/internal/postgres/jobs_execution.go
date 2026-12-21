@@ -55,8 +55,16 @@ func (r *JobRepository) Claim(ctx context.Context, kinds []string, lease time.Du
 			} else if err != nil {
 				return err
 			}
+			// The group lock serializes claims. A busy recipient cannot fill
+			// all lanes while other recipients have dispatchable work.
+			// A yielded continuation retains its position at the head of
+			// its serial queue, even while no worker is holding a lease.
 			const claim = `WITH candidate AS (SELECT j.id FROM mpcrm_jobs.jobs j JOIN mpcrm_jobs.groups g ON g.id=j.group_id
    WHERE j.group_id=$1 AND j.kind=ANY($2::text[]) AND j.state='queued' AND j.due<=statement_timestamp() AND ` + releasedJob + `
+   AND (j.serial_key IS NULL OR NOT EXISTS (SELECT FROM mpcrm_jobs.jobs busy
+     WHERE busy.group_id=j.group_id AND busy.serial_key=j.serial_key AND busy.state='running'))
+   AND (j.serial_key IS NULL OR j.checkpoint IS NOT NULL OR NOT EXISTS (SELECT FROM mpcrm_jobs.jobs head
+     WHERE head.group_id=j.group_id AND head.serial_key=j.serial_key AND head.state='queued' AND head.checkpoint IS NOT NULL))
    ORDER BY j.due,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
    UPDATE mpcrm_jobs.jobs SET state='running',queue_id=$3,admitted=true,attempts=attempts+1,token=$4,lease_until=clock_timestamp()+$5::interval
    WHERE id=(SELECT id FROM candidate) RETURNING ` + jobBaseFields + `,payload,checkpoint,token`

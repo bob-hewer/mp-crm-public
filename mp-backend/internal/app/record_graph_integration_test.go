@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket/wsjson"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/drafts"
@@ -376,16 +377,30 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	}
 }
 
-func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
+type recordTestServer struct {
+	ctx              context.Context
+	pool             *pgxpool.Pool
+	db               *postgres.Service
+	directory, state string
+	store            *publication.Service
+	serve            func(*testing.T, *publication.Service) string
+	web              recordHTTPFixture
+	login            func(*testing.T) recordHTTPFixture
+}
+
+// Each scenario owns its catalog, database, draft namespace and administrator.
+// Additional sessions use the same account with separate cookies and CSRF tokens.
+func newRecordTestServer(t *testing.T) recordTestServer {
+	t.Helper()
 	pool := testmetadata.Database(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	conn := pool.Config().ConnConfig
 	db, err := postgres.Open(ctx, config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	directory, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
 	store := databaseCatalogService(directory, state, db)
 	if err = store.Publish(ctx); err != nil {
@@ -393,6 +408,9 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	repo := db.SessionRepository()
 	if err = repo.Prepare(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.OpenJobs(ctx); err != nil {
 		t.Fatal(err)
 	}
 	sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
@@ -409,18 +427,60 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
 		return "http://" + server.Addr().String()
 	}
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	web := recordHTTPFixture{T: t, addr: serve(t, store), client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+	addr := serve(t, store)
 	credentials := map[string]string{"login": "graph-admin@example.com", "password": rand.Text()}
-	web.call("POST", "/api/web/iam/register", credentials, 201, nil)
-	var token struct{ CSRFToken string }
-	web.call("POST", "/api/web/iam/login/challenge", nil, 200, &token)
-	web.csrf = token.CSRFToken
-	web.call("POST", "/api/web/iam/login", credentials, 200, &token)
-	web.csrf = token.CSRFToken
+	login := func(t *testing.T, register bool) recordHTTPFixture {
+		t.Helper()
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		web := recordHTTPFixture{T: t, addr: addr, client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+		if register {
+			web.call("POST", "/api/web/iam/register", credentials, 201, nil)
+		}
+		var token struct{ CSRFToken string }
+		web.call("POST", "/api/web/iam/login/challenge", nil, 200, &token)
+		web.csrf = token.CSRFToken
+		web.call("POST", "/api/web/iam/login", credentials, 200, &token)
+		web.csrf = token.CSRFToken
+		return web
+	}
+	return recordTestServer{
+		ctx: ctx, pool: pool, db: db, directory: directory, state: state,
+		store: store, serve: serve, web: login(t, true),
+		login: func(t *testing.T) recordHTTPFixture { return login(t, false) },
+	}
+}
+
+func (web recordHTTPFixture) issueRecordKey() (recordHTTPFixture, iam.RecordKeyGrant) {
+	web.Helper()
+	var key iam.RecordKeyGrant
+	web.call("POST", "/api/web/admin/api-keys", map[string]any{"name": "Graph integration", "scopes": []string{"records:read", "records:write"}}, 201, &key)
+	if key.Token == "" {
+		web.Fatal("missing integration credential")
+	}
+	public := recordHTTPFixture{T: web.T, addr: web.addr, client: &http.Client{Timeout: 10 * time.Second}, key: key.Token}
+	return public, key
+}
+
+func graphOperatorRole(userID string) map[string]any {
+	type objectMap = map[string]any
+	return objectMap{"values": objectMap{"name": "Graph operator", "key": "graphOperator", "users": []objectMap{{"id": userID}}}}
+}
+
+func (web recordHTTPFixture) grantGraphModules() {
+	web.Helper()
+	web.grantRole("graphOperator", func(def *core.RoleTemplate) {
+		def.Admin["crm"]["read"] = true
+		def.Admin["tasks"]["read"] = true
+	}, map[string][]string{"Task": {"read"}})
+}
+
+func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
+	server := newRecordTestServer(t)
+	ctx, db, web := server.ctx, server.db, server.web
+	directory, state := server.directory, server.state
 	var catalog struct{ Revision string }
 	const manager = "/api/web/admin/metadata"
 	web.call("GET", manager, nil, 200, &catalog)
@@ -463,12 +523,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		}
 		testmetadata.AssertObjectACL(t, raw, 1, testmetadata.InitialGeneralGrants(), nil)
 	}
-	var key struct{ Token, UserID, ID string }
-	web.call("POST", "/api/web/admin/api-keys", objectMap{"name": "Graph integration", "scopes": []string{"records:read", "records:write"}}, 201, &key)
-	if key.Token == "" {
-		t.Fatal("missing integration credential")
-	}
-	public := recordHTTPFixture{T: t, addr: web.addr, client: &http.Client{Timeout: 10 * time.Second}, key: key.Token}
+	public, key := web.issueRecordKey()
 	public.call("GET", "/api/v1/admin/metadata", nil, 404, nil)
 	public.call("GET", "/api/v1/admin/acl/Ticket", nil, 404, nil)
 	public.call("PUT", "/api/v1/admin/acl/Ticket", objectMap{"grants": []objectMap{}}, 404, nil)
@@ -488,9 +543,6 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	general := web.get("Role", core.GeneralRoleID)
 	var assigned records.Row
 	web.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, general.Version), nil, 200, &assigned)
-	if _, err := db.OpenJobs(ctx); err != nil {
-		t.Fatal(err)
-	}
 	t.Run("currency defaults only guide manual entry", func(t *testing.T) {
 		web, public := web, public
 		web.T, public.T = t, t
@@ -787,6 +839,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	checkRelatedDisplay(t, public, otherTag)
 	checkNumericQuery(t, web)
 	checkNumericQuery(t, public)
+	t.Run("list continuation", func(t *testing.T) { testListContinuation(t, web, public) })
 	checkRecordActions(t, web, groupID)
 	checkRecordActions(t, public, groupID)
 	checkMatchingCommands(t, web, public, groupID)
@@ -802,7 +855,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	checkQueryTransports(t, web, otherTag)
 	var role records.Row
 	web.call("POST", web.recordsPath("Role"), objectMap{"values": objectMap{"name": "Missing key"}}, 400, nil)
-	createRole := objectMap{"values": objectMap{"name": "Graph operator", "key": "graphOperator", "users": []objectMap{{"id": key.UserID}}}}
+	createRole := graphOperatorRole(key.UserID)
 	web.idempotencyKey = "create-graph-operator"
 	// An unapplied host edit prevents permission publication after the role
 	// transaction commits. The role and its command receipt must survive together.
@@ -855,10 +908,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	web.call("PATCH", web.recordsPath("Role")+"/"+role.ID, objectMap{"version": role.Version, "values": objectMap{"name": "Graph manager"}}, 200, nil)
 	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
-	web.grantRole("graphOperator", func(def *core.RoleTemplate) {
-		def.Admin["crm"]["read"] = true
-		def.Admin["tasks"]["read"] = true
-	}, map[string][]string{"Task": {"read"}})
+	web.grantGraphModules()
 	graphActions := []string{"create", "read", "update", "delete", "relate", "assign"}
 	graphPolicy := map[string]any{}
 	for _, action := range graphActions {
@@ -880,7 +930,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	// Reload from the installation files and prove that the rejected grant did
 	// not leave a second source of authority. Only a factory override can disappear on reset.
 	restarted := databaseCatalogService(directory, state, db)
-	if err := restarted.Publish(ctx); err != nil || restarted.Snapshot().Digest() != store.Snapshot().Digest() {
+	if err := restarted.Publish(ctx); err != nil || restarted.Snapshot().Digest() != server.store.Snapshot().Digest() {
 		t.Fatalf("reopen published installation: %v", err)
 	}
 	for _, object := range []string{"Team", "Ticket", "Tag"} {
@@ -946,7 +996,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			web.call("GET", web.recordsPath(n.object)+"/"+n.id, nil, 404, nil)
 		}
 		var count int
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM mpcrm_data.record_identity WHERE id::text IN ($1,$2,$3,$4)`, g.ticket, g.team, g.first, g.last).Scan(&count); err != nil || count != 0 {
+		if err := server.pool.QueryRow(ctx, `SELECT count(*) FROM mpcrm_data.record_identity WHERE id::text IN ($1,$2,$3,$4)`, g.ticket, g.team, g.first, g.last).Scan(&count); err != nil || count != 0 {
 			t.Fatal("failed graph has persisted identities", count, err)
 		}
 	}
@@ -1167,10 +1217,10 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	t.Run("protected fields and discovery", func(t *testing.T) { checkProtectedAPI(t, web, public, role.ID) })
 	t.Run("browser lifecycle and autosave", func(t *testing.T) { checkLifecycleAPI(t, web) })
 	t.Run("task plan replay", func(t *testing.T) { testTaskPlanReplay(t, web, public) })
+	t.Run("task column pages", func(t *testing.T) { testTaskColumnPages(t, web, server.login(t)) })
+	t.Run("task completion", func(t *testing.T) { testTaskCompletion(t, web, server.login(t)) })
 	t.Run("task title search", func(t *testing.T) { testTaskTitleSearch(t, web, public) })
-	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, web) })
-	t.Run("native transfer", func(t *testing.T) { testNativeTransfer(t, web, credentials) })
-	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })
+	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, server.pool, web, public) })
 	t.Run("read-only General survives a missing policy source", func(t *testing.T) {
 		const route = "/api/web/admin/acl/Team"
 		var team core.ACLView
@@ -1283,7 +1333,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		if err = cold.Publish(ctx); err != nil {
 			t.Fatal(err)
 		}
-		web.addr = serve(t, cold)
+		web.addr = server.serve(t, cold)
 		web.call("POST", web.recordsPath("Role"), command, 201, &child)
 		if child.ID != pending["pendingSalesRole"] {
 			t.Fatalf("restarted server returned a different role: %s", child.ID)

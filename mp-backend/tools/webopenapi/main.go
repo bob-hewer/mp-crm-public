@@ -16,6 +16,7 @@ import (
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/api/web"
+	"mpcrm/internal/config"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/records"
@@ -174,9 +175,12 @@ func generate(origin string, raw []byte) (obj, error) {
 				out["requestBody"] = body
 			}
 			if path == "/api/v1/search" && method == "post" {
-				out["summary"] = "Search accessible records by title or system tag"
-				out["description"] = "Use search for a title substring or tag for an exact system tag key. Only tag results support continuation and include readable records from dedicated workspaces such as Tasks."
-				out["requestBody"] = obj{"required": true, "content": jsonContent(obj{"oneOf": []any{ref("RecordSearch"), ref("TagSearch")}})}
+				out["summary"] = "Search accessible titles, selected fields or a system tag"
+				out["description"] = "Use search for titles and selected field content, or tag for an exact system tag key. Title results come first. Other results include a readable match snippet. A group requests counts and offset pagination. The records and tasks groups include updatedAt when readable. Ungrouped tag results use a cursor."
+				out["requestBody"] = obj{"required": true, "content": jsonContent(obj{"oneOf": []any{ref("RecordSearch"), ref("TagSearch"), ref("GroupedSearch")}})}
+			}
+			if path == "/api/v1/records/{object}/query" && method == "post" {
+				out["requestBody"] = obj{"required": true, "content": jsonContent(obj{"oneOf": []any{ref("RecordQuery"), ref("ListContinuation")}})}
 			}
 			if path == "/api/v1/records/{object}/bulk" && method == "post" {
 				out["requestBody"] = obj{"required": true, "content": jsonContent(ref("BrowserBatchCommand"))}
@@ -330,7 +334,66 @@ func browserSchemas() map[string]obj {
 	grant["if"] = obj{"properties": obj{"action": obj{"const": metadata.ProtectedFieldsAction}}}
 	grant["then"] = obj{"properties": obj{"scope": obj{"const": "all"}}, "maxProperties": 3, "description": "Unlock protected fields for ordinary authorized operations on this object. Omit the grant to disable it."}
 	roleActions := obj{"type": "object", "additionalProperties": str, "properties": obj{metadata.ProtectedFieldsAction: obj{"type": "string", "enum": []string{"none", "all"}, "default": "none"}}}
+	original := func(key string, value obj) obj {
+		return obj{"type": "object", "additionalProperties": false, "required": []string{"source", key}, "properties": obj{
+			"source": obj{"enum": []string{"process", "file", "default", "argument"}}, key: value,
+		}}
+	}
+	whenSetting := func(name string, value obj) obj {
+		return obj{
+			"if":   obj{"properties": obj{"name": obj{"const": name}}},
+			"then": obj{"properties": obj{"value": value}},
+		}
+	}
+	editable := config.EditableSettings()
 	return map[string]obj{
+		"InstallationChanges": {
+			"type": "object", "additionalProperties": false, "required": []string{"revision", "changes"},
+			"properties": obj{
+				"revision": obj{"type": "string", "description": "Opaque revision from the current ETag without quotes."},
+				"changes": obj{"type": "array", "minItems": 1, "maxItems": len(editable), "items": obj{
+					"type": "object", "additionalProperties": false, "required": []string{"name"},
+					"properties": obj{
+						"name":  obj{"enum": editable},
+						"value": obj{"type": "string", "writeOnly": true},
+						"reset": obj{"const": true},
+					},
+					"oneOf": []obj{{"required": []string{"value"}}, {"required": []string{"reset"}}},
+					"allOf": []obj{
+						whenSetting("WORKFLOW_HTTP_ORIGINS", obj{"description": "Comma-separated public HTTPS origins. Empty disables direct workflow requests."}),
+						whenSetting("HTTP_TRUSTED_PROXY", obj{"description": "Immediate login proxy hostname or IP. Send the request through that proxy. Empty selects the direct peer."}),
+						whenSetting("SESSION_SLIDING_EXPIRATION", obj{"enum": []string{"true", "false"}}),
+						whenSetting("SESSION_TTL_MINUTES", obj{"pattern": "^[0-9]+$", "description": "1 to 153722867 minutes for new sessions."}),
+						whenSetting("SESSION_IDLE_MINUTES", obj{"pattern": "^[0-9]+$", "description": "0 to 153722867 minutes. Reserved, no idle lock."}),
+						whenSetting("MAX_UPLOAD_SIZE_MIB", obj{"pattern": "^[0-9]+$", "description": "1 to 8589934591 whole MiB per new file."}),
+						{"if": obj{"properties": obj{"name": obj{"pattern": "^LOGIN_"}}},
+							"then": obj{"properties": obj{"value": obj{"pattern": "^[0-9]+$", "description": "1 to 2147483647 failed attempts."}}}},
+						{"if": obj{"properties": obj{"name": obj{"pattern": "_OAUTH_"}}},
+							"then": obj{"properties": obj{"value": obj{"pattern": `^[!-~]{1,1024}$`}}}},
+						{"if": obj{"properties": obj{"name": obj{"pattern": "^(DB_|REDIS_|HTTP_TRUSTED_ORIGIN$)"}}},
+							"then": obj{"properties": obj{"value": obj{"minLength": 1, "description": "Use a prepared service or browser origin. CRM does not move data or change service credentials."}}}},
+					},
+				}},
+			},
+		},
+		"InstallationVariable": {
+			"type": "object", "additionalProperties": false,
+			"description": "Active settings. A secret only reports presence. The browser stages changes locally.",
+			"required":    []string{"name", "source", "apply", "editable", "pending"},
+			"properties": obj{
+				"name": str, "source": obj{"enum": []string{"default", "file", "process", "argument", "override"}},
+				"apply":      obj{"enum": []string{"restart", "address", "live"}},
+				"editable":   obj{"type": "boolean", "description": "Accepts a replacement or reset in this CRM. Other inputs require the installation operator."},
+				"original":   obj{"description": "Source and value restored by reset. Secret settings report presence only."},
+				"oauthReady": obj{"type": "boolean", "description": "The installation has both a client ID and a secret for the provider."},
+				"unit":       obj{"enum": []string{"minutes", "attempts", "MiB"}},
+				"default":    str, "value": str, "pending": obj{"type": "null"}, "configured": obj{"type": "boolean"},
+			},
+			"oneOf": []obj{
+				{"required": []string{"value", "default"}, "not": obj{"required": []string{"configured"}}, "properties": obj{"original": original("value", str)}},
+				{"required": []string{"configured"}, "properties": obj{"value": false, "default": false, "original": original("configured", obj{"type": "boolean"})}},
+			},
+		},
 		"TrashCount": object([]string{"object", "total"}, obj{
 			"object": str, "total": obj{"type": "integer", "minimum": 1},
 		}),
@@ -484,6 +547,29 @@ func browserOperation(r endpoint) obj {
 		success["content"] = jsonContent(ref("DocumentConversion"))
 	}
 	responses := obj{r.status: success, "default": webError("default")}
+	if r.path == "/admin/environment" {
+		success["content"] = jsonContent(obj{"type": "array", "items": ref("InstallationVariable")})
+		success["headers"] = obj{"ETag": obj{"required": true, "schema": obj{"type": "string"}}}
+		if r.method == "GET" {
+			headers := success["headers"].(obj)
+			headers["X-Settings-Login-Origin"] = obj{"description": "Prepared origin awaiting administrator sign-in for this restart.", "schema": obj{"type": "string", "format": "uri"}}
+			headers["X-Settings-Restart"] = obj{"description": "Revision of the last restart attempt.", "schema": obj{"type": "string"}}
+			headers["X-Settings-Failure"] = obj{"description": "Safe failure code when the previous version was restored.", "schema": obj{"type": "string"}}
+		}
+		if r.method == "PUT" {
+			responses["202"] = obj{"description": "Restart in progress. Read the outcome with GET. If loginOrigin is present, the administrator must sign in there.", "content": jsonContent(obj{
+				"type": "object", "required": []string{"revision"}, "properties": obj{
+					"revision": obj{"type": "string"}, "loginOrigin": obj{"type": "string", "format": "uri"},
+				},
+			})}
+			for _, code := range []string{"400", "409", "413", "415"} {
+				responses[code] = webError(code)
+			}
+		}
+		for _, code := range []string{"401", "403", "503"} {
+			responses[code] = webError(code)
+		}
+	}
 	addCredentialResponses(r, success, responses)
 	addRegistrationResponses(r, success, responses)
 	if r.method == "POST" && (r.path == "/admin/api-keys" || r.path == "/admin/api-keys/{id}/rotate") {
@@ -491,6 +577,11 @@ func browserOperation(r endpoint) obj {
 	}
 	if (r.path == "/profile" || r.path == "/admin/iam/invitations") && r.method != "GET" {
 		for _, code := range []string{"400", "401", "403", "409", "413", "415", "503"} {
+			responses[code] = webError(code)
+		}
+	}
+	if r.path == "/admin/storage/connections/{id}/status" {
+		for _, code := range []string{"400", "401", "403", "404", "503"} {
 			responses[code] = webError(code)
 		}
 	}
@@ -521,6 +612,23 @@ func browserOperation(r endpoint) obj {
 		return obj{"name": name, "in": location, "description": desc, "schema": obj{"type": kind}}
 	}
 	switch r.path {
+	case "/admin/storage/oauth/google_drive/callback", "/admin/storage/oauth/yandex_disk/callback":
+		success["headers"] = obj{"Location": obj{"required": true, "schema": obj{"type": "string", "format": "uri-reference"}}}
+		params = append(params, obj{"name": "state", "in": "query", "required": true, "schema": obj{"type": "string"}},
+			parameter("code", "query", "string", "Single-use authorization code."), parameter("error", "query", "string", "Sign-in declined or interrupted."))
+	case "/admin/storage/oauth", "/admin/storage/oauth/start", "/admin/storage/oauth/resume", "/admin/storage/oauth/save", "/admin/storage/oauth/cancel":
+		for _, code := range []string{"400", "401", "403", "503"} {
+			responses[code] = webError(code)
+		}
+		if r.method == "POST" {
+			for _, code := range []string{"413", "415"} {
+				responses[code] = webError(code)
+			}
+		}
+		if r.path == "/admin/storage/oauth/save" {
+			responses["404"] = webError("404")
+			responses["409"] = webError("409")
+		}
 	case "/trash":
 		success["content"] = jsonContent(ref("TrashSummary"))
 		for _, code := range []string{"400", "401", "403", "503"} {

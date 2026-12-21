@@ -10,9 +10,11 @@ import { FieldSet } from '../ui/field-presentation'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { feedbackLabels } from '../ui/feedback/messages'
 import { Modal } from '../ui/Modal'
+import { ShellAction } from '../ui/shell/ShellChrome'
+import type { ShellLabels } from '../ui/shell/shell-labels'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
-import { buttonSchema, kinds, parameters, scopes, taskSchema, workflowKey as name } from './workflow-model'
+import { actionScopes, buttonSchema, kinds, parameters, taskSchema, workflowKey as name } from './workflow-model'
 import { parameterTitle } from './workflow-labels'
 import { ActionIcon, LaunchButton } from './WorkflowButton'
 import { LaunchFormula, WorkflowInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
@@ -21,7 +23,7 @@ import { WorkflowTargets } from './WorkflowTargets'
 
 const receipt = z.object({ version: z.int().positive() })
 export const actionSchema = receipt.extend({
-  key: name, object: z.string(), label: z.string(), scope: z.enum(scopes), inline: z.boolean().optional(),
+  key: name, object: z.string(), label: z.string(), scope: z.enum(actionScopes), outgoing: z.boolean().optional(), inline: z.boolean().optional(),
   parameters: parameters.optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
 })
 export const runSchema = z.object({
@@ -68,6 +70,22 @@ export function usePublishedActions(enabled: boolean) {
   })
 }
 
+export function GlobalActions({ dark, csrfToken, labels }: Pick<Screen, 'dark' | 'csrfToken'> & { labels: ShellLabels }) {
+  const actions = usePublishedActions(true)
+  const [picked, pick] = useState<Action>()
+  const buttons = actions.isError ? [] : actions.data?.filter(item => item.scope === 'global') ?? []
+  return <>
+    {!!buttons.length && <ShellAction action="globalActions" t={labels}>{close =>
+      <div className="flex min-w-0 flex-wrap gap-2">
+        {buttons.map(item => <LaunchButton key={item.key} dark={dark} label={item.label} button={item.button}
+          onClick={() => { close(); pick(item) }} />)}
+      </div>}
+    </ShellAction>}
+    {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} close={() => pick(undefined)}
+      picked={{ action: picked, title: picked.button?.label || picked.label }} />}
+  </>
+}
+
 async function previewAction(action: Action, csrfToken: string, body: object) {
   const result = await request('actions/' + action.key + '/preview', { method: 'POST', csrfToken, body })
   const { version } = receipt.parse(result)
@@ -111,7 +129,7 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
     run.mutate({ action, id })
   }
   const message = run.error ? run.error instanceof RecordRequestError && run.error.status === 409
-    ? i18n._('flow.changed') : problem(run.error) : i18n._(run.isSuccess ? 'flow.started' : 'flow.pending')
+    ? i18n._('flow.changed') : problem(run.error) : i18n._(run.isSuccess ? run.variables?.action.outgoing ? 'workflows.webhookQueued' : 'flow.started' : 'flow.pending')
   return {
     launch, busy: run.isPending,
     feedback: !run.isIdle && <div className="flex items-center gap-1 text-sm">
@@ -120,6 +138,30 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
       {!run.isPending && <ButtonControl label={t('close')} iconOnly leading={<IconX />}
         appearance={dialogSecondary(dark, 'sm')} onClick={() => run.reset()} />}
     </div>,
+  }
+}
+
+export function useCardActions({ dark, csrfToken, schema, id }: Props, enabled: boolean, disabled: boolean) {
+  const { i18n } = useLabels(dark)
+  const catalog = usePublishedActions(enabled)
+  const direct = useRecordAction(dark, csrfToken)
+  const [picked, pick] = useState<{ title: string; action: Action }>()
+  const visible = enabled && !catalog.isError
+    ? catalog.data?.filter(item => item.object === schema.object && item.scope === 'record') ?? [] : []
+  const buttons = visible.map(item => {
+    const label = item.button?.label || item.label || i18n._('workflows.action')
+    return {
+      id: 'action-' + item.key, label, button: item.button, icon: <ActionIcon button={item.button} />,
+      disabled: disabled || direct.busy, onClick: () => direct.launch(item, id, () => pick({ title: label, action: item })),
+    }
+  })
+  return {
+    catalog, buttons,
+    controls: <>
+      {direct.feedback}
+      {picked && <WorkflowDialog id={id} dark={dark} csrfToken={csrfToken} picked={picked} close={() => pick(undefined)}
+        paused={disabled || !visible.some(item => item.key === picked.action.key && item.version === picked.action.version)} />}
+    </>,
   }
 }
 
@@ -240,7 +282,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
   const [confirm, ask] = useState(false)
   const [leaving, discard] = useState(false)
   const [targets, select] = useState<string[]>(ids ?? (id ? [id] : []))
-  const needsTargets = !!action && action.scope !== 'object' && !id && !ids
+  const needsTargets = (action?.scope === 'record' || action?.scope === 'selection') && !id && !ids
   const invalidTargets = action?.scope === 'record' ? targets.length !== 1 :
     action?.scope === 'selection' && (!targets.length || targets.length > 200)
   const key = useRef<string | undefined>(undefined)
@@ -337,6 +379,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
           <p className="text-sm whitespace-pre-wrap wrap-anywhere">{task.task.description}</p>}
         {answered ? <Alert tone="success" dark={dark} title={text('answered')} /> :
           withdrawn ? <Alert tone="info" dark={dark} title={i18n._('tasks.assignmentClosed')} /> :
+          started && action?.outgoing ? <Alert tone="success" dark={dark} title={w('webhookQueued')} /> :
           started ? <>
             <Alert tone="success" dark={dark} title={text('started')} />
             {action?.inline && <InlineForms dark={dark} csrfToken={csrfToken} root={started} close={close} />}
@@ -399,7 +442,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
                 onClick={() => submit.mutate(true)} />}
               {task.task?.decision !== 'approve' && <ButtonControl label={reject} appearance={{ ...input, tone: buttonTone(dark, 'red') }} disabled={pending || paused}
                 onClick={() => submit.mutate(false)} />}
-            </div> : <ButtonControl label={text(task ? 'answer' : validated ? 'start' : 'preview')}
+            </div> : <ButtonControl label={validated && action?.outgoing ? w('sendWebhook') : text(task ? 'answer' : validated ? 'start' : 'preview')}
               disabled={pending || invalidTargets || paused}
               appearance={main} onClick={() => submit.mutate(undefined)} />}
           </>}

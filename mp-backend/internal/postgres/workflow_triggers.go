@@ -22,6 +22,7 @@ func (t *recordTx) workflowTriggers(reads *pgx.Batch, objects, actions []string)
 	reads.Queue(activeProcesses+`
  WHERE v.definition->>'object'=ANY($1::text[]) AND (
     (v.definition->'trigger'->'events') ?| $2::text[]
+    OR (v.definition->'trigger') ? 'conditions'
     OR (v.definition->'trigger') ? 'dateField'
     OR (v.definition->>'object'='Task' AND (v.definition->'trigger') ? 'events'))
  ORDER BY v.key`, objects, actions).Query(func(rows pgx.Rows) error {
@@ -40,25 +41,50 @@ func (t *recordTx) workflowTriggers(reads *pgx.Batch, objects, actions []string)
 // Bind event filters to the ordinary query policy at publication. The actual
 // event is rechecked as its writer against the final transactional snapshot.
 func (t *recordTx) checkEventTrigger(d workflows.Definition) error {
-	tr := d.Trigger
-	if !tr.HasEventCriteria() && !slices.Contains(tr.Events, "purge") {
+	for _, condition := range d.Trigger.EventConditions() {
+		if err := t.checkEventCondition(d.Object, condition); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *recordTx) checkEventCondition(object string, tr workflows.EventCondition) error {
+	if !tr.HasEventCriteria() && !slices.Contains(tr.Events, "purge") && !slices.Contains(tr.Events, "assigned") {
 		return nil
 	}
-	if err := t.allow(d.Object, "read"); err != nil {
+	if err := t.allow(object, "read"); err != nil {
 		return err
 	}
-	access := t.decisions[d.Object]
+	access := t.decisions[object]
+	if slices.Contains(tr.Events, "assigned") {
+		field := access.AssigneeField()
+		if field == "" {
+			return &workflows.Issue{Input: "trigger.events"}
+		}
+		if !t.relationIdentityVisible(object, field, metadata.AnyScope) {
+			return records.ErrForbidden
+		}
+	}
 	if slices.Contains(tr.Events, "purge") && !access.Admin {
 		return records.ErrForbidden
 	}
 	for _, field := range append(slices.Clone(tr.Fields), tr.RelationKey) {
-		if field != "" && (!records.ReadableField(t.cat, t.actor, d.Object, field) || !access.Permits("read", metadata.AnyScope, field)) {
+		if field != "" && (!records.ReadableField(t.cat, t.actor, object, field) || !access.Permits("read", metadata.AnyScope, field)) {
 			return records.ErrForbidden
 		}
 	}
+	if len(tr.BeforeFilter) != 0 {
+		if _, err := t.workflowBeforePredicate(object, tr.BeforeFilter); err != nil {
+			if errors.Is(err, records.ErrInvalid) {
+				return &workflows.Issue{Input: "trigger.beforeFilter"}
+			}
+			return err
+		}
+	}
 	if len(tr.Filter) > 0 {
-		plan := t.baseSelection(d.Object)
-		if _, err := t.queryFilter(d.Object, tr.Filter, "", &plan); err != nil {
+		plan := t.baseSelection(object)
+		if _, err := t.queryFilter(object, tr.Filter, "", &plan); err != nil {
 			if errors.Is(err, records.ErrInvalid) {
 				return &workflows.Issue{Input: "trigger.filter"}
 			}
@@ -68,16 +94,18 @@ func (t *recordTx) checkEventTrigger(d workflows.Definition) error {
 	return nil
 }
 
-func (e *pendingChange) changedField(c *metadata.Catalog, field string) bool {
+func (t *recordTx) changedWorkflowField(e *pendingChange, field string, mask metadata.RowScopes) bool {
 	if _, changed := e.After.Links[field]; changed {
-		return true
+		return t.relationIdentityVisible(e.Object, field, mask)
 	}
-	_, typ, ok := c.RecordField(e.Object, field)
+	_, typ, ok := t.cat.RecordField(e.Object, field)
 	if !ok {
 		return false
 	}
 	for _, a := range typ.Attributes {
-		if _, changed := e.After.Columns[field+a.Suffix]; changed {
+		key := field + a.Suffix
+		if _, changed := e.After.Columns[key]; changed && t.cat.AttributeUse(e.Object, key).Visible &&
+			t.decisions[e.Object].PermitsValue("read", mask, field, key) {
 			return true
 		}
 	}
@@ -97,36 +125,60 @@ func changedLink(before, after []records.Ref, target string) bool {
 	return false
 }
 
+func unavailableEventCondition(err error) bool {
+	return errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) || errors.Is(err, records.ErrInvalid)
+}
+
 func (t *recordTx) matchesWorkflowEvent(e *pendingChange, tr workflows.Trigger) (bool, error) {
+	for _, condition := range tr.EventConditions() {
+		match, err := t.matchesEventCondition(e, condition)
+		// An inaccessible alternative cannot match or veto a different
+		// condition that the writer is allowed to inspect.
+		if unavailableEventCondition(err) {
+			continue
+		}
+		if err != nil || match {
+			return match, err
+		}
+	}
+	return false, nil
+}
+
+func (t *recordTx) matchesEventCondition(e *pendingChange, tr workflows.EventCondition) (bool, error) {
 	ordinary := slices.Contains(tr.Events, e.Action) || matchesTaskEvent(e, tr.Events)
 	add, remove := slices.Contains(tr.Events, "relate"), slices.Contains(tr.Events, "unrelate")
-	if !ordinary && (!add && !remove || len(e.After.Links) == 0) {
+	assign := slices.Contains(tr.Events, "assigned") && (e.Action == "create" || e.Action == "update")
+	if !ordinary && (!add && !remove && !assign || len(e.After.Links) == 0) {
 		return false, nil
 	}
 	if ordinary && !tr.HasEventCriteria() && e.Action != "purge" {
 		return true, nil
 	}
 	ref := records.Ref{Object: e.Object, ID: e.ID}
-	if err := t.checkAccess(ref, "read", tr.Fields); err != nil {
-		return false, err
+	if e.Action == "read" {
+		return t.matchesEventFilter(ref, tr, false)
 	}
 	if e.Action == "purge" {
+		if err := t.allow(e.Object, "read"); err != nil {
+			return false, err
+		}
 		return t.decisions[e.Object].Admin, nil
 	}
+	// Both link identity and individual attributes can have narrower grants
+	// than the field itself. Use the row's actual scope for these checks.
+	masks, err := t.readableTrackedRows(e.Object, []string{e.ID})
+	if err != nil || masks[e.ID] == 0 {
+		return false, err
+	}
+	mask := masks[e.ID]
 	if !ordinary {
 		matched := false
 		for field, after := range e.After.Links {
-			if tr.RelationKey != "" && tr.RelationKey != field || !records.ReadableField(t.cat, t.actor, e.Object, field) {
-				continue
-			}
 			before := e.Before.Links[field]
-			if add && changedLink(before, after, tr.TargetKey) || remove && changedLink(after, before, tr.TargetKey) {
-				if err := t.checkAccess(ref, "read", []string{field}); err != nil {
-					if errors.Is(err, records.ErrForbidden) {
-						continue
-					}
-					return false, err
-				}
+			assigned := assign && field == t.decisions[e.Object].AssigneeField() && len(after) > 0
+			linked := (tr.RelationKey == "" || tr.RelationKey == field) &&
+				(add && changedLink(before, after, tr.TargetKey) || remove && changedLink(after, before, tr.TargetKey))
+			if (assigned || linked) && t.relationIdentityVisible(e.Object, field, mask) {
 				matched = true
 				break
 			}
@@ -137,20 +189,27 @@ func (t *recordTx) matchesWorkflowEvent(e *pendingChange, tr workflows.Trigger) 
 	}
 	matches := 0
 	for _, field := range tr.Fields {
-		if !records.ReadableField(t.cat, t.actor, e.Object, field) {
+		if !records.ReadableField(t.cat, t.actor, e.Object, field) || !t.decisions[e.Object].Permits("read", mask, field) {
 			return false, nil
 		}
-		if e.changedField(t.cat, field) {
+		if t.changedWorkflowField(e, field, mask) {
 			matches++
 		}
 	}
 	if len(tr.Fields) > 0 && (matches == 0 || tr.FieldMode == "all" && matches != len(tr.Fields)) {
 		return false, nil
 	}
-	return t.matchesEventFilter(ref, tr, e.Action == "delete")
+	match, err := t.matchesEventFilter(ref, tr, e.Action == "delete")
+	if err != nil || !match || len(tr.BeforeFilter) == 0 {
+		return match, err
+	}
+	if e.Action != "update" {
+		return false, nil
+	}
+	return t.matchesWorkflowBefore(ref, e.Before, tr.BeforeFilter)
 }
 
-func (t *recordTx) matchesEventFilter(ref records.Ref, tr workflows.Trigger, trash bool) (bool, error) {
+func (t *recordTx) matchesEventFilter(ref records.Ref, tr workflows.EventCondition, trash bool) (bool, error) {
 	if len(tr.Filter) == 0 {
 		return true, nil
 	}
@@ -192,17 +251,16 @@ func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]pr
 	// The journal appends this same sorted batch. Keep definition order
 	// within each record and the event start ahead of a date occurrence.
 	for _, e := range batch {
-		var current *records.Row
 		for _, d := range defs[e.Object] {
-			event, err := t.matchesWorkflowEvent(e, d.Trigger)
-			// A writer who cannot inspect a field used by a trigger must
-			// neither infer its value nor lose their authorized mutation.
-			if err != nil && !errors.Is(err, records.ErrForbidden) && !errors.Is(err, records.ErrNotFound) && !errors.Is(err, records.ErrInvalid) {
-				return nil, err
+			var event bool
+			if !slices.Contains(e.pipelineStarts, d.Key) {
+				var err error
+				event, err = t.matchesWorkflowEvent(e, d.Trigger)
+				if err != nil {
+					return nil, err
+				}
 			}
-			field := d.Trigger.DateField
-			_, changed := e.After.Columns[field]
-			reschedule := field != "" && (changed || e.Action != "update")
+			reschedule := e.dateChanged(d.Trigger.DateField)
 			if !event && !reschedule {
 				continue
 			}
@@ -238,26 +296,12 @@ func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]pr
        AND frame->'context.id'->>'Data'=$2`, d.Key, e.ID); err != nil {
 				return nil, err
 			}
-			if e.Action == "delete" || e.Action == "purge" {
-				continue
-			}
-			// Every date trigger uses the same authorized final row.
-			if current == nil {
-				row, err := t.read(records.Ref{Object: e.Object, ID: e.ID})
-				if errors.Is(err, records.ErrNotFound) || errors.Is(err, records.ErrForbidden) {
-					row = records.Row{}
-				} else if err != nil {
-					return nil, err
-				}
-				current = &row
-			}
-			when, _ := current.Values[field].(string)
-			if when == "" {
-				continue
-			}
-			due, err := d.Trigger.Due(when)
+			due, err := t.triggerDate(e, d.Trigger)
 			if err != nil {
-				return nil, records.ErrInvalid
+				return nil, err
+			}
+			if due.IsZero() {
+				continue
 			}
 			if err := start("date", due); err != nil {
 				return nil, err
@@ -265,4 +309,35 @@ func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]pr
 		}
 	}
 	return links, nil
+}
+
+func (e *pendingChange) dateChanged(field string) bool {
+	_, changed := e.After.Columns[field]
+	return field != "" && (changed || e.Action != "update")
+}
+
+// Reuse the final authorized projection for all date triggers of this record.
+// A removed or inaccessible appointment retires its old occurrence.
+func (t *recordTx) triggerDate(e *pendingChange, tr workflows.Trigger) (time.Time, error) {
+	if e.Action == "delete" || e.Action == "purge" {
+		return time.Time{}, nil
+	}
+	if e.dateRow == nil {
+		row, err := t.read(records.Ref{Object: e.Object, ID: e.ID})
+		if errors.Is(err, records.ErrNotFound) || errors.Is(err, records.ErrForbidden) {
+			row = records.Row{}
+		} else if err != nil {
+			return time.Time{}, err
+		}
+		e.dateRow = &row
+	}
+	when, _ := e.dateRow.Values[tr.DateField].(string)
+	if when == "" {
+		return time.Time{}, nil
+	}
+	due, err := tr.Due(when)
+	if err != nil {
+		return time.Time{}, records.ErrInvalid
+	}
+	return due, nil
 }

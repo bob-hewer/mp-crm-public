@@ -372,3 +372,40 @@ func TestRecordScheduleBindings(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalSearchFields(t *testing.T) {
+	load := func(fields string) (*Catalog, error) {
+		return Load(resources.Factory(), sourceFiles(map[string]string{
+			"definition/objects/Contact.json": `{"fields":{
+				"note":{"type":"rich_text"},"memo":{"type":"short_text"},"description":{"type":"long_text"},
+				"phone":{"type":"phone"},"mail":{"type":"email"},"site":{"type":"url"},
+				"phones":{"type":"multi_phone"},"mails":{"type":"multi_email"},"sites":{"type":"multi_url"},
+				"office":{"type":"contact"},"contacts":{"type":"multi_contact"},"code":{"type":"auto_number"},
+				"price":{"type":"currency"},"old":{"type":"short_text","settings":{"archived":true}},
+				"internal":{"type":"short_text","settings":{"hidden":true}},
+				"disabled":{"type":"short_text","settings":{"query":{"search":false}}}
+			},"settings":{"searchFields":` + fields + `}}`,
+		}))
+	}
+	for _, invalid := range []string{`"memo"`, `["name"]`, `["note","note"]`, `["absent"]`, `["price"]`, `["old"]`, `["internal"]`, `["disabled"]`} {
+		if _, err := load(invalid); err == nil {
+			t.Fatalf("accepted search fields %s", invalid)
+		}
+	}
+	for _, fields := range []string{`[]`, `["note","description","memo","code","phone","mail","site","phones","mails","sites","office","contacts"]`} {
+		c, err := load(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for object, want := range map[string][]string{
+			"Contact": {"code", "contacts", "description", "mail", "mails", "memo", "note", "office", "phone", "phones", "site", "sites"},
+			"Task":    {"description", "importedLocationObject", "outcome", "repeatZone"},
+		} {
+			settings, _ := c.AvailableObjectSettings(object)
+			s := settings["searchFields"]
+			if s.Kind != "textList" || !slices.Equal(s.Choices, want) {
+				t.Fatalf("wrong search fields for %s: %+v", object, s)
+			}
+		}
+	}
+}

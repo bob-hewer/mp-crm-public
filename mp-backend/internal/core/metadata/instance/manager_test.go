@@ -126,7 +126,7 @@ func TestTaskFieldScopeManager(t *testing.T) {
 			t.Fatal("accepted invalid task scope", invalid)
 		}
 	}
-	doc := json.RawMessage(`{"fields":{"name":{"type":"integer"},"note":{"type":"short_text"}},"settings":{"taskFieldScopes":{"note":"inbox"},"openCard":"dialog"}}`)
+	doc := json.RawMessage(`{"fields":{"name":{"type":"integer"},"note":{"type":"short_text"}},"settings":{"taskFieldScopes":{"note":"inbox"},"openCard":"dialog","createCalendarCard":"panel","openBoardCard":"panel"}}`)
 	revision, err := f.service.SubmitAs(ctx, actor, f.base, map[string]json.RawMessage{"Task": doc})
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +139,9 @@ func TestTaskFieldScopeManager(t *testing.T) {
 	want := map[string]string{
 		"/settings/openCard": `"dialog"`, "/settings/createCard": "",
 		"/settings/openRelatedCard": "", "/settings/createRelatedCard": "",
-		"/settings/taskFieldScopes": `{"note":"inbox"}`,
+		"/settings/openCalendarCard": "", "/settings/createCalendarCard": `"panel"`,
+		"/settings/openBoardCard": `"panel"`, "/settings/createBoardCard": "",
+		"/settings/taskFieldScopes": `{"note":"inbox"}`, "/settings/searchFields": "",
 	}
 	for _, prop := range item.Properties {
 		value, found := want[prop.Path]

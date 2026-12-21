@@ -27,16 +27,22 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		}
 		query := records.Query{
 			Fields: q.Fields, RelatedFields: q.RelatedFields,
+			IncludeAvatar: q.IncludeAvatar, IncludeCover: q.IncludeCover,
 			Limit: q.Limit, LiveOffset: q.Offset, IncludeTotal: q.IncludeTotal,
 		}
 		plan, err := t.querySelection("Task", &query)
 		if err != nil {
 			return err
 		}
-		plan.skipHints = true
+		// Project the same field hints as a live CRM list without returning
+		// the extra attributes needed to evaluate a visibility rule.
+		t.enableLiveRules("Task", &plan)
 		var required []string
 		switch q.Scope {
-		case "inbox", "digest", "mine", "unassigned":
+		case "inbox":
+			required = []string{"listId"}
+			plan.from += " AND o." + attr("listId") + " IS NULL AND " + t.excludeTaskCRMBranches("")
+		case "digest", "mine", "unassigned":
 			required = []string{"assigneeId"}
 			if q.Scope == "unassigned" {
 				plan.from += " AND o." + attr("assigneeId") + " IS NULL"
@@ -63,6 +69,25 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 			}
 			required = []string{field}
 			plan.from += " AND o." + attr(field) + "=" + addArg(&plan.args, q.ID)
+		case "openChildren", "openPredecessors":
+			// These are navigation targets, never proof that a transition is
+			// allowed. The graph validator also sees inaccessible blockers.
+			relation, inverse := "subtasksIds", "parentTaskId"
+			if q.Scope == "openPredecessors" {
+				relation, inverse = "predecessorsIds", "successorsIds"
+			}
+			if err := t.planningRead("Task", []string{q.ID}, relation); err != nil {
+				return err
+			}
+			required = []string{inverse, "status"}
+			plan.from += " AND o." + attr("status") + " NOT IN ('completed','cancelled')"
+			source := addArg(&plan.args, q.ID)
+			if q.Scope == "openChildren" {
+				plan.from += " AND o." + attr("parentTaskId") + "=" + source
+			} else {
+				plan.from += " AND EXISTS (SELECT FROM " + edgeTable("Task", "predecessors") +
+					" e WHERE e.source_id=" + source + " AND e.target_id=o.id)"
+			}
 		case "crm":
 			if err := t.scopeCRMTasks(&plan, q.Object); err != nil {
 				return err
@@ -150,15 +175,21 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		if t.decisions["Task"].PermitsValue("read", metadata.ScopeAll, "position", "position") {
 			query.Sort = []records.QuerySort{{Field: "position"}}
 		}
-		result, err := t.pageFromSelection("Task", query, plan)
-		if err != nil {
-			return err
+		if q.GroupBy != "" {
+			if err := t.taskBoardPage(q, query, plan, &page); err != nil {
+				return err
+			}
+		} else {
+			result, err := t.pageFromSelection("Task", query, plan)
+			if err != nil {
+				return err
+			}
+			if result.NextCursor != "" {
+				next := q.Offset + len(result.Items)
+				page.NextOffset = &next
+			}
+			page.Items, page.Total = result.Items, result.Total
 		}
-		if result.NextCursor != "" {
-			next := q.Offset + len(result.Items)
-			page.NextOffset = &next
-		}
-		page.Items, page.Total = result.Items, result.Total
 		var assigned []string
 		for _, row := range page.Items {
 			if row.Values["assigneeId"] == p.SubjectID {

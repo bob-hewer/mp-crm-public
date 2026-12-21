@@ -4,7 +4,7 @@ Choose the owner of a change before editing a file or sending a command. An inst
 
 | Change | Owner and publication boundary |
 | --- | --- |
-| Database, Redis, HTTP origin, limits and process paths | The [configuration loader](../../mp-backend/internal/config) reads [environment settings](../../mp-backend/README.md#server-configuration-and-http) at startup. Restart the daemon for changed settings. Leaving maintenance reuses the loaded settings. |
+| Database, Redis, HTTP origin, limits and process paths | The [configuration loader](../../mp-backend/internal/config) reads [environment settings](../../mp-backend/README.md#server-configuration-and-http) at startup. Restart the daemon after operator changes. [Administration → System](../ARCHITECTURE.md#installation-variables) checks application replacements and restarts services as needed. Leaving maintenance reuses the loaded settings. |
 | Objects, fields, option catalogs, indexes, relation endpoints and pipelines | [Factory metadata and installation sources](GO_METADATA.md#definitions) compile to the accepted CRM catalog. [Factory protection](GO_METADATA.md#factory-protection) limits installation overrides. |
 | Object policies and role grants | [Access policy authoring](ACL.md) uses the metadata publisher. Live memberships and the principal remain part of the authorization decision. |
 | Shared editor layouts and saved criteria | [Layouts](LAYOUTS.md) and [record views](RECORD_VIEWS.md) have distinct endpoints, version checks and audiences. |

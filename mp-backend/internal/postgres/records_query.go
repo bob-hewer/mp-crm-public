@@ -56,6 +56,9 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 	if err != nil {
 		return records.QueryPage{}, err
 	}
+	if q.LiveList {
+		t.enableLiveRules(object, &plan)
+	}
 	return t.pageFromSelection(object, q, plan)
 }
 
@@ -403,10 +406,18 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 }
 
 func (t *recordTx) matchTitle(object, search string, plan *selection) (string, error) {
+	title, predicate, err := t.titleMatch(object, search, plan)
+	if err == nil {
+		plan.from += " AND " + predicate
+	}
+	return title, err
+}
+
+func (t *recordTx) titleMatch(object, search string, plan *selection) (string, string, error) {
 	var field string
 	obj := t.defs.Objects[object]
 	if json.Unmarshal(obj.Settings["titleField"], &field) != nil || !expressions.QueryEnabled(obj.Fields[field], "search") {
-		return "", records.ErrInvalid
+		return "", "", records.ErrInvalid
 	}
 	for _, a := range t.cat.Attributes(object) {
 		if a.Field != field || a.Kind != "text" || a.Storage != "column" {
@@ -414,12 +425,12 @@ func (t *recordTx) matchTitle(object, search string, plan *selection) (string, e
 		}
 		guard, err := t.queryVisibility(object, a, &plan.args)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		plan.from += " AND (" + guard + ") AND strpos(" + lowerQueryText("o."+attr(a.Key)) + ", " + lowerQueryText(addArg(&plan.args, search)) + ") > 0"
-		return field, nil
+		match := "strpos(" + lowerQueryText("o."+attr(a.Key)) + ", " + lowerQueryText(addArg(&plan.args, search)) + ") > 0"
+		return field, guarded(guard, match), nil
 	}
-	return "", records.ErrInvalid
+	return "", "", records.ErrInvalid
 }
 
 func (t *recordTx) readableTitle(object string) string {
@@ -455,7 +466,8 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 		q.Limit = records.DefaultPageSize
 	}
 	if q.Limit < 1 || q.Limit > records.MaxRequestRecords ||
-		q.Tag == "" && (!validSearch(q.Search) || q.Cursor != "") ||
+		!q.ValidPage(p.KeyID == "") ||
+		q.Tag == "" && !validSearch(q.Search) ||
 		q.Tag != "" && (q.Search != "" || !records.ValidSearchTag(q.Tag, p.KeyID != "")) {
 		return records.SearchPage{}, records.ErrInvalid
 	}
@@ -467,7 +479,9 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 		limit := q.Limit
 		var order queryOrder
 		var after queryPosition
-		if q.Tag != "" {
+		if q.Group != "" {
+			page.Totals = &records.SearchTotals{}
+		} else if q.Tag != "" {
 			// Look ahead across object boundaries to avoid a spurious final page.
 			limit++
 			shape := q
@@ -483,13 +497,15 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			}
 		}
 		remaining := queryPageBytes
+		offset := int64(q.Offset)
 		var filesReadable *bool // One file permission check across all searched objects.
-		for _, object := range slices.Sorted(t.cat.RecordObjects()) {
+		for _, pass := range t.searchPasses(q) {
+			object := pass.object
 			use := t.cat.ObjectUse(object)
-			if object < after.Object || !use.Visible {
+			if object < after.Object || !use.Visible || q.Object != "" && q.Object != object && object != "Task" {
 				continue
 			}
-			// Tags span dedicated workspaces on both transports. Browser title
+			// Tags span dedicated workspaces on both transports. Browser text
 			// search also includes tasks, while v1 excludes all service objects.
 			if use.ServiceOnly && q.Tag == "" && (object != "Task" || p.KeyID != "") {
 				continue
@@ -510,8 +526,10 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			var title string
 			if q.Tag != "" {
 				title, err = t.matchTag(object, q.Tag, &plan)
+			} else if len(pass.fields) > 0 {
+				title, err = t.matchContent(object, q, pass.fields, &plan)
 			} else {
-				title, err = t.matchTitle(object, q.Search, &plan)
+				title, err = t.matchTitle(object, t.globalTitleTerm(object, q), &plan)
 			}
 			if errors.Is(err, records.ErrInvalid) {
 				continue
@@ -523,26 +541,63 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 			if title != "" {
 				plan.fields[title] = true
 			}
+			if page.Totals != nil {
+				// Count using the exact predicate used for projection, before the
+				// page boundary, including scopes on the matching attribute.
+				var count int64
+				if err := t.QueryRow(ctx, "SELECT count(*)"+plan.tables+plan.from, plan.args...).Scan(&count); err != nil {
+					return err
+				}
+				group := "records"
+				if object == "Task" {
+					group = "tasks"
+					page.Totals.Tasks += count
+				} else {
+					page.Totals.Records += count
+				}
+				if q.Group != "all" && q.Group != group || len(page.Items) == limit || remaining == 0 {
+					continue
+				}
+				if count <= offset {
+					offset -= count
+					continue
+				}
+				if q.Group != "all" {
+					plan.fields["updatedAt"] = true
+				}
+			}
 			if object == after.Object {
 				plan.from += " AND o.id > " + addArg(&plan.args, after.ID)
 			}
 			plan.from += " ORDER BY o.id LIMIT " + addArg(&plan.args, limit-len(page.Items))
+			if offset > 0 {
+				plan.from += " OFFSET " + addArg(&plan.args, offset)
+				offset = 0
+			}
 			plan.filesReadable = filesReadable
 			rows, err := t.loadSelection(object, &plan, false)
 			filesReadable = plan.filesReadable
 			if err != nil {
 				return err
 			}
-			for _, row := range rows {
+			for i, row := range rows {
 				item := records.SearchItem{Object: object, Row: row}
+				if len(pass.fields) > 0 {
+					item.Snippet = &plan.snippets[i]
+				}
 				data, err := json.Marshal(item)
 				if err != nil {
 					return err
 				}
-				if q.Tag != "" && len(page.Items) > 0 && (len(page.Items) == q.Limit || len(data) > remaining) {
+				if q.Tag != "" && page.Totals == nil && len(page.Items) > 0 && (len(page.Items) == q.Limit || len(data) > remaining) {
 					last := page.Items[len(page.Items)-1]
 					page.NextCursor, err = order.encode(queryPosition{Object: last.Object, ID: last.Row.ID})
 					return err
+				}
+				if page.Totals != nil && len(page.Items) > 0 && len(data) > remaining {
+					// Keep counting later objects even when this page is full.
+					remaining = 0
+					break
 				}
 				remaining -= len(data)
 				if remaining < 0 {
@@ -550,7 +605,7 @@ func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q record
 				}
 				page.Items = append(page.Items, item)
 			}
-			if len(page.Items) == limit {
+			if page.Totals == nil && len(page.Items) == limit {
 				break
 			}
 		}

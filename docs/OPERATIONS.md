@@ -2,7 +2,7 @@
 
 ## Installation and topology
 
-The [application archive](../deploy/INSTALL.md#install-the-application-archive) contains a separate [production Compose file](../deploy/go-production/compose.yaml). Its `proxy` serves the compiled client and forwards the API to `server`. Only the loopback proxy port is published. The [production data directories](../deploy/INSTALL.md#install-the-application-archive) belong to one installation. Older packages can [move their named volumes](../deploy/INSTALL.md#move-existing-docker-volumes-into-data) separately from image updates. The [interactive installer](../deploy/INSTALL.md#interactive-installation) prepares the environment and Compose file. Starting Compose directly also runs the one-shot `install` service. It initializes the application before the proxy starts. Check `docker compose ps -a` for exit code 0 and `docker compose logs install server` for errors. The [backup procedure](#backup-and-recovery) excludes file storage contents, which require an independent copy. Follow the [alpha.5 upgrade procedure](../deploy/INSTALL.md#update-to-alpha5) when updating from alpha.3 or alpha.4. The [reversible image change](../deploy/INSTALL.md#update-from-alpha3) applies only between those earlier versions. Backups must be scheduled separately.
+The [application archive](../deploy/INSTALL.md#install-the-application-archive) contains a separate [production Compose file](../deploy/go-production/compose.yaml). Its `proxy` serves the compiled client and forwards the API to `server`. Only the loopback proxy port is published. The [production data directories](../deploy/INSTALL.md#install-the-application-archive) belong to one installation. Older packages can [move their named volumes](../deploy/INSTALL.md#move-existing-docker-volumes-into-data) separately from image updates. The [interactive installer](../deploy/INSTALL.md#interactive-installation) prepares the environment and Compose file. Starting Compose directly also runs the one-shot `install` service. It initializes the application before the proxy starts. Check `docker compose ps -a` for exit code 0 and `docker compose logs install server` for errors. The [backup procedure](#backup-and-recovery) excludes file storage contents, which require an independent copy. Check the [supported upgrade and recovery paths](#updating-and-rolling-back) before changing images. Backups must be scheduled separately.
 
 ### Development topology
 
@@ -57,6 +57,8 @@ docker compose exec -T server mpcrm jobs status
 
 A failed service probe exits nonzero. A failed application healthcheck is expected during maintenance or before migration. Never remove state markers or initialize replacement volumes to clear an error. After correcting the cause and resuming service, rerun `bash scripts/dev/test-up.sh` if installation was interrupted.
 
+For [changes that restart CRM](ARCHITECTURE.md#installation-variables), keep the settings tab open. If the API remains offline, run `docker compose exec -T server mpcrm --output ndjson status`. Check the [application state](architecture/GO_CLI.md#application-states), restart result and any recovery failure. For `start_pending`, restore the missing service or resource, then run `docker compose exec -T server mpcrm maintenance leave`. A lost browser connection alone requires no restart. Never restore or activate `settings/trial`.
+
 ### Inspecting resource use
 
 From the checkout and environment of the running project, use `docker compose stats --no-stream` for one sample, or `docker compose stats` for a continuous view. Check the names against `docker compose ps`. The installer normally exits and consumes no memory after setup. In development the `web` service runs Vite and the `server` image includes the Go toolchain. A standalone preview has a compiled server and no frontend service.
@@ -69,6 +71,12 @@ The [development proxy](../deploy/go-dev/Caddyfile) listens over HTTP. Compose p
 
 The Go listener uses port 3200 inside the container. Native HTTP defaults to disabled and uses `127.0.0.1:3200` when enabled with the default host. Compose sets `HTTP_TRUSTED_PROXY=proxy` and Caddy replaces incoming forwarded client addresses. For a separate proxy, configure only the immediate trusted peer and ensure that it supplies the verified client address. Keep the backend and control socket private. See the [service settings](../mp-backend/README.md#environment-variables).
 
+Before changing `HTTP_TRUSTED_ORIGIN` in **Administration → System → Environment variables**, prepare the new public route to this installation, including TLS if needed. Preserve the public `Host` header and any non-default port. Keep the previous route available for progress and recovery. Check that the client opens on the new route. CRM only changes its trusted browser origin. It leaves the installation file, published ports and proxy configuration untouched.
+
+Enter the full origin without a trailing slash or path, or select **Use original source**. Select **Save**. If the effective address changes, ordinary API traffic and workers pause until confirmation. Check the destination, follow the link and sign in with an administrator account. Even a return to a previously used address requires a fresh sign-in. The new session opens **Environment variables** with the accepted settings.
+
+If the tab closes, check [`mpcrm status`](architecture/GO_CLI.md#status). In `awaiting_address_login`, open `settingsLoginOrigin` and sign in. There is no automatic timeout. To abandon an unconfirmed address when the route cannot be used, restart the daemon. It starts the accepted version and reports the attempt as `interrupted`. An interrupted attempt restores the previous CRM settings, including any connection changes saved with the address.
+
 ## External services
 
 ### PostgreSQL
@@ -77,7 +85,15 @@ The development service initializes `DB_NAME` with `DB_USER` as its owner on an 
 
 ### Redis
 
-The bundled service authenticates with `REDIS_PASSWORD` and uses append-only persistence with an every-second sync policy. The default internal port is 6379. Use `docker compose port redis 6379` to find the loopback mapping. Redis contains draft data in addition to reconstructible caches. Preserve its data as part of the installation. For separate service endpoints, use the [native or preview settings](../mp-backend/README.md#environment-variables). The root development project starts its own services and depends on their healthchecks.
+The bundled service authenticates with `REDIS_PASSWORD` and uses append-only persistence with an every-second sync policy. The default internal port is 6379. Use `docker compose port redis 6379` to find the loopback mapping. Redis contains draft data in addition to reconstructible caches. Preserve its data as part of the installation.
+
+### Changing data connections
+
+Prepare the target services on a trusted network reachable from the CRM server. PostgreSQL must have compatible metadata and schema, the same [session guard](ARCHITECTURE.md#durable-browser-sessions) and the current administrator session and permissions. Check data currency and coordinate independent writers before switching. Preserve Redis drafts separately. The draft namespace includes the PostgreSQL host, port and database name, so changing any of these can make earlier drafts unavailable.
+
+Under **Administration → System → Environment variables**, enter only the [connection settings](../mp-backend/README.md#environment-variables) that should change. A new host will receive the credentials selected for that service. Use a replacement password if the target requires it. Select **Save** and wait for the result. The check and restart use the entire proposed configuration. CRM never copies data or changes service accounts or passwords. A failed launch restores the previous settings. Keep both services available until the result is confirmed.
+
+Check `mpcrm status`, `mpcrm postgres status` and `mpcrm redis status` in the server container. Compose still starts and checks its bundled services. Their health indicators describe only those containers. The daemon and the installer use the accepted endpoints. Older Compose files can still require healthy bundled services at startup. Keep their local volumes intact.
 
 ### Attachment storage
 
@@ -89,31 +105,40 @@ The [host CLI](../deploy/go-backup.py) captures one Go Compose installation. **I
 
 ### Create and verify a backup
 
-Use Linux or WSL with Python 3.10+, Bash and access to the local Docker Engine and Compose. Run the commands from the checkout or the unpacked executable archive. Keep the helper scripts in their original relative locations. The CRM containers need no access to the Docker socket. Use a private, trusted directory outside the installation on a filesystem with enough space for uncompressed copies and temporary recovery volumes.
+Use Linux or WSL with Python 3.10+, Bash and access to the local Docker Engine and Compose. Run the commands from the current checkout or the unpacked deployment or executable archive. For the alpha.5 upgrade and subsequent backups, use the alpha.5 version of `deploy/go-backup.py`. Keep the helper scripts in their original relative locations. The CRM containers need no access to the Docker socket. Use a private, trusted directory outside the installation on a filesystem with enough space for uncompressed copies and temporary recovery volumes.
 
-Use the standard [production](../deploy/go-production/compose.yaml), development or [Go preview](../scripts/ci/go-production.compose.yaml) layout with dedicated PostgreSQL 19 and Redis 8 services. The tool supports production data directories and older project-owned volumes. The tool rejects external databases and unsupported installation paths. Do not share either data service. Exclude independent writers, filesystem edits and competing operator commands throughout capture. Schedule downtime for application traffic, workers and both database services. Keep the exact server, PostgreSQL and Redis images available locally by image ID for verification and recovery.
+Use the standard [production](../deploy/go-production/compose.yaml), development or [Go preview](../scripts/ci/go-production.compose.yaml) layout with dedicated PostgreSQL 19 and Redis 8 services. The tool supports production data directories and older project-owned volumes. The tool rejects external databases and unsupported installation paths. It checks the [daemon’s active selection](architecture/GO_CLI.md#status) before maintenance and again before copying. If either endpoint or the database name differs from the dedicated services, arrange a separate backup of the selected PostgreSQL and Redis data. This also applies to custom aliases. Do not share either data service. Exclude independent writers, filesystem edits and competing operator commands throughout capture. Schedule downtime for application traffic, workers and both database services. Keep the exact server, PostgreSQL and Redis images available locally by image ID for verification and recovery.
 
 ```sh
-python3 -I deploy/go-backup.py create --project my-crm /private/backup-001
-python3 -I deploy/go-backup.py verify /private/backup-001
+python3 -I deploy/go-backup.py create --project my-crm /private/backup-001 --secrets /vault/keys-001
+python3 -I deploy/go-backup.py verify /private/backup-001 --secrets /vault/keys-001
 ```
 
 Choose a **new path** for each backup. The command enters maintenance, stops the two data services, copies their physical files and selected private state, then restarts the services. A source previously in maintenance remains paused. A ready source resumes before the recovery drill. If interrupted, check the source containers and `mpcrm status` before retrying. Start any stopped database service first and resolve startup errors before resuming the source. Never rely on a partial directory or a failed command as evidence of recoverability.
 
 The private directory contains a versioned manifest, SHA-256 checksums, database archives and the following installation state.
 
-- PostgreSQL keeps its original object identifiers, installation identity, record and relation data, queues, workflow waits, history, file references and access rules. Restoring a logical dump with new table OIDs is unsupported.
+- PostgreSQL keeps its original object identifiers, installation identity, record and relation data, queues, workflow waits, named actions, accepted launch settings, history, file references and access rules. Restoring a logical dump with new table OIDs is unsupported.
 - Redis keeps its persistent dataset, including draft data and command receipts. The restored database hostname, port and name preserve the [draft namespace](../mp-backend/internal/redis/draft_store.go). Original expiration deadlines continue to apply.
 - The state archive preserves installation and maintenance markers, session identity, credential encryption keys, volume binding and the published installation files. Development installations also include the revision history and a separate archive for `custom/metadata`.
-- The manifest records image IDs, catalog revision and CRM service settings, **including passwords**. The backup and restored Compose configuration contain unencrypted secrets. Restrict access and use encrypted storage and transport. SHA-256 detects accidental damage. Restore only trusted copies.
+- For [installation variable replacements](ARCHITECTURE.md#installation-variables), the daemon produces an encrypted `settings/accepted` with the current accepted revision. The archive omits `settings/trial`, restart outcomes and the separate settings key. Wait for any change in progress to finish before starting maintenance.
+- The manifest records image IDs, catalog revision and selected CRM process inputs, including the original workflow origins and OAuth client IDs. Resetting a restored override returns to its original input. Host deployment settings and the original `.env` require independent preservation.
+
+#### Preserve the settings key separately
+
+Use `--secrets` with a **new, separate directory** outside the installation and backup. The CLI requires it when a saved settings file exists, including after a reset, or the server environment supplies a nonempty OAuth secret. It writes the original `settings-key/key` for the encrypted settings and an `environment.json` for the database passwords and any OAuth secrets supplied by the process. Restrict each directory to mode `0700` and each file to `0600`. Keep these files in separate protected storage and retain the pairing with the backup.
+
+For installations without either condition, omitting `--secrets` preserves the original single-directory format **with database passwords in the manifest**. Older backups still use the original commands without this option. A restored Compose file also contains unencrypted process credentials. Protect all directories with encrypted storage and transport. SHA-256 detects accidental damage. Restore only trusted copies.
 
 Both `create` and `verify` check integrity and actually restore to fresh temporary volumes on an isolated internal network with no published ports. The check confirms the saved maintenance pause, PostgreSQL publication revision, authenticated Redis connectivity and `mpcrm migrate status`. No application workers or external file providers are activated. The temporary project and its volumes are removed after the check. Success does not establish that independent provider contents are available or that every business operation will succeed.
 
 ### Recover to a new installation
 
 ```sh
-python3 -I deploy/go-backup.py restore /private/backup-001 /private/recovery-001
+python3 -I deploy/go-backup.py restore /private/backup-001 /private/recovery-001 --secrets /vault/keys-001
 ```
+
+First retrieve the matching [private directory](#preserve-the-settings-key-separately) if one was created. Pass it unchanged to both `verify` and `restore`. Missing, exposed or mismatched files stop recovery before a project is created. Restore the original files or correct their permissions and repeat verification. A new key cannot decrypt the accepted settings. The CLI installs the key under the private state directory with daemon ownership and mode `0600` before starting CRM. The paused daemon authenticates the settings and the CLI checks the accepted revision and absence of a pending restart.
 
 The target directory must not exist. Recovery uses the same checks and images, preserves the successful project and prints its generated name. The new directory contains its own Compose configuration. A backup from a production installation using local directories restores to its own `data/` tree with an empty `storage/` directory. Backups from volume-based installations restore to dedicated volumes. No existing instance is overwritten. On failure the tool attempts to remove the new containers and volumes. Check the reported error before using a new target path.
 
@@ -129,7 +154,7 @@ docker compose exec -T server mpcrm redis status
 docker compose exec -T server mpcrm storage status
 ```
 
-Verify sign-in, permissions, representative records, files, drafts that should still be valid and worker health. Check a controlled write and read it back.
+Verify sign-in, permissions, representative records, files, drafts that should still be valid and worker health. Compare **System → Environment variables** with the expected sources, accepted values and credential presence. Check a controlled write and read it back.
 
 If IAM reports lost or replaced session storage, keep the recovery marker and follow [session storage recovery](../mp-backend/README.md#session-storage-recovery). Restoring the original store after confirmed loss revokes pre-incident sessions. A fresh empty database or a deleted marker cannot recover them.
 
@@ -139,6 +164,14 @@ For cache maintenance outside a backup, enter maintenance, run `docker compose e
 
 ## Updating and rolling back
 
+For production installations, follow the [alpha.5 upgrade instructions](../deploy/INSTALL.md#update-to-alpha5). The [installation migration](RELEASING.md#application-image-and-deployment-archive) is one-way. Returning to alpha.3 or alpha.4 requires [recovery from the pre-upgrade backup](#recover-to-a-new-installation) and independent restoration of matching file stores. Only the [alpha.3 to alpha.4 transition](../deploy/INSTALL.md#update-from-alpha3) supports changing the image back while retaining later data.
+
 For a development rebuild use `bash scripts/dev/test-up.sh --build` with the original project and data. A container restart alone reuses its image. The installer distinguishes an unchanged revision from a new build and refuses a return to a previously installed revision. Replacement may already have stopped the previous server when installation fails. Inspect the failed stage and correct the cause before retrying.
 
 For the backend-only preview follow [manual installation](../deploy/INSTALL.md). Migrations run explicitly through the CLI. The development installer and the preview provide no automatic rollback or supported cross-version upgrade matrix. Keep verified backups before changing persistent state. See [migration compatibility](RELEASING.md#migrations-and-version-compatibility) for the public release requirements.
+
+The first update with [global search fields](architecture/GO_METADATA.md#global-search-fields) adds the registered `mpcrm_records.search_documents` table during [database migration](#installation-diagnostics). Include it in database backups. Additional search fields start empty. Selecting a formatted field prepares text for existing records during publication. Allow time for this operation on large objects. If verification reports a replaced search table, restore a verified backup. The [Task policy](architecture/GO_METADATA.md#factory-protection) now permits configuring search fields and opening cards from calendars and boards while retaining its system field protections.
+
+The first update with [named workflow actions](architecture/GO_WORKFLOWS.md#named-actions) requires a [database migration](#installation-diagnostics). Take a [verified backup](#backup-and-recovery) first. The migration adds the action store and space for accepted launch settings. Each action references exactly one workflow or [outgoing rule](architecture/GO_WEBHOOKS.md#named-actions). The registered `mpcrm_records.outgoing_launches` table keeps webhook receipts and input snapshots for pending jobs and replay, including receipts for removed rules. Keep it with the action store and queue during recovery. Existing subscriptions retain their own delivery settings. Existing workflow versions, unfinished drafts and queued runs remain in place. Embedded commands keep their workflow key until first saved separately, so the new action table can be empty. Earlier receipts resolve against the original published version. No republication or import is needed. Confirm the existing commands in **Workflow actions** and check the launch catalog for each configured client. An older backend ignores independent settings and can expose the original embedded placements again. Reconcile any later changes separately during recovery.
+
+The [storage migration](architecture/GO_STORAGE.md#storage-provider-sign-in) keeps existing destinations and assignments. Verify access to both current storage and earlier file locations. Confirm the effective OAuth client and workflow origins in **System → Environment variables**. [Settings saved in CRM](ARCHITECTURE.md#installation-variables) override the original inputs without changing `.env`. Preserve the [matching settings key and credentials](#preserve-the-settings-key-separately) separately on each subsequent backup.

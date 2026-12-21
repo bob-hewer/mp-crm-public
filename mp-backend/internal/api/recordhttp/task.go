@@ -22,6 +22,7 @@ func matchTasks(op string) (Route, bool) {
 func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 	var q tasks.Query
 	if !viewText(body, "scope", &q.Scope) || !optionalText(body, "object", &q.Object) || !optionalText(body, "id", &q.ID) ||
+		!optionalText(body, "groupBy", &q.GroupBy) || !optionalText(body, "column", &q.Column) ||
 		!optionalText(body, "boardId", &q.BoardID) || !optionalText(body, "timeZone", &q.TimeZone) ||
 		!optionalText(body, "weekStart", &q.WeekStart) || !optionalText(body, "from", &q.From) || !optionalText(body, "to", &q.To) {
 		return q, records.ErrInvalid
@@ -39,14 +40,19 @@ func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 			}
 			continue
 		}
-		if key == "includeTotal" || key == "deadlineWeek" {
+		if key == "includeTotal" || key == "deadlineWeek" || key == "includeAvatar" || key == "includeCover" {
 			include, ok := v.(bool)
 			if !ok {
 				return q, records.ErrInvalid
 			}
-			if key == "deadlineWeek" {
+			switch key {
+			case "deadlineWeek":
 				q.DeadlineWeek = include
-			} else {
+			case "includeAvatar":
+				q.IncludeAvatar = &include
+			case "includeCover":
+				q.IncludeCover = include
+			default:
 				q.IncludeTotal = include
 			}
 			continue

@@ -1,10 +1,18 @@
 package workflows
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
@@ -12,37 +20,154 @@ const (
 	MaxHTTPTimeoutSeconds = 8
 	MaxRequestSeconds     = 10
 	MaxRequestBytes       = 100_000
+	MaxRequestsPerPeriod  = 1_000_000
 )
+
+var ErrHTTPRecordTooLarge = errors.New("HTTP record exceeds the request size limit")
 
 type HTTPEntry struct {
 	Key   Binding `json:"key"`
 	Value Binding `json:"value"`
 }
 
+type HTTPRateLimit struct {
+	Requests int    `json:"requests"`
+	Period   string `json:"period"`
+}
+
+func (limit *HTTPRateLimit) Interval() time.Duration {
+	if limit == nil || limit.Requests < 1 || limit.Requests > MaxRequestsPerPeriod {
+		return 0
+	}
+	var period time.Duration
+	switch limit.Period {
+	case "second":
+		period = time.Second
+	case "minute":
+		period = time.Minute
+	case "hour":
+		period = time.Hour
+	default:
+		return 0
+	}
+	// Round up to database precision so a fractional interval never allows a burst.
+	return time.Duration((period.Microseconds()-1)/int64(limit.Requests)+1) * time.Microsecond
+}
+
 // A direct request has a fixed operator-approved origin. A subscription
 // instead owns its URL, HTTP method and signature, even for an old draft.
 type HTTPOptions struct {
-	Origin         string      `json:"origin,omitempty"`
-	Method         string      `json:"method,omitempty"`
-	URL            Binding     `json:"url,omitzero"`
-	HeaderEntries  []HTTPEntry `json:"headerEntries,omitempty"`
-	BodyEntries    []HTTPEntry `json:"bodyEntries,omitempty"`
-	Body           Binding     `json:"body,omitzero"`
-	Headers        Bindings    `json:"headers,omitempty"`
-	TimeoutSeconds *int        `json:"timeoutSeconds,omitempty"`
+	BatchSize      *int           `json:"batchSize,omitempty"`
+	RateLimit      *HTTPRateLimit `json:"rateLimit,omitempty"`
+	Origin         string         `json:"origin,omitempty"`
+	Method         string         `json:"method,omitempty"`
+	URL            Binding        `json:"url,omitzero"`
+	HeaderEntries  []HTTPEntry    `json:"headerEntries,omitempty"`
+	BodyFields     []string       `json:"bodyFields,omitempty"`
+	BodyMode       string         `json:"bodyMode,omitempty"`
+	RawBody        string         `json:"rawBody,omitempty"`
+	BodyEntries    []HTTPEntry    `json:"bodyEntries,omitempty"`
+	Body           Binding        `json:"body,omitzero"`
+	Headers        Bindings       `json:"headers,omitempty"`
+	TimeoutSeconds *int           `json:"timeoutSeconds,omitempty"`
+}
+
+// HTTPRecord is the single-record envelope sent to external recipients.
+type HTTPRecord struct {
+	Event     string         `json:"event"`
+	Object    string         `json:"object"`
+	ID        string         `json:"id"`
+	Timestamp time.Time      `json:"timestamp"`
+	Data      map[string]any `json:"data"`
+}
+
+func (n Node) NeedsHTTPRecord() bool {
+	return n.HTTP != nil && (n.HTTP.BodyMode == "fields" || n.HTTP.BodyMode == "record" || n.HTTP.BodyMode == "changes")
+}
+
+func (o HTTPOptions) renderBody(f Frame) (string, error) {
+	if o.RawBody == "" {
+		return "", records.ErrInvalid
+	}
+	return f.renderText(o.RawBody, nil, 0)
+}
+
+func (o HTTPOptions) recordSourceIssue(d Definition) string {
+	tr := d.Trigger
+	selection := d.Scope == "selection" && o.BodyMode != "changes"
+	if (d.Scope != "record" && !selection) || tr.HasEvent("purge") {
+		return "http.bodyMode"
+	}
+	// Every possible start must supply the event. Manual actions and
+	// card opens have no journal entry to compare.
+	if o.BodyMode == "changes" && (len(d.Placements) > 0 || len(tr.EventConditions()) == 0 || tr.HasEvent("read") ||
+		tr.WebhookKey != "" || tr.DateField != "" || tr.Pipeline) {
+		return "http.bodyMode"
+	}
+	return ""
+}
+
+func (o HTTPOptions) recordIssue(c *metadata.Catalog, d Definition) string {
+	if issue := o.recordSourceIssue(d); issue != "" {
+		return issue
+	}
+	if o.BodyMode == "fields" && len(o.BodyFields) == 0 {
+		return "http.bodyFields"
+	}
+	for i, field := range o.BodyFields {
+		if FieldKind(c, d.Object, field) == "" || slices.Contains(o.BodyFields[:i], field) {
+			return "http.bodyFields"
+		}
+	}
+	return ""
 }
 
 type HTTPPayload struct {
+	BatchDigest         string
+	RetryCount          *int
+	Interval            time.Duration
 	Origin, Method, URL string
 	Body                []byte
 	Headers             map[string]string
 	TimeoutSeconds      int
 }
 
+func HTTPContentType(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	if json.Valid(body) {
+		return "application/json"
+	}
+	return "text/plain; charset=utf-8"
+}
+
+// Signed transports expose no body or headers to workflow bindings. Carry
+// only the retry hint on a throttled delivery, never in the error text.
+type HTTPThrottle struct {
+	RetryAfter string
+}
+
+func (*HTTPThrottle) Error() string { return "HTTP delivery throttled" }
+
 type HTTPResponse struct {
+	RetryAfter  string `json:"-"`
 	Status      int
 	Body        any
 	ContentType string
+}
+
+// RetryAt accepts a delay in whole seconds or an HTTP date. Never spin
+// immediately on a throttled recipient with a missing or stale deadline.
+func (r HTTPResponse) RetryAt(now time.Time) time.Time {
+	raw := strings.TrimSpace(r.RetryAfter)
+	if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil && seconds > 0 {
+		return now.Add(time.Duration(seconds) * time.Second)
+	}
+	if at, err := http.ParseTime(raw); err == nil && at.After(now) {
+		return at
+	}
+	return now.Add(time.Second)
 }
 
 func (r HTTPResponse) Bind(f Frame, id string) {
@@ -94,6 +219,12 @@ func ValidRequestHeader(name, value string) bool {
 
 func (n Node) validHTTP() bool {
 	o := n.HTTP
+	if o.BatchSize != nil && (!n.NeedsHTTPRecord() || *o.BatchSize < 1 || *o.BatchSize > records.MaxRequestRecords) {
+		return false
+	}
+	if o.RateLimit != nil && o.RateLimit.Interval() == 0 {
+		return false
+	}
 	timeout := MaxHTTPTimeoutSeconds
 	if n.DirectHTTP() {
 		timeout = MaxRequestSeconds
@@ -102,6 +233,16 @@ func (n Node) validHTTP() bool {
 			return false
 		}
 	} else if len(o.HeaderEntries) > 0 || len(o.BodyEntries) > 0 {
+		return false
+	}
+	if o.BodyMode != "" && (!o.Body.empty() || len(n.With) > 0 || len(o.BodyEntries) > 0) ||
+		o.BodyMode != "raw" && o.RawBody != "" || len(o.RawBody) > MaxRequestBytes ||
+		o.BodyMode != "fields" && len(o.BodyFields) != 0 || len(o.BodyFields) > 1000 {
+		return false
+	}
+	switch o.BodyMode {
+	case "", "none", "raw", "fields", "record", "changes":
+	default:
 		return false
 	}
 	if !o.Body.validOptional() || !o.Headers.validDraft() || len(o.BodyEntries) > 100 ||
@@ -206,7 +347,7 @@ func (o HTTPOptions) headers(f Frame, check bool) (map[string]string, error) {
 
 // HTTPPayload resolves the request before the durable sending event. Failures
 // here cannot be mistaken for an ambiguous transport failure and retried.
-func (n Node) HTTPPayload(f Frame) (HTTPPayload, error) {
+func (n Node) HTTPPayload(f Frame, items ...*HTTPRecord) (HTTPPayload, error) {
 	var payload HTTPPayload
 	var body any
 	var err error
@@ -214,6 +355,7 @@ func (n Node) HTTPPayload(f Frame) (HTTPPayload, error) {
 		if !n.validHTTP() {
 			return payload, records.ErrInvalid
 		}
+		payload.Interval = n.HTTP.RateLimit.Interval()
 		if n.HTTP.TimeoutSeconds != nil {
 			payload.TimeoutSeconds = *n.HTTP.TimeoutSeconds
 		}
@@ -237,8 +379,29 @@ func (n Node) HTTPPayload(f Frame) (HTTPPayload, error) {
 				return payload, err
 			}
 		}
+		switch n.HTTP.BodyMode {
+		case "none":
+			return payload, nil
+		case "raw":
+			text, err := n.HTTP.renderBody(f)
+			payload.Body = []byte(text)
+			return payload, err
+		}
 	}
-	if n.HTTP != nil && !n.HTTP.Body.empty() {
+	if n.NeedsHTTPRecord() {
+		for _, record := range items {
+			if record == nil || record.Data == nil || record.ID == "" || record.Event == "" || record.Object == "" || record.Timestamp.IsZero() {
+				return payload, records.ErrInvalid
+			}
+		}
+		if size := n.HTTP.BatchSize; size != nil && len(items) > 0 && len(items) <= *size {
+			body = items
+		} else if size == nil && len(items) == 1 {
+			body = items[0]
+		} else {
+			return payload, records.ErrInvalid
+		}
+	} else if n.HTTP != nil && !n.HTTP.Body.empty() {
 		body, err = n.HTTP.Body.Value(f, "json")
 	} else if n.DirectHTTP() && len(n.HTTP.BodyEntries) > 0 {
 		body, err = resolveEntries(n.HTTP.BodyEntries, f, false, false)
@@ -252,7 +415,16 @@ func (n Node) HTTPPayload(f Frame) (HTTPPayload, error) {
 	}
 	payload.Body, err = json.Marshal(body)
 	if n.DirectHTTP() && len(payload.Body) > MaxRequestBytes {
+		if n.NeedsHTTPRecord() {
+			return payload, ErrHTTPRecordTooLarge
+		}
 		return payload, records.ErrInvalid
+	}
+	if err == nil && n.HTTP != nil && n.HTTP.BatchSize != nil {
+		// Persist only the fingerprint. A retry must first reconstruct the
+		// entire batch under current permissions, then match its exact bytes.
+		digest := sha256.Sum256(payload.Body)
+		payload.BatchDigest = hex.EncodeToString(digest[:])
 	}
 	return payload, err
 }

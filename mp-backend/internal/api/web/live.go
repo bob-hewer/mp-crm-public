@@ -289,7 +289,15 @@ func liveQuery(value any) (*records.Query, bool) {
 		offset = n
 		delete(raw, "offset")
 	}
+	watch, list := raw["watchContinuation"]
+	if list {
+		if watch != true {
+			return nil, false
+		}
+		delete(raw, "watchContinuation")
+	}
 	query, err := recordhttp.DecodeRecordQuery(raw)
+	query.LiveList = list
 	query.LiveOffset = int(offset)
 	return &query, err == nil
 }
@@ -472,6 +480,11 @@ func (rt *Router) follow(ctx context.Context, conn *websocket.Conn, c *liveClien
 				frame.Page, err = page.reselect(*state.Page)
 			} else {
 				frame.Page, err = page.update(*state.Page)
+				// The reader rechecked the selection. Later pages can change
+				// without changing this window. Send no off-page identities.
+				if err == nil && frame.Page == nil && sub.Query != nil && sub.Query.LiveList && page.nextCursor != "" {
+					frame.Page = &livePageDelta{Items: []json.RawMessage{}, NextCursor: page.nextCursor, Total: state.Page.Total}
+				}
 			}
 			if err != nil {
 				_ = liveSend(ctx, conn, liveFrame{Type: "unavailable"})

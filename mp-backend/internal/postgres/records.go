@@ -126,6 +126,18 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileRecordFolders(ctx, tx); err != nil {
 		return err
 	}
+	if err := checkHTTPQuotas(ctx, tx, migrate); err != nil {
+		return err
+	}
+	if err := checkOutgoingRules(ctx, tx, migrate); err != nil {
+		return err
+	}
+	if err := checkOutgoingActions(ctx, tx, migrate); err != nil {
+		return err
+	}
+	if err := checkWebhookAlerts(ctx, tx, migrate); err != nil {
+		return err
+	}
 	if err := reconcileWebhooks(ctx, tx); err != nil {
 		return err
 	}
@@ -136,6 +148,8 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 }
 
 type RecordRepository struct {
+	httpClock        func(*recordTx) (time.Time, error)
+	outgoing         *integrations.Outbound
 	workflowHTTP     workflows.Transport
 	workflowRequests integrations.WorkflowRequests
 	draftExpiry      func(context.Context, string, records.Ref) (time.Time, error)
@@ -257,7 +271,7 @@ func (s *Service) Records(snapshot func() *metadata.Catalog) *RecordRepository {
 			s.recordModel.CompareAndSwap(nil, newRecordModel(c))
 		}
 	}
-	return &RecordRepository{pool: s.sessionPool, snapshot: snapshot, models: &s.recordModel}
+	return &RecordRepository{httpClock: databaseTime, pool: s.sessionPool, snapshot: snapshot, models: &s.recordModel}
 }
 
 // WithRolePublication binds the installation's publisher. Without it a Role

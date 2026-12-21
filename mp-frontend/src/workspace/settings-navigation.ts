@@ -42,6 +42,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
   const directory = (name: string) => items.some(item => item.object === name && !item.serviceOnly && item.actions.includes('read'))
   const design = allowed('automations', 'read')
   const configureActions = allowed('actions', 'read')
+  const storage = allowed('storage', 'read')
   const grants: Record<string, boolean> = {
     profile: true, preferences: true, notifications: true,
     general: admin, settings: allowed('metadata', 'read'), catalogs: allowed('catalogs', 'read'),
@@ -55,7 +56,8 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
     integrations: allowed('apiKeys', 'read'),
     webhooks: allowed('outgoing', 'read'),
     backup: admin, transfer: admin, export: admin, 'transfer-history': admin,
-    storage: allowed('storage', 'read'),
+    storage, 'storage-connections': storage,
+    environment: admin,
     audit: allowed('audit', 'read'),
     jobs: allowed('jobs', 'read'),
   }
@@ -87,6 +89,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
       ]),
       entry('integrations', IconKey, text('integrations.title'), [
         tab('integrations', text('integrations.api')), tab('webhooks', text('integrations.webhooks')),
+        tab('storage-connections', text('storage.title')),
       ]),
       entry('dataTransfer', IconDatabaseExport, label('dataTransfer'), [
         tab('transfer', label('import'), '/settings/transfer'), tab('export', label('export'), '/settings/export'),
@@ -94,6 +97,7 @@ export function settingsNavigation({ admin, allowed, items }: Access, text: (key
       ]),
       entry('system', IconServer, label('systemSection'), [
         tab('storage', label('storage')), tab('audit', label('audit')), tab('jobs', label('jobs')),
+        tab('environment', label('environment')),
       ]),
     ]),
   ].filter(group => group.items.length)

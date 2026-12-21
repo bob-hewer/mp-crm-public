@@ -1,5 +1,8 @@
 import type { Page } from '@playwright/test'
+import type { Definition, Step } from '../src/workspace/workflow-model'
 import { expect, test } from './iam'
+import { expectDanger } from './danger'
+import { id as orderId, workspaceRoutes } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
 
@@ -41,8 +44,9 @@ test('module permissions select the landing page and independent action settings
     } },
   } }))
   await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
-  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [{
-    key: 'review', label: 'Review task', scope: 'object', object: 'Task', revision: 1, published: 1, placements: ['button'],
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: [{
+    key: 'review', process: 'check', revision: 1, published: 1,
+    settings: { label: 'Review task', scope: 'object', object: 'Task', placements: ['button'] },
   }] } }))
   const rail = page.locator('[data-shell=rail]')
   const menu = page.locator('[data-shell=menu]')
@@ -100,37 +104,47 @@ test('an action editor can save from the creation link without reading automatio
     revision: 'r', items: [{ object, navigation: true, actions: ['read'] }],
   } }))
   const writes: unknown[] = []
-  await page.route('**/api/web/admin/workflows/review', route => {
+  const actions: unknown[] = []
+  const graphReads: string[] = []
+  await page.route('**/api/web/admin/workflows**', route => {
+    graphReads.push(route.request().url())
+    return route.fulfill({ status: 403 })
+  })
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: actions } }))
+  await page.route('**/api/web/admin/workflow-actions/review', route => {
     expect(route.request().method()).toBe('PUT')
     const body = route.request().postDataJSON()
     writes.push(body)
-    return route.fulfill({ json: { revision: 1, published: 0, definition: body.definition } })
+    const action = { key: 'review', process: 'check', revision: 1, published: 1, settings: body.settings }
+    actions.push(action)
+    return route.fulfill({ json: action })
   })
-  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/workflow-actions?new=1')
   const dialog = page.getByRole('dialog', { name: 'Add action' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Publish' })).toHaveCount(0)
-  await dialog.getByLabel('Process name').fill('Review order')
-  await dialog.getByText('For integrations').click()
-  await dialog.getByLabel('Process key').fill('review')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Review order')
+  await expect(dialog.getByRole('combobox', { name: 'Object', exact: true })).toHaveText(object)
+  await dialog.getByLabel('Process key').fill('check')
+  await dialog.getByRole('textbox', { name: 'Key', exact: true }).fill('review')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page).toHaveURL('/crm/workflow-actions')
-  await expect(page.getByRole('table')).toHaveCount(0)
-  expect(writes).toEqual([{ revision: 0, definition: {
-    object, label: 'Review order', scope: 'object', placements: ['button'], start: '', nodes: {},
+  await expect(page.getByRole('link', { name: 'Review order' })).toBeVisible()
+  expect(graphReads).toEqual([])
+  expect(writes).toEqual([{ revision: 0, process: 'check', settings: {
+    object, label: 'Review order', scope: 'object', placements: ['button'],
   } }])
   const add = page.getByRole('button', { name: 'Add action' })
   await add.click()
-  await expect(dialog.getByLabel('Process name')).toHaveValue('')
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(add).toBeFocused()
   await add.click()
-  await dialog.getByLabel('Process name').fill('Keep this draft')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Keep this draft')
   await page.goBack()
   await expect(page).toHaveURL('/crm/workflow-actions?new=1')
-  await expect(dialog.getByLabel('Process name')).toHaveValue('Keep this draft')
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Keep this draft')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('button', { name: 'Discard changes' }).click()
   await expect(add).toBeFocused()
@@ -404,10 +418,12 @@ async function configureOrders(page: Page, ids: string[] = []) {
   const items = ids.map((id, i) => ({ id, version: 3, values: { name: 'Order ' + (i + 1) } }))
   await page.routeWebSocket('**/api/web/live', socket => {
     let selection = 0
-    socket.onMessage(() => {
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      const visible = query.search ? items.filter(row => row.values.name.includes(query.search)) : items
       selection++
       socket.send(JSON.stringify({ type: selection === 1 ? 'ready' : 'update', selection, cursor: selection,
-        page: { items, total: items.length, order: ids, nextCursor: '' } }))
+        page: { items: visible, total: visible.length, order: visible.map(row => row.id), nextCursor: '' } }))
     })
   })
   await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
@@ -558,6 +574,105 @@ test('a manual editor launch previews and executes only the selected input expre
   expect(sent).toEqual([payload, payload])
 })
 
+test('saved card orders record launches with system commands and blocks a repeat while running', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  const action = { object, scope: 'record', placements: ['button'], version: 2 }
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
+    { ...action, key: 'first', label: 'Check', button: { label: 'Check order', position: -100 } },
+    { ...action, key: 'api', label: 'API only', placements: ['api'] },
+    { ...action, key: 'other', label: 'Other object', object: 'Task' },
+    { ...action, key: 'batch', label: 'Batch', scope: 'selection' },
+    { ...action, key: 'object', label: 'All orders', scope: 'object' },
+    { ...action, key: 'normal', label: 'Review', button: { icon: 'flag', iconOnly: true } },
+    { ...action, key: 'last', label: 'Ship', button: { position: 100 } },
+  ] } }))
+  const requests: string[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/web/actions/first/*', async route => {
+    const request = route.request()
+    expect(request.postDataJSON()).toEqual({ id: orderId })
+    requests.push(new URL(request.url()).pathname)
+    if (request.url().endsWith('/preview')) return route.fulfill({ json: { version: 2 } })
+    expect(request.headers()['idempotency-key']).toBeTruthy()
+    await gate
+    return route.fulfill({ status: 202, json: { id: run, version: 2 } })
+  })
+  await page.goto('/crm/Order/record/' + orderId)
+  const card = page.getByRole('region', { name: 'Record' })
+  const row = card.getByRole('group', { name: 'Record actions' })
+  const check = row.getByRole('button', { name: 'Check order' })
+  await expect(check).toBeEnabled()
+  expect(await row.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))))
+    .toEqual(['Check order', 'Favorite', 'Review', 'Ship', 'Record actions'])
+  await expect(row.getByRole('button', { name: 'Review' })).toHaveText('')
+  await expect(card.locator('[data-widget=recordActions]')).toHaveCount(0)
+  expect(requests).toEqual([])
+  await check.press('Enter')
+  await expect(check).toBeDisabled()
+  await expect(row.getByRole('button', { name: 'Ship' })).toBeDisabled()
+  release()
+  await expect(card.getByText('Process started')).toBeVisible()
+  expect(requests).toEqual(['/api/web/actions/first/preview', '/api/web/actions/first/run'])
+})
+
+test('global actions run from settings and over an open card without inheriting its record', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  const global = { key: 'refresh', label: 'Refresh', object: '', scope: 'global', placements: ['button', 'api'], version: 1,
+    parameters: { message: { kind: 'text', label: 'Message', required: true } }, button: { label: 'Refresh catalog', icon: 'bolt' } }
+  const others = [
+    { ...global, key: 'api', label: 'API only', placements: ['api'], button: undefined },
+    { ...global, key: 'check', label: 'Check orders', scope: 'object', object, button: undefined },
+  ]
+  let allowed = true
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: allowed ? [global, ...others] : others } }))
+  const requests: string[] = []
+  await page.route('**/api/web/actions/refresh/*', route => {
+    const request = route.request()
+    expect(request.postDataJSON()).toEqual({ values: { message: 'Refresh now' } })
+    expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const preview = request.url().endsWith('/preview')
+    if (!preview) requests.push(request.headers()['idempotency-key'])
+    return route.fulfill(preview ? { json: { version: 1 } } : { status: 202, json: { version: 1, id: run } })
+  })
+  const bolt = page.locator('[data-shell=rail]').getByRole('button', { name: 'Global actions' })
+  async function launch() {
+    await bolt.press('Enter')
+    const menu = page.getByRole('dialog', { name: 'Global actions' })
+    await expect(menu.getByRole('button')).toHaveCount(1)
+    await menu.getByRole('button', { name: 'Refresh catalog' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Refresh catalog' })
+    await expect(dialog.getByRole('combobox')).toHaveCount(0)
+    await dialog.getByRole('textbox', { name: 'Message' }).fill('Refresh now')
+    await dialog.getByRole('button', { name: 'Check inputs' }).click()
+    await dialog.getByRole('button', { name: 'Run process' }).click()
+    await expect(dialog).toContainText('Process started')
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+  await page.goto('/crm/profile')
+  await expect(bolt.locator('svg.tabler-icon-bolt')).toBeVisible()
+  await launch()
+  await expect(page).toHaveURL('/crm/profile')
+  const path = '/crm/Order/record/' + orderId
+  await page.goto(path)
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Refresh catalog' })).toHaveCount(0)
+  await launch()
+  await expect(page).toHaveURL(path)
+  await expect(card).toBeVisible()
+  expect(requests).toHaveLength(2)
+  expect(requests.every(Boolean)).toBeTruthy()
+  expect(requests[0]).not.toBe(requests[1])
+  allowed = false
+  await page.goto('/crm/Order')
+  await expect(page.getByRole('button', { name: 'Check orders' })).toBeVisible()
+  await expect(bolt).toHaveCount(0)
+})
+
 test('an object action from the list checks its input before starting the process', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await configureOrders(page)
@@ -614,6 +729,16 @@ test('previews exactly the checked records, invalidates a changed input and laun
   await expect(ship).toBeEnabled()
   await first.uncheck()
   await expect(ship).toHaveCount(0)
+  await views.getByRole('button', { name: 'Search', exact: true }).click()
+  await views.getByRole('textbox', { name: 'Search', exact: true }).fill('Order 2')
+  await expect(first).toHaveCount(0)
+  const second = page.getByRole('row', { name: /Order 2/ }).getByRole('checkbox')
+  await second.check()
+  await expect(ship).toBeEnabled()
+  await views.getByRole('button', { name: 'Clear search' }).click()
+  await expect(first).toBeVisible()
+  await expect(second).not.toBeChecked()
+  await expect(ship).toHaveCount(0)
   await first.check()
   await page.getByRole('row', { name: /Order 3/ }).getByRole('checkbox').check()
   await ship.click()
@@ -651,7 +776,7 @@ test('the workflow palette drops a step at the cursor after zoom and pan and sav
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     const body = req.postDataJSON()
     const position = { x: expect.any(Number), y: expect.any(Number) }
-    expect(body).toEqual({ revision: 1, definition: { ...definition, triggerPosition: position, start: 'approval', nodes: {
+    expect(body).toEqual({ revision: 1, published: 0, definition: { ...definition, triggerPosition: position, start: 'approval', nodes: {
       end: { ...definition.nodes.end, position },
       approval: { position, kind: 'approval', next: 'end', else: 'end', assignee: { ref: 'context.actor' }, task: { title: 'Проверить' } },
     } } })
@@ -735,6 +860,10 @@ test('the workflow editor keeps translated fields and keyboard insertion reachab
   const diagram = page.getByRole('application', { name: 'Схема процесса' })
   const trigger = diagram.locator('.react-flow__node').filter({ hasText: 'Триггер' })
   await expect(trigger).toBeVisible()
+  const area = page.getByTestId('work-area')
+  const origin = (await area.boundingBox())!
+  expect(await area.locator('header').filter({ has: page.getByRole('heading', { level: 1 }) }).boundingBox())
+    .toMatchObject({ x: origin.x + 10, y: origin.y + 5 })
   await expect(diagram.locator('.react-flow__node')).toHaveCount(1)
   await expect(diagram.locator('[data-id="end"]')).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: 'Тип триггера' })).toContainText('Действие')
@@ -826,7 +955,7 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
     const body = route.request().postDataJSON()
     changes.push(body)
     published = body.active ? revision : 0
-    revision++
+    if (!body.active) revision++
     await route.fulfill({ json: { definition, revision, published } })
   })
   await page.goto('/crm/workflows/review')
@@ -834,17 +963,21 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
   const unpublish = page.getByRole('button', { name: 'Unpublish', exact: true })
   const save = page.getByRole('button', { name: 'Save', exact: true })
   await expect(unpublish).toBeVisible()
+  await expect(publish).toHaveAccessibleDescription('Published version is current')
+  await expect(publish).toBeDisabled()
   await expect(save).toBeDisabled()
   const seconds = page.getByLabel('Seconds', { exact: true })
   await seconds.fill('61')
+  await expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
   await seconds.fill('62')
   await expect(publish).toBeEnabled()
-  expect(changes).toEqual([{ revision: 1, active: false }])
+  expect(changes).toEqual([{ revision: 1, published: 1, active: false }])
   await publish.click()
   await expect(unpublish).toBeVisible()
+  await expect(publish).toHaveAccessibleDescription('Published version is current')
   expect(changes.slice(1)).toEqual([
-    { revision: 2, definition: expect.objectContaining({ nodes: expect.objectContaining({ later: expect.objectContaining({ seconds: 62 }) }) }) },
-    { revision: 3, active: true },
+    { revision: 2, published: 0, definition: expect.objectContaining({ nodes: expect.objectContaining({ later: expect.objectContaining({ seconds: 62 }) }) }) },
+    { revision: 3, published: 0, active: true },
   ])
   await page.locator('.react-flow__node').filter({ hasText: 'Trigger' }).click()
   const trigger = page.getByRole('combobox', { name: 'Trigger type' })
@@ -854,12 +987,99 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
   await save.click()
   await expect(save).toBeDisabled()
   expect(changes.slice(3)).toEqual([
-    { revision: 4, active: false }, { revision: 5, definition: expect.objectContaining({ draftTrigger: 'webhook' }) },
+    { revision: 3, published: 3, active: false }, { revision: 4, published: 0, definition: expect.objectContaining({ draftTrigger: 'webhook' }) },
   ])
   await page.reload()
   await page.locator('.react-flow__node').filter({ hasText: 'Trigger' }).click()
   await expect(trigger).toContainText('Webhook')
   await expect(publish).toBeDisabled()
+})
+
+for (const previous of [0, 1]) test('publishing an unchanged draft conflicts with ' +
+  (previous ? 'a stale withdrawal' : 'a stale save') + ' in another tab', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const second = await page.context().newPage()
+  await iam.attach(second)
+  let revision = previous + 1, published = previous
+  let definition = { label: 'Review order', scope: 'object', object, start: 'later',
+    nodes: { end: { kind: 'end' }, later: { kind: 'wait', seconds: 60, next: 'end' } } }
+  const input = (tab: Page) => tab.getByLabel('Seconds', { exact: true })
+  for (const tab of [page, second]) {
+    await configureOrders(tab)
+    await tab.route('**/api/web/actions', route => route.fulfill({ json: { items: [] } }))
+    await tab.route('**/api/web/admin/workflows/review/publish', route => {
+      const body = route.request().postDataJSON()
+      if (body.revision !== revision || body.published !== undefined && body.published !== published) {
+        return route.fulfill({ status: 409, json: { error: 'conflict' } })
+      }
+      published = body.active ? revision : 0
+      if (!body.active) revision++
+      return route.fulfill({ json: { definition, revision, published } })
+    })
+    await tab.route('**/api/web/admin/workflows/review', route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON()
+        if (body.revision !== revision || body.published !== undefined && body.published !== published) {
+          return route.fulfill({ status: 409, json: { error: 'conflict' } })
+        }
+        definition = body.definition
+        revision++
+      }
+      return route.fulfill({ json: { definition, revision, published } })
+    })
+    await tab.goto('/crm/workflows/review')
+    await expect(input(tab)).toHaveValue('60')
+  }
+  const publish = page.getByRole('button', { name: 'Publish', exact: true })
+  await publish.click()
+  await expect(publish).toHaveAccessibleDescription('Published version is current')
+  await input(second).fill('78')
+  const save = second.getByRole('button', { name: 'Save', exact: true })
+  if (!previous) await save.click()
+  await expect(second.getByRole('alert')).toContainText(/data has changed/i)
+  if (previous) await expect(save).toBeDisabled()
+  await expect(input(second)).toHaveValue('78')
+  await second.reload()
+  await expect(input(second)).toHaveValue('60')
+  await expect(second.getByRole('button', { name: 'Unpublish', exact: true })).toBeVisible()
+  await second.close()
+})
+
+test('a second editor keeps local changes on conflict and reloads the saved unfinished step', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  const second = await page.context().newPage()
+  await iam.attach(second)
+  let revision = 1
+  let definition = { label: 'Review order', scope: 'object', object, start: 'later',
+    nodes: { later: { kind: 'wait', label: 'Follow up', seconds: 60 } } }
+  const input = (tab: Page) => tab.getByLabel('Seconds', { exact: true })
+  for (const tab of [page, second]) {
+    await configureOrders(tab)
+    await tab.route('**/api/web/admin/workflows/review', route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON()
+        if (body.revision !== revision) return route.fulfill({ status: 409, json: { error: 'conflict' } })
+        definition = body.definition
+        revision++
+      }
+      return route.fulfill({ json: { definition, revision, published: 0 } })
+    })
+    await tab.goto('/crm/workflows/review')
+    await expect(input(tab)).toHaveValue('60')
+  }
+  const publish = page.getByRole('button', { name: 'Publish', exact: true })
+  await input(page).fill('94')
+  await publish.press('Enter')
+  await expect(publish).toHaveAccessibleDescription(/Validation failed.*Follow up.*next step/)
+  await input(second).fill('78')
+  await second.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(second.getByRole('alert')).toContainText(/data has changed/i)
+  await expect(input(second)).toHaveValue('78')
+  await second.reload()
+  await expect(input(second)).toHaveValue('94')
+  await second.close()
 })
 
 test('workflow graph edits survive search and Back until saved or explicitly discarded', async ({ page, iam }) => {
@@ -881,10 +1101,8 @@ test('workflow graph edits survive search and Back until saved or explicitly dis
   await page.goto('/crm/workflows/reminder')
   const seconds = page.getByLabel('Seconds', { exact: true })
   await seconds.fill('77')
-  await page.getByRole('button', { name: 'Global search' }).click()
-  const search = page.getByRole('dialog', { name: 'Global search' })
-  await search.getByRole('combobox').fill('Profile')
-  await search.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
+  await page.getByRole('combobox', { name: 'Global search' }).fill('Profile')
+  await page.getByRole('option', { name: /^Profile.*Personal settings/ }).click()
   const leave = page.getByRole('dialog', { name: 'Leave without saving changes?' })
   await expect(leave).toBeVisible()
   await leave.getByRole('button', { name: 'Cancel' }).click()
@@ -983,7 +1201,7 @@ test('workflow bindings keep separate literal, substitution and expression draft
   await expect(field.locator('textarea.inputarea')).toHaveValue('{context.id}')
   expect(catalogs).toBe(1)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect.poll(() => saved).toEqual([{ revision: 1, definition: { ...definition,
+  await expect.poll(() => saved).toEqual([{ revision: 1, published: 0, definition: { ...definition,
     nodes: { ...definition.nodes, read: { ...read, id: { expression: '{context.id}' } } },
   } }])
 })
@@ -1030,7 +1248,7 @@ test('opening a child process in a new tab keeps unsaved input bindings in the p
   await expect(count).toHaveValue('5')
   expect(saved).toHaveLength(0)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect.poll(() => saved).toEqual([{ revision: 1, definition: { ...parent, nodes: {
+  await expect.poll(() => saved).toEqual([{ revision: 1, published: 0, definition: { ...parent, nodes: {
     ...parent.nodes, call: { ...call, process: 'pack', with: { count: { literal: 5 } } },
   } } }])
 })
@@ -1269,6 +1487,125 @@ test('parallel branches keep their own steps, join on the canvas and survive rel
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
+test('an automation template creates a separate inactive draft only on save', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const definition = { label: 'Review order', object, scope: 'object', start: 'check',
+    parameters: { urgent: { kind: 'boolean' } },
+    nodes: {
+      check: { kind: 'condition', condition: { left: { ref: 'input.urgent' }, operator: 'eq', right: { literal: true } },
+        next: 'end', else: 'later' },
+      later: { kind: 'wait', label: 'Defer', seconds: 60, next: 'end' }, end: { kind: 'end' },
+    } }
+  const original = { key: 'review', object, label: definition.label, revision: 6, published: 4 }
+  let copy: { key: string; definition: typeof definition } | undefined
+  const writes: unknown[] = []
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: {
+    items: [original, ...copy ? [{ key: copy.key, object, label: copy.definition.label, revision: 1, published: 0 }] : []],
+  } }))
+  await page.route('**/api/web/admin/workflows/**', route => {
+    const request = route.request()
+    const key = request.url().split('/').at(-1)!
+    if (request.method() !== 'GET') {
+      writes.push({ method: request.method(), key, body: request.postDataJSON() })
+      copy = { key, definition: request.postDataJSON().definition }
+    }
+    if (key === 'review') return route.fulfill({ json: { definition, revision: 6, published: 4 } })
+    if (key === copy?.key) return route.fulfill({ json: { definition: copy.definition, revision: 1, published: 0 } })
+    return route.fulfill({ status: 404 })
+  })
+  await page.goto('/crm/workflows')
+  const row = page.getByRole('row', { name: /Review order/ })
+  const menu = row.getByRole('button', { name: 'Actions · Review order' })
+  const create = page.getByRole('menuitem', { name: 'Create from template' })
+  const back = page.getByRole('button', { name: 'Back', exact: true })
+  const name = page.getByLabel('Process name')
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(menu).toBeInViewport()
+  await menu.click()
+  await expect(create).toBeInViewport()
+  await create.click()
+  await expect(name).toHaveValue('Copy of Review order')
+  await expect(page.getByRole('button', { name: 'Run history' })).toHaveCount(0)
+  await expect(save).toBeEnabled()
+  await name.fill('Discard this change')
+  await back.click()
+  await page.getByRole('button', { name: 'Leave without saving' }).click()
+  await expect(row.getByRole('switch')).toBeChecked()
+  expect(writes).toEqual([])
+  await page.setViewportSize({ width: 1680, height: 960 })
+  await menu.press('Enter')
+  await create.click()
+  await expect(name).toHaveValue('Copy of Review order')
+  await name.fill('Delayed review')
+  await page.locator('.react-flow__node').filter({ hasText: 'Defer' }).click()
+  await page.getByLabel('Seconds', { exact: true }).fill('80')
+  await save.click()
+  await expect(page).toHaveURL(/\/crm\/workflows\/wf[a-z0-9]+$/)
+  expect(writes).toEqual([{ method: 'PUT', key: expect.stringMatching(/^wf[a-z0-9]+$/), body: {
+    revision: 0, definition: { ...definition, label: 'Delayed review', nodes: {
+      ...definition.nodes, later: { ...definition.nodes.later, seconds: 80 },
+    } },
+  } }])
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Delayed review' })).toBeVisible()
+  await back.click()
+  await expect(page.getByRole('row', { name: /Delayed review/ }).getByRole('switch')).not.toBeChecked()
+  await expect(row.getByRole('switch')).toBeChecked()
+  await row.getByRole('link').click()
+  await page.locator('.react-flow__node').filter({ hasText: 'Defer' }).click()
+  await expect(page.getByLabel('Seconds', { exact: true })).toHaveValue('60')
+})
+
+test('a template identifies missing integration settings before publication and after reopening', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const origin = 'https://receiver.example.org'
+  const source = { label: 'Send order', object, scope: 'object', placements: ['button'], trigger: { webhookKey: run },
+    start: 'send', nodes: {
+      send: { kind: 'http', label: 'Dispatch', next: 'end', http: {
+        method: 'POST', origin, url: { literal: '/private' }, body: { literal: { note: 'private' } },
+      } },
+      end: { kind: 'end' },
+    } }
+  let draft: unknown
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows/http-origins', route => route.fulfill({ json: { origins: [origin] } }))
+  await page.route('**/api/web/admin/workflows/ship', route => route.fulfill({ json: {
+    definition: source, revision: 1, published: 1, publishedWebhook: true,
+  } }))
+  await page.route('**/api/web/admin/workflows/dispatch', route => {
+    if (route.request().method() === 'PUT') draft = route.request().postDataJSON().definition
+    return route.fulfill({ json: { definition: draft, revision: 1, published: 0 } })
+  })
+  await page.goto('/crm/workflows?new=1&template=ship')
+  const trigger = page.getByRole('combobox', { name: 'Trigger type' })
+  const webhook = page.getByRole('button', { name: 'Trigger · Choose incoming webhook' })
+  const request = page.getByRole('button', { name: /Dispatch · Approved origin.*URL.*Request body/ })
+  await expect(webhook).toBeVisible()
+  await expect(request).toBeVisible()
+  await expect(trigger).toContainText('Multiple launch methods')
+  await page.getByText('For integrations').click()
+  await page.getByLabel('Process key').fill('dispatch')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page).toHaveURL('/crm/workflows/dispatch')
+  expect(draft).toMatchObject({ placements: ['button'], draftTrigger: 'webhook' })
+  expect(JSON.stringify(draft)).not.toMatch(/private|receiver|webhookKey/)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled()
+  await webhook.click()
+  await expect(trigger).toContainText('Multiple launch methods')
+  await trigger.click()
+  await page.getByRole('option', { name: 'Action', exact: true }).click()
+  await expect(webhook).toHaveCount(0)
+  await request.click()
+  await expect(page.getByRole('combobox', { name: 'HTTP method' })).toContainText('POST')
+  await expect(page.getByRole('textbox', { name: 'Path starting with / or full URL on the selected server' })).toHaveValue('')
+})
+
 test('the automation list keeps its local filter when returning from the editor', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
@@ -1304,30 +1641,209 @@ test('the automation list keeps its local filter when returning from the editor'
   await expect(page.getByRole('link', { name: 'Approve order' })).toBeVisible()
 })
 
+test('configures a named button for selected records without loading the API input editor', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page, ['f289157c-7c50-4aeb-8e61-d1894a33a676', 'f289157c-7c50-4aeb-8e61-d1894a33a677'])
+  const process = 'dispatch'
+  const button = { label: 'Send now', icon: 'play', color: 'slate', variant: 'solid', iconOnly: true, position: -32 }
+  const settings = { label: 'Send', object, scope: 'selection', placements: ['button'], button }
+  const row = { key: 'send', process, revision: 1, published: 3, settings }
+  let saved = false
+  const graphs: string[] = []
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [{
+    key: process, revision: 3, published: 3, label: 'Dispatch', object, scope: 'object',
+    publishedObject: object, publishedScope: 'object', publishedLabel: 'Dispatch', hasPublishedInputs: true,
+  }] } }))
+  await page.route('**/api/web/admin/workflows/dispatch', route => {
+    graphs.push(route.request().url())
+    return route.fulfill({ status: 403 })
+  })
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: saved ? [row] : [] } }))
+  await page.route('**/api/web/admin/workflow-actions/send', route => {
+    expect(route.request().method()).toBe('PUT')
+    expect(route.request().postDataJSON()).toEqual({ revision: 0, process, settings })
+    saved = true
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/workflows')
+  await page.getByRole('tab', { name: 'Workflow actions' }).click()
+  await page.getByRole('button', { name: 'Add action' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add action' })
+  const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
+  const key = dialog.getByRole('textbox', { name: 'Key', exact: true })
+  await name.fill(settings.label)
+  await key.fill(row.key)
+  await expect(name).toHaveAttribute('required')
+  await expect(key).toHaveAttribute('required')
+  expect((await key.boundingBox())!.y).toBeCloseTo((await name.boundingBox())!.y, 0)
+  await dialog.getByRole('combobox', { name: 'Automation', exact: true }).click()
+  await page.getByRole('option', { name: 'Dispatch · dispatch' }).click()
+  await dialog.getByRole('combobox', { name: 'Run for' }).click()
+  await expect(page.getByRole('option')).toHaveText(['Record', 'Selected records', 'Object'])
+  await page.getByRole('option', { name: 'Selected records' }).click()
+  await expect(dialog.getByLabel('Parameter name')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Action button' })).toHaveAttribute('aria-expanded', 'true')
+  const caption = dialog.getByLabel('Button text')
+  const pair = dialog.getByRole('group', { name: 'Color and icon' })
+  await caption.fill(button.label)
+  await pair.getByRole('button', { name: 'Choose color' }).click()
+  await page.getByRole('button', { name: 'Slate', exact: true }).click()
+  await pair.getByRole('button', { name: 'Choose icon' }).click()
+  await page.getByRole('option', { name: 'Play', exact: true }).click()
+  await dialog.getByRole('combobox', { name: 'Button appearance' }).click()
+  await page.getByRole('option', { name: 'Solid' }).click()
+  await dialog.getByRole('switch', { name: 'Icon only' }).click()
+  const position = dialog.getByRole('textbox', { name: 'Position' })
+  await position.fill('-32')
+  await position.press('Tab')
+  const preview = dialog.getByRole('group', { name: 'Preview' })
+  const sample = preview.getByRole('button', { name: button.label })
+  await expect(sample).toBeDisabled()
+  await expect(sample).toHaveCSS('opacity', '1')
+  await expect(sample).toHaveText('')
+  await expect(sample.locator('svg.tabler-icon-player-play')).toBeVisible()
+  await expect(preview).toContainText('Position · -32')
+  const background = await sample.evaluate(el => getComputedStyle(el).backgroundColor)
+  expect(background).not.toBe('rgba(0, 0, 0, 0)')
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 720 })
+    expect((await key.boundingBox())!.y).toBeCloseTo((await name.boundingBox())!.y, 0)
+    expect((await pair.boundingBox())!.y).toBeCloseTo((await caption.boundingBox())!.y, 0)
+    expect((await position.boundingBox())!.width).toBeLessThan(110)
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('link', { name: settings.label, exact: true })).toBeVisible()
+  expect(graphs).toEqual([])
+  await page.route('**/api/web/actions', route => route.fulfill({ json: {
+    items: [{ key: row.key, version: row.published, ...settings }],
+  } }))
+  await page.goto('/crm/Order')
+  const table = page.getByRole('table')
+  const launch = page.getByRole('button', { name: button.label, exact: true })
+  await table.getByRole('checkbox', { name: 'Order 2' }).check()
+  await expect(launch).toHaveCSS('background-color', background)
+  await expect(launch.locator('svg.tabler-icon-player-play')).toBeVisible()
+  await expect(launch).toHaveText('')
+})
+
+test('saving a global action refreshes the rail only for compatible button launches', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const process = 'dispatch'
+  const settings = { label: 'Refresh', scope: 'global', object: '', placements: ['button'] }
+  const row = { key: 'refresh', revision: 1, published: 1, process, settings }
+  let saved = false
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [
+    { key: process, label: 'Dispatch', scope: 'object', object, revision: 1, published: 1 },
+    { key: 'single', label: 'Single', scope: 'record', object, revision: 1, published: 1 },
+  ] } }))
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: saved ? [row] : [] } }))
+  await page.route('**/api/web/admin/workflow-actions/refresh', route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: 0, process, settings })
+    saved = true
+    return route.fulfill({ json: row })
+  })
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: saved ? [{ key: row.key, version: 1, ...settings }] : [] } }))
+  await page.goto('/crm/workflow-actions?new=1')
+  const dialog = page.getByRole('dialog', { name: 'Add action' })
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(settings.label)
+  await dialog.getByRole('textbox', { name: 'Key', exact: true }).fill(row.key)
+  await dialog.getByRole('switch', { name: 'Global action' }).click()
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+  const target = dialog.getByRole('combobox', { name: 'Automation' })
+  await target.click()
+  await page.getByRole('option', { name: 'Single · single' }).click()
+  await expect(save).toBeDisabled()
+  await expect(dialog).toContainText('Choose an automation that runs without a record or selection.')
+  await target.click()
+  await page.getByRole('option', { name: 'Dispatch · dispatch' }).click()
+  await expect(dialog.getByRole('combobox', { name: /^(Object|Run for)$/ })).toHaveCount(0)
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await page.getByRole('button', { name: 'Global actions', exact: true }).click()
+  const popup = page.getByRole('dialog', { name: 'Global actions' })
+  await expect(popup.getByRole('button', { name: settings.label, exact: true })).toBeVisible()
+})
+
+test('adds a named API command beside a button on one active automation', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await configureOrders(page)
+  const process = 'dispatch'
+  const rows: unknown[] = [{ key: 'send', process, revision: 1, published: 3,
+    settings: { label: 'Send', object, scope: 'object', placements: ['button'] } }]
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [{
+    key: process, revision: 3, published: 3, label: 'Dispatch', object, scope: 'object',
+    publishedObject: object, publishedScope: 'object', publishedLabel: 'Dispatch',
+  }] } }))
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: rows } }))
+  await page.route('**/api/web/admin/workflow-actions/sendApi', route => {
+    expect(route.request().method()).toBe('PUT')
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ revision: 0, process, settings: {
+      label: 'Send via API', object, scope: 'object', placements: ['api'],
+      parameters: { parameter1: { kind: 'text', label: 'Message' } },
+    } })
+    const row = { ...body, key: 'sendApi', revision: 1, published: 3 }
+    rows.push(row)
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/workflow-actions')
+  await page.getByRole('button', { name: 'Add action' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add action' })
+  const save = dialog.getByRole('button', { name: 'Save', exact: true })
+  await expect(save).toBeDisabled()
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Send via API')
+  await dialog.getByRole('textbox', { name: 'Key', exact: true }).fill('sendApi')
+  await dialog.getByRole('combobox', { name: 'Automation', exact: true }).click()
+  await page.getByRole('option', { name: 'Dispatch · dispatch' }).click()
+  await expect(dialog.getByLabel('Parameter name')).toHaveCount(0)
+  await dialog.getByRole('combobox', { name: 'Launch via' }).click()
+  await page.getByRole('option', { name: 'Integration API' }).click()
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByLabel('Button text')).toBeVisible()
+  await dialog.getByLabel('Button text').fill('Unused caption')
+  await expect(dialog.getByLabel('Parameter name')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Remove CRM button' }).click()
+  await expect(dialog.getByLabel('Button text')).toHaveCount(0)
+  await dialog.getByLabel('Parameter name').fill('Message')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await save.click()
+  await expect(dialog).toHaveCount(0)
+  await page.reload()
+  for (const name of ['Send', 'Send via API']) await expect(page.getByRole('link', { name, exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Unpublish' })).toHaveCount(0)
+})
+
 test('editing an action keeps rejected input and returns to the filtered list after retry', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.canManageTheme = true
   await configureOrders(page)
   const original = {
     label: 'Ship orders', object, scope: 'object', placements: ['button', 'api'], button: { label: 'Send orders', position: 3 },
-    parameters: { comment: { kind: 'text', label: 'Message', required: true } }, start: 'end', nodes: { end: { kind: 'end' } },
+    parameters: { comment: { kind: 'text', label: 'Message', required: true } },
   }
   let definition = original
   let revision = 2
   let attempts = 0
-  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [
-    { key: 'ship', ...definition, revision, published: 0 },
-    { key: 'cancel', label: 'Cancel all', object, placements: ['button'], revision: 1, published: 0 },
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: [
+    { key: 'ship', process: 'order', settings: definition, revision, published: 2 },
+    { key: 'cancel', process: 'order', settings: { label: 'Cancel all', object, scope: 'object', placements: ['button'] }, revision: 1, published: 2 },
   ] } }))
-  await page.route('**/api/web/admin/workflows/ship', route => {
+  await page.route('**/api/web/admin/workflow-actions/ship', route => {
     if (route.request().method() === 'PUT') {
       const body = route.request().postDataJSON()
-      expect(body).toEqual({ revision: 2, definition: { ...original, button: { label: 'Dispatch', position: 3 } } })
+      expect(body).toEqual({ revision: 2, process: 'order', settings: { ...original, button: { label: 'Dispatch', position: 3 } } })
       if (++attempts === 1) return route.fulfill({ status: 503, json: { error: 'unavailable' } })
-      definition = body.definition
+      definition = body.settings
       revision++
     }
-    return route.fulfill({ json: { definition, revision, published: 0 } })
+    return route.fulfill({ json: { key: 'ship', process: 'order', settings: definition, revision, published: 2 } })
   })
   await page.goto('/crm/workflows')
   await page.getByRole('tab', { name: 'Workflow actions' }).click()
@@ -1337,9 +1853,9 @@ test('editing an action keeps rejected input and returns to the filtered list af
   const search = page.getByRole('textbox', { name: 'Search' })
   await search.fill('ship')
   await expect(page.getByRole('link', { name: 'Cancel all' })).toHaveCount(0)
-  await page.getByRole('link', { name: 'Send orders' }).click()
+  await page.getByRole('link', { name: 'Ship orders' }).click()
   await expect(page).toHaveURL('/crm/workflow-actions?edit=ship')
-  const dialog = page.getByRole('dialog', { name: 'Send orders' })
+  const dialog = page.getByRole('dialog', { name: 'Ship orders' })
   const text = dialog.getByLabel('Button text')
   await text.fill('Dispatch')
   await page.keyboard.press('Escape')
@@ -1352,9 +1868,45 @@ test('editing an action keeps rejected input and returns to the filtered list af
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page).toHaveURL('/crm/workflow-actions')
   await expect(search).toHaveValue('ship')
-  await expect(page.getByRole('link', { name: 'Dispatch' })).toBeFocused()
+  await expect(page.getByRole('link', { name: 'Ship orders' })).toBeFocused()
   await expect(page.getByRole('link', { name: 'Cancel all' })).toHaveCount(0)
   expect(attempts).toBe(2)
+  await page.reload()
+  await page.getByRole('link', { name: 'Ship orders' }).click()
+  await expect(text).toHaveValue('Dispatch')
+  await expect(dialog.getByRole('button', { name: 'Unpublish' })).toHaveCount(0)
+})
+
+test('revoking action settings hides the catalog and rejects stale edits', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  let revoked = false
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { crm: ['read'], actions: ['read', 'update'] },
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: 'r', items: [{ object, label: 'Orders', navigation: true, actions: ['read'] }],
+  } }))
+  const row = { key: 'ship', process: 'order', revision: 1, published: 2,
+    settings: { object, scope: 'object', label: 'Ship orders', placements: ['button'] } }
+  const denied = { status: 403, json: { error: 'forbidden' } }
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill(revoked ? denied : { json: { items: [row] } }))
+  await page.route('**/api/web/admin/workflow-actions/ship', route => route.fulfill(revoked ? denied : { json: row }))
+  await page.goto('/crm/workflow-actions')
+  const link = page.getByRole('link', { name: row.settings.label })
+  await expect(link).toBeVisible()
+  await link.click()
+  const editor = page.getByRole('dialog', { name: row.settings.label })
+  await editor.getByLabel('Button text').fill('Dispatch')
+  revoked = true
+  await editor.getByRole('button', { name: 'Save' }).click()
+  await expect(editor.getByRole('alert')).toBeVisible()
+  await expect(editor.getByLabel('Button text')).toHaveValue('Dispatch')
+  await editor.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(link).toHaveCount(0)
 })
 
 test('the action edit link protects unfinished parameters until the user discards them', async ({ page, iam }) => {
@@ -1362,13 +1914,13 @@ test('the action edit link protects unfinished parameters until the user discard
   iam.canManageTheme = true
   await configureOrders(page)
   await page.setViewportSize({ width: 390, height: 720 })
-  const definition = { object, label: 'Ship orders', scope: 'object', placements: ['api'], start: '', nodes: {} }
-  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [
-    { key: 'ship', ...definition, revision: 1, published: 0 },
+  const definition = { object, label: 'Ship orders', scope: 'object', placements: ['api'] }
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: [
+    { key: 'ship', process: 'order', settings: definition, revision: 1, published: 0 },
   ] } }))
-  await page.route('**/api/web/admin/workflows/ship', route => {
+  await page.route('**/api/web/admin/workflow-actions/ship', route => {
     expect(route.request().method()).toBe('GET')
-    return route.fulfill({ json: { definition, revision: 1, published: 0 } })
+    return route.fulfill({ json: { key: 'ship', process: 'order', settings: definition, revision: 1, published: 0 } })
   })
   await page.goto('/crm/workflow-actions?edit=ship')
   const dialog = page.getByRole('dialog', { name: 'Ship orders' })
@@ -1376,7 +1928,8 @@ test('the action edit link protects unfinished parameters until the user discard
   await parameter.fill('Destination')
   await page.keyboard.press('Escape')
   await expect(parameter).toHaveValue('Destination')
-  await expect(dialog.getByRole('button', { name: 'Publish' })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Publish' })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   const confirm = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
   await confirm.getByRole('button', { name: 'Cancel' }).click()
@@ -1463,14 +2016,17 @@ test('the automation list publishes, stops, resumes and deletes the current vers
   await expect(activity).not.toBeChecked()
   await activity.click()
   await expect(activity).toBeChecked()
-  expect(changes).toEqual([{ revision: 1, active: true }, { revision: 1, active: false },
-    { revision: 2, active: true, resumeVersion: 1 }])
+  expect(changes).toEqual([{ revision: 1, published: 0, active: true }, { revision: 1, published: 1, active: false },
+    { revision: 2, published: 0, active: true, resumeVersion: 1 }])
   const remove = page.getByRole('button', { name: 'Delete automation · Ship order' })
+  await expectDanger(remove)
   await remove.click()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(deleted).toBe(false)
   await remove.click()
-  await page.getByRole('button', { name: 'Delete automation', exact: true }).click()
+  const confirm = page.getByRole('button', { name: 'Delete automation', exact: true })
+  await expectDanger(confirm, 'background-color')
+  await confirm.click()
   await expect(page.getByText('Create your first automation to configure its steps and triggers.')).toBeVisible()
   expect(deleted).toBe(true)
 })
@@ -1502,25 +2058,106 @@ test('a direct HTTPS step saves only the request for the approved origin', async
   await choose('HTTP method', 'PATCH')
   await url.fill('/orders')
   await input('Timeout in seconds (1–10)').fill('5')
+  const limit = page.getByRole('switch', { name: 'Rate limit' })
+  await expect(limit).not.toBeChecked()
+  await limit.click()
+  await input('Requests').fill('20')
+  await choose('Period', 'Hour')
   await page.getByRole('button', { name: 'Add HTTP header' }).click()
   await input('HTTP header').fill('X-Workflow-Trace')
   await input('Header value').fill('review')
-  await choose('Request body', 'JSON properties')
+  await page.getByRole('combobox', { name: 'Request body' }).click()
+  await expect(page.getByRole('option')).toHaveText(['No body', 'Custom body'])
+  await page.getByRole('option', { name: 'Custom body' }).click()
+  await choose('Body format', 'JSON properties')
   await input('JSON key').fill('state')
   await input('Property value').fill('ready')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByText('Draft saved')).toBeVisible()
   expect(saved?.nodes.send).not.toHaveProperty('destination')
   expect(saved?.nodes.send).toMatchObject({ kind: 'http', next: 'end', http: {
-    method: 'PATCH', origin, url: { literal: '/orders' }, timeoutSeconds: 5,
+    method: 'PATCH', origin, url: { literal: '/orders' }, timeoutSeconds: 5, rateLimit: { requests: 20, period: 'hour' },
     headerEntries: [{ key: { literal: 'X-Workflow-Trace' }, value: { literal: 'review' } }],
     bodyEntries: [{ key: { literal: 'state' }, value: { literal: 'ready' } }],
   } })
   await page.reload()
   await expect(url).toHaveValue('/orders')
   await expect(input('Property value')).toHaveValue('ready')
+  await expect(limit).toBeChecked()
+  await expect(input('Requests')).toHaveValue('20')
+  await expect(page.getByRole('combobox', { name: 'Period', exact: true })).toContainText('Hour')
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
+
+const requestBodies = {
+  'No body': {},
+  'Selected fields (JSON)': { bodyMode: 'fields', bodyFields: ['name'], batchSize: 15 },
+  'Changes only (JSON)': { bodyMode: 'changes' },
+  'Custom body': { bodyMode: 'raw', rawBody: '{{context.id}}' },
+} satisfies Record<string, Step['http']>
+
+for (const [from, to] of [
+  ['No body', 'Selected fields (JSON)'],
+  ['Selected fields (JSON)', 'Changes only (JSON)'],
+  ['Changes only (JSON)', 'Custom body'],
+] as const) {
+  test(`an HTTP step switches from ${from} to ${to} and retains the new body after reload`, async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    iam.canManageTheme = true
+    await page.setViewportSize({ width: 1760, height: 980 })
+    await configureOrders(page)
+    const origin = 'https://receiver.example.org'
+    const http = { method: 'POST', origin, url: { literal: '/orders' } } as const
+    const initial: Definition = { label: 'Send order', object, scope: 'record', trigger: { events: ['update'] },
+      start: 'send', nodes: { send: { kind: 'http', http: { ...http, ...requestBodies[from] }, next: 'end' }, end: { kind: 'end' } } }
+    let saved: Definition | undefined
+    await page.route('**/api/web/admin/workflows/http-origins', route => route.fulfill({ json: { origins: [origin] } }))
+    await page.route('**/api/web/admin/workflows/ship', route => {
+      if (route.request().method() === 'PUT') saved = route.request().postDataJSON().definition
+      return route.fulfill({ json: { definition: saved ?? initial, revision: saved ? 2 : 1, published: 0 } })
+    })
+    await page.goto('/crm/workflows/ship')
+    const body = page.getByRole('combobox', { name: 'Request body' })
+    const batch = page.getByRole('switch', { name: 'Batch delivery' })
+    const size = page.getByRole('textbox', { name: 'Batch size' })
+    const field = page.getByRole('button', { name: /^Remove name$/i })
+    await expect(body).toContainText(from)
+    if (from === 'Selected fields (JSON)') {
+      await expect(size).toHaveValue('15')
+      await batch.click()
+      await expect(size).toHaveCount(0)
+      await expect(field).toBeVisible()
+    }
+    await body.click()
+    await page.getByRole('option', { name: to, exact: true }).click()
+    if (to === 'Selected fields (JSON)') {
+      await page.getByRole('combobox', { name: 'Fields to send' }).click()
+      await page.getByRole('option', { name: /^name$/i }).click()
+      await page.keyboard.press('Escape')
+      await expect(batch).not.toBeChecked()
+      await expect(size).toHaveCount(0)
+      await batch.click()
+      await size.fill('15')
+      await expect(page.getByRole('switch', { name: 'Rate limit' })).not.toBeChecked()
+    } else if (to === 'Custom body') {
+      const insert = page.getByRole('button', { name: 'Insert into body' })
+      await expect(insert).toBeEnabled({ timeout: 15_000 })
+      await insert.click()
+      await page.getByRole('menuitem', { name: 'Record ID', exact: true }).click()
+    }
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByText('Draft saved')).toBeVisible()
+    expect(saved?.nodes.send.http).toEqual({ ...http, ...requestBodies[to] })
+    await page.reload()
+    await expect(body).toContainText(to)
+    if (to === 'Selected fields (JSON)') {
+      await expect(size).toHaveValue('15')
+      await expect(field).toBeVisible()
+    } else if (to === 'Custom body') {
+      await expect(page.getByText('Record ID', { exact: true })).toBeVisible()
+    }
+  })
+}
 
 test('a parallel split with independent exits needs no join and confirms removing its steps', async ({ page, iam }) => {
   iam.state = 'authenticated'
@@ -1620,7 +2257,7 @@ test('an action editor can return to automation history without reading automati
   } }))
   await page.route('**/api/web/workflow-runs', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/trash', route => route.fulfill({ json: { items: [] } }))
-  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: [] } }))
   await page.goto('/crm/profile')
   const menu = page.locator('[data-shell=menu]')
   const rail = page.locator('[data-shell=rail]')
@@ -1742,4 +2379,66 @@ test('revoking administrator access clears pending steps and disallows direct an
   await expect(page).toHaveURL('/crm/workflows?tab=history')
   await expect(page.getByRole('tab', { name: 'Run history' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('tab', { name: 'Awaiting responses' })).toHaveCount(0)
+})
+
+test('one trigger keeps independent record conditions and both sides of a status change after reload', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.canManageTheme = true
+  await page.setViewportSize({ width: 1760, height: 980 })
+  await configureOrders(page)
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    object, revision: 'r1', maxHops: 1, fields: {
+      status: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Status' },
+        attributes: [{ key: 'status', kind: 'text', role: 'value', sortable: true, operators: ['eq', 'isNull'] }] },
+    },
+  } }))
+  let revision = 1
+  let definition = { label: 'Paid order', object, scope: 'record', trigger: { events: ['update'] }, start: '', nodes: {} }
+  await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows/paid', route => {
+    if (route.request().method() === 'PUT') {
+      definition = route.request().postDataJSON().definition
+      revision++
+    }
+    return route.fulfill({ json: { definition, revision, published: 0 } })
+  })
+  await page.goto('/crm/workflows/paid')
+  const filter = async (name: string, value: string) => {
+    await page.getByRole('button', { name, exact: true }).click()
+    const dialog = page.getByRole('dialog', { name })
+    await dialog.getByRole('combobox', { name: 'Value' }).fill(value)
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+  }
+  await filter('Before change', 'New')
+  await filter('After change', 'Paid')
+  await page.getByRole('button', { name: 'Add condition' }).click()
+  const second = page.getByRole('region', { name: 'Condition 2' })
+  await second.getByRole('combobox', { name: 'Record event' }).click()
+  await page.getByRole('option', { name: 'Update record', exact: true }).click()
+  await second.getByRole('combobox', { name: 'Tracked fields' }).click()
+  await page.getByRole('option', { name: 'Status', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(second.getByRole('combobox', { name: 'Field changes' })).toContainText('Any selected field')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Draft saved')).toBeVisible()
+  expect(definition.trigger).toEqual({ conditions: [
+    { events: ['update'], beforeFilter: { field: 'status', op: 'eq', value: 'New' }, filter: { field: 'status', op: 'eq', value: 'Paid' } },
+    { events: ['update'], fields: ['status'] },
+  ] })
+  await page.reload()
+  await expect(page.locator('.react-flow__node')).toHaveCount(1)
+  await expect(second.getByRole('button', { name: 'Remove Status' })).toBeVisible()
+  const first = page.getByRole('region', { name: 'Condition 1' })
+  for (const [name, value] of [['Before change', 'New'], ['After change', 'Paid']]) {
+    await first.getByRole('button', { name }).click()
+    const dialog = page.getByRole('dialog', { name })
+    await expect(dialog.getByRole('combobox', { name: 'Value' })).toHaveValue(value)
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+  }
+  await second.getByRole('button', { name: 'Remove condition 2' }).click()
+  await expect(second).toHaveCount(0)
+  await page.getByRole('combobox', { name: 'Trigger type' }).click()
+  await page.getByRole('option', { name: 'Action', exact: true }).click()
+  await expect(page.getByRole('combobox', { name: 'Tracked fields' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Before change' })).toHaveCount(0)
 })

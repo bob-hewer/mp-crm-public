@@ -2,6 +2,8 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
 import { z } from 'zod'
 import { queryAttachmentTree, queryCardTasks, RecordRequestError, recordRow, request, type RecordProjection } from '../records'
+import { ActionMenu } from '../ui/ActionMenu'
+import { MoreButton } from '../ui/MoreButton'
 import { ButtonControl } from '../ui/ActionControls'
 import { calendarFormats } from '../ui/calendar-values'
 import { Activity as CardActivity } from '../ui/card/CardBody'
@@ -23,8 +25,9 @@ import { display, label } from './schema'
 import { localDateTime, useFieldDisplay } from './field-display'
 import { canPlanTaskField, subtaskInitial } from './task-model'
 import { taskCompletion, useTaskToggle } from './task-completion'
-import { useTaskRights } from './task-rights'
+import { usePageRights } from './page-rights'
 import { taskIssueText } from './TaskPlanReview'
+import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 
 
@@ -165,13 +168,13 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
   const editable = hasState && !!actions?.includes('update')
   const taskSchema = useQuery({ ...schemaQuery(subject, 'Task', i18n.locale), enabled: editable && !child, refetchOnMount: false })
   const model = child ? schema : taskSchema.data
-  const { rights, grants } = useTaskRights(editable ? model : undefined, pages, csrfToken)
+  const { rights, grants } = usePageRights(editable ? model : undefined, pages, csrfToken)
   const editor = useTaskEditor({ dark, csrfToken })
   const rows = new Map(pages.flatMap(page => page.items.map(task => [task.id, task] as const)))
   if (child) rows.delete(id)
   const toggle = useTaskToggle({ schema: model, csrfToken, show: editor.show,
     current: id => ({ row: rows.get(id), grant: grants.get(id) }) })
-  const failure = toggle.error ?? rights.find(result => result.error)?.error ?? taskSchema.error ?? catalog.error
+  const failure = rights.find(result => result.error)?.error ?? taskSchema.error ?? catalog.error
   const allowCreate = canRelate && actions?.includes('create') && actions.includes('relate') &&
     (child || actions.includes('update'))
   if (tasks.isError) return <>
@@ -181,6 +184,8 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
   if (!tasks.data) return null
   return <div className="grid gap-1">
     {editor.content}
+    {toggle.failure && <TaskTransitionAlert {...toggle.failure} dark={dark} csrfToken={csrfToken}
+      open={onOpen && (key => onOpen('Task', key))} />}
     {failure && <Alert dark={dark} tone="error" title={failure instanceof RecordRequestError && failure.issues.length ?
       taskIssueText(failure.issues, i18n) : problem(failure)} />}
     {allowCreate && row?.id === id && <div inert={disabled}>
@@ -192,8 +197,7 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
         completed: task => task.complete,
         toggleLabel: (task, expanded) => i18n._(expanded ? 'tasks.collapse' : 'tasks.expand') + ' ' + task.title,
       }}
-      tasks={[...rows.values()].map(source => {
-        const task = toggle.project(source)
+      tasks={[...rows.values()].map(task => {
         const { id, values, ruleStates, relationAccess } = task
         const visible = (field: string) => ruleStates?.[field]?.visible !== false
         const parent = visible('parentTask') && relationAccess?.parentTask?.canOpen !== false && values.parentTaskId
@@ -204,12 +208,17 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
         const title = visible('name') && typeof values.name === 'string' ? values.name :
           visible('title') && typeof values.title === 'string' ? values.title : i18n._('tasks.untitled')
         const completion = status && model ? taskCompletion(model, task) : undefined
-        const allowed = editable && completion?.available && model && canPlanTaskField(model, task, grants.get(id), 'status')
+        const writable = editable && model && canPlanTaskField(model, task, grants.get(id), 'status')
+        const menu = i18n._('tasks.actions') + ' · ' + title
         return {
           id, parentId: typeof parent === 'string' ? parent : undefined, title,
           completionLabel: completion && i18n._('tasks.' + completion.mode) + ' · ' + title,
-          completionDisabled: disabled || toggle.pending.has(id),
-          onComplete: allowed && completion ? () => toggle.toggle({ id, version: task.version, status: completion.target }) : undefined,
+          completionDisabled: disabled, completionPending: toggle.pending.has(id),
+          onComplete: writable && completion?.available ? () => toggle.toggle({ id, version: task.version, status: completion.target }) : undefined,
+          actions: writable && completion?.canCancel && <ActionMenu label={menu} appearance={action}
+            trigger={<MoreButton aria-label={menu} disabled={disabled || toggle.pending.has(id)} />}
+            items={[{ id: 'cancelTask', label: i18n._('tasks.cancelTask'),
+              onClick: () => toggle.toggle({ id, version: task.version, status: 'cancelled' }) }]} />,
           complete: status === 'completed', cancelled: status === 'cancelled', hasState: !!status,
           stage: typeof status === 'string' && ['open', 'in_progress', 'cancelled'].includes(status)
             ? i18n._('tasks.' + status) : undefined,

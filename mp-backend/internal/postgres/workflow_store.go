@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,6 +87,9 @@ func checkWorkflows(ctx context.Context, tx pgx.Tx, migrate bool) error {
 		if err := migrateWorkflowLoops(ctx, tx); err != nil {
 			return err
 		}
+	}
+	if err := checkActionStorage(ctx, tx, migrate); err != nil {
+		return err
 	}
 	if migrate {
 		if _, err := tx.Exec(ctx, `CREATE INDEX IF NOT EXISTS workflow_actor_history ON `+workflowRuns+` (actor,created_at DESC,id DESC) INCLUDE (key,version) WHERE credential=''`); err != nil {
@@ -336,6 +340,8 @@ func (t *recordTx) mergeManualAction(before, after workflows.Definition, create,
 		merged.Nodes, merged.Start = before.Nodes, before.Start
 		merged.TriggerPosition = before.TriggerPosition
 		merged.SuppressTriggers, merged.Compensation = before.SuppressTriggers, before.Compensation
+		// The action projection cannot complete a missing incoming webhook.
+		merged.DraftTrigger = before.DraftTrigger
 	}
 	if len(after.Nodes) != 0 || after.Start != "" || after.TriggerPosition != nil || after.SuppressTriggers || after.Compensation != "" {
 		if !readGraph || create {
@@ -382,6 +388,8 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 		return workflows.Draft{}, records.ErrInvalid
 	}
 	expected, submitted := d.Revision, d.Definition
+	published := d.ExpectedPublished
+	d.ExpectedPublished = nil
 	err := r.runMutation(ctx, p, "", func(t *recordTx) error {
 		action := "update"
 		if expected == 0 {
@@ -401,6 +409,11 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 				return err
 			}
 		}
+		// First publication can keep the same revision. Compare the active
+		// version under the same draft row lock as the revision check.
+		if published != nil && *published != current.Published {
+			return records.ErrConflict
+		}
 		def, readGraph, err := t.workflowEdit(editor, current, submitted)
 		if err != nil {
 			return err
@@ -419,6 +432,9 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 		}
 		var row pgx.Row
 		if expected == 0 {
+			if err := t.reserveWorkflowKey(key); err != nil {
+				return err
+			}
 			row = t.QueryRow(ctx, "INSERT INTO "+workflowDrafts+"(key,revision,draft) VALUES($1,1,$2) ON CONFLICT DO NOTHING RETURNING revision,active", key, raw)
 		} else {
 			row = t.QueryRow(ctx, "UPDATE "+workflowDrafts+" SET revision=revision+1,draft=$2 WHERE key=$1 AND revision=$3 RETURNING revision,active", key, raw, expected)
@@ -468,7 +484,7 @@ type publicationSource struct {
 	bindings map[string]int64
 }
 
-func (t *recordTx) workflowPublication(key string, revision, resumeVersion int64, active, lock bool) (*publicationSource, error) {
+func (t *recordTx) workflowPublication(key string, change workflows.Publication, lock bool) (*publicationSource, error) {
 	editor, err := t.workflowEditor("read")
 	if err != nil {
 		return nil, err
@@ -487,7 +503,9 @@ func (t *recordTx) workflowPublication(key string, revision, resumeVersion int64
 	if err != nil {
 		return nil, err
 	}
-	if d.Revision != revision || resumeVersion != 0 && d.PreviousVersion != resumeVersion {
+	resumeVersion, active := change.ResumeVersion, change.Active
+	if d.Revision != change.Revision || change.ExpectedPublished != nil && d.Published != *change.ExpectedPublished ||
+		resumeVersion != 0 && d.PreviousVersion != resumeVersion {
 		return nil, records.ErrConflict
 	}
 	source := &publicationSource{draft: d, graph: d.Definition}
@@ -531,18 +549,22 @@ func (t *recordTx) workflowPublication(key string, revision, resumeVersion int64
 }
 
 func (r *RecordRepository) PublishWorkflow(ctx context.Context, p access.Principal, key string, revision int64, active bool) (workflows.Draft, error) {
-	return r.setWorkflowPublication(ctx, p, key, revision, 0, active)
+	return r.SetWorkflowPublication(ctx, p, key, workflows.Publication{Revision: revision, Active: active})
 }
 
 func (r *RecordRepository) ResumeWorkflow(ctx context.Context, p access.Principal, key string, revision, previous int64) (workflows.Draft, error) {
 	if previous <= 0 {
 		return workflows.Draft{}, records.ErrInvalid
 	}
-	return r.setWorkflowPublication(ctx, p, key, revision, previous, true)
+	return r.SetWorkflowPublication(ctx, p, key, workflows.Publication{Revision: revision, Active: true, ResumeVersion: previous})
 }
 
-func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.Principal, key string, revision, resumeVersion int64, active bool) (workflows.Draft, error) {
+func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.Principal, key string, change workflows.Publication) (workflows.Draft, error) {
 	var out workflows.Draft
+	revision, resumeVersion, active := change.Revision, change.ResumeVersion, change.Active
+	if resumeVersion < 0 || resumeVersion != 0 && !active {
+		return out, records.ErrInvalid
+	}
 	// Opening a sealed destination may need its own database connection.
 	// Inspect it before locking the draft, then compare the revision again
 	// inside publication. Delivery repeats the check for the executing actor.
@@ -550,7 +572,7 @@ func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.
 		var source *publicationSource
 		err := r.run(ctx, p, func(t *recordTx) error {
 			var err error
-			source, err = t.workflowPublication(key, revision, resumeVersion, active, false)
+			source, err = t.workflowPublication(key, change, false)
 			return err
 		})
 		if err != nil {
@@ -573,7 +595,7 @@ func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.
 		}
 	}
 	err := r.runMutation(ctx, p, "", func(t *recordTx) error {
-		source, err := t.workflowPublication(key, revision, resumeVersion, active, true)
+		source, err := t.workflowPublication(key, change, true)
 		if err != nil {
 			return err
 		}
@@ -698,7 +720,7 @@ func (r *RecordRepository) setWorkflowPublication(ctx context.Context, p access.
 	return out, err
 }
 
-func (t *recordTx) accessibleProcesses(hook bool) ([]process, error) {
+func (t *recordTx) accessibleProcesses(visible func(process) bool) ([]process, error) {
 	write, err := t.readWithWriteScope("")
 	if err != nil || !write {
 		return nil, err
@@ -713,7 +735,7 @@ func (t *recordTx) accessibleProcesses(hook bool) ([]process, error) {
 	}
 	var out []process
 	for _, d := range defs {
-		if !d.visible(t.actor, hook) {
+		if !visible(d) {
 			continue
 		}
 		if err := t.canStart(d); err != nil {
@@ -731,10 +753,7 @@ func (d process) visible(p access.Principal, hook bool) bool {
 	if hook {
 		return p.KeyID != "" && d.Trigger.WebhookKey == p.KeyID
 	}
-	if p.KeyID != "" {
-		return slices.Contains(d.Placements, "api")
-	}
-	return slices.Contains(d.Placements, "button")
+	return actionVisible(p, d.Placements)
 }
 
 // Compile without retrieving any records. Recheck predicates and ordering
@@ -833,23 +852,63 @@ func (t *recordTx) canStart(d process) error {
 	return nil
 }
 
-func (t *recordTx) workflowActions(projectInputs func(workflows.Parameters) workflows.Parameters) ([]workflows.Action, error) {
-	defs, err := t.accessibleProcesses(false)
+func (r *RecordRepository) workflowActions(t *recordTx, projectInputs func(workflows.Parameters) workflows.Parameters) ([]workflows.Action, error) {
+	rows, err := t.Query(t.ctx, "SELECT a.key,a.process,a.settings FROM "+workflowActions+" a JOIN "+workflowDrafts+" d ON d.key=a.process WHERE d.active<>0")
+	if err != nil {
+		return nil, err
+	}
+	named, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.ManagedAction, error) {
+		var a workflows.ManagedAction
+		err := row.Scan(&a.Key, &a.Process, &a.Settings)
+		return a, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	byProcess := map[string][]workflows.ManagedAction{}
+	replaced := map[string]bool{}
+	for _, a := range named {
+		if a.Key == a.Process {
+			replaced[a.Key] = true
+		}
+		if actionVisible(t.actor, a.Settings.Placements) {
+			byProcess[a.Process] = append(byProcess[a.Process], a)
+		}
+	}
+	defs, err := t.accessibleProcesses(func(d process) bool {
+		return !replaced[d.Key] && d.visible(t.actor, false) || len(byProcess[d.Key]) != 0
+	})
 	if err != nil {
 		return nil, err
 	}
 	out := []workflows.Action{}
-	for _, d := range defs {
-		action := workflows.Action{Key: d.Key, Object: d.Object, Version: d.Version, Label: d.Label, Scope: d.Scope, Parameters: d.Parameters, Placements: d.Placements}
+	add := func(action workflows.Action, settings workflows.ActionSettings) {
+		action.Label, action.Object, action.Scope = settings.Label, settings.Object, settings.Scope
+		action.Parameters, action.Placements = settings.Parameters, settings.Placements
 		if t.actor.KeyID == "" {
-			action.Button = d.Button
-			action.Inline = d.Inline
+			action.Button = settings.Button
 		} else {
+			action.Inline, action.Outgoing = false, false
 			action.Parameters = projectInputs(action.Parameters)
 		}
 		out = append(out, action)
 	}
-	slices.SortStableFunc(out, func(a, b workflows.Action) int { return a.Button.Position - b.Button.Position })
+	for _, d := range defs {
+		if !replaced[d.Key] && d.visible(t.actor, false) {
+			add(workflows.Action{Key: d.Key, Version: d.Version, Inline: d.Inline}, workflows.ActionSettings{Label: d.Label, Object: d.Object, Scope: d.Scope, Placements: d.Placements, Button: d.Button, Parameters: d.Parameters})
+		}
+		for _, a := range byProcess[d.Key] {
+			if a.Settings.CheckTarget(d.Definition) == nil {
+				add(workflows.Action{Key: a.Key, Version: d.Version, Inline: d.Inline}, launchSettings(t.actor, d.Parameters, a.Settings))
+			}
+		}
+	}
+	if err := r.outgoingActions(t, add); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b workflows.Action) int {
+		return cmp.Or(a.Button.Position-b.Button.Position, cmp.Compare(a.Key, b.Key))
+	})
 	return out, nil
 }
 
@@ -864,7 +923,7 @@ func integrationParameters(in workflows.Parameters) workflows.Parameters {
 }
 
 func (t *recordTx) workflowHooks() ([]string, error) {
-	defs, err := t.accessibleProcesses(true)
+	defs, err := t.accessibleProcesses(func(d process) bool { return d.visible(t.actor, true) })
 	if err != nil {
 		return nil, err
 	}
@@ -878,7 +937,7 @@ func (t *recordTx) workflowHooks() ([]string, error) {
 func (r *RecordRepository) WorkflowActions(ctx context.Context, p access.Principal) (out []workflows.Action, err error) {
 	err = r.run(ctx, p, func(t *recordTx) error {
 		var err error
-		out, err = t.workflowActions(integrationParameters)
+		out, err = r.workflowActions(t, integrationParameters)
 		return err
 	})
 	return

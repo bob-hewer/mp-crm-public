@@ -1,38 +1,43 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { DragDropProvider, PointerSensor, useDraggable } from '@dnd-kit/react'
-import { IconArrowLeft, IconHistory, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
+import { IconArrowLeft, IconCopy, IconHistory, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type UseInfiniteQueryResult } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { z } from 'zod'
 import { SettingsTabs } from './SettingsTabs'
 import { workflowTab, type SettingsItem } from './settings-navigation'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { ActionMenu } from '../ui/ActionMenu'
+import { MoreButton } from '../ui/MoreButton'
 import { SwitchControl } from '../ui/ValueControls'
 import { Alert, MessageDialog, SaveFeedback } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
-import { SettingsDialog } from '../ui/SettingsDialog'
+import { WorkflowActionEditor } from './WorkflowActionEditor'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { LocalSearch } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { useLocalSearch } from './local-search'
-import { useAfterAutosave, usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
+import { useAfterAutosave, useSettingsDraft } from './AutosaveNavigation'
 import { publishedActions, runSchema, usePublishedActions, WorkflowDialog, workflowNodeTitle } from './Actions'
 import { Choice } from './BuilderFields'
-import { describeStep, Entry, PendingParameter, Settings, useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
+import { WorkflowTriggerSettings } from './WorkflowTriggerSettings'
+import { describeStep, Entry, useWorkflowCatalog, useWorkflowLabels, workflowObjectLabel } from './WorkflowFields'
 import { WorkflowIntegrations } from './WorkflowIntegration'
 import { WorkflowHistory } from './WorkflowHistory'
 import { WorkflowBlockIcon } from './WorkflowBlock'
 import { WorkflowNode } from './WorkflowNode'
 import { spliceStep } from './workflow-splice'
+import { workflowIssueLabel } from './workflow-labels'
+import { draftFromTemplate, missingIntegrations } from './workflow-template'
 import { serviceFieldsQuery, stepSchema } from './WorkflowServiceFields'
 import { quiet, schemaQuery, type Screen, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 import {
-  addNode, branching, branchPort, innerGraph, isInner, stepTitle, canConnect, catalog, changeGraph, draftSchema, graphProblem, moveSteps, newDraft, newProcessKey, nextStepKey,
+  addNode, branching, branchPort, innerGraph, isInner, canConnect, catalog, changeGraph, draftSchema, graphProblem, moveSteps, newDraft, newProcessKey, nextStepKey,
   removeNode, saveDefinition, stepGroups, stepLocations, targets, triggerId, triggerKind, workflowKey,
   type Block, type Branch, type Definition, type Draft, type Point,
 } from './workflow-model'
@@ -41,7 +46,7 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   navigation: SettingsItem
   admin: boolean; items: CatalogItem[]; workflowKey?: string; actionsOnly?: boolean
   canRead?: boolean; canCreate?: boolean; canUpdate?: boolean
-  canReadGraph?: boolean; canPublish?: boolean; canWebhook?: boolean; canAddAction?: boolean; canEditAction?: boolean
+  canEditOutgoing?: boolean; canReadGraph?: boolean; canPublish?: boolean; canWebhook?: boolean; canAddAction?: boolean; canEditAction?: boolean
 }
 // Removing a webhook from the draft must not bypass the active version's grant.
 function canPublishWorkflow(props: Props, webhook?: boolean) {
@@ -52,10 +57,14 @@ function readsGraph(props: Props) {
   return props.admin || !!(props.actionsOnly ? props.canReadGraph : props.canRead)
 }
 
+function canCopyWorkflow(props: Props, source: Pick<Definition, 'placements' | 'object'>) {
+  return props.admin || !!(props.canRead && props.canCreate && (!source.placements?.length ||
+    props.canAddAction && props.items.some(item => item.object === source.object && item.actions.includes('read'))))
+}
+
 const Canvas = lazy(async () => ({ default: (await import('./WorkflowCanvas')).WorkflowCanvas }))
 const workflows = '/crm/workflows'
 const endpoint = 'admin/workflows'
-type ActionResult = 'save' | 'publish'
 
 export function WorkflowActions(props: Omit<Props, 'workflowKey' | 'actionsOnly'>) {
   const [params] = useSearchParams()
@@ -67,11 +76,11 @@ export function Workflows(props: Props) {
   const location = useLocation()
   const root = actionsOnly ? location.pathname : workflows
   const navigate = useNavigate()
-  const [notice, notify] = useState<ActionResult>()
+  const [actionSaved, notify] = useState(false)
   // SettingsDialog has already obtained consent to discard, or the server
   // accepted the action. Only a pending account write can still delay closing.
   const afterSave = useAfterAutosave(proceed => proceed())
-  function closeAction(result?: ActionResult) {
+  function closeAction(result = false) {
     function finish() {
       notify(result)
       void navigate(root, { replace: true })
@@ -84,46 +93,56 @@ export function Workflows(props: Props) {
   const readable = props.admin || !!props.canRead
   const creatable = props.admin || !!props.canCreate
   const create = creatable && !key && params.has('new')
+  const template = create && !actionsOnly ? params.get('template') : null
+  const sourceKey = template ?? key
   const pipeline = !actionsOnly && props.items.find(item => item.object === params.get('pipelineObject'))
-  const names = useWorkflowCatalog(create && !actionsOnly && readable, readsGraph(props))
+  const names = useWorkflowCatalog(create && !template && !actionsOnly && readable, readsGraph(props))
   const highest = Math.max(0, ...names.data?.pages.flatMap(page =>
     page.items.map(item => Number(/^Untitled-(\d{1,9})$/.exec(item.label)?.[1] ?? 0))) ?? [])
   const subject = useSubject()
   const draft = useQuery({
-    ...quiet, queryKey: ['crm', 'workflow', subject, key, readsGraph(props)], enabled: readable && !!key, staleTime: Infinity,
-    queryFn: async ({ signal }) => draftSchema.parse(await request(endpoint + '/' + workflowKey.parse(key), { method: 'GET' }, signal)),
+    ...quiet, queryKey: ['crm', template ? 'workflowTemplate' : 'workflow', subject, sourceKey, readsGraph(props)],
+    enabled: !actionsOnly && readable && !!sourceKey, staleTime: Infinity,
+    queryFn: async ({ signal }) => {
+      const draft = draftSchema.parse(await request(endpoint + '/' + workflowKey.parse(sourceKey), { method: 'GET' }, signal))
+      if (!template) return draft
+      const label = i18n._('workflows.templateName', { name: draft.definition.label || w('noLabel') })
+      return draftFromTemplate(draft.definition, label)
+    },
   })
   const showList = actionsOnly ? readable || creatable : !create && !key
   useEffect(() => {
-    if (create || key) notify(undefined)
+    if (create || key) notify(false)
   }, [create, key])
   function editor() {
-    if (!readable && (key || actionsOnly && !creatable)) return <Alert tone="error" dark={dark} title={t('denied')} />
-    if (!key && !create) return notice && <SaveFeedback dark={dark} tone="success" title={w(notice + 'Done')} />
-    if (create && !actionsOnly && readable && names.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
-    if (key && (draft.isError || !draft.data)) {
-      const status = draft.isError ? <Alert inline={actionsOnly} tone="error" dark={dark} title={problem(draft.error)} />
+    if (!readable && (sourceKey || actionsOnly && !creatable)) return <Alert tone="error" dark={dark} title={t('denied')} />
+    if (!key && !create) return actionSaved && <SaveFeedback dark={dark} tone="success" title={w('actionSaved')} />
+    if (actionsOnly) return <WorkflowActionEditor key={key || 'new-action'} dark={dark} csrfToken={props.csrfToken} items={props.items}
+      initial={key} outgoingId={create ? z.guid().safeParse(params.get('outgoingId')).data : undefined}
+      canEditOutgoing={props.admin || !!props.canEditOutgoing} writable={props.admin || !!(key ? props.canUpdate : props.canCreate)} canReadGraph={readsGraph(props)}
+      close={() => closeAction()} saved={() => closeAction(true)} />
+    if (create && !template && readable && names.isPending) return <ShellLoading>{t('loading')}</ShellLoading>
+    if (sourceKey && (draft.isError || !draft.data)) {
+      const status = draft.isError ? <Alert tone="error" dark={dark} title={problem(draft.error)} />
         : <ShellLoading>{t('loading')}</ShellLoading>
       const retry = draft.isError && <ButtonControl label={t('retry')} appearance={action} onClick={() => void draft.refetch()} />
-      if (actionsOnly) return <SettingsDialog dark={dark} title={w('actionSettings')} onClose={() => closeAction()} actions={retry}>
-        {status}
-      </SettingsDialog>
       return <div className="flex flex-wrap items-center gap-2">
         {draft.isError && <Link className="crm-link" to={root}>{w('title')}</Link>}
         {status}
         {retry}
       </div>
     }
-    const source = key && draft.data ? draft.data : newDraft(
+    const source = sourceKey && draft.data ? draft.data : newDraft(
       pipeline ? pipeline.object : props.items.find(item => item.navigation)?.object || props.items[0]?.object || '',
-      !!pipeline, actionsOnly ? '' : 'Untitled-' + String(highest + 1).padStart(2, '0'),
-      props.admin || !!actionsOnly || !!props.canAddAction,
+      !!pipeline, 'Untitled-' + String(highest + 1).padStart(2, '0'),
+      props.admin || !!props.canAddAction,
     )
-    return <Editor key={key ? 'edit:' + key + ':' + readsGraph(props) : pipeline ? pipeline.object : 'create'}
-      {...props} closeAction={closeAction} source={source} />
+    if (template && !canCopyWorkflow(props, source.definition)) return <Alert tone="error" dark={dark} title={t('denied')} />
+    return <Editor key={template ? 'template:' + template : key ? 'edit:' + key + ':' + readsGraph(props) : pipeline ? pipeline.object : 'create'}
+      {...props} source={source} template={template} />
   }
   return <FieldSet usage="admin" locale={i18n.locale}><DragDropProvider>
-    <section className={'@container min-h-0 min-w-0 flex-1 overflow-auto ' + (showList ? 'flex flex-col' : 'p-2')}
+    <section className={showList ? '@container flex min-h-0 min-w-0 flex-1 flex-col overflow-auto' : '@container shell-page'}
       aria-label={w(actionsOnly ? 'actionSettings' : 'title')}>
       {showList && <Library {...props} />}
       {editor()}
@@ -222,13 +241,16 @@ function PendingSteps({ dark, navigation }: Pick<Props, 'dark' | 'navigation'>) 
 
 type Activity = 'publish' | 'resume' | 'deactivate'
 type Publication = Pick<Draft, 'revision' | 'published' | 'previousVersion'>
+const publicationColors = {
+  validationFailed: 'bg-red-500', publicationCurrent: 'bg-green-500', publicationPending: 'bg-yellow-400',
+}
 
 function activity(row: Publication): Activity {
   return row.published ? 'deactivate' : row.previousVersion ? 'resume' : 'publish'
 }
 
 function publicationRequest(row: Publication, operation: Activity) {
-  return { revision: row.revision, active: operation !== 'deactivate',
+  return { revision: row.revision, published: row.published, active: operation !== 'deactivate',
     ...(operation === 'resume' ? { resumeVersion: row.previousVersion } : {}) }
 }
 
@@ -246,7 +268,7 @@ function List(props: Props & { tab: string }) {
   type Change = { row: Row; operation: Activity | 'delete' }
   const [pending, confirm] = useState<Change>()
   const readable = admin || canRead === true
-  const list = useWorkflowCatalog(readable, readsGraph(props))
+  const list = useWorkflowCatalog(readable, readsGraph(props), actionsOnly)
   useSearchPages(readable && !!term, list)
   const { hasNextPage, isError, fetchNextPage } = list
   const change = useMutation({
@@ -272,31 +294,36 @@ function List(props: Props & { tab: string }) {
   const issue = change.error instanceof RecordRequestError && change.error.workflowIssue
   const inUse = change.error instanceof RecordRequestError && change.error.code === 'record_in_use'
   const busy = change.isPending || list.isFetching
-  const title = (row: Row) => actionsOnly && row.button?.label || row.label || w('noLabel')
-  const object = (row: Row) => items.find(item => item.object === row.object)?.label || w('unavailableObject')
-  const status = (row: Row) => row.published ? w('published') + ' · ' + row.published : w(row.previousVersion ? 'inactive' : 'draft')
+  const title = (row: Row) => row.label || w('noLabel')
+  const object = (row: Row) => row.scope === 'global' ? '' : workflowObjectLabel(items, row.object, w)
+  const status = (row: Row) => {
+    if (actionsOnly) return w(row.published ? 'published' : 'inactive')
+    return row.published ? w('published') + ' · ' + row.published : w(row.previousVersion ? 'inactive' : 'draft')
+  }
   const path = (row: Row) => actionsOnly ? '?edit=' + row.key : workflows + '/' + row.key
-  const rows = list.data?.pages.flatMap(page => page.items).filter(row =>
-    (!actionsOnly || row.placements?.length && (admin || !row.combined)) &&
-    (!term || [title(row), row.key, row.label, object(row), status(row)].some(value => value.toLocaleLowerCase(locale).includes(term)))) ?? []
+  // A failed refetch can retain the previous page after a grant was revoked.
+  const denied = list.error instanceof RecordRequestError && [401, 403].includes(list.error.status)
+  const rows = denied ? [] : list.data?.pages.flatMap(page => page.items).filter(row => !term ||
+    [title(row), row.key, row.process ?? row.outgoingLabel ?? '', row.button?.label ?? '', object(row), actionsOnly && row.scope ? w(row.scope) : '', status(row)]
+      .some(value => value.toLocaleLowerCase(locale).includes(term))) ?? []
   const columns: RecordColumns<Row>[number][] = [
-    { id: 'name', header: w(actionsOnly ? 'buttonLabel' : 'label'), cell: ({ row }) => title(row.original) },
+    { id: 'name', header: w(actionsOnly ? 'actionName' : 'label'), cell: ({ row }) => title(row.original) },
     { id: 'object', header: w('object'), cell: ({ row }) => object(row.original) },
   ]
   if (actionsOnly) columns.push(
+    { id: 'key', header: w('actionKey'), cell: ({ row }) => row.original.key },
+    { id: 'process', header: w('actionTarget'), cell: ({ row }) => row.original.process || row.original.outgoingLabel || w('outgoing') },
     { id: 'scope', header: w('scope'), cell: ({ row }) => row.original.scope && w(row.original.scope) },
-    { id: 'placements', header: w('placements'), cell: ({ row }) => row.original.placements?.map(w).join(' · ') },
-    { id: 'position', header: w('position'), cell: ({ row }) => row.original.button?.position ?? 0 },
+    { id: 'placements', header: w('actionPlacement'), cell: ({ row }) => row.original.placements?.map(w).join(' · ') },
+    { id: 'position', header: w('position'), cell: ({ row }) => row.original.placements?.includes('button') ? row.original.button?.position ?? 0 : null },
   )
   else columns.push({ id: 'revision', header: w('revision'), cell: ({ row }) => row.original.revision })
   columns.push({ id: 'status', header: w('status'), cell: ({ row }) => status(row.original) })
-  if (canPublishWorkflow(props)) columns.push(
+  if (!actionsOnly && canPublishWorkflow(props)) columns.push(
     { id: 'activity', header: w('activity'), cell: ({ row: { original: row } }) => {
       const webhook = row.published ? row.publishedWebhook : row.previousVersion ? row.previousWebhook : row.webhook
       if (!canPublishWorkflow(props, webhook)) return null
       const operation = activity(row)
-      if (actionsOnly) return <ButtonControl label={w(operation)} appearance={action}
-        disabled={busy} onClick={() => confirm({ row, operation })} />
       return <SwitchControl hideLabel label={w(operation)} appearance={{ ...action, variant: 'none' }}
         checked={!!row.published} disabled={busy} onCheckedChange={() => operation === 'publish'
           ? confirm({ row, operation }) : change.mutate({ row, operation })} />
@@ -306,9 +333,17 @@ function List(props: Props & { tab: string }) {
     <div className="flex items-center justify-between gap-1">
       <ButtonControl label={w('history')} appearance={action} leading={<IconHistory />} onClick={() => show(row.original.key)} />
       {admin && <ButtonControl iconOnly label={w('deleteWorkflow') + ' · ' + (row.original.label || w('noLabel'))}
-        appearance={action} leading={<IconTrash className="text-danger" />} disabled={busy}
+        appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />} disabled={busy}
         onClick={() => confirm({ row: row.original, operation: 'delete' })} />}
     </div> })
+  function templateMenu(row: Row) {
+    if (!canCopyWorkflow(props, row)) return null
+    const label = w('actions') + ' · ' + title(row)
+    return <ActionMenu label={label} appearance={action} placement={{ side: 'right', align: 'start' }}
+      trigger={<MoreButton aria-label={label} disabled={busy} />}
+      items={[{ id: 'template', label: w('fromTemplate'), icon: <IconCopy />,
+        onClick: () => void navigate('?new=1&template=' + row.key) }]} />
+  }
   const controls = <>
     {readable && <LocalSearch dark={dark} locale={locale} value={query} onSearch={search} />}
     {readable && <ButtonControl appearance={action} label={t('reload')} iconOnly leading={<IconRefresh />}
@@ -322,14 +357,15 @@ function List(props: Props & { tab: string }) {
       description={issue ? change.variables?.row.label : undefined} />}
     {!readable ? actionsOnly && <p>{w('delegatedActionHelp')}</p> : list.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : rows.length ? <div className="overflow-auto rounded-lg border border-divider">
       <RecordTable label={w(actionsOnly ? 'actionSettings' : 'title')} emptyLabel={w('empty')} data={rows}
+        rowActions={!actionsOnly && (admin || canCreate) ? { label: w('actions'), render: templateMenu } : undefined}
         rowId={row => row.key} columns={columns} lineCount={2} onRowOpen={row => void navigate(path(row))}
         renderCell={(row, column, value) => column === 'name' ? <Link to={path(row)} className="crm-link">{value}</Link> : value} />
     </div> : list.isSuccess && <p className="py-8 text-center text-muted">{term ? hasNextPage ? t('loading') : searchLabels(locale)('empty') :
-      w(actionsOnly ? hasNextPage ? 'noActionsPage' : 'noActions' : 'empty')}</p>}
-    {readable && hasNextPage && (!term || isError) && <ButtonControl label={w('more')} appearance={action} disabled={list.isFetching}
+      w(actionsOnly ? 'noActions' : 'empty')}</p>}
+    {readable && !denied && hasNextPage && (!term || isError) && <ButtonControl label={w('more')} appearance={action} disabled={list.isFetching}
       onClick={() => void fetchNextPage()} />}
     {history && <WorkflowHistory process={history} processLabel={rows.find(item => item.key === history)?.label} dark={dark} csrfToken={csrfToken} close={() => show(undefined)} />}
-    {pending && <MessageDialog open dark={dark} size="md" tone="warning" onClose={() => confirm(undefined)}
+    {pending && <MessageDialog open dark={dark} size="md" tone={pending.operation === 'delete' ? 'error' : 'warning'} onClose={() => confirm(undefined)}
       title={w(pending.operation === 'delete' ? 'confirmDeleteWorkflow' : pending.row.published ? 'confirmStop' :
         pending.row.previousVersion ? 'confirmResume' : 'confirmPublish')}
       description={(pending.row.label || w('noLabel')) + ' · ' + (pending.operation === 'delete' ? w('deletionEffect') :
@@ -339,23 +375,35 @@ function List(props: Props & { tab: string }) {
   </WorkflowTabs>
 }
 
-function Editor(props: Props & { source: Draft; closeAction: (result?: ActionResult) => void }) {
-  const { dark, csrfToken, items, workflowKey: initial, source, actionsOnly, admin, canRead, canCreate, canUpdate } = props
+function editorTrigger(definition: Definition) {
+  const source = triggerKind(definition)
+  // A template can keep other launch methods while its incoming key is unset.
+  if (definition.draftTrigger === 'webhook' && source !== 'subworkflow') return 'combined'
+  return definition.draftTrigger ?? source
+}
+
+function unfinishedTrigger(definition: Definition, source: string) {
+  if (source === 'combined') return definition.draftTrigger === 'webhook' && !definition.trigger?.webhookKey ? 'webhook' : undefined
+  return triggerKind(definition) === source ? undefined : source
+}
+
+function Editor(props: Props & { source: Draft; template: string | null }) {
+  const { dark, csrfToken, items, workflowKey: initial, source, admin, canRead, canCreate, canUpdate } = props
   const writable = admin || !!(initial ? canUpdate : canCreate)
   const { w, t, problem, primary, action, i18n } = useWorkflowLabels(dark)
   const navigate = useNavigate()
   const client = useQueryClient()
   const subject = useSubject()
-  const [customKey, setKey] = useState(initial || '')
   const [generatedKey] = useState(() => initial || newProcessKey())
+  const [customKey, setKey] = useState(initial || (props.template ? generatedKey : ''))
   const key = customKey || generatedKey
   const [base, saved] = useState(source)
   const [definition, set] = useState(source.definition)
-  const editAction = admin || !!actionsOnly || !!(base.revision && base.definition.placements?.length ? props.canEditAction : props.canAddAction)
+  const editAction = admin || !!(base.revision && base.definition.placements?.length ? props.canEditAction : props.canAddAction)
   // An empty schedule, date or webhook has no wire representation yet.
-  const [launchSource, selectSource] = useState(() => source.definition.draftTrigger ?? triggerKind(source.definition))
+  const [launchSource, selectSource] = useState(() => editorTrigger(source.definition))
   const [dialog, show] = useState<'history' | 'run' | 'stop' | 'reload' | 'deleteGroup'>()
-  const [selected, select] = useState(definition.start || triggerId)
+  const [selected, select] = useState(props.template ? triggerId : definition.start || triggerId)
   const [branch, choose] = useState<Branch>('next')
   const [invalid, report] = useState<ReturnType<typeof graphProblem>>()
   const locations = stepLocations(definition)
@@ -374,15 +422,10 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
   const scope = current?.graph ?? definition
   const local = { ...definition, ...scope }
   const dirty = !base.revision || base.definition !== definition
-  const [unfinished, count] = useState(0)
-  const registerParameter = useCallback(() => {
-    count(previous => previous + 1)
-    return () => count(previous => previous - 1)
-  }, [])
-  const changed = base.definition !== definition || !base.revision && !!customKey || unfinished > 0
-  const validKey = workflowKey.safeParse(key).success
-  const ready = validKey && !unfinished && (!actionsOnly || admin || !!definition.placements?.length)
-  const incompleteTrigger = !actionsOnly && launchSource !== 'combined' && triggerKind(definition) !== launchSource
+  const changed = base.definition !== definition || !base.revision && key !== generatedKey
+  const validKey = key !== props.template && workflowKey.safeParse(key).success
+  const incompleteTrigger = unfinishedTrigger(definition, launchSource)
+  const missing = missingIntegrations(locations, incompleteTrigger === 'webhook')
   const canInsert = writable && nodeKeys.length < 64
   const edge = innerGraph(node, branch) ? branch : branch === 'else' && node && branching(node.kind) ? 'else' : 'next'
   const canFinish = isInner(edge) ? !innerGraph(node, edge)?.start : node ? node.kind !== 'end' && !node[edge] : !definition.start
@@ -420,31 +463,43 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
       let revision = base
       if (dirty) {
         revision = draftSchema.parse(await request(path, {
-          method: 'PUT', body: { revision: base.revision, definition: saveDefinition(definition, incompleteTrigger ? launchSource : undefined) }, csrfToken,
+          method: 'PUT', csrfToken, body: {
+            revision: base.revision, published: base.revision ? base.published : undefined,
+            definition: saveDefinition(definition, incompleteTrigger),
+          },
         }))
         if (operation === 'save') return revision
         // If publication is refused, retry against this exact saved revision.
         remember(revision, false)
         set(revision.definition)
       }
+      // Even a broken graph must be recoverable when the author returns.
+      const issue = graphProblem(revision.definition)
+      if (issue) {
+        report(issue)
+        focusStep(issue.node, issue.branch)
+        return
+      }
       return publishRevision(revision, 'publish')
     },
     onSuccess: (next, operation) => {
+      if (!next) return
       withdraw.reset()
       remember(next, operation !== 'save')
-      if (actionsOnly && (operation === 'save' || operation === 'publish')) return props.closeAction(operation)
       set(next.definition)
       if (!initial) {
         void navigate(admin || canRead ? workflows + '/' + key : workflows, { replace: true })
         return
       }
       report(undefined)
-      selectSource(next.definition.draftTrigger ?? triggerKind(next.definition))
+      selectSource(editorTrigger(next.definition))
       if (!atTrigger && !stepLocations(next.definition).has(selected)) focusStep(next.definition.start)
     },
     onError: error => {
-      const name = error instanceof RecordRequestError && error.workflowIssue?.node
-      if (name && locations.has(name)) focusStep(name)
+      if (error instanceof RecordRequestError && error.workflowIssue) {
+        const name = error.workflowIssue.node
+        focusStep(name && locations.has(name) ? name : triggerId)
+      }
     },
   })
   const published = usePublishedActions(admin && !!base.published)
@@ -472,16 +527,6 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
     select(name || triggerId)
     choose(branch)
   }, [])
-  function publish() {
-    const issue = !actionsOnly && graphProblem(definition)
-    if (issue) {
-      execute.reset()
-      report(issue)
-      focusStep(issue.node, issue.branch)
-      return
-    }
-    execute.mutate('publish')
-  }
   function connect(source: string, branch: Branch, target?: string) {
     if (target && !canConnect(definition, locations, source, branch, target)) return
     const location = locations.get(source)
@@ -529,11 +574,10 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
     focusStep(id, kind === 'parallel' ? branchPort(0) : 'next')
     return id
   }
-  const busy = execute.isPending || launch.isPending || !initial && execute.isSuccess
+  const busy = execute.isPending || launch.isPending || !initial && !!execute.data
   // Back/Forward also change the dialog URL. An explicit form needs user
   // input before leaving, even when no request is currently in flight.
-  useSettingsDraft(!actionsOnly && changed, !actionsOnly && (execute.isPending || withdraw.isPending))
-  usePageAutosave(!!actionsOnly && (changed || busy || withdraw.isPending), true)
+  useSettingsDraft(changed, execute.isPending || withdraw.isPending)
   // Delegate pointer activation to the palette without turning the whole
   // region into a drag handle. Each button keeps its keyboard click behavior.
   const palette = useRef<HTMLElement>(null)
@@ -546,56 +590,80 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
       return false
     },
   })])
-  useDraggable({ id: 'workflow-step', sensors, disabled: !canInsert || busy || actionsOnly })
+  useDraggable({ id: 'workflow-step', sensors, disabled: !canInsert || busy })
   const error = execute.error ?? withdraw.error ?? launch.error
   const issue = error instanceof RecordRequestError && error.workflowIssue
-  const message = error instanceof z.ZodError ? w('invalidSetting') :
-    issue ? [
-      issue.node && locations.has(issue.node) && stepTitle(locations.get(issue.node)!.step, w),
-      issue.input === 'process' ? w('publishChildFirst') : issue.input && ['seconds', 'next', 'items', 'assignee', 'object', 'limit'].includes(issue.input)
-        ? w(issue.input) : issue.input && w('invalidSetting'),
-    ].filter(Boolean).join(' · ') : undefined
-  const close = () => show(undefined)
-  const leave = () => actionsOnly ? props.closeAction() : void navigate(workflows)
   const steps = { ...definition, nodes: Object.fromEntries([...locations].map(([id, entry]) => [id, entry.step])) }
   const stepLabel = (key: string) => describeStep(steps, key, w)
+  const message = error instanceof z.ZodError ? w('invalidSetting') :
+    issue ? [
+      issue.node && locations.has(issue.node) && stepLabel(issue.node), workflowIssueLabel(issue.input, w),
+    ].filter(Boolean).join(' · ') : undefined
+  const close = () => show(undefined)
+  const leave = () => void navigate(workflows)
+  const publicationId = useId()
+  const validationId = useId()
+  const invalidPublication = !!invalid || execute.variables === 'publish' &&
+    (error instanceof z.ZodError || error instanceof RecordRequestError && error.status === 400)
+  // Resuming a previous version can leave an active workflow with a newer draft.
+  const currentPublication = active && base.published === base.revision && !changed
+  const publicationState = invalidPublication ? 'validationFailed' : currentPublication ? 'publicationCurrent' : 'publicationPending'
+  const mayPublish = !props.template &&
+    canPublishWorkflow(props, !!definition.trigger?.webhookKey || base.publishedWebhook)
   const feedback = <>
-    {error && <Alert inline={!actionsOnly} tone="error" dark={dark} title={message ? w('invalid') : problem(error)} description={message} />}
-    {invalid && <Alert inline tone="error" dark={dark} title={[
-      locations.has(invalid.node) && stepTitle(locations.get(invalid.node)!.step, w), w(invalid.kind),
-    ].filter(Boolean).join(' · ')} />}
-    {execute.isSuccess && <p className="text-sm text-muted" role="status">{w(execute.variables + 'Done')}</p>}
+    {missing.size > 0 && <Alert inline tone="warning" dark={dark} title={w('missingIntegrations')}
+      description={<span className="grid max-h-32 gap-1 overflow-auto">
+        {[...missing].map(([id, fields]) => {
+          const label = [id === triggerId ? w('trigger') : stepLabel(id), ...fields.map(w)].join(' · ')
+          return <ButtonControl key={id} appearance={{ ...action, variant: 'ghost' }}
+            className="h-auto! min-h-control-sm justify-start! text-start whitespace-normal!"
+            label={label} onClick={() => focusStep(id)} />
+        })}
+      </span>} />}
+    {(error || invalid) && <div id={validationId}>
+      {error && <Alert inline tone="error" dark={dark} title={message ? w('invalid') : problem(error)} description={message} />}
+      {invalid && <Alert inline tone="error" dark={dark} title={[
+        locations.has(invalid.node) && stepLabel(invalid.node), w(invalid.kind),
+      ].filter(Boolean).join(' · ')} />}
+    </div>}
+    {execute.data && <p className="text-sm text-muted" role="status">{w(execute.variables + 'Done')}</p>}
   </>
   const processKey = <details className="p-[5px]">
     <summary className="cursor-pointer text-sm text-muted">{w('technical')}</summary>
     <Entry dark={dark} label={w('key')} placeholder={w('automatic')} value={customKey} change={setKey} disabled={!!base.revision}
     issue={!validKey && key ? w('keyRules') : undefined} />
   </details>
-  const settings = <Settings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
-    actionsOnly={actionsOnly} editAction={editAction} items={items} change={edit} />
+  const settings = <WorkflowTriggerSettings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
+    editAction={editAction} items={items} change={edit} />
   const commands = <>
+    {props.template && <span className="text-sm text-muted">{w('draft')} · {w('inactive')}</span>}
     {!!base.revision && <>
       <span className="text-sm text-muted">{w('revision')} {base.revision} · {base.published ? w('active') + ' ' + base.published : w('inactive')}</span>
-      <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy || withdraw.isPending || unfinished > 0}
+      <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy || withdraw.isPending}
         onClick={() => dirty ? show('reload') : execute.mutate('reload')} />
       {admin && <ButtonControl label={w('history')} leading={<IconHistory />} appearance={action} disabled={busy} onClick={() => show('history')} />}
     </>}
     {admin && launchable && !withdraw.isPending && <ButtonControl label={w('launch')} leading={<IconPlayerPlay />} appearance={action} disabled={busy}
       onClick={() => launch.mutate()} />}
-    {writable && <ButtonControl label={w('save')} disabled={busy || !ready || !dirty || withdraw.isPending || withdraw.isError}
+    {writable && <ButtonControl label={w('save')} disabled={busy || !validKey || !dirty || withdraw.isPending || withdraw.isError}
       appearance={action} onClick={() => execute.mutate('save')} />}
     {active && mayUnpublish && <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || withdraw.isPending}
       onClick={() => dirty ? withdraw.mutate() : show('stop')} />}
-    {!active && canPublishWorkflow(props, !!definition.trigger?.webhookKey) &&
-      <ButtonControl label={w('publish')} disabled={busy || !ready || incompleteTrigger || dirty && !writable}
-        appearance={primary} onClick={publish} />}
+    {mayPublish && <>
+      <span id={publicationId} role="status" className="text-sm text-muted">{w(publicationState)}</span>
+      <ButtonControl label={w('publish')} appearance={primary} onClick={() => execute.mutate('publish')}
+        aria-describedby={invalidPublication ? publicationId + ' ' + validationId : publicationId}
+        leading={<span className={'size-2.5 rounded-full ring ring-current ' + publicationColors[publicationState]} />}
+        disabled={busy || currentPublication || withdraw.isPending || withdraw.isError || !validKey ||
+          !!incompleteTrigger || missing.size > 0 || dirty && !writable} />
+    </>}
   </>
   const dialogs = <>
     {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} processLabel={definition.label} close={close} />}
     {dialog === 'run' && launch.data && <WorkflowDialog allowExpressions dark={dark} csrfToken={csrfToken}
       picked={{ action: launch.data, title: launch.data.label }} close={close} />}
     {(dialog === 'stop' || dialog === 'reload' || dialog === 'deleteGroup') &&
-      <MessageDialog open dark={dark} size="md" tone="warning" onClose={close}
+      <MessageDialog open dark={dark} size="md" tone={dialog === 'deleteGroup' ? 'error' : 'warning'} onClose={close}
         title={dialog === 'deleteGroup' ? w(node?.branches ? 'clearBranches' : 'clearLoop') : dialog === 'stop' ? w('confirmStop') : t('unsaved')}
         cancelLabel={t('cancel')}
         confirm={{ label: t('confirm'), onClick: () => {
@@ -604,17 +672,6 @@ function Editor(props: Props & { source: Draft; closeAction: (result?: ActionRes
           else execute.mutate(dialog === 'stop' ? 'deactivate' : dialog)
         } }} />}
   </>
-  if (actionsOnly) return <SettingsDialog dark={dark} title={initial ? base.definition.button?.label || base.definition.label || initial : w('newAction')}
-    onClose={leave} dirty={changed} busy={busy || withdraw.isPending} cancelLabel={writable ? t('cancel') : undefined} actions={commands}>
-    <p className="text-sm text-muted">{w(admin ? 'actionHelp' : 'delegatedActionHelp')} {readsGraph(props) && initial && !changed && !busy &&
-      <Link to={workflows + '/' + initial} className="crm-link">{w('editSteps')}</Link>}</p>
-    {feedback}
-    <fieldset disabled={!writable} className="grid min-w-0 gap-2">
-      <PendingParameter value={registerParameter}>{settings}</PendingParameter>
-      {processKey}
-    </fieldset>
-    {dialogs}
-  </SettingsDialog>
   return <WorkflowIntegrations items={items} labels={source.integrationLabels}><div className="flex h-full min-h-[26rem] min-w-0 flex-col gap-2">
     <header className="flex flex-wrap items-center gap-2">
       <ButtonControl label={t('back')} leading={<IconArrowLeft />} iconOnly appearance={action} disabled={busy}

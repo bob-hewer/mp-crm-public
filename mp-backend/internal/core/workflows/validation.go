@@ -206,7 +206,25 @@ func (p Plan) PublicationDefinition() (Definition, error) {
 }
 
 func (d Definition) Compile(c *metadata.Catalog, children map[string]Plan) (Plan, error) {
-	if err := d.validateSettings(c, children); err != nil {
+	return d.compile(c, children, false)
+}
+
+// Only the standalone HTTP editor can validate a request with no object.
+// Published graphs still need an object even for their global actions.
+func (d Definition) ValidateOutgoingRequest(c *metadata.Catalog) error {
+	global := d.Scope == "global"
+	if global {
+		if d.Object != "" || !d.Trigger.Empty() {
+			return &Issue{Input: "scope"}
+		}
+		d.Scope = "object"
+	}
+	_, err := d.compile(c, nil, global)
+	return err
+}
+
+func (d Definition) compile(c *metadata.Catalog, children map[string]Plan, global bool) (Plan, error) {
+	if err := d.validateSettings(c, children, global); err != nil {
 		return Plan{}, err
 	}
 	f := d.InitialFrame()
@@ -217,16 +235,20 @@ func (d Definition) Compile(c *metadata.Catalog, children map[string]Plan) (Plan
 		return Plan{}, err
 	}
 	plan.Nodes = d.ExecutionNodes()
-	for _, step := range plan.Nodes {
+	for id, step := range plan.Nodes {
+		if step.NeedsHTTPRecord() {
+			if issue := step.HTTP.recordIssue(c, d); issue != "" {
+				return Plan{}, &Issue{Node: id, Input: issue}
+			}
+		}
 		if step.Delivery == "inline" || children[step.Process].Inline {
 			plan.Inline = true
-			break
 		}
 	}
 	return plan, nil
 }
 
-func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Plan) error {
+func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Plan, global bool) error {
 	if err := d.ValidateDraft(); err != nil {
 		return err
 	}
@@ -234,7 +256,7 @@ func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Pl
 	if d.DraftTrigger != "" {
 		return bad("trigger." + d.DraftTrigger)
 	}
-	if !c.ObjectUse(d.Object).Visible || d.Label == "" || len(d.Label) > 256 || d.Scope == "" {
+	if !global && !c.ObjectUse(d.Object).Visible || d.Label == "" || len(d.Label) > 256 || d.Scope == "" {
 		return bad("object")
 	}
 	if !d.Parameters.validTargets(c) {
@@ -244,7 +266,7 @@ func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Pl
 	if issue := tr.validate(c, d.Object, d.Scope); issue != "" {
 		return bad("trigger." + issue)
 	}
-	if len(tr.Events) > 0 || tr.DateField != "" || tr.Pipeline {
+	if len(tr.EventConditions()) > 0 || tr.DateField != "" || tr.Pipeline {
 		if d.Scope != "record" {
 			return bad("scope")
 		}
@@ -255,7 +277,7 @@ func (d Definition) validateSettings(c *metadata.Catalog, children map[string]Pl
 			}
 		}
 	}
-	if tr.Scheduled() || len(tr.Events) > 0 || tr.Pipeline || tr.DateField != "" {
+	if tr.Scheduled() || len(tr.EventConditions()) > 0 || tr.Pipeline || tr.DateField != "" {
 		for k, p := range d.Parameters {
 			if p.Required {
 				return bad(k)
@@ -506,6 +528,11 @@ func (n Node) validate(c *metadata.Catalog, children map[string]Plan, f Frame, i
 			return "destination"
 		}
 		if n.HTTP != nil {
+			if n.HTTP.BodyMode == "raw" {
+				if _, err := n.HTTP.renderBody(f); err != nil {
+					return "http.rawBody"
+				}
+			}
 			if !n.HTTP.Body.empty() && !f.accepts(n.HTTP.Body, "json") {
 				return "http.body"
 			}

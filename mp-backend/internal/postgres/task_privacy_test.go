@@ -96,9 +96,17 @@ func checkPrivateTaskList(t *testing.T, createdByAPI bool) {
 		if err != nil || page.Total == nil || *page.Total != int64(total) || len(page.Items) != total {
 			t.Fatalf("workspace visible=%t: %+v, %v", visible, page, err)
 		}
+		board, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "all", GroupBy: "status", Fields: []string{"status"}, Limit: 1})
+		if err != nil || len(board.Columns) != 1 || board.Columns[0].Total != total || len(board.Items) != 1 {
+			t.Fatalf("board visible=%t: %+v, %v", visible, board, err)
+		}
 		found, err := r.Search(ctx, actor, records.Search{Search: "Confidential"})
 		if err != nil || len(found.Items) != privateCount || visible && found.Items[0].Row.ID != task.ID {
 			t.Fatalf("search visible=%t: %+v, %v", visible, found, err)
+		}
+		grouped, err := r.Search(ctx, actor, records.Search{Search: "Confidential", Group: "tasks"})
+		if err != nil || grouped.Totals == nil || grouped.Totals.Tasks != int64(privateCount) || len(grouped.Items) != privateCount {
+			t.Fatalf("task tab visible=%t: %+v, %v", visible, grouped, err)
 		}
 	}
 	check(owner, true)
@@ -270,6 +278,14 @@ func TestTaskFoldersFollowListAccess(t *testing.T) {
 		}
 	}
 	folder := fCreate(t, r, anna, "TaskFolder", values{"name": "Studio", "position": 7})
+	empty := func() {
+		t.Helper()
+		page, err := r.Query(ctx, boris, "TaskFolder", records.Query{Limit: 10, IncludeTotal: true, Fields: []string{"name", "position"}})
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != folder.ID || page.Items[0].Values["name"] != "Studio" || page.Total == nil || *page.Total != 1 {
+			t.Fatal("empty shared folder", page, err)
+		}
+	}
+	empty()
 	invited := fCreate(t, r, anna, "TaskList", values{"name": "Personal", "private": true,
 		"folderId": folder.ID, "position": 42, "members": []any{values{"id": boris.SubjectID}}})
 	task := fCreate(t, r, anna, "Task", values{"name": "Recording", "listId": invited.ID})
@@ -338,4 +354,14 @@ func TestTaskFoldersFollowListAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	hidden()
+	for _, id := range []string{invited.ID, closed.ID, shared.ID} {
+		current, err := r.Get(ctx, anna, "TaskList", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Update(ctx, anna, "TaskList", id, records.Change{Version: current.Version, Values: values{"folderId": nil}}); err != nil {
+			t.Fatal("remove list from folder", err)
+		}
+	}
+	empty()
 }

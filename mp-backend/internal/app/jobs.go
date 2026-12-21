@@ -6,6 +6,7 @@ import (
 
 	"mpcrm/internal/api/web"
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata"
@@ -20,6 +21,8 @@ func jobServices(queue *postgres.JobRepository, store *postgres.RecordRepository
 		handlers.RegisterRecovery("storage", storage.RepairKind, repair)
 	}
 	batch.RegisterImport(handlers)
+	handlers.Register(integrations.OutboundGroup, integrations.OutgoingKind, store.RunOutgoing, nil)
+	handlers.RegisterRecovery(integrations.OutboundGroup, integrations.OutgoingOccurrenceKind, store.RunOutgoingOccurrence)
 	handlers.Register(bulk.Group, postgres.TrashRetentionKind, store.RunTrashRetention, nil)
 	handlers.Register(bulk.Group, postgres.BatchJobKind, store.RunRecordBatch, nil)
 	handlers.Register(bulk.Group, bulk.ExportKind, batch.Export, func(ctx context.Context, subject string, payload json.RawMessage) error {

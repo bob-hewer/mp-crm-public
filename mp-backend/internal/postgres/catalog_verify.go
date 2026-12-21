@@ -44,7 +44,7 @@ func verifyPrivateStorage(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) e
 		"pipeline_visit_store", "preferences_store", "push_store", "record_history_store",
 		"record_layout_store", "record_lifecycle_store", "record_merge_store", "record_replay_store",
 		"record_selection_store", "record_views_store", "role_keys_installed", "transfer_history_store", "upload_store",
-		"upsert_conflict_store", "webhook_store", "workflow_store",
+		"upsert_conflict_store", "webhook_store", "outgoing_store", "http_quota_store", "workflow_store", "workflow_action_store",
 	}
 	var missing string
 	if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT name FROM unnest($2::text[]) name
@@ -65,6 +65,9 @@ func verifyPrivateStorage(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) e
 		return migrationNeeded("API key generation, placement or tasks")
 	}
 	if err := checkAccountStores(ctx, tx, false); err != nil {
+		return err
+	}
+	if _, err := checkSearchDocuments(ctx, tx, false); err != nil {
 		return err
 	}
 	if err := checkRecordStore(ctx, tx, false); err != nil {

@@ -88,6 +88,10 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 		if err != nil || len(found.Items) != 0 {
 			t.Fatalf("searched inaccessible title: %+v %v", found, err)
 		}
+		grouped, err := repo.Search(ctx, actor, records.Search{Search: term, Group: "records", Object: "Deal"})
+		if err != nil || len(grouped.Items) != 0 || grouped.Totals == nil || grouped.Totals.Records != 0 {
+			t.Fatalf("inaccessible title influenced search total: %+v %v", grouped, err)
+		}
 	}
 	count, err := repo.Query(ctx, actor, "Deal", records.Query{FilterText: `not name = "Hidden"`, CountOnly: true})
 	if err != nil || count.Total == nil || *count.Total != 1 {

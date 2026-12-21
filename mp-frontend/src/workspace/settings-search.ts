@@ -66,7 +66,7 @@ export function settingMatches({ groups, defaults, email, theme }: Settings, lab
           parameter('taskDayStart', text('taskStart'))
         }
         if (tab.id === 'general' && defaults) {
-          for (const key of ['crmZone', 'firstDayOfWeek', 'currencies', 'availableCurrencies', 'availableCountries', 'defaultCurrency', 'region', 'phones', 'displayFormat']) parameter(key, text(key))
+          for (const key of ['crmZone', 'firstDayOfWeek', 'resizeStep', 'defaultDuration', 'currencies', 'availableCurrencies', 'availableCountries', 'defaultCurrency', 'region', 'phones', 'displayFormat']) parameter(key, text(key))
         }
       }
     }

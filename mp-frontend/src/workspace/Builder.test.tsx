@@ -1074,18 +1074,22 @@ it('changes an existing field and title while keeping unrelated settings and hid
   })
 })
 
-it('publishes four independent card modes on the new target object', async () => {
+it('publishes eight independent card modes on the new target object', async () => {
   const { calls } = mount((_, init) => init.method === 'GET' ? Response.json(metadata) : Response.json({ revision: candidate }))
   await input('Object key', 'Order')
   await input('Singular name', 'Order')
   const matrix = within(await screen.findByRole('table', { name: 'Card opening' }))
-  expect(matrix.getAllByRole('combobox')).toHaveLength(4)
+  expect(matrix.getAllByRole('combobox')).toHaveLength(8)
   const user = userEvent.setup()
   for (const [label, initial, next] of [
     ['Open record · Directly', 'Side panel', 'Modal dialog'],
     ['Open record · From a relation', 'Modal dialog', 'Side panel'],
+    ['Open record · From calendar', 'Modal dialog', 'Side panel'],
+    ['Open record · From Kanban', 'Modal dialog', 'Side panel'],
     ['Create record · Directly', 'Modal dialog', 'Side panel'],
     ['Create record · From a relation', 'Modal dialog', 'Side panel'],
+    ['Create record · From calendar', 'Modal dialog', 'Side panel'],
+    ['Create record · From Kanban', 'Modal dialog', 'Side panel'],
   ]) {
     const mode = matrix.getByRole('combobox', { name: label })
     expect(mode).toHaveTextContent(initial)
@@ -1097,6 +1101,7 @@ it('publishes four independent card modes on the new target object', async () =>
   const order = JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order
   expect(order.settings).toMatchObject({
     openCard: 'dialog', createCard: 'panel', openRelatedCard: 'panel', createRelatedCard: 'panel',
+    openCalendarCard: 'panel', createCalendarCard: 'panel', openBoardCard: 'panel', createBoardCard: 'panel',
   })
 })
 
@@ -2879,4 +2884,32 @@ it('creates a currency field with an initially empty unit and keeps the selected
   const body = JSON.parse(String(calls.mock.calls.at(-1)?.[1].body))
   expect(body.objects.Order.fields.amount).toEqual({ type: 'currency',
     settings: { label: 'Сумма', defaultValue: { value: '12.70', currency: 'EUR' } } })
+})
+
+it('publishes only the chosen additional global search fields and keeps the title independent', async () => {
+  const item = { ...custom, properties: [...custom.properties,
+    { path: '/settings/searchFields', editable: true, declaration: { kind: 'textList', choices: ['code'] } },
+  ] }
+  const { calls } = mount((url, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: { label: 'Orders' },
+        fields: { code: { type: 'short_text', settings: { label: 'Code' } } } } }, records: [],
+    })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  const user = userEvent.setup()
+  const selector = await screen.findByRole('combobox', { name: 'Global search fields' })
+  await user.click(selector)
+  const option = await screen.findByRole('option', { name: 'Code · code' })
+  expect(screen.getAllByRole('option')).toHaveLength(1)
+  await user.click(option)
+  await user.keyboard('{Escape}')
+  await autosaved(calls)
+  const write = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(write?.[1].body)).objects.Order.settings.searchFields).toEqual(['code'])
+  await user.click(screen.getByRole('combobox', { name: 'Title field' }))
+  await user.click(await screen.findByRole('option', { name: 'Code · code' }))
+  await autosaved(calls, 2)
+  expect((await latestObject(calls)).settings).toMatchObject({ titleField: 'code', searchFields: [] })
 })

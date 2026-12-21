@@ -41,17 +41,22 @@ Use `docker compose down` to stop without removing data. Restart in the same dir
 
 ## Update to alpha.5
 
+If you are reading the extracted archive, open the [online alpha.5 installation guide](https://github.com/bob-hewer/mp-crm-public/blob/v0.1.0-alpha.5/deploy/INSTALL.md#update-to-alpha5) to follow links to the release notes and supporting documents.
+
 You can upgrade directly from alpha.3 or alpha.4. **The database and metadata migration is one-way.** Keep the same installation directory, Compose project name, credentials and mounts. If you also want to [move Docker volumes into `data/`](#move-existing-docker-volumes-into-data), do that separately while keeping the application version fixed.
 
 ### Before the update
 
 1. Review [task list membership](../docs/architecture/GO_TASKS.md#visibility-and-assignments) with list owners. Invite administrators and API Users who need continued access to personal lists. An empty member list on a shared list admits everyone with the required permissions. Selecting members restricts access to those users, even for administrators.
-2. Review [role changes](../CHANGELOG.md#010-alpha5) and record any custom restrictions on General before its object permissions reset. Check which assignees need CRM access to keep their tasks and reservations.
+2. Review [role changes](../CHANGELOG.md#010-alpha5) and record any custom restrictions on General before its object permissions reset. Check delegated permissions for jobs, API keys, automations, manual actions and outgoing webhooks. Check which assignees need CRM access to keep their tasks and reservations.
 3. Schedule downtime and block incoming traffic outside the application. Save `.env`, `compose.yaml` and any overrides privately. Keep the existing application, PostgreSQL and Redis images available.
-4. Create a [verified backup](../docs/OPERATIONS.md#backup-and-recovery) of PostgreSQL, Redis and private state. **Copy local and remote file stores separately**, including their hidden volume markers. The Compose backup CLI excludes file contents.
-5. If you entered maintenance manually for the backup, run `docker compose exec -T server mpcrm maintenance leave` after copying the stores. Confirm `ready` with `docker compose exec -T server mpcrm status` before replacing the image. The installer respects a manual pause. Keep incoming traffic blocked.
+4. Enter maintenance with `docker compose exec -T server mpcrm maintenance enter` in the original installation. **Use `deploy/go-backup.py` from the verified alpha.5 archive** in a separate directory for this upgrade and subsequent backups. Follow the [alpha.5 operations guide](https://github.com/bob-hewer/mp-crm-public/blob/v0.1.0-alpha.5/docs/OPERATIONS.md#backup-and-recovery) to back up and verify the original project's PostgreSQL, Redis and private state. The tool refuses external PostgreSQL or Redis connections. In that case, arrange independent, consistent backups of the selected services and private state before proceeding.
+5. **Copy file stores separately** during the same maintenance window. Include local and remote content, replicas, hidden volume markers and earlier destinations that still hold files. The backup tool excludes file contents.
+6. Confirm that the backups are recoverable. Run `docker compose exec -T server mpcrm maintenance leave` in the original installation and confirm `ready` with `docker compose exec -T server mpcrm status` before replacing the image. The installer respects a manual pause. Keep incoming traffic blocked.
 
-When working from the deployment archive, use the [alpha.5 operations guide](https://github.com/bob-hewer/mp-crm-public/blob/v0.1.0-alpha.5/docs/OPERATIONS.md#backup-and-recovery) for the backup and recovery commands. Run the tools from the new archive in a separate directory, keeping the original Compose project in place.
+### Settings and backup credentials
+
+Use a new, private `--secrets` directory outside the installation and the backup. This is **required** if the server receives an OAuth secret or settings have ever been saved in CRM, even after a reset. Keep this directory separately and supply the matching one to `verify` and `restore`. It holds `environment.json` with service credentials and, for saved settings, the original `settings-key/key`. The backup includes the encrypted `settings/accepted` when present and excludes `settings/trial`. Older installations need no settings file or key to upgrade.
 
 ### Select the image
 
@@ -82,7 +87,7 @@ docker compose exec -T server mpcrm status
 docker compose exec -T server mpcrm storage status
 ```
 
-Expect `install` to exit with code 0, version `0.1.0-alpha.5`, migration status `current` and application state `ready`. Verify storage health, sign-in, records, attachments, task lists and API access before reopening traffic. Check **Unassigned** and the resource calendar. When an assignee loses access, the system clears the assignment and releases any synchronized performer allocation.
+Expect `install` to exit with code 0, version `0.1.0-alpha.5`, migration status `current` and application state `ready`. Verify storage health, sign-in, records, attachments, task lists and API access before reopening traffic. Confirm that existing workflow buttons and API actions still use their original keys. Check signed subscriptions, storage assignments and **System → Environment variables**. Review **Unassigned** and the resource calendar. When an assignee loses access, the system clears the assignment and releases any synchronized performer allocation.
 
 ### Interrupted update and recovery
 
@@ -197,4 +202,4 @@ docker exec "$container" mpcrm metadata status
 docker exec "$container" mpcrm storage status
 ```
 
-Confirm `ready` and successful service probes. Keep access private and use the [first administrator registration procedure](../docs/OPERATIONS.md#creating-the-first-administrator). The backend image serves API routes only. Use the [operator CLI](../docs/architecture/GO_CLI.md) for diagnostics, migrations and maintenance. Keep the complete [backup set](../docs/OPERATIONS.md#backup-and-recovery) together when retaining or restoring this installation.
+Confirm `ready` and successful service probes. Keep access private and use the [first administrator registration procedure](../docs/OPERATIONS.md#creating-the-first-administrator). The backend image serves API routes only. Use the [operator CLI](../docs/architecture/GO_CLI.md) for diagnostics, migrations and maintenance. Keep the complete [backup set](../docs/OPERATIONS.md#backup-and-recovery) and protect its [settings key and credentials separately](../docs/OPERATIONS.md#preserve-the-settings-key-separately).

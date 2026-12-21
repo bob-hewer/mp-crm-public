@@ -33,6 +33,67 @@ class BackupTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(self.cli.Error):
                 self.cli.settings_for({**env, key: value}, False)
 
+    def test_workflow_and_provider_inputs_survive_without_host_controls(self):
+        settings = dict(DB_USER="u", DB_NAME="db", DB_PASSWORD="p", REDIS_PASSWORD="r",
+                        WORKFLOW_HTTP_ORIGINS="https://hooks.example.org",
+                        GOOGLE_OAUTH_CLIENT_ID="first", GOOGLE_OAUTH_CLIENT_SECRET="private$google",
+                        YANDEX_OAUTH_CLIENT_ID="second", YANDEX_OAUTH_CLIENT_SECRET="private-yandex",
+                        SSL_CERT_FILE="/etc/ssl/cert.pem", SSL_CERT_DIR="/etc/ssl/certs")
+        env = dict(**settings, COMPOSE_FILE="ignored", OTHER_SECRET="ignored")
+        self.assertTrue(settings == self.cli.settings_for(env, False))
+
+    def test_create_rechecks_accepted_data_sources_before_stopping_or_copying(self):
+        ids = {name: name for name in self.cli.SERVICES}
+        for external_at in ("ready", "maintenance"):
+            with self.subTest(external_at=external_at):
+                state = "ready"
+                calls = []
+
+                def docker(*args):
+                    nonlocal state
+                    calls.append(args)
+                    if args == ("exec", "server", "mpcrm", "--output", "ndjson", "status"):
+                        return json.dumps({"data": {"applicationState": state, "settingsRevision": "active",
+                                                    "bundledDataServices": state != external_at}})
+                    if args[:4] == ("exec", "server", "mpcrm", "maintenance"):
+                        state = "ready" if args[-1] == "leave" else "maintenance"
+                        return ""
+                    self.fail(f"Unexpected Docker call {args}")
+
+                directory = self.directory / external_at
+                with patch.dict(self.cli.create.__globals__, docker=docker, service_ids=lambda _: ids,
+                                inspect_source=lambda *_: {"settings": {}}):
+                    with self.assertRaisesRegex(self.cli.Error, "External"):
+                        self.cli.create("mpcrm-test-" + self.directory.name, directory)
+                self.assertEqual(state, "ready")
+                if external_at == "ready":
+                    self.assertEqual(len(calls), 1)
+                    self.assertFalse(directory.exists())
+
+    def test_create_requires_settings_key_destination_before_stopping_databases(self):
+        ids = {name: name for name in self.cli.SERVICES}
+        state = "ready"
+
+        def docker(*args):
+            nonlocal state
+            if args[-1] == "status":
+                return json.dumps({"data": {"applicationState": state, "settingsRevision": "active",
+                                            "bundledDataServices": True}})
+            if args[-1] == "settings-snapshot":
+                self.assertEqual(state, "maintenance")
+                return json.dumps({"data": {"accepted": "Zml4dHVyZQ=="}})
+            if args[-1] in ("enter", "leave"):
+                state = "maintenance" if args[-1] == "enter" else "ready"
+                return ""
+            self.fail("Unexpected Docker command")
+
+        directory = self.directory / "backup"
+        with patch.dict(self.cli.create.__globals__, docker=docker, service_ids=lambda _: ids,
+                        inspect_source=lambda *_: {"development": False, "settings": {}}):
+            with self.assertRaisesRegex(self.cli.Error, "--secrets"):
+                self.cli.create("mpcrm-test-" + self.directory.name, directory)
+        self.assertEqual(state, "ready")
+
     def test_rejects_storage_payloads_links_and_unsafe_paths(self):
         path = self.directory / "state.tar"
         for name in ("mpcrm/storage-data/.mpcrm-volume", "mpcrm/storage-data/files/_staged/upload",
@@ -48,12 +109,83 @@ class BackupTest(unittest.TestCase):
                 with self.assertRaises(self.cli.Error):
                     self.cli.check_members(path, ("mpcrm/sessions", "mpcrm/webhooks"))
 
-    def test_visible_copy_is_complete_and_every_payload_is_verified(self):
+    def snapshot_parts(self):
         for name in ("db", "redis", "state"):
             with tarfile.open(self.directory / f"{name}.tar", "w") as archive:
                 archive.addfile(tarfile.TarInfo("mpcrm/metadata/file" if name == "state" else "data"))
-        config = dict(development=False, images=dict.fromkeys(("server", "db", "redis"), "sha256:" + "a"*64),
-                      revision="f"*64, settings=dict(DB_USER="u", DB_NAME="db", DB_PASSWORD="p", REDIS_PASSWORD="r"))
+        return dict(development=False, images=dict.fromkeys(("server", "db", "redis"), "sha256:" + "a"*64),
+                    revision="f"*64, settings=dict(DB_USER="u", DB_NAME="db", DB_PASSWORD="p", REDIS_PASSWORD="r"))
+
+    def test_process_secrets_need_a_separate_private_directory(self):
+        config = self.snapshot_parts()
+        config["settings"].update(GOOGLE_OAUTH_CLIENT_SECRET="synthetic$secret", DB_PASSWORD="synthetic-db")
+        with self.assertRaisesRegex(self.cli.Error, "--secrets"):
+            self.cli.seal(self.directory, config)
+        self.assertFalse((self.directory / "manifest.json").exists())
+        with tempfile.TemporaryDirectory() as private:
+            private = Path(private)
+            self.cli.seal(self.directory, config, private)
+            self.assertNotIn("synthetic", (self.directory / "manifest.json").read_text())
+            file = private / "environment.json"
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            with self.assertRaisesRegex(self.cli.Error, "--secrets"):
+                self.cli.verify(self.directory)
+            self.assertTrue(self.cli.verify(self.directory, private)["settings"] == config["settings"])
+            file.write_text("{}")
+            with self.assertRaisesRegex(self.cli.Error, "environment"):
+                self.cli.verify(self.directory, private)
+
+    def test_snapshot_accepts_only_the_encrypted_file_and_a_matching_separate_key(self):
+        config = self.snapshot_parts()
+        settings = "mpcrm/settings/accepted"
+        key = b"ac" * 32 + b"\n"
+        with tempfile.TemporaryDirectory() as private:
+            private = Path(private)
+            def docker(*args, stdout=None):
+                if args[-2:] == ("maintenance", "settings-snapshot"):
+                    return json.dumps({"data": {"accepted": "Zml4dHVyZQ=="}})
+                self.assertNotIn(key.decode().strip(), str(args))
+                stdout.write(key)
+
+            with patch.dict(self.cli.create.__globals__, docker=docker):
+                with self.assertRaisesRegex(self.cli.Error, "--secrets"):
+                    self.cli.settings_snapshot("server", config, None, "active")
+                encrypted = self.cli.settings_snapshot("server", config, private, "active")
+            self.cli.seal(self.directory, config, private, encrypted)
+            with tarfile.open(self.directory / "state.tar") as archive:
+                self.assertEqual(archive.getnames(), ["mpcrm/metadata/file", settings])
+                self.assertEqual(archive.extractfile(settings).read(), b"fixture")
+            self.assertFalse(key.rstrip() in (self.directory / "manifest.json").read_bytes())
+            self.assertEqual(self.cli.verify(self.directory, private)["accepted"]["revision"], "active")
+            path = private / "settings-key/key"
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            for content in (b"b" * 64 + b"\n", None):
+                if content:
+                    path.write_bytes(content)
+                else:
+                    path.unlink()
+                with self.assertRaisesRegex(self.cli.Error, "settings-key/key") as raised:
+                    self.cli.verify(self.directory, private)
+                self.assertNotIn("b" * 64, str(raised.exception))
+                with tempfile.TemporaryDirectory() as destination:
+                    target = Path(destination) / "new"
+                    result = subprocess.run(["python3", "-I", self.cli.__file__, "restore", str(self.directory),
+                                             str(target), "--secrets", str(private)], capture_output=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(b"settings-key/key", result.stderr)
+                    self.assertNotIn(b"b" * 64, result.stderr)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertFalse(target.exists())
+            path.write_bytes(key)
+            path.chmod(0o600)
+            with tarfile.open(self.directory / "state.tar", "a") as archive:
+                archive.addfile(tarfile.TarInfo("mpcrm/settings/trial"))
+            with self.assertRaisesRegex(self.cli.Error, "Unexpected member"):
+                self.cli.check_members(self.directory / "state.tar", self.cli.components(False)["state"],
+                                       accepted=settings)
+
+    def test_visible_copy_is_complete_and_every_payload_is_verified(self):
+        config = self.snapshot_parts()
         self.cli.seal(self.directory, config)
         self.assertEqual(config, self.cli.verify(self.directory))
         for filename in ("db.tar", "redis.tar", "state.tar", "manifest.json"):

@@ -16,6 +16,8 @@ Use the following routes under `/api/web`. The [entry handler](../../mp-backend/
 
 A [login challenge](../../mp-backend/internal/iam/password_login.go) expires after five minutes. It lives in the application process. A password attempt consumes it before credential verification, including when the password is wrong. Obtain a fresh challenge after rejection or after the application services restart. Missing or mismatched challenge credentials can return 403 `invalid_csrf`. Follow the [sign-in limits](#password-sign-in-limits-in-go) for 401 and 429.
 
+During a [trusted origin change](../ARCHITECTURE.md#installation-variables), the proposed address always offers a fresh login. Only administrator sign-in through that address can complete the change. The old tab retains read access to its authentication state and installation progress while confirmation is pending.
+
 When the browser has a valid session, reading `/iam/auth` or `/iam/session` records activity under the [session renewal policy](../ARCHITECTURE.md#durable-browser-sessions). Treat 503 `iam_unavailable` as an unavailable service. It gives no evidence that registration is open or that the user has signed out.
 
 ## Request protection
@@ -60,7 +62,7 @@ The browser password endpoint counts consecutive failed credential checks indepe
 | `LOGIN_IP_AFTER_HOUR_ATTEMPTS` | 5 | Once the hourly ban has expired, block this IP for 24 hours on reaching this threshold. |
 | `LOGIN_IP_AFTER_DAY_ATTEMPTS` | 5 | Once the daily ban has expired, block this IP until a manual reset. |
 
-Each threshold accepts a positive integer up to 2147483647. Omit any of the four to keep its default. The durations are fixed. Restart the server to apply changed thresholds. Existing bans keep their deadlines. The new thresholds apply at the next failed credential check.
+Each threshold accepts a positive integer up to 2147483647. Omit any of the four to keep its default. The durations are fixed. In [System → Environment variables](../ARCHITECTURE.md#installation-variables), saving or resetting a threshold triggers a checked restart. Existing bans keep their deadlines. The new thresholds apply at the next failed credential check.
 
 There is no observation window. A successful credential check clears the current series for its login and IP. An IP that has already served a ban stays at its current escalation stage. PostgreSQL retains the counters and stages across restarts. An unfinished series, including one for an unknown login, can therefore occupy a row indefinitely. Account keys are stored as digests. The [store](../../mp-backend/internal/postgres/login_guard.go) serializes each credential check with competing changes for that IP and login. A busy check can be retried without advancing a counter. Backend unavailability and exhausted server capacity can return 503.
 
@@ -81,6 +83,8 @@ A signed-in human administrator can clear one address with `POST /api/web/admin/
 ### Client address behind a proxy
 
 By default the native daemon uses its TCP peer for login limits. Configure `HTTP_TRUSTED_PROXY` with the IP or hostname of the immediate reverse proxy only if it replaces incoming forwarding headers with a single verified client IP in `X-Forwarded-For`. Headers from any other peer are ignored. If the trusted proxy supplies an ambiguous or missing address, or its configured name cannot be resolved, password sign-in returns 503. Forwarded addresses never authorize a request.
+
+To replace `HTTP_TRUSTED_PROXY` in **System → Environment variables**, open CRM through the prepared proxy and save the hostname or IP of that immediate peer. CRM checks that the address matches the submitting connection and the header contains exactly one valid IP. An unresolved hostname, a mismatched peer or a missing or invalid header rejects the batch. The operator must ensure the proxy replaces any unverified headers. **Use direct peer** sets an empty override and ignores forwarded addresses, which can place multiple users behind a proxy under one IP limit. **Use original source** restores the startup policy. That policy may trust a different prepared route and use the TCP peer on this one. CRM never changes the external proxy.
 
 The bundled Compose server trusts the Caddy service named `proxy`. Its development Caddyfile discards any incoming `X-Forwarded-For` and forwards its TCP peer. If another proxy or NAT sits in front of Caddy, multiple clients may therefore share one counter. Configure a verified forwarding chain at the edge before relying on per-client limits in that deployment.
 

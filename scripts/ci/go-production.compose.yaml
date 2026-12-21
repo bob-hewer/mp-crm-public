@@ -20,10 +20,14 @@ services:
     pull_policy: never
     read_only: true
     depends_on:
+      # Give bundled services time to initialize. The daemon checks the
+      # selected endpoints, which can differ from these local services.
       db:
         condition: service_healthy
+        required: false
       redis:
         condition: service_healthy
+        required: false
     environment:
       DB_HOST: db
       DB_NAME: ${DB_NAME:?}

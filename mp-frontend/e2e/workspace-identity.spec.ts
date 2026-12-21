@@ -1,4 +1,5 @@
 import type { Page, WebSocketRoute } from '@playwright/test'
+import type { WorkspaceSnapshot } from '../src/workspace/preferences'
 import { expect, registration, test } from './iam'
 
 test.use({ locale: 'en-US' })
@@ -253,19 +254,15 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   expect(published).toBe(true)
 })
 
-test('directory and settings grants open only the permitted tabs without administrator controls', async ({ page, iam }) => {
-  iam.state = 'authenticated'
+async function grantReadAccess(page: Page, grant: keyof NonNullable<WorkspaceSnapshot['adminActions']>) {
   const revision = '4'.repeat(64)
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision, items: ['Role', 'User', 'Group'].map(object => ({ object, navigation: false, actions: ['read'] })),
   } }))
-  let grant = 'users'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
     canManage: false, adminActions: { [grant]: ['read'] },
   } }))
-  const menu = page.locator('[data-shell=menu]')
-  const entry = (name: string) => menu.getByRole('button', { name, exact: true })
   await page.route('**/api/web/records/*/views', route => route.fulfill({ json: {
     items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
   } }))
@@ -284,32 +281,42 @@ test('directory and settings grants open only the permitted tabs without adminis
       type: 'ready', cursor: 1, selection: 1, page: { items, order: items.map(item => item.id), total: items.length, nextCursor: '' },
     })))
   })
-  for (const [resource, visible] of Object.entries({
-    users: ['Users and access'], roles: ['Users and access'], groups: ['Users and access'],
-    metadata: ['Objects'], catalogs: ['Catalogs'], localization: ['Translations'],
-  })) {
-    grant = resource
+}
+
+for (const grant of [
+  { resource: 'users', menu: 'Users and access', path: '/crm/User', tab: 'Users' },
+  { resource: 'roles', menu: 'Users and access', path: '/crm/Role', tab: 'Roles' },
+  { resource: 'groups', menu: 'Users and access', path: '/crm/Group', tab: 'Groups' },
+  { resource: 'metadata', menu: 'Objects' },
+  { resource: 'catalogs', menu: 'Catalogs' },
+  { resource: 'localization', menu: 'Translations' },
+] as const) {
+  test(`read access to ${grant.resource} shows only ${grant.menu} without administrator controls`, async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    await grantReadAccess(page, grant.resource)
+    const menu = page.locator('[data-shell=menu]')
+    const entry = (name: string) => menu.getByRole('button', { name, exact: true })
     await page.goto('/crm/profile')
-    for (const name of visible) await expect(entry(name)).toBeVisible()
+    await expect(entry(grant.menu)).toBeVisible()
     for (const name of ['Users and access', 'Objects', 'Catalogs', 'Translations', 'Metadata', 'System', 'Data transfer']) {
-      if (!visible.includes(name)) await expect(entry(name)).toHaveCount(0)
+      if (name !== grant.menu) await expect(entry(name)).toHaveCount(0)
     }
-    if (visible.includes('Users and access')) {
-      await entry('Users and access').click()
-      await expect(page).toHaveURL(resource === 'users' ? '/crm/User' : resource === 'groups' ? '/crm/Group' : '/crm/Role')
+    if (grant.menu === 'Users and access') {
+      await entry(grant.menu).click()
+      await expect(page).toHaveURL(grant.path)
       const tabs = page.getByRole('tablist', { name: 'Users and access' })
-      await expect(tabs.getByRole('tab')).toHaveText(resource === 'users' ? ['Users'] : resource === 'groups' ? ['Groups'] : ['Roles'])
+      await expect(tabs.getByRole('tab')).toHaveText([grant.tab])
       await expect(page.getByRole('button', { name: /Accounts|Invitation/ })).toHaveCount(0)
-      if (resource === 'users') {
+      if (grant.resource === 'users') {
         await page.getByRole('button', { name: 'Record actions · Jordan Riley' }).click()
         await expect(page.getByRole('menuitem')).toHaveText(['Open card'])
         await page.keyboard.press('Escape')
       }
     }
-    await page.goto(resource === 'users' ? '/crm/Role' : '/crm/User')
+    await page.goto(grant.resource === 'users' ? '/crm/Role' : '/crm/User')
     await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
-  }
-})
+  })
+}
 
 const personId = '61bad58f-2947-42d2-978b-33470faff244'
 const selfId = '452c4412-bc39-4321-885f-805a74ba8fd1'
@@ -569,6 +576,84 @@ test('an administrator copies a role from its row and edits the copy after a key
   await expect(editor).toHaveCount(0)
   expect(saved).toBe(true)
   await expect(source).toBeVisible()
+})
+
+test('user card groups authorized commands and restores keyboard launches after a resize', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.subjectId = selfId
+  await directories(page)
+  const action = { object: 'User', scope: 'record', placements: ['button'], version: 1 }
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
+    { ...action, key: 'check', label: 'Validate user details', button: { position: -100 } },
+    { ...action, key: 'send', label: 'Send a welcome message', button: { position: 100 },
+      parameters: { message: { kind: 'text', label: 'Message' } } },
+  ] } }))
+  await page.goto('/crm/User/record/' + personId)
+  const card = page.getByRole('region', { name: 'Record' })
+  const header = card.locator('[data-card-canvas] > header')
+  const row = header.getByRole('group', { name: 'Record actions' })
+  const send = row.getByRole('button', { name: 'Send a welcome message' })
+  const more = row.getByRole('button', { name: 'Record actions' })
+  async function checkWide() {
+    await expect(send).toBeVisible()
+    await expect(more).toHaveCount(0)
+    const group = row.getByRole('group')
+    await expect(group.getByRole('button', { name: 'Roles and groups' })).toBeVisible()
+    await expect(group.getByRole('button', { name: 'Accounts' })).toBeVisible()
+    expect(await row.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
+      .toEqual(['Validate user details', 'Roles and groups', 'Accounts', 'Favorite', 'Send a welcome message'])
+  }
+  await checkWide()
+  await page.setViewportSize({ width: 360, height: 740 })
+  await expect(more).toBeVisible()
+  await expect(send).toBeHidden()
+  await expect(more).toBeInViewport({ ratio: 1 })
+  const centres = await header.getByRole('button').evaluateAll(nodes => nodes.map(node => {
+    const box = node.getBoundingClientRect()
+    return Math.round(box.top + box.height / 2)
+  }))
+  expect(new Set(centres).size).toBe(1)
+  await more.press('Enter')
+  await expect(page.getByRole('menuitem', { name: 'Roles and groups' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Accounts' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /Delete|Open card/ })).toHaveCount(0)
+  await page.keyboard.press('End')
+  await expect(page.getByRole('menuitem', { name: 'Send a welcome message' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Send a welcome message' })
+  await expect(dialog.getByRole('textbox', { name: 'Message' })).toBeVisible()
+  await expect(dialog.getByRole('combobox')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await page.setViewportSize({ width: 1300, height: 800 })
+  await checkWide()
+  await page.goto('/crm/User/record/' + selfId)
+  await expect(send).toBeVisible()
+  await expect(row.getByRole('button', { name: 'Accounts' })).toHaveCount(0)
+})
+
+test('a directory reader only sees granted user commands and loses a withdrawn launch', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.subjectId = selfId
+  await directories(page)
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
+    canManage: false, adminActions: { users: ['read'] },
+  } }))
+  let allowed = true
+  const action = { object: 'User', scope: 'record', placements: ['button'], version: 1, key: 'review', label: 'Review user' }
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: allowed ? [action] : [] } }))
+  await page.goto('/crm/User/record/' + personId)
+  const card = page.getByRole('region', { name: 'Record' })
+  const row = card.getByRole('group', { name: 'Record actions' })
+  const review = row.getByRole('button', { name: 'Review user' })
+  await expect(review).toBeEnabled()
+  await expect(row.getByRole('button', { name: /Roles and groups|Accounts|Record actions/ })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Reset password' })).toHaveCount(0)
+  allowed = false
+  await page.reload()
+  await expect(row.getByRole('button', { name: 'Favorite' })).toBeEnabled()
+  await expect(review).toHaveCount(0)
 })
 
 test('a user card saves direct role and group tags and confirms administrator changes', async ({ page, iam }) => {

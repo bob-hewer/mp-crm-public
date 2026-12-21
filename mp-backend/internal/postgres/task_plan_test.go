@@ -23,13 +23,14 @@ func TestTaskPlanAtomicPreviewAndWorkspace(t *testing.T) {
 	second := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{"name": "Part", "parentTaskId": first.ID, "start": "2026-03-01T10:00:00Z", "end": "2026-03-01T11:00:00Z"})
 	inbox := tasks.Query{Scope: "inbox"}
 	page, err := f.TaskWorkspace(ctx, f.admin, inbox)
-	if err != nil || len(page.Items) != 1 || len(page.Unseen) != 1 || page.Items[0].ID != first.ID || page.Total != nil {
+	if err != nil || len(page.Items) != 2 || !slices.Equal(page.Unseen, []string{first.ID}) || page.Total != nil {
 		t.Fatal(page, err)
 	}
-	if page.Items[0].Version <= first.Version {
+	idx := slices.IndexFunc(page.Items, func(row records.Row) bool { return row.ID == first.ID })
+	if idx < 0 || page.Items[idx].Version <= first.Version {
 		t.Fatal("adding a subtask must update the inverse collection")
 	}
-	first = page.Items[0]
+	first = page.Items[idx]
 	snapshot := func() records.LiveSettings {
 		t.Helper()
 		state, err := f.LiveState(ctx, f.admin, records.Subscription{}, "", nil)
@@ -165,6 +166,7 @@ func TestTaskWorkspaceCRMTree(t *testing.T) {
 	}
 	crm := tasks.Query{Scope: "crm", Object: "Deal"}
 	check(crm, root.ID, child.ID, leaf.ID)
+	check(tasks.Query{Scope: "inbox"})
 	check(tasks.Query{Scope: "card", Object: "Deal", ID: deal.ID}, child.ID, leaf.ID)
 	check(tasks.Query{Scope: "subtree", ID: root.ID}, child.ID, leaf.ID)
 	check(tasks.Query{Scope: "children", ID: root.ID}, child.ID)
@@ -186,6 +188,7 @@ func TestTaskWorkspaceCRMTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(crm)
+	check(tasks.Query{Scope: "inbox"})
 	if !canDelete(root.ID) {
 		t.Fatal("an orphaned root must allow deletion")
 	}
@@ -240,10 +243,12 @@ func TestTaskWorkspaceScopesAndBoards(t *testing.T) {
 			}
 		}
 	}
-	create("Task", map[string]any{"name": "Skipped", "status": "cancelled"})
+	cancelled := create("Task", map[string]any{"name": "Skipped", "status": "cancelled"})
 	check(tasks.Query{Scope: "unassigned"}, expired.ID)
 	check(tasks.Query{Scope: "mine"}, active.ID, done.ID)
-	check(tasks.Query{Scope: "inbox"}, active.ID)
+	check(tasks.Query{Scope: "inbox"}, expired.ID, done.ID, cancelled.ID)
+	check(tasks.Query{Scope: "inbox", DeadlineWeek: true}, expired.ID, cancelled.ID)
+	check(tasks.Query{Scope: "inbox", BoardID: board.ID})
 	check(tasks.Query{Scope: "overdue"}, expired.ID)
 	check(tasks.Query{Scope: "today", TimeZone: "Europe/Berlin"}, active.ID)
 	check(tasks.Query{Scope: "week", WeekStart: "sunday"}, active.ID)
@@ -860,7 +865,7 @@ func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	fCreate(t, repo, admin, "Task", map[string]any{"name": "Hidden assignment", "position": 1})
+	hidden := fCreate(t, repo, admin, "Task", map[string]any{"name": "Hidden assignment", "position": 1})
 	own := fCreate(t, repo, reader, "Task", map[string]any{"name": "Ready", "position": 2, "status": "in_progress"})
 	page, err := repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "all", Fields: []string{"assignee"}})
 	if err != nil || len(page.Items) != 2 {
@@ -876,8 +881,9 @@ func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID != own.ID || page.Total == nil || *page.Total != 1 || page.NextOffset != nil {
 		t.Fatal("the backlog must respect field access even without projecting the assignee", page, err)
 	}
+	tomorrow := time.Now().Add(24 * time.Hour).UTC()
 	due := fCreate(t, repo, reader, "Task", map[string]any{
-		"name": "Due tomorrow", "deadline": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339), "position": 3,
+		"name": "Due tomorrow", "deadline": tomorrow.Format(time.RFC3339), "position": 3,
 	})
 	page, err = repo.TaskWorkspace(ctx, reader, tasks.Query{
 		Scope: "all", DeadlineWeek: true, WeekStart: "today", Fields: []string{"deadline"}, IncludeTotal: true,
@@ -888,6 +894,43 @@ func TestTaskWorkspaceUnassignedChecksFieldScopeBeforeCounting(t *testing.T) {
 	}
 	if value, visible := page.Items[0].Values["deadline"]; !visible || value != nil {
 		t.Fatal("missing explicit null for a readable empty deadline", page.Items[0])
+	}
+	page, err = repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "all", GroupBy: "assignee", Fields: []string{"name"}, Limit: 1})
+	if err != nil || len(page.Columns) != 1 || page.Columns[0].ID != "unavailable" || page.Columns[0].Total != 3 {
+		t.Fatal("omitting the relation must not expose assignment", page, err)
+	}
+	for _, tc := range []struct {
+		group, column, id string
+		count             int
+	}{
+		{"assignee", "unavailable", hidden.ID, 1},
+		{"assignee", "unassigned", own.ID, 2},
+		{"deadline", "undated", own.ID, 1},
+		{"deadline", tomorrow.Format(time.DateOnly), due.ID, 1},
+	} {
+		for _, scope := range []string{"all", "inbox"} {
+			query := tasks.Query{Scope: scope, GroupBy: tc.group, Column: tc.column, Fields: []string{tc.group}, Limit: 1}
+			if tc.group == "deadline" {
+				query.DeadlineWeek, query.WeekStart = true, "today"
+			}
+			page, err = repo.TaskWorkspace(ctx, reader, query)
+			if err != nil || len(page.Items) != 1 || page.Items[0].ID != tc.id || len(page.Columns) != 1 || page.Columns[0].Total != tc.count {
+				t.Fatal("wrong authorized column", scope, tc, page, err)
+			}
+		}
+	}
+	// A hidden assignee has no effect on Inbox membership. A hidden list
+	// cannot be treated as an empty list, even when projecting only names.
+	if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{OwnerField: "assignee", Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"list": metadata.AccessOwn}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range []string{"", "assignee"} {
+		page, err = repo.TaskWorkspace(ctx, reader, tasks.Query{Scope: "inbox", GroupBy: group, Fields: []string{"name"}, IncludeTotal: true})
+		if err != nil || len(page.Items) != 2 || page.Total == nil || *page.Total != 2 || page.Items[0].ID != own.ID || page.Items[1].ID != due.ID {
+			t.Fatal("inbox with a restricted list field", group, page, err)
+		}
 	}
 }
 

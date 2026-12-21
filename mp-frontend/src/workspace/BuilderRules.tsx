@@ -80,7 +80,7 @@ export function BuilderRules(props: Props) {
           <TextEntry dark={dark} label={b('validationMessage')} value={String(validation.message ?? '')}
             change={v => validate('message', v)} issue={!validation.invalidWhen || !String(validation.message ?? '').trim() ||
               Array.from(String(validation.message)).length > 512 ? b('incompleteValidation') : undefined} />
-          <ButtonControl label={b('removeValidation')} appearance={action} leading={<IconTrash />} onClick={() => rule('validation')} />
+          <ButtonControl label={b('removeValidation')} appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />} onClick={() => rule('validation')} />
         </div>}
       </>}
       {filters && targets.map(target => <Predicate {...context} key={target} object={target} owner={object}
@@ -117,7 +117,7 @@ function Options({ dark, object, optionValues, settings, update, csrfToken }: Pr
             disabled={!i} onClick={() => move(i, i - 1)} />
           <ButtonControl label={b('moveDown') + id} appearance={action} iconOnly leading={<IconArrowDown />}
             disabled={i === rows.length - 1} onClick={() => move(i, i + 1)} />
-          <ButtonControl label={b('removeValue') + id} appearance={action} iconOnly leading={<IconTrash />}
+          <ButtonControl label={b('removeValue') + id} appearance={{ ...action, tone: 'danger' }} iconOnly leading={<IconTrash />}
             onClick={() => save(rows.filter((_, n) => n !== i))} />
         </div>
         <Choice dark={dark} label={b('ruleInput')} value={row.input ?? 'current'} items={['current', 'persisted']}

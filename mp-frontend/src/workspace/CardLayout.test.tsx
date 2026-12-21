@@ -1,6 +1,6 @@
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { MemoryRouter } from 'react-router'
@@ -121,6 +121,52 @@ it('toggles a related field in the main block and publishes its path separately 
   expect(body.fields).toEqual(['author', 'artist'])
   expect(body.content[0].groups[0].rows).toEqual([['author'], ['artist.city']])
   expect(screen.getByText('London')).toBeVisible()
+})
+
+it.each(['accepted', 'edited again'])('waits for the newest field before leaving a card (%s)', async outcome => {
+  const stream = vi.spyOn(live, 'useLiveRecords').mockReturnValue({ status: 'ready', rows: [{ ...row, version: 1 }] })
+  const pending: ((response: Response) => void)[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (init.method === 'PATCH') return new Promise<Response>(resolve => pending.push(resolve))
+    if (url === compact) return response(describeLayout(schema))
+    if (url.endsWith('capabilities')) return Response.json({ revision: schema.revision,
+      items: [{ id: row.id, version: 1, actions: ['update'] }] })
+    if (url.endsWith('pipeline')) return new Response(null, { status: 404 })
+    return Response.json({ items: [], total: 0, maxDepth: 3 })
+  })
+  const leave = { current: null as null | ((proceed: () => void) => void) }
+  const open = vi.fn()
+  const close = vi.fn()
+  try {
+    render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <Card schema={schema} id={row.id} admin draft={false} dark={false} csrfToken="csrf"
+        opening={recordOpening(undefined, undefined, false)} requestLeave={leave} refresh={async () => {}} onClose={close} />
+    </MemoryRouter></QueryClientProvider></I18nProvider>)
+    const title = await screen.findByRole('textbox', { name: 'title' })
+    const author = screen.getByRole('textbox', { name: 'author' })
+    await userEvent.click(title)
+    fill('title', 'Green')
+    await userEvent.click(author)
+    fill('author', 'Kim')
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(pending).toHaveLength(1))
+    leave.current!(open)
+    await click('Close')
+    await act(async () => pending[0](Response.json({ id: row.id, version: 2, values: { title: 'Green', author: 'K.' } })))
+    expect(pending).toHaveLength(2)
+    expect(open).not.toHaveBeenCalled()
+    if (outcome === 'edited again') {
+      await userEvent.click(title)
+      fill('title', 'Gold')
+    }
+    await act(async () => pending[1](Response.json({ id: row.id, version: 3, values: { title: 'Green', author: 'Kim' } })))
+    expect(close).not.toHaveBeenCalled()
+    if (outcome === 'accepted') expect(open).toHaveBeenCalledOnce()
+    else {
+      expect(title).toHaveValue('Gold')
+      expect(open).not.toHaveBeenCalled()
+    }
+  } finally { stream.mockRestore() }
 })
 
 it.each(['ready', 'revoked'])('never opens a superseded record while loading its replacement (%s)', async status => {
@@ -1388,13 +1434,12 @@ it.each(['shared', 'dedicated'])('keeps card commands, relation counts and total
     await userEvent.click(next)
     await waitFor(() => expect(changes).toHaveBeenCalledWith({ version: 1, values: { author: 'K.L.' } }))
     expect(create).toBeDisabled()
-    expect(close).toHaveAttribute('aria-disabled', 'true')
-    expect(close).toHaveClass('data-disabled:opacity-100!')
+    expect(close).not.toHaveAttribute('aria-disabled', 'true')
     version = 2
     stream.mockReturnValue({ status: 'ready', rows: [accepted] })
     rerender(card())
-    releasePatch()
-    await waitFor(() => expect(close).not.toHaveAttribute('aria-disabled', 'true'))
+    await act(async () => releasePatch())
+    expect(close).not.toHaveAttribute('aria-disabled', 'true')
     expect(next).toHaveFocus()
     expect(create).toBeVisible()
     expect(create).toBeDisabled()

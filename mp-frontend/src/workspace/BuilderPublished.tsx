@@ -102,7 +102,7 @@ export function PublishedFields(props: Props) {
         <ButtonControl label={archive + ' · ' + caption(field)} iconOnly appearance={appearance} leading={<Archive />}
           onClick={() => mark(field, 'archived')} />} />}
       {allowed(field, 'deleted') && <Hint content={b('deleteField')} trigger={
-        <ButtonControl label={b('deleteField') + ' · ' + caption(field)} iconOnly appearance={appearance} leading={<IconTrash />}
+        <ButtonControl label={b('deleteField') + ' · ' + caption(field)} iconOnly appearance={{ ...appearance, tone: 'danger' }} leading={<IconTrash />}
           onClick={() => confirm(field)} />} />}
     </div>
   }
@@ -120,7 +120,7 @@ export function PublishedFields(props: Props) {
         } },
         ...(props.update ? [{ id: 'actions', header: b('fieldActions'), cell: ({ row }: { row: { original: FieldSummary } }) => actions(row.original) }] : []),
       ]} />
-    {removing && <MessageDialog open dark={dark} tone="warning" title={b('deleteField') + ' · ' + caption(removing)}
+    {removing && <MessageDialog open dark={dark} tone="error" title={b('deleteField') + ' · ' + caption(removing)}
       description={b('deleteFieldInfo')} cancelLabel={t('cancel')} onClose={() => confirm(undefined)}
       confirm={{ label: b('deleteField'), onClick: () => { mark(removing, 'deleted'); confirm(undefined) } }} />}
     {selected && (props.renderRelation ? props.renderRelation(selected, () => select(undefined)) :

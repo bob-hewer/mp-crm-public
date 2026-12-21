@@ -7,7 +7,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/jobs"
@@ -74,7 +74,7 @@ var deliveryKey = regexp.MustCompile(`^[!-~]{1,256}$`)
 // Post never returns remote bodies, error messages or URLs to job history.
 func (c *Client) Post(ctx context.Context, endpoint, deliveryID string, body, secret []byte, headers map[string]string) (int, error) {
 	if integrations.EndpointOrigin(endpoint) == "" || !deliveryKey.MatchString(deliveryID) ||
-		len(body) > integrations.MaxDeliveryBytes || !json.Valid(body) || len(secret) != sha256.Size {
+		len(body) > integrations.MaxDeliveryBytes || !utf8.Valid(body) || len(secret) != sha256.Size {
 		return 0, jobs.ErrPermanent
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
@@ -87,7 +87,7 @@ func (c *Client) Post(ctx context.Context, endpoint, deliveryID string, body, se
 		}
 		req.Header.Set(name, value)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	setBodyType(req, body)
 	req.Header.Set("Idempotency-Key", deliveryID)
 	stamp := strconv.FormatInt(time.Now().Unix(), 10)
 	mac := hmac.New(sha256.New, secret)
@@ -103,5 +103,8 @@ func (c *Client) Post(ctx context.Context, endpoint, deliveryID string, body, se
 		return 0, errUnavailable
 	}
 	response.Body.Close()
+	if response.StatusCode == http.StatusTooManyRequests {
+		return response.StatusCode, &workflows.HTTPThrottle{RetryAfter: response.Header.Get("Retry-After")}
+	}
 	return response.StatusCode, nil
 }

@@ -7,9 +7,8 @@ import { ButtonControl } from '../ui/ActionControls'
 import { useInputLabels } from './input-labels'
 import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { contextTargets } from './TaskCatalog'
 import { catalogQuery, quiet, useLabels, useSubject } from './runtime'
-import { changeTaskContexts, taskContextChanges, taskContextItems, type useTaskContexts } from './task-context-model'
+import { changeTaskContexts, contextTargets, taskContextChanges, taskContextItems, type useTaskContexts } from './task-context-model'
 
 export type TaskContextSource = {
   query: ReturnType<typeof useTaskContexts>

@@ -1,8 +1,9 @@
 import { IconCalendarTime, IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useMemo, useRef, useState } from 'react'
+import { useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { RecordRequestError, recordRow, request, type RecordRow } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
+import type { CardCommandSlot } from '../ui/card/CardCommandRow'
 import { CalendarControl } from '../ui/CalendarControl'
 import { CrmField } from '../ui/CrmField'
 import { Modal } from '../ui/Modal'
@@ -31,7 +32,7 @@ const names = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday
 const daysOfWeek = names.map((key, index) => ({ key, day: index + 1 }))
 const dayValues = daysOfWeek.map(({ day }) => String(day))
 
-export function ResourceSchedule(props: Props) {
+export function ResourceSchedule({ children, ...props }: Props & { children: (slot?: CardCommandSlot) => ReactNode }) {
   const { t } = usePlanningLabels(props.dark)
   const { action } = useLabels(props.dark)
   const subject = useSubject()
@@ -41,10 +42,14 @@ export function ResourceSchedule(props: Props) {
   const linked = !!(hours || capacity) && !!sectionIdOf(props.row)
   const sections = useResourceSections(props.csrfToken, linked)
   const [open, show] = useState(false)
-  if (!hours && !capacity || linked && sections.isPending || isWipOnly(props.row, sections.data)) return null
+  if (!hours && !capacity || linked && sections.isPending || isWipOnly(props.row, sections.data)) return children()
+  const command = { id: 'hours', label: t('availability'), icon: <IconCalendarTime />, disabled: props.disabled, onClick: () => show(true) }
   return <>
-    <ButtonControl label={t('availability')} iconOnly appearance={action} leading={<IconCalendarTime />}
-      onClick={() => show(true)} disabled={props.disabled} />
+    {children({
+      commands: [command],
+      control: <ButtonControl label={command.label} iconOnly appearance={action} leading={command.icon}
+        onClick={command.onClick} disabled={command.disabled} />,
+    })}
     {open && <Schedule {...props} sections={sections.data} hours={hours} capacity={!!capacity} close={() => show(false)} />}
   </>
 }

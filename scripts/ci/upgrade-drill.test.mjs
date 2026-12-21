@@ -78,12 +78,20 @@ test('alpha.5 qualifies both source archives and publishes a forward-only recove
   ]);
   const { transitions } = releaseCompatibility(v5, JSON.stringify(current));
   assert.equal(transitions[1].rollback, false);
-  assert.equal(transitions[1].forward.backupRequired, true);
-  assert.deepEqual(transitions[1].forward.migrations, [
-    'alpha5-access-and-records',
-  ]);
-  current.transitions[1].forward.migrations = [];
-  assert.throws(() => composeTransitions(v5, current), /Unexpected forward/);
+  assert.deepEqual(transitions[1].forward, {
+    migrations: ['alpha5-access-and-records'],
+    backupRequired: true,
+    recovery: 'restore-backup-and-file-stores',
+  });
+  for (const change of [
+    { migrations: [] },
+    { backupRequired: false },
+    { recovery: 'change-image' },
+  ]) {
+    const invalid = releaseCatalog();
+    Object.assign(invalid.transitions[1].forward, change);
+    assert.throws(() => composeTransitions(v5, invalid), /Unexpected forward/);
+  }
 });
 
 test('qualification covers every forward and reverse pair, including a skipped intermediate', () => {

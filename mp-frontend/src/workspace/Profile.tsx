@@ -170,7 +170,7 @@ export function Profile({ dark, account, session }: Props) {
     },
   })
   useSettingsDraft(passwordEntered || !!edit && edit.name !== data?.name, busy || update.isPending)
-  if (account.failed) return <div className="p-4">
+  if (account.failed) return <div className="shell-page">
     <Alert dark={dark} tone="error" title={i18n._('auth.profileFailed')} />
     <ButtonControl label={t('reload')} appearance={button} disabled={isFetching} onClick={() => void refetch()} />
   </div>
@@ -178,8 +178,8 @@ export function Profile({ dark, account, session }: Props) {
   const problem = edit && nameProblem(edit.name)
   const conflict = update.error instanceof IAMError && update.error.status === 409 ||
     !update.isPending && edit && edit.original !== data.name && edit.name !== data.name
-  return <div className="min-h-0 flex-1 overflow-auto p-4">
-    <div className="grid max-w-xl gap-5">
+  return <div className="shell-page">
+    <div className="grid max-w-xl grid-cols-1 gap-5">
       <div ref={target('avatar')}><ProfileAvatar dark={dark} session={session} /></div>
       <form className="grid gap-2" onSubmit={event => {
         event.preventDefault()

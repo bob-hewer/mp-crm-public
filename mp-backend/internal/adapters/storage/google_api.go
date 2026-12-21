@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -22,6 +21,7 @@ import (
 type googleClient struct {
 	client *http.Client
 	token  *oauth2.Token
+	oauth  bool
 	cache  *googleTokens
 	key    googleTokenKey
 }
@@ -67,6 +67,9 @@ func (c *googleTokens) invalidate(k googleTokenKey, token *oauth2.Token) {
 }
 
 func (p *GoogleDrive) newGoogleClient(ctx context.Context, c storage.Config, scope string) (googleClient, error) {
+	if c.OAuth {
+		return p.oauthClient(ctx, c)
+	}
 	raw := []byte(c.Options["service_account_credentials"])
 	key := googleTokenKey{sha256.Sum256(raw), c.Root, c.Options["root_folder_id"], scope}
 	g := googleClient{client: providerAPIClient(p.transport), token: p.tokens.get(key), cache: &p.tokens, key: key}
@@ -85,11 +88,7 @@ func (p *GoogleDrive) newGoogleClient(ctx context.Context, c storage.Config, sco
 	auth := jwt.Config{Email: account.Email, PrivateKey: []byte(account.PrivateKey), PrivateKeyID: account.PrivateKeyID, TokenURL: googleTokenEndpoint, Scopes: []string{"https://www.googleapis.com/auth/" + scope}}
 	token, err := auth.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, g.client)).Token()
 	if err != nil {
-		var e *oauth2.RetrieveError
-		if errors.As(err, &e) && e.Response != nil && (e.Response.StatusCode == 400 || e.Response.StatusCode == 401 || e.Response.StatusCode == 403) {
-			return googleClient{}, storage.ErrProviderDenied
-		}
-		return googleClient{}, storage.ErrUnavailable
+		return googleClient{}, providerOAuthError(err)
 	}
 	if !token.Valid() {
 		return googleClient{}, storage.ErrUnavailable

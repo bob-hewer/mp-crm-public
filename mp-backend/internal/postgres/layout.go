@@ -90,11 +90,11 @@ func (r *RecordRepository) EditorPage(ctx context.Context, p iam.Principal, obje
 		}
 		observe := false
 		if write {
-			processes, err := t.viewWorkflows(object)
+			watch, err := t.observeViews(object)
 			if err != nil {
 				return err
 			}
-			observe = len(processes) > 0
+			observe = watch
 			if observe {
 				prefix += "observe-"
 			}

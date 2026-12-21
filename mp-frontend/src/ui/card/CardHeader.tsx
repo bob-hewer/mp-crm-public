@@ -18,7 +18,7 @@ export type TaskHeaderData = {
   scheduleRef?: Ref<HTMLDivElement>
   completionRef?: Ref<HTMLDivElement>
   pending?: boolean
-  completion?: { checked: boolean; indicator?: 'cross'; disabled?: boolean; label?: string; onCheckedChange: (checked: boolean) => void }
+  completion?: { checked: boolean; pending?: boolean; indicator?: 'cross'; disabled?: boolean; label?: string; onCheckedChange: (checked: boolean) => void }
   schedule?: Omit<ScheduleProps, 'dark' | 'locale' | 'compact' | 'columnWidth'>
   priority?: ReactNode
 }
@@ -37,6 +37,7 @@ export type CardHeaderProps = {
   zoomLabels?: { expand: string; collapse: string }
   closeLabel?: string
 } & ({
+  singleRow?: boolean
   actions: ReactNode
   task?: TaskHeaderData
 } | {

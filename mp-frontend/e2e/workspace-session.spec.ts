@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, registration, test } from './iam'
+import { expectDanger } from './danger'
 import { openUserMenu } from './user-menu'
 
 test.use({ locale: 'ru-RU' })
@@ -189,8 +190,11 @@ test('an expired profile request leaves the protected page and sign-in restores 
   iam.state = 'authenticated'
   const destination = '/crm/preferences?mode=all#appearance'
   // These independent reads can arrive after the profile's 401.
-  const concurrent = /\/api\/web\/(theme|workspace|notifications)(?:\?.*)?$/
-  await page.route(concurrent, route => route.fulfill({ status: 401, json: { error: 'unauthorized' } }))
+  const concurrent = /\/api\/web\/(theme|workspace|notifications|actions)(?:\?.*)?$/
+  await page.route(concurrent, route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ status: 401, json: { error: 'unauthorized' } })
+  })
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [] } }))
   await page.route('**/api/web/profile', async route => {
     iam.state = 'login_required'
@@ -249,6 +253,57 @@ test('offers a client update without stealing focus and preserves unsaved input 
   await Promise.all([page.waitForEvent('load'), dialog.getByRole('button', reload).click()])
   await expect(name).toHaveValue(registration.name)
   await expect(title).toHaveCount(0)
+})
+
+test('About opens from the rail for a regular user and returns focus without leaving the page', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.setViewportSize({ width: 390, height: 740 })
+  await page.goto('/crm/profile')
+  await page.getByRole('button', { name: 'Развернуть меню' }).click()
+  const trigger = page.getByRole('button', { name: 'О программе' })
+  const dialog = page.getByRole('dialog', { name: 'О программе' })
+  await trigger.click()
+  await expect(dialog).toBeFocused()
+  await dialog.getByRole('button', { name: 'Закрыть' }).click()
+  await expect(trigger).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('button', { name: 'Закрыть' })).toBeFocused()
+  for (const link of await dialog.getByRole('link').all()) {
+    await page.keyboard.press('Tab')
+    await expect(link).toBeFocused()
+  }
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Свернуть меню' })).toBeVisible()
+  await expect(page).toHaveURL('/crm/profile')
+})
+
+test('About keeps the project links on one desktop row and reachable on narrow screens', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark', locale: 'ru' }
+  await page.goto('/crm')
+  await page.getByRole('button', { name: 'О программе' }).click()
+  const dialog = page.getByRole('dialog', { name: 'О программе' })
+  await expect(dialog.getByText('Кастомизируемая CRM система с открытым исходным кодом', { exact: true })).toBeVisible()
+  const links = dialog.getByRole('link')
+  const repository = 'https://github.com/bob-hewer/mp-crm-public'
+  await expect(links).toHaveText(['GitHub', 'История изменений', 'Лицензия AGPLv3'])
+  await expect(links.nth(0)).toHaveAttribute('href', repository)
+  await expect(links.nth(1)).toHaveAttribute('href', repository + '/blob/main/CHANGELOG.md')
+  await expect(links.nth(2)).toHaveAttribute('href', repository + '/blob/main/LICENSE')
+  for (const link of await links.all()) {
+    await expect(link).toHaveAttribute('target', '_blank')
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  }
+  const tops = await links.evaluateAll(items => items.map(item => item.getBoundingClientRect().top))
+  expect(new Set(tops).size).toBe(1)
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect(dialog).toBeInViewport({ ratio: 1 })
+    for (const link of await links.all()) await expect(link).toBeInViewport({ ratio: 1 })
+  }
 })
 
 test('the inbox opens beside the rail bell, follows the dark shell and closes without blocking the workspace', async ({ page, iam }) => {
@@ -912,6 +967,7 @@ test('preserves personal input across workspace conflicts, discards on request a
 })
 
 test('profile avatar uses the current account and binds only the returned image', async ({ page, iam }) => {
+  iam.preferences = { mode: 'dark', locale: 'ru' }
   iam.state = 'authenticated'
   const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
   const value = { id, image: { small: { id: '299d64f1-2432-4453-a3ba-911d5c9ca0cc', width: 48, height: 48 }, format: 'png' } }
@@ -942,7 +998,12 @@ test('profile avatar uses the current account and binds only the returned image'
   expect(saved).toBeTruthy()
   await expect(avatar.locator('img')).toBeVisible()
   await page.locator('[data-image-frame]').hover()
-  await remove.click()
+  await expect(remove).toBeInViewport({ ratio: 1 })
+  await page.mouse.move(0, 0)
+  await remove.focus()
+  await expect(remove).toBeInViewport({ ratio: 1 })
+  await expectDanger(remove)
+  await page.keyboard.press('Enter')
   await expect(remove).toHaveCount(0)
   await expect(avatar.getByText('AD', { exact: true })).toBeVisible()
   expect(saved).toBeFalsy()

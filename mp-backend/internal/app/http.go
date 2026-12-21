@@ -32,6 +32,10 @@ func fileAPI(files *storage.Service, repo *postgres.RecordRepository) httpapi.Pu
 
 // Browser account services and versioned API keys have independent trust boundaries.
 func openHTTP(cfg config.Config, sessions *iam.SessionManager, p web.Providers, data recordAPI) (*api.Server, error) {
+	return openCheckedHTTP(cfg, sessions, p, data, nil, nil)
+}
+
+func openCheckedHTTP(cfg config.Config, sessions *iam.SessionManager, p web.Providers, data recordAPI, check func() error, login *addressLogin) (*api.Server, error) {
 	p.ClientIP = clientip.New(cfg.HTTPTrustedProxy)
 	if sessions != nil {
 		if p.Sessions == nil {
@@ -44,7 +48,12 @@ func openHTTP(cfg config.Config, sessions *iam.SessionManager, p web.Providers, 
 	}
 
 	p.Attachments = data.storage
-	return api.Listen(cfg.HTTPAddress, web.NewRouter(cfg.HTTPTrustedOrigin, p), v1.NewStorageRouter(data.keys, p.RecordAPI, data.storage))
+	public := v1.NewStorageRouter(data.keys, p.RecordAPI, data.storage)
+	if login != nil {
+		browser, gated := login.handlers(cfg.HTTPTrustedOrigin, p, public)
+		return api.ListenChecked(cfg.HTTPAddress, browser, gated, check)
+	}
+	return api.ListenChecked(cfg.HTTPAddress, web.NewRouter(cfg.HTTPTrustedOrigin, p), public, check)
 }
 
 // A browser session remains usable only while its subject is a human CRM user.

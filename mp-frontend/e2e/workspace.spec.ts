@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import { expectDanger, expectNonDestructive } from './danger'
 import { expectBoardFit } from './board-layout'
 import { openUserMenu } from './user-menu'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
@@ -51,6 +52,53 @@ async function finishLayout(page: Page, name: 'Save' | 'Cancel' = 'Save') {
   await actions.getByRole('button', { name }).click()
   await expect(actions).toHaveCount(0)
 }
+
+test('settings and administration keep a single workspace inset when switching pages and tabs', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision: 'a'.repeat(64), relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }], objects: [],
+  } }))
+  await page.route('**/api/web/admin/api-keys**', route => route.fulfill({ json: { items: [], more: false } }))
+  await page.route('**/api/web/admin/storage/*', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/audit?*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/jobs/*', route => route.fulfill({ json: [] }))
+  await page.route('**/api/web/admin/configuration/history?*', route => route.fulfill({ json: [] }))
+  const area = page.getByTestId('work-area')
+  const navigate = (name: string) => page.locator('[data-shell=menu]').getByRole('button', { name, exact: true }).click()
+  async function expectStart(content: Locator, tab?: string) {
+    await expect(content).toBeVisible()
+    const host = tab ? area.getByRole('tabpanel', { name: tab, exact: true }) : area
+    const origin = (await host.boundingBox())!
+    expect.soft(await content.boundingBox(), tab).toMatchObject({ x: origin.x + 10, y: origin.y + 5 })
+  }
+
+  await page.goto('/crm/profile')
+  await expectStart(area.getByRole('group', { name: 'Avatar' }))
+  await navigate('Interface and region')
+  await expectStart(area.getByText(/^These settings apply/))
+  await navigate('Objects')
+  await expectStart(area.locator('header').filter({ hasText: 'New object' }))
+  await navigate('Integrations')
+  await expectStart(area.locator('header').filter({ has: page.getByRole('button', { name: 'New integration' }) }), 'API')
+  await area.getByRole('tab', { name: 'Storage', exact: true }).click()
+  await expectStart(area.getByRole('region', { name: 'Catalog' }), 'Storage')
+  await navigate('Data transfer')
+  await expectStart(area.getByText(/^Choose a configuration JSON/), 'Import')
+  await area.getByRole('tab', { name: 'Export', exact: true }).click()
+  await expectStart(area.getByText(/^Choose definitions/), 'Export')
+  await area.getByRole('tab', { name: 'Operation history' }).click()
+  await expectStart(area.getByRole('table', { name: 'Operation history' }), 'Operation history')
+  await navigate('System')
+  await expectStart(area.getByRole('button', { name: 'Storage connections' }), 'Storage')
+  await area.getByRole('tab', { name: 'Audit log' }).click()
+  await expectStart(area.locator('form'), 'Audit log')
+  await area.getByRole('tab', { name: 'Background jobs' }).click()
+  await expectStart(area.getByRole('tablist', { name: 'Background jobs' }), 'Background jobs')
+  await page.setViewportSize({ width: 360, height: 760 })
+  await expect(area.getByRole('button', { name: 'Update one record' })).toBeInViewport({ ratio: 1 })
+  await area.getByRole('tab', { name: 'Audit log' }).click()
+  await expect(area.getByRole('button', { name: 'Apply', exact: true })).toBeInViewport({ ratio: 1 })
+})
 
 test('object navigation, live row, expanded workspace, stage action and return', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
@@ -107,6 +155,50 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
 })
 
+test('moving commands into the card menu leaves the list menu and existing widget independent', async ({ page }) => {
+  const group = { title: '', style: 'linear', labelWidth: 160, width: 'full' }
+  await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {
+    schema, layout: { revision: 'r', version: 2, fields: ['stage'], content: [{
+      title: 'Main', groups: [
+        { ...group, widget: 'fields', rows: [['stage']] },
+        { ...group, widget: 'recordActions', rows: [] },
+      ],
+    }] },
+  } }))
+  const label = 'Confirm shipment and send the customer a notification'
+  const action = { key: 'ship', object: 'Order', version: 1, scope: 'record', label, placements: ['button'] }
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [action] } }))
+  await page.goto('/crm/Order/record/' + id)
+  const card = page.getByRole('region', { name: 'Record' })
+  const header = card.locator('[data-card-canvas] > header')
+  const command = header.getByRole('button', { name: label })
+  const widget = card.locator('[data-widget=recordActions]')
+  await expect(widget.getByRole('button', { name: label })).toHaveCount(1)
+  await expect(widget.getByRole('button', { name: label })).toBeVisible()
+  await expect(command).toBeVisible()
+  const row = page.getByRole('button', { name: 'Record actions · First' })
+  await row.click()
+  await expect(page.getByRole('menuitem', { name: label })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Favorite' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await command.focus()
+  await page.setViewportSize({ width: 420, height: 800 })
+  const more = header.getByRole('button', { name: 'Record actions' })
+  await expect(command).toBeHidden()
+  await expect(more).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitem', { name: label })).toBeFocused()
+  await expectDanger(page.getByRole('menuitem', { name: 'Delete' }))
+  await page.keyboard.press('Escape')
+  await expect(more).toBeFocused()
+  await expect(widget.getByRole('button', { name: label })).toHaveCount(1)
+  await page.setViewportSize({ width: 1300, height: 800 })
+  await expect(command).toBeVisible()
+  await more.click()
+  await expect(page.getByRole('menuitem', { name: label })).toHaveCount(0)
+  await expectDanger(page.getByRole('menuitem', { name: 'Delete' }))
+})
+
 for (const operation of ['delete', 'archive'] as const) {
   test('card header Delete confirms the authorized ' + operation + ' operation', async ({ page }) => {
     const path = '**/api/web/records/Order/' + id
@@ -138,11 +230,13 @@ for (const operation of ['delete', 'archive'] as const) {
     await expect(header.getByRole('button').last()).toHaveAccessibleName('Close')
     await more.click()
     const remove = page.getByRole('menuitem', { name: 'Delete', exact: true })
-    await expect(remove).toHaveClass(/text-danger/)
+    await expectDanger(remove)
     await expect(remove.locator('svg.tabler-icon-trash')).toBeVisible()
     await remove.click()
     const confirmation = page.getByRole('dialog', { name: operation === 'delete' ? 'Move to trash' : 'Archive' })
     await expect(confirmation).toContainText('Note × 2')
+    await expectDanger(confirmation.getByRole('button', { name: 'Confirm' }), 'background-color')
+    await expectNonDestructive(confirmation.getByRole('button', { name: 'Cancel' }))
     await confirmation.getByRole('button', { name: 'Cancel' }).click()
     expect(requests).toBe(0)
     await more.click()
@@ -1017,7 +1111,7 @@ test('one direct opening policy covers table rows, new records, search and direc
     personal: { revision: 0, values: {} }, canManage: true,
   } }))
   await page.route('**/api/web/search', route => route.fulfill({ json: {
-    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'Second' } } }],
+    items: [{ object: 'Order', row: { id, version: 1, values: { name: 'Second' } } }], totals: { records: 1, tasks: 0 },
   } }))
   await page.goto('/crm/Order')
   await page.getByRole('table').getByRole('link', { name: 'First', exact: true }).click()
@@ -1031,10 +1125,9 @@ test('one direct opening policy covers table rows, new records, search and direc
   await panel.getByRole('button', { name: 'Create record' }).click()
   await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Global search' }).click()
-  await page.getByRole('dialog', { name: 'Global search' }).getByRole('combobox', { name: 'Search' }).fill('Second')
-  await page.getByRole('option', { name: /All results/ }).click()
-  await page.getByRole('dialog', { name: /All results/ }).getByRole('link', { name: 'Second', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Global search' }).fill('Second')
+  await page.getByRole('option', { name: /Show all/ }).click()
+  await page.getByRole('table', { name: 'Records' }).getByRole('link', { name: 'Second', exact: true }).click()
   await expect(dialog.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Second')
   await page.goto('about:blank')
   await page.goto('/crm/Order/record/' + id)
@@ -1348,14 +1441,19 @@ test('tag choices stay open and catalog changes reach a second card without losi
   expect(writes).toEqual([])
 
   await page.route('**/api/web/search', route => {
-    expect(route.request().postDataJSON()).toEqual({ tag: 'design', limit: 200, includeAvatar: false, includeCover: false })
-    return route.fulfill({ json: { items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }] } })
+    expect(route.request().postDataJSON()).toEqual({
+      tag: 'design', group: 'records', offset: 0, limit: 50, includeAvatar: false, includeCover: false,
+    })
+    return route.fulfill({ json: { totals: { records: 1, tasks: 0 },
+      items: [{ object: 'Order', row: { id, version: 1, values: { name: 'First' } } }] } })
   })
   await renamed.click()
-  const matches = page.getByRole('dialog', { name: /Design department/ })
-  await expect(matches.getByRole('link', { name: 'First' })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(matches).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/search')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Search by tag · Design department' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Records' }).getByRole('link', { name: 'First' })).toBeVisible()
+  await page.goBack()
+  await expect(renamed).toBeVisible()
 
   await peer.getByRole('button', { name: 'Add tag' }).click()
   const input = peer.getByRole('combobox')
@@ -1445,7 +1543,7 @@ for (const source of ['table', 'pager']) test('paging waits for the new record a
     const watch = { done: false, missing }
     function sample() {
       const panel = document.querySelector('[data-record-panel]')
-      for (const selector of ['[data-card-title] textarea', '[data-card-tags] .tag-frame', 'header button[data-more-button]',
+      for (const selector of ['[data-card-title] textarea', '[data-card-tags] .tag-frame', 'header button[aria-label="Record actions"]',
         '[data-card-block=comments] form']) {
         if (!panel?.querySelector(selector)?.getClientRects().length) missing.add(selector)
       }
@@ -1728,7 +1826,7 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   const mutations: string[] = []
   await page.route('**/api/web/tasks/{preview,apply}', route => {
     const action = new URL(route.request().url()).pathname.split('/').at(-1)!
-    const current = mutations.length === 0 ? created : root
+    const current = mutations.length < 2 ? created : root
     mutations.push(action)
     expect(route.request().postDataJSON()).toEqual({ changes: [{ id: current.id, version: current.version, values: { status: 'completed' } }] })
     const next = { ...current, version: current.version + 1, values: { ...current.values, status: 'completed' } }
@@ -1780,13 +1878,13 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   await complete.click()
   await expect(panel.getByRole('checkbox', { name: 'Reopen task · Follow up' })).toBeChecked()
   await expect(panel.getByRole('checkbox', { name: 'Reopen task · Follow up' })).toBeEnabled()
-  expect(mutations).toEqual(['apply'])
+  expect(mutations).toEqual(['preview', 'apply'])
   await expect(timing.getByRole('checkbox', { name: 'Complete task' })).not.toBeChecked()
   await timing.getByRole('checkbox', { name: 'Complete task' }).click()
   const reopen = timing.getByRole('checkbox', { name: 'Reopen task' })
   await expect(reopen).toBeChecked()
   await expect(reopen).toBeEnabled()
-  expect(mutations).toEqual(['apply', 'apply'])
+  expect(mutations).toEqual(['preview', 'apply', 'preview', 'apply'])
   expect(root.version).toBe(5)
   await page.route('**/api/web/tasks/apply', route => {
     expect(route.request().postDataJSON()).toEqual({ changes: [{ id: root.id, version: root.version, values: { status: 'open' } }] })
@@ -2016,7 +2114,9 @@ test('a designated opening tab survives moving Main and removing a different cus
   await expect(order).toHaveText(['Files0', 'History0', 'New tab', 'New tab 2', 'Main'])
   await extra.hover()
   await options.click()
-  await page.getByRole('menuitem', { name: 'Remove tab' }).click()
+  const remove = page.getByRole('menuitem', { name: 'Remove tab' })
+  await expectDanger(remove)
+  await remove.click()
   await expect(order).toHaveText(['Files0', 'History0', 'New tab', 'Main'])
   await finishLayout(page)
   await page.reload()
@@ -2571,7 +2671,7 @@ test('a shared filter delegate saves only a filter and cannot edit a shared view
   await expect(sidebar.getByRole('button', { name: 'Team view', exact: true })).toHaveCount(0)
   await sidebar.getByRole('button', { name: 'Team filter', exact: true }).click()
   await expect(modal.getByRole('textbox', { name: 'Filter name' })).toBeEnabled()
-  await expect(modal.getByRole('button', { name: 'Delete filter · Team filter' })).toBeVisible()
+  await expectDanger(modal.getByRole('button', { name: 'Delete filter · Team filter' }))
 })
 
 for (const mode of ['light', 'dark']) test('main block toggles fields with neutral eyes in ' + mode + ' mode', async ({ page, iam }) => {
@@ -3351,18 +3451,31 @@ test('a saved card restarts the primary inset on each change without interruptin
   publish()
   await expect(marked).toContainText('work')
   await expect(marked).toHaveCSS('box-shadow', /inset/, { pseudo: 'before' })
-  await stage.evaluate(node => {
-    const fade = node.getAnimations({ subtree: true }).find(item =>
-      (item.effect as KeyframeEffect).pseudoElement === '::before')!
-    fade.pause()
-    fade.currentTime = 1200
+  const restart = await stage.evaluateHandle(node => {
+    const fade = () => node.getAnimations({ subtree: true }).find(item =>
+      (item.effect as KeyframeEffect).pseudoElement === '::before')
+    const first = fade()!
+    first.pause()
+    first.currentTime = 1200
+
+    // Capture the first frame in the page. A Playwright round trip can outlast full opacity.
+    const sample = { opacity: '', previous: '', current: '' }
+    new MutationObserver((_, observer) => {
+      if (!node.hasAttribute('data-crm-highlight') || !node.textContent?.includes('won')) return
+      sample.opacity = getComputedStyle(node, '::before').opacity
+      sample.previous = first.playState
+      sample.current = fade()?.playState ?? ''
+      observer.disconnect()
+    }).observe(node, { attributeFilter: ['data-crm-highlight'] })
+    return sample
   })
   await expect.poll(() => stage.evaluate(node => Number(getComputedStyle(node, '::before').opacity))).toBeLessThan(0.5)
   row.values.stage = 'won'
   row.version++
   publish()
   await expect(marked).toContainText('won')
-  await expect(marked).toHaveCSS('opacity', '1', { pseudo: 'before' })
+  expect(await restart.jsonValue()).toEqual({ opacity: '1', previous: 'idle', current: 'running' })
+  await restart.dispose()
   await expect(input).toBeFocused()
   await expect(input).toHaveValue('Local draft')
   await expect(marked).toHaveCount(0)
@@ -3670,7 +3783,9 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
   await root.getByRole('button', { name: 'Group', exact: true }).click()
   await expect(root.getByRole('group', { name: 'AND', exact: true })).toBeVisible()
   await expect(modal.getByRole('combobox', { name: 'Between groups' })).toHaveCount(0)
-  await firstGroup.getByRole('button', { name: 'Remove group' }).click()
+  const removeGroup = firstGroup.getByRole('button', { name: 'Remove group' })
+  await expectDanger(removeGroup)
+  await removeGroup.click()
   await expect(root.getByRole('button', { name: 'Remove group' })).toHaveCount(0)
   await choose('Match', 'AND')
   await choose('Condition', 'Does not end with')
@@ -3766,7 +3881,9 @@ test('filter switches between the literal, a compatible field and two independen
   await expect(rhs.locator('textarea.inputarea')).toHaveValue('ABS({threshold})')
   await fx.click()
   await expect(field).toHaveValue('threshold')
-  await rhs.getByRole('button', { name: 'Clear · Value' }).click()
+  const clear = rhs.getByRole('button', { name: 'Clear · Value' })
+  await expectNonDestructive(clear)
+  await clear.click()
   await expect(field).toHaveValue('7')
   await fx.click()
   await expect(rhs.locator('textarea.inputarea')).toHaveValue('ABS({threshold})')
@@ -3978,7 +4095,9 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await modal.getByRole('checkbox', { name: 'Bob' }).click()
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(table.getByText('Bob-42')).toBeVisible()
-  await table.getByRole('button', { name: 'Unlink Bob' }).click()
+  const unlink = table.getByRole('button', { name: 'Unlink Bob' })
+  await expectNonDestructive(unlink)
+  await unlink.click()
   await expect.poll(() => version).toBe(3)
   await expect(table.getByText('Bob-42')).toHaveCount(0)
   await expect(table.getByText('Restricted')).toBeVisible()
@@ -4105,6 +4224,7 @@ test('related table menus save personal columns independently and preview shared
 test('pipeline columns stay inside the workspace while a record card changes width', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
   await columnWorkspace(page)
+  await orderCardModes(page, { openBoardCard: 'panel' })
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     ...schema, pipelines: [{ key: '', label: 'Sales', field: 'stage', start: 'new', stages: steps }],
     fields: { ...fields, stage: { ...fields.stage, attributes: [{ ...fields.stage.attributes[0], operators: ['eq', 'isNull'] }] } },
@@ -4131,7 +4251,9 @@ test('pipeline columns stay inside the workspace while a record card changes wid
 
 test('expanded related views keep the saved membership and filter in Kanban and calendar', async ({ page }) => {
   const person = '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a'
-  const members = [{ id: person, name: 'Anna', canOpen: true }, { name: 'Restricted', canOpen: false }]
+  const other = '2a8f0d78-a4fd-4a26-8f2e-053b7066517e'
+  const members = [{ id: person, name: 'Anna', canOpen: true }, { id: other, name: 'Annette', canOpen: true },
+    { name: 'Restricted', canOpen: false }]
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   const customer = { ...schema, object: 'Person', fields: {
     name: { ...fields.name, update: false },
@@ -4167,16 +4289,22 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   } }))
   const scope = { objects: ['Order', 'Person'], revision: 'r', acl: 1, cursor: 9 }
   const item = { id: person, version: 1, values: { name: 'Anna', stage: 'new' } }
+  const second = { ...item, id: other, values: { ...item.values, name: 'Annette' } }
   await page.route('**/api/web/records/Person/' + person + '*', route => route.fulfill({ json: item }))
+  await page.route('**/api/web/records/Person/' + other + '*', route => route.fulfill({ json: second }))
   await page.route('**/api/web/presentation/analytics', route => {
     expect(route.request().postDataJSON()).toMatchObject({ kind: 'records', object: 'Person', membersOf, query: { filter } })
-    return route.fulfill({ json: { scope, records: { items: [item], total: 1 } } })
+    return route.fulfill({ json: { scope, records: { items: [item, second], total: 2 } } })
   })
   await page.route('**/api/web/presentation/kanban', route => {
     const body = route.request().postDataJSON()
     expect(body).toMatchObject({ object: 'Person', groupBy: 'stage', manual: true, membersOf, query: { filter, search: 'Ann' } })
-    const columns = body.columns.map(({ value }: { value: string }) =>
-      value === 'new' ? { items: [item], total: 1 } : { items: [], total: 0 })
+    const columns = body.columns.map(({ value, cursor }: { value: string; cursor?: string }) => {
+      if (value !== 'new') return { items: [], total: 0 }
+      if (!cursor) return { items: [item], total: 2, nextCursor: 'more' }
+      expect(body.columns).toEqual([{ value: 'new', cursor: 'more' }])
+      return { items: [second], total: 2 }
+    })
     return route.fulfill({ json: { scope, columns, boardVersion: 1 } })
   })
   await page.route('**/api/web/presentation/calendar', route => {
@@ -4199,6 +4327,7 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await page.getByRole('dialog', { name: 'Search records' }).getByRole('button', { name: 'Apply' }).click()
   await modal.getByRole('button', { name: 'Kanban', exact: true }).click()
   await expect(modal.getByText('Anna', { exact: true })).toBeVisible()
+  await expect(modal.getByText('Annette', { exact: true })).toBeVisible()
   await expect(table).toHaveCount(0)
   await expectBoardFit(modal)
   await page.setViewportSize({ width: 400, height: 310 })
@@ -5449,6 +5578,7 @@ test('card analytics table separates the reader selection from layout edits', as
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
   }
+  await expect(section.getByRole('heading', { name: title, exact: true })).toBeVisible()
   await expect(table.getByRole('cell')).toHaveText('First')
   await section.getByRole('button', { name: 'More · ' + title }).click()
   await toggleStage()
@@ -6226,7 +6356,9 @@ test('comment edits and deletion reach a second reader and retain replies after 
     await expect(thread(tab).getByRole('article').last()).toContainText('Answer')
   }
   async function remove(text: string) {
-    await thread(page).getByRole('article').filter({ hasText: text }).getByRole('button', { name: 'Delete comment' }).click()
+    const button = thread(page).getByRole('article').filter({ hasText: text }).getByRole('button', { name: 'Delete comment' })
+    await expectDanger(button)
+    await button.click()
     await page.getByRole('dialog').getByRole('button', { name: 'Delete comment' }).click()
   }
   await remove('Corrected')

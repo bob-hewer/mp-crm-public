@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"mpcrm/internal/cli"
+	"mpcrm/internal/config"
 )
 
 type lifecycleRequestKey struct{}
@@ -33,6 +34,7 @@ const (
 type App struct {
 	services       *services
 	control        *operatorActions
+	settings       *config.Settings
 	admin          sync.Mutex
 	state          string
 	lastError      string
@@ -126,7 +128,7 @@ func (a *App) requestShutdown() {
 
 func (a *App) status(cmd *cobra.Command) error {
 	a.mu.Lock()
-	state, issue := a.state, a.lastError
+	state, issue, settings := a.state, a.lastError, a.settings
 	if !a.deadline.IsZero() {
 		state = "stopping"
 	}
@@ -160,6 +162,26 @@ func (a *App) status(cmd *cobra.Command) error {
 		"protocolVersion":  cli.Version,
 		"applicationState": state,
 		"uptimeMs":         uptime,
+	}
+	if settings != nil {
+		revision, _ := settings.Environment()
+		result["settingsRevision"] = revision
+		result["bundledDataServices"] = settings.BundledDataServices()
+		if restart := settings.LastRestart(); restart.Revision != "" {
+			result["settingsRestart"] = restart.Revision
+			if restart.LoginOrigin != "" {
+				result["settingsLoginOrigin"] = restart.LoginOrigin
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Administrator sign-in required at", restart.LoginOrigin); err != nil {
+					return err
+				}
+			}
+			if restart.Failure != "" {
+				result["settingsFailure"] = restart.Failure
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Settings rollback:", restart.Failure); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if hint != "" {
 		result["hint"] = hint

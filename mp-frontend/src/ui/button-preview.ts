@@ -74,13 +74,13 @@ export const stateClasses = {
 } satisfies Record<State, string>
 
 // One set of tokens per variant. All sizes and interaction states share it.
-export function buttonVariables(recipe: Recipe, tone: Tone | 'content' = recipe.tone): ThemeTokens {
+export function buttonVariables(recipe: Recipe, tone: Tone | 'content' | 'danger' = recipe.tone): ThemeTokens {
   const sources = {
     current: 'var(--color-accent)', surface: 'var(--color-surface)', text: 'var(--color-content)',
     white: 'var(--color-white)', black: 'var(--color-black)',
   }
   const tokens: ThemeTokens = {
-    '--color-accent': tone === 'content' ? 'var(--color-content)' : toneColor(tone),
+    '--color-accent': typeof tone === 'object' ? toneColor(tone) : `var(--color-${tone})`,
     '--border-width-action': `${recipe.width}px`,
   }
   for (const state of states) {

@@ -117,6 +117,46 @@ async function withRegistry(run, releases, exercise) {
   }
 }
 
+// Check each column in its own pg_dump table definition. A legacy command
+// can still use its published workflow until first saved as a separate action,
+// so a newly registered action store may legitimately contain no rows.
+function checkMigratedSchema(schema) {
+  const tables = new Map();
+  for (const [, table, definition] of schema.matchAll(
+    /^CREATE TABLE (mpcrm_\w+\.\w+) \(\n([\s\S]*?)^\);/gm,
+  ))
+    tables.set(table, definition);
+
+  const required = {
+    'mpcrm_iam.registration': [
+      'card_opening_migrated boolean',
+      'workflow_action_store oid',
+      'outgoing_action_store oid',
+    ],
+    'mpcrm_records.transfer_history': ['id uuid'],
+    'mpcrm_records.comments': ['version bigint', 'status text'],
+    'mpcrm_records.workflow_actions': ['settings jsonb', 'outgoing_id uuid'],
+    'mpcrm_records.workflow_runs': ['action_settings jsonb'],
+    'mpcrm_records.outgoing_rules': [
+      'primary_since bigint',
+      'additional_since bigint',
+    ],
+    'mpcrm_records.outgoing_launches': ['settings jsonb', 'frame jsonb'],
+    'mpcrm_records.http_quotas': ['endpoint_digest bytea'],
+    'mpcrm_records.inbox': ['webhook_id uuid'],
+    'mpcrm_records.search_documents': ['content text'],
+    'mpcrm_jobs.jobs': ['serial_key text'],
+    'mpcrm_filestore.connections': ['oauth boolean'],
+  };
+  for (const [table, columns] of Object.entries(required))
+    for (const column of columns)
+      assert.match(
+        tables.get(table) ?? '',
+        new RegExp(`^ +${column}\\b`, 'm'),
+        `Expected ${table}.${column} after migration`,
+      );
+}
+
 function snapshot({ compose, cli }, migrated = false) {
   // pg_dump writes a random psql restriction key around every plain dump.
   const schema = compose(
@@ -128,14 +168,7 @@ function snapshot({ compose, cli }, migrated = false) {
     'PGPASSWORD="$DB_PASSWORD" pg_dump -w -h 127.0.0.1 -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" --schema-only',
   ).replace(/^\\(?:un)?restrict [A-Za-z0-9]+$/gm, '');
   assert.match(schema, /CREATE TABLE /);
-  if (migrated) {
-    assert.match(schema, /CREATE TABLE mpcrm_records\.transfer_history /);
-    assert.match(schema, /card_opening_migrated boolean/);
-    const comments =
-      /CREATE TABLE mpcrm_records\.comments \(([\s\S]*?)\n\);/.exec(schema);
-    assert.match(comments?.[1] ?? '', /version bigint/);
-    assert.match(comments?.[1] ?? '', /status text/);
-  }
+  if (migrated) checkMigratedSchema(schema);
   const identity = compose(
     'exec',
     '-T',
@@ -391,6 +424,8 @@ export async function verifyComposeTransition(run, previous, next, route) {
             'create',
             '--project',
             instance.project,
+            '--secrets',
+            join(directory, 'backup-secrets'),
             join(directory, 'backup'),
           ]);
         } finally {

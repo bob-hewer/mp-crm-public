@@ -41,7 +41,7 @@ export const taskDraft = recordRow.pick({ id: true, values: true, ruleStates: tr
 })
 export type TaskDraft = z.infer<typeof taskDraft>
 export type TaskEdit = {
-  object: TaskObject; mode: TaskMode; initial?: RecordValues
+  object: TaskObject; mode: TaskMode; initial?: RecordValues; requireOutcome?: boolean
 } & ({ draft: TaskDraft; row?: never } | { row: RecordRow; draft?: never })
 export type TaskChange = { id: string; version: number; values: RecordValues; bookingBacklog?: boolean; rebook?: Rebooking }
 
@@ -59,7 +59,7 @@ export type TaskGrant = { version: number; actions: readonly string[] }
 export type TaskRights = ReadonlyMap<string, TaskGrant>
 
 export function taskName(row: RecordRow) {
-  return typeof row.values.name === 'string' && row.values.name || row.id
+  return row.ruleStates?.name?.visible !== false && typeof row.values.name === 'string' && row.values.name || row.id
 }
 
 export function subtaskInitial(parent: Omit<RecordRow, 'version'>, listId?: string): RecordValues {

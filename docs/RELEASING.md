@@ -5,16 +5,25 @@
 From a clean source revision, build the full application with Docker BuildKit. Use a Git archive as the build context so Docker never traverses local installation data. The [production target](../Dockerfile) packages the Go executable, CA certificates, timezone data, rclone, Caddy and compiled React client. The directory initializer, server, one-shot installer and proxy use the same image. Node, Vite and Go compilers stay in build stages.
 
 ```sh
+version="$(node -p 'require("./package.json").version')"
 git archive --format=tar HEAD | docker build --target production \
   --build-arg REVISION="$(git rev-parse HEAD)" \
-  --build-arg PRODUCT_VERSION="$(node -p 'require("./package.json").version')" -
+  --build-arg PRODUCT_VERSION="$version" \
+  --label org.opencontainers.image.version="$version" -
 ```
 
 [Release validation](../.github/workflows/ci.yml) runs manually on `main`. It validates the version, release notes and planned tests, builds the candidate once and verifies its digest and revision. The [archive builder](../scripts/ci/release-bundle.mjs) takes operational files from the same Git commit, fills the image repository and version tag in the environment template, retains the candidate digest in the evidence and supplies the archive, checksum and release evidence. CI extracts it with [the installer](../deploy/release.py) into a fresh directory and verifies the installed application before making verification evidence available. The package includes the [volume transfer tool](../deploy/migrate-data.py) and the original production template alongside the operational Compose file. The installer checks that the two copies match before extraction completes. Publishing remains a separate [maintainer action](../.github/workflows/publish-release.yml).
 
-The [deployment catalog](../deploy/go-production/catalog.json) keeps the reversible image change between alpha.3 and alpha.4. Earlier installers are incompatible. An [update to alpha.5](../deploy/INSTALL.md#update-to-alpha5) from either package requires a backup. The catalog entry `alpha5-access-and-records` identifies the installation migration performed by `mpcrm migrate --start`. The installer checks the stored schema and metadata to determine the required changes. The changes include operation history, comments, task settings, role grants, card opening defaults and record relationships. Recovery requires the previous installation backup and matching file stores.
+The [deployment catalog](../deploy/go-production/catalog.json) keeps the reversible image change between alpha.3 and alpha.4. Earlier installers are incompatible. An [update to alpha.5](../deploy/INSTALL.md#update-to-alpha5) from either package requires a backup. The catalog entry `alpha5-access-and-records` identifies the installation migration performed by `mpcrm migrate --start`. The installer checks the stored schema and metadata to determine the required changes. The [installation service](../mp-backend/internal/app/installation.go) performs these steps in order.
 
-The [upgrade drill](../scripts/ci/upgrade-drill.mjs) resolves each published source archive and image, stages the target tag in a disposable loopback registry and records [verification for each route](TESTING.md#installation-upgrades-and-recovery). The archive and the image must agree on the catalog digest.
+1. Read the existing file and webhook keys. Publish CRM metadata and the record schema. This updates [General and delegated permissions](architecture/ACL.md#role-templates-creation-and-migration), task visibility and assignments, [Task protection](architecture/GO_METADATA.md#factory-protection), card defaults and reverse relations. The publication adds operation history, comment revisions, [search documents](architecture/GO_METADATA.md#global-search-fields), [named actions](architecture/GO_WORKFLOWS.md#named-actions), accepted launch settings, [webhook rules and receipts](architecture/GO_WEBHOOKS.md#named-actions), HTTP quotas and delivery alerts.
+2. Upgrade the job queue for per-address delivery ordering and ensure the recurring maintenance jobs exist.
+3. Upgrade file storage for [provider sign-in](architecture/GO_STORAGE.md#storage-provider-sign-in) while preserving connections and assignments.
+4. Bind and verify the session store against the installation identity. Recheck the completed installation in read-only mode before starting services.
+
+[Settings saved in CRM](ARCHITECTURE.md#installation-variables) take precedence over the corresponding process inputs. The first save creates the encrypted accepted settings and a separate key in private installation state. Neither file is a prerequisite for migrating an older release. Recover the previous version only with its [pre-upgrade backup](OPERATIONS.md#backup-and-recovery), original images and matching file stores.
+
+The [upgrade drill](../scripts/ci/upgrade-drill.mjs) resolves each published source archive and image, stages the target tag in a disposable loopback registry and records [verification for each route](TESTING.md#installation-upgrades-and-recovery). The drill compares the catalog embedded in the candidate image with the source catalog. The release evidence in `release-artifact.json` records its digest.
 
 ## Go backend preview
 
@@ -218,7 +227,7 @@ MP CRM has a single canonical product version.
 
 Server and client component versions, installation materials, Docker images, and other release artifacts must correspond to the product version.
 
-For a release, build tools must carry the canonical version into the corresponding artifacts and make the source revision identifiable. The preview binary reports `preview-<commit>` via `mpcrm version`. The private React development package has no published product version.
+For a release, build tools must carry the canonical version into the corresponding artifacts and make the source revision identifiable. The preview binary reports `preview-<commit>` via `mpcrm version`. The [application image build](../Dockerfile) checks the private React package version against the root manifest. A supplied `PRODUCT_VERSION` must match both. This build argument selects Vite's `release` mode and sets the Go version. Without it, the [About dialog](architecture/CLIENT_RUNTIME.md#application-updates) labels the client as a local build, as it does in development and during a plain `vite build`.
 
 Version changes must be performed centrally, updating all relevant files and build metadata.
 

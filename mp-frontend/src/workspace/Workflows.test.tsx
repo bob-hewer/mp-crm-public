@@ -94,6 +94,20 @@ it('shows published, inactive and draft automations together in the first tab', 
   expect(table.getByRole('row', { name: /New draft/ })).toHaveTextContent('Draft')
 })
 
+it('offers templates to graph creators only when they can also create the source placements', async () => {
+  mount(false, path => {
+    expect(path).toBe('GET admin/workflows')
+    return Response.json({ items: [
+      { ...action, revision: 3, published: 2 },
+      { key: 'archive', label: 'Archive', object: 'Album', revision: 2, published: 0 },
+    ] })
+  }, '/crm/workflows', { canRead: true, canCreate: true })
+  await screen.findByRole('button', { name: 'Actions · Archive' })
+  expect(screen.queryByRole('button', { name: 'Actions · Review album' })).toBeNull()
+  await click('Actions · Archive')
+  expect(await screen.findByRole('menuitem', { name: 'Create from template' })).toBeEnabled()
+})
+
 it('binds only entered inputs of a published subprocess and keeps the parent draft open', async () => {
   const call = { kind: 'call', next: 'end' }
   const parent = { ...definition, start: 'call', parameters: { summary: { kind: 'text' } },
@@ -133,7 +147,7 @@ it('binds only entered inputs of a published subprocess and keeps the parent dra
   expect(link).toHaveAttribute('rel', 'noopener')
   expect(saves).toHaveLength(0)
   await click('Save')
-  await waitFor(() => expect(saves).toEqual([{ revision: 1, definition: { ...parent, nodes: {
+  await waitFor(() => expect(saves).toEqual([{ revision: 1, published: 0, definition: { ...parent, nodes: {
     ...parent.nodes, call: { ...call, process: 'child', with: { memo: { ref: 'input.summary' }, qty: { literal: 3 } } },
   } } }]))
 })
@@ -194,16 +208,28 @@ it.each([0, 2])('reads typed child inputs directly, using the active version whe
 
 it('allows unfinished drafts and identifies the broken step only on publish', async () => {
   const draft = { ...definition, nodes: { later: { kind: 'wait', label: 'Overnight', seconds: 60 } } }
-  mount(true, path => {
-    expect(path).toBe('GET admin/workflows/review')
-    return Response.json({ revision: 1, definition: draft, published: 0 })
+  const requests: string[] = []
+  mount(true, (path, init) => {
+    requests.push(path)
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, definition: draft, published: 0 })
+    expect(path).toBe('PUT admin/workflows/review')
+    const body = JSON.parse(String(init.body))
+    expect(body.definition.nodes.later.seconds).toBe(75)
+    return Response.json({ revision: 2, definition: body.definition, published: 0 })
   }, '/crm/workflows/review')
   await screen.findByLabelText('Seconds')
+  const publish = screen.getByRole('button', { name: 'Publish' })
+  fill('Seconds', '75')
   expect(screen.queryByRole('alert')).toBeNull()
+  expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
   await click('Publish')
   expect(await screen.findByRole('alert')).toHaveTextContent(/Overnight.*next step/i)
+  expect(requests).toEqual(['GET admin/workflows/review', 'PUT admin/workflows/review'])
+  expect(publish).toHaveAccessibleDescription(/Validation failed.*Overnight.*next step/i)
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   fill('Seconds', '90')
   expect(screen.queryByRole('alert')).toBeNull()
+  expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
 })
 
 it('creates an automation, saves a connected graph and publishes only the saved revision', async () => {
@@ -314,6 +340,81 @@ it('binds only eligible public integration IDs to a webhook trigger and an HTTP 
   await screen.findByText('Draft saved')
 })
 
+it('a template keeps data references but clears inbound and nested outbound integration settings', async () => {
+  const trigger = { webhookKey: id }
+  const load = { kind: 'read', object: 'Album', fields: ['owner'], next: 'split', query: { limit: 10 } }
+  const source = { label: 'Dispatch', object: 'Album', scope: 'record', trigger, start: 'load', nodes: {
+    load,
+    split: { kind: 'parallel', branches: [
+      { start: 'each', nodes: { each: { kind: 'foreach', items: { ref: 'load.items' }, limit: 10,
+        body: { start: 'send', nodes: { send: { kind: 'http', label: 'Notify', destination: record,
+          with: { album: { ref: 'loop.item.id' }, owner: { ref: 'loop.item.owner.id' }, text: { expression: '"private"' } },
+          http: { timeoutSeconds: 4, headers: { 'X-Request-ID': { literal: 'private' } } },
+        } } },
+      } } },
+      { start: 'direct', nodes: { direct: { kind: 'http', label: 'Dispatch by API', http: {
+        method: 'PATCH', origin: 'https://receiver.example.org', url: { literal: '/private' }, timeoutSeconds: 9, rateLimit: { requests: 6, period: 'minute' },
+        headerEntries: [{ key: { literal: 'X-Workflow-Private' }, value: { literal: 'private' } }],
+        bodyEntries: [{ key: { literal: 'actor' }, value: { ref: 'context.actor' } }],
+      } } } },
+      { start: 'selected', nodes: { selected: { kind: 'http', label: 'Export owner', http: {
+        method: 'POST', origin: 'https://receiver.example.org', url: { literal: '/private' }, timeoutSeconds: 7,
+        bodyMode: 'fields', bodyFields: ['owner'], batchSize: 12,
+      } } } },
+      { start: 'custom', nodes: { custom: { kind: 'http', label: 'Send text', destination: record,
+        http: { bodyMode: 'raw', rawBody: 'private {{context.id}}', timeoutSeconds: 6 },
+      } } },
+    ] },
+  } }
+  const writes: unknown[] = []
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows') return Response.json({ items: [] })
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 7, definition: source,
+      published: 4, publishedWebhook: true, integrationLabels: { [id]: 'Private account', [record]: 'Private server' } })
+    if (path === 'GET records/Album/schema') return Response.json({ revision: 'v1', object: 'Album', maxHops: 1, fields: {
+      owner: { relation: 'one', type: 'relation_one', targets: ['User'], attributes: [], multiple: false, create: false, update: false },
+    } })
+    if (path === 'GET admin/workflow-fields?object=Album') return Response.json({ revision: 'v1', fields: {}, add: false })
+    expect(path).toBe('PUT admin/workflows/sendCopy')
+    const body = JSON.parse(String(init.body))
+    writes.push(body)
+    return Response.json({ revision: 1, published: 0, definition: body.definition })
+  }, '/crm/workflows?new=1&template=review')
+  await screen.findByRole('button', { name: 'Choose incoming webhook' })
+  expect(screen.getByRole('button', { name: 'Send text · Choose subscription · Request body' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: /^Export owner · Approved origin.*URL/ })).not.toHaveTextContent('Request body')
+  expect(screen.queryByText('Private account')).toBeNull()
+  await userEvent.click(screen.getByText('For integrations'))
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Process key' }).value).toMatch(/^wf[a-z0-9]+$/)
+  fill('Process key', 'review')
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  fill('Process key', 'sendCopy')
+  await click('Save')
+  await waitFor(() => expect(writes).toHaveLength(1))
+  const missing = { draft: { kind: 'json', source: '' } }
+  expect(writes).toEqual([{ revision: 0, definition: {
+    label: 'Copy of Dispatch', object: 'Album', scope: 'record', draftTrigger: 'webhook', trigger: {},
+    start: 'load', nodes: { load, split: { kind: 'parallel', branches: [
+      { start: 'each', nodes: { each: { kind: 'foreach', items: { ref: 'load.items' }, limit: 10,
+        body: { start: 'send', nodes: { send: { kind: 'http', label: 'Notify',
+          with: { album: { ref: 'loop.item.id' }, owner: { ref: 'loop.item.owner.id' }, text: missing },
+          http: { timeoutSeconds: 4, headers: { 'X-Request-ID': missing } },
+        } } },
+      } } },
+      { start: 'direct', nodes: { direct: { kind: 'http', label: 'Dispatch by API', http: {
+        method: 'PATCH', timeoutSeconds: 9, rateLimit: { requests: 6, period: 'minute' }, headerEntries: [{ key: missing, value: missing }],
+        bodyEntries: [{ key: missing, value: { ref: 'context.actor' } }],
+      } } } },
+      { start: 'selected', nodes: { selected: { kind: 'http', label: 'Export owner', http: {
+        method: 'POST', timeoutSeconds: 7, bodyMode: 'fields', bodyFields: ['owner'], batchSize: 12,
+      } } } },
+      { start: 'custom', nodes: { custom: { kind: 'http', label: 'Send text',
+        http: { bodyMode: 'raw', timeoutSeconds: 6 },
+      } } },
+    ] } },
+  } }])
+})
+
 it('keeps unsaved input on conflict and shows server node errors on publication', async () => {
   mount(true, path => {
     if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 0, definition })
@@ -325,16 +426,54 @@ it('keeps unsaved input on conflict and shows server node errors on publication'
   }, '/crm/workflows/review')
   await click('Publish')
   expect(await screen.findByRole('alert')).toHaveTextContent('Wait · Seconds')
+  const publish = screen.getByRole('button', { name: 'Publish' })
+  expect(publish).toHaveAccessibleDescription(/Validation failed.*Wait · Seconds/)
   fill('Seconds', '90')
   await click('Save')
   expect(await screen.findByRole('alert')).toHaveTextContent(/data has changed/)
+  expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
   expect(screen.getByLabelText('Seconds')).toHaveValue('90')
+})
+
+it('keeps the rejected revision and points to the exact step when a server check fails', async () => {
+  const draft = { ...definition, nodes: {
+    ...definition.nodes, later: { ...definition.nodes.later, next: 'send' },
+    send: { kind: 'http', label: 'Dispatch', next: 'end', destination: id, http: { bodyMode: 'fields' } },
+  } }
+  const writes: string[] = []
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 3, published: 0, definition: draft })
+    if (init.method === 'GET') return Response.json({ items: [] })
+    writes.push(path)
+    const body = JSON.parse(String(init.body))
+    if (init.method === 'PUT') return Response.json({ revision: 4, published: 0, definition: body.definition })
+    expect(body).toEqual({ revision: 4, published: 0, active: true })
+    return Response.json({ error: 'invalid_record', issue: { node: 'send', input: 'http.bodyMode' } }, { status: 400 })
+  }, '/crm/workflows/review')
+  await screen.findByLabelText('Seconds')
+  fill('Seconds', '80')
+  const publish = screen.getByRole('button', { name: 'Publish' })
+  await userEvent.click(publish)
+  await waitFor(() => expect(publish).toHaveAccessibleDescription(/Validation failed.*Dispatch · Request body/))
+  expect(screen.getByRole('combobox', { name: 'Request body' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await userEvent.click(publish)
+  await waitFor(() => expect(writes).toEqual([
+    'PUT admin/workflows/review', 'POST admin/workflows/review/publish', 'POST admin/workflows/review/publish',
+  ]))
 })
 
 it('offers trigger settings to a creator of a new automation and its button without update or read grants', async () => {
   const fetch = mount(false, () => Response.error(), '/crm/workflows?new=1', { canCreate: true, canAddAction: true })
   expect(await screen.findByRole('combobox', { name: 'Trigger type' })).toBeEnabled()
   expect(screen.getByRole('combobox', { name: 'Object' })).toBeEnabled()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('denies a template link without graph read access before fetching the source', async () => {
+  const fetch = mount(false, () => Response.error(), '/crm/workflows?new=1&template=review', { canCreate: true })
+  expect(await screen.findByRole('alert')).toHaveTextContent('Access denied')
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   expect(fetch).not.toHaveBeenCalled()
 })
 
@@ -353,16 +492,17 @@ it('presents the graph read-only to an automation reader without management cont
   for (const name of ['Publish', 'Save', 'Unpublish']) expect(screen.queryByRole('button', { name })).toBeNull()
 })
 
-it('allows a delegated graph edit without granting publication', async () => {
+it('allows a delegated graph edit while preserving an active publication', async () => {
   let saved = false
   mount(false, (path, init) => {
-    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 0, definition })
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, published: 1, definition })
     expect(path).toBe('PUT admin/workflows/review')
     const body = JSON.parse(String(init.body))
+    expect(body).toMatchObject({ revision: 1, published: 1 })
     expect(body.definition.nodes.later.seconds).toBe(91)
     expect(body.definition.placements).toEqual(['button'])
     saved = true
-    return Response.json({ revision: 2, published: 0, definition: body.definition })
+    return Response.json({ revision: 2, published: 1, definition: body.definition })
   }, '/crm/workflows/review', { canRead: true, canUpdate: true })
   await screen.findByLabelText('Seconds')
   fill('Seconds', '91')
@@ -372,6 +512,31 @@ it('allows a delegated graph edit without granting publication', async () => {
   expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
 })
 
+it('blocks publication and saving after a failed withdrawal without dropping the edit', async () => {
+  const writes: unknown[] = []
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 5, published: 4, definition })
+    if (path === 'GET actions') return Response.json({ items: [] })
+    expect(path).toBe('POST admin/workflows/review/publish')
+    writes.push(JSON.parse(String(init.body)))
+    if (writes.length === 1) return Response.json({ error: 'unavailable' }, { status: 503 })
+    return Response.json({ revision: 6, published: 0, definition })
+  }, '/crm/workflows/review')
+  const publish = await screen.findByRole('button', { name: 'Publish' })
+  expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
+  expect(publish).toBeEnabled()
+  fill('Seconds', '89')
+  await screen.findByRole('alert')
+  const save = screen.getByRole('button', { name: 'Save' })
+  expect(save).toBeDisabled()
+  expect(publish).toBeDisabled()
+  await click('Unpublish')
+  await waitFor(() => expect(save).toBeEnabled())
+  expect(publish).toBeEnabled()
+  expect(screen.getByLabelText('Seconds')).toHaveValue('89')
+  expect(writes).toEqual([{ revision: 5, published: 4, active: false }, { revision: 5, published: 4, active: false }])
+})
+
 it('resumes only the last publication from the list', async () => {
   const path = '/crm/workflows'
   let state: { revision: number; published: number; previousVersion?: number } = { revision: 5, published: 0, previousVersion: 2 }
@@ -379,7 +544,7 @@ it('resumes only the last publication from the list', async () => {
     if (request === 'GET admin/workflows') return Response.json({ items: [{ ...action, ...state }] })
     if (request === 'GET admin/workflows/review') return Response.json({ definition, ...state })
     expect(request).toBe('POST admin/workflows/review/publish')
-    expect(JSON.parse(String(init.body))).toEqual({ revision: 5, active: true, resumeVersion: 2 })
+    expect(JSON.parse(String(init.body))).toEqual({ revision: 5, published: 0, active: true, resumeVersion: 2 })
     state = { revision: 6, published: 5 }
     return Response.json({ definition, ...state })
   }, path, { canRead: true, canUpdate: true, canPublish: true })
@@ -401,6 +566,7 @@ it('requires webhook control for an existing published binding on the drafts tab
   expect(screen.queryByRole('switch', { name: 'Resume published version' })).toBeNull()
   expect(screen.queryByRole('button', { name: /Delete automation/ })).toBeNull()
   expect(screen.queryByRole('button', { name: 'New automation' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Actions ·/ })).toBeNull()
 })
 
 it('stops new runs from the list and asks before deleting the refreshed revision', async () => {
@@ -409,7 +575,7 @@ it('stops new runs from the list and asks before deleting the refreshed revision
   mount(true, (path, init) => {
     if (path === 'GET admin/workflows') return Response.json({ items: deleted ? [] : [{ ...action, ...state }] })
     if (path === 'POST admin/workflows/review/publish') {
-      expect(JSON.parse(String(init.body))).toEqual({ revision: 3, active: false })
+      expect(JSON.parse(String(init.body))).toEqual({ revision: 3, published: 1, active: false })
       state = { revision: 4, published: 0, previousVersion: 1 }
       return Response.json({ definition, ...state })
     }
@@ -442,15 +608,16 @@ it('keeps a referenced process visible and explains why deletion was refused', a
 })
 
 it('lets a delegate read action settings without draft, launch or publication controls', async () => {
-  const draft = { ...definition, start: '', nodes: {}, button: { label: 'Review items' } }
+  const settings = { label: 'Review', scope: 'object', object: 'Album', placements: ['button'], button: { label: 'Review items' } }
+  const row = { key: 'review', process: 'approve', revision: 1, published: 1, settings }
   mount(false, path => {
-    if (path === 'GET admin/workflows') return Response.json({ items: [{ ...draft, key: 'review', revision: 1, published: 1 }] })
-    expect(path).toBe('GET admin/workflows/review')
-    return Response.json({ revision: 1, published: 1, definition: draft })
+    if (path === 'GET admin/workflow-actions') return Response.json({ items: [row] })
+    expect(path).toBe('GET admin/workflow-actions/review')
+    return Response.json(row)
   }, '/crm/workflow-actions', { canRead: true })
-  await screen.findByRole('link', { name: 'Review items' })
+  await screen.findByRole('link', { name: 'Review' })
   for (const name of ['Add action', 'Unpublish']) expect(screen.queryByRole('button', { name })).toBeNull()
-  await click('Review items', 'link')
+  await click('Review', 'link')
   expect(await screen.findByLabelText('Button text')).toHaveValue('Review items')
   for (const name of ['Save', 'Publish', 'Unpublish', 'Run history', 'Launch']) {
     expect(screen.queryByRole('button', { name })).toBeNull()
@@ -466,54 +633,100 @@ it('allows creation of an action without listing or reading other drafts', async
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('lets an action editor save a global command by process key without a graph read or object', async () => {
+  const settings = { label: 'Refresh', object: '', scope: 'global', placements: ['button'] }
+  const row = { key: 'refresh', process: 'sync', revision: 1, published: 1, settings }
+  let saved = false
+  const fetch = mount(false, (path, init) => {
+    if (path === 'GET admin/workflow-actions') return Response.json({ items: saved ? [row] : [] })
+    if (path === 'GET admin/workflow-actions/refresh') return Response.json(row)
+    expect(path).toBe('PUT admin/workflow-actions/refresh')
+    expect(JSON.parse(String(init.body))).toEqual({ revision: 0, process: 'sync', settings })
+    saved = true
+    return Response.json(row)
+  }, '/crm/workflow-actions?new=1', { canRead: true, canCreate: true })
+  await click('Global action', 'switch')
+  for (const name of ['Object', 'Run for']) expect(screen.queryByRole('combobox', { name })).toBeNull()
+  fill('Name', 'Refresh')
+  fill('Key', 'refresh')
+  fill('Process key', 'sync')
+  await click('Save')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await click('Refresh', 'link')
+  const toggle = await screen.findByRole('switch', { name: 'Global action' })
+  expect(toggle).toBeChecked()
+  expect(toggle).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  expect(fetch.mock.calls.every(([url]) => url.startsWith('/api/web/admin/workflow-actions'))).toBe(true)
+})
+
 it('retries a failed action read inside the dialog opened by the edit URL', async () => {
   let reads = 0
-  const draft = { ...definition, start: '', nodes: {} }
+  const row = { key: 'review', process: 'approve', revision: 1, published: 0,
+    settings: { object: 'Album', scope: 'object', label: action.label, placements: ['button'] } }
   mount(false, path => {
-    if (path === 'GET admin/workflows') return Response.json({ items: [{ ...action, revision: 1, published: 0 }] })
-    expect(path).toBe('GET admin/workflows/review')
+    if (path === 'GET admin/workflow-actions') return Response.json({ items: [row] })
+    expect(path).toBe('GET admin/workflow-actions/review')
     if (++reads === 1) return Response.json({ error: 'unavailable' }, { status: 503 })
-    return Response.json({ revision: 1, published: 0, definition: draft })
+    return Response.json(row)
   }, '/crm/workflow-actions?edit=review', { canRead: true })
   const alert = await screen.findByRole('alert')
   expect(screen.getByRole('dialog')).toContainElement(alert)
   await click('Retry')
   const dialog = await screen.findByRole('dialog', { name: action.label })
-  expect(within(dialog).getByLabelText('Process name')).toBeDisabled()
+  expect(within(dialog).getByLabelText('Name')).toBeDisabled()
   await click('Close')
   expect(await screen.findByRole('link', { name: action.label })).toBeVisible()
 })
 
-it('edits action settings separately while keeping the graph and publishes by revision from the list', async () => {
-  let published = 0
-  let revision = 1
-  const draft = { ...definition, placements: ['button', 'api'], button: { label: 'Review items' } }
-  mount(true, (path, init) => {
-    if (path === 'GET admin/workflows') return Response.json({ items: [{ ...draft, key: 'review', revision, published }] })
-    if (path === 'GET admin/workflows/review') return Response.json({ revision, published, definition: draft })
-    if (path === 'PUT admin/workflows/review') {
-      expect(JSON.parse(String(init.body))).toEqual({ revision, definition: { ...draft, button: { label: 'Check items' } } })
-      draft.button.label = 'Check items'
-      return Response.json({ revision: ++revision, published, definition: draft })
-    }
-    expect(path).toBe('POST admin/workflows/review/publish')
-    expect(JSON.parse(String(init.body))).toEqual({ revision: 2, active: true })
-    published = revision
-    return Response.json({ revision, published, definition: draft })
+it('applies action settings independently of the active workflow and sibling actions', async () => {
+  const settings = { label: 'Review', object: 'Album', scope: 'object', placements: ['button', 'api'], button: { label: 'Review items' } }
+  let row = { key: 'review', process: 'process', revision: 1, published: 3, settings }
+  const sibling = { ...row, key: 'archive', settings: { ...settings, label: 'Archive', button: { label: 'Archive items' } } }
+  const fetch = mount(true, (path, init) => {
+    if (path === 'GET admin/workflow-actions') return Response.json({ items: [row, sibling] })
+    if (path === 'GET admin/workflow-actions/review') return Response.json(row)
+    expect(path).toBe('PUT admin/workflow-actions/review')
+    const body = JSON.parse(String(init.body))
+    expect(body).toEqual({ revision: 1, process: 'process', settings: { ...settings, button: { label: 'Check items' } } })
+    row = { ...row, revision: 2, settings: body.settings }
+    return Response.json(row)
   }, '/crm/workflow-actions')
-  await click('Review items', 'link')
+  await click('Review', 'link')
   expect(await screen.findByLabelText('Button text')).toHaveValue('Review items')
+  expect(screen.getByLabelText('Process key')).toHaveValue('process')
   expect(screen.queryByLabelText('Step key')).toBeNull()
   fill('Button text', 'Check items')
+  for (const name of ['Publish', 'Unpublish']) expect(screen.queryByRole('button', { name })).toBeNull()
   await click('Save')
   // The editor and the list can both show the save result during navigation.
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(await screen.findByText('Draft saved')).toBeVisible()
-  await screen.findByRole('link', { name: 'Check items' })
-  await click('Publish')
-  await click('Confirm')
-  await screen.findByRole('button', { name: 'Unpublish' })
-  expect(published).toBe(2)
+  expect(await screen.findByText('Action saved')).toBeVisible()
+  await screen.findByRole('link', { name: 'Archive' })
+  await click('Review', 'link')
+  expect(await screen.findByLabelText('Button text')).toHaveValue('Check items')
+  expect(fetch.mock.calls.every(([url]) => url.startsWith('/api/web/admin/workflow-actions'))).toBe(true)
+})
+
+it('edits the button of an inactive copy without reading or replacing its unfinished trigger', async () => {
+  const settings = { label: action.label, scope: 'object', object: 'Album', placements: ['button'] }
+  const row = { key: 'review', process: 'review', revision: 1, published: 0, settings }
+  const writes: unknown[] = []
+  const fetch = mount(true, (path, init) => {
+    if (path === 'GET admin/workflow-actions') return Response.json({ items: [row] })
+    if (path === 'GET admin/workflow-actions/review') return Response.json(row)
+    expect(path).toBe('PUT admin/workflow-actions/review')
+    const body = JSON.parse(String(init.body))
+    writes.push(body)
+    return Response.json({ ...row, settings: body.settings, revision: 2 })
+  }, '/crm/workflow-actions?edit=review')
+  await screen.findByLabelText('Button text')
+  fill('Button text', 'Check items')
+  await click('Save')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await screen.findByText('Action saved')).toBeVisible()
+  expect(writes).toEqual([{ revision: 1, process: 'review', settings: { ...settings, button: { label: 'Check items' } } }])
+  expect(fetch.mock.calls.every(([url]) => url.startsWith('/api/web/admin/workflow-actions'))).toBe(true)
 })
 
 it('launches an object action after a successful preview without requesting the admin catalog', async () => {
@@ -865,4 +1078,38 @@ it('lists assigned steps with their pinned version and loads further assignees w
   expect(table.getAllByRole('row')).toHaveLength(3)
   expect(table.queryByRole('button')).toBeNull()
   expect(fetch.mock.calls).toHaveLength(2)
+})
+
+it('extends an existing event with an independent condition and hides change settings on a button', async () => {
+  const trigger = { events: ['update'], fields: ['name'], filter: { field: 'name', op: 'eq', value: 'Paid' } }
+  const draft = { label: 'Payment', scope: 'record', object: 'Album', trigger, start: '', nodes: {} }
+  let stored: unknown
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json({ revision: 1, definition: draft, published: 0 })
+    if (path === 'GET admin/workflows') return Response.json({ items: [] })
+    if (path === 'GET records/Album/schema') return Response.json({ object: 'Album', revision: 'r1', maxHops: 1,
+      assigneeField: 'owner', fields: {
+        name: { type: 'short_text', create: true, update: true, multiple: false,
+          attributes: [{ key: 'name', kind: 'text', role: 'value', sortable: true, operators: ['eq'] }] },
+        owner: { type: 'relation', create: true, update: true, multiple: false, targets: ['User'], attributes: [] },
+      } })
+    expect(path).toBe('PUT admin/workflows/review')
+    const next = JSON.parse(String(init.body)).definition
+    stored = next.trigger
+    return Response.json({ revision: 2, published: 0, definition: next })
+  }, '/crm/workflows/review')
+  await click('Trigger type', 'combobox')
+  await click('Record conditions', 'option')
+  expect(screen.getByRole('button', { name: 'After change' })).toHaveAttribute('aria-pressed', 'true')
+  await click('Add condition')
+  await userEvent.click(within(screen.getByRole('region', { name: 'Condition 2' })).getByRole('combobox', { name: 'Record event' }))
+  await click('Responsible user assigned', 'option')
+  await click('Save')
+  await screen.findByText('Draft saved')
+  expect(stored).toEqual({ conditions: [trigger, { events: ['assigned'] }] })
+  await click('Trigger type', 'combobox')
+  await click('Action', 'option')
+  expect(screen.queryByText('Tracked fields')).toBeNull()
+  expect(screen.queryByText('Before change')).toBeNull()
+  expect(screen.queryByText('Add condition')).toBeNull()
 })

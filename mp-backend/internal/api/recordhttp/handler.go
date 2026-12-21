@@ -51,12 +51,12 @@ func (r Route) IntegrationOnly() bool {
 
 // BrowserOnly excludes operations that require an interactive session from the integration API.
 func (r Route) BrowserOnly() bool {
-	if r.shareView || r.operation == "trash_summary" || strings.HasPrefix(r.operation, "task_") || strings.HasPrefix(r.operation, "planning_") {
+	if strings.HasPrefix(r.operation, "outgoing_") || r.shareView || r.operation == "trash_summary" || strings.HasPrefix(r.operation, "task_") || strings.HasPrefix(r.operation, "planning_") {
 		return true
 	}
 	if r.workflow {
 		switch r.operation {
-		case "workflow_draft", "workflow_drafts", "workflow_http_origins", "workflow_runs", "workflow_publish", "workflow_inbox", "workflow_monitor", "answer", "observe_record":
+		case "managed_actions", "managed_action", "workflow_draft", "workflow_drafts", "workflow_http_origins", "workflow_runs", "workflow_publish", "workflow_inbox", "workflow_monitor", "answer", "observe_record":
 			return true
 		}
 	}
@@ -126,6 +126,9 @@ func Match(path string) (Route, bool) {
 	var route Route
 	remainder, ok := strings.CutPrefix(path, "/records/")
 	if !ok {
+		if strings.HasPrefix(path, "/admin/outgoing") {
+			return matchOutgoing(path)
+		}
 		return matchWorkflow(path)
 	}
 	parts := strings.Split(remainder, "/")
@@ -254,6 +257,9 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	}
 	if strings.HasPrefix(route.operation, "task_") {
 		return h.executeTask(w, r, p, route.operation)
+	}
+	if strings.HasPrefix(route.operation, "outgoing_") {
+		return h.executeOutgoing(w, r, p, route, q)
 	}
 	if route.workflow {
 		return h.executeWorkflow(w, r, p, route, q)
@@ -529,20 +535,21 @@ func emptyBody(r *http.Request) bool {
 	return n == 0 && errors.Is(err, io.EOF)
 }
 
-func recordPagination(q url.Values) (limit, offset int, valid bool) {
-	read := func(key string, fallback int) (int, bool) {
-		values, found := q[key]
-		if !found {
-			return fallback, true
-		}
-		if len(values) != 1 {
-			return 0, false
-		}
-		n, err := strconv.Atoi(values[0])
-		return n, err == nil && values[0] == strconv.Itoa(n)
+func paginationInt(q url.Values, key string, fallback int) (int, bool) {
+	values, found := q[key]
+	if !found {
+		return fallback, true
 	}
-	limit, validLimit := read("limit", records.DefaultPageSize)
-	offset, validOffset := read("offset", 0)
+	if len(values) != 1 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(values[0])
+	return n, err == nil && values[0] == strconv.Itoa(n)
+}
+
+func recordPagination(q url.Values) (limit, offset int, valid bool) {
+	limit, validLimit := paginationInt(q, "limit", records.DefaultPageSize)
+	offset, validOffset := paginationInt(q, "offset", 0)
 	return limit, offset, validLimit && validOffset && limit >= 1 && limit <= records.MaxRequestRecords && offset >= 0 && offset <= 1<<31-1
 }
 
@@ -637,6 +644,8 @@ func Failure(err error) Problem {
 	switch {
 	case errors.As(err, &issue):
 		return Problem{Status: 400, Code: "INVALID_RECORD", Message: "Invalid workflow input.", Workflow: issue}
+	case errors.Is(err, workflows.ErrHTTPRecordTooLarge):
+		return Problem{Status: 413, Code: "HTTP_RECORD_TOO_LARGE", Message: "The record exceeds the HTTP request size limit. Select fewer fields."}
 	case errors.Is(err, records.ErrQueryTooLarge):
 		return Problem{Status: 413, Code: "QUERY_ROW_TOO_LARGE", Message: "The query result exceeds a size limit."}
 	case errors.Is(err, errTooLarge):

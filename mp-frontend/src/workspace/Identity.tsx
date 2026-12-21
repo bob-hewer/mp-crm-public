@@ -2,6 +2,8 @@ import { IconCopy, IconShield, IconUserCog, IconUsersGroup } from '@tabler/icons
 import { lazy, Suspense, useState } from 'react'
 import type { RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
+import { ControlGroup } from '../ui/ControlGroup'
+import { Hint } from '../ui/Hint'
 import type { Command } from '../ui/ActionMenu'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { AccountDialog } from './Accounts'
@@ -60,12 +62,16 @@ export function useIdentityActions({ schema, dark, csrfToken }: Omit<Screen, 'sc
   return { commands, dialog }
 }
 
-export function IdentityActions(props: Screen & IdentityAccess & { row?: RecordRow; disabled: boolean }) {
+export function useIdentityGroup(props: Screen & IdentityAccess & { row?: RecordRow; disabled: boolean }) {
   const { action } = useLabels(props.dark)
   const { commands, dialog } = useIdentityActions(props, props)
-  return <>
-    {props.row && commands(props.row).map(({ id, label, icon, onClick }) => <ButtonControl key={id} iconOnly
-      disabled={props.disabled} appearance={{ ...action, size: 'md' }} label={label} leading={icon} onClick={onClick} />)}
-    {dialog}
-  </>
+  const items = props.row ? commands(props.row).map(item => ({ ...item, disabled: props.disabled })) : []
+  const controls = items.map(({ id, label, icon, onClick, disabled }) =>
+    <Hint key={id} content={label} trigger={
+      <ButtonControl iconOnly disabled={disabled} appearance={action} label={label} leading={icon} onClick={onClick} />
+    } />)
+  const control = items.length > 1
+    ? <ControlGroup appearance={action} label={items.map(item => item.label).join(' · ')}>{controls}</ControlGroup>
+    : controls
+  return { dialog, group: items.length ? { commands: items, control } : undefined }
 }

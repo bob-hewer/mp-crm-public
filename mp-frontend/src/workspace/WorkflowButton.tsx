@@ -13,8 +13,14 @@ const icons = {
   clock: IconClock, mail: IconMail, file: IconFile, user: IconUser, star: IconStar, flag: IconFlag,
 }
 
+// A zero-valued button is omitted by the server. Match its conventional
+// play glyph in the preview, including after clearing the last setting.
+export function buttonIcon(button?: WorkflowButton) {
+  return button?.icon ?? (button && Object.values(button).some(Boolean) ? 'bolt' : 'play')
+}
+
 export function ActionIcon({ button }: { button?: WorkflowButton }) {
-  const Icon = icons[button?.icon ?? (button ? 'bolt' : 'play')]
+  const Icon = icons[buttonIcon(button)]
   return <Icon />
 }
 
@@ -24,6 +30,6 @@ export function LaunchButton({ dark, button, label, onClick, disabled }: {
   const title = button?.label || label
   const control = <ButtonControl label={title} iconOnly={button?.iconOnly} leading={<ActionIcon button={button} />}
     appearance={{ ...defaultAppearance, dark, tone: buttonTone(dark, button?.color), variant: button?.variant ?? 'outline' }}
-    disabled={disabled} onClick={onClick} />
+    disabled={disabled || !onClick} className={onClick ? undefined : 'data-disabled:opacity-100!'} onClick={onClick} />
   return button?.iconOnly ? <Hint content={title} trigger={control} /> : control
 }

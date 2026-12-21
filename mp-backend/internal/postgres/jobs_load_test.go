@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
+	"mpcrm/internal/core/jobs"
 	testmetadata "mpcrm/internal/testutil/metadata"
 )
 
@@ -84,5 +86,53 @@ func TestLoadJobsRequiresExplicitServiceMigration(t *testing.T) {
 	}
 	if _, err := db.LoadJobs(ctx); err == nil || errors.Is(err, ErrServiceMigrationRequired) {
 		t.Fatal("lost job results treated as pending migration", err)
+	}
+}
+
+func TestWebhookQueueUpgradeKeepsReleaseSettings(t *testing.T) {
+	ctx := t.Context()
+	for _, initial := range []int{1, 3} {
+		queue, pool := jobFixture(t)
+		db := &Service{sessionPool: pool}
+		settings := jobs.GroupSettings{ID: "webhooks", Cron: "0 12 * * *", Timezone: "UTC", Enabled: false}
+		if err := queue.SetGroup(ctx, settings); err != nil {
+			t.Fatal(err)
+		}
+		// Reproduce an existing installation with its own queue capacity.
+		if _, err := pool.Exec(ctx, `ALTER TABLE mpcrm_jobs.jobs DROP COLUMN serial_key;
+            DELETE FROM mpcrm_jobs.queues WHERE id=(SELECT id FROM mpcrm_jobs.queues WHERE group_id='webhooks' LIMIT 1)`); err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i < initial; i++ {
+			if _, err := queue.AddQueue(ctx, "webhooks"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before, err := queue.Queues(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.LoadJobs(ctx); !errors.Is(err, ErrServiceMigrationRequired) {
+			t.Fatal("missing migration", err)
+		}
+		for range 2 {
+			queue, err = db.OpenJobs(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		after, err := queue.Queues(ctx)
+		if err != nil || len(after) != len(before)+max(0, 2-initial) {
+			t.Fatal("unexpected capacity change", err)
+		}
+		for _, q := range before {
+			if !slices.Contains(after, q) {
+				t.Fatal("existing queue lost")
+			}
+		}
+		groups, err := queue.Groups(ctx)
+		if err != nil || !slices.ContainsFunc(groups, func(g jobs.Group) bool { return g.GroupSettings == settings && g.Queues == max(2, initial) }) {
+			t.Fatal("webhook settings changed", err)
+		}
 	}
 }

@@ -221,6 +221,19 @@
   }
 }
 
+/* The scrolling page owns its insets, including when hosted in a settings tab. */
+@utility shell-page {
+  @apply shell-inset-x min-h-0 min-w-0 flex-1 overflow-auto;
+  padding-block: var(--shell-gutter);
+}
+
+/* Keep the panel background full width. Only the List content, including
+   quick entry and paging controls, shares the limit inside its insets. */
+@utility shell-list {
+  @apply shell-inset shell-inset-top;
+  & > * { max-width: 960px; }
+}
+
 /* The next segment owns each join. Paint outside the leaf's content box
    into the reserved divider pixel, keeping both group layouts identical. */
 @utility segment-borders {

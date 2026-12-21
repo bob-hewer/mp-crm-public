@@ -1,7 +1,8 @@
 import { expect, test } from './iam'
+import { expectDanger } from './danger'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import {
-  actions, columnWorkspace, expectColumns, fields, id, schema, scrollAndPaint, steps, setupWorkspace,
+  actions, columnWorkspace, expectColumns, expectListFit, fields, id, schema, scrollAndPaint, steps, setupWorkspace,
 } from './workspace-fixture'
 
 setupWorkspace()
@@ -123,8 +124,12 @@ test('save columns, favorite and select the default view, then delete it', async
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toHaveCount(0)
   await saved.hover()
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Delete view' }).click()
-  await page.getByRole('button', { name: 'Delete view' }).click()
+  const remove = page.getByRole('menuitem', { name: 'Delete view' })
+  await expectDanger(remove)
+  await remove.press('Enter')
+  const confirm = page.getByRole('button', { name: 'Delete view' })
+  await expectDanger(confirm, 'background-color')
+  await confirm.click()
   await expect(page.getByRole('columnheader', { name: 'Stage' })).toBeVisible()
   await expect(saved).toHaveCount(0)
   await expect(page.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
@@ -310,6 +315,23 @@ test('a live table highlights only a changed compound column and preserves focus
   await expect(input).toHaveValue('invalid')
   await expect(input).toHaveAttribute('aria-invalid', 'true')
   await expect(marked).toHaveCount(0)
+})
+
+test('a second live edit restarts the table highlight and clears it without a page error', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const errors: Error[] = []
+  page.on('pageerror', error => errors.push(error))
+  const { table, publish } = await editableTable(page)
+  await expect(table.getByRole('cell', { name: '124' })).toBeVisible()
+  const marked = table.locator('[data-crm-highlight]')
+  publish({ unitsValue: 125 })
+  await expect(marked).toHaveText('125')
+  const first = await marked.evaluateHandle(node => node.getAnimations({ subtree: true })[0])
+  publish({ unitsValue: 126 })
+  await expect(marked).toHaveText('126')
+  expect(await first.evaluate(animation => animation.playState)).toBe('idle')
+  await expect(marked).toHaveCount(0)
+  expect(errors).toEqual([])
 })
 
 test('table mounts one inline input on demand, keeps cell metrics and writes only the edited attribute', async ({ page }) => {
@@ -1096,6 +1118,142 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await expect(page.getByRole('article')).toContainText('First')
 })
 
+test('CRM List keeps the selection, order and position across short pages and adjacent cards', async ({ page }) => {
+  await page.setViewportSize({ width: 1850, height: 820 })
+  await savedRowViews(page)
+  const orders = Array.from({ length: 215 }, (_, index) => ({
+    id: String(index).padStart(8, '0') + id.slice(8), version: 1, values: { name: 'Order ' + index },
+  }))
+  const cursors: string[] = []
+  await page.route('**/api/web/records/Order/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Order/capabilities', route => {
+    const { ids } = route.request().postDataJSON()
+    expect(ids.length).toBeLessThanOrEqual(200)
+    return route.fulfill({ json: { revision: 'r', items: orders.filter(row => ids.includes(row.id)).map(({ id, version }) => ({ id, version, actions })) } })
+  })
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let record: string | undefined
+    let selection = 0
+    socket.onMessage(message => {
+      const body = JSON.parse(String(message))
+      if (!body.query) return
+      record ??= body.id
+      const items = record ? orders.filter(order => order.id === record) : orders.slice(0, 36)
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), nextCursor: record ? '' : 'after36' } }))
+    })
+  })
+  await page.route('**/api/web/records/Order/query', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ includeRuleStates: true, limit: 50 })
+    expect(body).not.toHaveProperty('offset')
+    cursors.push(body.cursor)
+    const start = Number(body.cursor.slice(5))
+    const end = start + (start === 86 ? 28 : 50)
+    return route.fulfill({ json: { items: orders.slice(start, end), nextCursor: end < orders.length ? 'after' + end : undefined } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'List' }).click()
+  const list = page.getByRole('tabpanel', { name: 'List' })
+  const rows = list.locator('li[data-record]')
+  await expect(rows).toHaveCount(36)
+  await page.getByRole('button', { name: 'Select records' }).click()
+  await rows.first().getByRole('checkbox').check()
+  for (const count of [86, 114, 164, 214, 215]) {
+    await rows.last().scrollIntoViewIfNeeded()
+    await expect(rows).toHaveCount(count)
+  }
+  expect(await rows.evaluateAll(items => items.map(row => row.getAttribute('data-record')))).toEqual(orders.map(order => order.id))
+  const row = rows.nth(163)
+  await row.scrollIntoViewIfNeeded()
+  await row.getByRole('checkbox').check()
+  const position = () => row.evaluate(element => element.getBoundingClientRect().top)
+  const top = await position()
+  await row.getByRole('button', { name: 'Order 163' }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  const title = card.locator('[data-card-title]').getByRole('textbox')
+  await expect(title).toHaveValue('Order 163')
+  await card.getByRole('button', { name: 'Next record' }).click()
+  await expect(title).toHaveValue('Order 164')
+  await page.goBack()
+  await expect(card).toHaveCount(0)
+  await expect.poll(position).toBe(top)
+  await expect(row.getByRole('checkbox')).toBeChecked()
+  await expect(rows.first().getByRole('checkbox')).toBeChecked()
+  expect(cursors).toEqual(['after36', 'after86', 'after114', 'after164', 'after214'])
+  // A settings route unmounts the list. Back must use fresh authorized pages
+  // to restore the position, without reviving the former bulk selection.
+  await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
+  await page.getByRole('combobox', { name: 'Global search' }).fill('time zone')
+  await page.getByRole('option', { name: /Time zone.*Personal settings/ }).click()
+  await expect(page.getByRole('combobox', { name: 'Time zone' })).toBeInViewport()
+  await page.goBack()
+  await expect(row).toBeInViewport()
+  await expect.poll(position).toBe(top)
+  await expect(rows.first().getByRole('checkbox')).toHaveCount(0)
+})
+
+test('CRM List changes search, filters and sort without admitting an old continuation', async ({ page }) => {
+  await savedRowViews(page)
+  const quick = { id: galleryId, name: 'Named', smartFilter: true, filter: { field: 'stage', op: 'eq', value: 'new' } }
+  await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
+    items: [{ id: listId, name: 'List' }, quick].map(view => ({ ...view, scope: 'personal', version: 1, editable: true })),
+    preferences: { version: 0, defaultId: listId, favorites: [quick.id] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  const orders = Array.from({ length: 32 }, (_, index) => ({
+    id: String(index).padStart(8, '0') + id.slice(8), version: 1, values: { name: 'Order ' + index },
+  }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      if (!query) return
+      expect(query.offset).toBe(0)
+      expect(query.cursor).toBeUndefined()
+      const active = query.sort?.length ? 'sorted' : query.filter ? 'filtered' : query.search ? 'found' : 'initial'
+      const items = orders.map(row => ({ ...row, values: { name: row.values.name + ' ' + active } }))
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), nextCursor: active } }))
+    })
+  })
+  const requests: string[] = []
+  let finish!: () => void
+  const hold = new Promise<void>(resolve => { finish = resolve })
+  await page.route('**/api/web/records/Order/query', async route => {
+    const { cursor, search, sort, filter } = route.request().postDataJSON()
+    requests.push(cursor)
+    if (cursor !== 'initial') expect(search).toBe('Order')
+    if (cursor === 'initial') await hold
+    if (cursor === 'filtered' || cursor === 'sorted') expect(filter).toEqual(quick.filter)
+    if (cursor === 'sorted') expect(sort).toEqual([{ field: 'name' }])
+    return route.fulfill({ json: { items: [{ id, version: 1, values: { name: 'Tail ' + cursor } }] } })
+  })
+  await page.goto('/crm/Order')
+  const list = page.getByRole('tabpanel', { name: 'List' })
+  const rows = list.locator('li[data-record]')
+  const tail = async (key: string) => {
+    await expect(rows.first()).toHaveText('Order 0 ' + key)
+    await expect(rows.first()).toBeInViewport()
+    await expect(rows).toHaveCount(32)
+    await rows.last().scrollIntoViewIfNeeded()
+    await expect.poll(() => requests.at(-1)).toBe(key)
+    if (key !== 'initial') await expect(rows.last()).toHaveText('Tail ' + key)
+  }
+  await tail('initial')
+  await filterView(page, 'Order')
+  await tail('found')
+  finish()
+  await page.getByRole('group', { name: 'Quick filters' }).getByRole('button', { name: 'Named' }).click()
+  await tail('filtered')
+  await page.getByRole('button', { name: 'Sort order' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Add field' }).click()
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await tail('sorted')
+  await expect(rows).toHaveCount(33)
+  expect(requests).toEqual(['initial', 'found', 'filtered', 'sorted'])
+})
+
 test('a CRM list groups by a single choice, keeps empty rows and reorders only within a group', async ({ page }) => {
   const snapshot = await savedRowViews(page)
   const stage = { ...fields.stage, settings: { label: 'Order stage', options: [
@@ -1176,6 +1334,204 @@ test('a CRM list groups by a single choice, keeps empty rows and reorders only w
   await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': { tabs: {
     [listId]: { listGroupBy: null },
   } } })
+})
+
+test('grouped List aligns nested fields, retains selection and respects grants when a group continues', async ({ page }) => {
+  await page.setViewportSize({ width: 1536, height: 820 })
+  await savedRowViews(page)
+  const listFields = { top: ['due', 'artist'], bottom: ['amount', 'genre'], detail: 'kind', badge: 'rank', endBadge: 'stage' }
+  const view = { mode: 'list', listGroupBy: 'stage', parentField: 'parent', listFields }
+  const snapshot = await columnWorkspace(page, {}, { 'recordViews.Order': { tabs: { [listId]: view } } })
+  const extra = Object.fromEntries(['due', 'artist', 'genre', 'kind'].map(key => [key, {
+    ...fields.name, settings: { label: key }, attributes: [{ ...fields.name.attributes[0], key }],
+  }]))
+  const parent = { ...fields.name, type: 'relation', relation: 'one', targets: ['Order'], attributes: [
+    { key: 'parentId', role: 'id', kind: 'uuid', sortable: false }, { key: 'parentName', role: 'name', kind: 'text', sortable: false },
+  ] }
+  const stage = { ...fields.stage, settings: { label: 'Stage', options: [
+    { key: 'new', label: 'Recording', color: '#8b5cf6' }, { key: 'won', label: 'Released' },
+  ] } }
+  const rank = { ...fields.stage, settings: { label: 'Rank', options: ['High'] },
+    attributes: [{ ...fields.stage.attributes[0], key: 'rank' }] }
+  const amount = { ...fields.name, type: 'currency', settings: { label: 'Budget', currency: 'USD' }, attributes: [
+    { ...fields.name.attributes[0], key: 'amountValue', kind: 'decimal' },
+    { ...fields.name.attributes[0], key: 'amountCurrency', role: 'currency' },
+  ] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, ...extra, parent, stage, rank, amount },
+  } }))
+  const orders = Array.from({ length: 32 }, (_, index) => ({
+    id: String(index).padStart(8, '0') + id.slice(8), version: 1, relationAccess: { parent: { canOpen: true } },
+    values: {
+      name: 'Track ' + index, parentId: [1, 2, 30].includes(index) ? '00000000' + id.slice(8) : null,
+      stage: index === 2 ? 'won' : 'new', rank: 'High', kind: 'Album', artist: 'Quartet', genre: 'Jazz', due: 'July',
+      amountValue: '10.05', amountCurrency: 'USD',
+    },
+  }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      if (!query) return
+      const items = orders.slice(0, 30)
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), nextCursor: 'tail' } }))
+    })
+  })
+  await page.route('**/api/web/records/Order/query', route => {
+    expect(route.request().postDataJSON()).toMatchObject({ cursor: 'tail', includeRuleStates: true })
+    return route.fulfill({ json: { items: orders.slice(29) } })
+  })
+  await page.route('**/api/web/records/Order/capabilities', route => {
+    const { ids } = route.request().postDataJSON()
+    // The repeated row no longer has a grant on the newer page.
+    const allowed = ids.includes(orders[30].id) ? ids.filter((id: string) => id !== orders[29].id) : ids
+    return route.fulfill({ json: { revision: 'r', items: allowed.map((id: string) => ({
+      id, version: 1, actions: id === orders[30].id ? ['read'] : [...actions, 'relate'],
+    })) } })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'List' }).click()
+  const group = page.getByRole('region', { name: 'Recording', exact: true })
+  const rows = group.getByRole('listitem')
+  await expect(rows).toHaveCount(29)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'View settings' })
+  const sum = settings.getByRole('combobox', { name: 'Group sum' })
+  await expect(sum).toHaveText('No total')
+  await sum.click()
+  await page.getByRole('option', { name: 'Budget' }).click()
+  await settings.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': { tabs: {
+    [listId]: { listGroupBy: 'stage', listGroupSum: 'amount' },
+  } } })
+  await page.reload()
+  await expect(group.getByRole('button', { name: 'Recording 29 Loaded rows only 291.45 USD' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Released' }).getByRole('listitem')).toHaveAttribute('aria-level', '1')
+  await page.getByRole('button', { name: 'Select records' }).click()
+  const child = rows.nth(1)
+  await child.getByRole('checkbox').check()
+  await page.setViewportSize({ width: 390, height: 820 })
+  const heading = group.getByRole('button', { name: /Recording 29/ })
+  await expect(heading.getByText('291.45 USD')).toBeInViewport({ ratio: 1 })
+  const fullWidth = (el: Locator) => el.evaluate(node => node.scrollWidth <= node.clientWidth)
+  expect(await fullWidth(heading.getByText('Recording', { exact: true }))).toBe(true)
+  await page.setViewportSize({ width: 1536, height: 820 })
+  await expect(child).toHaveAttribute('aria-level', '2')
+  const x = async (el: Locator) => (await el.boundingBox())!.x
+  expect(await x(child.getByRole('checkbox')) - await x(rows.first().getByRole('checkbox'))).toBe(28)
+  for (const text of ['artist', 'genre', 'due', 'Budget', 'Recording']) {
+    expect(await x(child.getByText(text, { exact: true }))).toBe(await x(rows.first().getByText(text, { exact: true })))
+  }
+  await expect(child).toHaveCSS('border-top-width', '1px')
+  await expect(child).toHaveCSS('border-inline-start-width', '0px')
+  await expect(child).toHaveCSS('border-bottom-width', '0px')
+  const repeated = group.locator('[data-record="' + orders[29].id + '"]')
+  await expect(repeated).toHaveAttribute('tabindex', '0')
+  await rows.first().getByRole('button', { expanded: true }).click()
+  await rows.last().scrollIntoViewIfNeeded()
+  await expect(group.getByRole('button', { name: 'Recording 31 311.55 USD' })).toBeVisible()
+  await expect(rows).toHaveCount(29)
+  await rows.first().getByRole('button', { expanded: false }).click()
+  await expect(rows).toHaveCount(31)
+  await expect(child.getByRole('checkbox')).toBeChecked()
+  await expect(rows.nth(2)).toHaveAttribute('data-parent', orders[0].id)
+  await expect(rows.nth(2)).not.toHaveAttribute('tabindex')
+  await expect(rows.last()).toHaveAttribute('tabindex', '0')
+  await expect(repeated).not.toHaveAttribute('tabindex')
+  await expect(child).toHaveAttribute('tabindex', '0')
+  await child.press('Space')
+  await page.keyboard.press('ArrowDown')
+  await expect(rows.nth(2)).toHaveAttribute('data-record', orders[1].id)
+  await page.keyboard.press('Enter')
+  const expected = orders.map(row => row.id)
+  expected.splice(1, 1)
+  expected.splice(expected.indexOf(orders[30].id) + 1, 0, orders[1].id)
+  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': {
+    rowOrder: { [listId]: expected },
+  } })
+  await expect(rows.nth(2).getByRole('checkbox')).toBeChecked()
+  await page.setViewportSize({ width: 390, height: 820 })
+  await expect(rows.nth(2)).toBeInViewport({ ratio: 1 })
+  expect(await x(rows.nth(2).getByText('artist'))).toBe(await x(rows.first().getByText('artist')))
+  expect(await group.evaluate(node => node.scrollWidth)).toBe(await group.evaluate(node => node.clientWidth))
+})
+
+test('List keeps earlier fields, adds a detail and two badges, and fits a narrow panel after reload', async ({ page }) => {
+  await page.setViewportSize({ width: 1536, height: 900 })
+  await savedRowViews(page)
+  const pairs = { top: ['due', 'artist'], bottom: ['budget', 'genre'] }
+  const saved = { mode: 'list', listOrder: 'automatic', layout: 'twoLines', listFields: pairs }
+  const snapshot = await columnWorkspace(page, {}, { 'recordViews.Order': { tabs: { [listId]: saved } } })
+  const extra = Object.fromEntries(['due', 'artist', 'budget', 'genre', 'kind'].map(key => [key, {
+    ...fields.name, settings: { label: key }, attributes: [{ ...fields.name.attributes[0], key }],
+  }]))
+  const rank = { ...fields.stage, settings: { label: 'Rank', options: [{ key: 'high', label: 'High' }] },
+    attributes: [{ ...fields.stage.attributes[0], key: 'rank' }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...fields, ...extra, rank, hidden: { ...rank, settings: { label: 'Private', presentation: { list: false } } } },
+  } }))
+  const values = { name: 'Concert', stage: 'new', rank: 'high', kind: 'Tour', due: 'July', artist: 'Quartet', budget: '100', genre: 'Jazz' }
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const { query } = JSON.parse(String(message))
+      const projected = Object.fromEntries(Object.entries(values).filter(([key]) => query.fields.includes(key)))
+      const items = [{ id, version: 1, values: projected }, {
+        id: listId, version: 1, values: { ...projected, name: 'Long title '.repeat(60), artist: 'Long artist '.repeat(70) },
+        ruleStates: { rank: { visible: false }, kind: { visible: false } },
+      }]
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  await page.getByRole('tab', { name: 'List', exact: true }).click()
+  const rows = page.locator('li[data-record]')
+  const first = rows.first()
+  await expect(first).toContainText('Quartet')
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await settings.getByRole('group', { name: 'Below the title' }).getByRole('button', { name: 'Visible fields' }).click()
+  await page.locator('[data-visible-fields]').getByRole('button', { name: 'kind', exact: true }).click()
+  await page.keyboard.press('Escape')
+  for (const [label, value] of [['Badge after the title', 'Rank'], ['Badge on the right', 'Stage']]) {
+    await settings.getByRole('combobox', { name: label }).click()
+    await expect(page.getByRole('option', { name: /Private|artist|Subject/ })).toHaveCount(0)
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  await settings.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => snapshot.personal.values).toMatchObject({ 'recordViews.Order': { tabs: {
+    [listId]: { ...saved, listFields: { ...pairs, detail: 'kind', badge: 'rank', endBadge: 'stage' } },
+  } } })
+  await page.reload()
+  await expect(first.getByText('Tour')).toBeVisible()
+  await expect(first.getByText('Subject')).toHaveCount(0)
+  await expect(rows.last()).not.toContainText(/Tour|High/)
+  const box = async (text: string) => (await first.getByText(text, { exact: true }).boundingBox())!
+  const frame = (await first.boundingBox())!
+  expect(frame.height).toBeGreaterThanOrEqual(69)
+  expect((await rows.last().boundingBox())!.y - frame.y - frame.height).toBe(6)
+  const title = await box('Concert')
+  expect(title.x - frame.x).toBe(15)
+  expect((await box('High')).x).toBeGreaterThan(title.x + title.width)
+  expect((await box('High')).x).toBeLessThan((await box('artist')).x)
+  expect((await box('new')).x).toBeGreaterThan((await box('July')).x)
+  for (const [caption, value, lower] of [['kind', 'Tour', ''], ['artist', 'Quartet', 'genre'], ['due', 'July', 'budget']]) {
+    expect((await box(caption)).x).toBeLessThan((await box(value)).x)
+    if (lower) expect((await box(caption)).x).toBe((await box(lower)).x)
+    const font = (text: string) => first.getByText(text, { exact: true }).evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+    expect(await font(caption)).toBeLessThan(await font(value))
+  }
+  await page.setViewportSize({ width: 520, height: 768 })
+  expect((await box('Quartet')).y).toBe((await box('Jazz')).y)
+  expect((await box('July')).y).toBeGreaterThan((await box('Jazz')).y)
+  await page.setViewportSize({ width: 390, height: 768 })
+  await expectListFit(page.locator('[data-shell=views]'), first, rows.last())
+  expect((await box('Jazz')).y).toBeGreaterThan((await box('Tour')).y)
+  expect((await box('new')).y).toBeGreaterThan((await box('100')).y)
 })
 
 test('tab order and list layout survive a reload without persisting search or row values', async ({ page }) => {
@@ -1616,7 +1972,7 @@ test('table actions check a window on demand and target one record independently
   await expect(remove).toHaveCount(0)
   await page.keyboard.press('Escape')
   await firstMenu.click()
-  await expect(remove).toBeVisible()
+  await expectDanger(remove)
   await page.mouse.move(0, 0)
   await expect(firstMenu).toHaveCSS('opacity', '1')
   const trigger = (await firstMenu.boundingBox())!
@@ -1628,8 +1984,12 @@ test('table actions check a window on demand and target one record independently
   await expect(dialog).toHaveCount(0)
   expect(submitted).toEqual([{ id }, { id }])
   await expect(checked).toBeChecked()
-  await firstMenu.click()
-  await remove.click()
+  await firstMenu.press('ArrowDown')
+  await expect(remove).toBeVisible()
+  await page.keyboard.press('End')
+  await expect(remove).toBeFocused()
+  await expectDanger(remove)
+  await page.keyboard.press('Enter')
   await expect(dialog).toContainText('Affected records · 3')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   expect(removed).toBe(false)
@@ -1807,6 +2167,53 @@ test('switches named views without flashing loading or showing rows from another
   await expect(panel.getByRole('article')).toContainText('Gallery row')
   await expect(panel.getByRole('status')).toHaveCount(0)
   expect(await gallery.boundingBox()).toEqual(initial)
+})
+
+test('List keeps its left edge and fits beside a docked card and on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1650, height: 900 })
+  await savedRowViews(page)
+  await page.goto('/crm/Order')
+  const bar = page.locator('[data-shell=views]')
+  const table = page.getByRole('table')
+  await expect(table).toBeVisible()
+  expect((await table.boundingBox())!.width).toBeGreaterThan(960)
+  await bar.getByRole('tab', { name: 'List' }).click()
+  const row = page.getByRole('listitem').filter({ hasText: 'First' })
+  await expectListFit(bar, row)
+  const frame = (await bar.boundingBox())!
+  // The background extends past the last row to the edge of the work area.
+  expect((await page.getByRole('tabpanel', { name: 'List' }).boundingBox())!.width).toBe(frame.width)
+  for (const available of [961, 960, 959]) {
+    await page.setViewportSize({ width: frame.x + 20 + available, height: 900 })
+    await expectListFit(bar, row)
+  }
+  await page.setViewportSize({ width: 1650, height: 900 })
+  await row.getByRole('button', { name: 'First' }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card).toBeVisible()
+  await expect.poll(async () => (await bar.boundingBox())!.width).toBeLessThan(960)
+  await expectListFit(bar, row)
+  const options = bar.getByRole('button', { name: 'View options' })
+  await options.click()
+  const menu = page.getByRole('menu')
+  await expect(menu).toBeInViewport({ ratio: 1 })
+  const trigger = (await options.boundingBox())!
+  const popup = (await menu.boundingBox())!
+  expect(popup.x).toBeCloseTo(trigger.x, 0)
+  expect(popup.y).toBeGreaterThanOrEqual(trigger.y + trigger.height)
+  await menu.getByRole('menuitem', { name: 'View settings' }).click()
+  const dialog = page.getByRole('dialog', { name: 'View settings' })
+  await expect(dialog).toBeInViewport({ ratio: 1 })
+  const bounds = (await dialog.boundingBox())!
+  expect(bounds.x + bounds.width / 2).toBeCloseTo(1650 / 2, 0)
+  expect(bounds.y + bounds.height / 2).toBeCloseTo(900 / 2, 0)
+  await page.keyboard.press('Escape')
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(card).toBeHidden()
+  await page.setViewportSize({ width: 360, height: 760 })
+  await expectListFit(bar, row)
+  await bar.getByRole('button', { name: 'Select records' }).click()
+  await expect(row.getByRole('checkbox')).toBeInViewport()
 })
 
 test('one live row can be selected in a table and opened from the line or gallery presentation', async ({ page, iam }) => {
