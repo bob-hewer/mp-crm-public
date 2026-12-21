@@ -1,4 +1,5 @@
 import type { Page, WebSocketRoute } from '@playwright/test'
+import type { WorkspaceSnapshot } from '../src/workspace/preferences'
 import { expect, registration, test } from './iam'
 
 test.use({ locale: 'en-US' })
@@ -253,19 +254,15 @@ test('a role card assigns a specific member and publishes a revision-bound resou
   expect(published).toBe(true)
 })
 
-test('directory and settings grants open only the permitted tabs without administrator controls', async ({ page, iam }) => {
-  iam.state = 'authenticated'
+async function grantReadAccess(page: Page, grant: keyof NonNullable<WorkspaceSnapshot['adminActions']>) {
   const revision = '4'.repeat(64)
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision, items: ['Role', 'User', 'Group'].map(object => ({ object, navigation: false, actions: ['read'] })),
   } }))
-  let grant = 'users'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
     canManage: false, adminActions: { [grant]: ['read'] },
   } }))
-  const menu = page.locator('[data-shell=menu]')
-  const entry = (name: string) => menu.getByRole('button', { name, exact: true })
   await page.route('**/api/web/records/*/views', route => route.fulfill({ json: {
     items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false,
   } }))
@@ -284,32 +281,42 @@ test('directory and settings grants open only the permitted tabs without adminis
       type: 'ready', cursor: 1, selection: 1, page: { items, order: items.map(item => item.id), total: items.length, nextCursor: '' },
     })))
   })
-  for (const [resource, visible] of Object.entries({
-    users: ['Users and access'], roles: ['Users and access'], groups: ['Users and access'],
-    metadata: ['Objects'], catalogs: ['Catalogs'], localization: ['Translations'],
-  })) {
-    grant = resource
+}
+
+for (const grant of [
+  { resource: 'users', menu: 'Users and access', path: '/crm/User', tab: 'Users' },
+  { resource: 'roles', menu: 'Users and access', path: '/crm/Role', tab: 'Roles' },
+  { resource: 'groups', menu: 'Users and access', path: '/crm/Group', tab: 'Groups' },
+  { resource: 'metadata', menu: 'Objects' },
+  { resource: 'catalogs', menu: 'Catalogs' },
+  { resource: 'localization', menu: 'Translations' },
+] as const) {
+  test(`read access to ${grant.resource} shows only ${grant.menu} without administrator controls`, async ({ page, iam }) => {
+    iam.state = 'authenticated'
+    await grantReadAccess(page, grant.resource)
+    const menu = page.locator('[data-shell=menu]')
+    const entry = (name: string) => menu.getByRole('button', { name, exact: true })
     await page.goto('/crm/profile')
-    for (const name of visible) await expect(entry(name)).toBeVisible()
+    await expect(entry(grant.menu)).toBeVisible()
     for (const name of ['Users and access', 'Objects', 'Catalogs', 'Translations', 'Metadata', 'System', 'Data transfer']) {
-      if (!visible.includes(name)) await expect(entry(name)).toHaveCount(0)
+      if (name !== grant.menu) await expect(entry(name)).toHaveCount(0)
     }
-    if (visible.includes('Users and access')) {
-      await entry('Users and access').click()
-      await expect(page).toHaveURL(resource === 'users' ? '/crm/User' : resource === 'groups' ? '/crm/Group' : '/crm/Role')
+    if (grant.menu === 'Users and access') {
+      await entry(grant.menu).click()
+      await expect(page).toHaveURL(grant.path)
       const tabs = page.getByRole('tablist', { name: 'Users and access' })
-      await expect(tabs.getByRole('tab')).toHaveText(resource === 'users' ? ['Users'] : resource === 'groups' ? ['Groups'] : ['Roles'])
+      await expect(tabs.getByRole('tab')).toHaveText([grant.tab])
       await expect(page.getByRole('button', { name: /Accounts|Invitation/ })).toHaveCount(0)
-      if (resource === 'users') {
+      if (grant.resource === 'users') {
         await page.getByRole('button', { name: 'Record actions · Jordan Riley' }).click()
         await expect(page.getByRole('menuitem')).toHaveText(['Open card'])
         await page.keyboard.press('Escape')
       }
     }
-    await page.goto(resource === 'users' ? '/crm/Role' : '/crm/User')
+    await page.goto(grant.resource === 'users' ? '/crm/Role' : '/crm/User')
     await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
-  }
-})
+  })
+}
 
 const personId = '61bad58f-2947-42d2-978b-33470faff244'
 const selfId = '452c4412-bc39-4321-885f-805a74ba8fd1'
