@@ -69,6 +69,7 @@ Published sections describe their respective releases. For current installation 
 
 ### Fixed
 
+- A restored tab refreshes [workspace access](docs/architecture/CLIENT_RUNTIME.md#workspace-synchronization) and task lists even when the browser initially reports that a reachable local CRM is offline.
 - [Saved cards](docs/architecture/RECORD_CARDS.md#editing-and-leaving) close or open the selected record on the first click after a successful field save. Removing and adding links in a multiple relation sends one update. A rejected edit stays available for correction.
 - [Workflow drafts](docs/architecture/GO_WORKFLOWS.md#editing-and-running-in-the-browser) retain unfinished JSON and formula inputs, including HTTP bindings cleared by **Create from template**.
 - [Autosave](docs/architecture/CLIENT_RUNTIME.md#leaving-autosaved-settings) keeps the latest object and preference edits during slow requests. Navigation waits for confirmation. Failed saves and conflicts keep the draft available for review and retry.
