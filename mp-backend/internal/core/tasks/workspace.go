@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"time"
 
@@ -11,24 +12,26 @@ import (
 )
 
 type Query struct {
-	Fields        []string `json:"fields,omitempty"`
-	RelatedFields []string `json:"relatedFields,omitempty"`
-	IncludeAvatar *bool    `json:"includeAvatar,omitempty"`
-	IncludeCover  bool     `json:"includeCover,omitempty"`
-	Scope         string   `json:"scope"`
-	Object        string   `json:"object,omitempty"`
-	ID            string   `json:"id,omitempty"`
-	BoardID       string   `json:"boardId,omitempty"`
-	GroupBy       string   `json:"groupBy,omitempty"`
-	Column        string   `json:"column,omitempty"`
-	TimeZone      string   `json:"timeZone,omitempty"`
-	WeekStart     string   `json:"weekStart,omitempty"`
-	DeadlineWeek  bool     `json:"deadlineWeek,omitempty"`
-	From          string   `json:"from,omitempty"`
-	To            string   `json:"to,omitempty"`
-	Limit         int      `json:"limit,omitempty"`
-	Offset        int      `json:"offset,omitempty"`
-	IncludeTotal  bool     `json:"includeTotal,omitempty"`
+	Filter        json.RawMessage `json:"filter,omitempty"`
+	Search        string          `json:"search,omitempty"`
+	Fields        []string        `json:"fields,omitempty"`
+	RelatedFields []string        `json:"relatedFields,omitempty"`
+	IncludeAvatar *bool           `json:"includeAvatar,omitempty"`
+	IncludeCover  bool            `json:"includeCover,omitempty"`
+	Scope         string          `json:"scope"`
+	Object        string          `json:"object,omitempty"`
+	ID            string          `json:"id,omitempty"`
+	BoardID       string          `json:"boardId,omitempty"`
+	GroupBy       string          `json:"groupBy,omitempty"`
+	Column        string          `json:"column,omitempty"`
+	TimeZone      string          `json:"timeZone,omitempty"`
+	WeekStart     string          `json:"weekStart,omitempty"`
+	DeadlineWeek  bool            `json:"deadlineWeek,omitempty"`
+	From          string          `json:"from,omitempty"`
+	To            string          `json:"to,omitempty"`
+	Limit         int             `json:"limit,omitempty"`
+	Offset        int             `json:"offset,omitempty"`
+	IncludeTotal  bool            `json:"includeTotal,omitempty"`
 }
 
 func (q Query) Valid() bool {

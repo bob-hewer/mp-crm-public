@@ -233,6 +233,7 @@
   "crm.noFilterMatches": "Ничего не найдено",
   "crm.filterSearch": "Поиск",
   "crm.filters": "Фильтры",
+  "crm.filtersAndSearch": "Фильтры и поиск",
   "crm.noSmartFilters": "Смарт-фильтров пока нет",
   "crm.addSmartFilter": "Новый фильтр",
   "crm.saveFilter": "Сохранить фильтр",

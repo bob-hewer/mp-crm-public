@@ -117,6 +117,8 @@ func TestTaskQueryPeriods(t *testing.T) {
 	}
 	for _, body := range []map[string]any{
 		{"scope": "mine", "fields": nil}, {"scope": "mine", "fields": []any{true}},
+		{"scope": "all", "filter": nil}, {"scope": "all", "filter": false},
+		{"scope": "all", "search": nil}, {"scope": "all", "search": "  "},
 		{"scope": "all", "relatedFields": nil}, {"scope": "all", "relatedFields": []any{"name"}},
 		{"scope": "all", "relatedFields": []any{"list.name", "list.name"}},
 		{"scope": "all", "from": first}, {"scope": "all", "from": last, "to": first},

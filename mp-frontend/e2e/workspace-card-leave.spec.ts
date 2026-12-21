@@ -172,7 +172,7 @@ for (const field of ['title', 'owner', 'people'] as const) {
         await page.goBack()
         await expect(page).toHaveURL('/crm/Order')
         await expect(page.getByRole('tab', { name: 'New orders', selected: true })).toBeVisible()
-        await expect(page.getByRole('button', { name: 'Filter applied' })).toBeVisible()
+        await expect(page.getByRole('button', { name: 'Filters' })).toHaveAccessibleDescription('Filter applied')
       }
       expect(changes).toHaveLength(1)
     })

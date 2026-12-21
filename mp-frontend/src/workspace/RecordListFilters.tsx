@@ -1,6 +1,7 @@
 import { IconPlus, IconSearch, IconSend, IconStar, IconStarFilled, IconTrash, IconX } from '@tabler/icons-react'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
+import { request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
@@ -8,12 +9,31 @@ import { Modal } from '../ui/Modal'
 import { Choice, TextEntry } from './BuilderFields'
 import { FilterPanel } from './Filter'
 import { combineFilter, fits, type group, type Preset } from './filter-model'
-import type { Saved } from './saved-views'
+import { view, type Saved, type Views } from './saved-views'
 import { RecordViewShare } from './RecordViewShare'
 import { type Screen, useLabels } from './runtime'
 
 export type SmartFilterWrite = {
   id?: string; version?: number; name: string; scope: Saved['scope']; filter: object; replaceFilter?: boolean
+}
+
+export async function saveSmartFilter(path: string, csrfToken: string, { id, ...body }: SmartFilterWrite) {
+  return view.parse(await request(id ? path + '/' + id : path, {
+    method: id ? 'PUT' : 'POST', csrfToken, body: { ...body, smartFilter: true },
+  }))
+}
+
+export function adjustViews(path: string, csrfToken: string, change: { remove: Saved } | { preferences: Views['preferences'] }) {
+  if ('remove' in change) {
+    const { id, version } = change.remove
+    return request(path + '/' + id + '?version=' + version, { method: 'DELETE', csrfToken })
+  }
+  return request(path + '/preferences', { method: 'PUT', csrfToken, body: change.preferences })
+}
+
+export function toggleFavorite(preferences: Views['preferences'], id: string) {
+  const { favorites } = preferences
+  return { ...preferences, favorites: favorites.includes(id) ? favorites.filter(key => key !== id) : [...favorites, id] }
 }
 
 type TabFilter = {

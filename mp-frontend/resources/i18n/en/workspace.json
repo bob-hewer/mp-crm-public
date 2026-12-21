@@ -233,6 +233,7 @@
   "crm.noFilterMatches": "No matching filters",
   "crm.filterSearch": "Search",
   "crm.filters": "Filters",
+  "crm.filtersAndSearch": "Filters and search",
   "crm.noSmartFilters": "No smart filters yet",
   "crm.addSmartFilter": "New smart filter",
   "crm.saveFilter": "Save filter",

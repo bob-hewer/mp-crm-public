@@ -3,6 +3,7 @@ import { useContext } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request, taskPage } from '../records'
 import { boardContinuations } from './board-continuation'
+import type { Criteria } from './board-model'
 import { displayProjection } from './display-path'
 import { listAccessLost } from './ListViewport'
 import { PreferencesContext } from './preferences'
@@ -54,7 +55,7 @@ async function readPrefixes(read: Read, signal: AbortSignal, previous?: Board) {
   return board
 }
 
-export function useTaskBoardPages({ scope, weekStart, csrfToken, schema }: Screen & { scope: string; weekStart: WeekStart },
+export function useTaskBoardPages({ scope, weekStart, csrfToken, schema, criteria }: Screen & { scope: string; weekStart: WeekStart; criteria: Criteria },
   boardId: string | undefined, enabled: boolean, groupBy: string, extra: string[]) {
   const client = useQueryClient()
   const subject = useSubject()
@@ -64,7 +65,7 @@ export function useTaskBoardPages({ scope, weekStart, csrfToken, schema }: Scree
   const dates = groupBy === 'deadline' ? { timeZone, weekStart, deadlineWeek: true } :
     scope === 'week' || scope === 'today' || groupBy === 'start' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
   const fields = [...new Set(['name', 'position', 'status', ...(boardId ? ['stage'] : []), ...extra])].filter(key => schema.fields[key])
-  const filter = { ...selection, ...dates, boardId, groupBy, ...displayProjection(fields, schema), limit: 30 }
+  const filter = { ...selection, ...dates, ...criteria, boardId, groupBy, ...displayProjection(fields, schema), limit: 30 }
   const queryKey = ['crm', 'task-workspace', subject, scope, 'board', schema.revision, filter]
   const read: Read = async (signal, column) => boardPage.parse(await request('tasks/query', {
     method: 'POST', csrfToken, body: { ...filter, column: column?.id, offset: column?.nextOffset ?? 0,

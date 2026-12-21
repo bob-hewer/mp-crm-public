@@ -147,7 +147,84 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
   await expect(page.getByText('Trash is empty', { exact: true })).toBeVisible()
 })
 
-test('opening a service-only task keeps All tasks mounted without requesting Task views', async ({ page, iam }) => {
+for (const mode of ['light', 'dark']) test('task boards share favorite filters with the list and keep search local in ' + mode, async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: [{ object: 'Task', navigation: false, serviceOnly: true, actions: ['read', 'create'] }],
+  } }))
+  const status = { ...schema.fields.status, attributes: [{ ...schema.fields.status.attributes[0], operators: ['eq', 'isNull'] }] }
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...schema.fields, status },
+  } }))
+  const filter = { field: 'status', op: 'eq', value: 'open' }
+  let preferences: { version: number; favorites: string[] } = { version: 1, favorites: [] }
+  await page.route('**/api/web/records/Task/views', route => route.fulfill({ json: {
+    items: [{ id: member, name: 'In progress', smartFilter: true, scope: 'shared', editable: false, version: 1, filter }],
+    preferences, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  await page.route('**/api/web/records/Task/views/preferences', route => {
+    expect(route.request().postDataJSON()).toEqual({ version: 1, favorites: [member] })
+    preferences = { version: 2, favorites: [member] }
+    return route.fulfill({ json: preferences })
+  })
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
+    { key: 'review', label: 'Review tasks', object: 'Task', scope: 'object', placements: ['button'], version: 1,
+      button: { placement: mode === 'light' ? 'toolbar' : 'menu' } },
+  ] } }))
+  const requests: object[] = []
+  await page.route('**/api/web/tasks/query', route => {
+    const query = route.request().postDataJSON()
+    requests.push(query)
+    const items = [
+      { id: task, version: 1, values: { name: 'Send designs', status: 'open' } },
+      { id: previous, version: 1, values: { name: 'Check designs', status: 'completed' } },
+    ].filter(({ values }) => (!query.filter || values.status === query.filter.value) && (!query.search || values.name.includes(query.search)))
+    return route.fulfill({ json: { items, columns: query.groupBy && items.map(({ values }) => ({
+      id: values.status, total: 1, revision: 'r',
+    })) } })
+  })
+  await page.goto('/crm/tasks/inbox')
+  const bar = page.locator('[data-shell=views]')
+  const tools = page.getByRole('group', { name: 'Filters and search' })
+  await tools.getByRole('button', { name: 'Filters' }).press('Enter')
+  const editor = page.getByRole('dialog', { name: 'Filter', exact: true })
+  await editor.getByRole('button', { name: 'Add to favorite filters · In progress' }).click()
+  await expect(editor.getByRole('button', { name: 'Remove from favorite filters · In progress' })).toBeVisible()
+  await editor.getByRole('button', { name: 'Close', exact: true }).click()
+  const tag = page.getByRole('group', { name: 'Quick filters' }).getByRole('button', { name: 'In progress' })
+  await tag.press('Space')
+  await expect.poll(() => requests.at(-1)).toMatchObject({ scope: 'inbox', filter })
+  await bar.getByRole('tab', { name: 'Boards' }).click()
+  await expect(bar.getByRole('button', { name: 'New record' })).toBeVisible()
+  const menu = bar.getByRole('group').getByRole('button', { name: 'Actions' })
+  if (mode === 'light') {
+    await expect(bar.getByRole('button', { name: 'Review tasks' })).toBeVisible()
+    await expect(menu).toHaveCount(0)
+  } else {
+    await menu.click()
+    await expect(page.getByRole('menuitem', { name: 'Review tasks' })).toBeVisible()
+    await page.keyboard.press('Escape')
+  }
+  await expect(tag).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Send designs' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Check designs' })).toHaveCount(0)
+  await tools.getByRole('button', { name: 'Search' }).press('Enter')
+  const search = tools.getByRole('textbox')
+  await search.fill('Check')
+  await expect.poll(() => requests.at(-1)).toMatchObject({ scope: 'inbox', groupBy: 'status', filter, search: 'Check' })
+  await expect(page.getByRole('button', { name: 'Send designs' })).toHaveCount(0)
+  await tools.getByRole('button', { name: 'Filters' }).click()
+  await editor.getByRole('button', { name: 'Clear', exact: true }).click()
+  await expect(tag).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('button', { name: 'Check designs' })).toBeVisible()
+  await bar.getByRole('tab', { name: 'List', exact: true }).click()
+  await expect(tools.getByRole('button', { name: 'Search' })).toBeVisible()
+  await page.reload()
+  await expect(tag).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('opening a service-only task keeps All tasks mounted and reads its filter catalog once', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.setViewportSize({ width: 1650, height: 900 })
   const row = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
@@ -183,7 +260,8 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   } }))
   await page.route('**/api/web/records/*/views*', route => {
     views++
-    return route.fulfill({ status: 404 })
+    expect(route.request().url()).toContain('/Task/views')
+    return route.fulfill({ json: { items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false } })
   })
   await page.route('**/api/web/tasks/query', route => {
     const query = route.request().postDataJSON()
@@ -267,7 +345,7 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue(row.values.name)
   const panel = await card.elementHandle()
   await expect(line).toBeInViewport()
-  const bar = page.locator('[data-shell=views]')
+  const bar = page.locator('[data-shell=filters]')
   await expect.poll(async () => (await bar.boundingBox())!.width).toBeLessThan(960)
   await expectListFit(bar, page.locator('form').filter({ has: page.getByRole('textbox', { name: 'Add task' }) }), item)
   expect(await original.evaluate(node => node.isConnected)).toBe(true)
@@ -359,7 +437,7 @@ test('opening a service-only task keeps All tasks mounted without requesting Tas
   await expect(card).toBeHidden()
   await expect(line).toBeInViewport()
   expect(await original.evaluate(node => node.isConnected)).toBe(true)
-  expect(views).toBe(0)
+  expect(views).toBe(1)
 })
 
 test('task quick entry and rows share the same width and keep their actions on a narrow screen', async ({ page, iam }) => {
@@ -374,7 +452,7 @@ test('task quick entry and rows share the same width and keep their actions on a
   const row = { id: task, version: 1, values: { name: 'Send designs', status: 'open' } }
   await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [row], total: 1 } }))
   await page.goto('/crm/tasks/all')
-  const bar = page.locator('[data-shell=views]')
+  const bar = page.locator('[data-shell=filters]')
   const prompt = page.getByRole('textbox', { name: 'Add task' })
   const entry = page.locator('form').filter({ has: prompt })
   const item = page.getByRole('listitem').filter({ hasText: row.values.name })
@@ -1840,7 +1918,7 @@ test('the task calendar uses the imported date and priority fields without remov
   await expect(page.getByRole('menuitem', { name: 'Gantt and resources', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
-  await expect(page.locator('[data-shell=views]').getByRole('button', { name: 'Next day' })).toBeVisible()
+  await expect(page.locator('[data-shell=filters]').getByRole('button', { name: 'Next day' })).toBeVisible()
   await expect(page.locator('.calendar-all-day-row')).toHaveCSS('height', '55px')
 })
 

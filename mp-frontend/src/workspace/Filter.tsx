@@ -66,8 +66,8 @@ function AppliedTags({ dark, active, change }: { dark: boolean; active: Preset[]
 
 type Changes = { filter?: object; search?: string; quick?: Preset[] }
 
-export function FilterTags({ dark, schema, sourceSchema, value, favorites, active, search, change, edit, baseFilter, editBase }: Pick<Screen, 'dark' | 'schema'> & {
-  sourceSchema?: Schema; baseFilter?: object; editBase?: () => void
+export function FilterTags({ dark, schema, sourceSchema, toolbar, value, favorites, active, search, change, edit, baseFilter, editBase }: Pick<Screen, 'dark' | 'schema'> & {
+  sourceSchema?: Schema; baseFilter?: object; editBase?: () => void; toolbar?: boolean
   value?: object; favorites: Preset[]; active: Preset[]; search?: string
   change: (patch: Changes) => void; edit: () => void
 }) {
@@ -75,10 +75,11 @@ export function FilterTags({ dark, schema, sourceSchema, value, favorites, activ
   const { timeZone } = useContext(PreferencesContext)
   const { fields } = useFilterFields(schema, sourceSchema, f('source'), locale, false, value)
   const manual = terms(value).map(term => restore(term, fields))
-  const choices = favorites.filter(item => item.filter !== baseFilter && item.filter !== value)
+  const visibleFavorites = favorites.filter(item => item.filter !== baseFilter && item.filter !== value)
+  const choices = new Map([...visibleFavorites, ...active].map(item => [item.id, item]))
   const opaque = manual.some(hasOpaque)
-  const remaining = active.filter(item => !choices.some(favorite => favorite.id === item.id))
-  if (!baseFilter && !choices.length && !manual.length && !search && !active.length) return null
+  if (!baseFilter && !choices.size && !manual.length && !search) return null
+  const shape = toolbar ? 'badge' : 'pill'
   const appearance = filterTag(dark)
   function caption(draft: Draft): string {
     if (draft.kind === 'saved') return f('saved')
@@ -93,14 +94,14 @@ export function FilterTags({ dark, schema, sourceSchema, value, favorites, activ
     return [draft.leftFx ? draft.leftExpression : attr.title, operator(op, attr.kind), values.join(', ')].filter(Boolean).join(' · ')
   }
   return <div role="group" aria-label={f('quickFilters')}
-    className="flex max-h-32 shrink-0 flex-wrap items-center gap-1 overflow-y-auto shell-inset-x py-1">
+    className={'flex max-h-32 max-w-full flex-wrap items-center gap-1 overflow-y-auto ' + (toolbar ? '' : 'shrink-0 shell-inset-x py-1')}>
     {baseFilter && <Tag shape="pill" label={t('viewFilter')} leading={<IconFilter />} appearance={appearance} onClick={editBase} />}
-    {choices.map(item => {
+    {Array.from(choices.values(), item => {
       const selected = active.some(preset => preset.id === item.id)
       const off = () => change({ quick: active.filter(preset => preset.id !== item.id) })
       const quick = [...active, item]
       const combined = combineFilter(value, quick, baseFilter)
-      return <Tag key={item.id} shape="pill" label={item.name} pressed={selected}
+      return <Tag key={item.id} shape={shape} label={item.name} pressed={selected}
         appearance={selected ? appearance : { ...appearance, tone: 'content' }}
         disabled={!selected && (!!combined && !fits(combined) || opaque)}
         onClick={selected ? off : () => change({ quick })} />
@@ -109,11 +110,10 @@ export function FilterTags({ dark, schema, sourceSchema, value, favorites, activ
       trailingAction={{ label: t('clearSearch'), icon: <IconX />, onClick: () => change({ search: undefined }) }} />}
     {manual.map((draft, index) => {
       const title = caption(draft)
-      return <Tag key={index} shape="pill" label={title} appearance={appearance} onClick={edit}
+      return <Tag key={index} shape={shape} label={title} appearance={appearance} onClick={edit}
         trailingAction={{ label: t('remove') + ' · ' + title, icon: <IconX />,
           onClick: () => change({ filter: conjunction(terms(value).filter((_, i) => i !== index)) }) }} />
     })}
-    <AppliedTags dark={dark} active={remaining} change={quick => change({ quick: active.filter(preset => !remaining.includes(preset) || quick.includes(preset)) })} />
   </div>
 }
 

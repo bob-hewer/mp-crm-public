@@ -24,6 +24,7 @@ const list = '00000000-0000-4000-8000-000000000003'
 const task = { id: first, version: 3, values: { name: 'Prepare notes', status: 'in_progress', deadline: '2026-03-08T12:00:00Z' } }
 const failures = () => Response.json({ error: 'unavailable' }, { status: 503 })
 const props = { dark: false, csrfToken: 'session' }
+const emptyViews = { items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false }
 
 function scrollToEnd() {
   const viewport = document.querySelector('[data-list-scroll]')!
@@ -427,6 +428,8 @@ function loadTasks(other: (path: string, body: Record<string, unknown>, init: Re
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('session')
     if (path === 'GET records/Task/schema') return Response.json(schema)
+    if (path === 'GET records/Task/views') return Response.json(emptyViews)
+    if (path === 'GET actions') return Response.json({ items: [] })
     if (path === 'GET records/TaskList/schema') return Response.json(listSchema)
     if (path === 'POST records/Task/query' && body.id === record.id) return Response.json({ items: [details] })
     if (path === 'POST tasks/query' && !['openChildren', 'openPredecessors'].includes(body.scope)) return Response.json({ items: [record], unseen: [first] })
@@ -444,6 +447,8 @@ it('keeps the list, assignee, week and board tabs fixed and groups the same list
   const { wrapper, fetch } = setup()
   const reads: unknown[] = []
   fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('records/Task/views')) return Response.json(emptyViews)
+    if (url.endsWith('actions')) return Response.json({ items: [] })
     if (url.endsWith('records/Task/schema')) return Response.json({ ...descriptor, fields: {
       ...descriptor.fields, deadline: field('deadline', 'datetime'),
     } })
@@ -473,7 +478,7 @@ it('keeps the list, assignee, week and board tabs fixed and groups the same list
     expect(query).toMatchObject({ scope: 'list', id: list, fields: expect.arrayContaining(['assignee']) })
     expect(query).not.toHaveProperty('boardId')
   }
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(fetch).toHaveBeenCalledTimes(5)
   await userEvent.keyboard('{Escape}')
   await click('Week', 'tab')
   await screen.findByRole('region', { name: 'No deadline' })

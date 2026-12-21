@@ -27,7 +27,8 @@ import { taskFieldContext, taskFieldSchema } from './task-fields'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { useBoardColumns } from './TaskBoardColumns'
 import type { WeekStart } from './task-lists'
-import { boardFields, boardPreset, lanes, type Lane } from './board-model'
+import { boardFields, boardPreset, lanes, type Criteria, type Lane } from './board-model'
+import { combineFilter } from './filter-model'
 import { maxBoardLanes, type ViewSettings } from './record-view-settings'
 import { laneAppearance } from './RecordColors'
 import { canPlanTaskField, editableTaskField, taskScopes, taskSections, type TaskGrant } from './task-model'
@@ -42,6 +43,7 @@ import { usePageRights } from './page-rights'
 import { useWorkspaceState } from './workspace-state'
 
 type Props = Screen & {
+  criteria: Criteria
   fixedGroup?: 'assignee' | 'deadline'
   createInLane?: (values: RecordValues) => void
   onSelection: (selection?: { id?: string; aggregate: boolean }) => void
@@ -81,7 +83,7 @@ function TaskOverview(props: Props) {
         display={key => key === 'start' ? b('weekday') : key === 'status' ? b('taskState') : label(key, schema.fields[key])}
         change={groupBy => updateSettings({ groupBy, laneOrder: [], hidden: [], createInOptions: [] })} />
     </div>}
-    {aggregate ? <Board {...props} item={task} options={settings} fixedGroup="status" criteria={{}}
+    {aggregate ? <Board {...props} item={task} options={settings} fixedGroup="status"
       quickEntry={props.initial ? preset => <div className="mb-2 min-w-0"><TaskQuickEntry compact dark={dark}
         csrfToken={csrfToken} initial={{ ...props.initial, ...preset }} /></div> : undefined} /> :
       <TasksByColumn key={group} {...props} options={settings} grouping={group === 'status' ? undefined : group} />}
@@ -226,7 +228,7 @@ function ListBoards(props: Props) {
     {aggregate ? <Board {...props} schema={schema} item={task} options={options} fixedGroup="status"
       quickEntry={props.initial ? preset => <div className="mb-2 min-w-0"><TaskQuickEntry compact dark={dark}
         csrfToken={csrfToken} crmObject={crmObject} initial={{ ...props.initial, ...preset }} /></div> : undefined}
-      criteria={{ filter: { field: 'listId', op: 'eq', value: scope } }} /> :
+      criteria={{ ...props.criteria, filter: combineFilter(props.criteria.filter, [], { field: 'listId', op: 'eq', value: scope }) }} /> :
       <TasksByColumn key={id ?? 'all'} {...props} schema={schema} setup={setup} options={options} id={id} />}
   </FieldSet>
 }

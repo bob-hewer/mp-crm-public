@@ -331,7 +331,7 @@ it('keeps smart filters out of the tab order and applies them on top of the view
   await userEvent.click(bar.getByRole('button', { name: 'Team' }))
   await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { filter: { op: 'and', args: [filter, smart.filter] } } }))
   socket.page(2, 'Second')
-  await userEvent.click(screen.getByRole('button', { name: 'Filter applied' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filters', description: 'Filter applied' }))
   await userEvent.click(within(await screen.findByRole('dialog', { name: 'Filter' })).getByRole('button', { name: 'Clear' }))
   await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { filter } }))
   expect(bar.queryByRole('button', { name: /Remove/ })).toBeNull()
@@ -369,7 +369,7 @@ it('keeps the manual condition and active tag when switching tabs with different
   await option('List · for me')
   const socket = connect()
   socket.page(1, 'Studio')
-  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
   const form = within(await screen.findByRole('dialog', { name: 'Filter' }))
   await userEvent.type(form.getByRole('combobox', { name: 'Value' }), 'Studio')
   await userEvent.click(form.getByRole('button', { name: 'Apply' }))
@@ -546,7 +546,7 @@ it('keeps a smart filter favorite when the favorite tabs are reordered', async (
 it('creates an independent shared smart filter from scratch without changing the open view', async () => {
   const views = { ...data, canCreateShared: true, items: [personal], preferences: { ...data.preferences, favorites: [] } }
   const { calls, tabs } = await open(views)
-  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
   const editor = within(await screen.findByRole('dialog', { name: 'Filter' }))
   const panel = within(editor.getByRole('region', { name: 'Smart filters' }))
   await userEvent.click(panel.getByRole('button', { name: 'New smart filter' }))
@@ -578,7 +578,7 @@ it('retains the manual draft while editing and deleting an active smart filter a
   const views = { ...data, items: [personal, smart] }
   const { calls } = await open(views)
   await userEvent.click(screen.getByRole('button', { name: 'Team' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Filter applied' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filters', description: 'Filter applied' }))
   const editor = within(await screen.findByRole('dialog', { name: 'Filter' }))
   const panel = within(editor.getByRole('region', { name: 'Smart filters' }))
   expect(panel.getByText('Mine')).toBeVisible()
@@ -1285,7 +1285,8 @@ it('keeps record actions outside the view menu and hides forbidden operations', 
   expect(screen.getByRole('button', { name: 'Clear search' })).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
   expect(await screen.findByRole('menuitem', { name: 'Add' })).toHaveAttribute('aria-disabled', 'true')
-  for (const name of ['Search records', 'Clear search', 'Filter', 'Sort order', 'Columns', 'Select records', 'Bulk operations', 'Export', 'Import']) {
+  expect(screen.getByRole('menuitem', { name: 'Sort order' })).toBeVisible()
+  for (const name of ['Search records', 'Clear search', 'Filters', 'Columns', 'Select records', 'Bulk operations', 'Export', 'Import']) {
     expect(screen.queryByRole('menuitem', { name })).toBeNull()
   }
   await userEvent.keyboard('{Escape}')
