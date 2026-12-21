@@ -85,7 +85,7 @@ export function Filters({ query, update, base, configure, calendar, toolbarRef }
     {visible.length > 0 && <div role="group" aria-label={t('Быстрые фильтры')} className="flex flex-wrap items-center gap-1">
       {visible.map(({ id, label }) => {
         const active = query.filters.includes(id)
-        return <Tag key={id} shape="pill" label={label} pressed={active}
+        return <Tag key={id} shape="badge" label={label} pressed={active}
           appearance={{ dark, border: action.border, variant: 'soft', tone: active ? 'accent' : 'content' }}
           onClick={() => change(toggle(query.filters, id))} />
       })}

@@ -6,7 +6,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import {
   IconAdjustments, IconArrowLeft, IconArrowRight, IconCalendarMonth,
   IconGitBranch, IconLayoutKanban, IconListCheck, IconPencil,
-  IconPlus, IconSearch, IconSettings, IconUsers,
+  IconPlus, IconSearch, IconSettings,
 } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { ButtonControl, InputControl } from '../../ui/ActionControls'
@@ -189,8 +189,7 @@ function Workspace() {
     { id: 'object', label: t('Настройки объектов'), icon: <IconAdjustments size={16} />, onClick: outside },
   ])
   const tabs = views.map(tab => ({
-    id: tab.id, label: tab.name, shared: tab.shared,
-    badge: tab.shared && sharingLabel(tab.calendar ? 'calendar' : tab.kind),
+    id: tab.id, label: tab.name,
     icon: glyphs[tab.calendar ? 'calendar' : tab.kind], select: () => { select(tab.id); menu.closeOverlay() },
   }))
   const content = <Tabs.Root value={active} onValueChange={id => select(String(id))} className="@container flex min-h-0 flex-1 flex-col">
@@ -199,7 +198,6 @@ function Workspace() {
       tools={actions.buttons}
       endActions={<ShellActions context={context} onCreate={() => create(firstLane ?? 'new')} />}>
       {tabs.map(tab => <ViewTab key={tab.id} value={tab.id} name={tab.label} icon={tab.icon}
-        badge={tab.badge && <IconUsers size={14} aria-label={tab.badge} />}
         active={tab.id === active} editor={tab.id === active ? rename.editor : undefined} />)}
     </ViewTabList>
     {actions.controls}
