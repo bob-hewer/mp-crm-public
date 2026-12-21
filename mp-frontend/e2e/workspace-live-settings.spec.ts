@@ -1,6 +1,6 @@
 import type { WebSocketRoute } from '@playwright/test'
 import { expect, test } from './iam'
-import { actions, id, schema, watchWorkspace, workspaceRoutes } from './workspace-fixture'
+import { actions, id, openLiveWorkspace, schema, watchWorkspace, workspaceRoutes } from './workspace-fixture'
 
 test.use({ locale: 'ru-RU' })
 
@@ -16,7 +16,7 @@ test('workspace changes reach two tabs, retain neighboring input and flag simult
   const tabs = await Promise.all([page, other].map(async tab => {
     const channel = await watchWorkspace(tab)
     await tab.route('**/api/web/workspace', route => route.fulfill({ json: state }))
-    await tab.goto('/crm/general')
+    await openLiveWorkspace(tab, '/crm/general')
     const zone = tab.getByRole('combobox', { name: 'Часовой пояс CRM' })
     await expect(zone).toHaveValue('UTC')
     await expect.poll(() => channel.sessions.length).toBe(1)

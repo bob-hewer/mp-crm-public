@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test'
 import type { RecordRow } from '../src/records'
 import { expect, test } from './iam'
 import { expectDanger, expectNonDestructive } from './danger'
-import { columnWorkspace, expectListFit, watchWorkspace } from './workspace-fixture'
+import { columnWorkspace, expectListFit, openLiveWorkspace, watchWorkspace } from './workspace-fixture'
 import { expectBoardFit } from './board-layout'
 
 const task = 'ede08886-c59e-434d-bf36-30bf12e06c07'
@@ -4677,7 +4677,7 @@ test('personal task folders keep an invited list on another device without chang
   }
   const personal = (tab: Page) => tab.locator('[data-shell=menu]').getByRole('group', { name: 'Personal', exact: true })
   const button = (tab: Page, name: string) => personal(tab).getByRole('button', { name, exact: true })
-  await Promise.all([page, anna, other].map(tab => tab.goto('/crm/tasks/all')))
+  await Promise.all([page, anna, other].map(tab => openLiveWorkspace(tab, '/crm/tasks/all')))
   await expect.poll(() => listeners.size).toBe(3)
   await expect(button(other, 'Sound check')).toBeVisible()
   await expect(button(page, 'Sound check')).toBeVisible()

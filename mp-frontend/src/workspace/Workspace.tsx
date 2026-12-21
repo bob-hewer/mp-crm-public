@@ -701,18 +701,19 @@ function WorkspaceContent({ session, appearance }: Props) {
 }
 
 type CardTarget = { id: string; opening: ReturnType<typeof recordOpening> }
+type CardPreview = { id?: string; start: (target: CardTarget) => void }
 
 // Start the actual card session in the click update, without waiting for the
 // router to reconcile the whole workspace. The next location takes ownership
 // of the same keyed session, including its subscriptions and permissions.
-function CardOutlet({ start, children }: {
-  start: RefObject<((target: CardTarget) => void) | null>
+function CardOutlet({ preview, children }: {
+  preview: RefObject<CardPreview | null>
   children: (target?: CardTarget) => ReactNode
 }) {
   // Back can restore the original location key before the route commits.
   // Limit the preview to the opening transition so it cannot outlive it.
   const [pending, setPending] = useOptimistic<CardTarget | undefined>(undefined)
-  useImperativeHandle(start, () => setPending, [setPending])
+  useImperativeHandle(preview, () => ({ id: pending?.id, start: setPending }), [pending, setPending])
   return <AnimatePresence>{children(pending)}</AnimatePresence>
 }
 
@@ -750,7 +751,7 @@ function ObjectPage({ calendarPicker, taskOwner, tasksEnabled, catalogRevision, 
       ids[index] === id && current.versions?.[index] === versions?.[index]) ? current : { ids, versions })
   }, [])
   const listPane = useRef<HTMLDivElement>(null)
-  const startCard = useRef<((target: CardTarget) => void) | null>(null)
+  const preview = useRef<CardPreview>(null)
   const refreshing = useRef<Promise<void> | undefined>(undefined)
   const refresh = () => {
     // The list and the card can receive the same resync. Join their refresh
@@ -774,14 +775,18 @@ function ObjectPage({ calendarPicker, taskOwner, tasksEnabled, catalogRevision, 
   const draft = section === 'draft'
   const opening = card ? recordOpening(item, state, draft) : undefined
   function open(id: string) {
-    if (section === 'record' && id === key) return
-    const entry = cardEntry(viewSource.current, !card)
+    // The preview can already accept edits before the card route commits.
+    // Decide whether to replace that entry at click time, before waiting for a save.
+    const active = preview.current?.id ?? (section === 'record' ? key : undefined)
+    if (id === active) return
+    const inCard = card || !!active
+    const entry = cardEntry(viewSource.current, !inCard)
     const show = () => startTransition(() => {
-      if (!card && !covered && versions?.[order.indexOf(id)] !== undefined) {
+      if (!inCard && !covered && versions?.[order.indexOf(id)] !== undefined) {
         const opening = recordOpening(item, entry, false)
-        if (opening.mode === 'panel') startCard.current?.({ id, opening })
+        if (opening.mode === 'panel') preview.current?.start({ id, opening })
       }
-      void navigate(path + '/record/' + id, { replace: card || covered, state: entry })
+      void navigate(path + '/record/' + id, { replace: inCard || covered, state: entry })
     })
     if (requestLeave.current) requestLeave.current(show)
     else show()
@@ -809,7 +814,7 @@ function ObjectPage({ calendarPicker, taskOwner, tasksEnabled, catalogRevision, 
       refresh={refresh} onClose={close ?? (() => void navigate(showList ? path : '/crm', { replace: true }))} />
   }
   const outlet = <CardVisibility value={!covered ? 'foreground' : keepPanel ? 'background' : 'hidden'}>
-    {showList ? <CardOutlet start={startCard}>{editor}</CardOutlet> : editor()}
+    {showList ? <CardOutlet preview={preview}>{editor}</CardOutlet> : editor()}
   </CardVisibility>
   if (!showList) return outlet
   return <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
