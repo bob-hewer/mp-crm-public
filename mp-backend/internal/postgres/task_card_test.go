@@ -95,7 +95,11 @@ func TestDraftTaskContextCRMBoardColumn(t *testing.T) {
 	source := records.Ref{Object: "Deal", ID: fCreate(t, repo, p, "Deal", values{"name": "Recording"}).ID}
 	board := fCreate(t, repo, p, "TaskBoard", values{"name": "Bookings", "crmObject": source.Object})
 	stage := fCreate(t, repo, p, "TaskStage", values{"name": "Approved", "boardId": board.ID, "outcome": "completed"})
-	ref, rev := cardTaskDraft(t, svc, p, values{"name": "Schedule", "boardId": board.ID, "stageId": stage.ID})
+	ref, rev := cardTaskDraft(t, svc, p, values{
+		"name": "Schedule", "boardId": board.ID, "stageId": stage.ID, "priority": "high",
+		"start": "2026-03-02T09:00:00Z", "end": "2026-03-02T10:30:15Z", "duration": 5415,
+		"allDay": false, "deadline": "2026-03-04T18:00:00Z",
+	})
 
 	// Choosing a column cannot assign a task to an arbitrary CRM record.
 	if _, err := svc.Save(ctx, p, ref, rev); !errors.Is(err, records.ErrInvalid) {
@@ -109,9 +113,18 @@ func TestDraftTaskContextCRMBoardColumn(t *testing.T) {
 	if err != nil || len(roots.Items) != 1 || roots.Items[0].ID != row.Values["parentTaskId"] || roots.Items[0].Values["boardId"] != nil {
 		t.Fatal("expected an unchanged CRM root", roots, err)
 	}
-	page, err := repo.TaskWorkspace(ctx, p, tasks.Query{Scope: "crm", Object: source.Object, BoardID: board.ID})
-	if err != nil || len(page.Items) != 1 || page.Items[0].ID != row.ID {
+	page, err := repo.TaskWorkspace(ctx, p, tasks.Query{
+		Scope: "crm", Object: source.Object, BoardID: board.ID, GroupBy: "stage",
+		Fields: []string{"board", "stage", "priority", "start", "end", "duration", "allDay", "deadline"},
+	})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != row.ID || len(page.Columns) != 1 || page.Columns[0].ID != stage.ID {
 		t.Fatal("unexpected CRM board task", page, err)
+	}
+	saved := page.Items[0].Values
+	if saved["priority"] != "high" || saved["allDay"] != false || saved["duration"] != int64(5415) ||
+		saved["start"] != "2026-03-02T09:00:00Z" || saved["end"] != "2026-03-02T10:30:15Z" ||
+		saved["deadline"] != "2026-03-04T18:00:00Z" {
+		t.Fatal("quick entry lost the task schedule or priority", saved)
 	}
 	// If the parent is later placed on the board, an explicit backlog
 	// selection must still win over the usual placement defaults.

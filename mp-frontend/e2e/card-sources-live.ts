@@ -36,7 +36,31 @@ export async function checkCardSources(page: Page, marker: string) {
   const lane = page.getByRole('region', { name: 'В работе', exact: true })
   const stageId = await lane.getAttribute('data-column')
   expect(stageId).toBeTruthy()
-  await lane.getByRole('button', { name: /^(New record|Новая запись) · В работе$/ }).click()
+  const entry = lane.locator('header').getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
+  const quickName = 'quick-column-' + marker
+  await entry.fill(quickName)
+  await lane.getByRole('combobox', { name: /^(Priority|Приоритет)$/ }).click()
+  await page.getByRole('option', { name: /^(High|Высокий)$/ }).click()
+  await lane.getByRole('button', { name: /^(Tomorrow|Завтра)$/ }).click()
+  const quickSaved = page.waitForResponse('**/records/Task/drafts/*/save')
+  await entry.press('Enter')
+  const quickResponse = await quickSaved
+  expect(quickResponse.status()).toBe(201)
+  const quick = await quickResponse.json()
+  await expect(entry).toHaveValue('')
+  await page.reload()
+  await expect(lane.getByRole('button', { name: quickName, exact: true })).toBeVisible()
+  const read = await page.request.post('/api/web/records/Task/query', {
+    headers, data: { id: quick.id, fields: ['name', 'list', 'board', 'stage', 'priority', 'start', 'end', 'allDay', 'duration'], limit: 1 },
+  })
+  expect(read.status()).toBe(200)
+  const { values } = (await read.json()).items[0]
+  expect(values).toMatchObject({ name: quickName, listId, boardId: expect.any(String), stageId, priority: 'high', allDay: true,
+    start: quick.values.start, end: quick.values.end })
+  expect(values.duration).toBe((Date.parse(values.end) - Date.parse(values.start)) / 1000)
+
+  // The toolbar still uses the configured Kanban creation mode, without a selected column.
+  await page.locator('[data-shell=views]').getByRole('button', { name: /^(New record|Новая запись)$/ }).click()
   const name = 'kanban-' + marker
   const record = /^(Record|Карточка)$/
   const panel = page.getByRole('region', { name: record })
@@ -46,7 +70,7 @@ export async function checkCardSources(page: Page, marker: string) {
   const response = await saved
   expect(response.status()).toBe(201)
   const task = await response.json()
-  expect(task.values).toMatchObject({ name, listId, boardId: expect.any(String), stageId, status: 'open' })
+  expect(task.values).toMatchObject({ name, listId, boardId: values.boardId, status: 'open' })
   const dialog = page.getByRole('dialog', { name: record })
   async function close() {
     await expect(dialog.locator('[data-placement=name]').getByRole('textbox')).toHaveValue(name)
@@ -57,7 +81,7 @@ export async function checkCardSources(page: Page, marker: string) {
   await expect(page).toHaveURL(taskPath)
   await page.reload()
   await expect(boards).toHaveAttribute('aria-selected', 'true')
-  await lane.getByRole('button', { name, exact: true }).click()
+  await page.getByRole('button', { name, exact: true }).click()
   await close()
 
   const start = new Date().setUTCHours(12, 0, 0, 0)

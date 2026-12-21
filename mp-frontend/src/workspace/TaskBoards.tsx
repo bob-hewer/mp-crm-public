@@ -1,6 +1,6 @@
 import { IconChevronLeft, IconChevronRight, IconPlus, IconSettings, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import {
   getRecordFields, RecordRequestError, recordRow, request, type RecordRow, type RecordValues,
@@ -16,7 +16,7 @@ import { BoardColorDot, RecordBoard, type BoardColumn } from '../ui/records/Reco
 import { BoardCard } from './BoardCard'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
-import { Board, ColumnMenu, CreateInColumn, LoadError, useBoardLabels, useBoardTotal } from './Boards'
+import { Board, ColumnMenu, LoadError, useBoardLabels, useBoardTotal } from './Boards'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, schemaQuery, useCapabilities, useSubject, type Screen } from './runtime'
@@ -45,7 +45,6 @@ import { useWorkspaceState } from './workspace-state'
 type Props = Screen & {
   criteria: Criteria
   fixedGroup?: 'assignee' | 'deadline'
-  createInLane?: (values: RecordValues) => void
   onSelection: (selection?: { id?: string; aggregate: boolean }) => void
   boardSettings: (id?: string) => ViewSettings | undefined
   options?: ViewSettings; order?: LiveQuery['sort']; updateSettings: (patch: ViewSettings) => void
@@ -58,6 +57,14 @@ export function TaskBoards(props: Props) {
     return <TaskOverview {...props} schema={schema} />
   }
   return <ListBoards {...props} />
+}
+
+function quickEntry({ initial, scope, dark, csrfToken }: Props, preset?: RecordValues) {
+  if (!initial || !preset) return
+  // Aggregate columns can change places without changing their render index.
+  // Reset the editor when its destination changes, including an explicit null in the backlog.
+  return <TaskQuickEntry key={JSON.stringify(preset)} compact dark={dark} csrfToken={csrfToken}
+    crmObject={scope.startsWith('crm-') ? scope.slice(4) : undefined} initial={{ ...initial, ...preset }} />
 }
 
 function TaskOverview(props: Props) {
@@ -84,8 +91,7 @@ function TaskOverview(props: Props) {
         change={groupBy => updateSettings({ groupBy, laneOrder: [], hidden: [], createInOptions: [] })} />
     </div>}
     {aggregate ? <Board {...props} item={task} options={settings} fixedGroup="status"
-      quickEntry={props.initial ? preset => <div className="min-w-0"><TaskQuickEntry compact dark={dark}
-        csrfToken={csrfToken} initial={{ ...props.initial, ...preset }} /></div> : undefined} /> :
+      quickEntry={props.initial ? preset => quickEntry(props, preset) : undefined} /> :
       <TasksByColumn key={group} {...props} options={settings} grouping={group === 'status' ? undefined : group} />}
   </FieldSet>
 }
@@ -99,7 +105,7 @@ function ListBoards(props: Props) {
   const readable = !!item?.actions.includes('read') && !!props.schema.fields.board
   const client = useQueryClient()
   const [picked, select] = useWorkspaceState('tasks.board.' + scope, z.union([z.guid(), z.enum(['first', 'all'])]), 'first')
-  const { byList, crmObject, owner, list, boards, boardsKey, visible, selected, failed } = useListBoards(scope, readable, csrfToken)
+  const { byList, owner, list, boards, boardsKey, visible, selected, failed } = useListBoards(scope, readable, csrfToken)
   const remembered = z.guid().safeParse(picked).success
   const exact = visible.find(row => row.id === picked)
   const findPage = remembered && !exact && boards.hasNextPage
@@ -231,8 +237,7 @@ function ListBoards(props: Props) {
       </div>
     </Modal>}
     {aggregate ? <Board {...props} schema={schema} item={task} options={options} fixedGroup="status"
-      quickEntry={props.initial ? preset => <div className="min-w-0"><TaskQuickEntry compact dark={dark}
-        csrfToken={csrfToken} crmObject={crmObject} initial={{ ...props.initial, ...preset }} /></div> : undefined}
+      quickEntry={props.initial ? preset => quickEntry(props, preset) : undefined}
       criteria={{ ...props.criteria, filter: combineFilter(props.criteria.filter, [], { field: 'listId', op: 'eq', value: scope }) }} /> :
       <TasksByColumn key={id ?? 'all'} {...props} schema={schema} setup={setup} options={options} id={id} />}
   </FieldSet>
@@ -367,19 +372,6 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
       stage ? boardPreset(schema, 'status', stage, undefined, options?.createInOptions) : {}
     if (preset) return { ...preset, ...id && { boardId: stage ? id : null } }
   }
-  // Both entry points must carry the same stage and placement. An explicit
-  // null board keeps a new backlog task out of the list's default board.
-  function entry(label: string, preset: RecordValues | undefined, menu: ReactNode) {
-    const values = initial && preset
-    return {
-      quickEntry: values && <div className="min-w-0"><TaskQuickEntry compact dark={dark} csrfToken={csrfToken}
-        crmObject={scope.startsWith('crm-') ? scope.slice(4) : undefined} initial={{ ...initial, ...values }} /></div>,
-      actions: <>
-        {values && props.createInLane && <CreateInColumn dark={dark} label={label} preset={values} create={props.createInLane} />}
-        {menu}
-      </>,
-    }
-  }
   const byColumn = new Map<string, RecordRow[]>()
   const stageIds = new Set(stages.map(stage => stage.value))
   const firstByStatus = new Map<unknown, string>()
@@ -406,8 +398,8 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
         aria-label={label} aria-expanded={false} onClick={() => expand(true)}>
         <IconChevronRight aria-hidden size={18} /><BoardColorDot /><span className="[writing-mode:vertical-rl]">{label}</span>
       </button>,
-      ...entry(label, expanded ? stagePreset() : undefined,
-        <ButtonControl iconOnly appearance={action} label={label} leading={<IconChevronLeft />} onClick={() => expand(false)} />),
+      quickEntry: expanded && quickEntry(props, stagePreset()),
+      actions: <ButtonControl iconOnly appearance={action} label={label} leading={<IconChevronLeft />} onClick={() => expand(false)} />,
     })
   }
   if (byColumn.has('unplaced') || tasks.columns.has('unplaced')) columns.push({
@@ -417,7 +409,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   if (summary) summary.forEach(lane => {
     columns.push({
       id: lane.id, label: lane.label, heading: lane.label, ...laneAppearance(lane), records: lane.records,
-      ...entry(lane.label, lane.initial, null),
+      quickEntry: quickEntry(props, lane.initial),
     })
   })
   stages.forEach((stage, index) => {
@@ -427,8 +419,8 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
       id: stage.value, label: stage.label, heading: stage.label,
       ...laneAppearance(stage),
       records: byColumn.get(stage.value) ?? [],
-      ...entry(stage.label, stagePreset(stage),
-        <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(index, occupied)} />),
+      quickEntry: quickEntry(props, stagePreset(stage)),
+      actions: <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(index, occupied)} />,
     })
   })
   for (const lane of columns) {

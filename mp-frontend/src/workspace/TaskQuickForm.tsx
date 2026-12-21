@@ -1,6 +1,7 @@
 import { Popover } from '@base-ui/react/popover'
 import { IconCalendarShare, IconDots, IconPlus, IconSun, IconSunrise } from '@tabler/icons-react'
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Temporal } from 'temporal-polyfill'
 import type { RecordValues } from '../records'
 import { ButtonControl, InputControl } from '../ui/ActionControls'
@@ -37,6 +38,63 @@ type Props = {
 }
 
 const shortcuts = [['today', IconSun], ['tomorrow', IconSunrise], ['nextWeek', IconCalendarShare]] as const
+
+// Keep this frame mounted across draft resets so cancelling or saving also
+// animates back to the single row. Only measure the unanimated inner content.
+export function TaskEntryFrame({ children }: { children: ReactNode }) {
+  const frame = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const host = frame.current!
+    const content = body.current!
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    let height = content.getBoundingClientRect().height
+    let resize: Animation | undefined
+    let buttons: Animation[] = []
+    let current: Element | null = null
+    const stop = () => {
+      resize?.cancel()
+      for (const button of buttons) button.cancel()
+      buttons = []
+    }
+    // Measure after a row mounts or wraps, before paint. Adjusting height in
+    // a ResizeObserver would invalidate the adjacent virtual card viewport.
+    const observer = new MutationObserver(() => {
+      const next = content.getBoundingClientRect().height
+      if (next === height) return
+      const previous = resize?.playState === 'running' ? host.getBoundingClientRect().height : height
+      const row = content.querySelector('[data-task-actions]')
+      const opening = row && row !== current
+      current = row
+      height = next
+      stop()
+      if (reduced.matches || !previous || !next) return
+      resize = host.animate([{ height: previous + 'px' }, { height: next + 'px' }],
+        { duration: 150, easing: 'cubic-bezier(.22,.75,.25,1)' })
+      if (!opening) return
+      const bounds = row.getBoundingClientRect()
+      const center = bounds.left + bounds.width / 2
+      // Measure the final positions even when the schedule wraps. Fade via
+      // filter so the disabled submit button retains its own opacity throughout.
+      for (const button of row.querySelectorAll('button')) {
+        const rect = button.getBoundingClientRect()
+        const offset = center - rect.left - rect.width / 2
+        buttons.push(button.animate([
+          { transform: 'translateX(' + offset + 'px) scale(.2)', filter: 'opacity(0)' },
+          { transform: 'translateX(0) scale(1)', filter: 'opacity(1)' },
+        ], { duration: 205, delay: 150, easing: 'cubic-bezier(.2,.85,.25,1.08)', fill: 'backwards' }))
+      }
+    })
+    observer.observe(content, { childList: true, subtree: true })
+    reduced.addEventListener('change', stop)
+    return () => {
+      observer.disconnect()
+      reduced.removeEventListener('change', stop)
+      stop()
+    }
+  }, [])
+  return <div ref={frame} className="min-w-0 overflow-clip rounded-b-lg"><div ref={body}>{children}</div></div>
+}
 
 // Card ranges include the last day. A task stores an exclusive end instant
 // and real elapsed seconds, even across a daylight-saving transition.
@@ -77,6 +135,7 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
     return () => cancelAnimationFrame(frame)
   }, [parentTitle])
   const portal = useRef<HTMLDivElement>(null)
+  const outer = useContext(ControlPortalContext)
   const tags = useRef<HTMLDivElement>(null)
   const [addingTag, addTag] = useState(false)
   const showTags = !compact && available('tags')
@@ -94,7 +153,7 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
   useEffect(() => {
     if (!expanded || busy) return
     const leave = (event: Event) => {
-      if (event.target instanceof Node && !host.current?.contains(event.target)) cancel()
+      if (event.target instanceof Node && !host.current?.contains(event.target) && !portal.current?.contains(event.target)) cancel()
     }
     document.addEventListener('pointerdown', leave, true)
     document.addEventListener('focusin', leave, true)
@@ -136,10 +195,13 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
       today.add({ days: day === 'today' ? 0 : 1 })).toString()
     applyDates({ ...dates, allDay: true, range: date + rangeSeparator + date })
   }
+  const surface = compact ? `rounded-b-lg motion-safe:transition-colors motion-safe:duration-150 ${expanded ? 'bg-surface' : 'bg-elevated'}`
+    : 'rounded-lg bg-elevated/50 focus-within:inset-ring focus-within:inset-ring-accent/60'
   return <div ref={host} className="min-w-0">
-    <div ref={portal} />
+    {/* A column clips overflow. Keep its menus on the shell surface but inside this editor's dismissal boundary. */}
+    {compact && outer?.current ? createPortal(<div ref={portal} />, outer.current) : <div ref={portal} />}
     <ControlPortalContext.Provider value={portal}>
-      <form className="flex min-w-0 flex-col gap-1 rounded-lg bg-elevated/50 px-2 py-1 focus-within:inset-ring focus-within:inset-ring-accent/60"
+      <form className={`flex min-w-0 flex-col gap-1 px-2 py-1 ${surface}`}
         onKeyDown={event => {
           if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
             portal.current?.contains(event.target as Node)) return
@@ -161,7 +223,7 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
         </div>
         {expanded && context}
         {expanded && available('stage') && render('stage')}
-        {expanded && <div className="flex min-w-0 flex-wrap items-center gap-1" inert={busy}>
+        {expanded && <div data-task-actions="" className="flex min-w-0 flex-wrap items-center gap-1" inert={busy}>
           {(interval || deadline) && <CardSchedule dark={dark} locale={locale} compact value={dates} onChange={applyDates}
             available={{ interval, deadline, allDay }} />}
           {allDay && shortcuts.map(([day, Icon]) =>
