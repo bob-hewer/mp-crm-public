@@ -1,5 +1,6 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RecordRequestError } from '../records'
+import { boardContinuations } from './board-continuation'
 import { readBoard, type BoardPage, type BoardRequest, type Lane } from './board-model'
 import { quiet, type Screen } from './runtime'
 
@@ -61,30 +62,16 @@ export function useBoardPages(screen: Screen, base: BoardRequest, groups: Lane[]
       return extend(board, next, [index]).columns[index]
     },
   })) })
-  const pages = new Map(remaining.map(({ index }, i) => {
-    const request = requests[i]
-    async function load() {
-      const response = await request.refetch({ cancelRefetch: false })
-      const latest = client.getQueryData<BoardPage>(queryKey)
-      // Another column may have advanced independently. Only replace this
-      // prefix if it still belongs to the exact selection that requested it.
-      if (!latest || !current || latest.scope.acl !== current.scope.acl || latest.boardVersion !== current.boardVersion ||
-        latest.columns[index] !== current.columns[index] || client.isFetching({ queryKey, exact: true })) return
-      if (response.error) {
-        if (response.error instanceof RecordRequestError) {
-          const { status } = response.error
-          // Never expose the old totals while waiting for a new ACL snapshot.
-          if ([401, 403, 404].includes(status)) void client.resetQueries({ queryKey, exact: true })
-          else if (status === 400 || status === 409) void result.refetch()
-        }
-        return
-      }
-      if (!response.data) return
-      const columns = [...latest.columns]
-      columns[index] = response.data
-      client.setQueryData(queryKey, { ...latest, columns })
-    }
-    return [index, { load, error: request.error, pending: result.isFetching || request.isFetching }]
-  }))
+  const continuation = boardContinuations(client, queryKey, result)
+  const pages = new Map(remaining.map(({ index }, i) => [index, continuation(requests[i], {
+    current: board => !!current && board.scope.acl === current.scope.acl && board.boardVersion === current.boardVersion &&
+      board.columns[index] === current.columns[index],
+    invalidCursor: error => error.status === 400,
+    append: (board, page) => {
+      const columns = [...board.columns]
+      columns[index] = page
+      return { ...board, columns }
+    },
+  })]))
   return { result, pages }
 }
