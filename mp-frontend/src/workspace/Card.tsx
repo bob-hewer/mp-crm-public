@@ -12,8 +12,8 @@ import {
 } from '../records'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
-import { ActionMenu } from '../ui/ActionMenu'
-import { MoreButton } from '../ui/MoreButton'
+import type { Command } from '../ui/ActionMenu'
+import { CardCommandRow, type CardCommandSlot } from '../ui/card/CardCommandRow'
 import { RecordFields, type RecordPending } from '../ui/field-edit'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
@@ -35,11 +35,13 @@ import { TaskBookingConflict } from './TaskPlanReview'
 import { useTaskHeader } from './useTaskHeader'
 import { projectionKeys } from './display-path'
 import { ShellLoading } from '../ui/shell/ShellLoading'
-import { initialCardLayout } from '../ui/card/card-layout'
-import { IdentityActions } from './Identity'
+import { initialCardLayout, type CardLayout } from '../ui/card/card-layout'
+import { useCardActions } from './Actions'
+import { LaunchButton } from './WorkflowButton'
+import { useIdentityGroup } from './Identity'
 import { PreferencesContext } from './preferences'
 import { useLinkedCard, type recordOpening } from './card-navigation'
-import { Favorite } from './Personal'
+import { useFavoriteCommand } from './Personal'
 import { Presence } from './Presence'
 import { Lifecycle } from './Trash'
 import { PipelineStrip } from './PipelineStrip'
@@ -66,6 +68,30 @@ type Props = Screen & {
   defaultSize?: CardDefault & { error?: unknown }
   requestLeave: Ref<(proceed: () => void) => void>
   id: string; draft: boolean; admin: boolean; canReadRoles?: boolean; previous?: string; next?: string; refresh: () => Promise<void>; onClose: () => void
+}
+
+function SavedCardCommands(props: Screen & {
+  id: string; directory?: CardCommandSlot
+  row: RecordRow; layout: CardLayout; disabled: boolean; buttons: ReturnType<typeof useCardActions>['buttons']; more: Command[]
+}) {
+  const { dark, layout, disabled, buttons, more } = props
+  const { t } = useLabels(dark)
+  const favorite = useFavoriteCommand(props)
+  function row(resource?: CardCommandSlot) {
+    const slots: CardCommandSlot[] = []
+    if (props.directory) slots.push(props.directory)
+    if (resource) slots.push(resource)
+    slots.push(favorite)
+    for (const command of buttons) slots.push({
+      position: command.button?.position, commands: [command],
+      control: <LaunchButton dark={dark} {...command} />,
+    })
+    slots.sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    return <CardCommandRow dark={dark} layout={layout} label={t('recordActions')} disabled={disabled} slots={slots} more={more} />
+  }
+  return props.schema.object === 'PlanningResource'
+    ? <ResourceSchedule dark={dark} csrfToken={props.csrfToken} row={props.row} disabled={disabled}>{row}</ResourceSchedule>
+    : row()
 }
 
 export function Card(props: Props) {
@@ -403,6 +429,12 @@ function CardSession(props: Props & {
     schema, csrfToken, draft: draft ? current : undefined, edits, record: snapshot,
     enabled: !disabled && !paused && (draft ? !server.isError : !!currentGrants?.includes('update')),
   })
+  // A catalog refresh can temporarily remove the row. The role editor must
+  // keep its original draft until it can compare the new revision.
+  const identity = useIdentityGroup({ ...props, row: paused ? undefined : snapshot, disabled: blocked || checking })
+  const launches = useCardActions(props, !draft && !failed && !paused && grants.includes('read'), blocked || checking || retiring)
+  const [removing, remove] = useState<number>()
+  const operation = grants.includes('delete') ? 'delete' : grants.includes('archive') ? 'archive' : undefined
   // Before the handoff this session owns no inputs, actions or layout commands.
   if (onReady || !presented && leaving) return null
   if (!modal && preparing) return <ShellLoading>{t('loading')}</ShellLoading>
@@ -465,27 +497,19 @@ function CardSession(props: Props & {
         onClick={disabled || !dirty ? undefined : () => save.mutate('draft')} />
       <ButtonControl label={t('create')} appearance={primary} disabled={disabled || !!props.taskOwner && !taskContext} onClick={() => leaveLayout(() => save.mutate('create'))} />
     </>}
-    {(props.admin || props.canReadRoles) && !draft && !failed &&
-      <IdentityActions {...props} row={paused ? undefined : snapshot} disabled={blocked} />}
-    {object === 'PlanningResource' && !draft && snapshot && !paused &&
-      <ResourceSchedule dark={dark} csrfToken={csrfToken} row={snapshot} disabled={blocked} />}
-    {!draft && snapshot && !paused && <>
-      <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />
-      <Favorite {...props} />
-    </>}
+    {!draft && snapshot && !paused &&
+      <Presence {...props} panel={panel} discussion={live.discussion} writable={!!currentGrants?.includes('update')} />}
     {modal && <LayoutActions dark={dark} />}
-    {!draft && snapshot && !paused && (grants.includes('delete') || grants.includes('archive')) &&
-      <div className="contents" inert={checking || blocked}>
-        <Lifecycle key={snapshot.version} {...props} row={snapshot} operation={grants.includes('delete') ? 'delete' : 'archive'}
-          done={onClose} trigger={(start, busy) => <ActionMenu label={t('recordActions')} appearance={action}
-            trigger={<MoreButton aria-label={t('recordActions')} disabled={busy || checking || blocked} />}
-            items={[{ id: 'delete', label: labels('delete'), tone: 'danger', icon: <IconTrash className="size-icon-sm" />,
-              disabled: busy || checking || blocked, onClick: () => leaveLayout(start) }]} />} />
-      </div>}
+    {!draft && !failed && identity.dialog}
+    {!draft && !failed && snapshot && !paused &&
+      <SavedCardCommands {...props} layout={layout} directory={identity.group} row={snapshot} disabled={blocked || checking} buttons={launches.buttons}
+        more={operation ? [{ id: 'delete', label: labels('delete'), tone: 'danger', icon: <IconTrash className="size-icon-sm" />,
+          disabled: blocked || checking || removing === snapshot.version,
+          onClick: () => leaveLayout(() => remove(snapshot.version)) }] : []} />}
   </div>
   function contents(projected?: NonNullable<typeof row>, timing?: Timing) {
     return <>
-      <CardHeader layout={layout} t={card} dark={dark} locale={locale}
+      <CardHeader singleRow={!draft} layout={layout} t={card} dark={dark} locale={locale}
         zoomLabels={{ expand: t('expand'), collapse: t('collapse') }} closeLabel={t('close')}
         nested={props.opening.origin === 'relation'} previous={neighbor(props.previous)} next={neighbor(props.next)}
         pending={!draft && (locked || timing?.busy)}
@@ -496,6 +520,9 @@ function CardSession(props: Props & {
       {picker?.failed && <Alert dark={dark} tone="error" title={t('error')} />}
       {!!props.defaultSize?.error && <Alert dark={dark} tone="error" title={problem(props.defaultSize.error)} />}
       {!!observeError && <Alert dark={dark} tone="warning" title={problem(observeError)} />}
+      {launches.controls}
+      {!draft && !paused && snapshot && operation && removing === snapshot.version &&
+        <Lifecycle {...props} row={snapshot} operation={operation} done={onClose} onDismiss={() => remove(undefined)} />}
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
       {draft && object === 'Task' && busyBookingTask(save.error) === id
         ? <TaskBookingConflict dark={dark} disabled={disabled} keep={() => save.mutate('backlog')} />

@@ -97,6 +97,10 @@ test('resource card adds a working interval in local time and reports the loaded
       resourceId: resource, start, end: new Date(Date.parse(start) + 3600000).toISOString(), quantity: 2,
     } }] } })
   })
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [{
+    object: 'PlanningResource', scope: 'record', version: 1, placements: ['button'], key: 'syncHours',
+    label: 'Sync hours', button: { position: -100 },
+  }] } }))
   await page.goto('/crm/PlanningResource/record/' + resource)
   const card = page.getByRole('region', { name: 'Record' })
   await expect(card).toContainText('Resource type')
@@ -104,7 +108,9 @@ test('resource card adds a working interval in local time and reports the loaded
   await expect(card).toContainText('Everyone can book')
   await expect(card).toContainText('Booking managers')
   await expect(card).toContainText('Jordan')
-  await card.getByRole('button', { name: 'Availability' }).click()
+  const commands = card.getByRole('group', { name: 'Record actions' })
+  await expect(commands.getByRole('button').first()).toHaveAccessibleName('Sync hours')
+  await commands.getByRole('button', { name: 'Availability' }).click()
   const dialog = page.getByRole('dialog', { name: /Availability/ })
   await expect(dialog.getByRole('list', { name: 'Weekly utilization' }).getByText('2 unit h', { exact: true })).toBeVisible()
   const week = dialog.getByRole('list', { name: 'Working hours' })

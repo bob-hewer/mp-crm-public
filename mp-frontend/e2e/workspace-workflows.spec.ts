@@ -572,6 +572,49 @@ test('a manual editor launch previews and executes only the selected input expre
   expect(sent).toEqual([payload, payload])
 })
 
+test('saved card orders record launches with system commands and blocks a repeat while running', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await workspaceRoutes(page)
+  const action = { object, scope: 'record', placements: ['button'], version: 2 }
+  await page.route('**/api/web/actions', route => route.fulfill({ json: { items: [
+    { ...action, key: 'first', label: 'Check', button: { label: 'Check order', position: -100 } },
+    { ...action, key: 'api', label: 'API only', placements: ['api'] },
+    { ...action, key: 'other', label: 'Other object', object: 'Task' },
+    { ...action, key: 'batch', label: 'Batch', scope: 'selection' },
+    { ...action, key: 'object', label: 'All orders', scope: 'object' },
+    { ...action, key: 'normal', label: 'Review', button: { icon: 'flag', iconOnly: true } },
+    { ...action, key: 'last', label: 'Ship', button: { position: 100 } },
+  ] } }))
+  const requests: string[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/web/actions/first/*', async route => {
+    const request = route.request()
+    expect(request.postDataJSON()).toEqual({ id: orderId })
+    requests.push(new URL(request.url()).pathname)
+    if (request.url().endsWith('/preview')) return route.fulfill({ json: { version: 2 } })
+    expect(request.headers()['idempotency-key']).toBeTruthy()
+    await gate
+    return route.fulfill({ status: 202, json: { id: run, version: 2 } })
+  })
+  await page.goto('/crm/Order/record/' + orderId)
+  const card = page.getByRole('region', { name: 'Record' })
+  const row = card.getByRole('group', { name: 'Record actions' })
+  const check = row.getByRole('button', { name: 'Check order' })
+  await expect(check).toBeEnabled()
+  expect(await row.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))))
+    .toEqual(['Check order', 'Favorite', 'Review', 'Ship', 'Record actions'])
+  await expect(row.getByRole('button', { name: 'Review' })).toHaveText('')
+  await expect(card.locator('[data-widget=recordActions]')).toHaveCount(0)
+  expect(requests).toEqual([])
+  await check.press('Enter')
+  await expect(check).toBeDisabled()
+  await expect(row.getByRole('button', { name: 'Ship' })).toBeDisabled()
+  release()
+  await expect(card.getByText('Process started')).toBeVisible()
+  expect(requests).toEqual(['/api/web/actions/first/preview', '/api/web/actions/first/run'])
+})
+
 test('global actions run from settings and over an open card without inheriting its record', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await workspaceRoutes(page)

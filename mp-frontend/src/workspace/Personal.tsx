@@ -41,7 +41,7 @@ export function usePersonalLabels(dark: boolean) {
   return { t: (key: keyof typeof en) => labels._(key), action, input, locale, problem } as const
 }
 
-export function Favorite({ dark, csrfToken, schema, id }: Screen & { id: string }) {
+export function useFavoriteCommand({ dark, csrfToken, schema, id }: Screen & { id: string }) {
   const { t, action, problem } = usePersonalLabels(dark)
   const { object } = schema
   const list = useFavorites()
@@ -53,16 +53,21 @@ export function Favorite({ dark, csrfToken, schema, id }: Screen & { id: string 
     if (scan && !list.isFetching && !list.isError) void list.fetchNextPage()
   }, [scan, list.isFetching, list.isError, list.fetchNextPage])
   const error = list.error ?? write.error
-  if (error) return <Hint content={problem(error)} tone="danger" trigger={
-    <ButtonControl label={t('retry')} iconOnly appearance={action} leading={<IconRefresh />}
-      disabled={list.isFetching} onClick={() => { write.reset(); void list.refetch() }} />
-  } />
-  return <Hint content={t('star')} trigger={
-    <ToggleControl label={t('star')} iconOnly appearance={action} activeTone="accent" activeVariant="ghost"
-      leading={found ? <IconStarFilled /> : <IconStar />} pressed={found}
-      disabled={list.isPending || scan || write.isPending}
-      onPressedChange={selected => write.mutate({ object, id, selected })} />
-  } />
+  const label = error ? t('retry') : t('star')
+  const icon = error ? <IconRefresh /> : found ? <IconStarFilled /> : <IconStar />
+  const disabled = error ? list.isFetching : list.isPending || scan || write.isPending
+  const onClick = () => {
+    if (error) { write.reset(); void list.refetch() }
+    else write.mutate({ object, id, selected: !found })
+  }
+  const control = error
+    ? <ButtonControl label={label} iconOnly appearance={action} leading={icon} disabled={disabled} onClick={onClick} />
+    : <ToggleControl label={label} iconOnly appearance={action} activeTone="accent" activeVariant="ghost"
+      leading={icon} pressed={found} disabled={disabled} onPressedChange={onClick} />
+  return {
+    commands: [{ id: 'favorite', label: found && !error ? t('unstar') : label, icon, disabled, onClick }],
+    control: <Hint content={error ? problem(error) : label} tone={error ? 'danger' : undefined} trigger={control} />,
+  }
 }
 
 export function NotificationBell({ labels, ready, ...props }: Props & { labels: ShellLabels; ready: boolean }) {

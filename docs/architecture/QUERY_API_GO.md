@@ -528,10 +528,10 @@ The zero-based `offset` ranges from 0 to 2147483647 and defaults to 0. Each page
 
 For a [system tag](FIELD_VALUES_GO.md#system-tags), send `{"tag":"Urgent"}` to `POST /api/v1/search`. Matching uses the whole name or translation and ignores case. An unknown name returns an empty result without creating a tag. Use `{"filter":{"field":"tags","op":"contains","value":"Urgent"}}` with `POST /api/v1/records/{object}/query` to restrict the search to one object.
 
-The browser uses `POST /api/web/search` with the exact internal key. Both endpoints reject a request combining `search` and `tag`. A browser example follows.
+The browser uses `POST /api/web/search` with the exact internal key. Both endpoints reject a request combining `search` and `tag`. The [results page](CLIENT_RUNTIME.md#search-favorites-and-notifications) uses [grouped requests](#browser-result-pages) for tagged records and tasks.
 
 ```json
-{"tag":"client","limit":200,"includeAvatar":false,"includeCover":false}
+{"tag":"client","group":"records","offset":0,"limit":50,"includeAvatar":false,"includeCover":false}
 ```
 
 Ungrouped results use the same `items` structure, object and ID order, image options and limit as title search. Tag lookup includes records from dedicated workspaces such as Tasks under the same module, object and row permissions as a direct query. The user must also have permission to filter by the tags on that row. The row can appear with an empty `values` object when access to the title is restricted. If the response includes `nextCursor`, repeat the request with its value as `cursor`. Continue until `nextCursor` is absent. A page may end early at the 4 MiB result budget. A single oversized item yields HTTP 413.

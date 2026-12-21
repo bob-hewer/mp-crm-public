@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { MemoryRouter, useLocation } from 'react-router'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { PreferencesContext, resolvePreferences, type PhoneDefaults } from './preferences'
@@ -16,7 +16,8 @@ function match(object: string, index: number) {
 }
 
 function Location() {
-  return <p>{useLocation().pathname}</p>
+  const navigate = useNavigate()
+  return <><p>{useLocation().pathname}</p><button onClick={() => void navigate(-1)}>Back</button></>
 }
 
 const trigger = () => screen.getByRole('button', { name: 'Global search' })
@@ -35,7 +36,10 @@ function workspace(response: (init: RequestInit) => Response | Promise<Response>
     return response(init)
   })
   vi.stubGlobal('fetch', mock)
-  const items = ['Album', 'Artist'].map(object => ({ object, label: object + 's', navigation: true, actions: ['read'] }))
+  const items = ['Album', 'Artist', 'Task', 'TaskList', 'TaskBoard'].map(object => ({
+    object, label: object + 's', navigation: !object.startsWith('Task'), serviceOnly: object.startsWith('Task'),
+    actions: object === 'TaskBoard' ? [] : ['read'],
+  }))
   const labels = createI18n(['en'])
   const settings = openSetting ? {
     groups: settingsNavigation({ admin: true, allowed: () => true, items }, key => labels._(key)).groups,
@@ -73,45 +77,61 @@ async function mount(response: (init: RequestInit) => Response | Promise<Respons
 }
 afterEach(() => vi.unstubAllGlobals())
 
-it('pages exact tag matches across objects and keeps earlier results when a continuation fails', async () => {
+it('opens an exact tag on the results page after the card can be left, with retry and separate task results', async () => {
+  const leave = vi.fn<(proceed: () => void) => void>()
   let retry = false
   const mock = workspace(init => {
-    const request = JSON.parse(String(init.body))
-    if (!request.cursor) return Response.json({ items: [match('Album', 1)], nextCursor: 'next' })
     if (!retry) return Response.json({ error: 'unavailable' }, { status: 503 })
-    return Response.json({ items: [match('Album', 2), match('Artist', 3)] })
-  })
+    const task = JSON.parse(String(init.body)).group === 'tasks'
+    return Response.json({ items: [task ? match('Task', 2) : match('Album', 1)], totals: { records: 1, tasks: 1 } })
+  }, leave, vi.fn())
   await userEvent.click(screen.getByRole('button', { name: 'Product Design' }))
-  const dialog = within(await screen.findByRole('dialog', { name: 'Records tagged · Product Design' }))
-  await userEvent.click(await dialog.findByRole('button', { name: 'Load more' }))
-  const again = await dialog.findByRole('button', { name: 'Retry' })
-  expect(dialog.getByRole('link', { name: 'Album 1' })).toBeVisible()
+  expect(leave).toHaveBeenCalledOnce()
+  expect(mock).not.toHaveBeenCalled()
+  act(() => leave.mock.calls[0][0]())
+  expect(await screen.findByText('/crm/search')).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Search by tag · Product Design' })).toBeVisible()
+  const again = await screen.findByRole('button', { name: 'Retry' })
   retry = true
   await userEvent.click(again)
-  const artist = await dialog.findByRole('link', { name: 'Artist 3' })
-  expect(within(dialog.getByRole('table', { name: 'Albums' })).getAllByRole('link')).toHaveLength(2)
-  expect(dialog.queryByRole('button', { name: 'Load more' })).toBeNull()
-  const body = { tag: 'design', limit: 200, includeAvatar: false, includeCover: false }
+  expect(await screen.findByRole('link', { name: 'Album 1' })).toBeVisible()
+  await userEvent.click(screen.getByRole('tab', { name: 'Tasks' }))
+  expect(await screen.findByRole('link', { name: 'Task 2' })).toBeVisible()
+  expect(screen.queryByRole('combobox', { name: 'Object' })).toBeNull()
+  const body = { tag: 'design', group: 'records', limit: 50, offset: 0, includeAvatar: false, includeCover: false }
   expect(mock.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
-    body, { ...body, cursor: 'next' }, { ...body, cursor: 'next' },
+    body, body, { ...body, group: 'tasks' },
   ])
-  await userEvent.click(artist)
-  expect(await screen.findByText('/crm/Artist/record/' + match('Artist', 3).row.id)).toBeVisible()
-  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-it('cancels the tag lookup when dismissed and opens an empty result without changing the route', async () => {
+it('allows a readable service object in the exact tag filter and keeps tasks in their own tab', async () => {
+  const mock = workspace(() => Response.json({
+    items: [match('TaskList', 1)], totals: { records: 1, tasks: 0 },
+  }))
+  await userEvent.click(screen.getByRole('button', { name: 'Product Design' }))
+  await screen.findByRole('link', { name: 'TaskList 1' })
+  await userEvent.click(screen.getByRole('combobox', { name: 'Object' }))
+  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['All objects', 'Albums', 'Artists', 'TaskLists'])
+  await userEvent.click(screen.getByRole('option', { name: 'TaskLists' }))
+  await waitFor(() => expect(JSON.parse(String(mock.mock.calls.at(-1)?.[1].body))).toMatchObject({
+    tag: 'design', group: 'records', object: 'TaskList',
+  }))
+})
+
+it('cancels the pending tag lookup on Back and distinguishes an empty table from an error', async () => {
   let pending = true
-  const mock = workspace(() => pending ? new Promise<Response>(() => {}) : Response.json({ items: [] }))
+  const mock = workspace(() => pending ? new Promise<Response>(() => {}) : Response.json({ items: [], totals: { records: 0, tasks: 0 } }))
   const tag = screen.getByRole('button', { name: 'Product Design' })
   await userEvent.click(tag)
   expect(await screen.findByText('Loading…')).toBeVisible()
-  await userEvent.keyboard('{Escape}')
+  await userEvent.click(screen.getByRole('button', { name: 'Back' }))
   await waitFor(() => expect(mock.mock.calls[0][1].signal?.aborted).toBe(true))
   pending = false
   await userEvent.click(tag)
-  expect(await screen.findByText('No matching records.')).toBeVisible()
-  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(await screen.findByText('No matches')).toBeVisible()
+  expect(screen.queryByRole('alert')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Back' }))
   expect(screen.getByText('/')).toBeVisible()
 })
 
