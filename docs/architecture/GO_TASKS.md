@@ -182,7 +182,7 @@ Send `{"id":"<task UUID>","version":2}` to `POST /tasks/seen` to acknowledge an 
 
 ### Task board columns
 
-Add `groupBy` to `POST /tasks/query` to read independent [task board](RECORD_VIEWS.md#kanban) columns. For example, `{"scope":"mine","groupBy":"status","fields":["name","status","position"],"limit":30}` reads up to 30 tasks per status. The [column reader](../../mp-backend/internal/postgres/task_columns.go) applies the same scope, board, time and access restrictions as the list. It scans the grouping fields and any visibility dependencies in bounded batches, then hydrates the selected cards in task order. The first response shares the 200-record limit across columns. The page byte limit can shorten it further.
+Add `groupBy` to `POST /tasks/query` to read independent [task board](RECORD_VIEWS.md#kanban) columns. For example, `{"scope":"mine","groupBy":"status","fields":["name","status","position"],"limit":30}` reads up to 30 tasks per status. The [column reader](../../mp-backend/internal/postgres/task_columns.go) applies the same scope, board, time and access restrictions as the list. On a continuation, SQL can narrow candidates by stored status, enum option, assignee ID, explicit stage without status fallback or a null deadline. Computed values, hidden and fallback groups, and local calendar dates retain the full scoped selection. The reader checks projected grouping fields and visibility dependencies in bounded batches before counting matches and hydrating the selected cards in task order. The first response shares the 200-record limit across columns. The page byte limit can shorten it further.
 
 | Group | Column ID |
 | --- | --- |
