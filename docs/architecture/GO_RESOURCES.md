@@ -115,7 +115,7 @@ If the calendar cannot accommodate the set, the entire transaction rolls back. H
 
 Include `taskId` and the current `taskVersion` to schedule an existing [task](GO_TASKS.md). A task may have one active booking. Its link remains fixed during edits. The command sets task start, end and whole-second duration. Optional `taskStatus` can set `open` or `in_progress`.
 
-The [list resource settings](../../mp-frontend/src/workspace/TaskListMenu.tsx) can open the linked board for editing when its identity is visible and the user has update rights on `TaskBoard`. Changes to the booking mode, resource selection and board limits apply to all tasks on that board.
+The [list settings dialog](NAVIGATION.md#task-lists-and-folders) controls whether the list is available as a booking source. Users with update rights on `TaskBoard` can edit the selected board on the **Boards** tab. Changes to the booking mode, resource selection and board limits apply to all tasks on that board.
 
 [Final graph checks](../../mp-backend/internal/postgres/resource_checks.go) reject allocations outside the allowed set when writing a booking, changing a task’s board, deleting a board or changing its booking rules. Changing a board to require resources must preserve coverage of its scheduled active tasks. A conflicting direct change to a task schedule, board, performer identity or working hours fails atomically. Use the change command to reschedule. Release removes the schedule of an active task. A closed task retains its historical dates and cannot be rescheduled through this command.
 
