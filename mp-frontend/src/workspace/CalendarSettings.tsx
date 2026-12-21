@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
@@ -5,11 +6,15 @@ import { FieldSet } from '../ui/field-presentation'
 import { Alert } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { NumberControl } from '../ui/ValueControls'
-import { Choice, Toggle } from './BuilderFields'
+import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import {
   calendarFields, configuredSource, defaultMapping, initialDisplay, timeFields, titleFields, type CalendarSource,
   type GlobalCalendar, type Mapping,
 } from './calendar-model'
+import { CalendarTimingFields } from './CalendarTimingFields'
+import { PreferenceComparison } from './PreferenceFeedback'
+import type { CalendarTiming } from './preferences'
+import type { WorkspacePreferences } from './record-view-settings'
 import { usePlanningLabels } from './planning-labels'
 import { enumColors } from './record-colors'
 import { label } from './schema'
@@ -20,17 +25,29 @@ const time = (hour: string) => hour.padStart(2, '0') + ':00'
 type Props = {
   dark: boolean
   sources: CalendarSource[]
+  preferences?: WorkspacePreferences
   initial: GlobalCalendar
   global?: boolean
   close: () => void
   apply: (next: GlobalCalendar) => void
 }
 
-export function CalendarSettings({ dark, sources, initial, global, close, apply }: Props) {
+export function CalendarSettings({ dark, sources, initial, global, preferences, close, apply }: Props) {
+  const { i18n } = useBuilderLabels(dark)
   const { t, primary, context } = usePlanningLabels(dark)
-  const [display, setDisplay] = useState(initial.display ?? initialDisplay)
-  const [objects, change] = useState(initial.objects ?? {})
-  const [colorByObject, setColor] = useState(initial.colorByObject !== false)
+  const [edit, setEdit] = useState<{ original: CalendarTiming; value: CalendarTiming }>()
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const base = preferences?.read.data
+  const current = base?.canManage && preferences?.values.calendarTiming
+  const changed = edit && current && replaceEqualDeep(current, edit.value) !== current
+  const conflict = changed && replaceEqualDeep(current, edit.original) !== current
+  const [original] = useState(() => ({
+    display: initial.display ?? initialDisplay, objects: initial.objects ?? {}, colorByObject: initial.colorByObject !== false,
+  }))
+  const [display, setDisplay] = useState(original.display)
+  const [objects, change] = useState(original.objects)
+  const [colorByObject, setColor] = useState(original.colorByObject)
   const [active, select] = useState(sources[0]?.schema.object)
   const source = sources.find(item => item.schema.object === active) ?? sources[0]
   const object = source?.schema.object
@@ -63,16 +80,36 @@ export function CalendarSettings({ dark, sources, initial, global, close, apply 
       display={id => id === '$none' ? t(none) : label(id, source.schema.fields[id])}
       change={id => update(start ? { startField: id, endField: undefined } : { [key]: id === '$none' ? undefined : id })} />
   }
-  function save() {
-    if (!valid) return
-    apply({ ...initial, display, objects, ...global && { colorByObject } })
+  async function save() {
+    if (!valid || saving) return
+    if (changed && preferences && base) {
+      setSaving(true)
+      try {
+        await preferences.save.mutateAsync({ layer: 'workspace', base, patch: { calendarTiming: edit.value } })
+      } catch {
+        await preferences.read.refetch()
+        setFailed(true)
+        setSaving(false)
+        return
+      }
+    }
+    // A conflicting shared save can also refresh another tab's personal
+    // view. Compare against the opened dialog, not that newer snapshot.
+    const view = {
+      ...(!edit || display !== original.display) && { display },
+      ...(!edit || objects !== original.objects) && { objects },
+      ...global && (!edit || colorByObject !== original.colorByObject) && { colorByObject },
+    }
+    if (Object.keys(view).length) apply({ ...initial, ...view })
     close()
   }
-  return <Modal title={t('calendarSettings')} open onClose={close}>
+  return <Modal title={t('calendarSettings')} open onClose={() => { if (!saving) close() }}>
     <FieldSet usage="admin" locale={context.locale}>
       <div className="flex max-h-[90dvh] w-[min(34rem,94vw)] max-w-full flex-col gap-3 p-3">
         <h2 className="font-semibold">{t('calendarSettings')}</h2>
-        <div className="grid min-h-0 grid-cols-1 gap-3 overflow-auto p-1">
+        <div className="grid min-h-0 grid-cols-1 gap-3 overflow-auto p-1" inert={saving}>
+          {current && <CalendarTimingFields dark={dark} value={edit?.value ?? current}
+            change={value => setEdit({ original: edit?.original ?? current, value })} />}
           <Choice dark={dark} label={t('defaultView')} items={periods} value={display.period}
             display={id => context.t(periods.find(key => key === id)!)}
             change={id => setDisplay({ ...display, period: periods.find(key => key === id) ?? display.period })} />
@@ -113,9 +150,14 @@ export function CalendarSettings({ dark, sources, initial, global, close, apply 
             }} />
           </>}
         </div>
+        {conflict ? <div className="grid gap-2 text-sm">
+          <Alert inline dark={dark} tone="warning" title={i18n._('settings.workspaceConflict')} />
+          <PreferenceComparison dark={dark} locale={context.locale} patch={{ calendarTiming: edit.value }}
+            conflicts={[{ path: ['calendarTiming'], local: edit.value, remote: current }]} />
+        </div> : failed && <Alert inline dark={dark} tone="error" title={i18n._('settings.workspaceFailed')} />}
         <footer className="flex justify-end gap-2">
-          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
-          <ButtonControl label={t('apply')} appearance={primary} disabled={!valid} onClick={save} />
+          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={saving} onClick={close} />
+          <ButtonControl label={t('apply')} appearance={primary} disabled={!valid || saving} onClick={save} />
         </footer>
       </div>
     </FieldSet>

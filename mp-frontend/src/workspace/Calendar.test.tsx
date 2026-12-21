@@ -30,6 +30,20 @@ afterEach(() => {
   sessionStorage.clear()
 })
 
+it('uses a single valid workspace timing pair even with personal calendar overrides', () => {
+  const timing = (calendarTiming: unknown) => resolvePreferences(workspaceSnapshot.parse({
+    workspace: { formatVersion: 1, revision: 1, values: { calendarTiming } },
+    personal: { revision: 1, values: { calendarTiming: [5, 5] } }, canManage: false,
+  })).calendarTiming
+  expect(resolvePreferences().calendarTiming).toEqual([15, 30])
+  for (const value of [[5, 5], [10, 50], [15, 45], [30, 60], [30, 210], [5, 240]]) {
+    expect(timing(value)).toEqual(value)
+  }
+  for (const value of [[20, 60], [10, 45], [15, 75], [5, 0], [5, 270], [15], '15,30']) {
+    expect(timing(value)).toEqual([15, 30])
+  }
+})
+
 it('inherits the first day from the workspace and keeps explicit legacy task week preferences', () => {
   const snapshot = (values: object) => workspaceSnapshot.parse({
     workspace: { formatVersion: 1, revision: 5, values: { firstDayOfWeek: 'sunday' } },
