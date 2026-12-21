@@ -1074,18 +1074,22 @@ it('changes an existing field and title while keeping unrelated settings and hid
   })
 })
 
-it('publishes four independent card modes on the new target object', async () => {
+it('publishes eight independent card modes on the new target object', async () => {
   const { calls } = mount((_, init) => init.method === 'GET' ? Response.json(metadata) : Response.json({ revision: candidate }))
   await input('Object key', 'Order')
   await input('Singular name', 'Order')
   const matrix = within(await screen.findByRole('table', { name: 'Card opening' }))
-  expect(matrix.getAllByRole('combobox')).toHaveLength(4)
+  expect(matrix.getAllByRole('combobox')).toHaveLength(8)
   const user = userEvent.setup()
   for (const [label, initial, next] of [
     ['Open record · Directly', 'Side panel', 'Modal dialog'],
     ['Open record · From a relation', 'Modal dialog', 'Side panel'],
+    ['Open record · From calendar', 'Modal dialog', 'Side panel'],
+    ['Open record · From Kanban', 'Modal dialog', 'Side panel'],
     ['Create record · Directly', 'Modal dialog', 'Side panel'],
     ['Create record · From a relation', 'Modal dialog', 'Side panel'],
+    ['Create record · From calendar', 'Modal dialog', 'Side panel'],
+    ['Create record · From Kanban', 'Modal dialog', 'Side panel'],
   ]) {
     const mode = matrix.getByRole('combobox', { name: label })
     expect(mode).toHaveTextContent(initial)
@@ -1097,6 +1101,7 @@ it('publishes four independent card modes on the new target object', async () =>
   const order = JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order
   expect(order.settings).toMatchObject({
     openCard: 'dialog', createCard: 'panel', openRelatedCard: 'panel', createRelatedCard: 'panel',
+    openCalendarCard: 'panel', createCalendarCard: 'panel', openBoardCard: 'panel', createBoardCard: 'panel',
   })
 })
 

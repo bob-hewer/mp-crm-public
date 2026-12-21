@@ -18,11 +18,19 @@ export const catalogColor = z.union([z.enum(catalogColors), z.string().regex(/^#
 export const cardMode = z.enum(['panel', 'dialog'])
 const cardSettings = z.object({
   openCard: cardMode, createCard: cardMode, openRelatedCard: cardMode, createRelatedCard: cardMode,
+  openCalendarCard: cardMode, createCalendarCard: cardMode, openBoardCard: cardMode, createBoardCard: cardMode,
 })
 export type CardSettings = Partial<z.infer<typeof cardSettings>>
 export const cardDefaults: Required<CardSettings> = {
   openCard: 'panel', createCard: 'dialog', openRelatedCard: 'dialog', createRelatedCard: 'dialog',
+  openCalendarCard: 'dialog', createCalendarCard: 'dialog', openBoardCard: 'dialog', createBoardCard: 'dialog',
 }
+export const cardColumns = {
+  direct: { label: 'direct', openRecord: 'openCard', createRecordCard: 'createCard' },
+  relation: { label: 'relationSource', openRecord: 'openRelatedCard', createRecordCard: 'createRelatedCard' },
+  calendar: { label: 'calendarSource', openRecord: 'openCalendarCard', createRecordCard: 'createCalendarCard' },
+  board: { label: 'boardSource', openRecord: 'openBoardCard', createRecordCard: 'createBoardCard' },
+} as const
 export const catalog = z.object({
   revision: z.string(),
   items: z.array(z.object({

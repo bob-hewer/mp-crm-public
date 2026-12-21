@@ -69,6 +69,15 @@ export function useBoardLabels(dark: boolean) {
   }
 }
 
+export function CreateInColumn({ dark, label, preset, create }: {
+  dark: boolean; label: string; preset?: RecordValues; create: (values: RecordValues) => void
+}) {
+  const { t, action } = useBoardLabels(dark)
+  return <ButtonControl label={t('new') + ' · ' + label}
+    iconOnly leading={<IconPlus />} disabled={!preset} appearance={{ ...action, size: 'xs' }}
+    onClick={() => { if (preset) create(preset) }} />
+}
+
 export function ColumnMenu({ dark, label, commands, index, length, move }: {
   dark: boolean; label: string; commands: Command[]; index: number; length: number; move?: (from: number, to: number) => void
 }) {
@@ -264,7 +273,7 @@ function Columns(props: Props & {
   colorEditor?: ColumnColorEditor
 }) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
-  const { b, t, action, i18n } = useBoardLabels(dark)
+  const { b, t, i18n } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const { groups } = props
   // Grouped dashboard measures have no membership constraint. The scoped
@@ -356,9 +365,8 @@ function Columns(props: Props & {
       id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,
       quickEntry: preset && props.quickEntry?.(preset),
       summary: <span className="inline-flex max-w-full items-center gap-1">
-        {props.createInLane && props.item?.actions.includes('create') && <ButtonControl label={t('new') + ' · ' + group.label}
-          iconOnly leading={<IconPlus />} disabled={!preset} appearance={{ ...action, size: 'xs' }}
-          onClick={() => { if (preset) props.createInLane?.(preset) }} />}
+        {props.createInLane && props.item?.actions.includes('create') &&
+          <CreateInColumn dark={dark} label={group.label} preset={preset || undefined} create={props.createInLane} />}
         {total && caption && <span className="wrap-anywhere">{label(total.column, schema.fields[total.column])} · {t('total.' + total.op)} · {caption}</span>}
         <ColumnMenu dark={dark} label={group.label} commands={commands} index={index} length={groups.length}
           move={move.isPending ? undefined : props.moveColumn} />

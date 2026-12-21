@@ -829,13 +829,13 @@ test('starts with an empty menu and saves a pipeline with explicit reopening', a
   await expect(page.getByRole('button', { name: 'New record' })).toBeVisible()
 })
 
-test('Kanban uses the direct opening mode of its object', async ({ page }) => {
+test('Kanban defaults to a dialog and restores the last loaded card and column', async ({ page }) => {
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   const items = Array.from({ length: 30 }, (_, i) => ({
     ...row, id: i.toString().padStart(8, '0') + id.slice(8), values: { ...row.values, name: 'Deal ' + i },
   }))
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [{ ...object, openCard: 'dialog' }] } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [{ ...object, openCard: 'panel', createBoardCard: 'panel' }] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
   } }))
@@ -857,6 +857,17 @@ test('Kanban uses the direct opening mode of its object', async ({ page }) => {
   await page.routeWebSocket('**/api/web/live', ws => ws.onMessage(() => ws.send(JSON.stringify({
     type: 'ready', selection: 1, cursor: 1, page: { items: [row], order: [id], total: 1, nextCursor: '' },
   }))))
+  await page.route('**/api/web/records/Deal/layouts/create', route => route.fulfill({ status: 404 }))
+  const draft = { id: savedId, revision: 1, values: {} }
+  await page.route('**/api/web/records/Deal/drafts', route => route.fulfill({ json: draft }))
+  await page.route('**/api/web/records/Deal/drafts/' + savedId, route => {
+    if (route.request().method() === 'PATCH') {
+      expect(route.request().postDataJSON()).toEqual({ revision: 1, values: { phase: 'new' } })
+      draft.values = { phase: 'new' }
+      draft.revision++
+    }
+    return route.fulfill({ json: draft })
+  })
   await page.goto('/crm/Deal')
   await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
   const lane = page.getByRole('region', { name: 'New', exact: true })
@@ -874,6 +885,13 @@ test('Kanban uses the direct opening mode of its object', async ({ page }) => {
   await expect(dialog).toHaveCount(0)
   await expect(acme).toBeInViewport()
   expect(await acme.boundingBox()).toEqual(position)
+  await lane.getByRole('button', { name: 'New record · New' }).click()
+  const panel = page.getByRole('region', { name: 'Record', exact: true })
+  await expect(panel.locator('[data-card-title]').getByRole('textbox')).toBeVisible()
+  expect(draft.values).toEqual({ phase: 'new' })
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect.poll(() => acme.boundingBox()).toEqual(position)
 })
 
 test('drags a pipeline card through preview and opens the corresponding analytics group', async ({ page }) => {

@@ -312,22 +312,29 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	// schedule bindings on an instance object with custom scalar names.
 	const order = `{"settings":{"tasksEnabled":true},"fields":{}}`
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", order), 200, &saved)
-	checkOpening := func(object, open, create, related, add string) {
+	defaultModes := map[string]string{
+		"openCard": "panel", "createCard": "dialog", "openRelatedCard": "dialog", "createRelatedCard": "dialog",
+		"openCalendarCard": "dialog", "createCalendarCard": "dialog", "openBoardCard": "dialog", "createBoardCard": "dialog",
+	}
+	checkOpening := func(object string, modes map[string]string) {
 		t.Helper()
-		var result records.ObjectCatalog
+		var result struct{ Items []map[string]any }
 		call("GET", "/api/web/records", "", nil, 200, &result)
 		for _, item := range result.Items {
-			if item.Object == object {
-				if item.OpenCard != open || item.CreateCard != create || item.OpenRelatedCard != related || item.CreateRelatedCard != add {
-					t.Fatalf("card modes for %s: %+v", object, item)
+			if item["object"] == object {
+				for name, value := range modes {
+					if item[name] != value {
+						t.Fatalf("%s.%s: got %v, want %q", object, name, item[name], value)
+					}
 				}
 				return
 			}
 		}
 		t.Fatalf("missing object %s", object)
 	}
-	checkOpening("Order", "panel", "dialog", "dialog", "dialog")
-	checkOpening("Group", "panel", "dialog", "dialog", "dialog")
+	checkOpening("Order", defaultModes)
+	checkOpening("Task", defaultModes)
+	checkOpening("Group", defaultModes)
 	// Adding the first Kanban grouping field to a populated object must
 	// keep all schedule roles and expose a usable set of columns.
 	call("POST", "/api/web/records/Order", session.CSRFToken, []byte(`{"values":{"name":"Sample"}}`), 201, nil)
@@ -335,12 +342,19 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if err := json.Unmarshal([]byte(order), &extended); err != nil {
 		t.Fatal(err)
 	}
-	extended["settings"]["openCard"] = marshal("expanded")
-	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", string(marshal(extended))), 400, &problem)
-	if len(problem.Issues) != 1 || problem.Issues[0].Path != "/settings/openCard" || problem.Issues[0].Code != "invalid_choice" {
-		t.Fatalf("unexpected opening mode rejection: %+v", problem)
+	for name := range defaultModes {
+		extended["settings"][name] = marshal("expanded")
+		call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", string(marshal(extended))), 400, &problem)
+		if len(problem.Issues) != 1 || problem.Issues[0].Path != "/settings/"+name || problem.Issues[0].Code != "invalid_choice" {
+			t.Fatalf("unexpected opening mode rejection: %+v", problem)
+		}
+		delete(extended["settings"], name)
 	}
-	for name, value := range map[string]string{"openCard": "dialog", "createCard": "panel", "openRelatedCard": "panel", "createRelatedCard": "panel"} {
+	orderModes := map[string]string{
+		"openCard": "dialog", "createCard": "panel", "openRelatedCard": "panel", "createRelatedCard": "panel",
+		"openCalendarCard": "panel", "createCalendarCard": "dialog", "openBoardCard": "dialog", "createBoardCard": "panel",
+	}
+	for name, value := range orderModes {
 		extended["settings"][name] = marshal(value)
 	}
 	extended["fields"]["status"] = json.RawMessage(`{"type":"enum","settings":{"label":"Progress",
@@ -348,7 +362,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "Order", string(marshal(extended))), 200, &saved)
 	checkOrderPresentation := func() {
 		t.Helper()
-		checkOpening("Order", "dialog", "panel", "panel", "panel")
+		checkOpening("Order", orderModes)
 		var got records.RecordSchema
 		call("GET", "/api/web/records/Order/schema", "", nil, 200, &got)
 		status := got.Fields["status"]

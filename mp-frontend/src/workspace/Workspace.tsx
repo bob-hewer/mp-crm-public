@@ -330,8 +330,9 @@ function WorkspaceContent({ session, appearance }: Props) {
     if (path) go(path)
     else if (target) go('/' + target)
   }
-  function open(name: string, id: string) {
-    go('/' + name + '/record/' + id, linkedCard(calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other', location))
+  function open(name: string, id: string, source?: 'calendar' | 'board') {
+    const origin = source ?? (calendar ? 'calendar' : object === 'tasks' ? 'taskList' : 'other')
+    go('/' + name + '/record/' + id, linkedCard(origin, location))
   }
 
   const groups: ShellMenuGroup[] = []
@@ -395,10 +396,10 @@ function WorkspaceContent({ session, appearance }: Props) {
     })
   }
   const createItem = categoryRoute ? category && resourceItem : object === 'tasks' ? tasks : current
-  async function create(values?: RecordValues) {
+  async function create(values?: RecordValues, source?: 'calendar' | 'board') {
     if (!createItem || opening) return
     const name = createItem.object
-    const origin = category ? 'other' : object === 'tasks' ? 'taskList' : viewSource.current
+    const origin = source ?? (category ? 'other' : object === 'tasks' ? 'taskList' : viewSource.current)
     setFailed(false)
     setOpening(true)
     try {
@@ -439,8 +440,8 @@ function WorkspaceContent({ session, appearance }: Props) {
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
       ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected))
   const canCreate = !trash && createItem?.actions.includes('create')
-  function startCreate(preset?: RecordValues) {
-    leaveCard(() => void create(preset))
+  function startCreate(preset?: RecordValues, source?: 'calendar' | 'board') {
+    leaveCard(() => void create(preset, source))
   }
   const createAction = canCreate ? <ShellActions context={{ t: labels, dark }} creating={opening}
     createLabel={category ? planning('newResource') : t('new')}
@@ -580,7 +581,8 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'tasks' && tasks && taskScopeAllowed ? <TaskDragContext value={taskDrag}>
               {taskDrag.content}
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
-              <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={id => open('Task', id)}
+              <Tasks key={taskScope} {...screen} assignments={assigned} createAction={createAction} scope={taskScope} open={(id, source) => open('Task', id, source)}
+                createInLane={canCreate && !opening ? values => startCreate(values, 'board') : undefined}
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
                 catalog={items} preferences={preferences} />
             </TaskDragContext> : inInbox ? <div className="shell-list flex min-h-0 flex-1 flex-col gap-2">
@@ -623,13 +625,16 @@ function WorkspaceContent({ session, appearance }: Props) {
           const item = items.find(entry => entry.object === address.object)
           const covered = index < cards.length - 1
           const close = () => state?.cardTrail ? navigate(-1) : navigate('/crm/tasks/all', { replace: true })
-          if (!item) return <div key={index} className="m-auto">
+          const taskOwner = object === 'tasks' && item?.object === 'Task' && address.section === 'draft' &&
+            taskScope.startsWith('crm-') ? taskScope.slice(4) : undefined
+          if (!item || taskOwner && (!taskScopeAllowed || !item.actions.includes('relate') ||
+            !items.some(target => target.object === taskOwner && target.tasksEnabled && target.actions.includes('relate')))) return <div key={index} className="m-auto">
             <Alert dark={dark} tone="warning" title={t('denied')} />
             <ButtonControl label={t('close')} appearance={action} onClick={close} />
           </div>
           return <ObjectPage key={index + ':' + item.object} {...screen} item={item} catalogRevision={result.data.revision}
             tasksEnabled={!!tasks && (item.object === 'Task' || !!item.tasksEnabled)}
-            address={address} covered={covered} keepPanel={index === panelIndex} close={close} showList={false} viewSource={viewSource}
+            address={address} taskOwner={taskOwner} covered={covered} keepPanel={index === panelIndex} close={close} showList={false} viewSource={viewSource}
             requestLeave={covered ? backgroundLeave : requestLeave}
             preferences={preferences} kanbanWidth={kanbanColumnWidth} subjectId={subjectId} admin={admin} />
         })}</AnimatePresence>}
@@ -661,8 +666,9 @@ function CardOutlet({ start, children }: {
   return <AnimatePresence>{children(pending)}</AnimatePresence>
 }
 
-function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, createInLane, requestLeave, address, covered, keepPanel, close }: {
+function ObjectPage({ taskOwner, tasksEnabled, catalogRevision, preferences, kanbanWidth, subjectId, csrfToken, item, admin, dark, viewSource, showList, createAction, createInLane, requestLeave, address, covered, keepPanel, close }: {
   address: Partial<WorkspaceAddress>
+  taskOwner?: string
   covered?: boolean
   keepPanel?: boolean
   close?: () => void
@@ -735,7 +741,7 @@ function ObjectPage({ tasksEnabled, catalogRevision, preferences, kanbanWidth, s
     const policy = target?.opening ?? opening
     if (!id || !policy || !data.data) return null
     const index = draft ? -1 : order.indexOf(id)
-    return <Card tasksEnabled={tasksEnabled} covered={covered}
+    return <Card taskOwner={taskOwner} tasksEnabled={tasksEnabled} covered={covered}
       defaultSize={{
         expanded: cardExpanded === true,
         change: base && !save.isPending ? expanded => save.mutate({

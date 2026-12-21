@@ -15,22 +15,26 @@ type ObjectCaption struct {
 // Object actions describe the largest set an actor can exercise. A row
 // response narrows it to the record's current owner, group and lifecycle.
 type ObjectActions struct {
-	Translations      map[string]ObjectCaption `json:"translations,omitempty"`
-	Object            string                   `json:"object"`
-	Label             string                   `json:"label,omitempty"`
-	PluralLabel       string                   `json:"pluralLabel,omitempty"`
-	Icon              string                   `json:"icon,omitempty"`
-	Color             string                   `json:"color,omitempty"`
-	OpenCard          string                   `json:"openCard,omitempty"`
-	CreateCard        string                   `json:"createCard,omitempty"`
-	OpenRelatedCard   string                   `json:"openRelatedCard,omitempty"`
-	CreateRelatedCard string                   `json:"createRelatedCard,omitempty"`
-	TasksEnabled      bool                     `json:"tasksEnabled,omitempty"`
-	BookingEnabled    bool                     `json:"bookingEnabled,omitempty"`
-	PersonalListsOnly bool                     `json:"personalListsOnly,omitempty"`
-	Navigation        bool                     `json:"navigation"`
-	ServiceOnly       bool                     `json:"serviceOnly,omitempty"`
-	Actions           []string                 `json:"actions"`
+	Translations       map[string]ObjectCaption `json:"translations,omitempty"`
+	Object             string                   `json:"object"`
+	Label              string                   `json:"label,omitempty"`
+	PluralLabel        string                   `json:"pluralLabel,omitempty"`
+	Icon               string                   `json:"icon,omitempty"`
+	Color              string                   `json:"color,omitempty"`
+	OpenCard           string                   `json:"openCard,omitempty"`
+	CreateCard         string                   `json:"createCard,omitempty"`
+	OpenRelatedCard    string                   `json:"openRelatedCard,omitempty"`
+	CreateRelatedCard  string                   `json:"createRelatedCard,omitempty"`
+	OpenCalendarCard   string                   `json:"openCalendarCard,omitempty"`
+	CreateCalendarCard string                   `json:"createCalendarCard,omitempty"`
+	OpenBoardCard      string                   `json:"openBoardCard,omitempty"`
+	CreateBoardCard    string                   `json:"createBoardCard,omitempty"`
+	TasksEnabled       bool                     `json:"tasksEnabled,omitempty"`
+	BookingEnabled     bool                     `json:"bookingEnabled,omitempty"`
+	PersonalListsOnly  bool                     `json:"personalListsOnly,omitempty"`
+	Navigation         bool                     `json:"navigation"`
+	ServiceOnly        bool                     `json:"serviceOnly,omitempty"`
+	Actions            []string                 `json:"actions"`
 }
 type ObjectCatalog struct {
 	Revision string          `json:"revision"`
