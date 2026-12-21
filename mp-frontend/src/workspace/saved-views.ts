@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { request } from '../records'
 import { attributes, filterPresets, list, type Preset } from './filter-model'
+import { viewDisplay } from './record-view-settings'
 import { quiet, useSubject } from './runtime'
 import type { Schema } from './schema'
 
@@ -11,6 +12,8 @@ export const view = z.object({
     pinned: z.enum(['left', 'right']).optional() })).optional(),
   sort: z.array(z.object({ field: z.string(), desc: z.boolean().optional() })).optional(),
   filter: z.record(z.string(), z.json()).optional(),
+  taskBoard: z.string().optional(),
+  display: viewDisplay.optional(),
   smartFilter: z.boolean().optional(),
   replaceFilter: z.boolean().optional(),
 })

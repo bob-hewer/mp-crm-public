@@ -163,6 +163,9 @@ func generate(origin string, raw []byte) (obj, error) {
 			// Shared handlers own inputs and successful responses. Authentication,
 			// credential scopes and all error envelopes belong to each transport.
 			out := obj{"summary": op["summary"], "operationId": op["operationId"], "parameters": op["parameters"]}
+			if path == "/api/v1/records/{object}/views/{id}" && method == "put" {
+				out["summary"] = "Replace a versioned view, including an authorized scope change"
+			}
 			if path == "/api/v1/attachments/{id}" && method == "get" {
 				out["description"] = op["description"]
 			}
