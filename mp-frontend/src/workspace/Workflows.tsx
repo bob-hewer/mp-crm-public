@@ -13,6 +13,7 @@ import { ActionMenu } from '../ui/ActionMenu'
 import { MoreButton } from '../ui/MoreButton'
 import { SwitchControl } from '../ui/ValueControls'
 import { Alert, MessageDialog, SaveFeedback } from '../ui/feedback/Feedback'
+import { Hint } from '../ui/Hint'
 import { FieldSet } from '../ui/field-presentation'
 import { WorkflowActionEditor } from './WorkflowActionEditor'
 import { RecordTable, type RecordColumns } from '../ui/records/RecordTable'
@@ -640,9 +641,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   const settings = <WorkflowTriggerSettings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
     editAction={editAction} subscribe={admin || props.canEditAction} createAction={admin || props.canAddAction} items={items} change={edit} />
   const commands = <>
-    {props.template && <span className="text-sm text-muted">{w('draft')} · {w('inactive')}</span>}
     {!!base.revision && <>
-      <span className="text-sm text-muted">{w('revision')} {base.revision} · {base.published ? w('active') + ' ' + base.published : w('inactive')}</span>
       <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy || withdraw.isPending}
         onClick={() => dirty ? show('reload') : execute.mutate('reload')} />
       {admin && <ButtonControl label={w('history')} leading={<IconHistory />} appearance={action} disabled={busy} onClick={() => show('history')} />}
@@ -653,14 +652,15 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
       appearance={action} onClick={() => execute.mutate('save')} />}
     {active && mayUnpublish && <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || withdraw.isPending}
       onClick={() => dirty ? withdraw.mutate() : show('stop')} />}
-    {mayPublish && <>
-      <span id={publicationId} role="status" className="text-sm text-muted">{w(publicationState)}</span>
-      <ButtonControl label={w('publish')} appearance={primary} onClick={() => execute.mutate('publish')}
-        aria-describedby={invalidPublication ? publicationId + ' ' + validationId : publicationId}
-        leading={<span className={'size-2.5 rounded-full ring ring-current ' + publicationColors[publicationState]} />}
-        disabled={busy || currentPublication || withdraw.isPending || withdraw.isError || !validKey ||
-          !!incompleteTrigger || missing.size > 0 || dirty && !writable} />
-    </>}
+    {mayPublish && <Hint content={w(publicationState)} trigger={
+      <span className="inline-flex">
+        <ButtonControl label={w('publish')} appearance={primary} onClick={() => execute.mutate('publish')}
+          aria-describedby={invalidPublication ? publicationId + ' ' + validationId : publicationId}
+          leading={<span className={'size-2.5 rounded-full ring ring-current ' + publicationColors[publicationState]} />}
+          disabled={busy || currentPublication || withdraw.isPending || withdraw.isError || !validKey ||
+            !!incompleteTrigger || missing.size > 0 || dirty && !writable} />
+      </span>
+    } />}
   </>
   const dialogs = <>
     {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} processLabel={definition.label} close={close} />}
@@ -683,6 +683,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
       <h1 className="me-auto truncate text-lg font-semibold">{definition.label || w('new')}</h1>
       {commands}
     </header>
+    {mayPublish && <span id={publicationId} role="status" className="sr-only">{w(publicationState)}</span>}
     <div inert={busy} className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-2 @min-[500px]:grid-cols-[208px_minmax(0,1fr)]
       @min-[1100px]:grid-cols-[208px_minmax(0,1fr)_640px] @min-[1100px]:grid-rows-[minmax(0,1fr)]">
       <section inert={!writable} ref={palette} aria-label={w('addStep')} className="min-w-0 overflow-y-auto rounded-lg bg-surface p-2

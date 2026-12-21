@@ -157,6 +157,8 @@ func (i installation) launchChecked(ctx context.Context, admin *web.EnvironmentA
 	handlers.RegisterRecovery(workflows.Group, workflows.JobKind, store.RunWorkflow)
 	handlers.RegisterRecovery(workflows.Group, workflows.ScheduleKind, store.RunOccurrence)
 	handlers.RegisterRecovery(workflows.Group, postgres.TaskJobKind, store.RunTaskJob)
+	runner := jobs.NewRunner(queue, handlers, db.BackgroundSlots())
+	store = store.WithWorkflowWake(runner.Wake)
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		accounts := db.Accounts().WithLoginLimits(cfg.LoginLimits)
@@ -206,7 +208,6 @@ func (i installation) launchChecked(ctx context.Context, admin *web.EnvironmentA
 
 	jobCtx, stopJobs := context.WithCancel(lifetime)
 	jobsDone := make(chan struct{})
-	runner := jobs.NewRunner(queue, handlers, db.BackgroundSlots())
 	go func() {
 		defer close(jobsDone)
 		var workers sync.WaitGroup

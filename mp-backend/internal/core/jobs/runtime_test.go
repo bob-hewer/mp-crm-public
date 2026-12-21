@@ -103,6 +103,44 @@ func TestDaemonCapsParallelismAndDrains(t *testing.T) {
 	}
 }
 
+type idleQueue struct {
+	runtimeFixture
+	checked chan struct{}
+}
+
+func (s *idleQueue) Claim(context.Context, []string, time.Duration) (Job, error) {
+	switch s.claimed.Add(1) {
+	case 1:
+		close(s.checked)
+	case 2:
+		return Job{ID: "added", Kind: "demo", Group: "bulk"}, nil
+	}
+	return Job{}, ErrEmpty
+}
+
+func TestCommittedJobWakesIdleRunner(t *testing.T) {
+	f := &idleQueue{runtimeFixture: runtimeFixture{done: make(chan Job, 1)}, checked: make(chan struct{})}
+	reg := NewRegistry()
+	reg.Register("bulk", "demo", func(context.Context, Job) (Step, error) { return Step{Done: true}, nil }, nil)
+	host := NewRunner(f, reg, 1)
+	host.poll = time.Hour
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	exited := make(chan struct{})
+	go func() { defer close(exited); host.Run(ctx) }()
+	defer func() { cancel(); <-exited }()
+	select {
+	case <-f.checked:
+		host.Wake()
+	case <-ctx.Done():
+		t.Fatal("dispatcher did not check the empty queue")
+	}
+	select {
+	case <-f.done:
+	case <-ctx.Done():
+		t.Fatal("committed work waited for the poll timer")
+	}
+}
+
 func TestFreeSlotContinuesBeforePollingDeadline(t *testing.T) {
 	f := &runtimeFixture{done: make(chan Job, 4)}
 	r := NewRegistry()

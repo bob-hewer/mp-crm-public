@@ -45,6 +45,7 @@ type Button struct {
 	Icon      string `json:"icon,omitempty"`
 	Color     string `json:"color,omitempty"`
 	Variant   string `json:"variant,omitempty"`
+	HideIcon  bool   `json:"hideIcon,omitempty"`
 	IconOnly  bool   `json:"iconOnly,omitempty"`
 	Position  int    `json:"position,omitempty"`
 }

@@ -32,7 +32,7 @@ A **job schedule** creates a run for a registered operation on behalf of its own
 
 A producer can also submit a single job with a `NotBefore` time. An unfinished handler can return a checkpoint with its own `NotBefore` time and release the queue. [Workflow timers and triggers](GO_WORKFLOWS.md#triggers-and-human-work) use deferred jobs. Each workflow cron occurrence schedules its successor in the same transaction that starts the process. Deferred jobs use PostgreSQL time to establish when they may run. A wait requires no dedicated queue or sleeping worker.
 
-Expressions use five cron fields with minute precision and a separate IANA time zone. Database timestamps are authoritative. The active dispatcher checks due events about once per second. Finishing a step also wakes the dispatcher so short batches can continue without an extra polling delay.
+Expressions use five cron fields with minute precision and a separate IANA time zone. Database timestamps are authoritative. The active dispatcher checks due events about once per second. Finishing a step wakes the dispatcher. When an application request queues immediate workflow steps, it also wakes the local dispatcher once after the transaction commits. Concurrent signals coalesce. The dispatcher still claims eligible jobs under the same queue and slot limits. Periodic polling covers deferred steps and missed signals.
 
 ## Execution and recovery
 

@@ -158,7 +158,8 @@ async function createAction(page: Page, key: string, label: string, scope: 'reco
     await page.getByRole('option', { name: /^(Selected records|Выбранные записи)$/ }).click()
     await dialog.getByRole('textbox', { name: /^(Button text|Текст кнопки)$/ }).fill('Review selected')
     await dialog.getByRole('button', { name: /^(Choose icon|Выбрать иконку)$/ }).click()
-    await page.getByRole('option', { name: /^(Check|Галочка)$/ }).click()
+    await page.getByRole('combobox', { name: /^(Search icons|Поиск иконок)$/ }).fill('check')
+    await page.getByRole('option', { name: 'check', exact: true }).click()
   }
   const write = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/admin/workflow-actions/' + key))
   await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
@@ -1170,8 +1171,12 @@ if (cardMarker) test('a permitted action runs on the signed-in user without enab
   const key = 'checkUser' + crypto.randomUUID().replaceAll('-', '')
   const path = '/api/web/admin/workflows/' + key
   const definition = {
-    label: 'Check user', object: 'User', scope: 'record', placements: ['button'], button: { position: -100 },
-    start: 'done', nodes: { done: { kind: 'end' } },
+    label: 'Check user', object: 'User', scope: 'record', placements: ['button'],
+    button: { position: -100, color: 'rose', icon: 'zoom-in-filled' },
+    start: 'ask', nodes: {
+      ask: { kind: 'form', delivery: 'inline', form: { note: { kind: 'text', label: 'Test note', required: true } }, next: 'done' },
+      done: { kind: 'end' },
+    },
   }
   const saved = await page.request.put(path, { headers, data: { revision: 0, definition } })
   expect(saved.status()).toBe(200)
@@ -1184,7 +1189,14 @@ if (cardMarker) test('a permitted action runs on the signed-in user without enab
   await expect(header.getByRole('button', { name: /^(Roles and groups|Роли и группы)$/ })).toBeVisible()
   await expect(header.getByRole('button', { name: /^(Accounts|Учётные записи)$/ })).toHaveCount(0)
   const run = page.waitForResponse('**/api/web/actions/' + key + '/run')
-  await header.getByRole('button', { name: 'Check user' }).press('Enter')
+  const launch = header.getByRole('button', { name: 'Check user' })
+  await expect(launch.locator('svg.tabler-icon-zoom-in-filled')).toBeVisible()
+  await launch.press('Enter')
+  const note = page.getByRole('textbox', { name: /Test note/ })
+  await expect(note).toBeVisible()
+  await note.fill('Confirmed')
+  await page.getByRole('button', { name: /^(Send answer|Отправить ответ)$/ }).click()
+  await expect(note).toHaveCount(0)
   const receipt = await run
   expect(receipt.status()).toBe(202)
   expect(receipt.request().postDataJSON()).toEqual({ id: subjectId })

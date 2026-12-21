@@ -5,6 +5,7 @@ import (
 	"slices"
 	"unicode/utf8"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -38,10 +39,10 @@ func (d Definition) ValidateDraft() error {
 	if !slices.Contains([]string{"", "toolbar", "menu"}, d.Button.Placement) {
 		return bad("button.placement")
 	}
-	if !slices.Contains([]string{"", "bolt", "play", "check", "send", "edit", "copy", "clock", "mail", "file", "user", "star", "flag"}, d.Button.Icon) {
+	if !fieldtypes.ValidOptionIcon(d.Button.Icon) || d.Button.HideIcon && (d.Button.Icon != "" || d.Button.IconOnly) {
 		return bad("button.icon")
 	}
-	if !slices.Contains([]string{"", "blue", "green", "teal", "orange", "red", "purple", "pink", "slate"}, d.Button.Color) {
+	if color := d.Button.Color; color != "" && color != "slate" && !slices.Contains(fieldtypes.CatalogColors(), color) {
 		return bad("button.color")
 	}
 	if !slices.Contains([]string{"", "outline", "solid", "soft", "ghost", "link"}, d.Button.Variant) {

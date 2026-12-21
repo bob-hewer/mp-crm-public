@@ -626,8 +626,11 @@ test('saved card orders record launches with system commands and blocks a repeat
   await check.press('Enter')
   await expect(check).toBeDisabled()
   await expect(row.getByRole('button', { name: 'Ship' })).toBeDisabled()
+  await expect(card.getByText('Pending', { exact: true })).toHaveCount(0)
   release()
-  await expect(card.getByText('Process started')).toBeVisible()
+  await expect(check).toBeEnabled()
+  await expect(card.getByText('Process started')).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Close', exact: true })).toHaveCount(1)
   expect(requests).toEqual(['/api/web/actions/first/preview', '/api/web/actions/first/run'])
 })
 
@@ -1000,15 +1003,23 @@ test('editing withdraws once, publishing saves current changes and incomplete tr
   const publish = page.getByRole('button', { name: 'Publish', exact: true })
   const unpublish = page.getByRole('button', { name: 'Unpublish', exact: true })
   const save = page.getByRole('button', { name: 'Save', exact: true })
+  const header = page.locator('header').filter({ has: publish })
+  const dot = publish.locator('.rounded-full')
   await expect(unpublish).toBeVisible()
   await expect(publish).toHaveAccessibleDescription('Published version is current')
+  await expect(header).not.toContainText(/Draft revision|Active version|Published version is current/)
+  await expect(dot).toHaveClass(/bg-green-500/)
   await expect(publish).toBeDisabled()
+  await publish.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Published version is current')
   await expect(save).toBeDisabled()
   const seconds = page.getByLabel('Seconds', { exact: true })
   await seconds.fill('61')
   await expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
   await seconds.fill('62')
   await expect(publish).toBeEnabled()
+  await expect(header).not.toContainText(/Draft revision|Inactive|Changes awaiting publication/)
+  await expect(dot).toHaveClass(/bg-yellow-400/)
   expect(changes).toEqual([{ revision: 1, published: 1, active: false }])
   await publish.click()
   await expect(unpublish).toBeVisible()
@@ -1111,6 +1122,7 @@ test('a second editor keeps local changes on conflict and reloads the saved unfi
   await input(page).fill('94')
   await publish.press('Enter')
   await expect(publish).toHaveAccessibleDescription(/Validation failed.*Follow up.*next step/)
+  await expect(publish.locator('.rounded-full')).toHaveClass(/bg-red-500/)
   await input(second).fill('78')
   await second.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(second.getByRole('alert')).toContainText(/data has changed/i)
@@ -1686,7 +1698,7 @@ test('configures a named button for selected records without loading the API inp
   await page.route('**/api/web/records', route => route.fulfill({ json: {
     revision: 'r', items: [{ object: 'Artist', navigation: true, actions: ['read'] }, { object, navigation: true, actions: ['read'] }],
   } }))
-  const button = { label: 'Send now', icon: 'play', color: 'slate', variant: 'solid', iconOnly: true, position: -32, placement: 'toolbar' }
+  const button = { label: 'Send now', icon: 'zoom-in-filled', color: 'rose', variant: 'solid', iconOnly: true, position: -32, placement: 'toolbar' }
   const settings = { label: 'Send', object, scope: 'selection', placements: ['button'], button }
   const row = { key: 'send', revision: 1, published: 0, settings }
   let saved = false
@@ -1698,6 +1710,7 @@ test('configures a named button for selected records without loading the API inp
   })
   await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: saved ? [row] : [] } }))
   await page.route('**/api/web/admin/workflow-actions/send', route => {
+    if (route.request().method() === 'GET' && saved) return route.fulfill({ json: row })
     expect(route.request().method()).toBe('PUT')
     expect(route.request().postDataJSON()).toEqual({ revision: 0, settings })
     saved = true
@@ -1735,9 +1748,15 @@ test('configures a named button for selected records without loading the API inp
   const pair = dialog.getByRole('group', { name: 'Color and icon' })
   await caption.fill(button.label)
   await pair.getByRole('button', { name: 'Choose color' }).click()
-  await page.getByRole('button', { name: 'Slate', exact: true }).click()
+  const palette = page.getByRole('group', { name: 'Colors', exact: true })
+  await expect(palette.getByRole('button')).toHaveCount(20)
+  await palette.getByRole('button', { name: button.color, exact: true }).click()
   await pair.getByRole('button', { name: 'Choose icon' }).click()
-  await page.getByRole('option', { name: 'Play', exact: true }).click()
+  await page.getByRole('option', { name: 'No icon', exact: true }).click()
+  await expect(dialog.getByRole('switch', { name: 'Icon only' })).toBeDisabled()
+  await pair.getByRole('button', { name: 'Choose icon' }).click()
+  await page.getByRole('combobox', { name: 'Search icons' }).fill('zoom in filled')
+  await page.getByRole('option', { name: button.icon, exact: true }).click()
   await dialog.getByRole('combobox', { name: 'Button appearance' }).click()
   await page.getByRole('option', { name: 'Solid' }).click()
   await dialog.getByRole('switch', { name: 'Icon only' }).click()
@@ -1749,7 +1768,7 @@ test('configures a named button for selected records without loading the API inp
   await expect(sample).toBeDisabled()
   await expect(sample).toHaveCSS('opacity', '1')
   await expect(sample).toHaveText('')
-  await expect(sample.locator('svg.tabler-icon-player-play')).toBeVisible()
+  await expect(sample.locator('svg.tabler-icon-zoom-in-filled')).toBeVisible()
   await expect(preview).toContainText('Position · -32')
   const background = await sample.evaluate(el => getComputedStyle(el).backgroundColor)
   expect(background).not.toBe('rgba(0, 0, 0, 0)')
@@ -1763,6 +1782,10 @@ test('configures a named button for selected records without loading the API inp
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('link', { name: settings.label, exact: true })).toBeVisible()
+  await page.getByRole('link', { name: settings.label, exact: true }).click()
+  const reopened = page.getByRole('group', { name: 'Preview' }).getByRole('button', { name: button.label })
+  await expect(reopened.locator('svg.tabler-icon-zoom-in-filled')).toBeVisible()
+  await expect(reopened).toHaveCSS('background-color', background)
   expect(graphs).toEqual([])
   await page.route('**/api/web/actions', route => route.fulfill({ json: {
     items: [{ key: row.key, version: row.revision, ...settings },
@@ -1773,7 +1796,7 @@ test('configures a named button for selected records without loading the API inp
   const launch = page.getByRole('button', { name: button.label, exact: true })
   await table.getByRole('checkbox', { name: 'Order 2' }).check()
   await expect(launch).toHaveCSS('background-color', background)
-  await expect(launch.locator('svg.tabler-icon-player-play')).toBeVisible()
+  await expect(launch.locator('svg.tabler-icon-zoom-in-filled')).toBeVisible()
   await expect(launch).toHaveText('')
   await expect(page.getByRole('button', { name: 'More orders' })).toHaveCount(0)
   await page.getByRole('group').filter({ has: launch }).last().getByRole('button', { name: 'Actions', exact: true }).click()

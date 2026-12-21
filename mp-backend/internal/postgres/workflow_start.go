@@ -30,9 +30,20 @@ type stepTicket struct {
 	Iteration       int
 }
 
+func (r *RecordRepository) WithWorkflowWake(wake func()) *RecordRepository {
+	next := *r
+	next.workflowWake = wake
+	return &next
+}
+
 func (t *recordTx) queueStep(id, node string, iteration int, due time.Time) error {
 	raw, _ := json.Marshal(stepTicket{id, t.actor.KeyID, node, iteration})
 	_, err := EnqueueJobTx(t.ctx, t.Tx, jobs.Request{Group: workflows.Group, Kind: workflows.JobKind, SubjectID: t.actor.SubjectID, Payload: raw, NotBefore: due})
+	// All immediate steps in this transaction become visible together.
+	if err == nil && due.IsZero() && t.workflowWake != nil {
+		t.afterCommit = append(t.afterCommit, t.workflowWake)
+		t.workflowWake = nil
+	}
 	return err
 }
 

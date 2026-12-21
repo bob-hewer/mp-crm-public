@@ -152,6 +152,7 @@ type RecordRepository struct {
 	outgoing         *integrations.Outbound
 	workflowHTTP     workflows.Transport
 	workflowRequests integrations.WorkflowRequests
+	workflowWake     func()
 	draftExpiry      func(context.Context, string, records.Ref) (time.Time, error)
 	publishRoles     func(context.Context) error
 	rules            records.GraphRules
@@ -293,6 +294,7 @@ type recordTx struct {
 	viewCalculations     map[calculationKey]bool
 	workflowDepth        int
 	workflowCause        string
+	workflowWake         func()
 	suppressWorkflows    bool
 	evaluationTime       time.Time
 	draftExpiry          func(context.Context, string, records.Ref) (time.Time, error)
@@ -404,6 +406,7 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferI
 			}
 		}
 		t = newRecordTx(ctx, tx, model, p, r.rules)
+		t.workflowWake = r.workflowWake
 		t.rolePublisher = r.publishRoles != nil
 		t.draftExpiry = r.draftExpiry
 		if err := op(t); err != nil {

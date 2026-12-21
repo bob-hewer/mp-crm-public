@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { catalogColors } from '../ui/catalog-colors'
 
 export const workflowKey = z.string().regex(/^[a-z][A-Za-z0-9]{0,62}$/)
 const parameter = z.strictObject({
@@ -11,10 +12,11 @@ export const parameters = z.record(workflowKey, parameter.extend({
 export const buttonSchema = z.strictObject({
   placement: z.enum(['toolbar', 'menu']).optional(),
   label: z.string().optional(), iconOnly: z.boolean().optional(), position: z.int().min(-100).max(100).optional(),
-  color: z.enum(['blue', 'green', 'teal', 'orange', 'red', 'purple', 'pink', 'slate']).optional(),
-  icon: z.enum(['bolt', 'play', 'check', 'send', 'edit', 'copy', 'clock', 'mail', 'file', 'user', 'star', 'flag']).optional(),
+  color: z.enum([...catalogColors, 'slate'] as const).optional(),
+  icon: z.string().max(100).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).optional(),
+  hideIcon: z.boolean().optional(),
   variant: z.enum(['outline', 'solid', 'soft', 'ghost', 'link']).optional(),
-})
+}).refine(button => !button.hideIcon || !button.icon && !button.iconOnly)
 export type WorkflowButton = z.infer<typeof buttonSchema>
 export const taskSchema = z.strictObject({
   decision: z.enum(['approve', 'reject']).optional(), template: z.boolean().optional(),

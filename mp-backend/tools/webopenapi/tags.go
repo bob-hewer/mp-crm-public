@@ -46,7 +46,7 @@ func extendTagSchemas(s map[string]obj) {
 		"items": obj{"type": "array", "items": page["items"].(obj)["items"]}, "totals": page["totals"],
 	}, "items", "totals")
 	color := obj{"oneOf": []any{
-		obj{"type": "string", "enum": []string{"primary", "secondary", "neutral", "red", "orange", "amber", "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose"}},
+		obj{"type": "string", "enum": fieldtypes.CatalogColors()},
 		obj{"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
 	}}
 	label := obj{"type": "string", "minLength": 1, "maxLength": records.MaxTagLabel}

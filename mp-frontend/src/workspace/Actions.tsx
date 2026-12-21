@@ -17,7 +17,7 @@ import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import { actionScopes, buttonSchema, kinds, parameters, taskSchema, workflowKey as name } from './workflow-model'
 import { parameterTitle } from './workflow-labels'
-import { ActionIcon, LaunchButton } from './WorkflowButton'
+import { actionIcon, LaunchButton } from './WorkflowButton'
 import { LaunchFormula, WorkflowInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
 import { useInputLabels } from './input-labels'
 import { WorkflowTargets } from './WorkflowTargets'
@@ -78,7 +78,7 @@ export function usePublishedActions(enabled: boolean) {
 function launchCommand(item: Action, hint: string, disabled: boolean, run: (label: string) => void) {
   const label = item.button?.label || item.label
   return {
-    id: 'action-' + item.key, label, button: item.button, icon: <ActionIcon button={item.button} />,
+    id: 'action-' + item.key, label, button: item.button, icon: actionIcon(item.button),
     disabled: disabled || item.disabled, hint: item.disabled ? hint : undefined,
     onClick: () => { if (!disabled && !item.disabled) run(label) },
   }
@@ -157,21 +157,23 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
     run.mutate({ action, id })
   }
   const multiple = run.isSuccess && run.data.length > 1
-  const message = run.error ? run.error instanceof RecordRequestError && run.error.status === 409
-    ? i18n._('flow.changed') : problem(run.error) : multiple ? i18n._('flow.launches', { count: run.data.length })
-      : i18n._(run.isSuccess ? run.data[0].outgoing ? 'workflows.webhookQueued' : 'flow.started' : 'flow.pending')
+  const reset = () => run.reset()
   return {
     launch, busy: run.isPending,
-    feedback: !run.isIdle && <div className="flex items-center gap-1 text-sm">
-      <span role={run.isError ? 'alert' : 'status'}>{message}</span>
-      {multiple && <ButtonControl label={i18n._('flow.status')} appearance={dialogSecondary(dark, 'sm')}
-        onClick={() => showDetails(true)} />}
+    feedback: <>
+      {(run.isError || multiple) && <div className="flex items-center gap-1 text-sm">
+        {run.isError && <span role="alert">{run.error instanceof RecordRequestError && run.error.status === 409
+          ? i18n._('flow.changed') : problem(run.error)}</span>}
+        {multiple && <>
+          <span role="status">{i18n._('flow.launches', { count: run.data.length })}</span>
+          <ButtonControl label={i18n._('flow.status')} appearance={dialogSecondary(dark, 'sm')} onClick={() => showDetails(true)} />
+        </>}
+        <ButtonControl label={t('close')} iconOnly leading={<IconX />} appearance={dialogSecondary(dark, 'sm')} onClick={reset} />
+      </div>}
       {multiple && details ? <LaunchDialog dark={dark} csrfToken={csrfToken} launches={run.data}
         title={run.variables.action.button?.label || run.variables.action.label} close={() => showDetails(false)} /> :
-        run.data && <LaunchForms dark={dark} csrfToken={csrfToken} launches={run.data} close={() => run.reset()} />}
-      {!run.isPending && <ButtonControl label={t('close')} iconOnly leading={<IconX />}
-        appearance={dialogSecondary(dark, 'sm')} onClick={() => run.reset()} />}
-    </div>,
+        run.data?.some(item => item.inline && !item.outgoing) && <LaunchForms dark={dark} csrfToken={csrfToken} launches={run.data} close={reset} />}
+    </>,
   }
 }
 
@@ -328,6 +330,8 @@ function LaunchForms({ dark, csrfToken, launches, close }: LaunchProps) {
       if (roots.length === 1) {
         const current = runSchema.parse(await request('workflow-runs/' + roots[0], { method: 'GET' }, signal))
         if (['completed', 'failed', 'cancelled'].includes(current.status)) return { done: true }
+        // A pending root has not started its first step or created any children.
+        if (current.status === 'pending') return {}
         if (current.status === 'waiting' && current.delivery === 'inline' && current.form) return { task: current }
       }
       const seen = new Set<string>()
@@ -340,8 +344,12 @@ function LaunchForms({ dark, csrfToken, launches, close }: LaunchProps) {
         page = await workflowInboxPage(signal, new URLSearchParams({ cursor: page.nextCursor }))
       }
     },
-    refetchInterval: query => query.state.error || query.state.data?.done || query.state.data?.task ||
-      query.state.dataUpdateCount >= 30 ? false : 1500,
+    refetchInterval: ({ state }) => {
+      // The first read can race the worker. Back off quickly to the normal
+      // inbox cadence and keep the observation window around 45 seconds.
+      if (state.error || state.data?.done || state.data?.task || state.dataUpdateCount >= 34) return false
+      return Math.min(1500, 50 * 2 ** Math.max(0, state.dataUpdateCount - 1))
+    },
     refetchOnWindowFocus: false,
   })
   if (inbox.error) return <>

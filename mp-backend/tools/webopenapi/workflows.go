@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -105,8 +106,9 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	bindings := obj{"type": "object", "additionalProperties": binding}
 	caption := obj{"type": "string", "maxLength": 120}
 	button := object(obj{
-		"label": caption, "icon": enum("bolt", "play", "check", "send", "edit", "copy", "clock", "mail", "file", "user", "star", "flag"),
-		"color":   enum("blue", "green", "teal", "orange", "red", "purple", "pink", "slate"),
+		"label": caption, "hideIcon": flag,
+		"icon":    obj{"type": "string", "maxLength": 100, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "Tabler icon name. Legacy play maps to player-play."},
+		"color":   enum(append(fieldtypes.CatalogColors(), "slate")...),
 		"variant": enum("outline", "solid", "soft", "ghost", "link"), "iconOnly": flag,
 		"position": obj{"type": "integer", "minimum": -100, "maximum": 100, "default": 0}, "placement": enum("toolbar", "menu"),
 	})

@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -49,12 +50,17 @@ func TestActionDispatchReplay(t *testing.T) {
 	if err != nil || len(actions) != 1 || actions[0].Key != "send" || actions[0].Disabled || actions[0].Outgoing || actions[0].Version != action.Revision {
 		t.Fatal("expected one action for three subscribers", actions, err)
 	}
-	preview, err := f.StartWorkflow(ctx, f.admin, "send", "preview", input, "")
+	var wakes atomic.Int32
+	launch := f.RecordRepository.WithWorkflowWake(func() { wakes.Add(1) }).StartWorkflow
+	preview, err := launch(ctx, f.admin, "send", "preview", input, "")
 	if err != nil || preview.ID != "" || preview.Version != action.Revision || preview.Launches != nil {
 		t.Fatal(preview, err)
 	}
-	if _, err = f.StartWorkflow(ctx, f.admin, "send", "run", wf.Input{}, "bad"); err == nil {
+	if _, err = launch(ctx, f.admin, "send", "run", wf.Input{}, "bad"); err == nil {
 		t.Fatal("record was required")
+	}
+	if wakes.Load() != 0 {
+		t.Fatal("preview or rejected launch woke the dispatcher")
 	}
 	f.receive(0)
 	if runs, err := f.WorkflowRuns(ctx, f.admin, "", "", 10); err != nil || len(runs.Items) != 0 {
@@ -66,9 +72,12 @@ func TestActionDispatchReplay(t *testing.T) {
 	var receipts [2]wf.Receipt
 	var failures [2]error
 	for i := range receipts {
-		wg.Go(func() { receipts[i], failures[i] = f.StartWorkflow(ctx, f.admin, "send", "run", input, "once") })
+		wg.Go(func() { receipts[i], failures[i] = launch(ctx, f.admin, "send", "run", input, "once") })
 	}
 	wg.Wait()
+	if wakes.Load() != 1 {
+		t.Fatalf("expected one wake for the committed batch, got %d", wakes.Load())
+	}
 	receipt := receipts[0]
 	if failures[0] != nil || failures[1] != nil || !reflect.DeepEqual(receipt, receipts[1]) || receipt.Launches == nil ||
 		len(*receipt.Launches) != 3 || receipt.Version != action.Revision {

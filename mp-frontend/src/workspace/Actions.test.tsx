@@ -202,7 +202,10 @@ it('checks and runs a ready record button once without editor or queue grants, r
   await userEvent.click(button)
   await screen.findByRole('alert')
   await userEvent.click(button)
-  expect(await screen.findByText('Process started')).toBeVisible()
+  await waitFor(() => expect(button).toBeEnabled())
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText('Process started')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(keys[0]).toBeTruthy()
   expect(keys).toEqual([keys[0], keys[0]])
@@ -229,6 +232,27 @@ it('holds a record button during reconnect and rejects a different publication a
   await userEvent.click(button)
   expect(await screen.findByRole('alert')).toHaveTextContent('process changed')
   expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions', '/api/web/actions/quote/preview'])
+})
+
+it('rechecks a pending first step promptly without scanning unrelated assignments', async () => {
+  let reads = 0
+  const mock = vi.fn(async (url: string) => {
+    if (url === '/api/web/actions') return Response.json({ items: [{ ...action, inline: true, parameters: undefined }] })
+    if (url.endsWith('/preview')) return Response.json({ version: 3 })
+    if (url.endsWith('/run')) return Response.json({ version: 3, id: processId })
+    if (url.endsWith('/' + processId)) return Response.json(++reads === 1
+      ? { id: processId, object: action.object, process: 'review', node: 'accept', status: 'pending' }
+      : { ...assignment, delivery: 'inline', task: { title: 'Approve offer' } })
+    throw new Error('Unexpected request ' + url)
+  })
+  vi.stubGlobal('fetch', mock)
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <CardActionWidget dark={false} id={id} csrfToken="csrf" schema={schema} />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.click(await screen.findByRole('button', { name: 'Make offer' }))
+  expect(await screen.findByRole('dialog', { name: 'Approve offer' }, { timeout: 900 })).toBeVisible()
+  expect(reads).toBe(2)
+  expect(mock.mock.calls.some(([url]) => url.includes('workflow-inbox'))).toBe(false)
 })
 
 it('opens only the inline form belonging to the action that just started even beyond the first inbox page', async () => {

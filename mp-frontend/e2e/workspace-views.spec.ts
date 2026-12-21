@@ -1978,8 +1978,11 @@ test('table actions check a window on demand and target one record independently
   const trigger = (await firstMenu.boundingBox())!
   expect((await page.getByRole('menu').boundingBox())!.x).toBeGreaterThanOrEqual(trigger.x + trigger.width)
   await expect(page.getByRole('menuitem', { name: 'Process orders' })).toHaveCount(0)
+  const launched = page.waitForResponse('**/api/web/actions/ship/run')
   await page.getByRole('menuitem', { name: 'Ship order' }).click()
-  await expect(page.getByText('Process started', { exact: true })).toBeVisible()
+  expect((await launched).status()).toBe(202)
+  await expect(page.getByRole('button', { name: 'Ship order', exact: true })).toBeEnabled()
+  await expect(page.getByText('Process started', { exact: true })).toHaveCount(0)
   const dialog = page.getByRole('dialog')
   await expect(dialog).toHaveCount(0)
   expect(submitted).toEqual([{ id }, { id }])
