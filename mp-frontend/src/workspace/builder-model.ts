@@ -537,6 +537,14 @@ function boardTotalOperations(field?: FieldDefinition, summary?: FieldSummary) {
 // bindings unless a field edit would now prevent publishing the object.
 export function normalizeViewBindings({ settings, fields }: Definition) {
   if (!settings || !fields) return
+  if (Array.isArray(settings.searchFields)) {
+    settings.searchFields = settings.searchFields.filter(key => {
+      if (typeof key !== 'string' || key === settings.titleField) return false
+      // Factory fields may not appear in the authored override.
+      const options = fields[key]?.settings
+      return !options?.deleted && !options?.archived && !options?.hidden
+    })
+  }
   // Existing object defaults are preserved independently of the pipeline.
   // New boards store their grouping and creation choices on the tab.
   const group = typeof settings.kanbanField === 'string' ? fields[settings.kanbanField] : undefined

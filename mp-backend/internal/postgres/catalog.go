@@ -171,8 +171,8 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		if err := reconcileGeneratedValues(ctx, tx, c, rebuild && prepared == nil); err != nil {
 			return err
 		}
+		var old *metadata.Catalog
 		if rebuild && prepared == nil {
-			var old *metadata.Catalog
 			if !first {
 				var err error
 				old, err = s.previousCalculations(ctx, tx, previousDigest)
@@ -190,6 +190,18 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 				}
 			}
 			if err := rebuildComputations(ctx, tx, c, changedComputations(c, old)); err != nil {
+				return err
+			}
+		}
+		installed, err := checkSearchDocuments(ctx, tx, true)
+		if err != nil {
+			return err
+		}
+		if !installed {
+			old = nil
+		}
+		if rebuild || !installed {
+			if err := prepareSearchDocuments(ctx, tx, old, c); err != nil {
 				return err
 			}
 		}

@@ -1,6 +1,6 @@
 # Reading CRM records over HTTP
 
-A table needs a specific set of columns, a stable sort and the option to defer counting. Use a **query** for this, including when a filter only needs a count. Use **search** for a single list of title matches across objects. The original [GET collection](RECORDS.md#go-record-api) keeps its ID order and limit/offset format for existing clients. Queries and searches use POST so clients can send typed predicates and long continuation tokens in a JSON body.
+A table needs a specific set of columns, a stable sort and the option to defer counting. Use a **query** for this, including when a filter only needs a count. Use **search** for a single list of matching records across objects. The original [GET collection](RECORDS.md#go-record-api) keeps its ID order and limit/offset format for existing clients. Queries and searches use POST so clients can send typed predicates and long continuation tokens in a JSON body.
 
 ## Endpoints and credentials
 
@@ -13,7 +13,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 | `POST /api/web/records/{object}/views/{id}/share` | — | [Send a personal copy](#sending-a-personal-copy) |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
 | `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
-| `POST /api/web/search` | `POST /api/v1/search` | [Global title search](#global-search) and [tag lookup](#system-tag-lookup) |
+| `POST /api/web/search` | `POST /api/v1/search` | [Global search](#global-search) and [tag lookup](#system-tag-lookup) |
 
 * The browser sends the session cookie. Every browser POST, PUT or DELETE, including a POST used for reading, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
 * The integration sends `Authorization: Bearer <key>` with the `records:read` scope. Changes to saved views and preferences also require `records:write`. The credential identifies its own API user. Browser cookies grant no access here.
@@ -482,11 +482,13 @@ An empty page still has an end frame. Only advance after receiving that frame. F
 
 ## Global search
 
-Send `{"search":"invoice","limit":5}` to either search route. The title substring in `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
+Send `{"search":"invoice","limit":5}` to either search route. The literal substring in `search` follows the rules above. The optional `limit` (1–200, default 50) applies across all objects. Search also accepts `includeAvatar` and `includeCover` with the [same defaults as a query](#query-one-object). For text-only suggestions, send `{"search":"invoice","limit":5,"includeAvatar":false}`.
 
-Both routes require a searchable, permitted title. `POST /api/web/search` includes `Task` alongside ordinary objects and skips other [service-only objects](#object-catalog-and-row-actions). Each request checks module, object, row and title access, including [private list visibility](GO_TASKS.md#visibility-and-assignments), before applying the shared limit. `POST /api/v1/search` excludes all service-only objects from title results. A [query for one object](#query-one-object) can still match a service object's title on either route.
+Title matches on both routes require a searchable, permitted title. `POST /api/web/search` includes `Task` alongside ordinary objects and skips other [service-only objects](#object-catalog-and-row-actions). Each request checks module, object, row, field and attribute access, including [private list visibility](GO_TASKS.md#visibility-and-assignments), before applying the shared limit. `POST /api/v1/search` searches only titles and excludes all service-only objects from title results. A [query for one object](#query-one-object) can still match a service object's title on either route.
 
-Results are ordered by object key and then ID. Each `items[].row` contains the ID, version and only the title in `values`. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it with current permissions.
+Browser text search returns title matches across objects first, followed by [selected content matches](QUERIES.md#content-matching). Within each pass rows are ordered by object key and then ID. Each record appears once. Only a content match includes `items[].snippet`, for example `{"before":"Pay ","match":"Invoice","after":" by Friday"}`. Render these three strings as plain text, highlighting the middle one. Context on either side is limited to 48 characters plus an ellipsis where truncated. Markup and link destinations do not participate in matching.
+
+Each `items[].row` contains the ID, version and the readable title in `values`. The title can be absent when only another field was readable. An available image appears alongside `values`, as in this response to the first request. Fetch the record separately to open it with current permissions.
 
 ```json
 {
@@ -504,7 +506,7 @@ Results are ordered by object key and then ID. Each `items[].row` contains the I
 }
 ```
 
-An ungrouped title search returns JSON without a total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.
+An ungrouped text search returns JSON without a total or continuation. Narrow the search or reduce the limit if the combined items exceed 4 MiB.
 
 ### Browser result pages
 
@@ -516,7 +518,7 @@ Only `POST /api/web/search` accepts `group`. Use `all` for combined suggestions,
 
 The optional `object` restricts only the `records` group and must be a valid object key other than `Task`. The other groups reject this option. A hidden or unknown object contributes no rows. Each response includes `totals`, for example `{"records":243,"tasks":2}`. These are exact counts before the page boundary. Filtering records leaves the task count unchanged. The table groups request `updatedAt` alongside the title in `row.values`. The usual field and attribute grants apply independently to the date.
 
-The zero-based `offset` ranges from 0 to 2147483647 and defaults to 0. Each page has the same limit and object-key and ID order as the original search. If the 4 MiB budget cuts a page short, advance by the number of rows received until the corresponding total is reached. For `all`, use the sum of both totals. One oversized item yields HTTP 413. Grouped requests reject `cursor`. See [selection and projection](QUERIES.md#selection-and-projection) for snapshot boundaries.
+The zero-based `offset` ranges from 0 to 2147483647 and defaults to 0. Each page follows the same ordering as the corresponding ungrouped search. If the 4 MiB budget cuts a page short, advance by the number of rows received until the corresponding total is reached. For `all`, use the sum of both totals. One oversized item yields HTTP 413. Grouped requests reject `cursor`. See [selection and projection](QUERIES.md#selection-and-projection) for snapshot boundaries.
 
 ### System tag lookup
 

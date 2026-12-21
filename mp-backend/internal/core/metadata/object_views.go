@@ -16,6 +16,23 @@ func (c *Catalog) canBindObjectField(object, setting, key, operation string) boo
 	if !ok {
 		return false
 	}
+	if setting == "searchFields" {
+		if key == c.TitleField(object) || !QueryEnabled(f, "search") || !c.listedFieldAccess(object, key).Visible {
+			return false
+		}
+		use := c.AttributeUse(object, key)
+		attribute, ok := c.attribute(object, key)
+		if !ok || attribute.Field != key || attribute.Storage != "column" || !use.Visible || !use.Filterable {
+			return false
+		}
+		switch f.Type {
+		case "short_text", "long_text":
+			return attribute.Kind == "text"
+		case "rich_text":
+			return attribute.Kind == "json"
+		}
+		return false
+	}
 	if setting == "titleField" {
 		return canTitleObject(f, c.definitions.FieldTypes)
 	}
@@ -77,6 +94,20 @@ func (c *Catalog) PriorityField(object string) string {
 
 func (c *Catalog) validateObjectViews(object string) error {
 	settings := c.definitions.Objects[object].Settings
+	if raw := settings["searchFields"]; raw != nil {
+		var fields []string
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return err
+		}
+		for i, key := range fields {
+			if !c.canBindObjectField(object, "searchFields", key, "") {
+				return AtSourcePath(fmt.Sprintf("/settings/searchFields/%d", i), InvalidSetting("invalid_field", nil, fmt.Errorf("expected a searchable field other than the title")))
+			}
+		}
+		index := c.recordFields[object]
+		index.search = fields
+		c.recordFields[object] = index
+	}
 	// A disabled priority may retain a former binding until it is enabled again.
 	if string(settings["priorityEnabled"]) == "true" && c.PriorityField(object) == "" {
 		return AtSourcePath("/settings/priorityField", InvalidSetting("invalid_field", nil, fmt.Errorf("priority requires a visible enum bound to the priority catalog outside the pipeline")))

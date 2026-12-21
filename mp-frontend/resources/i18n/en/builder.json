@@ -160,6 +160,8 @@
   "builder.taskDeadlineField": "Deadline",
   "builder.scheduleAllDayField": "All day",
   "builder.scheduleDurationField": "Duration",
+  "builder.searchFields": "Global search fields",
+  "builder.searchFieldsInfo": "Titles are searched even when no additional fields are selected.",
   "builder.titleField": "Title field",
   "builder.description": "Description",
   "builder.objectDescription": "Object description",

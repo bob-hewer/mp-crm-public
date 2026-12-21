@@ -160,6 +160,8 @@
   "builder.taskDeadlineField": "Срок",
   "builder.scheduleAllDayField": "Весь день",
   "builder.scheduleDurationField": "Длительность",
+  "builder.searchFields": "Поля глобального поиска",
+  "builder.searchFieldsInfo": "Поиск по названию работает и без дополнительных полей.",
   "builder.titleField": "Поле заголовка",
   "builder.description": "Описание",
   "builder.objectDescription": "Описание объекта",

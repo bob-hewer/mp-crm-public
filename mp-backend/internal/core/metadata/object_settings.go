@@ -48,6 +48,7 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"showNavigation": {Kind: "boolean"},
 	"description":    {Kind: "text"},
 	"titleField":     {Kind: "text"},
+	"searchFields":   {Kind: "textList"},
 	"implicitName":   {Kind: "boolean"},
 }
 
@@ -214,7 +215,7 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 		if !c.ObjectSetting(object, "/settings/"+name).Visible {
 			continue
 		}
-		if objectFieldSetting(name) {
+		if objectFieldSetting(name) || name == "searchFields" {
 			for _, key := range slices.Sorted(maps.Keys(o.Fields)) {
 				if c.listedFieldAccess(object, key).Visible && c.canBindObjectField(object, name, key, "") {
 					decl.Choices = append(decl.Choices, key)
