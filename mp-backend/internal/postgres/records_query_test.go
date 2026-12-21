@@ -156,7 +156,23 @@ func TestTagSearch(t *testing.T) {
 	if err != nil || len(page.Items) != 2 || page.Items[1].Object != "Task" || page.Items[1].Row.ID != visible.ID {
 		t.Fatal("tag search must respect private task lists", page, err)
 	}
+	// The workspace uses independently paged groups with the same grants.
+	table := records.Search{Tag: q.Tag, Group: "records", Object: "Proposal", Limit: 1}
+	page, err = repo.Search(ctx, reader, table)
+	if err != nil || page.Totals == nil || *page.Totals != (records.SearchTotals{Records: 1, Tasks: 1}) ||
+		len(page.Items) != 1 || page.Items[0].Row.ID != own.ID || page.Items[0].Row.Values["name"] != nil {
+		t.Fatal("grouped tag search must apply tag and title grants before counting and projection", page, err)
+	}
+	table.Group, table.Object = "tasks", ""
+	page, err = repo.Search(ctx, reader, table)
+	if err != nil || page.Totals == nil || page.Totals.Tasks != 1 || len(page.Items) != 1 || page.Items[0].Row.ID != visible.ID {
+		t.Fatal("private list leaked into tagged tasks", page, err)
+	}
 	repo.publishAdminPolicy(t, "tasks", `{"read_tags":{"read":null}}`)
+	page, err = repo.Search(ctx, reader, table)
+	if err != nil || page.Totals == nil || page.Totals.Tasks != 0 || len(page.Items) != 0 {
+		t.Fatal("revoked task access leaked into the tag page", page, err)
+	}
 	page, err = repo.Search(ctx, reader, q)
 	if err != nil || len(page.Items) != 1 || page.Items[0].Row.ID != own.ID {
 		t.Fatal("tag search must respect module access", page, err)

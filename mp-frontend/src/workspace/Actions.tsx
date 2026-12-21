@@ -141,6 +141,30 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
   }
 }
 
+export function useCardActions({ dark, csrfToken, schema, id }: Props, enabled: boolean, disabled: boolean) {
+  const { i18n } = useLabels(dark)
+  const catalog = usePublishedActions(enabled)
+  const direct = useRecordAction(dark, csrfToken)
+  const [picked, pick] = useState<{ title: string; action: Action }>()
+  const visible = enabled && !catalog.isError
+    ? catalog.data?.filter(item => item.object === schema.object && item.scope === 'record') ?? [] : []
+  const buttons = visible.map(item => {
+    const label = item.button?.label || item.label || i18n._('workflows.action')
+    return {
+      id: 'action-' + item.key, label, button: item.button, icon: <ActionIcon button={item.button} />,
+      disabled: disabled || direct.busy, onClick: () => direct.launch(item, id, () => pick({ title: label, action: item })),
+    }
+  })
+  return {
+    catalog, buttons,
+    controls: <>
+      {direct.feedback}
+      {picked && <WorkflowDialog id={id} dark={dark} csrfToken={csrfToken} picked={picked} close={() => pick(undefined)}
+        paused={disabled || !visible.some(item => item.key === picked.action.key && item.version === picked.action.version)} />}
+    </>,
+  }
+}
+
 export function useListActions({ dark, csrfToken, schema, checked, matching, ready }: Screen & {
   checked?: ReadonlyMap<string, number>; matching?: boolean; ready: boolean
 }) {

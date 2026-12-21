@@ -25,15 +25,15 @@ const tabs = ['records', 'tasks', 'settings'] as const
 type Tab = typeof tabs[number]
 type Position = { offset: number; size: number; pages: number[]; scroll: TableScroll }
 const first = (size: number = tablePageSize): Position => ({ offset: 0, size, pages: [], scroll: {} })
-export type SearchSelection = {
-  search: string
+export type SearchTarget = { search: string; tag?: never } | { tag: string; label: string; search?: never }
+export type SearchSelection = SearchTarget & {
   tab: Tab
   object?: string
   positions: Record<Tab, Position>
 }
 
-export function initialSearch(search: string): SearchSelection {
-  return { search, tab: 'records', positions: { records: first(), tasks: first(), settings: first() } }
+export function initialSearch(target: SearchTarget): SearchSelection {
+  return { ...target, tab: 'records', positions: { records: first(), tasks: first(), settings: first() } }
 }
 
 function resultPagination(dark: boolean, locale: string, position: Position, total: number, count: number,
@@ -61,8 +61,10 @@ type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
 
 // Global search has no field-specific region. Keep the original text for
 // names and other fields, even when a national number is recognizable.
-export function useSearchTerms(search: string) {
+export function useSearchTerms(target: SearchTarget) {
   const { defaultCountry } = useContext(PreferencesContext)
+  if (target.tag !== undefined) return { tag: target.tag }
+  const { search } = target
   if (defaultCountry && /^[0-9().\s\p{Pd}]+$/u.test(search)) {
     const number = parsePhoneNumberFromString(search, { defaultCountry, extract: false })
     if (number?.isPossible() && !number.number.endsWith(search.replace(/\D/g, ''))) {
@@ -88,11 +90,11 @@ export function SearchResultsPage({ dark, csrfToken, items, selection, change, f
   const subject = useSubject()
   const navigate = useNavigate()
   const entry = useLinkedCard('search')
-  const { search, tab, positions, object } = selection
+  const { tab, positions, object } = selection
   const position = positions[tab]
   const group = tab === 'tasks' ? 'tasks' : 'records'
   const { offset, size } = positions[group]
-  const query = { group, ...useSearchTerms(search), object: group === 'records' ? object : undefined, offset, limit: size,
+  const query = { group, ...useSearchTerms(selection), object: group === 'records' ? object : undefined, offset, limit: size,
     includeAvatar: false, includeCover: false } as const
   const results = useQuery({
     ...quiet, queryKey: ['crm', 'search', subject, aclRevision, query],
@@ -107,7 +109,9 @@ export function SearchResultsPage({ dark, csrfToken, items, selection, change, f
   const totals = results.isSuccess ? results.data.totals : undefined
   const counts = { records: object && group === 'tasks' ? undefined : totals?.records, tasks: totals?.tasks,
     settings: found?.matches.length ?? 0 }
-  const choices = Object.fromEntries(items.filter(item => !item.serviceOnly && item.object !== 'Task' && item.actions.includes('read'))
+  // Exact tags can also match records in dedicated workspaces.
+  const choices = Object.fromEntries(items.filter(item => item.object !== 'Task' && item.actions.includes('read') &&
+    (!item.serviceOnly || selection.tag !== undefined))
     .map(item => [item.object, item.label ?? item.object]))
   const settings = found?.matches ?? []
   const rows = settings.slice(position.offset, position.offset + position.size)
@@ -150,7 +154,9 @@ export function SearchResultsPage({ dark, csrfToken, items, selection, change, f
     </ViewTabList>
     <Tabs.Panel value={tab} className="shell-inset shell-inset-top flex min-h-0 min-w-0 flex-1 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 aria-current="page" className="min-w-0 flex-auto truncate font-semibold">{labels('all')} · {search}</h1>
+        <h1 aria-current="page" className="min-w-0 flex-auto truncate font-semibold">
+          {selection.tag !== undefined ? <>{labels('byTag')} · {selection.label}</> : <>{labels('all')} · {selection.search}</>}
+        </h1>
         {tab === 'records' && <SelectControl appearance={{ ...input, size: 'sm' }} width="auto"
           label={labels('object')} emptyLabel={labels('empty')} items={['all', ...Object.keys(choices)]}
           itemLabels={{ all: labels('everywhere'), ...choices }} value={object ?? 'all'}
