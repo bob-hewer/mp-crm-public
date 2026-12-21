@@ -63,7 +63,7 @@ Published sections describe their respective releases. For current installation 
 - [Autosave](docs/architecture/CLIENT_RUNTIME.md#leaving-autosaved-settings) keeps the latest object and preference edits during slow requests. Navigation waits for confirmation. Failed saves and conflicts keep the draft available for review and retry.
 - Settings dialogs preserve edited forms on Escape or an outside click and prevent duplicate submissions.
 - Administrators can change the CRM time zone independently of their own. Reset your personal time zone to follow the CRM default again.
-- [Kanban columns](docs/architecture/RECORD_VIEWS.md#kanban) fill the available height on CRM, pipeline, task and related record boards. Long columns scroll independently.
+- [Kanban columns](docs/architecture/RECORD_VIEWS.md#kanban) fill the available height on CRM, pipeline, task and related record boards. Scroll long columns independently while headings and quick entry stay in place. The board renders only nearby cards and supports dragging or keyboard moves beyond the visible rows.
 
 ## 0.1.0-alpha.4
 

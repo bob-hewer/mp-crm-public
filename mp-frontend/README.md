@@ -122,6 +122,7 @@ To verify a static build of the catalog, run `pnpm exec storybook build` in this
 | Fields | [Editing](e2e/field-edit.spec.ts), [international phone numbers](e2e/phone.spec.ts) and [read-only relation hover](e2e/field-layout.spec.ts) |
 | Relations | [Pickers](e2e/relations.spec.ts), [tags](e2e/relation-tags.spec.ts), [collections](e2e/relation-collections.spec.ts), [polymorphic links](e2e/polymorphic.spec.ts), [clearing and atomic membership edits](e2e/relation-clear.spec.ts) |
 | Editors | [Monaco expressions](e2e/expressions.spec.ts) and [Tiptap blocks in a creation draft](e2e/rich-text.spec.ts) |
+| Kanban | [Variable-height card windows](e2e/board.spec.ts) with independent scrolling, drag and drop, keyboard moves and refreshes |
 | Scheduling | [Gantt planning](e2e/workspace-calendar-gantt.spec.ts) and [resource calendars](e2e/workspace-calendar-resources.spec.ts) |
 | Live data | [Controlled HTTP and WebSocket responses](e2e/record-live.spec.ts) exercise pending edits, stale acknowledgements, access changes, disconnects and virtual scrolling across 25,000 records and 60 columns. |
 
