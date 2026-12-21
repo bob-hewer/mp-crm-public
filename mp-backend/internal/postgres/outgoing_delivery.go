@@ -172,6 +172,9 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 		default:
 			return jobs.Step{}, err
 		}
+		if !previous.FailedSince.IsZero() || !previous.DrainThrough.IsZero() {
+			return r.finishOutgoing(ctx, job, ticket, previous, nil, nil)
+		}
 		step = jobs.Step{Done: true}
 		step.Checkpoint, err = json.Marshal(previous)
 		return step, err
@@ -191,5 +194,5 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 			return step, err
 		}
 	}
-	return r.finishOutgoing(ctx, job, ticket, sent, httpAddress(payload), response)
+	return r.finishOutgoing(ctx, job, ticket, sent, httpAddress(payload), &response)
 }

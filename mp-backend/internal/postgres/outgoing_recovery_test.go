@@ -80,6 +80,88 @@ func TestOutgoingRecoverySchedule(t *testing.T) {
 	}
 }
 
+func TestOutgoingRecoveryPacesEventsFromSecondOutage(t *testing.T) {
+	s := pacedRequests(t)
+	s.createRule(outgoingInput)
+	s.reply = func(a httpAttempt) (workflows.HTTPResponse, error) {
+		if len(s.attempts) == 1 || len(s.attempts) == 3 {
+			return workflows.HTTPResponse{Status: 503}, nil
+		}
+		return workflows.HTTPResponse{Status: 204}, nil
+	}
+	s.notes(2)
+	s.drainReady()
+	s.advance(10 * time.Second) // First probe succeeds.
+	s.advance(time.Second)      // Next delivery fails during the drain.
+	s.notes(2)
+	// The HTTP fixture advances its own clock. Put the two new enqueue
+	// timestamps on that same clock, between the two successful probes.
+	tag, err := s.pool.Exec(t.Context(), `UPDATE mpcrm_jobs.jobs SET created_at=$1
+		WHERE state='queued' AND kind=$2 AND checkpoint IS NULL`, s.now, integrations.OutgoingKind)
+	if err != nil || tag.RowsAffected() != 2 {
+		t.Fatal("second backlog", err)
+	}
+	s.advance(10 * time.Second)
+	if len(s.attempts) != 4 {
+		t.Fatal("second probe released later requests together", len(s.attempts))
+	}
+	for count := 5; count <= 6; count++ {
+		s.advance(time.Second)
+		if len(s.attempts) != count {
+			t.Fatal("expected a single delivery", count, len(s.attempts))
+		}
+	}
+}
+
+func TestOutgoingRecoverySkipsChangedBatchWithoutResettingOutage(t *testing.T) {
+	s := pacedRequests(t)
+	ids := s.notes(4)
+	ruleID := s.selectionAction("hook", "name", `"batchSize":2,`)
+	s.launchSelection("hook", ids)
+	s.reply = func(a httpAttempt) (workflows.HTTPResponse, error) {
+		return workflows.HTTPResponse{Status: 503}, nil
+	}
+	s.drainReady()
+	s.advance(40 * time.Minute)
+	if _, err := s.Update(t.Context(), s.admin, "Note", ids[0], records.Change{
+		Version: 1, Values: map[string]any{"name": "Edited during outage"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.advance(20 * time.Minute)
+	if len(s.attempts) != 3 || s.attempts[0].id != s.attempts[1].id ||
+		s.attempts[2].id == s.attempts[0].id || *s.attempts[2].retry != 0 ||
+		!bytes.Contains(s.attempts[2].body, []byte(ids[2])) {
+		t.Fatal("expected a probe with the second batch and its own identity", s.attempts)
+	}
+	rule, err := s.Outgoing(t.Context(), s.admin, ruleID)
+	if err != nil || rule.Active || !rule.PrimaryDisabled {
+		t.Fatal("changed batch reset the one-hour outage", err)
+	}
+}
+
+func TestOutgoingRecoveryPacesPastInaccessibleRecord(t *testing.T) {
+	s := pacedRequests(t)
+	ids := s.notes(4)
+	s.selectionAction("hook", "name", `"batchSize":1,`)
+	s.launchSelection("hook", ids)
+	s.reply = func(a httpAttempt) (workflows.HTTPResponse, error) {
+		return workflows.HTTPResponse{Status: 503}, nil
+	}
+	s.drainReady()
+	if err := s.Delete(t.Context(), s.admin, "Note", ids[1], 1); err != nil {
+		t.Fatal(err)
+	}
+	s.reply = nil
+	s.advance(10 * time.Second)
+	for _, index := range []int{2, 3} {
+		s.advance(time.Second)
+		if len(s.attempts) != index+1 || !bytes.Contains(s.attempts[index].body, []byte(ids[index])) {
+			t.Fatal("skipped record broke the recovery pace", index, s.attempts)
+		}
+	}
+}
+
 func TestOutgoingRecoveryAfterQuota(t *testing.T) {
 	s := pacedRequests(t)
 	rule := s.createRule(outgoingInput)

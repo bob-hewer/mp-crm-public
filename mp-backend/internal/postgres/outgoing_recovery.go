@@ -65,7 +65,7 @@ func (c *outgoingCheckpoint) pause(now, until time.Time) {
 
 // A concurrent edit may have replaced or disabled this destination while
 // the request was in flight. Only the current publication can be suspended.
-func (r *RecordRepository) finishOutgoing(ctx context.Context, job jobs.Job, ticket outgoingTicket, previous outgoingCheckpoint, digest []byte, response workflows.HTTPResponse) (jobs.Step, error) {
+func (r *RecordRepository) finishOutgoing(ctx context.Context, job jobs.Job, ticket outgoingTicket, previous outgoingCheckpoint, digest []byte, response *workflows.HTTPResponse) (jobs.Step, error) {
 	if err := jobs.BeginAtomicStep(ctx); err != nil {
 		return jobs.Step{}, err
 	}
@@ -84,8 +84,8 @@ func (r *RecordRepository) finishOutgoing(ctx context.Context, job jobs.Job, tic
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if response.Status == http.StatusTooManyRequests {
-			step.NotBefore, err = r.pauseHTTP(t, digest, response)
+		if response != nil && response.Status == http.StatusTooManyRequests {
+			step.NotBefore, err = r.pauseHTTP(t, digest, *response)
 			if err != nil {
 				return err
 			}
@@ -94,9 +94,21 @@ func (r *RecordRepository) finishOutgoing(ctx context.Context, job jobs.Job, tic
 		case !rule.Active || !pub.accepts(ticket):
 			step = jobs.Step{Done: true}
 			c.State = "skipped"
+		case response == nil:
+			// No HTTP slot was consumed. A changed or inaccessible batch
+			// ends here, but the next eligible batch inherits the outage.
+			step.Done = true
+			if err := t.releaseOutgoing(ticket, c.FailedSince, c.DrainThrough, time.Time{}); err != nil {
+				return err
+			}
 		case c.State == "delivered":
 			step.Done, step.Processed = true, 1
-			if err := t.releaseOutgoing(ticket, c.DrainThrough, now); err != nil {
+			// A new outage during a drain can accumulate more work. Only a
+			// successful probe advances the boundary to its recovery time.
+			if !c.FailedSince.IsZero() {
+				c.DrainThrough = now
+			}
+			if err := t.releaseOutgoing(ticket, time.Time{}, c.DrainThrough, now.Add(time.Second)); err != nil {
 				return err
 			}
 		case response.Status == http.StatusTooManyRequests:
@@ -130,11 +142,9 @@ func (r *RecordRepository) finishOutgoing(ctx context.Context, job jobs.Job, tic
 // Hand the head position to one queued delivery per second until the
 // backlog present at recovery is exhausted. The normal URL quota can
 // extend that interval. Other recipients retain their own cadence.
-func (t *recordTx) releaseOutgoing(ticket outgoingTicket, through, now time.Time) error {
-	if through.IsZero() {
-		through = now
-	}
-	next, err := json.Marshal(outgoingCheckpoint{State: "queued", DrainThrough: through})
+func (t *recordTx) releaseOutgoing(ticket outgoingTicket, failedSince, through, due time.Time) error {
+	// Never reuse the previous batch digest, attempts or retry count.
+	next, err := json.Marshal(outgoingCheckpoint{State: "queued", FailedSince: failedSince, DrainThrough: through})
 	if err != nil {
 		return err
 	}
@@ -142,9 +152,13 @@ func (t *recordTx) releaseOutgoing(ticket outgoingTicket, through, now time.Time
 	if destination == "" {
 		destination = "primary"
 	}
+	if !failedSince.IsZero() {
+		through = time.Time{} // A new outage supersedes the old drain boundary.
+	}
 	_, err = t.Exec(t.ctx, `UPDATE mpcrm_jobs.jobs SET due=greatest(due,$1), checkpoint=$2 WHERE id=(
  SELECT id FROM mpcrm_jobs.jobs WHERE group_id=$3 AND kind=$4 AND serial_key=$5 AND state='queued'
-   AND created_at<=$6 ORDER BY created_at,id LIMIT 1 FOR UPDATE)`, now.Add(time.Second), next, integrations.OutboundGroup, integrations.OutgoingKind, ticket.RuleID+":"+destination, through)
+   AND ($6::timestamptz IS NULL OR created_at<=$6) ORDER BY created_at,id LIMIT 1 FOR UPDATE)`,
+		requestedStart(due), next, integrations.OutboundGroup, integrations.OutgoingKind, ticket.RuleID+":"+destination, requestedStart(through))
 	return err
 }
 
