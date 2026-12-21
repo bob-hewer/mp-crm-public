@@ -52,13 +52,17 @@ export function PreferenceComparison({ dark, locale, conflicts, patch }: {
   const fields: Record<string, string> = {
     mode: text('themeChoice'), locale: text('languageChoice'), 'sizes.menu': shell('resize'),
     timeZone: label('zone'), taskDayStart: label('taskStart'), kanbanColumnWidth: label('kanbanWidth'),
-    firstDayOfWeek: label('firstDayOfWeek'),
+    firstDayOfWeek: label('firstDayOfWeek'), calendarTiming: label('calendarTiming'),
     availableCurrencies: label('availableCurrencies'), defaultCurrency: label('defaultCurrency'),
     notifications: label('notifications'), availableCountries: label('availableCountries'),
     defaultCountry: label('region'), displayFormat: label('displayFormat'),
   }
   function format(key: string, value: unknown) {
     if (value === undefined) return '—'
+    if (key === 'calendarTiming' && Array.isArray(value)) {
+      return ['resizeStep', 'defaultDuration'].map((key, index) =>
+        label(key) + ' · ' + i18n._('settings.calendarMinutes', { count: value[index] })).join(', ')
+    }
     if (key === 'mode' && (value === 'light' || value === 'dark' || value === 'system')) {
       return text(value === 'system' ? 'systemTheme' : value)
     }
