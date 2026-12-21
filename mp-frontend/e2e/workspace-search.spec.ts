@@ -141,7 +141,8 @@ test('local search filters only the live list while sidebar search previews all 
   expect(searches).toEqual(['Spring', 'Spring'])
 })
 
-test('full search pages beyond 200, filters objects and restores the exact position after opening a card', async ({ page, iam }) => {
+for (const byTag of [false, true]) test((byTag ? 'exact tag' : 'full text') +
+  ' search pages beyond 200, filters objects and restores the exact position after opening a card', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await workspaceRoutes(page)
   await page.setViewportSize({ width: 1040, height: 520 })
@@ -158,8 +159,9 @@ test('full search pages beyond 200, filters objects and restores the exact posit
   }))
   let fail = true
   await page.route('**/api/web/search', route => {
-    const { search, group, limit, offset = 0, object } = route.request().postDataJSON()
-    expect(search).toBe('First')
+    const { group, limit, offset = 0, object, includeAvatar, includeCover, ...terms } = route.request().postDataJSON()
+    expect(terms).toEqual(byTag ? { tag: 'client' } : { search: 'First' })
+    expect([includeAvatar, includeCover]).toEqual([false, false])
     expect(limit).toBe(group === 'all' ? 10 : 50)
     if (group === 'tasks' && fail) {
       fail = false
@@ -169,10 +171,20 @@ test('full search pages beyond 200, filters objects and restores the exact posit
     return route.fulfill({ json: { items: group === 'tasks' ? [] : selected.slice(offset, offset + limit),
       totals: { records: selected.length, tasks: 0 } } })
   })
+  const label = '8 (495) 123-45-67'
+  if (byTag) await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 1, items: [
+    { key: 'client', label, active: true, color: 'blue' },
+  ] } }))
   await page.goto('/crm/Order')
   const search = page.getByRole('combobox', { name: 'Global search' })
-  await search.fill('First')
-  await page.getByRole('option', { name: /Show all.*245/ }).click()
+  if (byTag) {
+    await page.getByRole('button', { name: 'Search by tag' }).click()
+    await page.getByRole('combobox', { name: 'Search by tag' }).fill('495')
+    await page.getByRole('option', { name: label }).click()
+  } else {
+    await search.fill('First')
+    await page.getByRole('option', { name: /Show all.*245/ }).click()
+  }
   await expect(page).toHaveURL('/crm/search')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   const table = page.getByRole('table', { name: 'Records' })
@@ -201,7 +213,8 @@ test('full search pages beyond 200, filters objects and restores the exact posit
   await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue('First')
   await card.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page).toHaveURL('/crm/search')
-  await expect(search).toHaveValue('First')
+  await expect(search).toHaveValue(byTag ? '' : 'First')
+  if (byTag) await expect(page.getByRole('heading', { name: 'Search by tag · ' + label })).toBeVisible()
   await expect(object).toHaveText('Orders', { useInnerText: true })
   await expect(pages.getByRole('button', { name: 'Page 5' })).toHaveAttribute('aria-current', 'page')
   await expect.poll(top).toBe(position)
@@ -257,7 +270,7 @@ test('the narrow menu scrolls through eight records and tasks to two settings an
   await expect(menu.getByRole('button', { name: 'Expand menu' })).toBeVisible()
 })
 
-test('task title matches open over another object and a stale result cannot reopen a private task', async ({ page, iam }) => {
+test('a stale suggestion, text result or tag result cannot reopen a private task', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await workspaceRoutes(page)
   const task = { id: 'ede08886-c59e-434d-bf36-30bf12e06c07', version: 1, values: { name: 'Confirm delivery' } }
@@ -266,9 +279,15 @@ test('task title matches open over another object and a stale result cannot reop
     { object: 'Order', actions, navigation: true },
     { object: 'Task', actions, serviceOnly: true, navigation: false },
   ] } }))
+  await page.route('**/api/web/tags', route => route.fulfill({ json: { version: 1, items: [
+    { key: 'shipping', label: 'Time zone', active: true, color: 'green' },
+  ] } }))
   await page.route('**/api/web/search', route => {
-    expect(route.request().postDataJSON().search).toBe('eliv')
-    const { group } = route.request().postDataJSON()
+    const { group, tag, search } = route.request().postDataJSON()
+    if (tag) {
+      expect(tag).toBe('shipping')
+      expect(search).toBeUndefined()
+    } else expect(search).toBe('eliv')
     return route.fulfill({ json: { totals: { records: 0, tasks: Number(member) },
       items: member && group !== 'records' ? [{ object: 'Task', row: task }] : [] } })
   })
@@ -312,13 +331,28 @@ test('task title matches open over another object and a stale result cannot reop
   await expect(page).toHaveURL('/crm/Order')
   await expect(source).toBeVisible()
 
-  for (const all of [false, true]) {
-    member = true
-    await expect(start).toHaveValue('eliv')
-    await start.click()
-    await expect(suggestion).toBeVisible()
-    if (all) {
-      await suggestions.getByRole('option', { name: /Show all.*1/ }).click()
+  for (const mode of ['suggestion', 'text', 'tag']) {
+    if (mode === 'tag') {
+      await start.click()
+      await expect(page.getByText('No matches', { exact: true })).toBeVisible()
+      await expect(page.getByRole('option', { name: /Confirm delivery/ })).toHaveCount(0)
+      await start.press('Escape')
+      member = true
+      await page.getByRole('button', { name: 'Search by tag' }).click()
+      await page.getByRole('combobox', { name: 'Search by tag' }).fill('Time')
+      await page.getByRole('option', { name: 'Time zone' }).click()
+      await expect(start).toHaveValue('')
+      await page.getByRole('tab', { name: 'Settings' }).click()
+      await expect(page.getByRole('table', { name: 'Settings' })).toContainText('No matches')
+      await page.getByRole('tab', { name: 'Records' }).click()
+    } else {
+      member = true
+      await expect(start).toHaveValue('eliv')
+      await start.click()
+      await expect(suggestion).toBeVisible()
+      if (mode === 'text') await suggestions.getByRole('option', { name: /Show all.*1/ }).click()
+    }
+    if (mode !== 'suggestion') {
       await expect(page.getByRole('table', { name: 'Records' })).toContainText('No matches')
       await page.getByRole('tab', { name: 'Tasks' }).click()
       const result = page.getByRole('table', { name: 'Tasks' }).getByRole('link', { name: task.values.name })
@@ -333,20 +367,19 @@ test('task title matches open over another object and a stale result cannot reop
     await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
     await expect(card.locator('[data-card-title]')).toHaveCount(0)
     await card.getByRole('button', { name: 'Close', exact: true }).click()
-    if (all) {
+    if (mode !== 'suggestion') {
       await expect(page).toHaveURL('/crm/search')
+      if (mode === 'tag') await expect(page.getByRole('heading', { name: 'Search by tag · Time zone' })).toBeVisible()
       await expect(page.getByRole('tab', { name: 'Tasks', selected: true })).toBeVisible()
       await expect(page.getByRole('table', { name: 'Tasks' })).toContainText('No matches')
       await page.goBack()
     }
     await expect(page).toHaveURL('/crm/Order')
   }
-  await start.click()
-  await expect(page.getByText('No matches', { exact: true })).toBeVisible()
-  await expect(page.getByRole('option', { name: /Confirm delivery/ })).toHaveCount(0)
+  await expect(source).toBeVisible()
 })
 
-test('sidebar search in settings resolves a translated tag to its exact key and closes by keyboard', async ({ page, iam }) => {
+test('sidebar search in settings resolves a translated tag to its exact key on the shared page', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.routeWebSocket('**/api/web/live', ws => {
     ws.onMessage(() => ws.send(JSON.stringify({ type: 'ready', cursor: 0 })))
@@ -356,8 +389,10 @@ test('sidebar search in settings resolves a translated tag to its exact key and 
     { key: 'later', label: 'Later', active: true, color: 'blue' },
   ] } }))
   await page.route('**/api/web/search', route => {
-    expect(route.request().postDataJSON()).toEqual({ tag: 'priority', limit: 200, includeAvatar: false, includeCover: false })
-    return route.fulfill({ json: { items: [] } })
+    expect(route.request().postDataJSON()).toEqual({
+      tag: 'priority', group: 'records', offset: 0, limit: 50, includeAvatar: false, includeCover: false,
+    })
+    return route.fulfill({ json: { items: [], totals: { records: 0, tasks: 0 } } })
   })
   await page.goto('/crm/profile')
   const trigger = page.locator('[data-shell=menu]').getByRole('button', { name: 'Search by tag' })
@@ -365,13 +400,20 @@ test('sidebar search in settings resolves a translated tag to its exact key and 
   const picker = page.getByRole('dialog', { name: 'Global search' })
   const tags = picker.getByRole('combobox', { name: 'Search by tag' })
   await expect(tags).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await page.setViewportSize({ width: 340, height: 640 })
+  await page.locator('[data-shell=menu]').getByRole('button', { name: 'Global search' }).click()
+  await picker.getByRole('button', { name: 'Search by tag' }).click()
   await tags.fill('urg')
   await expect(page.getByRole('option', { name: /Urgent/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /Later/ })).toHaveCount(0)
   await tags.press('Enter')
-  await expect(page.getByRole('dialog', { name: 'Records tagged · Urgent' })).toContainText('No matching records.')
-  await page.keyboard.press('Escape')
-  await expect(trigger).toBeFocused()
+  await expect(page).toHaveURL('/crm/search')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Search by tag · Urgent' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Records' })).toContainText('No matches')
+  await page.goBack()
   await expect(page).toHaveURL('/crm/profile')
 })
 
