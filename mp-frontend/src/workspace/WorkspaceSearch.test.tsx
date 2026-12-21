@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { settingsNavigation } from './settings-navigation'
 import { TagSearchContext, useTagSearch, useWorkspaceSearch } from './WorkspaceSearch'
 
 function match(object: string, index: number) {
@@ -23,7 +24,8 @@ function TagTrigger() {
   return <button disabled={!search} onClick={() => search?.('design', 'Product Design')}>Product Design</button>
 }
 
-function workspace(response: (init: RequestInit) => Response | Promise<Response>, requestLeave?: (proceed: () => void) => void) {
+function workspace(response: (init: RequestInit) => Response | Promise<Response>, requestLeave?: (proceed: () => void) => void,
+  openSetting?: (path?: string) => void) {
   const mock = vi.fn(async (url: string, init: RequestInit) => {
     expect(url).toBe('/api/web/search')
     expect(init.method).toBe('POST')
@@ -32,15 +34,20 @@ function workspace(response: (init: RequestInit) => Response | Promise<Response>
   })
   vi.stubGlobal('fetch', mock)
   const items = ['Album', 'Artist'].map(object => ({ object, label: object + 's', navigation: true, actions: ['read'] }))
+  const labels = createI18n(['en'])
+  const settings = openSetting ? {
+    groups: settingsNavigation({ admin: true, allowed: () => true, items }, key => labels._(key)).groups,
+    defaults: true, email: true, open: openSetting,
+  } : undefined
   function Host() {
-    const { search, searchTag, dialog } = useWorkspaceSearch({ dark: false, csrfToken: 'csrf', items, requestLeave })
+    const { search, searchTag, dialog } = useWorkspaceSearch({ dark: false, csrfToken: 'csrf', items, requestLeave, settings })
     return <TagSearchContext value={searchTag}>
       <button onClick={search.open}>{search.label}</button>
       <TagTrigger />
       {dialog}
     </TagSearchContext>
   }
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+  render(<I18nProvider i18n={labels}><QueryClientProvider client={new QueryClient()}>
     <MemoryRouter>
       <Host />
       <Location />
@@ -103,20 +110,21 @@ it('cancels the tag lookup when dismissed and opens an empty result without chan
   expect(screen.getByText('/')).toBeVisible()
 })
 
-it.each(['Albums', 'Other objects'])('previews the first five matches and includes %s in all results without another search', async scope => {
+it.each(['Albums', 'Other objects'])('previews the first ten matches and includes %s in all results without another search', async scope => {
   const items = ['Album', 'Artist'].flatMap(object => Array.from({ length: 6 }, (_, index) => match(object, index)))
   const { change, mock } = await mount(() => Response.json({ items }))
   change('x'.repeat(257))
   expect(await screen.findByText(/256 characters/)).toBeVisible()
   expect(mock).not.toHaveBeenCalled()
   change('  a ')
-  const all = await screen.findByRole('option', { name: /All results.*12/ })
+  const all = await screen.findByRole('option', { name: /Show all.*12/ })
   expect(JSON.parse(String(mock.mock.calls[0][1].body))).toEqual({
     search: 'a', limit: 200, includeAvatar: false, includeCover: false,
   })
   const options = within(screen.getByRole('listbox')).getAllByRole('option')
-  expect(options).toHaveLength(6)
-  expect(options.slice(0, 5).every(option => option.textContent?.includes('Album'))).toBe(true)
+  expect(options).toHaveLength(11)
+  expect(options.slice(0, 6).every(option => option.textContent?.includes('Album'))).toBe(true)
+  expect(options.slice(6, 10).every(option => option.textContent?.includes('Artist'))).toBe(true)
   expect(options.at(-1)).toBe(all)
   await userEvent.click(all)
   const dialog = within(await screen.findByRole('dialog'))
@@ -132,6 +140,41 @@ it.each(['Albums', 'Other objects'])('previews the first five matches and includ
   expect(mock).toHaveBeenCalledOnce()
 })
 
+it.each([
+  ['delivery', 12, 10, 0],
+  ['kanban width', 12, 9, 1],
+  ['time zone', 12, 8, 2],
+  ['e', 12, 8, 2],
+  ['e', 1, 1, 9],
+  ['e', 0, 0, 10],
+] as const)('shares ten suggestions for %s and %i records including tasks', async (term, count, recordCount, settingCount) => {
+  const items = Array.from({ length: count }, (_, index) => {
+    const hit = match(term === 'delivery' || index >= 3 ? 'Task' : 'Album', index)
+    hit.row.values.name += ' ' + term
+    return hit
+  })
+  workspace(() => Response.json({ items }), undefined, vi.fn())
+  await userEvent.click(trigger())
+  await userEvent.type(await screen.findByRole('combobox'), term)
+  await screen.findByRole('option', { name: /Show all/ })
+  const group = screen.queryByRole('group', { name: 'Settings' })
+  if (settingCount) expect(within(group!).getAllByRole('option')).toHaveLength(settingCount)
+  else expect(group).toBeNull()
+  expect(screen.getAllByRole('option')).toHaveLength(11)
+  expect(screen.queryAllByRole('option', { name: /^(Album|Task) \d/ })).toHaveLength(recordCount)
+})
+
+it('opens all results on Enter without a selection even before the suggestions arrive', async () => {
+  const { change, mock } = await mount(() => Response.json({ items: [match('Album', 1), match('Artist', 2)] }))
+  change('  a ')
+  await userEvent.keyboard('{Enter}')
+  const results = within(await screen.findByRole('dialog', { name: 'All results · a' }))
+  expect(await results.findByRole('link', { name: 'Album 1' })).toBeVisible()
+  expect(results.getByRole('link', { name: 'Artist 2' })).toBeVisible()
+  expect(mock).toHaveBeenCalledOnce()
+  expect(screen.getByText('/')).toBeVisible()
+})
+
 it('opens a server result by keyboard in the view and cancels an obsolete query', async () => {
   const hit = match('Artist', 2)
   const leave = vi.fn<(proceed: () => void) => void>()
@@ -144,6 +187,9 @@ it('opens a server result by keyboard in the view and cancels an obsolete query'
   expect(pending.closest('.sr-only')).not.toBeNull()
   await userEvent.keyboard('{Control>}a{/Control}artist')
   const option = await screen.findByRole('option', { name: /Artist 2.*Artists/ })
+  expect(option).not.toHaveAttribute('data-highlighted')
+  expect(box).not.toHaveAttribute('aria-activedescendant')
+  await userEvent.keyboard('{ArrowDown}')
   await waitFor(() => expect(option).toHaveAttribute('data-highlighted'))
   expect(mock.mock.calls[0][1].signal?.aborted).toBe(true)
   expect(box).toHaveFocus()
@@ -152,6 +198,46 @@ it('opens a server result by keyboard in the view and cancels an obsolete query'
   expect(screen.getByText('/')).toBeVisible()
   act(() => leave.mock.calls[0][0]())
   expect(await screen.findByText('/crm/Artist/record/' + hit.row.id)).toBeVisible()
+})
+
+it('keeps the current keyboard choice when the previous title request finishes late', async () => {
+  let finish!: (response: Response) => void
+  const previous = new Promise<Response>(resolve => { finish = resolve })
+  const { box, change, mock } = await mount(init => JSON.parse(String(init.body)).search === 'old'
+    ? previous : Response.json({ items: [match('Artist', 2), match('Artist', 3)] }))
+  change('old')
+  await waitFor(() => expect(mock).toHaveBeenCalledOnce())
+  change('artist')
+  const current = await screen.findByRole('option', { name: /Artist 2/ })
+  await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowUp}')
+  expect(current).toHaveAttribute('data-highlighted')
+  await act(async () => finish(Response.json({ items: [match('Album', 1)] })))
+  expect(box).toHaveValue('artist')
+  expect(current).toHaveAttribute('data-highlighted')
+  expect(screen.queryByRole('option', { name: /Album 1/ })).toBeNull()
+  await userEvent.keyboard('{Enter}')
+  expect(await screen.findByText('/crm/Artist/record/' + match('Artist', 2).row.id)).toBeVisible()
+})
+
+it('never changes a selected setting into a record when the server responds', async () => {
+  let finish!: (response: Response) => void
+  const response = new Promise<Response>(resolve => { finish = resolve })
+  const open = vi.fn()
+  workspace(() => response, undefined, open)
+  await userEvent.click(trigger())
+  await userEvent.type(await screen.findByRole('combobox'), 'time zone')
+  const setting = await screen.findByRole('option', { name: /Time zone.*Personal settings/ })
+  await userEvent.keyboard('{ArrowDown}')
+  expect(setting).toHaveAttribute('data-highlighted')
+  const hit = match('Artist', 1)
+  hit.row.values.name = 'Artist 1 time zone'
+  await act(async () => finish(Response.json({ items: [hit] })))
+  const record = await screen.findByRole('option', { name: /Artist 1/ })
+  expect(record).not.toHaveAttribute('data-highlighted')
+  expect(setting).toHaveAttribute('data-highlighted')
+  await userEvent.keyboard('{Enter}')
+  expect(open).toHaveBeenCalledWith('/preferences#setting-timeZone')
+  expect(screen.getByText('/')).toBeVisible()
 })
 
 it('retries a failed query, explains the server cap and clears matches immediately on edit', async () => {
@@ -164,8 +250,8 @@ it('retries a failed query, explains the server cap and clears matches immediate
   failed = false
   await userEvent.click(retry)
   expect(await screen.findByText(/first 200 results/)).toBeVisible()
-  expect(screen.getAllByRole('option')).toHaveLength(6)
-  expect(screen.getByRole('option', { name: /All results.*200/ })).toBeVisible()
+  expect(screen.getAllByRole('option')).toHaveLength(11)
+  expect(screen.getByRole('option', { name: /Show all.*200/ })).toBeVisible()
   change('s')
   expect(screen.queryByRole('option')).toBeNull()
 })
@@ -181,13 +267,13 @@ it('keeps a search query on blur, restores focus after all results and collapses
   expect(box).toHaveValue('')
   expect(screen.queryByRole('listbox')).toBeNull()
   change('Album')
-  await screen.findByRole('option', { name: /All results.*1/ })
+  await screen.findByRole('option', { name: /Show all.*1/ })
   await userEvent.tab()
   expect(box).not.toHaveFocus()
   expect(box).toHaveValue('Album')
   expect(screen.getByRole('listbox')).toBeVisible()
   await userEvent.click(box)
-  await userEvent.click(await screen.findByRole('option', { name: /All results/ }))
+  await userEvent.click(await screen.findByRole('option', { name: /Show all/ }))
   const dialog = within(await screen.findByRole('dialog'))
   await userEvent.click(dialog.getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(trigger()).toHaveFocus())

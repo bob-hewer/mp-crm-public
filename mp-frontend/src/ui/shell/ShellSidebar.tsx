@@ -51,7 +51,7 @@ type Props = {
   dark: boolean
   current?: string
   groups: readonly ShellMenuGroup[]
-  search: { label: string; open: () => void }
+  search: { label: string; open: () => void; field: ReactNode }
   account: {
     name: string
     avatar?: AvatarValue
@@ -129,14 +129,13 @@ export function ShellSidebar({
             </Button>
           } />
         </div>
-        <div className={`mt-2 flex shrink-0 justify-center ${compact ? 'px-1' : 'px-3'}`}>
-          <Hint content={search.label} onlyOverflow={!compact} placement={{ side: 'right' }} trigger={
+        <div className={`mt-2 flex shrink-0 items-center justify-center gap-1 ${compact ? 'px-1' : 'px-3'}`}>
+          {compact ? <Hint content={search.label} placement={{ side: 'right' }} trigger={
             <Button aria-label={search.label} aria-haspopup="dialog" onClick={search.open}
               className={`flex cursor-pointer items-center rounded-md text-base hover:bg-(--shell-menu-hover) ${itemSize} ${colorTransition}`}>
               <IconSearch aria-hidden className={menuIcon} stroke={1.75} />
-              {!compact && <span className="truncate">{search.label}</span>}
             </Button>
-          } />
+          } /> : search.field}
         </div>
         {/* Let the last menu item scroll clear of the floating actions. */}
         <MenuDrag groups={groups} compact={compact} label={t('sidebar')}
