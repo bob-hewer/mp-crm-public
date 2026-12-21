@@ -247,17 +247,42 @@ test('publication checks semver in the product and frontend manifests', () => {
 
 test('release notes derive from the exact canonical changelog section', () => {
   const { read } = fixture();
-  assert.deepEqual(changelogNotes(read('CHANGELOG.md'), '0.1.0-alpha.1'), {
-    title: 'MP CRM 0.1.0-alpha.1',
-    body: notes,
-  });
+  assert.deepEqual(
+    changelogNotes(read('CHANGELOG.md'), '0.1.0-alpha.1', 'example/crm'),
+    {
+      title: 'MP CRM 0.1.0-alpha.1',
+      body: notes,
+    },
+  );
   assert.throws(
-    () => changelogNotes('## Unreleased\n\n- Change\n', '0.1.0-alpha.1'),
+    () =>
+      changelogNotes(
+        '## Unreleased\n\n- Change\n',
+        '0.1.0-alpha.1',
+        'example/crm',
+      ),
     /changelog/i,
   );
   assert.throws(
-    () => changelogNotes('## 0.1.0-alpha.1\n\n### Added\n', '0.1.0-alpha.1'),
+    () =>
+      changelogNotes(
+        '## 0.1.0-alpha.1\n\n### Added\n',
+        '0.1.0-alpha.1',
+        'example/crm',
+      ),
     /describe changes/,
+  );
+});
+
+test('release notes link to the tagged guide and preserve other destinations', () => {
+  const version = '0.1.0-alpha.5';
+  const references =
+    '[web](https://example.com/docs) [section](#added) [mail](mailto:dev@example.com)';
+  const source = `## ${version}\n\n- [Upgrade](deploy/INSTALL.md#update) and [notes](./README.md). ${references}\n`;
+  const base = 'https://github.com/example/crm/blob/v0.1.0-alpha.5';
+  assert.equal(
+    changelogNotes(source, version, 'example/crm').body,
+    `- [Upgrade](${base}/deploy/INSTALL.md#update) and [notes](${base}/README.md). ${references}\n`,
   );
 });
 

@@ -428,6 +428,8 @@ Release titles must include the product version number.
 
 Release notes are based on the corresponding section of CHANGELOG.md and must include significant changes, breaking changes, upgrade requirements, and known limitations where applicable.
 
+Use repository-relative links in CHANGELOG.md for installation and recovery guides. The [publisher](../scripts/ci/publish-release.mjs) points those links at the release tag so readers see instructions for the version they downloaded.
+
 Automatically generated lists of pull requests and contributors may supplement the release notes but must not replace a meaningful description of changes.
 
 ### Publication Integrity
