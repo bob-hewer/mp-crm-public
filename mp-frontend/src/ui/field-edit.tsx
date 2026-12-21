@@ -9,6 +9,8 @@ import { useFieldPresentation } from './field-presentation'
 import { fieldFeedback, feedbackLabels, type FieldAddress } from './feedback/messages'
 import { createRecordPatcher, RecordEditCancelled, type ResolveRebooking, recordNeedsReload, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 
+export type RecordPending = false | 'field' | 'command'
+
 type RecordEditor = {
   address: Pick<FieldAddress, 'object' | 'id' | 'fieldLabel'>
   save: ReturnType<typeof createRecordPatcher>
@@ -19,8 +21,11 @@ type RecordEditor = {
   previewValues?: (read: () => RecordValues | undefined) => () => void
   error: string
   conflict: string
+  problem?: (reason: unknown) => string
   diagnostics: (row: RecordRow) => void
-  track: () => () => void
+  track: (kind?: 'field' | 'command') => () => void
+  onFieldEdit?: () => void
+  onFieldIssue?: () => () => void
   failure: (reason: unknown) => void
 }
 
@@ -36,13 +41,13 @@ export function DraftFields({ children }: { children: ReactNode }) {
   return <RecordContext.Provider value={null}>{children}</RecordContext.Provider>
 }
 
-type FieldProps = Pick<RecordEditor, 'error' | 'conflict'> & {
+type FieldProps = Pick<RecordEditor, 'error' | 'conflict' | 'problem' | 'onFieldEdit' | 'onFieldIssue'> & {
   fieldLabel?: FieldAddress['fieldLabel']
   object: string
   csrfToken: string
   paused?: boolean
   access?: 'checking' | 'granted' | 'denied'
-  onPendingChange?: (pending: boolean) => void
+  onPendingChange?: (pending: RecordPending) => void
   onSaved?: () => void
   resolveRebooking?: ResolveRebooking
   onFailure?: (reason: unknown) => void
@@ -69,18 +74,24 @@ export function RecordFields(props: FieldProps) {
   const session = useMemo(() => {
     const controller = new AbortController()
     const save = createRecordPatcher({ object, id, version, csrfToken }, controller.signal, props.resolveRebooking)
-    return { controller, save, key: crypto.randomUUID(), mounted: false, pending: 0,
+    return { controller, save, key: crypto.randomUUID(), mounted: false, field: 0, command: 0,
       onPendingChange: props.onPendingChange, onFailure: props.onFailure }
   }, [object, id, csrfToken, props.resolveRebooking])
   useLayoutEffect(() => {
     session.onPendingChange = props.onPendingChange
     session.onFailure = props.onFailure
   }, [session, props.onPendingChange, props.onFailure])
-  function track() {
-    if (++session.pending === 1 && session.mounted) session.onPendingChange?.(true)
-    return () => {
-      if (--session.pending === 0 && session.mounted) session.onPendingChange?.(false)
+  // Only field autosaves allow a deferred departure. A command such as
+  // editing a related table cell owns its own Save and Cancel controls.
+  function track(kind: 'field' | 'command' = 'command') {
+    const status = () => session.command ? 'command' : session.field ? 'field' : false
+    const update = (delta: number) => {
+      const previous = status()
+      session[kind] += delta
+      if (session.mounted && previous !== status()) session.onPendingChange?.(status())
     }
+    update(1)
+    return () => update(-1)
   }
   function failure(reason: unknown) {
     if (session.mounted) session.onFailure?.(reason)
@@ -89,7 +100,7 @@ export function RecordFields(props: FieldProps) {
     session.mounted = true
     return () => {
       session.mounted = false
-      if (session.pending) session.onPendingChange?.(false)
+      if (session.field || session.command) session.onPendingChange?.(false)
       // StrictMode immediately reuses the session on its second setup.
       queueMicrotask(() => { if (!session.mounted) session.controller.abort() })
     }
@@ -109,7 +120,8 @@ export function RecordFields(props: FieldProps) {
   return (
     <RecordContext.Provider key={session.key} value={{ save: session.save, snapshot, error, conflict, preview,
       address: { object, id, fieldLabel: props.fieldLabel },
-      diagnostics, track, failure, previewValues: props.previewValues, paused: props.paused || props.access === 'checking',
+      diagnostics, track, failure, problem: props.problem, onFieldIssue: props.onFieldIssue, onFieldEdit: props.onFieldEdit,
+      previewValues: props.previewValues, paused: props.paused || props.access === 'checking',
       checkingAccess: !props.paused && props.access === 'checking' }}>
       {typeof children === 'function' ? display && children(display) : children}
     </RecordContext.Provider>
@@ -380,6 +392,10 @@ export function EditableField({ fieldType, className, disabled, issue, children 
   const record = useContext(RecordContext)
   const [editing, setEditing] = useState(false)
   const [{ issue: error, warning }, setDiagnostic] = useState<Diagnostic>({})
+  // Local validation can finish before the click that moved focus. Keep
+  // the rejection visible to the host until correction or cancellation.
+  const reportIssue = !admin && error ? record?.onFieldIssue : undefined
+  useLayoutEffect(() => reportIssue?.(), [reportIssue])
   // Keep the accepted advisory across Escape and retranslate it on locale changes.
   const acceptedWarning = useRef<Change['check']>(undefined)
   const active = useRef(false)
@@ -444,8 +460,8 @@ export function EditableField({ fieldType, className, disabled, issue, children 
     acceptedWarning.current = diagnostic?.warning ? pending.check : undefined
     function failed(reason: unknown) {
       if (!record || !pending) return
-      if (reason instanceof RecordEditCancelled) return pending.cancel()
       record.failure(reason)
+      if (reason instanceof RecordEditCancelled) return pending.cancel()
       change.current ??= pending
       if (reason instanceof RecordRequestError && reason.status === 400) {
         rejected.current = reason.issues
@@ -453,7 +469,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
         setDiagnostic(rejection(reason.issues, change.current, record))
         return
       }
-      setDiagnostic({ issue: recordNeedsReload(reason) ? record.conflict : record.error })
+      setDiagnostic({ issue: record.problem?.(reason) ?? (recordNeedsReload(reason) ? record.conflict : record.error) })
     }
     try {
       // Administrative values belong to the enclosing form. Finalize local
@@ -461,10 +477,10 @@ export function EditableField({ fieldType, className, disabled, issue, children 
       const request = pending.save(admin ? null : record)
       if (!request) return
       const edit = ++generation.current
-      const release = record?.track()
+      const release = record?.track('field')
       void request.catch(reason => {
         if (edit === generation.current) failed(reason)
-        else if (recordNeedsReload(reason)) record?.failure(reason)
+        else record?.failure(reason)
       }).finally(release)
     } catch (reason) {
       failed(reason)
@@ -474,6 +490,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
   const session: FieldSession = {
     editing: admin || editing, begin, finish,
     stage(next) {
+      if (!admin) record?.onFieldEdit?.()
       begin()
       generation.current++
       rejected.current = undefined
@@ -487,6 +504,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
       data-field-layout={linear ? 'linear' : 'tile'} data-field-usage={admin ? 'admin' : 'card'}
       data-field-mode={session.editing ? 'edit' : 'view'}
       onFocusCapture={event => {
+        if (releaseBlur.current) record?.onFieldEdit?.()
         cancelLeave()
         if (!event.target.closest('[data-field-view]')) begin()
       }}
@@ -495,7 +513,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
         cancelLeave()
         // A click can close the card before the deferred blur commits.
         // Keep the guard until the submitted command takes ownership.
-        if (!admin && active.current && change.current) releaseBlur.current = record?.track()
+        if (!admin && active.current && change.current) releaseBlur.current = record?.track('field')
         leave.current = setTimeout(() => {
           const release = releaseBlur.current
           releaseBlur.current = undefined

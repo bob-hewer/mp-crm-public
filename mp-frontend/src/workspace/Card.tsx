@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconDeviceFloppy, IconTrash } from '@tabler/icons-react'
 import { useIsPresent } from 'motion/react'
-import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { z } from 'zod'
 import { useLiveRecords } from '../record-live'
@@ -14,7 +14,7 @@ import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu } from '../ui/ActionMenu'
 import { MoreButton } from '../ui/MoreButton'
-import { RecordFields } from '../ui/field-edit'
+import { RecordFields, type RecordPending } from '../ui/field-edit'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
@@ -161,7 +161,16 @@ function CardSession(props: Props & {
   const layout = { ...initialCardLayout, width: props.width, modal }
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
   const focusComments = retiring ? undefined : z.guid().safeParse(new URLSearchParams(search).get('comment')).data
-  const [pending, setPending] = useState(false)
+  const [saving, setSaving] = useState<RecordPending>(false)
+  const pending = !!saving
+  const afterSave = useRef<() => void>(undefined)
+  const cancelLeave = useCallback(() => { afterSave.current = undefined }, [])
+  const [fieldIssues, countIssues] = useState(0)
+  const onFieldIssue = useCallback(() => {
+    cancelLeave()
+    countIssues(count => count + 1)
+    return () => countIssues(count => count - 1)
+  }, [cancelLeave])
   const [failure, setFailure] = useState<unknown>()
   const rebooking = useTaskRebooking(dark, csrfToken)
   const [departure, confirmLeave] = useState<() => void>()
@@ -202,7 +211,7 @@ function CardSession(props: Props & {
         void refreshed.then(() => remount(true))
       } else {
         preserveQueue(undefined)
-        setPending(false)
+        setSaving(false)
       }
     },
   })
@@ -215,7 +224,7 @@ function CardSession(props: Props & {
   useLayoutEffect(() => {
     remember(snapshot)
     if (snapshot || live.status === 'ready') preserveQueue(undefined)
-    if (!snapshot && live.status === 'ready') setPending(false)
+    if (!snapshot && live.status === 'ready') setSaving(false)
   }, [snapshot, live.status])
   const [presented, setPresented] = useState<'ready' | 'recovery'>()
   // The table version only starts the request in parallel with the first
@@ -288,23 +297,41 @@ function CardSession(props: Props & {
     },
   })
   const savingLayout = useContext(LayoutDraftsContext)?.saving
-  const blocked = pending || save.isPending || publishing || !!savingLayout
+  const locked = saving === 'command' || save.isPending || publishing || !!savingLayout
+  const blocked = pending || locked
   const unsaved = !!(dirty || layoutDirty || failure)
   function requestLeave(proceed: () => void) {
-    if (blocked) return
+    if (locked || fieldIssues && !failure) return
+    if (pending) {
+      afterSave.current ??= proceed
+      return
+    }
     if (!retiring && unsaved) confirmLeave(() => proceed)
     else proceed()
   }
   useImperativeHandle(props.requestLeave, () => requestLeave)
   const present = useIsPresent()
+  useLayoutEffect(() => {
+    if (!afterSave.current) return
+    if (locked || fieldIssues || retiring || !present || props.covered || !snapshot || failure) {
+      afterSave.current = undefined
+    } else if (!pending) {
+      const proceed = afterSave.current
+      afterSave.current = undefined
+      requestLeave(proceed)
+    }
+  }, [locked, fieldIssues, pending, retiring, present, props.covered, snapshot, failure])
   useDraftGuard(present && !retiring && (unsaved || blocked))
   useEffect(() => {
-    if (props.covered || !unsaved && !blocked) return
+    if (props.covered || !unsaved && !blocked && !fieldIssues) return
     const guard = (event: MouseEvent) => {
       if (!(event.target instanceof Element) || event.target.closest('[data-card-canvas]') ||
         event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return
       const link = event.target.closest<HTMLAnchorElement>('a[href]')
       if (!link || link === confirmedLink.current || link.target === '_blank' || link.hasAttribute('download')) return
+      // RecordTitleLink's onOpen already asks this guard with the chosen
+      // ID. Its table row may move or unmount before the write finishes.
+      if (link.hasAttribute('data-record-open')) return
       event.preventDefault()
       event.stopPropagation()
       const href = link.href
@@ -317,7 +344,7 @@ function CardSession(props: Props & {
     }
     document.addEventListener('click', guard, true)
     return () => document.removeEventListener('click', guard, true)
-  }, [unsaved, blocked, props.covered])
+  }, [unsaved, locked, pending, fieldIssues, failure, props.covered])
   const current = server.data
   const defaults = current?.preview?.find(item => item.id === id && item.object === object)?.values
   // As soon as PATCH accepts a link its server projection replaces the
@@ -390,7 +417,9 @@ function CardSession(props: Props & {
     writable={grants.includes('update')} canRelate={grants.includes('relate')} issues={inputIssues}
     onOpen={(target, key) => {
       // Following a relation pushes a level without leaving this edit session.
-      if (!blocked) void navigate('/crm/' + target + '/record/' + key, { state: relation })
+      const show = () => void navigate('/crm/' + target + '/record/' + key, { state: relation })
+      if (draft && !blocked) show()
+      else if (!draft) requestLeave(show)
     }}
     onChange={change}
     onInvalid={(key, message) => setInvalid(prev => ({ ...prev, [key]: message }))} />
@@ -439,8 +468,8 @@ function CardSession(props: Props & {
       <CardHeader layout={layout} t={card} dark={dark} locale={locale}
         zoomLabels={{ expand: t('expand'), collapse: t('collapse') }} closeLabel={t('close')}
         nested={props.opening.origin === 'relation'} previous={neighbor(props.previous)} next={neighbor(props.next)}
-        pending={!draft && (blocked || timing?.busy)}
-        disableZoom={draft && blocked}
+        pending={!draft && (locked || timing?.busy)}
+        disableZoom={pending || draft && blocked}
         close={draft && blocked ? undefined : close} task={timing?.task} actions={actions} />
       {retiring && <span role="status" className="sr-only">{t('loading')}</span>}
       {timing?.feedback}
@@ -487,9 +516,12 @@ function CardSession(props: Props & {
           const field = schema.fields[name]
           if (fieldVisible(field, 'compact')) return label(name, field)
         }}
-        onPendingChange={setPending} onFailure={reason => { if (recordNeedsReload(reason)) setFailure(reason) }}
+        onPendingChange={setSaving} onFieldEdit={cancelLeave} onFieldIssue={onFieldIssue} onFailure={reason => {
+          cancelLeave()
+          if (recordNeedsReload(reason)) setFailure(reason)
+        }}
         paused={retiring || !snapshot || paused} access={checking ? 'checking' : membership || currentGrants?.includes('update') ? 'granted' : 'denied'}
-        error={t('error')} conflict={t('conflict')} /> : render(waiting ? undefined : row)}
+        error={t('error')} conflict={t('conflict')} problem={problem} /> : render(waiting ? undefined : row)}
     </FieldSet>
     {rebooking.dialog}
     {departure && <MessageDialog open tone="warning" dark={dark} title={t('unsaved')} onClose={() => confirmLeave(undefined)}
