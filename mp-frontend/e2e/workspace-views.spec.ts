@@ -1179,10 +1179,8 @@ test('CRM List keeps the selection, order and position across short pages and ad
   // A settings route unmounts the list. Back must use fresh authorized pages
   // to restore the position, without reviving the former bulk selection.
   await page.route('**/api/web/search', route => route.fulfill({ json: { items: [] } }))
-  await page.getByRole('button', { name: 'Global search' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Global search' })
-  await dialog.getByRole('combobox', { name: 'Search' }).fill('time zone')
-  await dialog.getByRole('option', { name: /Time zone.*Personal settings/ }).click()
+  await page.getByRole('combobox', { name: 'Global search' }).fill('time zone')
+  await page.getByRole('option', { name: /Time zone.*Personal settings/ }).click()
   await expect(page.getByRole('combobox', { name: 'Time zone' })).toBeInViewport()
   await page.goBack()
   await expect(row).toBeInViewport()

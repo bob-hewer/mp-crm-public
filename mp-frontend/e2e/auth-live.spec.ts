@@ -234,6 +234,25 @@ async function checkTaskList(page: Page, name: string) {
   await expect(badges).toHaveCount(2)
 }
 
+async function checkSidebarSearch(page: Page, marker: string) {
+  const search = page.getByRole('combobox', { name: /^(Global search|Глобальный поиск)$/ })
+  const response = page.waitForResponse('**/api/web/search')
+  await search.fill(marker)
+  expect((await response).status()).toBe(200)
+  const match = page.getByRole('option').filter({ hasText: marker })
+  await expect(match).toHaveCount(1)
+  await expect(search).not.toHaveAttribute('aria-activedescendant')
+  await search.press('ArrowDown')
+  await expect(match).toHaveAttribute('data-highlighted')
+  await search.press('Enter')
+  const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
+  await expect(card.locator('[data-placement=name]').getByRole('textbox')).toHaveValue(marker)
+  await card.getByRole('button', { name: /^(Close|Закрыть)$/ }).click()
+  await expect(page).toHaveURL('/crm/ContainerSave')
+  await expect(card).toHaveCount(0)
+  await expect(search).toHaveValue(marker)
+}
+
 async function checkTaskCompletion(page: Page, marker: string) {
   const name = 'list-' + marker
   const child = 'proof-' + marker
@@ -600,6 +619,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
         await page.goto('/crm/ContainerSave')
         await checkWithCleanup(page, 'Installed workspace', async () => {
           expect((await catalog).status()).toBe(200)
+          await test.step('Sidebar suggestions and card return', () => checkSidebarSearch(page, marker))
           await page.getByRole('table').getByRole('link', { name: marker, exact: true }).click()
           const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
           const name = card.locator('[data-placement=name]').getByRole('textbox')

@@ -10,7 +10,7 @@ import { tagLabel } from '../ui/catalog-model'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
 import { textClasses } from '../ui/typography'
-import { SearchCombobox, SearchDialog, type SettingMatch } from '../ui/shell/ShellSearch'
+import { SearchCombobox, SearchDialog, useSearchInput, type SettingMatch } from '../ui/shell/ShellSearch'
 import { searchLabels, searchTerm } from '../ui/shell/search-data'
 import { useAppearanceLabels } from './appearance-labels'
 import { useShellLabels } from '../ui/shell/shell-labels'
@@ -37,27 +37,25 @@ export function useWorkspaceSearch(props: Props) {
   const [target, setTarget] = useState<'global' | 'tags' | TagFilter | Selection>()
   const close = () => setTarget(undefined)
   const searchTag = (id: string, label: string) => setTarget({ id, label })
-  const search = { label: labels('global'), open: () => setTarget('global') }
+  const search = {
+    label: labels('global'), open: () => setTarget('global'),
+    field: <>
+      <WorkspaceSearch {...props} sidebar close={close} show={setTarget} />
+      <ButtonControl iconOnly label={labels('byTag')} appearance={{ ...action, size: 'sm' }} leading={<IconTag />}
+        onClick={() => setTarget('tags')} />
+    </>,
+  }
   const title = !target || typeof target === 'string' ? search.label :
-    'rows' in target ? target.title : t('tagged') + ' · ' + target.label
+    'search' in target ? labels('all') + ' · ' + target.search : t('tagged') + ' · ' + target.label
   const actions = typeof target === 'string' && <ButtonControl appearance={action}
     leading={target === 'global' ? <IconTag /> : <IconSearch />}
     label={labels(target === 'global' ? 'byTag' : 'byTitle')}
     onClick={() => setTarget(target === 'global' ? 'tags' : 'global')} />
-  const objectLabel = useObjectLabel(props.items)
-  const shell = useShellLabels(locale)
-  const { i18n } = useLingui()
-  const interfaceLabels = useAppearanceLabels(locale)
-  const settings = props.settings && (target === 'global' || typeof target === 'object' && 'rows' in target) ? {
-    label: shell('settings'),
-    matches: settingMatches(props.settings, key => i18n._(key), interfaceLabels, t),
-    select: ({ path }: SettingMatch) => { close(); props.settings?.open(path) },
-  } : undefined
   const dialog = target && <SearchDialog dark={props.dark} locale={locale} title={title} close={close} actions={actions}>
-    {target === 'global' ? <WorkspaceSearch {...props} settings={settings} close={close} show={setTarget} /> :
-      target === 'tags' ? <TagPicker dark={props.dark} select={searchTag} /> :
-      'rows' in target ? <SearchResults {...target} settings={settings} dark={props.dark} objectLabel={objectLabel} close={close} /> :
-      <TagResults {...props} tag={target} close={close} />}
+    {target === 'tags' ? <TagPicker dark={props.dark} select={searchTag} /> :
+      typeof target === 'object' && 'id' in target ? <TagResults {...props} tag={target} close={close} /> :
+      <WorkspaceSearch {...props} close={close} show={setTarget}
+        selection={target === 'global' ? undefined : target.search} />}
   </SearchDialog>
   return { search, searchTag, dialog }
 }
@@ -67,7 +65,7 @@ export function useTagSearch() {
 }
 
 type Match = { object: string; id: string; title: string }
-type Selection = { title: string; rows: Match[]; note?: string; search: string }
+type Selection = { search: string }
 const limit = 200
 const path = ({ object, id }: Match) => '/crm/' + object + '/record/' + id
 
@@ -127,8 +125,9 @@ function TagResults({ dark, csrfToken, items, tag, close }: Workspace & { tag: T
   </>
 }
 
-function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => proceed(), close, show, settings }: Omit<Props, 'settings'> & {
-  settings?: SettingResults
+function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => proceed(), close, show, settings, selection, sidebar = false }: Props & {
+  sidebar?: boolean
+  selection?: string
   close: () => void; show: (selection: Selection) => void
 }) {
   const { t, action, locale, problem } = usePersonalLabels(dark)
@@ -136,9 +135,12 @@ function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => pro
   const subject = useSubject()
   const navigate = useNavigate()
   const entry = useLinkedCard('search')
-  const [typed, type] = useState('')
+  const input = useSearchInput(sidebar)
+  const shell = useShellLabels(locale)
+  const { i18n } = useLingui()
+  const interfaceLabels = useAppearanceLabels(locale)
   const [settled, settle] = useState('')
-  const term = searchTerm(typed)
+  const term = input.popup && !input.popup.open ? '' : searchTerm(input.query)
   const invalid = term === undefined
   const text = term ?? ''
   useEffect(() => {
@@ -147,9 +149,9 @@ function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => pro
   }, [text])
   // Switch away from the previous query immediately so its matches cannot
   // be opened while the next search is waiting for the debounce timer.
-  const query = !invalid && text === settled ? text : ''
+  const query = selection ?? (!invalid && text === settled ? text : '')
   const results = useQuery({
-    ...quiet, queryKey: ['crm', 'search', subject, query], enabled: !!query,
+    ...quiet, queryKey: ['crm', 'search', subject, query], enabled: !!query, refetchOnMount: !selection,
     queryFn: ({ signal }) => searchRecords({ search: query, limit, includeAvatar: false, includeCover: false }, csrfToken, signal),
   })
   const matches = useMemo(() => (results.data ?? []).map(match), [results.data])
@@ -162,21 +164,31 @@ function WorkspaceSearch({ dark, csrfToken, items, requestLeave = proceed => pro
         disabled={results.isFetching} onClick={() => void results.refetch()} />
     </div> : undefined
   const note = matches.length === limit ? t('narrow') : undefined
-  return <SearchCombobox settings={filterSettings(settings, query)} locale={locale} dark={dark} pendingLabel={pending ? t('loading') : undefined}
-    query={typed} setQuery={type} records={matches} objectLabel={objectLabel} empty={empty} note={note} placeholder={t('start')}
+  const found = settings && query ? filterSettings({
+    label: shell('settings'),
+    matches: settingMatches(settings, key => i18n._(key), interfaceLabels, t),
+    select: ({ path }: SettingMatch) => { close(); settings.open(path) },
+  }, query) : undefined
+  if (selection) return <>
+    {empty}
+    <SearchResults settings={found} dark={dark} objectLabel={objectLabel} close={close} rows={matches}
+      note={pending ? t('loading') : !matches.length && !found && !empty ? t('noResults') : note} />
+  </>
+  return <SearchCombobox {...input} settings={found} locale={locale} dark={dark} pendingLabel={pending ? t('loading') : undefined}
+    records={matches} objectLabel={objectLabel} empty={empty} note={note} placeholder={sidebar ? undefined : t('start')}
     onSelect={row => {
       close()
       requestLeave(() => void navigate(path(row), { state: entry }))
     }}
-    onAll={(search, rows) => show({ title: labels('all') + ' · ' + search, rows, note, search })} />
+    onAll={search => show({ search })} />
 }
 
-function SearchResults({ rows, note, dark, objectLabel, close, settings, search }: Pick<Selection, 'rows' | 'note'> & {
-  settings?: SettingResults; search?: string
+function SearchResults({ rows, note, dark, objectLabel, close, settings: found }: {
+  rows: Match[]; note?: string
+  settings?: SettingResults
   dark: boolean; objectLabel: (object: string) => string; close: () => void
 }) {
   const { t, action } = usePersonalLabels(dark)
-  const found = filterSettings(settings, search)
   const entry = useLinkedCard('search')
   const groups = useMemo(() => {
     const groups = new Map<string, Match[]>()

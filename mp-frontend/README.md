@@ -49,7 +49,7 @@ Compose mounts the source, translations, public assets, HTML entry and Vite conf
 
 Drag the right edge of the main menu to resize it. On narrow screens the expanded menu overlays the workspace. Administrators can open **Layout settings** from the account menu to edit the [CRM menu](../docs/architecture/NAVIGATION.md#shared-crm-menu) and [card layouts](../docs/architecture/LAYOUTS.md#editing-a-card) in place. **Cancel** and **Save** float above the avatar.
 
-Use [Global search](../docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) in the sidebar to look up records by title or tag. **All results** groups up to 200 title matches by object. Use **Search** beside the tabs to narrow the current view within its active filters. The notifications dialog has separate tabs for the inbox and favorites.
+Type in [Global search](../docs/architecture/CLIENT_RUNTIME.md#search-favorites-and-notifications) in the sidebar or open it with the magnifying glass in the compact menu. Use the arrow keys and Enter to open a record, task or setting. Enter without a selection or **Show all** opens the full results view, which groups up to 200 title matches by object. The tag button searches by exact tag. Use **Search** beside the tabs to narrow the current view within its active filters. The notifications dialog has separate tabs for the inbox and favorites.
 
 The [entry flow](../docs/architecture/CLIENT_RUNTIME.md#entry-and-navigation) preserves the requested internal destination through sign-in and first administrator setup. Sign-in and both registration forms offer **Remember me** unchecked by default. If automatic sign-in fails after account creation, use `/login` with the new credentials. Registration is already complete.
 
