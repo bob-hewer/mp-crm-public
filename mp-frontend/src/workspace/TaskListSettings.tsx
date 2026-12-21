@@ -165,11 +165,13 @@ export function TaskListSettings({ edit, close, done, dark, csrfToken, alias }: 
         <Alert dark={dark} tone="warning" title={t('denied')} /> : <>
         {(allowed.has('icon') || allowed.has('color')) && <CrmField label={text(only ? 'field.' + only : 'iconColor')}
           fieldType="text" widthUnits="full" dark={dark}>
-          {control => <ColorIconField dark={dark} label={control.label} only={only} icon={icon} color={color}
-            onChange={next => editValues({
-              ...allowed.has('icon') && next.icon !== icon && { icon: next.icon ?? null },
-              ...allowed.has('color') && next.color !== (color ?? 'neutral') && { color: next.color ?? null },
-            })} />}
+          {control => <div className="flex w-fit">
+            <ColorIconField dark={dark} label={control.label} only={only} icon={icon} color={color}
+              onChange={next => editValues({
+                ...allowed.has('icon') && next.icon !== icon && { icon: next.icon ?? null },
+                ...allowed.has('color') && next.color !== (color ?? 'neutral') && { color: next.color ?? null },
+              })} />
+          </div>}
         </CrmField>}
         {canShare && current && fields && <div className="grid min-w-0 gap-2 border-t border-divider pt-2" inert={save.isPending}>
           <h3 className="text-sm font-semibold">{text('listAccess')}</h3>
@@ -195,6 +197,7 @@ export function TaskListSettings({ edit, close, done, dark, csrfToken, alias }: 
         {allowed.has('bookingEnabled') && current && fields && <div className="grid min-w-0 gap-2 border-t border-divider pt-2">
           <h3 className="text-sm font-semibold">{text('listResources')}</h3>
           <RecordInput dark={dark} csrfToken={csrfToken} name="bookingEnabled" mode="admin"
+            hideLabel={fields.bookingEnabled.settings?.displayMode !== 'select'}
             row={current} field={taskField('bookingEnabled', fields.bookingEnabled, text)}
             onInvalid={(name, issue) => report(old => ({ ...old, [name]: issue }))}
             onChange={editValues} />

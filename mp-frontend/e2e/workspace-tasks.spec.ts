@@ -3595,6 +3595,7 @@ test('list settings save appearance, invitations and booking together without ch
   const save = dialog.getByRole('button', { name: 'Save' })
   await open()
   await expect(save).toBeDisabled()
+  await expect(dialog.getByText('Show list as a booking source', { exact: true })).toHaveCount(1)
   await color.click()
   await page.getByRole('button', { name: 'green', exact: true }).click()
   await sharing.click()
