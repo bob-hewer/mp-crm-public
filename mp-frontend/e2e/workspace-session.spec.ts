@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, registration, test } from './iam'
+import { expectDanger } from './danger'
 import { openUserMenu } from './user-menu'
 
 test.use({ locale: 'ru-RU' })
@@ -966,6 +967,7 @@ test('preserves personal input across workspace conflicts, discards on request a
 })
 
 test('profile avatar uses the current account and binds only the returned image', async ({ page, iam }) => {
+  iam.preferences = { mode: 'dark', locale: 'ru' }
   iam.state = 'authenticated'
   const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
   const value = { id, image: { small: { id: '299d64f1-2432-4453-a3ba-911d5c9ca0cc', width: 48, height: 48 }, format: 'png' } }
@@ -996,7 +998,12 @@ test('profile avatar uses the current account and binds only the returned image'
   expect(saved).toBeTruthy()
   await expect(avatar.locator('img')).toBeVisible()
   await page.locator('[data-image-frame]').hover()
-  await remove.click()
+  await expect(remove).toBeInViewport({ ratio: 1 })
+  await page.mouse.move(0, 0)
+  await remove.focus()
+  await expect(remove).toBeInViewport({ ratio: 1 })
+  await expectDanger(remove)
+  await page.keyboard.press('Enter')
   await expect(remove).toHaveCount(0)
   await expect(avatar.getByText('AD', { exact: true })).toBeVisible()
   expect(saved).toBeFalsy()

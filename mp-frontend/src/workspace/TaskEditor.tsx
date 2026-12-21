@@ -452,7 +452,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
       }} />}
   </CrmField>
   const columnChoice = !!columns.length && columnPicker()
-  const confirmation = confirm && <MessageDialog open dark={dark} tone="warning" title={t(draft ? 'discardCheck' : 'unsaved')}
+  const confirmation = confirm && <MessageDialog open dark={dark} tone={draft ? 'error' : 'warning'} title={t(draft ? 'discardCheck' : 'unsaved')}
     onClose={() => ask(false)} cancelLabel={text('keep')}
     confirm={{ label: t(draft ? 'discard' : 'leave'), onClick: () => { ask(false); save.mutate('discard') } }} />
   if (inline) {

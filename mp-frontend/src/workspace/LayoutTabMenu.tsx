@@ -51,7 +51,7 @@ export function layoutTabMenu({ layout, tabs, selected, apply, pinned, initial }
         next[index].start = true
         apply(next, index)
       } },
-      { id: 'remove', label: t('removeTab'), icon: <IconTrash />, separatorBefore: true,
+      { id: 'remove', label: t('removeTab'), tone: 'danger', icon: <IconTrash />, separatorBefore: true,
         disabled: pinned && index === 0 || !tabs.some(tab => !tab.service && tab.index !== index),
         onClick: () => {
           const result = removeLayoutTab(layout, tabs, index, pinned)

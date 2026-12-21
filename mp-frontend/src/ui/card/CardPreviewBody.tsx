@@ -188,7 +188,7 @@ export function CardPreviewBody({ task, titleSlot, locale, dark, tags, editor, s
     commands: service ? [] : [
       { id: 'start', label: t('startTab'), icon: <IconStar />, disabled: pages.start === activeTab,
         onClick: () => tabLayout.change({ ...pages, start: activeTab }) },
-      { id: 'remove', label: t('removeTab'), icon: <IconTrash />, separatorBefore: true, disabled: activeTab === 'details',
+      { id: 'remove', label: t('removeTab'), tone: 'danger', icon: <IconTrash />, separatorBefore: true, disabled: activeTab === 'details',
         onClick: () => {
           const names = { ...pages.names }
           delete names[activeTab]

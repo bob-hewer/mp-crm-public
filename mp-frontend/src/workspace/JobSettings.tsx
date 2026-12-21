@@ -192,13 +192,13 @@ export function Schedules({ dark, csrfToken, canManage, canRead }: OperationsPro
               <ButtonControl label={op('editTiming')} appearance={action} disabled={remove.isPending} onClick={() => select(job)} />
               <ButtonControl label={op('editSchedule')} appearance={action} disabled={remove.isPending} onClick={() => open(job)} />
             </>}
-            <ButtonControl label={op('removeSchedule')} appearance={action} disabled={remove.isPending} onClick={() => confirm(job.id)} />
+            <ButtonControl label={op('removeSchedule')} appearance={{ ...action, tone: 'danger' }} disabled={remove.isPending} onClick={() => confirm(job.id)} />
           </div> },
       ]} />}
     {canManage && selected && (canRead || selected === 'new') && <ExportEditor dark={dark} csrfToken={csrfToken} close={() => open(undefined)}
       existing={selected === 'new' ? undefined : selected} />}
     {canManage && canRead && edit && <TimingEditor dark={dark} csrfToken={csrfToken} target={edit} close={() => select(undefined)} />}
-    {canManage && canRead && pending && <MessageDialog open dark={dark} size="md" tone="warning" title={op('removeHelp')} description={pending}
+    {canManage && canRead && pending && <MessageDialog open dark={dark} size="md" tone="error" title={op('removeHelp')} description={pending}
       onClose={() => confirm(undefined)} cancelLabel={t('cancel')}
       confirm={{ label: t('confirm'), onClick: () => { remove.mutate(pending); confirm(undefined) } }} />}
   </div>

@@ -333,7 +333,7 @@ function List(props: Props & { tab: string }) {
     <div className="flex items-center justify-between gap-1">
       <ButtonControl label={w('history')} appearance={action} leading={<IconHistory />} onClick={() => show(row.original.key)} />
       {admin && <ButtonControl iconOnly label={w('deleteWorkflow') + ' · ' + (row.original.label || w('noLabel'))}
-        appearance={action} leading={<IconTrash className="text-danger" />} disabled={busy}
+        appearance={{ ...action, tone: 'danger' }} leading={<IconTrash />} disabled={busy}
         onClick={() => confirm({ row: row.original, operation: 'delete' })} />}
     </div> })
   function templateMenu(row: Row) {
@@ -365,7 +365,7 @@ function List(props: Props & { tab: string }) {
     {readable && !denied && hasNextPage && (!term || isError) && <ButtonControl label={w('more')} appearance={action} disabled={list.isFetching}
       onClick={() => void fetchNextPage()} />}
     {history && <WorkflowHistory process={history} processLabel={rows.find(item => item.key === history)?.label} dark={dark} csrfToken={csrfToken} close={() => show(undefined)} />}
-    {pending && <MessageDialog open dark={dark} size="md" tone="warning" onClose={() => confirm(undefined)}
+    {pending && <MessageDialog open dark={dark} size="md" tone={pending.operation === 'delete' ? 'error' : 'warning'} onClose={() => confirm(undefined)}
       title={w(pending.operation === 'delete' ? 'confirmDeleteWorkflow' : pending.row.published ? 'confirmStop' :
         pending.row.previousVersion ? 'confirmResume' : 'confirmPublish')}
       description={(pending.row.label || w('noLabel')) + ' · ' + (pending.operation === 'delete' ? w('deletionEffect') :
@@ -660,7 +660,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
     {dialog === 'run' && launch.data && <WorkflowDialog allowExpressions dark={dark} csrfToken={csrfToken}
       picked={{ action: launch.data, title: launch.data.label }} close={close} />}
     {(dialog === 'stop' || dialog === 'reload' || dialog === 'deleteGroup') &&
-      <MessageDialog open dark={dark} size="md" tone="warning" onClose={close}
+      <MessageDialog open dark={dark} size="md" tone={dialog === 'deleteGroup' ? 'error' : 'warning'} onClose={close}
         title={dialog === 'deleteGroup' ? w(node?.branches ? 'clearBranches' : 'clearLoop') : dialog === 'stop' ? w('confirmStop') : t('unsaved')}
         cancelLabel={t('cancel')}
         confirm={{ label: t('confirm'), onClick: () => {

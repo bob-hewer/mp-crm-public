@@ -6,7 +6,6 @@ import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { SwitchControl } from '../ui/ValueControls'
-import { buttonTone } from '../ui/button-preview'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { RecordList } from '../ui/records/RecordList'
@@ -67,7 +66,6 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, childre
       appearance={{ ...action, size: 'sm' }} disabled={update.isPending || result.isFetching}
       onClick={() => update.mutate({ row, recover, active: row.active || !!enable })} />
   }
-  const danger = { ...primary, tone: buttonTone(dark, 'red') }
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section ref={viewport} className="shell-page" aria-label={title}>
       <div className="grid max-w-5xl min-w-0 grid-cols-1 gap-3">
@@ -109,8 +107,8 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, childre
                     <ButtonControl label={text('editRule')} appearance={action} leading={<IconPencil />} onClick={() => open(item)} />
                   </>}
                   <ButtonControl label={text('deliveryHistory')} appearance={action} leading={<IconHistory />} onClick={() => show(item)} />
-                  {editable && <ButtonControl label={text('unsubscribe') + ' · ' + item.label} iconOnly appearance={action}
-                    leading={<IconTrash className="text-danger" />} onClick={() => { update.reset(); confirm(item) }} />}
+                  {editable && <ButtonControl label={text('unsubscribe') + ' · ' + item.label} iconOnly appearance={{ ...action, tone: 'danger' }}
+                    leading={<IconTrash />} onClick={() => { update.reset(); confirm(item) }} />}
                 </div>
               </article>}
             </RecordList>
@@ -132,7 +130,7 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, childre
         }} />}
       {editable && remove && <SettingsDialog dark={dark} title={text('unsubscribe')} cancelLabel={t('cancel')}
         busy={update.isPending} onClose={() => { update.reset(); confirm(undefined) }}
-        actions={<ButtonControl label={text('unsubscribe')} appearance={danger} onClick={() => update.mutate({ row: remove })} />}>
+        actions={<ButtonControl label={text('unsubscribe')} appearance={{ ...primary, tone: 'danger' }} onClick={() => update.mutate({ row: remove })} />}>
         <Alert tone="warning" dark={dark} title={remove.label} description={text('removeRuleHint')} />
         {update.isError && <Alert tone="error" dark={dark} title={problem(update.error)} />}
       </SettingsDialog>}

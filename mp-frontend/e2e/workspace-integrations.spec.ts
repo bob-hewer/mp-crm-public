@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
+import { expectDanger } from './danger'
 
 test.use({ locale: 'en-US' })
 
@@ -327,9 +328,12 @@ test('a webhook editor can manage a known key’s subscriptions without opening 
   await page.getByRole('textbox', { name: 'Key ID' }).fill(item.id)
   await open.click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: 'Delete webhook' }).click()
+  const remove = dialog.getByRole('button', { name: 'Delete webhook' })
+  await expectDanger(remove)
+  await remove.press('Enter')
   expect(removed).toBe(false)
-  await dialog.getByRole('button', { name: 'Delete webhook' }).click()
+  await expectDanger(remove, 'background-color')
+  await remove.click()
   await expect(dialog).toContainText('No webhook subscriptions')
   await page.goto('/crm/integrations')
   await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
@@ -456,9 +460,13 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   await expect(toggle).toBeChecked()
   await toggle.click()
   await expect(toggle).not.toBeChecked()
-  await page.getByRole('button', { name: 'Delete webhook' }).click()
+  const remove = page.getByRole('button', { name: 'Delete webhook' })
+  await expectDanger(remove)
+  await remove.click()
   expect(revision).toBe(4)
-  await dialog.getByRole('button', { name: 'Delete webhook' }).click()
+  const confirm = dialog.getByRole('button', { name: 'Delete webhook' })
+  await expectDanger(confirm, 'background-color')
+  await confirm.click()
   await expect(empty).toBeVisible()
 })
 

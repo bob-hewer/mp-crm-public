@@ -1,4 +1,5 @@
 import { expect, test } from './iam'
+import { expectDanger, expectNonDestructive } from './danger'
 import { expectBoardFit } from './board-layout'
 import { openUserMenu } from './user-menu'
 import type { Locator, Page, WebSocketRoute } from '@playwright/test'
@@ -187,7 +188,7 @@ test('moving commands into the card menu leaves the list menu and existing widge
   await expect(more).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(page.getByRole('menuitem', { name: label })).toBeFocused()
-  await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible()
+  await expectDanger(page.getByRole('menuitem', { name: 'Delete' }))
   await page.keyboard.press('Escape')
   await expect(more).toBeFocused()
   await expect(widget.getByRole('button', { name: label })).toHaveCount(1)
@@ -195,7 +196,7 @@ test('moving commands into the card menu leaves the list menu and existing widge
   await expect(command).toBeVisible()
   await more.click()
   await expect(page.getByRole('menuitem', { name: label })).toHaveCount(0)
-  await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible()
+  await expectDanger(page.getByRole('menuitem', { name: 'Delete' }))
 })
 
 for (const operation of ['delete', 'archive'] as const) {
@@ -229,11 +230,13 @@ for (const operation of ['delete', 'archive'] as const) {
     await expect(header.getByRole('button').last()).toHaveAccessibleName('Close')
     await more.click()
     const remove = page.getByRole('menuitem', { name: 'Delete', exact: true })
-    await expect(remove).toHaveClass(/text-danger/)
+    await expectDanger(remove)
     await expect(remove.locator('svg.tabler-icon-trash')).toBeVisible()
     await remove.click()
     const confirmation = page.getByRole('dialog', { name: operation === 'delete' ? 'Move to trash' : 'Archive' })
     await expect(confirmation).toContainText('Note × 2')
+    await expectDanger(confirmation.getByRole('button', { name: 'Confirm' }), 'background-color')
+    await expectNonDestructive(confirmation.getByRole('button', { name: 'Cancel' }))
     await confirmation.getByRole('button', { name: 'Cancel' }).click()
     expect(requests).toBe(0)
     await more.click()
@@ -2111,7 +2114,9 @@ test('a designated opening tab survives moving Main and removing a different cus
   await expect(order).toHaveText(['Files0', 'History0', 'New tab', 'New tab 2', 'Main'])
   await extra.hover()
   await options.click()
-  await page.getByRole('menuitem', { name: 'Remove tab' }).click()
+  const remove = page.getByRole('menuitem', { name: 'Remove tab' })
+  await expectDanger(remove)
+  await remove.click()
   await expect(order).toHaveText(['Files0', 'History0', 'New tab', 'Main'])
   await finishLayout(page)
   await page.reload()
@@ -2666,7 +2671,7 @@ test('a shared filter delegate saves only a filter and cannot edit a shared view
   await expect(sidebar.getByRole('button', { name: 'Team view', exact: true })).toHaveCount(0)
   await sidebar.getByRole('button', { name: 'Team filter', exact: true }).click()
   await expect(modal.getByRole('textbox', { name: 'Filter name' })).toBeEnabled()
-  await expect(modal.getByRole('button', { name: 'Delete filter · Team filter' })).toBeVisible()
+  await expectDanger(modal.getByRole('button', { name: 'Delete filter · Team filter' }))
 })
 
 for (const mode of ['light', 'dark']) test('main block toggles fields with neutral eyes in ' + mode + ' mode', async ({ page, iam }) => {
@@ -3765,7 +3770,9 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
   await root.getByRole('button', { name: 'Group', exact: true }).click()
   await expect(root.getByRole('group', { name: 'AND', exact: true })).toBeVisible()
   await expect(modal.getByRole('combobox', { name: 'Between groups' })).toHaveCount(0)
-  await firstGroup.getByRole('button', { name: 'Remove group' }).click()
+  const removeGroup = firstGroup.getByRole('button', { name: 'Remove group' })
+  await expectDanger(removeGroup)
+  await removeGroup.click()
   await expect(root.getByRole('button', { name: 'Remove group' })).toHaveCount(0)
   await choose('Match', 'AND')
   await choose('Condition', 'Does not end with')
@@ -3861,7 +3868,9 @@ test('filter switches between the literal, a compatible field and two independen
   await expect(rhs.locator('textarea.inputarea')).toHaveValue('ABS({threshold})')
   await fx.click()
   await expect(field).toHaveValue('threshold')
-  await rhs.getByRole('button', { name: 'Clear · Value' }).click()
+  const clear = rhs.getByRole('button', { name: 'Clear · Value' })
+  await expectNonDestructive(clear)
+  await clear.click()
   await expect(field).toHaveValue('7')
   await fx.click()
   await expect(rhs.locator('textarea.inputarea')).toHaveValue('ABS({threshold})')
@@ -4073,7 +4082,9 @@ test('imported to-many table shows allowed columns, expands and changes only the
   await modal.getByRole('checkbox', { name: 'Bob' }).click()
   await modal.getByRole('button', { name: 'Apply' }).click()
   await expect(table.getByText('Bob-42')).toBeVisible()
-  await table.getByRole('button', { name: 'Unlink Bob' }).click()
+  const unlink = table.getByRole('button', { name: 'Unlink Bob' })
+  await expectNonDestructive(unlink)
+  await unlink.click()
   await expect.poll(() => version).toBe(3)
   await expect(table.getByText('Bob-42')).toHaveCount(0)
   await expect(table.getByText('Restricted')).toBeVisible()
@@ -6332,7 +6343,9 @@ test('comment edits and deletion reach a second reader and retain replies after 
     await expect(thread(tab).getByRole('article').last()).toContainText('Answer')
   }
   async function remove(text: string) {
-    await thread(page).getByRole('article').filter({ hasText: text }).getByRole('button', { name: 'Delete comment' }).click()
+    const button = thread(page).getByRole('article').filter({ hasText: text }).getByRole('button', { name: 'Delete comment' })
+    await expectDanger(button)
+    await button.click()
     await page.getByRole('dialog').getByRole('button', { name: 'Delete comment' }).click()
   }
   await remove('Corrected')

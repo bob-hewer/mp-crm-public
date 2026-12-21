@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { catalogColors } from '../src/ui/catalog-colors'
 import { expect, test } from './iam'
+import { expectDanger } from './danger'
 import { expectBoardFit } from './board-layout'
 import { saveDeal, savedDealEntry } from './object-save'
 import type { Definition } from '../src/workspace/builder-model'
@@ -626,6 +627,7 @@ test('archiving and restoring an object keeps the current directory tab', async 
 })
 
 test('object deletion requires confirmation and keeps the old key reserved', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
   const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true }
   const factory = { ...entry, key: 'User', instance: false, open: false }
   const active = { ...entry, properties: [
@@ -665,7 +667,9 @@ test('object deletion requires confirmation and keeps the old key reserved', asy
   await page.goto('/crm/settings')
   const remove = page.getByRole('button', { name: 'Delete object · Deals' })
   const dialog = page.getByRole('dialog', { name: 'Delete object · Deals' })
-  await remove.click()
+  await expect(page.getByTestId('work-area')).toHaveCSS('color-scheme', 'dark')
+  await expectDanger(remove)
+  await remove.press('Enter')
   await expect(dialog.getByText(/technical key will remain reserved/)).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toHaveCount(0)
@@ -673,7 +677,7 @@ test('object deletion requires confirmation and keeps the old key reserved', asy
   await remove.click()
   await expect(dialog.getByRole('button', { name: 'Preview' })).toHaveCount(0)
   const confirm = dialog.getByRole('button', { name: 'Delete object' })
-  await expect(confirm).toBeVisible()
+  await expectDanger(confirm, 'background-color')
   expect(published).toBe(false)
   await confirm.click()
   await expect(remove).toHaveCount(0)

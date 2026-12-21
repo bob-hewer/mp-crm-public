@@ -58,7 +58,7 @@ export function SummarySettings({ schema, dark, value, change }: Settings<Summar
       return <fieldset key={index} aria-label={caption} className="grid min-w-0 grid-cols-1 gap-2 border-t border-divider pt-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-semibold">{caption}</span>
-          {measures.length > 1 && <ButtonControl label={t('remove') + ' · ' + caption} appearance={action}
+          {measures.length > 1 && <ButtonControl label={t('remove') + ' · ' + caption} appearance={{ ...action, tone: 'danger' }}
             leading={<IconTrash />} iconOnly onClick={() => change({ ...value, measures: measures.filter((_, i) => i !== index) })} />}
         </div>
         <MeasureSettings dark={dark} options={options} value={measure}

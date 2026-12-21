@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
+import { expectDanger } from './danger'
 import { id as orderId, workspaceRoutes } from './workspace-fixture'
 
 test.use({ locale: 'en-US' })
@@ -1966,11 +1967,14 @@ test('the automation list publishes, stops, resumes and deletes the current vers
   expect(changes).toEqual([{ revision: 1, active: true }, { revision: 1, active: false },
     { revision: 2, active: true, resumeVersion: 1 }])
   const remove = page.getByRole('button', { name: 'Delete automation · Ship order' })
+  await expectDanger(remove)
   await remove.click()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(deleted).toBe(false)
   await remove.click()
-  await page.getByRole('button', { name: 'Delete automation', exact: true }).click()
+  const confirm = page.getByRole('button', { name: 'Delete automation', exact: true })
+  await expectDanger(confirm, 'background-color')
+  await confirm.click()
   await expect(page.getByText('Create your first automation to configure its steps and triggers.')).toBeVisible()
   expect(deleted).toBe(true)
 })
