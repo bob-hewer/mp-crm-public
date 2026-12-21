@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Hint } from '../Hint'
 import { RecordLabel, type RelationRecord } from '../RelationPicker'
 import { Tag } from '../Tag'
@@ -24,6 +25,8 @@ export type RelatedTask = {
   onOpen: () => void
   completionLabel?: string
   completionDisabled?: boolean
+  completionPending?: boolean
+  actions?: ReactNode
   onComplete?: (checked: boolean) => void
 }
 
@@ -50,7 +53,7 @@ export function CardTasks({ tasks, t, dark, hierarchy, label }: {
             reference={null} detail={null} amount={null}
             selection={showState ? {
               dark, label: task.completionLabel ?? t('completeRecord') + ' ' + task.title,
-              disabled: !task.onComplete || task.completionDisabled,
+              disabled: !task.onComplete || task.completionDisabled || task.completionPending, pending: task.completionPending,
               checked: task.complete || !!task.cancelled, cancelled: task.cancelled, onChange: checked => task.onComplete?.(checked),
             } : undefined}
             status={(task.complete || task.stage) && <Tag shape="badge" label={task.complete ? t('doneStage') : task.stage ?? ''} appearance={{
@@ -66,6 +69,7 @@ export function CardTasks({ tasks, t, dark, hierarchy, label }: {
               <span className="block max-w-[35cqw] truncate">{task.date}</span>
             } />} />
           {hierarchy && branchIndicator(node, hierarchy, collapsed, toggle)}
+          {task.actions}
         </li>
       })}
     </ol>

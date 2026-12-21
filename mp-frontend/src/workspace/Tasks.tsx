@@ -36,7 +36,7 @@ import { canReassignTask, taskGroupings } from './task-summary'
 import { TaskCatalog } from './TaskCatalog'
 import { TaskQuickEntry, useTaskEditor } from './TaskEditor'
 import { taskCompletion, taskLineCompletion, useTaskToggle } from './task-completion'
-import { taskIssueText } from './TaskPlanReview'
+import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { bookingAccess } from './useBookingAccess'
 import { canPlanTaskField, editableTaskField, subtaskInitial, taskName as title, taskObjects, taskScopes as scopes, type TaskMode } from './task-model'
 import { TaskDragContext } from './task-drag'
@@ -219,8 +219,14 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       (!row.values.listId || editableTaskField(descriptor, 'list', true))) add('subtask', () => setParentId(row.id))
     if (update && descriptor) {
       const writable = (name: string) => editableTaskField(descriptor, name, false) && row.ruleStates?.[name]?.editable !== false
-      const completion = taskCompletion(descriptor, row)
-      if (completion?.available && writable('status') && typeof row.values.status === 'string') edit(completion.mode)
+      const state = taskCompletion(descriptor, row)
+      if (state && typeof row.values.status === 'string' && canPlanTaskField(descriptor, row, rights, 'status')) {
+        if (state.available) {
+          if (state.checked) edit('reopen')
+          else add('complete', () => completion.toggle({ id: row.id, version: row.version, status: 'completed', review: true }))
+        }
+        if (state.canCancel) add('cancelTask', () => completion.toggle({ id: row.id, version: row.version, status: 'cancelled' }))
+      }
       if (writable('name') || writable('assignee') || writable('priority') || descriptor.tagField && writable(descriptor.tagField)) edit('organize')
       if (writable('start') || writable('deadline') || writable('allDay')) edit('schedule')
       if (relate && writable('predecessors')) edit('dependencies')
@@ -388,14 +394,13 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
         <TaskQuickEntry key={scope} dark={dark} csrfToken={csrfToken} initial={initial} crmObject={source?.object} />)}
       {assignments}
       {plan.feedback}
-      {completion.error && <Alert dark={dark} tone="error" title={completion.error instanceof RecordRequestError && completion.error.issues.length
-        ? taskIssueText(completion.error.issues, i18n) : problem(completion.error)} />}
+      {completion.failure && <TaskTransitionAlert {...completion.failure} dark={dark} csrfToken={csrfToken} open={open} />}
       {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
       {loadState ?? <ListViewport scroll={memory?.tasks} criteria={hashKey([memory?.entry, scope, descriptor?.revision, dates, projection])}
         key={'list:' + scope} dark={dark} pages={pages.length} loading={result.isFetching}
         error={result.isFetchNextPageError ? result.error : undefined} more={result.hasNextPage ? more : undefined}>
         {(!assignments || !!rows.length) && <RecordList {...listProps} grouping={grouping} workspace compactTree onRowOpen={openTask} label={t('tasks')} emptyLabel={text('empty')}
-          data={completion.pending.size ? rows.map(completion.project) : rows} rowId={row => row.id}>
+          data={rows} rowId={row => row.id}>
           {(row, branch) => {
             const actions = commands(row)
             const grant = grants.get(row.id)
@@ -408,7 +413,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
                 csrfToken={csrfToken} access={access} onTagsSaved={() => void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })}
                 title={title(row)} branch={branch} notice={unseen.has(row.id) ? text('new') : undefined}
                 completion={taskLineCompletion(descriptor, row, grant, {
-                  dark, text, busy: plan.busy || editor.busy || pending, toggle: completion.toggle,
+                  dark, text, pending, busy: plan.busy || editor.busy, toggle: completion.toggle,
                 })} onOpen={() => openTask(row)} />
               {actions.length ? <ActionMenu label={menu} items={actions} appearance={action}
                 trigger={<MoreButton aria-label={menu} disabled={editor.busy || pending} />} /> :

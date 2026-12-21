@@ -41,7 +41,7 @@ export const taskDraft = recordRow.pick({ id: true, values: true, ruleStates: tr
 })
 export type TaskDraft = z.infer<typeof taskDraft>
 export type TaskEdit = {
-  object: TaskObject; mode: TaskMode; initial?: RecordValues
+  object: TaskObject; mode: TaskMode; initial?: RecordValues; requireOutcome?: boolean
 } & ({ draft: TaskDraft; row?: never } | { row: RecordRow; draft?: never })
 export type TaskChange = { id: string; version: number; values: RecordValues; bookingBacklog?: boolean; rebook?: Rebooking }
 

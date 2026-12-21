@@ -51,7 +51,7 @@ func taskSchemas() map[string]obj {
 			"relatedFields": ref("RelatedFields"),
 			"includeAvatar": obj{"type": "boolean", "default": true, "description": "Include authorized avatar thumbnails."},
 			"includeCover":  obj{"type": "boolean", "default": false, "description": "Include authorized cover previews."},
-			"scope":         obj{"type": "string", "enum": []string{"all", "inbox", "mine", "unassigned", "today", "week", "overdue", "list", "board", "children", "subtree", "crm", "context", "card", "root", "digest"}},
+			"scope":         obj{"type": "string", "enum": []string{"all", "inbox", "mine", "unassigned", "today", "week", "overdue", "list", "board", "children", "openChildren", "openPredecessors", "subtree", "crm", "context", "card", "root", "digest"}},
 			"id":            id,
 			"object":        text,
 			"boardId":       obj{"oneOf": []any{id, obj{"const": "none"}}, "description": "Restrict any scope except board to a board or to tasks without a board."},

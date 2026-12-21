@@ -36,7 +36,7 @@ import { ListLine, RecordPriority, useListGrouping } from './ListLine'
 import { useTaskEditor } from './TaskEditor'
 import { TableSurface } from './PendingRecordList'
 import { taskLineCompletion, useTaskToggle } from './task-completion'
-import { taskIssueText } from './TaskPlanReview'
+import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { Lifecycle } from './Trash'
 import type { useIdentityActions } from './Identity'
 import { useFieldDisplay } from './field-display'
@@ -269,7 +269,7 @@ function LoadedList({ source, rows, pages }: { source: Props; rows: readonly Rec
   const open = (row: RecordRow) => source.open(row.id)
   const list = { label: source.label, workspace: true, emptyLabel: t('empty'),
     grouping,
-    data: schema.object === 'Task' && toggle.pending.size ? data.map(toggle.project) : data,
+    data,
     rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,
     children: (row: RecordRow, branch?: ReactNode) => {
       const title = headline(source, row).title
@@ -277,7 +277,7 @@ function LoadedList({ source, rows, pages }: { source: Props; rows: readonly Rec
       const checking = !grant && pending || schema.object === 'Task' && toggle.pending.has(row.id)
       const access = checking ? 'checking' : grant?.actions.includes('update') ? 'granted' : 'denied'
       const completion = schema.object === 'Task' ? taskLineCompletion(schema, row, grant, {
-        dark: source.dark, toggle: toggle.toggle, busy: editor.busy || checking, text: key => i18n._('tasks.' + key),
+        dark: source.dark, toggle: toggle.toggle, pending: toggle.pending.has(row.id), busy: editor.busy || checking, text: key => i18n._('tasks.' + key),
       }) : undefined
       return <ListLine row={row} schema={schema} csrfToken={csrfToken} access={access} fields={source.listFields} image={source.image}
         dark={source.dark} title={title} layout={source.layout}
@@ -294,8 +294,7 @@ function LoadedList({ source, rows, pages }: { source: Props; rows: readonly Rec
       }} />
     </div>}
     {editor.content}
-    {toggle.error && <Alert dark={source.dark} tone="error" title={toggle.error instanceof RecordRequestError && toggle.error.issues.length
-      ? taskIssueText(toggle.error.issues, i18n) : problem(toggle.error)} />}
+    {toggle.failure && <TaskTransitionAlert {...toggle.failure} dark={source.dark} csrfToken={csrfToken} open={source.open} />}
     {!reorderRows || hierarchy && !check ? <List {...list} readOnly hierarchy={hierarchy} /> :
       <List {...list} moveLabel={row => t('moveRecord') + ' ' + headline(source, row).title} onReorder={reorder}
         hierarchy={hierarchy && { ...hierarchy, canMove, rootLabel: t('moveToRoot') }} />}
