@@ -23,9 +23,10 @@ export const taskNavigation = z.strictObject({
   collapsed: z.record(z.string(), z.boolean()).optional(),
 })
 export type TaskNavigation = z.infer<typeof taskNavigation>
+export type FolderEntry = { id: string; label: string; position?: number }
 export type ListEntry = z.infer<typeof appearance> & {
   id: string; group: 'personal' | 'shared' | 'crm'; actions?: readonly string[]
-  position?: number; folder?: { id: string; label: string; position?: number }
+  position?: number; folder?: FolderEntry
 }
 type Filter = { id: string; label: string }
 
@@ -50,13 +51,13 @@ function listEntry(row: RecordRow): ListEntry {
     icon: typeof icon === 'string' ? icon : undefined, color: typeof color === 'string' ? color : undefined }
 }
 
-async function taskLists(csrfToken: string, signal: AbortSignal, schema: () => Promise<Schema>) {
+async function menuRecords(object: 'TaskList' | 'TaskFolder', csrfToken: string, signal: AbortSignal, schema: () => Promise<Schema>) {
   const rows = new Map<string, RecordRow>()
   const cursors = new Set<string>()
   let cursor: string | undefined
-  let fields = ['name', 'position', 'private', 'folder', 'icon', 'color']
+  let fields = object === 'TaskFolder' ? ['name', 'position'] : ['name', 'position', 'private', 'folder', 'icon', 'color']
   do {
-    const read = () => queryRecords('TaskList', {
+    const read = () => queryRecords(object, {
       relatedFields: fields.includes('folder') ? ['folder.position'] : undefined,
       cursor, limit: 200, fields, includeAvatar: false, includeCover: false,
     }, csrfToken, signal)
@@ -66,7 +67,7 @@ async function taskLists(csrfToken: string, signal: AbortSignal, schema: () => P
       if (cursor || !(error instanceof RecordRequestError) || ![400, 403, 422].includes(error.status)) throw error
       const available = await schema()
       const selected = fields.filter(name => available.fields[name])
-      if (selected.length === fields.length) throw error
+      if (!selected.length || selected.length === fields.length) throw error
       fields = selected
       return read()
     })
@@ -78,6 +79,24 @@ async function taskLists(csrfToken: string, signal: AbortSignal, schema: () => P
   return [...rows.values()].sort((a, b) => (position(a) ?? Infinity) - (position(b) ?? Infinity) || a.id.localeCompare(b.id))
 }
 
+export function useTaskFolders(enabled: boolean, csrfToken: string) {
+  const { i18n } = useLingui()
+  const subject = useSubject()
+  const client = useQueryClient()
+  const descriptor = schemaQuery(subject, 'TaskFolder', i18n.locale)
+  const folders = useQuery({
+    ...quiet, enabled, queryKey: ['crm', 'task-lists', subject, 'folders'],
+    queryFn: ({ signal }) => menuRecords('TaskFolder', csrfToken, signal, () => client.fetchQuery(descriptor)),
+  })
+  const rows = enabled && folders.isSuccess ? folders.data : []
+  const entries = rows.flatMap(row => {
+    const name = row.values.name
+    return typeof name === 'string' && name.trim() && row.ruleStates?.name?.visible !== false
+      ? [{ id: row.id, label: name, position: position(row) }] : []
+  })
+  return { entries, error: enabled ? folders.error : null, refetch: folders.refetch }
+}
+
 export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible = true, catalog: CatalogItem[] = [],
   overrides: TaskNavigation['crm'] = {}, inTasks = false) {
   const { i18n } = useLingui()
@@ -86,7 +105,7 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
   const descriptor = schemaQuery(subject, 'TaskList', i18n.locale)
   const result = useQuery({
     ...quiet, enabled: enabled && listsVisible, queryKey: ['crm', 'task-lists', subject],
-    queryFn: ({ signal }) => taskLists(csrfToken, signal, () => client.fetchQuery(descriptor)),
+    queryFn: ({ signal }) => menuRecords('TaskList', csrfToken, signal, () => client.fetchQuery(descriptor)),
   })
   const filters: Filter[] = enabled ? taskScopes.map(id =>
     ({ id, label: i18n._(id === 'unassigned' ? 'board.unassigned' : 'tasks.' + (id === 'week' ? 'weekFilter' : id)) })) : []

@@ -32,15 +32,11 @@ func (t *recordTx) taskFolderPlacements(args *[]any) string {
 		activeKeyPredicate("TaskList", "o") + "o." + attr("folderId") + " IS NOT NULL AND " + t.taskPlacementVisible(args)
 }
 
-func (t *recordTx) taskFolderVisibility(d metadata.RecordAccess, args *[]any) string {
-	visible := "o.id IN (SELECT " + attr("folderId") + " FROM (" + t.taskFolderPlacements(args) + ") placements)"
-	// A manager needs to select a newly created folder before attaching
-	// the first list. Never treat a folder with hidden lists as empty.
-	if d.AllowsObject("TaskFolder", "create") || d.AllowsObject("TaskFolder", "update") {
-		visible = "(" + visible + " OR (o." + attr("createdById") + "=" + addArg(args, t.actor.SubjectID) + "::uuid AND NOT EXISTS (SELECT FROM " +
-			objectTable("TaskList") + " tl WHERE tl." + attr("folderId") + "=o.id)))"
-	}
-	return visible
+func (t *recordTx) taskFolderVisibility(args *[]any) string {
+	// Only a physically empty folder is shared without a visible placement.
+	// Check all links, including those hidden by membership or field grants.
+	return "(o.id IN (SELECT " + attr("folderId") + " FROM (" + t.taskFolderPlacements(args) + ") placements)" +
+		" OR NOT EXISTS (SELECT FROM " + objectTable("TaskList") + " tl WHERE tl." + attr("folderId") + "=o.id))"
 }
 
 func taskFolderInverse(b metadata.RelationBinding) bool {

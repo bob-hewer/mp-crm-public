@@ -1598,12 +1598,12 @@ test('the task menu creates a private list, separates CRM actions and applies th
   await page.goto('/crm/tasks/week')
   const menu = page.locator('[data-shell=menu]')
   const group = (name: string) => menu.getByRole('group', { name, exact: true })
-  await expect(group('CRM').getByRole('button', { name: /Create/ })).toHaveCount(0)
+  await expect(group('CRM').getByRole('button', { name: /Add ·|Create/ })).toHaveCount(0)
   await menu.getByRole('button', { name: 'Week settings' }).click()
   const week = page.waitForRequest(req => req.url().endsWith('/tasks/query') && req.postDataJSON().weekStart === 'today')
   await page.getByRole('menuitem', { name: 'From today' }).click()
   expect((await week).postDataJSON()).toMatchObject({ scope: 'week', timeZone: expect.any(String) })
-  await expect(group('Shared').getByRole('button', { name: /Create/ })).toHaveCount(0)
+  await expect(group('Shared').getByRole('button', { name: /Add ·|Create/ })).toHaveCount(0)
   await page.getByRole('tab', { name: 'Week' }).click()
   await expect(page.getByRole('button', { name: 'From today', pressed: true })).toBeVisible()
   await page.reload()
@@ -1615,17 +1615,112 @@ test('the task menu creates a private list, separates CRM actions and applies th
   await page.reload()
   await expect(page.getByRole('button', { name: 'From the start of the week', pressed: true })).toBeVisible()
   await group('Personal').getByRole('heading').hover()
-  await group('Personal').getByRole('button', { name: 'Create personal list' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Create personal list' })
-  await dialog.getByRole('textbox', { name: 'Name' }).fill('Research')
-  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  const add = group('Personal').getByRole('button')
+  await expect(add).toHaveCount(1)
+  await expect(add).toHaveAccessibleName('Add · Personal')
+  await add.press('Enter')
+  await expect(page.getByRole('menuitem')).toHaveText(['Folder', 'List'])
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  const label = group('Personal').getByRole('textbox', { name: 'Menu label' })
+  await expect(label).toBeFocused()
+  await expect(label).toHaveValue('')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await label.fill(' Research ')
+  await label.press('Enter')
   await expect(page).toHaveURL('/crm/tasks/' + list)
+  expect(lists).toHaveLength(1)
+  await page.reload()
+  await expect(group('Personal').getByRole('button', { name: 'Research', exact: true })).toBeVisible()
   await group('Personal').getByRole('button', { name: 'List actions · Research' }).click()
   await expect(page.getByRole('menuitem', { name: 'Delete list' })).toBeVisible()
   await page.keyboard.press('Escape')
   await group('CRM').getByRole('button', { name: 'List actions · Contracts' }).click()
   await expect(page.getByRole('menuitem', { name: /Rename/ })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Delete list' })).toHaveCount(0)
+})
+
+test('the task menu creates shared entries independently, cancels empty edits and keeps the first click', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  let personalOnly = true
+  let allowFolder = true
+  const folders: RecordRow[] = []
+  const lists: RecordRow[] = []
+  const keys: string[] = []
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
+    { object: 'TaskList', navigation: false, serviceOnly: true, actions: ['read', 'create'], personalListsOnly: personalOnly },
+    { object: 'TaskFolder', navigation: false, serviceOnly: true, actions: ['read', 'create'] },
+    { object: 'Deal', navigation: true, label: 'Contracts', tasksEnabled: true, actions },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/TaskList/schema', route => route.fulfill({ json: {
+    ...shared, object: 'TaskList', fields: { name: field('name'), private: field('private', 'boolean') },
+  } }))
+  await page.route('**/api/web/records/TaskFolder/schema', route => route.fulfill({ json: {
+    ...shared, object: 'TaskFolder', fields: { name: { ...field('name'), create: allowFolder } },
+  } }))
+  await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: { items: lists } }))
+  await page.route('**/api/web/records/TaskFolder/query', route => route.fulfill({ json: { items: folders } }))
+  await page.route('**/api/web/records/TaskFolder', route => {
+    const request = route.request()
+    expect(request.postDataJSON().values).toEqual({ name: 'Planning' })
+    keys.push(request.headers()['idempotency-key'])
+    if (keys.length === 1) return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+    folders.push({ id: folder, version: 1, values: request.postDataJSON().values })
+    return route.fulfill({ status: 201, json: folders[0] })
+  })
+  await page.route('**/api/web/records/TaskList', route => {
+    const { values } = route.request().postDataJSON()
+    expect(values).toEqual({ name: 'Campaign', private: false })
+    lists.push({ id: list, version: 1, values })
+    return route.fulfill({ status: 201, json: lists[0] })
+  })
+  await page.goto('/crm/tasks/all')
+  const sidebar = page.locator('[data-shell=menu]')
+  const group = sidebar.getByRole('group', { name: 'Shared', exact: true })
+  const add = group.getByRole('button', { name: 'Add · Shared' })
+  const label = group.getByRole('textbox', { name: 'Menu label' })
+  const choose = async (kind: string) => {
+    await add.click()
+    await expect(page.getByRole('menuitem')).toHaveText([kind])
+    await page.getByRole('menuitem', { name: kind }).click()
+    await expect(label).toBeFocused()
+  }
+  await choose('Folder')
+  await label.fill('Never saved')
+  await label.press('Escape')
+  await expect(label).toHaveCount(0)
+  await choose('Folder')
+  await label.fill('   ')
+  // The target below the new row must not move away on pointer down.
+  await sidebar.getByRole('button', { name: 'Contracts', exact: true }).click({ delay: 100 })
+  await expect(page).toHaveURL('/crm/tasks/crm-Deal')
+  await expect(label).toHaveCount(0)
+  expect(keys).toHaveLength(0)
+  await choose('Folder')
+  await label.fill('Planning')
+  await label.press('Enter')
+  await expect(group.getByRole('alert')).toBeVisible()
+  await expect(label).toHaveValue('Planning')
+  await label.press('Enter')
+  await expect(group.getByRole('button', { name: 'Planning' })).toBeVisible()
+  expect(keys[0]).toBeTruthy()
+  expect(keys).toEqual([keys[0], keys[0]])
+  personalOnly = false
+  allowFolder = false
+  await page.reload()
+  await expect(group.getByRole('button', { name: 'Planning' })).toBeVisible()
+  await choose('List')
+  await label.fill('Campaign')
+  await sidebar.getByRole('button', { name: 'Today', exact: true }).click()
+  await expect(group.getByRole('button', { name: 'Campaign' })).toBeVisible()
+  await expect(page).toHaveURL('/crm/tasks/today')
+  await page.reload()
+  await expect(group.getByRole('button', { name: 'Campaign' })).toBeVisible()
+  await expect(page).toHaveURL('/crm/tasks/today')
+  expect(lists).toHaveLength(1)
 })
 
 test('the task menu keeps personal order per user, reorders writable shared lists and keeps filters and CRM sources fixed', async ({ page, iam }) => {
@@ -1787,6 +1882,7 @@ test('a private list uses real task drafts, eligible members, predecessor previe
           return send({ items: [{ id: list, version: 3, values: { name: 'Production', private: true, members: [{ id: member }] } }] })
         }
         return send({ items: [{ id: list, version: 3, values: { name: 'Production', private: true } }] })
+      case 'GET ' + path + '/TaskFolder/schema': return send({ ...shared, object: 'TaskFolder', fields: { name: field('name') } })
       case 'POST ' + path + '/TaskFolder/query': return send({ items: [{ id: folder, version: 1, values: { name: 'Art studio' } }] })
       case 'POST ' + path + '/Task/drafts':
         expect(key).toBeTruthy()
@@ -3963,7 +4059,9 @@ test('personal task folders keep an invited list on another device without chang
   await expect(button(other, 'Sound check')).toBeVisible()
   await expect(button(page, 'Sound check')).toBeVisible()
   await expect(button(page, ownerFolder)).toHaveCount(0)
-  await button(page, 'Create personal folder').click()
+  await button(page, 'Add · Personal').click()
+  await expect(page.getByRole('menuitem')).toHaveText(['Folder'])
+  await page.getByRole('menuitem', { name: 'Folder' }).click()
   const label = page.getByRole('textbox', { name: 'Menu label' })
   await label.fill('Tour')
   await label.press('Enter')
@@ -3984,10 +4082,13 @@ test('personal task folders keep an invited list on another device without chang
   await expect(button(anna, 'Tour')).toHaveCount(0)
   await button(anna, ownerFolder).click()
   await expect(button(anna, 'Sound check')).toHaveCount(0)
-  await button(anna, 'Create personal folder').click()
+  await button(anna, 'Add · Personal').click()
+  await anna.getByRole('menuitem', { name: 'Folder' }).click()
   const newFolder = anna.getByRole('textbox', { name: 'Menu label' })
   await newFolder.fill('Mixing')
-  await newFolder.press('Enter')
+  await button(anna, ownerFolder).click()
+  await expect(button(anna, 'Mixing')).toBeVisible()
+  await expect(button(anna, 'Sound check')).toBeVisible()
   await button(anna, 'Mixing').press('Shift+ArrowUp')
   await expect(personal(anna).getByRole('button', { name: /^(Studio|Mixing)$/ })).toHaveText(['Mixing', 'Studio'])
   await button(anna, 'More · Studio').click()
@@ -4038,12 +4139,18 @@ test('shared task folders use the published order and disappear with the last ac
     { id: previous, version: 1, values: { name: 'Travel', private: false, position: 2 } },
   ]
   await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: { items } }))
+  const folders = [
+    { id: folder, version: 1, values: { name: 'Studio', position: 3 } },
+    { id: task, version: 1, values: { name: 'Empty', position: 1 } },
+  ]
+  await page.route('**/api/web/records/TaskFolder/query', route => route.fulfill({ json: { items: folders } }))
   await page.goto('/crm/tasks/all')
   const group = page.locator('[data-shell=menu]').getByRole('group', { name: 'Shared', exact: true })
-  const lists = group.getByRole('button', { name: /^(Travel|Studio|Rehearsals)$/ })
-  await expect(lists).toHaveText(['Travel', 'Studio', 'Rehearsals'])
+  const lists = group.getByRole('button', { name: /^(Empty|Travel|Studio|Rehearsals)$/ })
+  await expect(lists).toHaveText(['Empty', 'Travel', 'Studio', 'Rehearsals'])
   await expect.poll(() => !!resync).toBe(true)
   items.shift()
+  folders.shift()
   resync!()
-  await expect(lists).toHaveText(['Travel'])
+  await expect(lists).toHaveText(['Empty', 'Travel'])
 })

@@ -72,7 +72,7 @@ func (t *recordTx) taskVisibility(object string, d metadata.RecordAccess, args *
 		return "TRUE"
 	}
 	if object == "TaskFolder" {
-		return t.taskFolderVisibility(d, args)
+		return t.taskFolderVisibility(args)
 	}
 	board := object == "TaskBoard" || object == "TaskStage"
 	if board && !t.hasBoardOwners() {

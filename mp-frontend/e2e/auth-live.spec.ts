@@ -218,6 +218,110 @@ async function checkDisabledOutgoingRule(page: Page, origin: string, marker: str
   expect(await unchanged.json()).toEqual(rule)
 }
 
+// Use a separate cookie jar and an invited reader on the disposable installation.
+async function taskReader(page: Page, peer: Page, token: string) {
+  const origin = new URL(baseURL).origin
+  const credentials = { login: 'reader-' + crypto.randomUUID() + '@example.com', password: crypto.randomUUID() }
+  const headers = { origin, 'x-csrf-token': token }
+  const invitation = await page.request.post('/api/web/admin/iam/invitations', {
+    headers, data: { login: credentials.login },
+  })
+  expect(invitation.status()).toBe(201)
+  const key = new URLSearchParams(new URL((await invitation.json()).url).hash.slice(1)).get('invitationKey')
+  const registered = await peer.request.post('/api/web/iam/register', {
+    headers: { origin }, data: { ...credentials, invitationKey: key },
+  })
+  expect(registered.status()).toBe(201)
+  const challenge = await peer.request.post('/api/web/iam/login/challenge', { headers: { origin } })
+  expect(challenge.status()).toBe(200)
+  const signedIn = await peer.request.post('/api/web/iam/login', {
+    headers: { origin, 'x-csrf-token': (await challenge.json()).csrfToken }, data: credentials,
+  })
+  expect(signedIn.status()).toBe(200)
+  const { subjectId } = await (await peer.request.get('/api/web/iam/auth')).json()
+  // A new account starts without roles. Give it task reading only so that
+  // folder visibility uses the built-in navigation grants.
+  const role = await page.request.post('/api/web/records/Role', { headers, data: {
+    values: { key: 'taskReader', name: 'Task reader', users: [{ id: subjectId }] },
+  } })
+  expect(role.status()).toBe(201)
+  const endpoint = '/api/web/admin/acl/roles/taskReader'
+  const { definition, revision, roleId } = await (await page.request.get(endpoint)).json()
+  definition.admin.tasks.read = true
+  const saved = await page.request.put(endpoint, { headers, data: {
+    definition, revision, policies: { Task: [{ roleId, action: 'read', scope: 'all' }] },
+  } })
+  expect(saved.status()).toBe(204)
+  await peer.goto('/crm/tasks/all')
+  await expect(peer.getByRole('button', { name: /^(Add · Personal|Добавить · Личные)$/ })).toBeVisible()
+  await expect(peer.getByRole('button', { name: /^(Add · Shared|Добавить · Общие)$/ })).toHaveCount(0)
+}
+
+async function checkTaskMenu(page: Page, marker: string) {
+  const session = await (await page.request.get('/api/web/iam/auth')).json()
+  const peer = await page.context().browser()!.newPage({ baseURL })
+  const section = (tab: Page, personal: boolean) => tab.locator('[data-shell=menu]').getByRole('group', {
+    name: personal ? /^(Personal|Личные)$/ : /^(Shared|Общие)$/,
+  })
+  const button = (tab: Page, personal: boolean, name: string) => section(tab, personal).getByRole('button', { name, exact: true })
+  async function create(tab: Page, personal: boolean, folder: boolean, name: string) {
+    const group = section(tab, personal)
+    await group.getByRole('button', { name: /^(Add|Добавить) · / }).click()
+    await tab.getByRole('menuitem', { name: folder ? /^(Folder|Папка)$/ : /^(List|Список)$/ }).click()
+    const input = group.getByRole('textbox', { name: /^(Menu label|Название в меню)$/ })
+    await expect(input).toBeFocused()
+    await input.fill(name)
+    const saved = tab.waitForResponse(personal && folder ? '**/workspace/preferences' :
+      folder ? '**/records/TaskFolder' : '**/records/TaskList')
+    await input.press('Enter')
+    const response = await saved
+    expect(response.status()).toBe(personal && folder ? 200 : 201)
+    await expect(button(tab, personal, name)).toBeVisible()
+    return response.json()
+  }
+  try {
+    await taskReader(page, peer, session.csrfToken)
+    await page.goto('/crm/tasks/all')
+    const personal = 'personal-' + marker
+    const common = 'shared-' + marker
+    const name = 'team-' + marker
+    const privateList = 'private-' + marker
+    await create(peer, true, false, privateList)
+    await create(page, true, true, personal)
+    const folder = await create(page, false, true, common)
+    await expect(button(peer, false, common)).toBeVisible()
+    const list = await create(page, false, false, name)
+    await page.reload()
+    await peer.reload()
+    await expect(button(page, true, personal)).toBeVisible()
+    await expect(button(page, false, common)).toBeVisible()
+    await expect(button(page, false, name)).toBeVisible()
+    await expect(button(peer, false, common)).toBeVisible()
+    await expect(button(peer, false, name)).toBeVisible()
+    await expect(button(peer, true, personal)).toHaveCount(0)
+    await expect(button(peer, true, privateList)).toBeVisible()
+    await expect(button(page, true, privateList)).toHaveCount(0)
+    async function update(values: object) {
+      const result = await page.request.patch('/api/web/records/TaskList/' + list.id, {
+        headers: { origin: new URL(baseURL).origin, 'x-csrf-token': session.csrfToken, 'idempotency-key': crypto.randomUUID() },
+        data: { values, version: list.version },
+      })
+      expect(result.status()).toBe(200)
+      list.version = (await result.json()).version
+    }
+    await update({ folderId: folder.id })
+    await update({ members: [{ id: session.subjectId }] })
+    await expect(button(peer, false, name)).toHaveCount(0)
+    await expect(button(peer, false, common)).toHaveCount(0)
+    await expect(button(page, false, common)).toBeVisible()
+    await update({ folderId: null })
+    await expect(button(peer, false, common)).toBeVisible()
+    await expect(button(peer, false, name)).toHaveCount(0)
+  } finally {
+    await peer.close()
+  }
+}
+
 async function checkTaskList(page: Page, name: string) {
   await page.goto('/crm/tasks/all')
   const entry = page.getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
@@ -716,6 +820,7 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
           await test.step('Standalone outgoing webhook', () => checkOutgoingEditor(page))
           await test.step('Task list preferences', () => checkTaskList(page, 'list-' + marker))
           await test.step('Task completion', () => checkTaskCompletion(page, marker))
+          await test.step('Task menu in two sessions', () => checkTaskMenu(page, marker))
           await test.step('Workflow publication', () => checkWorkflowPublication(page, marker, row.id))
         }, async () => {
           await page.goto('/')
