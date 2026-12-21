@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './iam'
-import { id, watchWorkspace } from './workspace-fixture'
+import { id, openLiveWorkspace, watchWorkspace } from './workspace-fixture'
 
 const list = '95e91ce9-57c4-4858-8ff6-a30d92759293'
 const child = 'b92ac30f-b9b4-43c9-b3f0-159831937f46'
@@ -51,7 +51,7 @@ test('keeps quick entry while a task leaves the list and rejects a late page aft
   iam.state = 'authenticated'
   const data = await taskWorkspace(page)
   const channel = await watchWorkspace(page)
-  await page.goto('/crm/tasks/' + list)
+  await openLiveWorkspace(page, '/crm/tasks/' + list)
   const menu = page.locator('[data-shell=menu]')
   const lines = page.getByRole('listitem').filter({ hasText: 'Mix single' })
   await expect(lines).toHaveCount(1)
@@ -101,7 +101,7 @@ test('a named list updates columns, Gantt and both calendars across tabs, reconn
     if (tab !== page) await iam.attach(tab)
     const data = await taskWorkspace(tab)
     const channel = await watchWorkspace(tab)
-    await tab.goto(tab === global ? '/crm/calendar' : '/crm/tasks/' + list)
+    await openLiveWorkspace(tab, tab === global ? '/crm/calendar' : '/crm/tasks/' + list)
     if (tab !== global) await tab.getByRole('tab', { name: ['Boards', 'Gantt', 'Calendar'][index], exact: true }).click()
     await expect.poll(() => channel.sessions.length).toBe(1)
     return { tab, data, channel }
@@ -166,7 +166,7 @@ test('an open task keeps the reply draft while its links, comments and subtask c
       id: child, version, text: version === 1 ? 'First cut' : 'Final cut', createdAt: '2026-03-01T10:00:00Z',
     }],
   } }))
-  await page.goto('/crm/Task/record/' + id)
+  await openLiveWorkspace(page, '/crm/Task/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   const subtasks = card.getByRole('heading').filter({ hasText: 'Subtasks' })
   await expect(subtasks).toHaveText('Subtasks1')
