@@ -4151,6 +4151,7 @@ test('related table menus save personal columns independently and preview shared
 test('pipeline columns stay inside the workspace while a record card changes width', async ({ page }) => {
   await page.setViewportSize(twoColumnViewport)
   await columnWorkspace(page)
+  await orderCardModes(page, { openBoardCard: 'panel' })
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     ...schema, pipelines: [{ key: '', label: 'Sales', field: 'stage', start: 'new', stages: steps }],
     fields: { ...fields, stage: { ...fields.stage, attributes: [{ ...fields.stage.attributes[0], operators: ['eq', 'isNull'] }] } },
@@ -5504,6 +5505,7 @@ test('card analytics table separates the reader selection from layout edits', as
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
   }
+  await expect(section.getByRole('heading', { name: title, exact: true })).toBeVisible()
   await expect(table.getByRole('cell')).toHaveText('First')
   await section.getByRole('button', { name: 'More · ' + title }).click()
   await toggleStage()
