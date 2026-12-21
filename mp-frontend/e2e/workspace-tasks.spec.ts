@@ -797,8 +797,9 @@ test('the task board inherits manual order and can return to the saved automatic
   await expect.poll(() => state.personal.revision).toBe(3)
   await expect(columns.first().getByRole('button', { name: 'Column color · Completed' })).toHaveCount(0)
   await expect(columns.first().locator('[data-lane-color]')).toHaveAttribute('style', /--color-emerald-500/)
-  await columns.first().getByRole('button', { name: 'Column settings · Completed' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Move right' })).toBeVisible()
+  await expect(columns.first().getByRole('button', { name: 'Column settings · Completed' })).toHaveCount(0)
+  await columns.first().locator('[data-board-handle]').press('Shift+ArrowRight')
+  await expect(columns.last()).toHaveAttribute('aria-label', 'Completed')
 })
 
 test('one schedule replaces saved date fields in the task list and summary board', async ({ page, iam }) => {

@@ -411,11 +411,10 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
     id: 'unplaced', label: b('unplaced'), heading: b('unplaced'), fixed: true, records: byColumn.get('unplaced') ?? [],
   })
   const start = columns.length
-  if (summary) summary.forEach((lane, index) => {
+  if (summary) summary.forEach(lane => {
     columns.push({
       id: lane.id, label: lane.label, heading: lane.label, ...laneAppearance(lane), records: lane.records,
-      ...entry(lane.label, lane.initial,
-        <ColumnMenu dark={dark} label={lane.label} commands={[]} index={index} length={summary.length} move={move} />),
+      ...entry(lane.label, lane.initial, null),
     })
   })
   stages.forEach((stage, index) => {
@@ -426,8 +425,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
       ...laneAppearance(stage),
       records: byColumn.get(stage.value) ?? [],
       ...entry(stage.label, stagePreset(stage),
-        <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(index, occupied)}
-          index={index} length={stages.length} move={busy ? undefined : move} />),
+        <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(index, occupied)} />),
     })
   })
   for (const lane of columns) {

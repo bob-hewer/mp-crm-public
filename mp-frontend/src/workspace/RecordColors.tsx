@@ -87,7 +87,7 @@ export function useColumnColors({ dark, csrfToken, schema }: Screen, field?: Fie
   })
   const keys = useMemo(() => new Set(list?.options.map(item => typeof item === 'string' ? item : objectValue(item).key)), [list])
   const editor = list && !list.readOnly && !source.isError ? {
-    keys,
+    keys, canAppend: list.options.length < 1000,
     dark, label: i18n._('board.columnColor'), pending: save.isPending, change: save.mutate,
   } : undefined
   function reload() {

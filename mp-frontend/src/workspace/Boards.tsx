@@ -1,12 +1,12 @@
 import { Button } from '@base-ui/react/button'
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
-import { IconArrowDown, IconArrowUp, IconPlus } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowUp, IconColumnInsertLeft, IconColumnInsertRight, IconGitBranch, IconPlus, IconSettings } from '@tabler/icons-react'
 import { useContext, useState, type ComponentProps, type ReactNode } from 'react'
 import type { z } from 'zod'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import { ActionMenu, type Command } from '../ui/ActionMenu'
+import { ActionMenu, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
@@ -38,10 +38,18 @@ import { quiet, type Screen, useLabels } from './runtime'
 import { useFieldDisplay } from './field-display'
 import { displayProjection, displayValues } from './display-path'
 import { useRelatedFields } from './useRelationColumns'
-import { displayKeys, label, listFields, valueFields, type CatalogItem, type Schema } from './schema'
+import { displayKeys, label, listFields, options, valueFields, type CatalogItem, type Schema } from './schema'
 import { tableMeasures, type ViewSettings } from './record-view-settings'
 import { TaskStatusBoard } from './TaskStatusBoard'
 import type { ColorPlan } from './record-colors'
+
+export type ColumnSide = 'left' | 'right'
+export type PipelineColumn = {
+  stage: string
+  editStage?: boolean
+  side?: ColumnSide
+  inserted?: (key: string) => void
+}
 
 type Props = Screen & {
   open: (id: string) => void
@@ -59,7 +67,7 @@ type Props = Screen & {
   fixedPipeline?: boolean
   editCatalog?: boolean
   updateSettings?: (patch: ViewSettings) => void
-  openLimit?: (stage?: string, editStage?: boolean) => void
+  openLimit?: (column?: PipelineColumn) => void
   decoration?: ColorPlan
 }
 
@@ -80,18 +88,20 @@ export function CreateInColumn({ dark, label, preset, create }: {
     onClick={() => { if (preset) create(preset) }} />
 }
 
-export function ColumnMenu({ dark, label, commands, index, length, move }: {
-  dark: boolean; label: string; commands: Command[]; index: number; length: number; move?: (from: number, to: number) => void
+export function insertColumnCommands(b: (key: string) => string, add: (side: ColumnSide) => void): Command[] {
+  return [
+    { id: 'left', label: b('addLeft'), icon: <IconColumnInsertLeft size={16} />, onClick: () => add('left'), separatorBefore: true },
+    { id: 'right', label: b('addRight'), icon: <IconColumnInsertRight size={16} />, onClick: () => add('right') },
+  ]
+}
+
+export function ColumnMenu({ dark, label, commands }: {
+  dark: boolean; label: string; commands: ActionMenuEntry[]
 }) {
   const { action, b } = useBoardLabels(dark)
   const title = b('columnSettings') + ' · ' + label
-  const items = [...commands]
-  if (move && length > 1) items.push(
-    { id: 'left', label: b('left'), disabled: !index, onClick: () => move(index, index - 1) },
-    { id: 'right', label: b('right'), disabled: index === length - 1, onClick: () => move(index, index + 1) },
-  )
-  return items.length ? <ActionMenu label={title} trigger={<MoreButton aria-label={title} />}
-    appearance={{ ...action, size: 'xs' }} items={items} /> : null
+  return commands.length ? <ActionMenu label={title} trigger={<MoreButton aria-label={title} />}
+    appearance={{ ...action, size: 'xs' }} items={commands} /> : null
 }
 
 function creationColumns(schema: Schema, groupBy: string, settings?: ViewSettings) {
@@ -258,7 +268,7 @@ export function Board(input: Props) {
     {!criteria || !groups.length ? <Alert dark={dark} tone="error" title={b('pipelineMissing')} /> :
       related.loading ? <ShellLoading>{t('loading')}</ShellLoading> :
       <DatasetSubscriptions csrfToken={props.csrfToken} mode={props.membersOf ? 'changes' : 'periodic'}>
-        <Columns {...props} displaySchema={related.schema} colorEditor={colors.editor} moveColumn={moveColumn} criteria={criteria}
+        <Columns {...props} all={all} displaySchema={related.schema} colorEditor={colors.editor} moveColumn={moveColumn} criteria={criteria}
           key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
       </DatasetSubscriptions>}
   </FieldSet>
@@ -297,7 +307,7 @@ export function useBoardTotal(schema: Schema, selected: ViewSettings['boardTotal
 }
 
 function Columns(props: Props & {
-  groupBy: string; groups: Lane[]; extra: string[]; moveColumn?: (from: number, to: number) => void
+  groupBy: string; groups: Lane[]; all: Lane[]; extra: string[]; moveColumn?: (from: number, to: number) => void
   displaySchema: Schema
   colorEditor?: ColumnColorEditor
 }) {
@@ -358,7 +368,10 @@ function Columns(props: Props & {
   const previewCard = (row: RecordRow, group: Lane, values?: RecordValues) =>
     ({ ...row, values: { ...row.values, ...values, [groupBy]: group.value } })
   const taskStatus = schema.object === 'Task' && groupBy === 'status'
-  const pipelineStages = new Set(schema.pipelines?.flatMap(graph => graph.field === groupBy ? graph.stages : []))
+  const pipeline = props.fixedPipeline || props.options?.boardPipeline ? schema.pipelines?.find(graph =>
+    graph.field === groupBy && graph.key === (props.options?.boardPipeline ?? '')) : undefined
+  const available = pipeline && pipeline.stages.length < 200 && (props.colorEditor?.canAppend ||
+    options(schema.fields[groupBy]).some(item => item.active && !pipeline.stages.includes(item.key)))
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
     const records = [...first.items]
@@ -376,12 +389,19 @@ function Columns(props: Props & {
     const stage = group.value
     const preset = (props.createInLane || props.quickEntry) && props.item?.actions.includes('create') &&
       boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
-    const pipeline = stage !== null && pipelineStages.has(stage)
     const appearance = laneAppearance(group, props.colorEditor)
     const commands: Command[] = []
-    if (props.openLimit && typeof stage === 'string' && group.active && pipeline) {
-      commands.push({ id: 'settings', label: b('columnSettings'), onClick: () => props.openLimit?.(stage) })
-      commands.push({ id: 'stage', label: b('stageSettings'), onClick: () => props.openLimit?.(stage, true) })
+    function inserted(side: ColumnSide, key: string) {
+      if (!props.options?.laneOrder?.length) return
+      const laneOrder = props.all.map(item => item.value)
+      laneOrder.splice(props.all.indexOf(group) + Number(side === 'right'), 0, key)
+      props.updateSettings?.({ groupBy, laneOrder })
+    }
+    if (props.openLimit && typeof stage === 'string' && group.active && pipeline?.stages.includes(stage)) {
+      commands.push({ id: 'settings', label: b('columnSettings'), icon: <IconSettings size={16} />, onClick: () => props.openLimit?.({ stage }) })
+      commands.push({ id: 'stage', label: b('stageSettings'), icon: <IconGitBranch size={16} />, onClick: () => props.openLimit?.({ stage, editStage: true }) })
+      if (available) commands.push(...insertColumnCommands(b, side =>
+        props.openLimit?.({ stage, editStage: true, side, inserted: key => inserted(side, key) })))
     }
     return {
       id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,
@@ -390,8 +410,7 @@ function Columns(props: Props & {
       actions: <>
         {props.createInLane && props.item?.actions.includes('create') &&
           <CreateInColumn dark={dark} label={group.label} preset={preset || undefined} create={props.createInLane} />}
-        <ColumnMenu dark={dark} label={group.label} commands={commands} index={index} length={groups.length}
-          move={move.isPending ? undefined : props.moveColumn} />
+        <ColumnMenu dark={dark} label={group.label} commands={commands} />
       </>,
       onEndReached: page && !page.pending && !page.error && !move.isPending ? page.load : undefined,
       footer: page?.error && !page.pending && <LoadError inline error={page.error} dark={dark} reload={page.load} />,
