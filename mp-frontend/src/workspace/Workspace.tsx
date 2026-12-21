@@ -445,7 +445,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     createLabel={category ? planning('newResource') : t('new')}
     onCreate={() => startCreate()} /> : undefined
   const screen = { dark, csrfToken }
-  const global = useWorkspaceSearch({ ...screen, items, requestLeave: leaveCard,
+  const global = useWorkspaceSearch({ ...screen, items, requestLeave: leaveCard, aclRevision: preferences.read.data?.aclRevision,
     settings: { groups: settingsGroups, defaults: preferences.read.data?.canManage === true, email: !!profile?.email,
       theme: appearance.snapshot && (appearance.snapshot.canManage ? 'shared' : 'personal'),
       open: path => path ? leaveCard(() => visit(path)) : showAccounts(true) } })
@@ -489,7 +489,7 @@ function WorkspaceContent({ session, appearance }: Props) {
           content: close => <AccountMenu account={account} appearance={appearance} close={close}
             onSignOut={() => leaveCard(() => account.logout.mutate())} /> },
       }}>
-      <h1 className="sr-only" aria-current="page">{pageTitle}</h1>
+      {object !== 'search' && <h1 className="sr-only" aria-current="page">{pageTitle}</h1>}
       {object !== 'general' && object !== 'preferences' && object !== 'notifications' &&
         <PreferenceFeedback dark={dark} locale={locale} theme={appearance.autosave} />}
       {inTasks && taskNavigation.content}
@@ -523,6 +523,7 @@ function WorkspaceContent({ session, appearance }: Props) {
             <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
             !result.data || (!object && preferences.read.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
             !object && home ? <Navigate replace to={'/crm/' + home + search + hash} /> :
+            object === 'search' && !section ? global.results ?? <Navigate replace to="/crm" /> :
             current && !trash && section === 'trash' ? <Navigate replace to={'/crm/trash/' + current.object + search + hash} /> :
             trash && !section ? <TrashOverview dark={dark} items={trashItems} labels={labels} /> :
             object === 'dashboard' && crmEnabled ?

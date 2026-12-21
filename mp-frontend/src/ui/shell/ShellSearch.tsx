@@ -87,9 +87,15 @@ export function SearchDialog({ dark, locale, title, close, actions, children }: 
   </Modal>
 }
 
-export function useSearchInput(sidebar: boolean) {
-  const [query, setQuery] = useState('')
+export function useSearchInput(sidebar: boolean, initial?: string) {
+  const [query, setQuery] = useState(initial ?? '')
   const [open, setOpen] = useState(false)
+  useLayoutEffect(() => {
+    if (initial !== undefined) {
+      setQuery(initial)
+      setOpen(false)
+    }
+  }, [initial])
   return { query, setQuery, popup: sidebar ? { open, setOpen } : undefined }
 }
 
@@ -104,13 +110,13 @@ export function ShellSearch({ close, ...props }: Props<SearchRecord> & { close?:
 
 // Each consumer supplies its own matches. Never filter a server response a second time.
 export function SearchCombobox<Row extends Match>({
-  locale, dark, records, objectLabel, onSelect, onAll, query, setQuery, empty, note, pendingLabel, placeholder, settings, popup,
+  locale, dark, records, objectLabel, onSelect, onAll, query, setQuery, empty, total, pendingLabel, placeholder, settings, popup,
 }: Props<Row> & ReturnType<typeof useSearchInput> & {
   settings?: { label: string; matches: SettingMatch[]; select: (setting: SettingMatch) => void }
   placeholder?: string
   empty?: ReactNode
   pendingLabel?: string
-  note?: string
+  total?: number
 }) {
   const t = useMemo(() => searchLabels(locale), [locale])
   const appearance = { ...defaultAppearance, dark, size: popup ? 'sm' : 'md', fontSize: popup ? 'sm' : 'md' } as const
@@ -120,7 +126,7 @@ export function SearchCombobox<Row extends Match>({
   // Base UI tracks the highlighted index. If the user has already reached a
   // setting, append the server response without displacing that choice.
   const [settingsFirst, setSettingsFirst] = useState(false)
-  const count = records.length + (settings?.matches.length ?? 0)
+  const count = (total ?? records.length) + (settings?.matches.length ?? 0)
   const { rows, parameters, all, choices } = useMemo(() => {
     const reserved = Math.min(2, settings?.matches.length ?? 0)
     const rows = records.slice(0, 10 - reserved)
@@ -144,7 +150,6 @@ export function SearchCombobox<Row extends Match>({
   const suggestions = <div className="@container flex min-h-0 flex-col wrap-anywhere">
     <Combobox.Empty className={pendingLabel && !popup ? 'sr-only' : 'not-empty:p-2 text-sm text-muted'}>{pendingLabel ?? empty ?? t('empty')}</Combobox.Empty>
     {count > 0 && empty}
-    <Combobox.Status className="not-empty:p-2 text-sm text-muted">{note}</Combobox.Status>
     <Combobox.List aria-label={t('search')} className="min-h-0 divide-y divide-divider overflow-auto overscroll-contain [--color-elevated:var(--shell-search-highlight)]">
       {settingsFirst && group}
       {rows.map(item =>

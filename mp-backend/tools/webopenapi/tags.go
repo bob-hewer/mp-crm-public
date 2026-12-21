@@ -2,6 +2,7 @@ package main
 
 import (
 	"maps"
+	"math"
 
 	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/records"
@@ -12,11 +13,22 @@ func extendTagSchemas(s map[string]obj) {
 		return obj{"type": "object", "properties": properties, "required": required, "additionalProperties": false}
 	}
 	key := ref("OptionKey")
-	// Both searches paginate identically. The browser sends the internal key.
+	// Browser tag searches use the internal key. Ungrouped results retain cursor pagination.
 	search := maps.Clone(s["PublicTagSearch"]["properties"].(obj))
 	search["tag"] = key
 	search["cursor"] = obj{"type": "string", "minLength": 1, "description": "Continue a previous exact tag search with the same tag and image options."}
 	s["TagSearch"] = object(search, "tag")
+	fields := maps.Clone(s["RecordSearch"]["properties"].(obj))
+	fields["tag"] = key
+	fields["group"] = obj{"type": "string", "enum": []string{"all", "records", "tasks"}, "description": "Request exact counts and a page of combined suggestions, non-task records or tasks."}
+	fields["object"] = obj{"type": "string", "pattern": "^[A-Z][A-Za-z0-9]{0,127}$", "not": obj{"const": "Task"}}
+	fields["offset"] = obj{"type": "integer", "minimum": 0, "maximum": math.MaxInt32, "default": 0}
+	grouped := object(fields, "group")
+	grouped["oneOf"] = []any{obj{"required": []string{"search"}}, obj{"required": []string{"tag"}}}
+	grouped["dependentSchemas"] = obj{"object": obj{"properties": obj{"group": obj{"const": "records"}}}}
+	s["GroupedSearch"] = grouped
+	count := obj{"type": "integer", "minimum": 0}
+	s["SearchPage"]["properties"].(obj)["totals"] = object(obj{"records": count, "tasks": count}, "records", "tasks")
 	color := obj{"oneOf": []any{
 		obj{"type": "string", "enum": []string{"primary", "secondary", "neutral", "red", "orange", "amber", "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue", "indigo", "violet", "purple", "fuchsia", "pink", "rose"}},
 		obj{"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},

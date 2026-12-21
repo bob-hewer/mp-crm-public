@@ -16,7 +16,7 @@ import { textClasses } from '../typography'
 import { compactPageSize, TablePagination, tablePageSize, type Pagination } from './TablePagination'
 import { useRowClick } from './record-row'
 import { useColumnResize } from './table-resize'
-import { useTableWindow, type VirtualTable } from './table-window'
+import { useTableScroll, useTableWindow, type VirtualTable } from './table-window'
 
 export type { VirtualTable, TableWindow } from './table-window'
 
@@ -167,6 +167,8 @@ export function RecordTable<T extends object>({
   useLayoutEffect(() => {
     if ((local || !viewport) && view.viewport.current) view.viewport.current.scrollTop = 0
   }, [page.offset, size, pagination?.size, criteria])
+  useTableScroll(view.viewport, rows.length > 0, virtual?.scroll ?? pagination?.scroll, virtual?.criteria ?? criteria,
+    virtual ? virtual.pageOnly ? virtual.offset : undefined : page.offset)
   const hint = useId()
   const { locale: fieldLocale } = useFieldPresentation()
   const locale = pagination?.locale ?? fieldLocale
