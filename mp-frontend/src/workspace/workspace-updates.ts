@@ -1,4 +1,4 @@
-import { useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { onlineManager, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useEffectEvent } from 'react'
 import { z } from 'zod'
 import type { BrowserSession } from '../iam'
@@ -107,7 +107,7 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
           if (socket !== current) return
           reconnect()
           // During an HTTP upgrade failure there is no revoked frame.
-          if (navigator.onLine && failures === 1) void client.invalidateQueries({ queryKey: auth })
+          if (onlineManager.isOnline() && failures === 1) void client.invalidateQueries({ queryKey: auth })
         }
       } catch { reconnect() }
     }
@@ -121,7 +121,7 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
       theme()
     }
     function resume(event?: Event) {
-      if (document.hidden || !navigator.onLine) return
+      if (document.hidden || !onlineManager.isOnline()) return
       const slept = Date.now() - checked > 30000
       checked = Date.now()
       recheck()
@@ -131,7 +131,7 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
       if (event.persisted) resume(event)
     }
     const clock = setInterval(() => {
-      if (document.hidden || !navigator.onLine) return
+      if (document.hidden || !onlineManager.isOnline()) return
       const now = Date.now()
       if (now - checked > 30000) resume()
       // A full connection pool must not leave a tab on old permissions.
@@ -139,7 +139,9 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
       checked = now
     }, 15000)
     document.addEventListener('visibilitychange', resume)
-    window.addEventListener('online', resume)
+    // A loopback CRM can be reachable even when navigator.onLine starts
+    // false. Use the same offline and recovery events as workspace reads.
+    const unsubscribe = onlineManager.subscribe(online => { if (online) resume() })
     window.addEventListener('pageshow', restore)
     connect()
     return () => {
@@ -147,7 +149,7 @@ export function useWorkspaceUpdates({ csrfToken, subjectId }: BrowserSession, en
       close()
       clearInterval(clock)
       document.removeEventListener('visibilitychange', resume)
-      window.removeEventListener('online', resume)
+      unsubscribe()
       window.removeEventListener('pageshow', restore)
     }
   }, [client, csrfToken, subjectId, enabled])
