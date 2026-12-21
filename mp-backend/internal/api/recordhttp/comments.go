@@ -63,12 +63,13 @@ func (h *Handler) comments(w http.ResponseWriter, r *http.Request, p iam.Princip
 		comment, err := repo.PostComment(r.Context(), p, ref, in)
 		return Result{http.StatusCreated, comment}, err
 	}
-	limit, valid := number(q, "limit", 50, 1, records.MaxCollaborationPage)
-	if !valid || !onlyQuery(q, "limit", "before") || !emptyBody(r) ||
+	limit, valid := paginationInt(q, "limit", 50)
+	if !valid || limit < 1 || limit > records.MaxCollaborationPage ||
+		!onlyQuery(q, "limit", "before") || !emptyBody(r) ||
 		q.Has("before") && (len(q["before"]) != 1 || q.Get("before") == "") {
 		return Result{}, records.ErrInvalid
 	}
-	page, err := repo.Comments(r.Context(), p, ref, q.Get("before"), int(limit))
+	page, err := repo.Comments(r.Context(), p, ref, q.Get("before"), limit)
 	return Result{http.StatusOK, page}, err
 }
 
