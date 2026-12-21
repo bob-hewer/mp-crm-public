@@ -59,6 +59,14 @@ func TestTaskQueryWebContract(t *testing.T) {
 			t.Error("task query flag must be opt-in", flag, query)
 		}
 	}
+	for _, key := range []string{"groupBy", "column"} {
+		if query["properties"].(obj)[key] == nil || slices.Contains(query["required"].([]string), key) {
+			t.Errorf("missing optional task board selector %s", key)
+		}
+	}
+	if page["properties"].(obj)["columns"] == nil || page["properties"].(obj)["acl"] == nil {
+		t.Error("missing column counts, continuations or access revision")
+	}
 	total := page["properties"].(obj)["total"].(obj)
 	if total["type"] != "integer" || total["minimum"] != 0 || slices.Contains(page["required"].([]string), "total") {
 		t.Error("task total must be optional and permit zero", page)

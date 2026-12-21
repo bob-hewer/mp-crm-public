@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { RecordRow } from '../src/records'
 import { expect, test } from './iam'
-import { columnWorkspace, expectListFit } from './workspace-fixture'
+import { columnWorkspace, expectListFit, watchWorkspace } from './workspace-fixture'
 import { expectBoardFit } from './board-layout'
 
 const task = 'ede08886-c59e-434d-bf36-30bf12e06c07'
@@ -1043,39 +1043,116 @@ test('task List continues through short pages, keeps rows on failure and retries
   expect(offsets).toEqual([0, 2, 52, 52, 102, 152, 202])
 })
 
-test('task board pagination stays reachable and releases its space after the final page', async ({ page, iam }) => {
+test('task board pages continue one column, retry and preserve the neighbouring viewport on live updates', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
+    aclRevision: 1, adminActions: { tasks: ['read'] }, workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
     personal: { revision: 1, values: { taskViews: { mine: ['board'] } } },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
-    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read', 'update'] },
   ] } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
-  const tasks = Array.from({ length: 51 }, (_, index) => ({
+  const tasks = Array.from({ length: 235 }, (_, index) => ({
     id: index.toString().padStart(8, '0') + task.slice(8), version: 1,
-    values: { name: 'Task ' + (index + 1), status: index === 50 ? 'completed' : 'open' },
+    values: { name: 'Task ' + (index + 1), status: index < 200 ? 'open' : 'completed' },
   }))
+  const channel = await watchWorkspace(page, (socket, body) => {
+    const row = tasks.find(item => item.id === body.id)
+    if (row) socket.send(JSON.stringify({ type: 'ready', selection: 1, cursor: 1,
+      page: { items: [row], order: [row.id], total: 1, nextCursor: '' } }))
+  })
+  await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/Task/*/pipeline', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Task/layouts/compact', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/tasks/contexts', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: tasks.filter(row => route.request().postDataJSON().ids.includes(row.id))
+      .map(({ id, version }) => ({ id, version, actions: ['read', 'update'] })),
+  } }))
+  const requests: string[] = []
+  let fail = true
+  let refreshError = 0
+  let revision = 1
   await page.route('**/api/web/tasks/query', route => {
-    const { offset = 0, limit } = route.request().postDataJSON()
-    const end = offset + limit
-    return route.fulfill({ json: { items: tasks.slice(offset, end), ...end < tasks.length && { nextOffset: end } } })
+    const { scope, column, offset = 0, limit, groupBy } = route.request().postDataJSON()
+    if (scope === 'subtree') return route.fulfill({ json: { items: [], total: 0 } })
+    expect(scope).toBe('mine')
+    if (!groupBy) return route.fulfill({ json: { items: tasks.slice(0, limit), nextOffset: limit } })
+    expect(groupBy).toBe('status')
+    expect(limit).toBe(30)
+    if (refreshError && !column) return route.fulfill({ status: refreshError })
+    if (column) {
+      requests.push(column + ':' + offset)
+      if (fail) {
+        fail = false
+        return route.fulfill({ status: 503 })
+      }
+    }
+    const items: RecordRow[] = []
+    const columns = (column ? [column] : ['open', 'completed']).map(id => {
+      const rows = tasks.filter(row => row.values.status === id)
+      const end = offset + limit
+      items.push(...rows.slice(offset, end))
+      return { id, revision: String(revision), total: rows.length, ...end < rows.length && { nextOffset: end } }
+    })
+    return route.fulfill({ json: { items, columns, acl: 1 } })
   })
   await page.goto('/crm/tasks/mine')
   await page.getByRole('tab', { name: 'Boards', exact: true }).click()
   const panel = page.getByRole('tabpanel')
   const board = panel.getByRole('region', { name: 'Kanban', exact: true })
-  const more = panel.getByRole('button', { name: 'Load more' })
-  await expect(more).toBeInViewport({ ratio: 1 })
-  const height = (await board.boundingBox())!.height
-  await more.click()
-  await expect(board.getByRole('button', { name: 'Task 51' })).toBeInViewport()
-  await expect(more).toHaveCount(0)
-  expect((await board.boundingBox())!.height).toBeGreaterThan(height)
+  const open = panel.locator('[data-column="open"]')
+  const done = panel.locator('[data-column="completed"]')
+  const view = (lane: Locator) => lane.locator('[data-items]').locator('..')
+  const scroll = (lane: Locator) => view(lane).evaluate(el => el.scrollTop)
+  await expect(open.locator('header')).toContainText('Open200')
+  await expect(done.locator('header')).toContainText('Completed35')
+  await expect(panel.getByRole('button', { name: 'Load more' })).toHaveCount(0)
   await expectBoardFit(panel)
+  await view(done).evaluate(el => { el.scrollTop = 350 })
+  await expect.poll(() => scroll(done)).toBeGreaterThan(200)
+  const neighbour = await scroll(done)
+  await view(open).evaluate(el => { el.scrollTop = el.scrollHeight })
+  const retry = open.getByRole('button', { name: /Refresh/ })
+  await expect(retry).toBeVisible()
+  await expect(open.locator('header')).toContainText('Open200')
+  expect(requests).toEqual(['open:30'])
+  await retry.click()
+  await expect(open.getByText('Task 31', { exact: true })).toHaveCount(1)
+  await expect(retry).toHaveCount(0)
+  expect(requests).toEqual(['open:30', 'open:30'])
+  expect(await scroll(done)).toBe(neighbour)
+  revision++
+  tasks[0].values.status = 'completed'
+  channel.notify('tasks')
+  await expect(done.locator('header')).toContainText('Completed36')
+  await expect(open.locator('header')).toContainText('Open199')
+  await expect(open.getByText('Task 31', { exact: true })).toHaveCount(1)
+  await expect.poll(() => scroll(open)).toBeGreaterThan(500)
+  await expect.poll(() => scroll(done)).toBeGreaterThanOrEqual(neighbour)
+  const readingPosition = await scroll(done)
+  await open.getByRole('button', { name: 'Task 31', exact: true }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  await expect(card.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Task 31')
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(card).toHaveCount(0)
+  expect(await scroll(done)).toBe(readingPosition)
+  await expect(open.getByText('Task 31', { exact: true })).toBeInViewport()
   await page.setViewportSize({ width: 1650, height: 900 })
   expect((await board.boundingBox())!.width).toBeGreaterThan(960)
+  refreshError = 503
+  channel.notify('tasks')
+  const refresh = panel.getByRole('button', { name: /Refresh/ })
+  await expect(refresh).toBeVisible()
+  await expect(open.getByText('Task 31', { exact: true })).toBeInViewport()
+  refreshError = 0
+  await refresh.click()
+  await expect(refresh).toHaveCount(0)
+  await expect(open.getByText('Task 31', { exact: true })).toBeInViewport()
+  refreshError = 403
+  channel.notify('tasks')
+  await expect(board).toHaveCount(0)
 })
 
 test('a board drop keeps the original position until the required result and status are saved together', async ({ page, iam }) => {
@@ -1142,6 +1219,76 @@ test('a board drop keeps the original position until the required result and sta
   await expect(target.locator('[data-record]').last()).toContainText('Print')
   await expect(source).not.toContainText('Print')
   expect(commands).toEqual(['preview', 'apply'])
+})
+
+test('a keyboard drop at a loading boundary saves the position between both neighbours with the result', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...schema.fields, position: field('position', 'integer') },
+  } }))
+  const source = { id: task, version: 3, values: { name: 'Print', status: 'open', position: 900 },
+    ruleStates: { status: { requiresOutcome: true } } }
+  const items = [source, ...Array.from({ length: 31 }, (_, index) => ({
+    id: index.toString().padStart(8, '0') + task.slice(8), version: 1,
+    values: { name: 'Issue ' + (index + 1), status: 'completed', position: (index + 1) * 10 },
+  }))]
+  let resume!: () => void
+  const slow = new Promise<void>(resolve => { resume = resolve })
+  await page.route('**/api/web/tasks/query', async route => {
+    const { column, offset, groupBy, limit } = route.request().postDataJSON()
+    if (!groupBy) return route.fulfill({ json: { items } })
+    if (column) {
+      expect(column).toBe('completed')
+      expect(offset).toBe(30)
+      await slow
+    }
+    const pageRows: RecordRow[] = []
+    const columns = (column ? [column] : ['open', 'completed']).map(id => {
+      const rows = items.filter(row => row.values.status === id).sort((a, b) => a.values.position - b.values.position)
+      const end = offset + limit
+      pageRows.push(...rows.slice(offset, end))
+      return { id, total: rows.length, revision: String(source.version), ...end < rows.length && { nextOffset: end } }
+    })
+    return route.fulfill({ json: { items: pageRows, columns, acl: 1 } })
+  })
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: items.filter(row => route.request().postDataJSON().ids.includes(row.id))
+      .map(({ id, version }) => ({ id, version, actions })),
+  } }))
+  const commands: unknown[] = []
+  await page.route('**/api/web/tasks/{preview,apply}', route => {
+    const body = route.request().postDataJSON()
+    commands.push(body)
+    const saved = { ...source, version: 4, values: { ...source.values, ...body.changes[0].values } }
+    if (route.request().url().endsWith('/apply')) Object.assign(source, saved)
+    return route.fulfill({ json: { items: [saved] } })
+  })
+  await page.goto('/crm/tasks/mine')
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  const done = page.locator('[data-column="completed"]')
+  const next = page.waitForRequest(request => request.url().endsWith('/tasks/query') && request.postDataJSON().column === 'completed')
+  await done.locator('[data-items]').locator('..').evaluate(element => { element.scrollTop = element.scrollHeight })
+  await next
+  const print = page.getByRole('group', { name: /Move.*Print/ })
+  await print.press('Space')
+  await expect(print).toHaveAttribute('aria-grabbed', 'true')
+  await page.keyboard.press('ArrowRight')
+  await expect(done.getByText('Print')).toBeInViewport()
+  for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowDown')
+  await expect(done.getByRole('heading', { level: 3 }).last()).toHaveText('Print')
+  await page.keyboard.press('Space')
+  await expect(done.locator('[data-record="' + task + '"]')).toHaveCount(0)
+  resume()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Result' }).fill('Printed')
+  await dialog.getByRole('button', { name: 'Apply changes' }).click()
+  const plan = { changes: [{ id: task, version: 3, values: { status: 'completed', position: 305, outcome: 'Printed' } }] }
+  await expect.poll(() => commands).toEqual([plan, plan])
+  await expect(done.locator('header')).toContainText('Completed32')
+  await expect(done.getByRole('heading', { level: 3 })).toContainText([/^Issue 30$/, /^Print$/, /^Issue 31$/])
 })
 
 test('a task board owns its named columns, order, quick entry and terminal moves', async ({ page, iam }) => {
