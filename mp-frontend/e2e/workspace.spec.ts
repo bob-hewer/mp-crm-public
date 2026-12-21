@@ -1775,7 +1775,7 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   const mutations: string[] = []
   await page.route('**/api/web/tasks/{preview,apply}', route => {
     const action = new URL(route.request().url()).pathname.split('/').at(-1)!
-    const current = mutations.length === 0 ? created : root
+    const current = mutations.length < 2 ? created : root
     mutations.push(action)
     expect(route.request().postDataJSON()).toEqual({ changes: [{ id: current.id, version: current.version, values: { status: 'completed' } }] })
     const next = { ...current, version: current.version + 1, values: { ...current.values, status: 'completed' } }
@@ -1827,13 +1827,13 @@ test('quick entry in a CRM card retries with the same task draft and refreshes t
   await complete.click()
   await expect(panel.getByRole('checkbox', { name: 'Reopen task · Follow up' })).toBeChecked()
   await expect(panel.getByRole('checkbox', { name: 'Reopen task · Follow up' })).toBeEnabled()
-  expect(mutations).toEqual(['apply'])
+  expect(mutations).toEqual(['preview', 'apply'])
   await expect(timing.getByRole('checkbox', { name: 'Complete task' })).not.toBeChecked()
   await timing.getByRole('checkbox', { name: 'Complete task' }).click()
   const reopen = timing.getByRole('checkbox', { name: 'Reopen task' })
   await expect(reopen).toBeChecked()
   await expect(reopen).toBeEnabled()
-  expect(mutations).toEqual(['apply', 'apply'])
+  expect(mutations).toEqual(['preview', 'apply', 'preview', 'apply'])
   expect(root.version).toBe(5)
   await page.route('**/api/web/tasks/apply', route => {
     expect(route.request().postDataJSON()).toEqual({ changes: [{ id: root.id, version: root.version, values: { status: 'open' } }] })

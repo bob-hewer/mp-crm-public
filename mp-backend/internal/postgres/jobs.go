@@ -80,6 +80,9 @@ const jobSerialSchema = `ALTER TABLE mpcrm_jobs.jobs ADD COLUMN serial_key text;
  INSERT INTO mpcrm_jobs.queues(group_id) SELECT 'webhooks'
  WHERE (SELECT count(*) FROM mpcrm_jobs.queues WHERE group_id='webhooks')=1;`
 
+const jobContinuationIndex = `CREATE INDEX jobs_serial_waiting ON mpcrm_jobs.jobs(group_id,serial_key)
+ WHERE state='queued' AND serial_key IS NOT NULL AND checkpoint IS NOT NULL;`
+
 const maxRowFailureJSON = 8 << 10
 
 type JobRepository struct {
@@ -133,7 +136,7 @@ func (s *Service) openJobs(ctx context.Context, migrate bool) (*JobRepository, e
 		if !migrate {
 			return ErrServiceMigrationRequired
 		}
-		if _, err := tx.Exec(ctx, jobSchema+jobHistorySchema+jobFailureSchema+jobSerialSchema); err != nil {
+		if _, err := tx.Exec(ctx, jobSchema+jobHistorySchema+jobFailureSchema+jobSerialSchema+jobContinuationIndex); err != nil {
 			return err
 		}
 		var now time.Time
@@ -160,7 +163,7 @@ func checkJobSchema(ctx context.Context, tx pgx.Tx, migrate bool) error {
  FROM mpcrm_jobs.groups g,mpcrm_jobs.queues q,mpcrm_jobs.jobs j,mpcrm_jobs.schedules s,mpcrm_jobs.results r,mpcrm_jobs.import_pages i LIMIT 0`); err != nil {
 		return err
 	}
-	var missingQueue, lifecycle, legacyLifecycle, history, rowFailure, retainedKeys, dedup, legacyDedup, serialKeys, twoWebhookQueues bool
+	var missingQueue, lifecycle, legacyLifecycle, history, rowFailure, retainedKeys, dedup, legacyDedup, serialKeys, twoWebhookQueues, continuations bool
 	if err := tx.QueryRow(ctx, `SELECT
  EXISTS(SELECT FROM (VALUES`+requiredJobGroups+`) AS expected(id)
     WHERE NOT EXISTS (SELECT FROM mpcrm_jobs.groups g JOIN mpcrm_jobs.queues q ON q.group_id=g.id WHERE g.id=expected.id)),
@@ -168,9 +171,10 @@ func checkJobSchema(ctx context.Context, tx pgx.Tx, migrate bool) error {
  EXISTS(SELECT FROM pg_constraint WHERE conrelid='mpcrm_jobs.jobs'::regclass AND conname='jobs_state_check'),
  bool_or(attname='schedule_id'),bool_or(attname='row_failure'),bool_or(attname='retain_key'),
  to_regclass('mpcrm_jobs.jobs_dedup') IS NOT NULL, to_regclass('mpcrm_jobs.jobs_active_dedup') IS NOT NULL,
- bool_or(attname='serial_key'), (SELECT count(*)>=2 FROM mpcrm_jobs.queues WHERE group_id='webhooks')
+ bool_or(attname='serial_key'), (SELECT count(*)>=2 FROM mpcrm_jobs.queues WHERE group_id='webhooks'),
+ to_regclass('mpcrm_jobs.jobs_serial_waiting') IS NOT NULL
  FROM pg_attribute WHERE attrelid='mpcrm_jobs.jobs'::regclass AND NOT attisdropped`).Scan(
-		&missingQueue, &lifecycle, &legacyLifecycle, &history, &rowFailure, &retainedKeys, &dedup, &legacyDedup, &serialKeys, &twoWebhookQueues); err != nil {
+		&missingQueue, &lifecycle, &legacyLifecycle, &history, &rowFailure, &retainedKeys, &dedup, &legacyDedup, &serialKeys, &twoWebhookQueues, &continuations); err != nil {
 		return err
 	}
 	// A previous installation had the generated state constraint name and
@@ -187,6 +191,7 @@ func checkJobSchema(ctx context.Context, tx pgx.Tx, migrate bool) error {
 		{rowFailure, jobFailureSchema},
 		{retainedKeys, jobKeyUpgrade},
 		{serialKeys, jobSerialSchema},
+		{continuations, jobContinuationIndex},
 	} {
 		if step.present {
 			continue

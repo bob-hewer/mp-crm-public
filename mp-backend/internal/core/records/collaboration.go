@@ -127,28 +127,31 @@ type Favorite struct {
 type NotificationCategory string
 
 const (
-	Mention        NotificationCategory = "mention"
-	Reply          NotificationCategory = "reply"
-	FavoriteChange NotificationCategory = "favorite"
-	TaskAssignment NotificationCategory = "task_assignment"
-	TaskReminder   NotificationCategory = "task_reminder"
-	TaskDigest     NotificationCategory = "task_digest"
+	Mention         NotificationCategory = "mention"
+	Reply           NotificationCategory = "reply"
+	FavoriteChange  NotificationCategory = "favorite"
+	TaskAssignment  NotificationCategory = "task_assignment"
+	TaskReminder    NotificationCategory = "task_reminder"
+	TaskDigest      NotificationCategory = "task_digest"
+	WebhookDisabled NotificationCategory = "webhook_disabled"
 )
 
 func (category NotificationCategory) Valid() bool {
-	return category == Mention || category == Reply || category == FavoriteChange || category == TaskAssignment || category == TaskReminder || category == TaskDigest
+	return category == Mention || category == Reply || category == FavoriteChange || category == TaskAssignment || category == TaskReminder || category == TaskDigest || category == WebhookDisabled
 }
 
-// The inbox contains references only. The client must resolve a reference
-// through the corresponding authorized card, comment or history read.
+// Record notices contain references only. An administrator alert instead
+// identifies the disabled webhook with its current, authorized label.
 type Notification struct {
-	ID        string               `json:"id"`
-	Object    string               `json:"object"`
-	RecordID  string               `json:"recordId"`
-	CommentID string               `json:"commentId,omitempty"`
-	Category  NotificationCategory `json:"category"`
-	CreatedAt time.Time            `json:"createdAt"`
-	ReadAt    *time.Time           `json:"readAt,omitempty"`
+	ID           string               `json:"id"`
+	Object       string               `json:"object,omitempty"`
+	RecordID     string               `json:"recordId,omitempty"`
+	WebhookID    string               `json:"webhookId,omitempty"`
+	WebhookLabel string               `json:"webhookLabel,omitempty"`
+	CommentID    string               `json:"commentId,omitempty"`
+	Category     NotificationCategory `json:"category"`
+	CreatedAt    time.Time            `json:"createdAt"`
+	ReadAt       *time.Time           `json:"readAt,omitempty"`
 }
 
 type CollaborationPage[T any] struct {

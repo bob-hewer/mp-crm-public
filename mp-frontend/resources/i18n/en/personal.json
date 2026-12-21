@@ -18,6 +18,7 @@
   "favorite": "Favorite updates",
   "task_assignment": "Task assignments",
   "task_reminder": "Task reminders",
+  "webhook_disabled": "Webhook disabled",
   "task_digest": "Task summaries",
   "read": "Mark as read",
   "readAll": "Mark all as read",

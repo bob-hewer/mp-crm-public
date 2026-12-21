@@ -163,7 +163,7 @@ func withOutgoingReceiver(t *testing.T, store *postgres.RecordRepository) (*post
 		}
 		for {
 			primary, secondary := history()
-			if secondary.State == "failed" && secondary.Status == http.StatusServiceUnavailable {
+			if secondary.State == "retrying" && secondary.Status == http.StatusServiceUnavailable {
 				if primary.State == "delivered" && primary.Status == http.StatusAccepted {
 					break
 				}

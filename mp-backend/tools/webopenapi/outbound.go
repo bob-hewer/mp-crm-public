@@ -14,7 +14,7 @@ func webhookEndpoints() []endpoint {
 		{"POST", "/admin/outgoing/test", "Send one example to every configured recipient, even when disabled", "200", "TestOutgoing"},
 		{"GET", "/admin/outgoing/{id}", "Edit a webhook without retrieving private request values", "200", ""},
 		{"PUT", "/admin/outgoing/{id}", "Publish a new webhook revision", "200", "EditOutgoing"},
-		{"PATCH", "/admin/outgoing/{id}", "Change activation without changing the publisher", "200", "SwitchOutgoing"},
+		{"PATCH", "/admin/outgoing/{id}", "Change activation or restore a recipient for new events without changing the publisher", "200", "SwitchOutgoing"},
 		{"DELETE", "/admin/outgoing/{id}", "Remove an outgoing webhook", "204", "DeleteOutgoing"},
 		{"GET", "/admin/outgoing/{id}/history", "List the latest 50 deliveries per recipient without request or response contents", "200", ""},
 		{"GET", "/admin/webhooks", "List outgoing subscriptions for an API key", "200", ""},

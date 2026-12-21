@@ -66,6 +66,25 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 			}
 			required = []string{field}
 			plan.from += " AND o." + attr(field) + "=" + addArg(&plan.args, q.ID)
+		case "openChildren", "openPredecessors":
+			// These are navigation targets, never proof that a transition is
+			// allowed. The graph validator also sees inaccessible blockers.
+			relation, inverse := "subtasksIds", "parentTaskId"
+			if q.Scope == "openPredecessors" {
+				relation, inverse = "predecessorsIds", "successorsIds"
+			}
+			if err := t.planningRead("Task", []string{q.ID}, relation); err != nil {
+				return err
+			}
+			required = []string{inverse, "status"}
+			plan.from += " AND o." + attr("status") + " NOT IN ('completed','cancelled')"
+			source := addArg(&plan.args, q.ID)
+			if q.Scope == "openChildren" {
+				plan.from += " AND o." + attr("parentTaskId") + "=" + source
+			} else {
+				plan.from += " AND EXISTS (SELECT FROM " + edgeTable("Task", "predecessors") +
+					" e WHERE e.source_id=" + source + " AND e.target_id=o.id)"
+			}
 		case "crm":
 			if err := t.scopeCRMTasks(&plan, q.Object); err != nil {
 				return err

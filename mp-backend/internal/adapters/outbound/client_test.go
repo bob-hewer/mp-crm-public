@@ -30,6 +30,9 @@ func TestWorkflowDirectTransport(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/go":
+			if r.Header.Get("X-MP-Retry-Count") != "0" {
+				t.Error("missing initial retry count")
+			}
 			data, _ := io.ReadAll(r.Body)
 			if r.Method != "PUT" || string(data) != `{"test":true}` {
 				t.Error("wrong request payload")
@@ -38,12 +41,18 @@ func TestWorkflowDirectTransport(t *testing.T) {
 			w.WriteHeader(409)
 			_, _ = io.WriteString(w, `{"reason":"duplicate"}`)
 		case "/raw":
+			if r.Header.Get("X-MP-Retry-Count") != "" {
+				t.Error("workflow used a webhook header")
+			}
 			data, _ := io.ReadAll(r.Body)
 			if string(data) != "  Order #45: {{literal}}\n" || r.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
 				t.Errorf("raw body %q, type %q", data, r.Header.Get("Content-Type"))
 			}
 			w.WriteHeader(204)
 		case "/again":
+			if r.Header.Get("X-MP-Retry-Count") != "1" {
+				t.Error("missing retry count")
+			}
 			w.Header().Set("Location", "/go")
 			w.WriteHeader(302)
 			_, _ = io.WriteString(w, "redirected")
@@ -72,6 +81,7 @@ func TestWorkflowDirectTransport(t *testing.T) {
 	}
 	const origin = "https://receiver.example.test"
 	p := workflows.HTTPPayload{Origin: origin, URL: origin + "/go", Method: "PUT", TimeoutSeconds: 10, Body: []byte(`{"test":true}`), Headers: map[string]string{"X-Workflow-Trace": "ok"}}
+	p.RetryCount = new(int)
 	got, err := client.Request(t.Context(), "request:1", p)
 	if err != nil || got.Status != 409 || got.ContentType != "application/problem+json" || got.Body.(map[string]any)["reason"] != "duplicate" {
 		t.Fatal(got, err)
@@ -90,6 +100,7 @@ func TestWorkflowDirectTransport(t *testing.T) {
 	if got, err := client.Request(t.Context(), "request:1", raw); err != nil || got.Status != 204 {
 		t.Fatal(got, err)
 	}
+	*p.RetryCount = 1
 	p.URL, p.Method, p.Body = origin+"/again", "GET", nil
 	got, err = client.Request(t.Context(), "request:1", p)
 	if err != nil || got.Status != 302 || got.Body != "redirected" {

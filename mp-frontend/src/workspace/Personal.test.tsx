@@ -158,3 +158,13 @@ it('reports the full inbox count without replaying old, muted or acknowledged no
   await client.invalidateQueries({ queryKey: ['crm', 'notifications'] })
   expect(screen.getAllByText('Task assignments')).toHaveLength(1)
 })
+
+it('opens a disabled webhook from the administrator bell without requesting a CRM record', async () => {
+  const requests = mount(() => Response.json({
+    unread: 1, items: [{ id: other, createdAt: ref.createdAt, category: 'webhook_disabled', webhookId: id, webhookLabel: 'Dispatch' }],
+  }))
+  await click('Notifications')
+  expect(await screen.findByText('Webhook disabled')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Dispatch' })).toHaveAttribute('href', '/crm/webhooks')
+  expect(requests.mock.calls.some(([url]) => url.includes('/records/'))).toBe(false)
+})

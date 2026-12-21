@@ -43,6 +43,7 @@ func TestOutgoingHTTPRateSettings(t *testing.T) {
 
 type httpAttempt struct {
 	id, address string
+	retry       *int
 	at          time.Time
 }
 
@@ -64,7 +65,7 @@ func paceFixture(f *workflowFixture) *pacingScenario {
 	s.server = outgoingServer(t, f, func(_ context.Context, id string, p workflows.HTTPPayload) (workflows.HTTPResponse, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		a := httpAttempt{id, p.URL, s.now}
+		a := httpAttempt{id, p.URL, p.RetryCount, s.now}
 		s.attempts = append(s.attempts, a)
 		if s.reply != nil {
 			return s.reply(a)
