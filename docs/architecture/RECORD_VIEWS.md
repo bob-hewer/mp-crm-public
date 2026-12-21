@@ -8,7 +8,9 @@ The authenticated [record list](../../mp-frontend/src/workspace/RecordList.tsx) 
 
 ### Users and access
 
-The [settings tabs](NAVIGATION.md#settings-menu) select a directory at `/crm/User`, `/crm/Group` or `/crm/Role`. Each uses the built-in Table, even when the account has a different saved default. That default stays intact. [RecordList](../../mp-frontend/src/workspace/RecordList.tsx) places table options in the existing tab strip and query controls below it. Switching directories removes those commands and the previous subscription. During loading or a failed read the route tabs remain available. The workspace keeps local search text per object and restores temporary filters and sorting for the same schema revision. Bulk selection ends with the live window.
+The [settings tabs](NAVIGATION.md#settings-menu) select a directory at `/crm/User`, `/crm/Group` or `/crm/Role`. Each uses the built-in Table, even when the account has a different saved default. That default stays intact. [RecordList](../../mp-frontend/src/workspace/RecordList.tsx) places table options in the existing tab strip and query controls below it. Switching directories removes those commands and the previous subscription. During loading or a failed read the route tabs remain available.
+
+The workspace keeps local search text per object and restores temporary filters and sorting for the same schema revision. Sorting a directory leaves workspace preferences unchanged. Reloading the page restores the built-in table’s configured order. Bulk selection ends with the live window.
 
 Open a title or choose **Open card** in the row menu to inspect the record beside its table. The menu checks the row version and current capabilities before offering commands. The [identity commands](../../mp-frontend/src/workspace/Identity.tsx) in the menu and card use their respective projections to offer [memberships and permissions](ACL.md#subjects-and-grants) and [account operations](AUTHENTICATION.md#browser-credentials-in-go).
 
