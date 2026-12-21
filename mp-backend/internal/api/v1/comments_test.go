@@ -45,10 +45,20 @@ func TestRecordCommentsPage(t *testing.T) {
 		store.ref != (records.Ref{Object: "Task", ID: commentRecordID}) {
 		t.Fatal(w.Code, w.Body.String(), store)
 	}
-	if w := call(t, h, "GET", commentsPath, "Bearer valid"); w.Code != 200 || store.limit != 50 || store.before != "" {
-		t.Fatal(w.Code, w.Body.String(), store)
+	for _, tc := range []struct {
+		query string
+		limit int
+	}{{"", 50}, {"?limit=1", 1}, {"?limit=100", 100}} {
+		w := call(t, h, "GET", commentsPath+tc.query, "Bearer valid")
+		if w.Code != 200 || store.limit != tc.limit || store.before != "" {
+			t.Errorf("%q: status %d, limit %d, before %q", tc.query, w.Code, store.limit, store.before)
+		}
 	}
-	for _, query := range []string{"?limit=0", "?limit=101", "?limit=1&limit=2", "?before=", "?before=x&before=y", "?category=reply"} {
+	for _, query := range []string{
+		"?limit=0", "?limit=101", "?limit=4294967297", "?limit=9223372036854775808",
+		"?limit=", "?limit=01", "?limit=%2B1", "?limit=1&limit=2",
+		"?before=", "?before=x&before=y", "?category=reply",
+	} {
 		if w := call(t, h, "GET", commentsPath+query, "Bearer valid"); w.Code != 400 {
 			t.Errorf("%s: %d %s", query, w.Code, w.Body.String())
 		}
