@@ -4307,7 +4307,7 @@ test('expanded related views keep the saved membership and filter in Kanban and 
     views: ['calendar', 'kanban', 'table'], boardFields: ['name'], calendarFields: ['name', 'stage'],
   } } } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 3, values: { 'recordViews.Person': { tabs: {
+    workspace: { formatVersion: 1, revision: 3, values: { kanbanColumnWidth: 340, 'recordViews.Person': { tabs: {
       board: { groupBy: 'stage', boardOrder: 'manual', boardTotal: { field: 'stage', op: 'count' } },
       calendar: { calendar: { startField: 'day', titleField: 'name' } },
     } } } }, personal: { revision: 2, values: { ['relatedTable.' + person]: { widths: { name: 368 } } } }, canManage: true,
@@ -4333,7 +4333,13 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await page.route('**/api/web/records/Person/' + person + '*', route => route.fulfill({ json: item }))
   await page.route('**/api/web/records/Person/' + other + '*', route => route.fulfill({ json: second }))
   await page.route('**/api/web/presentation/analytics', route => {
-    expect(route.request().postDataJSON()).toMatchObject({ kind: 'records', object: 'Person', membersOf, query: { filter } })
+    const body = route.request().postDataJSON()
+    if (body.kind === 'chart') {
+      expect(body).toMatchObject({ object: 'Person', membersOf, query: { filter, search: 'Ann' },
+        groupBy: ['stage'], measures: [{ field: 'stage', op: 'count' }] })
+      return route.fulfill({ json: { scope, groups: [{ keys: ['new'], values: [2] }] } })
+    }
+    expect(body).toMatchObject({ kind: 'records', object: 'Person', membersOf, query: { filter } })
     return route.fulfill({ json: { scope, records: { items: [item, second], total: 2 } } })
   })
   await page.route('**/api/web/presentation/kanban', route => {
@@ -4368,6 +4374,9 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await modal.getByRole('button', { name: 'Kanban', exact: true }).click()
   await expect(modal.getByText('Anna', { exact: true })).toBeVisible()
   await expect(modal.getByText('Annette', { exact: true })).toBeVisible()
+  const lane = modal.locator('[data-column]').first()
+  await expect(lane.locator('header').getByText('2', { exact: true })).toHaveCount(2)
+  await expect(lane).toHaveCSS('width', '340px')
   await expect(table).toHaveCount(0)
   await expectBoardFit(modal)
   await page.setViewportSize({ width: 400, height: 310 })

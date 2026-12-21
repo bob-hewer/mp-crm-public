@@ -150,12 +150,15 @@ test('Trash opens independently from Home, Tasks and settings and confirms both 
 for (const mode of ['light', 'dark']) test('task boards share favorite filters with the list and keep search local in ' + mode, async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.preferences = { mode }
+  const measure = { field: 'points', op: 'sum' }
+  await columnWorkspace(page, {}, { 'recordViews.Task': { tabs: { board: { boardTotal: measure } } } })
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
     items: [{ object: 'Task', navigation: false, serviceOnly: true, actions: ['read', 'create'] }],
   } }))
   const status = { ...schema.fields.status, attributes: [{ ...schema.fields.status.attributes[0], operators: ['eq', 'isNull'] }] }
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
-    ...schema, fields: { ...schema.fields, status },
+    ...schema, fields: { ...schema.fields, status, points: { ...field('points', 'decimal'), settings: { label: 'Points' },
+      attributes: [{ key: 'points', kind: 'decimal', role: 'value', sortable: true, operators: ['eq'] }] } },
   } }))
   const filter = { field: 'status', op: 'eq', value: 'open' }
   let preferences: { version: number; favorites: string[] } = { version: 1, favorites: [] }
@@ -177,11 +180,11 @@ for (const mode of ['light', 'dark']) test('task boards share favorite filters w
     const query = route.request().postDataJSON()
     requests.push(query)
     const items = [
-      { id: task, version: 1, values: { name: 'Send designs', status: 'open' } },
-      { id: previous, version: 1, values: { name: 'Check designs', status: 'completed' } },
+      { id: task, version: 1, values: { name: 'Send designs', status: 'open', points: 13 } },
+      { id: previous, version: 1, values: { name: 'Check designs', status: 'completed', points: 21 } },
     ].filter(({ values }) => (!query.filter || values.status === query.filter.value) && (!query.search || values.name.includes(query.search)))
     return route.fulfill({ json: { items, columns: query.groupBy && items.map(({ values }) => ({
-      id: values.status, total: 1, revision: 'r',
+      id: values.status, total: 1, revision: 'r', aggregate: String(values.points),
     })) } })
   })
   await page.goto('/crm/tasks/inbox')
@@ -209,15 +212,17 @@ for (const mode of ['light', 'dark']) test('task boards share favorite filters w
   await expect(tag).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: 'Send designs' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Check designs' })).toHaveCount(0)
+  await expect(page.locator('[data-column="open"] header').getByText('13', { exact: true })).toBeVisible()
   await tools.getByRole('button', { name: 'Search' }).press('Enter')
   const search = tools.getByRole('textbox')
   await search.fill('Check')
-  await expect.poll(() => requests.at(-1)).toMatchObject({ scope: 'inbox', groupBy: 'status', filter, search: 'Check' })
+  await expect.poll(() => requests.at(-1)).toMatchObject({ scope: 'inbox', groupBy: 'status', measure, filter, search: 'Check' })
   await expect(page.getByRole('button', { name: 'Send designs' })).toHaveCount(0)
   await tools.getByRole('button', { name: 'Filters' }).click()
   await editor.getByRole('button', { name: 'Clear', exact: true }).click()
   await expect(tag).toHaveAttribute('aria-pressed', 'false')
   await expect(page.getByRole('button', { name: 'Check designs' })).toBeVisible()
+  await expect(page.locator('[data-column="completed"] header').getByText('21', { exact: true })).toBeVisible()
   await bar.getByRole('tab', { name: 'List', exact: true }).click()
   await expect(tools.getByRole('button', { name: 'Search' })).toBeVisible()
   await page.reload()
@@ -1162,14 +1167,20 @@ test('task List continues through short pages, keeps rows on failure and retries
 
 test('task board pages continue one column, retry and preserve the neighbouring viewport on live updates', async ({ page, iam }) => {
   iam.state = 'authenticated'
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const measure = { field: 'points', op: 'sum' }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     aclRevision: 1, adminActions: { tasks: ['read'] }, workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
-    personal: { revision: 1, values: { taskViews: { mine: ['board'] } } },
+    personal: { revision: 1, values: { taskViews: { mine: ['board'] },
+      'recordViews.Task': { tabs: { board: { boardTotal: measure } } } } },
   } }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, openCard: 'dialog', openBoardCard: 'panel', actions: ['read', 'update'] },
   ] } }))
-  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...schema.fields, points: { ...field('points', 'decimal'), settings: { label: 'Points' },
+      attributes: [{ key: 'points', kind: 'decimal', role: 'value', sortable: true, operators: ['eq'] }] } },
+  } }))
   const tasks = Array.from({ length: 235 }, (_, index) => ({
     id: index.toString().padStart(8, '0') + task.slice(8), version: 1,
     values: { name: 'Task ' + (index + 1), status: index < 200 ? 'open' : 'completed' },
@@ -1197,6 +1208,7 @@ test('task board pages continue one column, retry and preserve the neighbouring 
     expect(scope).toBe('mine')
     if (!groupBy) return route.fulfill({ json: { items: tasks.slice(0, limit), nextOffset: limit } })
     expect(groupBy).toBe('status')
+    expect(route.request().postDataJSON().measure).toEqual(measure)
     expect(limit).toBe(30)
     if (refreshError && !column) return route.fulfill({ status: refreshError })
     if (column) {
@@ -1211,7 +1223,7 @@ test('task board pages continue one column, retry and preserve the neighbouring 
       const rows = tasks.filter(row => row.values.status === id)
       const end = offset + limit
       items.push(...rows.slice(offset, end))
-      return { id, revision: String(revision), total: rows.length, ...end < rows.length && { nextOffset: end } }
+      return { id, revision: String(revision), total: rows.length, aggregate: String(rows.length * 3), ...end < rows.length && { nextOffset: end } }
     })
     return route.fulfill({ json: { items, columns, acl: 1 } })
   })
@@ -1225,6 +1237,8 @@ test('task board pages continue one column, retry and preserve the neighbouring 
   const scroll = (lane: Locator) => view(lane).evaluate(el => el.scrollTop)
   await expect(open.locator('header')).toContainText('Open200')
   await expect(done.locator('header')).toContainText('Completed35')
+  await expect(open.locator('header').getByText('Points · Sum')).toBeVisible()
+  await expect(open.locator('header').getByText('600')).toBeVisible()
   await expect(panel.getByRole('button', { name: 'Load more' })).toHaveCount(0)
   await expect(board.getByRole('button', { name: /^New record · / })).toHaveCount(0)
   await expectBoardFit(panel)
@@ -1235,6 +1249,7 @@ test('task board pages continue one column, retry and preserve the neighbouring 
   const retry = open.getByRole('button', { name: /Refresh/ })
   await expect(retry).toBeVisible()
   await expect(open.locator('header')).toContainText('Open200')
+  await expect(open.locator('header').getByText('600')).toBeVisible()
   expect(requests).toEqual(['open:30'])
   await retry.click()
   await expect(open.getByText('Task 31', { exact: true })).toHaveCount(1)
@@ -1246,6 +1261,8 @@ test('task board pages continue one column, retry and preserve the neighbouring 
   channel.notify('tasks')
   await expect(done.locator('header')).toContainText('Completed36')
   await expect(open.locator('header')).toContainText('Open199')
+  await expect(open.locator('header').getByText('597')).toBeVisible()
+  await expect(done.locator('header').getByText('108')).toBeVisible()
   await expect(open.getByText('Task 31', { exact: true })).toHaveCount(1)
   await expect.poll(() => scroll(open)).toBeGreaterThan(500)
   await expect.poll(() => scroll(done)).toBeGreaterThanOrEqual(neighbour)
@@ -1829,6 +1846,7 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   expect(backlogReads).toBe(0)
+  await expect(button('Without a board').locator('[data-lane-color]')).toBeVisible()
   await button('Without a board').click()
   const backlog = page.locator('[data-column="none"]')
   const lane = page.locator('[data-column="' + member + '"]')

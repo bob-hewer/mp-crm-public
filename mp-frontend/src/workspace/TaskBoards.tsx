@@ -12,11 +12,11 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { ActionMenu, type Command } from '../ui/ActionMenu'
 import { MoreButton } from '../ui/MoreButton'
 import { Modal } from '../ui/Modal'
-import { RecordBoard, type BoardColumn } from '../ui/records/RecordBoard'
+import { BoardColorDot, RecordBoard, type BoardColumn } from '../ui/records/RecordBoard'
 import { RecordCard } from '../ui/records/RecordCard'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice, TextEntry } from './BuilderFields'
-import { Board, ColumnMenu, CreateInColumn, LoadError, useBoardLabels } from './Boards'
+import { Board, ColumnMenu, CreateInColumn, LoadError, useBoardLabels, useBoardTotal } from './Boards'
 import { useFieldDisplay } from './field-display'
 import { PreferencesContext } from './preferences'
 import { quiet, schemaQuery, useCapabilities, useSubject, type Screen } from './runtime'
@@ -47,7 +47,7 @@ type Props = Screen & {
   fixedGroup?: 'assignee' | 'deadline'
   createInLane?: (values: RecordValues) => void
   onSelection: (selection?: { id?: string; aggregate: boolean }) => void
-  boardFields: (id?: string) => string[] | undefined
+  boardSettings: (id?: string) => ViewSettings | undefined
   options?: ViewSettings; order?: LiveQuery['sort']; updateSettings: (patch: ViewSettings) => void
   scope: string; catalog: CatalogItem[]; open: (id: string) => void; kanbanWidth?: number; initial?: RecordValues; weekStart: WeekStart
 }
@@ -84,7 +84,7 @@ function TaskOverview(props: Props) {
         change={groupBy => updateSettings({ groupBy, laneOrder: [], hidden: [], createInOptions: [] })} />
     </div>}
     {aggregate ? <Board {...props} item={task} options={settings} fixedGroup="status"
-      quickEntry={props.initial ? preset => <div className="mb-2 min-w-0"><TaskQuickEntry compact dark={dark}
+      quickEntry={props.initial ? preset => <div className="min-w-0"><TaskQuickEntry compact dark={dark}
         csrfToken={csrfToken} initial={{ ...props.initial, ...preset }} /></div> : undefined} /> :
       <TasksByColumn key={group} {...props} options={settings} grouping={group === 'status' ? undefined : group} />}
   </FieldSet>
@@ -177,8 +177,10 @@ function ListBoards(props: Props) {
   if (readable && (byList && !list.data || !boards.data || findPage)) {
     return <ShellLoading>{t('loading')}</ShellLoading>
   }
+  const personal = props.boardSettings(id)
   const options = { ...props.options, groupBy: 'status', boardPipeline: undefined,
-    extra: props.boardFields(id) ?? props.options?.extra,
+    extra: personal?.extra ?? props.options?.extra,
+    boardTotal: personal?.boardTotal === undefined ? props.options?.boardTotal : personal.boardTotal,
     ...props.options?.groupBy && props.options.groupBy !== 'status' &&
       { laneOrder: [], hidden: [], createInOptions: [] } }
   const task = catalog.find(row => row.object === 'Task')
@@ -226,7 +228,7 @@ function ListBoards(props: Props) {
       </div>
     </Modal>}
     {aggregate ? <Board {...props} schema={schema} item={task} options={options} fixedGroup="status"
-      quickEntry={props.initial ? preset => <div className="mb-2 min-w-0"><TaskQuickEntry compact dark={dark}
+      quickEntry={props.initial ? preset => <div className="min-w-0"><TaskQuickEntry compact dark={dark}
         csrfToken={csrfToken} crmObject={crmObject} initial={{ ...props.initial, ...preset }} /></div> : undefined}
       criteria={{ ...props.criteria, filter: combineFilter(props.criteria.filter, [], { field: 'listId', op: 'eq', value: scope }) }} /> :
       <TasksByColumn key={id ?? 'all'} {...props} schema={schema} setup={setup} options={options} id={id} />}
@@ -253,9 +255,11 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   // The backlog belongs to the list, but its records have no board.
   const freeSchema = taskFieldSchema(related.schema, taskFieldContext(scope))
   const projection = grouping ? [...taskGroupingProjection(schema, grouping), ...extra] : extra
+  const total = useBoardTotal(schema, options?.boardTotal, dark)
+  const freeTotal = useBoardTotal(freeSchema, options?.boardTotal, dark)
   const tasks = useTaskBoardPages({ ...props, schema: related.schema }, id, !related.loading && !setup?.loading,
-    grouping ?? (setup?.custom ? 'stage' : 'status'), projection)
-  const free = useTaskBoardPages({ ...props, schema: freeSchema }, 'none', backlog && expanded && !related.loading, 'board', extra)
+    grouping ?? (setup?.custom ? 'stage' : 'status'), projection, total?.measure)
+  const free = useTaskBoardPages({ ...props, schema: freeSchema }, 'none', backlog && expanded && !related.loading, 'board', extra, freeTotal?.measure)
   const assigned = tasks.current?.items ?? []
   const unassigned = free.current?.items ?? []
   const item = catalog.find(entry => entry.object === 'Task')
@@ -365,12 +369,12 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   function entry(label: string, preset: RecordValues | undefined, menu: ReactNode) {
     const values = initial && preset
     return {
-      quickEntry: values && <div className="mb-2 min-w-0"><TaskQuickEntry compact dark={dark} csrfToken={csrfToken}
+      quickEntry: values && <div className="min-w-0"><TaskQuickEntry compact dark={dark} csrfToken={csrfToken}
         crmObject={scope.startsWith('crm-') ? scope.slice(4) : undefined} initial={{ ...initial, ...values }} /></div>,
-      summary: <span className="inline-flex items-center gap-1">
+      actions: <>
         {values && props.createInLane && <CreateInColumn dark={dark} label={label} preset={values} create={props.createInLane} />}
         {menu}
-      </span>,
+      </>,
     }
   }
   const byColumn = new Map<string, RecordRow[]>()
@@ -397,7 +401,7 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
       id: 'none', label, heading: label, fixed: true, records: byColumn.get('none') ?? [],
       collapsed: !expanded && <button type="button" className="flex w-full cursor-pointer flex-col items-center gap-2 rounded-lg py-3 hover:bg-surface"
         aria-label={label} aria-expanded={false} onClick={() => expand(true)}>
-        <IconChevronRight aria-hidden size={18} /><span className="[writing-mode:vertical-rl]">{label}</span>
+        <IconChevronRight aria-hidden size={18} /><BoardColorDot /><span className="[writing-mode:vertical-rl]">{label}</span>
       </button>,
       ...entry(label, expanded ? stagePreset() : undefined,
         <ButtonControl iconOnly appearance={action} label={label} leading={<IconChevronLeft />} onClick={() => expand(false)} />),
@@ -429,7 +433,12 @@ function TasksByColumn(props: Props & { id?: string; setup?: ReturnType<typeof u
   for (const lane of columns) {
     const source = lane.id === 'none' ? free : tasks
     const page = source.pages.get(lane.id)
-    lane.total = source.columns.get(lane.id)?.total ?? (lane.id === 'none' ? source.current?.total : undefined)
+    const header = source.columns.get(lane.id)
+    lane.total = header?.total ?? (lane.id === 'none' ? source.current?.total : undefined)
+    if (source.current && !source.result.isError) {
+      const metric = lane.id === 'none' ? freeTotal : total
+      lane.aggregate = metric?.format(lane.total ?? 0, header?.aggregate)
+    }
     if (page && !page.pending && !page.error && !busy && !source.result.isError) lane.onEndReached = page.load
     if (page?.error && !page.pending) lane.footer = <LoadError inline error={page.error} dark={dark} reload={page.load} />
     if (lane.id === 'none' && expanded) {

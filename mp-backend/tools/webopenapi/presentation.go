@@ -124,7 +124,7 @@ func presentationSchemas() map[string]obj {
 	// part of the membership endpoint contract.
 	dataset := obj{"not": obj{"required": []string{"membersOf", "recordId"}}, "oneOf": []any{
 		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"enum": []string{"metric", "chart"}}, "query": criteria, "pipelineMetric": pipelineMetric}, "object", "kind", "pipelineMetric"),
-		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"const": "chart"}, "query": criteria, "measures": measures, "groupBy": grouping}, "object", "kind", "groupBy", "measures"),
+		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"const": "chart"}, "query": criteria, "measures": measures, "groupBy": grouping, "membersOf": membersOf}, "object", "kind", "groupBy", "measures"),
 		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"const": "metric"}, "query": criteria, "measures": measures, "membersOf": membersOf}, "object", "kind", "measures"),
 		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"const": "records"}, "query": query(true), "membersOf": membersOf}, "object", "kind", "query"),
 		object(obj{"object": text, "recordId": ref("RecordId"), "kind": obj{"const": "activity"}, "query": query(false, "cursor", "sort", "fields", "relatedFields", "includeTotal"), "before": obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger}}, "object", "kind"),
@@ -138,7 +138,7 @@ func presentationSchemas() map[string]obj {
 	total := object(obj{"keys": list(scalar, 0, 0), "values": list(scalar, 1, presentation.MaxMeasures)}, "keys", "values")
 	total["description"] = "A metric with membersOf or recordId has no ordinary table drilldown."
 	cardGroup := object(obj{"keys": list(scalar, 1, presentation.MaxDimensions), "values": list(scalar, 1, presentation.MaxMeasures)}, "keys", "values")
-	cardGroup["description"] = "A chart restricted to recordId returns at most one group without drilldown. An empty chart returns the standard empty groups array."
+	cardGroup["description"] = "A chart restricted to membersOf or recordId has no ordinary table drilldown. A recordId restriction gives at most one group."
 	return map[string]obj{
 		"PresentationScope": scope, "BoardQuery": board, "CalendarQuery": calendar, "DatasetQuery": dataset, "CalendarMove": calendarMove, "BoardMove": boardMove,
 		"BoardPage":    object(obj{"scope": ref("PresentationScope"), "boardVersion": ref("RecordVersion"), "columns": list(ref("QueryPage"), 1, presentation.MaxColumns)}, "scope", "columns"),
@@ -148,7 +148,7 @@ func presentationSchemas() map[string]obj {
 			object(obj{"scope": ref("PresentationScope"), "activity": activity}, "scope", "activity"),
 			object(obj{"scope": ref("PresentationScope"), "groups": list(group, 0, records.MaxRequestRecords)}, "scope", "groups"),
 			object(obj{"scope": ref("PresentationScope"), "groups": list(total, 1, 1)}, "scope", "groups"),
-			object(obj{"scope": ref("PresentationScope"), "groups": list(cardGroup, 1, 1)}, "scope", "groups"),
+			object(obj{"scope": ref("PresentationScope"), "groups": list(cardGroup, 1, records.MaxRequestRecords)}, "scope", "groups"),
 			object(obj{"scope": ref("PresentationScope"), "groups": list(visits, 0, records.MaxRequestRecords), "historyAvailable": obj{"type": "boolean"}, "historyComplete": obj{"type": "boolean"}}, "scope", "groups", "historyAvailable", "historyComplete"),
 		}},
 	}

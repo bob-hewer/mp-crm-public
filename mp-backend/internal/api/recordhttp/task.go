@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 
+	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/iam"
@@ -40,6 +41,15 @@ func decodeTaskQuery(body map[string]any) (tasks.Query, error) {
 	}
 	q.Filter, q.Search = selection.Filter, selection.Search
 	for key, v := range body {
+		if key == "measure" {
+			item, _ := v.(map[string]any)
+			var measure presentation.Measure
+			if !viewText(item, "op", &measure.Op) || !viewText(item, "field", &measure.Field) || len(item) != 0 {
+				return q, records.ErrInvalid
+			}
+			q.Measure = &measure
+			continue
+		}
 		if key == "fields" || key == "relatedFields" {
 			fields, err := decodeQueryFields(v)
 			if err != nil {

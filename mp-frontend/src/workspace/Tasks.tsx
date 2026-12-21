@@ -375,7 +375,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
             scope={scope} criteria={criteria} weekStart={weekStart} open={id => open(id, 'board')} catalog={catalog} initial={canCreate ? initial : undefined}
             createInLane={canCreate && createInLane ? values => createInLane({ ...initial, ...values }) : undefined}
             onSelection={setBoardSelection} options={summary || fixedGroup ? boardSettings : personal.tabs.board}
-            boardFields={id => personal.tabs[taskBoardViewKey(scope, id)]?.extra}
+            boardSettings={id => personal.tabs[taskBoardViewKey(scope, id)]}
             order={sort} updateSettings={patch => personal.update(settingsKey, patch)}
             kanbanWidth={preferences?.values.kanbanColumnWidth} /> :
             selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :

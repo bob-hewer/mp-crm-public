@@ -317,7 +317,7 @@ function Orders({ locale, dark, view, virtual, completion }: Props & { locale: k
         moveLabel={row => t('move') + ' ' + row.title}
         columns={stageKeys.map(id => {
           const records = data.filter(row => row.stage === id)
-          return { id, label: t(id), heading: badge(id), summary: subtotal(records), records }
+          return { id, label: t(id), heading: t(id), aggregate: { label: t('budget'), value: subtotal(records) }, records }
         })}
         onMove={(row, column, index) => {
           const stage = stageKeys.find(key => key === column.id)

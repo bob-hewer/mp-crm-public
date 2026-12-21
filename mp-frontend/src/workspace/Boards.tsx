@@ -1,7 +1,8 @@
 import { Button } from '@base-ui/react/button'
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { IconArrowDown, IconArrowUp, IconPlus } from '@tabler/icons-react'
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { useContext, useState, type ComponentProps, type ReactNode } from 'react'
+import type { z } from 'zod'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -23,8 +24,9 @@ import { SummarySettings, SummaryTable } from './DashboardSummary'
 import { summaryRequest, validSummary, type Summary } from './dashboard-model'
 import {
   automaticSlot, boardFields, boardLanes, boardPreset, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure,
-  measuresFor, moveCard, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
+  measuresFor, moveCard, scopedGroups, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
+import { PreferencesContext } from './preferences'
 import { useBoardPages } from './useBoardPages'
 import { laneAppearance, useColumnColors, type ColumnColorEditor } from './RecordColors'
 import { VisibleColumns } from './RecordListDialogs'
@@ -215,15 +217,18 @@ function hiddenLanes(groups: Lane[], groupBy: string, settings?: ViewSettings) {
   return hidden
 }
 
+function boardTotal(schema: Schema, setting: ViewSettings['boardTotal']) {
+  // An explicit null turns off the object default for this view.
+  if (setting !== undefined) return setting
+  const defaults = schema.views
+  if (defaults?.kanbanTotalField && defaults.kanbanTotalOperation) {
+    return { field: defaults.kanbanTotalField, op: defaults.kanbanTotalOperation }
+  }
+}
+
 export function Board(input: Props) {
   const { dark, schema } = input
-  const defaults = schema.views
-  const options = {
-    boardTotal: defaults?.kanbanTotalField && defaults.kanbanTotalOperation ?
-      { field: defaults.kanbanTotalField, op: defaults.kanbanTotalOperation } : undefined,
-    ...input.options,
-    colorColumns: input.options?.colorColumns ?? defaults?.kanbanColorColumns,
-  }
+  const options = { ...input.options, boardTotal: boardTotal(schema, input.options?.boardTotal) }
   const props = { ...input, options }
   const { i18n, b, t } = useBoardLabels(dark)
   const fields = boardFields(schema)
@@ -267,22 +272,45 @@ export function LoadError({ error, dark, reload, inline }: { error: unknown; dar
 
 type Drop = { row: RecordRow; index: number; slot: number; acl: number; position?: Position; values?: RecordValues }
 
+export function useBoardTotal(schema: Schema, selected: ViewSettings['boardTotal'], dark: boolean) {
+  const { t, i18n } = useLabels(dark)
+  const display = useFieldDisplay()
+  const setting = boardTotal(schema, selected)
+  const total = setting && tableMeasures(schema, [setting.field], { [setting.field]: setting.op })[0]
+  if (!total) return
+  const { field, op, unit, column } = total
+  const model = schema.fields[column]
+  const title = label(column, model)
+  const operation = t('total.' + op)
+  return {
+    measure: { field, op },
+    format(count: number, value?: Group['values'][number]) {
+      // An empty lane can have no group. Do not turn an unavailable measure
+      // on a populated lane into a zero.
+      const empty = !count && (op === 'sum' || op === 'count') ? 0 : null
+      return {
+        label: title === operation ? title : title + ' · ' + operation,
+        value: formatMeasure(value ?? empty, unit, i18n.locale, op === 'count' ? undefined : model, field, display),
+      }
+    },
+  }
+}
+
 function Columns(props: Props & {
   groupBy: string; groups: Lane[]; extra: string[]; moveColumn?: (from: number, to: number) => void
   displaySchema: Schema
   colorEditor?: ColumnColorEditor
 }) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
-  const { b, t, i18n } = useBoardLabels(dark)
+  const { b, t } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const { groups } = props
-  // Grouped dashboard measures have no membership constraint. The scoped
-  // board already returns an exact count for every related lane.
-  const setting = props.membersOf ? undefined : props.options?.boardTotal
-  const total = setting && tableMeasures(schema, [setting.field], { [setting.field]: setting.op })[0]
+  const total = useBoardTotal(schema, props.options?.boardTotal, dark)
   // One grouped request covers the complete selection, including unloaded cards.
-  const totals = useGroups(props, criteria, groupBy, total ? [{ op: total.op, field: total.field }] : [])
-  const width = Math.min(480, Math.max(240, Math.round((props.kanbanWidth ?? 300) / 20) * 20))
+  const totals = useGroupDataset(props, criteria, groupBy, total ? [total.measure] : [],
+    props.membersOf ? scopedGroups : chart, props.membersOf)
+  const { kanbanColumnWidth } = useContext(PreferencesContext)
+  const width = props.kanbanWidth ?? kanbanColumnWidth
   const canMove = !!props.item?.actions.includes('update')
   const title = titleKey(schema)
   const manual = props.options?.boardOrder === 'manual'
@@ -349,13 +377,7 @@ function Columns(props: Props & {
     const preset = (props.createInLane || props.quickEntry) && props.item?.actions.includes('create') &&
       boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
     const pipeline = stage !== null && pipelineStages.has(stage)
-    const appearance = laneAppearance(group, pipeline || props.options?.colorColumns !== false, props.colorEditor)
-    // SQL emits no group for an empty lane. Keep null distinct from zero
-    // for a nonempty selection whose measured values are unavailable.
-    const emptyTotal = first.total === 0 && (total?.op === 'sum' || total?.op === 'count') ? 0 : null
-    const value = byLane.get(stage) ?? emptyTotal
-    const caption = total && !totalError && totals.data &&
-      formatMeasure(value, total.unit, i18n.locale, total.op === 'count' ? undefined : schema.fields[total.column], total.field, display)
+    const appearance = laneAppearance(group, props.colorEditor)
     const commands: Command[] = []
     if (props.openLimit && typeof stage === 'string' && group.active && pipeline) {
       commands.push({ id: 'settings', label: b('columnSettings'), onClick: () => props.openLimit?.(stage) })
@@ -364,13 +386,13 @@ function Columns(props: Props & {
     return {
       id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,
       quickEntry: preset && props.quickEntry?.(preset),
-      summary: <span className="inline-flex max-w-full items-center gap-1">
+      aggregate: !totalError && totals.data ? total?.format(first.total, byLane.get(stage)) : undefined,
+      actions: <>
         {props.createInLane && props.item?.actions.includes('create') &&
           <CreateInColumn dark={dark} label={group.label} preset={preset || undefined} create={props.createInLane} />}
-        {total && caption && <span className="wrap-anywhere">{label(total.column, schema.fields[total.column])} · {t('total.' + total.op)} · {caption}</span>}
         <ColumnMenu dark={dark} label={group.label} commands={commands} index={index} length={groups.length}
           move={move.isPending ? undefined : props.moveColumn} />
-      </span>,
+      </>,
       onEndReached: page && !page.pending && !page.error && !move.isPending ? page.load : undefined,
       footer: page?.error && !page.pending && <LoadError inline error={page.error} dark={dark} reload={page.load} />,
     }
@@ -459,12 +481,17 @@ export function Analytics(props: Props) {
 }
 
 export function useGroups(screen: Screen, criteria: Criteria, by: string | string[] | undefined, measures: { op: string; field?: string }[]) {
+  return useGroupDataset(screen, criteria, by, measures, chart)
+}
+
+function useGroupDataset<T extends z.infer<typeof scopedGroups>>(screen: Screen, criteria: Criteria,
+  by: string | string[] | undefined, measures: { op: string; field?: string }[], parser: z.ZodType<T>, membersOf?: Props['membersOf']) {
   const body = {
-    query: criteria, kind: by?.length ? 'chart' : 'metric', groupBy: by?.length ? (typeof by === 'string' ? [by] : by) : undefined, measures,
+    query: criteria, membersOf, kind: by?.length ? 'chart' : 'metric', groupBy: by?.length ? (typeof by === 'string' ? [by] : by) : undefined, measures,
   }
   return useQuery({
     ...quiet, enabled: measures.length > 0, queryKey: ['crm', 'analytics', screen.schema.object, screen.schema.revision, body],
-    queryFn: ({ signal }) => dataset(screen, chart, body, signal),
+    queryFn: ({ signal }) => dataset(screen, parser, body, signal),
   })
 }
 
