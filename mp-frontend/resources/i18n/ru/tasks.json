@@ -207,7 +207,6 @@
   "tasks.listBoards": "Доски списка",
   "tasks.listResources": "Ресурсы и бронирование",
   "tasks.listOrderUnavailable": "Не удалось изменить порядок списков. Выберите другое место или проверьте права на соседние списки.",
-  "tasks.listDelete": "Удалить список",
   "tasks.field.icon": "Иконка",
   "tasks.field.color": "Цвет",
   "tasks.boardSettings": "Настройки доски",

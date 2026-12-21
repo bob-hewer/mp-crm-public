@@ -1039,3 +1039,61 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
     await expect(signIn).toBeVisible()
   }
 })
+
+test('task list settings persist together on a disposable installation', async ({ page }) => {
+  const marker = process.env.MPCRM_E2E_RECORD_MARKER
+  test.skip(!marker, 'Creating a list requires the disposable installation.')
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  const profile = page.waitForResponse('**/api/web/profile')
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  expect((await profile).status()).toBe(200)
+  await checkWithCleanup(page, 'Edit and reopen a personal list', async () => {
+    const name = 'settings-' + marker
+    await page.goto('/crm/tasks/all')
+    const group = page.locator('[data-shell=menu]').getByRole('group', { name: /^(Personal|Личные)$/ })
+    await group.getByRole('button', { name: /^(Add|Добавить) · / }).click()
+    await page.getByRole('menuitem', { name: /^(List|Список)$/ }).click()
+    const input = group.getByRole('textbox', { name: /^(Menu label|Название в меню)$/ })
+    await input.fill(name)
+    const created = page.waitForResponse('**/records/TaskList')
+    await input.press('Enter')
+    const list = await (await created).json()
+    await expect(page).toHaveURL('/crm/tasks/' + list.id)
+    async function open() {
+      await group.getByRole('button', { name: new RegExp(' · ' + name + '$') }).click()
+      await page.getByRole('menuitem', { name: /^(Settings|Настройки)$/ }).click()
+    }
+    const dialog = page.getByRole('dialog', { name: new RegExp(' · ' + name + '$') })
+    const sharing = dialog.getByRole('switch', { name: /^(Sharing|Общий доступ)$/ })
+    const booking = dialog.getByRole('switch', { name: /^(Show list as a booking source|Показывать список при бронировании)$/ })
+    const color = dialog.getByRole('button', { name: /^(Choose color|Выбрать цвет)$/ })
+    await open()
+    await color.click()
+    await page.getByRole('button', { name: 'teal', exact: true }).click()
+    await sharing.click()
+    await expect(dialog.getByRole('combobox', { name: /^(Who has access|Кому открыт доступ)$/ })).toBeVisible()
+    await booking.click()
+    const write = page.waitForResponse('**/records/TaskList/' + list.id)
+    await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+    const saved = await write
+    expect(saved.status()).toBe(200)
+    expect(saved.request().postDataJSON()).toEqual({
+      version: list.version, values: { color: 'teal', sharingEnabled: true, bookingEnabled: true },
+    })
+    await expect(dialog).toBeHidden()
+    await page.reload()
+    await open()
+    await expect(color).toHaveAccessibleDescription('teal')
+    await expect(sharing).toBeChecked()
+    await expect(booking).toBeChecked()
+    await dialog.getByRole('button', { name: /^(Cancel|Отмена)$/ }).click()
+    await expect(page).toHaveURL('/crm/tasks/' + list.id)
+  }, async () => {
+    const menu = await openUserMenu(page)
+    const logout = page.waitForResponse('**/api/web/iam/logout')
+    await menu.getByRole('button', { name: /^(Sign out|Выйти)$/ }).click()
+    expect((await logout).status()).toBe(204)
+  })
+})

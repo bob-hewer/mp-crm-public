@@ -54,14 +54,14 @@ const TaskGantt = lazy(() => import('./TaskGantt').then(module => ({ default: mo
 
 type Props = {
   dark: boolean; csrfToken: string; scope: string; open: (id: string) => void
-  assignments?: ReactNode; weekStart?: WeekStart; boardRequested?: boolean; onBoardOpened?: () => void
+  assignments?: ReactNode; weekStart?: WeekStart
   onWeekPeriod?: (period: WeekPeriod) => void
   catalog?: CatalogItem[]; preferences?: WorkspacePreferences; createAction?: ReactNode
 }
 type Setup = CatalogItem & { object: typeof taskObjects[number] }
 
 export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, createAction,
-  weekStart = 'monday', onWeekPeriod, boardRequested, onBoardOpened }: Props) {
+  weekStart = 'monday', onWeekPeriod }: Props) {
   const { t, i18n, action, problem } = useLabels(dark)
   const primitive = usePrimitiveLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const text = (key: string) => i18n._('tasks.' + key)
@@ -125,12 +125,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     if (!active.includes(id)) views.setDraft({ ...views.current, [scope]: [...active, id] })
     switchView(id)
   }
-  useEffect(() => {
-    if (boardRequested && board && !preferences?.read.isPending) {
-      switchView('board')
-      onBoardOpened?.()
-    }
-  }, [scope, boardRequested, board, preferences?.read.isPending])
   const available = choices.filter(option => option.enabled && !active.includes(option.id))
   const timeline = selected === 'gantt' || selected === 'planning'
   const dates = scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}

@@ -5,7 +5,7 @@ import { queryRecords, RecordRequestError, recordRow, request, type RecordRow } 
 import type { FirstDayOfWeek } from '../ui/calendar-values'
 import { quiet, schemaQuery, useSubject } from './runtime'
 import type { CatalogItem, Schema } from './schema'
-import { canPlanTaskField, editableTaskField, taskName, taskScopes, type TaskChange } from './task-model'
+import { canPlanTaskField, editableTaskField, taskName, taskScopes, type TaskChange, type TaskGrant } from './task-model'
 import { personalLayout } from './task-folders'
 import { rankPositions } from './task-order'
 import { usePageRights } from './page-rights'
@@ -25,7 +25,7 @@ export const taskNavigation = z.strictObject({
 export type TaskNavigation = z.infer<typeof taskNavigation>
 export type FolderEntry = { id: string; label: string; position?: number }
 export type ListEntry = z.infer<typeof appearance> & {
-  id: string; group: 'personal' | 'shared' | 'crm'; actions?: readonly string[]; pending?: boolean
+  id: string; group: 'personal' | 'shared' | 'crm'; settings?: boolean; deletable?: boolean; pending?: boolean
   position?: number; folder?: FolderEntry; renameVersion?: number; placement?: RecordRow
 }
 export type MenuChange = TaskChange & { object?: 'TaskFolder' }
@@ -51,6 +51,25 @@ function listEntry(row: RecordRow): ListEntry {
   return { id: row.id, label: taskName(row), group: listGroup(row), folder,
     position: position(row),
     icon: typeof icon === 'string' ? icon : undefined, color: typeof color === 'string' ? color : undefined }
+}
+
+// The menu projection omits members and booking details. Check their
+// actual values only after the user opens the versioned list editor.
+export function writableListSettings(schema: Schema | undefined, row: RecordRow | undefined, grant: TaskGrant | undefined,
+  projection: 'menu' | 'dialog') {
+  const allowed = new Set<string>()
+  if (!row || !schema || !grant) return allowed
+  const can = (name: string) => canPlanTaskField(schema, row, grant, name) &&
+    (projection === 'menu' || Object.hasOwn(row.values, name))
+  for (const name of ['icon', 'color', 'bookingEnabled']) if (can(name)) allowed.add(name)
+  const personal = row.values.private === true
+  if (Object.hasOwn(row.values, 'private') && row.ruleStates?.private?.visible !== false &&
+    grant.actions.includes('relate') && can('members') && (!personal || can('sharingEnabled')) &&
+    (projection === 'menu' || Array.isArray(row.values.members))) {
+    allowed.add('members')
+    if (personal) allowed.add('sharingEnabled')
+  }
+  return allowed
 }
 
 function comparePosition(a: RecordRow, b: RecordRow) {
@@ -151,7 +170,10 @@ export function useTaskLists(enabled: boolean, csrfToken: string, listsVisible =
     }
     const grant = grants.get(row.id)
     if (pending.has(row.id)) entry.pending = true
-    if (grant?.version === row.version) entry.actions = grant.actions
+    if (grant?.version === row.version) {
+      entry.deletable = grant.actions.includes('delete')
+      entry.settings = writableListSettings(available, row, grant, 'menu').size > 0
+    }
     if (available && typeof row.values.name === 'string' && canPlanTaskField(available, row, grant, 'name')) {
       entry.renameVersion = row.version
     }
