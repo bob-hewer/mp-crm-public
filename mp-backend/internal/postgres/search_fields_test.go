@@ -3,6 +3,7 @@ package postgres
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -215,4 +216,65 @@ func TestSearchDocumentsUpgradeAndRestore(t *testing.T) {
 	if err := repo.service.VerifyCatalog(ctx, repo.catalog); err == nil || errors.Is(err, publication.ErrMigrationRequired) {
 		t.Fatal("accepted a replaced search store", err)
 	}
+}
+
+func TestGlobalSearchPhoneTitleAndContactGrants(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Directory.json": {Data: []byte(`{"settings":{"titleField":"phone","searchFields":["office","contacts"]},
+			"fields":{"phone":{"type":"phone"},"office":{"type":"contact"},"contacts":{"type":"multi_contact"},"owner":{"type":"relation"}},
+			"relations":{"owner":{"targets":["User"]}}}`)},
+	})
+	type values = map[string]any
+	member := discussionMember(t, repo, admin, "reader@example.com")
+	role := fCreate(t, repo, admin, "Role", values{"key": "reader", "name": "Reader", "users": []any{values{"id": member.SubjectID}}})
+	const number = "+12025550129"
+	add := func(owner, title string) string {
+		t.Helper()
+		return fCreate(t, repo, admin, "Directory", values{
+			"name": "Listing", "ownerId": owner, "phone": title, "officeKind": "email", "officeValue": "office@example.test", "officeLabel": "Number " + number,
+			"contacts": []any{values{"kind": "phone", "value": "+12025550131", "label": "First"}, values{"kind": "phone", "value": number, "label": "Second"}},
+		}).ID
+	}
+	title := add(admin.SubjectID, number)
+	own := add(member.SubjectID, "+12025550130")
+	other := add(admin.SubjectID, "+12025550132")
+	check := func(level metadata.AccessLevel, matches ...string) {
+		t.Helper()
+		err := repo.publishACL(ctx, admin, "Directory", records.ObjectACL{OwnerField: "owner", Grants: []records.RoleGrant{{
+			RoleID: role.ID, Action: "read", Scope: "all", AttributeAccess: map[string]metadata.AccessLevel{
+				"officeValue": metadata.AccessNone, "contactsValue": level, "contactsLabel": metadata.AccessNone, "contactsKind": metadata.AccessNone,
+			},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, term := range []string{"202 555-0129", number} {
+			page, err := repo.Search(ctx, member, records.Search{Search: term, Group: "records"})
+			if err != nil || page.Totals == nil || page.Totals.Records != int64(len(matches)+1) || len(page.Items) != len(matches)+1 {
+				t.Fatalf("%s: unexpected search results %+v %v", level, page, err)
+			}
+			if page.Items[0].Row.ID != title || page.Items[0].Snippet != nil {
+				t.Fatalf("%s: expected one title first, got %+v", level, page.Items)
+			}
+			seen := map[string]bool{}
+			for _, hit := range page.Items[1:] {
+				id := hit.Row.ID
+				s := hit.Snippet
+				if !slices.Contains(matches, id) || seen[id] || s == nil || s.Before+s.Match+s.After != number {
+					t.Fatalf("%s: unauthorized or repeated contact %s %+v", level, id, s)
+				}
+				seen[id] = true
+			}
+		}
+		for _, term := range []string{"office@example", "Second", "Number +1", "phone"} {
+			got, err := repo.Search(ctx, member, records.Search{Search: term, Group: "all"})
+			if err != nil || len(got.Items) != 0 || got.Totals == nil || got.Totals.Records != 0 {
+				t.Fatalf("matched hidden contact attribute %q: %+v %v", term, got, err)
+			}
+		}
+	}
+	check(metadata.AccessAll, own, other)
+	check(metadata.AccessOwn, own)
+	check(metadata.AccessNone)
 }

@@ -1,46 +1,33 @@
 import { IconCalendarDue, IconCalendarWeek, IconClockExclamation, IconCheck, IconFolderOpen, IconInbox, IconList, IconPlus, IconListCheck, IconUserCheck, IconUserMinus } from '@tabler/icons-react'
-import { hashKey, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { getRecordFields, RecordRequestError, recordRow, request, type Rebooking, type RecordRow, type RecordValues } from '../records'
-import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
+import { z } from 'zod'
+import { getRecordFields, RecordRequestError, recordRow, request } from '../records'
+import { ButtonControl } from '../ui/ActionControls'
 import { ActionMenu, ActionSubmenu, commandGroups, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { catalogGlyph } from '../ui/CatalogIcon'
-import { ColorIconField, colorAccent } from '../ui/ColorIconField'
-import { CrmField } from '../ui/CrmField'
-import { SwitchControl } from '../ui/ValueControls'
-import { SettingsDialog } from '../ui/SettingsDialog'
-import { useTaskRebooking } from './TaskRebooking'
+import { colorAccent } from '../ui/ColorIconField'
 import { MoreButton } from '../ui/MoreButton'
 import { Alert } from '../ui/feedback/Feedback'
-import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useShellLabels } from '../ui/shell/shell-labels'
 import type { ShellMenuGroup, ShellMenuItem } from '../ui/shell/ShellSidebar'
-import type { RelationRecord } from '../ui/RelationControl'
 import { moveSibling, removeSidebarEntry } from './navigation-model'
+import { TaskListSettings, type TaskListCommand } from './TaskListSettings'
 import { TaskMenuName } from './TaskMenuName'
 import { taskMenuLayout, type Folder, type TaskMenuRow } from './task-folders'
-import { RecordInput } from './RecordInput'
-import { RecordPicker } from './RecordPicker'
-import { Lifecycle } from './Trash'
-import { taskField, taskIssueText } from './TaskPlanReview'
-import { listAssignees } from './task-model'
 import { usePersonalDocument, type WorkspacePreferences } from './record-view-settings'
-import { quiet, schemaQuery, useCapabilities, useLabels, useSubject } from './runtime'
+import { quiet, schemaQuery, useLabels, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
-import { saveTaskListOrder, taskNavigation, useTaskFolders, weekPeriods, type WeekPeriod, type MenuChange, type ListEntry, type useTaskLists } from './task-lists'
+import {
+  saveTaskListOrder, taskNavigation, useTaskFolders, weekPeriods, type WeekPeriod, type MenuChange,
+  type ListEntry, type TaskNavigation, type useTaskLists,
+} from './task-lists'
 
 const filterIcons = new Map([
   ['inbox', IconInbox], ['all', IconListCheck], ['mine', IconUserCheck], ['unassigned', IconUserMinus],
   ['today', IconCalendarDue], ['week', IconCalendarWeek], ['overdue', IconClockExclamation],
 ])
-const sections = {
-  listAccess: ['sharingEnabled', 'members'],
-  iconColor: ['icon', 'color'],
-  listResources: ['bookingEnabled'],
-}
-type ListCommand = 'listDelete' | keyof typeof sections
-type Edit = { command: ListCommand; entry: ListEntry }
 type Group = 'personal' | 'shared'
 type Naming = {
   group: ListEntry['group']; kind: 'folder' | 'list'; id: string
@@ -57,8 +44,8 @@ function FolderChoices({ dark, label, folders, row, place }: {
   }))} />
 }
 
-export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks }: Screen & {
-  inTasks: boolean; preferences: WorkspacePreferences; catalog: CatalogItem[]; go: (path: string) => void
+export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks, scope }: Screen & {
+  inTasks: boolean; scope?: string; preferences: WorkspacePreferences; catalog: CatalogItem[]; go: (path: string) => void
 }) {
   const { t, i18n, action, problem } = useLabels(dark)
   const text = (key: string) => i18n._('tasks.' + key)
@@ -70,7 +57,10 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
   const [editing, editName] = useState<Naming>()
   const input = useRef<HTMLInputElement>(null)
   const subject = useSubject()
-  const [dialog, show] = useState<Edit>()
+  const [selected, show] = useState<TaskListCommand>()
+  // Keep unedited CRM values in sync with personal changes from other sessions.
+  const latest = selected?.entry.group === 'crm' && navigation.current?.crm?.[selected.entry.id]
+  const dialog = latest ? { ...selected, entry: { id: selected.entry.id, group: selected.entry.group, ...latest } } : selected
   const lists = catalog.find(item => item.object === 'TaskList')
   const folderAccess = catalog.find(item => item.object === 'TaskFolder')
   const manageFolder = inTasks && !!folderAccess?.actions.includes('update')
@@ -83,8 +73,6 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
   const canNameList = createList && listSchema.isSuccess && listSchema.data.fields.name?.create
   const canSetPrivate = !!listSchema.data?.fields.private?.create
   const canNameFolder = createFolder && folderSchema.isSuccess && folderSchema.data.fields.name?.create
-  const board = catalog.find(item => item.object === 'TaskBoard')
-  const [target, setTarget] = useState<string>()
   const client = useQueryClient()
   const [unavailable, setUnavailable] = useState(false)
   const move = useMutation({
@@ -110,27 +98,29 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
   function rename(group: ListEntry['group'], kind: Naming['kind'], id: string, initial: string, version?: number): Command {
     return { id: 'rename', label: t('renameView'), onClick: () => editName({ group, kind, id, initial, version }) }
   }
-  function alias({ id, label, color, icon }: ListEntry) {
-    navigation.setDraft(previous => {
-      const latest = previous ?? navigation.current
-      return { ...latest, crm: { ...latest?.crm, [id]: { label, ...(icon && { icon }), ...(color && { color }) } } }
-    })
+  function withAlias(latest: TaskNavigation | undefined, { id, label, color, icon }: ListEntry) {
+    return { ...latest, crm: { ...latest?.crm, [id]: { label, ...(icon && { icon }), ...(color && { color }) } } }
+  }
+  async function saveAlias(entry: ListEntry) {
+    const base = preferences.read.data
+    if (!base || !navigation.current || navigation.failure || navigation.writing.current) throw new RecordRequestError(409)
+    const taskNavigation = z.json().parse(withAlias(navigation.current, entry))
+    try {
+      await preferences.save.mutateAsync({ base, layer: 'personal', patch: { taskNavigation } })
+    } catch (error) {
+      if (error instanceof RecordRequestError && error.status === 409) await preferences.read.refetch()
+      throw error
+    }
+    show(undefined)
   }
   function options(entry: ListEntry, placement: ActionMenuEntry[] = []) {
     const crm = entry.group === 'crm'
-    const update = entry.actions?.includes('update')
-    const edit = (command: ListCommand, label = text(command)): Command =>
-      ({ id: command, label, tone: command === 'listDelete' ? 'danger' : undefined, onClick: () => show({ command, entry }) })
     const actions = commandGroups<ActionMenuEntry>(
       crm || entry.renameVersion !== undefined ? [rename(entry.group, 'list', entry.id, entry.label, entry.renameVersion)] : [],
-      crm || update ? [edit('iconColor')] : [],
-      crm || !update ? [] : [edit('listAccess'), edit('listResources')],
+      crm || entry.settings ? [{ id: 'settings', label: labels('settings'), onClick: () => show({ command: 'settings', entry }) }] : [],
       placement,
-      board ? [{ id: 'boards', label: text('boards'), onClick: () => {
-        setTarget(entry.id)
-        go('/tasks/' + entry.id)
-      } }] : [],
-      !crm && entry.actions?.includes('delete') ? [edit('listDelete')] : [],
+      entry.deletable ? [{ id: 'delete', label: i18n._('navigation.delete'), tone: 'danger',
+        onClick: () => show({ command: 'delete', entry }) }] : [],
     )
     return menu(text('listActions') + ' · ' + entry.label, actions, entry.id, entry.pending)
   }
@@ -148,7 +138,9 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
     function renameEditor(draft: Naming, source?: ListEntry) {
       return <TaskMenuName ref={input} dark={dark} initial={draft.initial} conflict={draft.conflict} finish={finishName}
         save={async (name, key) => {
-          if (source?.group === 'crm') return alias({ ...source, label: name })
+          if (source?.group === 'crm') {
+            return navigation.setDraft(previous => withAlias(previous ?? navigation.current, { ...source, label: name }))
+          }
           if (draft.version === undefined) throw new RecordRequestError(403)
           const object = draft.kind === 'list' ? 'TaskList' : 'TaskFolder'
           try {
@@ -350,12 +342,13 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
     })
     return result
   }
-  function done(id?: string) {
-    // Release the dialog's navigation guard before routing to the saved list.
-    if (id) flushSync(() => show(undefined))
+  function done(removed: boolean) {
+    // Only leave a list when it was the current destination and is no longer accessible.
+    const leave = removed && scope === dialog?.entry.id
+    if (leave) flushSync(() => show(undefined))
     else show(undefined)
     refresh()
-    if (id) go('/tasks/' + id)
+    if (leave) go('/tasks/all')
   }
   function refresh() {
     for (const key of ['task-lists', 'task-list', 'task-workspace', 'task-catalog', 'workspace-calendar', 'trash-overview']) {
@@ -369,189 +362,8 @@ export function useTaskMenu({ dark, csrfToken, preferences, catalog, go, inTasks
     {unavailable || move.isError ? <Alert dark={dark} tone="error"
       title={unavailable ? text('listOrderUnavailable') : problem(move.error)}
       dismiss={{ label: t('close'), onClick: () => { setUnavailable(false); move.reset() } }} /> : null}
-    {dialog && <ListDialog key={dialog.command + dialog.entry.id} dark={dark} csrfToken={csrfToken} edit={dialog}
-      close={() => show(undefined)} done={done}
-      alias={entry => {
-        alias(entry)
-        show(undefined)
-      }} />}
+    {dialog && <TaskListSettings key={dialog.command + dialog.entry.id} dark={dark} csrfToken={csrfToken} edit={dialog}
+      close={() => show(undefined)} done={done} alias={saveAlias} />}
   </>
-  return { groups, content, weekStart, setWeekPeriod, crm: navigation.current?.crm, boardTarget: target, clearTarget: () => setTarget(undefined) }
-}
-
-function ListDialog({ edit, close, done, dark, csrfToken, alias }: Screen & {
-  edit: Edit; close: () => void; done: (id?: string) => void
-  alias: (entry: ListEntry) => void
-}) {
-  const { t, i18n, primary, problem } = useLabels(dark)
-  const text = (key: string) => i18n._('tasks.' + key)
-  const subject = useSubject()
-  const { entry, command } = edit
-  const crm = entry.group === 'crm'
-  const [patch, change] = useState<RecordValues>({})
-  const [invalid, report] = useState<Record<string, string | undefined>>({})
-  const schema = useQuery({ ...schemaQuery(subject, 'TaskList', i18n.locale), enabled: !crm })
-  const fields = schema.data?.fields
-  const section = command in sections ? sections[command as keyof typeof sections] : []
-  const access = command === 'listAccess'
-  const requested = access ? ['private', ...section] : command === 'listDelete' ? ['name'] : section
-  const projection = requested.filter(name => fields?.[name])
-  const record = useQuery({
-    ...quiet, queryKey: ['crm', 'task-list', subject, entry.id, projection], enabled: !crm && !!projection.length,
-    queryFn: ({ signal }) => getRecordFields('TaskList', entry.id, projection, csrfToken, signal, { includeAvatar: access }),
-  })
-  const row = record.isSuccess ? record.data : undefined
-  const rights = useCapabilities(schema.data && { schema: schema.data, dark, csrfToken }, row ? [row.id] : [], false, row?.version)
-  const grants = rights.isSuccess ? rights.data.find(item => item.id === row?.id && item.version === row?.version)?.actions : undefined
-  const can = (name: string) => crm || (!!grants?.includes('update') && fields?.[name]?.update &&
-    (!fields[name].relation || grants.includes('relate')) &&
-    row?.ruleStates?.[name]?.editable !== false && row?.ruleStates?.[name]?.visible !== false)
-  const get = (name: string) => Object.hasOwn(patch, name) ? patch[name] : row?.values[name]
-  const read = (name: string) => {
-    const value = get(name)
-    return typeof value === 'string' ? value : undefined
-  }
-  const icon = Object.hasOwn(patch, 'icon') ? read('icon') : crm ? entry.icon : read('icon')
-  const color = Object.hasOwn(patch, 'color') ? read('color') : crm ? entry.color : read('color')
-  const personal = row?.values.private === true
-  const members = row?.values.members
-  const sharing = !personal || (get('sharingEnabled') ?? (Array.isArray(members) && members.length > 0)) === true
-  // Pin the first edited revision across all sections. Only a deliberate
-  // retry after a failed write can attach the patch to a newer revision.
-  const [baseline, pin] = useState<RecordRow>()
-  const [review, setReview] = useState<{ revision: string; count: number; replacement: RelationRecord | null }>()
-  const rebooking = useTaskRebooking(dark, csrfToken)
-  function editValues(values: RecordValues) {
-    setReview(undefined)
-    if (!retry) save.reset()
-    pin(first => first ?? row)
-    change(old => {
-      const patch = { ...old, ...values }
-      const original = baseline ?? row
-      if (original) {
-        for (const key of Object.keys(values)) {
-          if (patch[key] === original.values[key]) delete patch[key]
-        }
-      }
-      return patch
-    })
-  }
-  const key = useRef<{ hash: string; id: string }>(undefined)
-  const save = useMutation({
-    ...quiet,
-    mutationFn: async (assigneeId: string | null | undefined) => {
-      if (!row) throw new RecordRequestError(409)
-      // Legacy lists infer sharing from membership. Removing the last
-      // invitation should not turn the switch off. An explicit pause from
-      // another editor must survive a retry of a membership-only change.
-      const legacy = personal && row.values.sharingEnabled === null && sharing &&
-        Array.isArray(patch.members) && !patch.members.length
-      const values = { ...(legacy && { sharingEnabled: true }), ...patch }
-      const rebookings: Record<string, Rebooking> = {}
-      for (;;) {
-        const body = { version: baseline?.version ?? row.version, values,
-          ...(review && { assignmentResolution: { revision: review.revision, assigneeId,
-            ...(Object.keys(rebookings).length && { rebookings }),
-          } }),
-        }
-        const hash = hashKey([body])
-        if (key.current?.hash !== hash) key.current = { hash, id: crypto.randomUUID() }
-        try {
-          return recordRow.parse(await request('records/TaskList/' + row.id, {
-            method: 'PATCH', csrfToken, body, idempotencyKey: key.current.id,
-          }))
-        } catch (error) {
-          if (!access || !(error instanceof RecordRequestError)) throw error
-          const params = error.issues.find(issue => issue.code === 'task_list_assignments')?.params
-          if (typeof params?.revision === 'string' && typeof params.count === 'number' && params.count > 0) {
-            return { revision: params.revision, count: params.count, replacement: null }
-          }
-          if (!assigneeId || !review || Object.keys(rebookings).length >= review.count) throw error
-          const choice = await rebooking.resolveAssignment(error, assigneeId, rebookings)
-          if (!choice) return
-          rebookings[choice.task] = choice.rebook
-        }
-      }
-    },
-    onError: async error => {
-      if (!row || !(error instanceof RecordRequestError) || error.status !== 409) return
-      setReview(undefined)
-      const latest = await record.refetch()
-      if (latest.isSuccess) pin(latest.data)
-    },
-    onSuccess: row => {
-      if (!row) return
-      if ('revision' in row) return setReview(row)
-      const lostAccess = access && !personal && !Object.keys(row.values).length
-      done(lostAccess ? 'all' : undefined)
-    },
-  })
-  const title = text(command)
-  const error = crm ? undefined : schema.error ?? record.error ?? rights.error ?? save.error
-  const ready = crm || fields && (!projection.length || row && grants)
-  const basic = command === 'iconColor'
-  const canShare = !!row && !record.error && !rights.error && Object.hasOwn(row.values, 'private') &&
-    row.ruleStates?.private?.visible !== false && Array.isArray(members) && can('members') &&
-    (!personal || Object.hasOwn(row.values, 'sharingEnabled') && can('sharingEnabled'))
-  const editable = basic ? can('icon') && can('color') :
-    access ? canShare : section.some(can)
-  const disabled = !ready || !editable || save.isPending ||
-    !Object.keys(patch).length || Object.values(invalid).some(Boolean)
-  if (command === 'listDelete' && row && schema.data && grants?.includes('delete')) {
-    return <Lifecycle dark={dark} csrfToken={csrfToken} schema={schema.data} row={row} operation="delete"
-      onDismiss={close} done={() => done('all')} />
-  }
-  const retry = save.error instanceof RecordRequestError && save.error.status === 409
-  const submit = () => {
-    if (disabled || review && !review.replacement) return
-    if (crm) alias({ ...entry, icon, color })
-    else save.mutate(review?.replacement?.id)
-  }
-  return <>
-    <SettingsDialog title={title} dark={dark} onClose={close} busy={save.isPending}
-      dirty={!!Object.keys(patch).length || Object.values(invalid).some(Boolean)} cancelLabel={t('cancel')} onSubmit={submit}
-      actions={<>
-        {review && ready && editable && <ButtonControl label={text('unassignTasks')} appearance={dialogSecondary(dark)}
-          disabled={disabled} onClick={() => save.mutate(null)} />}
-        {ready && editable && <ButtonControl type="submit" label={retry ? i18n._('settings.retry') : text('save')}
-          appearance={{ ...primary, size: 'md' }} disabled={disabled || !!review && !review.replacement} />}
-      </>}>
-      {!!error && <Alert dark={dark} tone="error" title={error instanceof RecordRequestError && error.issues.length
-        ? taskIssueText(error.issues, i18n) : problem(error)} />}
-      {!ready ? !error && <ShellLoading>{t('loading')}</ShellLoading> : !editable ?
-        <Alert dark={dark} tone="warning" title={t('denied')} /> : basic ? <>
-          {can('icon') && can('color') && <CrmField label={text('iconColor')} fieldType="text" widthUnits="full" dark={dark}>
-            {control => <ColorIconField dark={dark} label={control.label} icon={icon} color={color}
-              onChange={next => editValues({
-                ...next.icon !== icon && { icon: next.icon ?? null },
-                ...next.color !== color && { color: next.color ?? null },
-              })} />}
-          </CrmField>}
-        </> : access && row && fields ? <div className="grid min-w-0 gap-2" inert={save.isPending}>
-          <CrmField label={text('field.sharingEnabled')} fieldType="boolean" standalone hideLabel widthUnits="full"
-            dark={dark} disabled={!personal}>
-            {control => <SwitchControl {...control} appearance={{ ...control.appearance, variant: 'none' }} checked={sharing}
-              onCheckedChange={sharingEnabled => editValues({ sharingEnabled })} />}
-          </CrmField>
-          <div hidden={!sharing}>
-            <RecordInput dark={dark} csrfToken={csrfToken} name="members" mode="admin" relationView="tags"
-              row={{ ...row, values: { ...row.values, ...patch } }} field={taskField('members', fields.members, text)}
-              onChange={editValues} />
-            <p className="text-sm text-muted">{text(personal ? 'personalSharingHint' : 'sharedSharingHint')}</p>
-          </div>
-          {review && <div className="grid gap-2 border-t border-divider pt-2">
-            <p role="status" className="text-sm font-semibold">{text('affectedTasks')} ({review.count})</p>
-            <p className="text-sm text-muted">{text('assignmentHint')}</p>
-            <RecordPicker dark={dark} csrfToken={csrfToken} label={text('newAssignee')} object="User" titleField="name"
-              candidateIds={listAssignees({ ...row, values: { ...row.values, ...patch } }, subject)}
-              value={review.replacement} change={replacement => { save.reset(); setReview({ ...review, replacement }) }} />
-          </div>}
-        </div> : row && fields && section.filter(can).map(key =>
-          <RecordInput key={key} dark={dark} csrfToken={csrfToken} name={key} mode="admin"
-            row={{ ...row, values: { ...row.values, ...patch } }} field={taskField(key, fields[key], text)}
-            onInvalid={(name, issue) => report(old => ({ ...old, [name]: issue }))}
-            onChange={editValues} />)}
-    </SettingsDialog>
-    {rebooking.dialog}
-  </>
+  return { groups, content, weekStart, setWeekPeriod, crm: navigation.current?.crm }
 }

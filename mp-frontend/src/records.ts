@@ -257,7 +257,7 @@ export async function queryCardTasks(root: CardSource, query: OffsetQuery & { fi
 type SearchQuery = ImageOptions & { limit?: number } & (
   | { search: string; tag?: never; cursor?: never; group?: never }
   | { tag: string; cursor?: string; search?: never; group?: never }
-  | (({ search: string; tag?: never } | { tag: string; search?: never }) & {
+  | (({ search: string; phone?: string; tag?: never } | { tag: string; search?: never }) & {
       group: 'all' | 'records' | 'tasks'; offset?: number; object?: string; cursor?: never
     })
 )

@@ -3,6 +3,8 @@ package records
 import (
 	"regexp"
 	"slices"
+	"strings"
+	"unicode"
 )
 
 var phoneNumber = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
@@ -64,4 +66,40 @@ func possiblePhone(s string) bool {
 		}
 	}
 	return false
+}
+
+// Phone values are stored as international digits. Strip display punctuation
+// only from a phone-like query, never from ordinary text or generated numbers.
+func phoneSearchDigits(search string) string {
+	var digits strings.Builder
+	for _, r := range search {
+		switch {
+		case r >= '0' && r <= '9', r == '+' && digits.Len() == 0:
+			digits.WriteRune(r)
+		case unicode.IsSpace(r), unicode.Is(unicode.Pd, r), strings.ContainsRune("().", r):
+		default:
+			return ""
+		}
+	}
+	value := digits.String()
+	if value == "" || value == "+" {
+		return ""
+	}
+	return value
+}
+
+// PhoneTerm uses the workspace's interpretation of national input, when
+// supplied. Without a region, formatted substrings still match stored digits.
+func (q Search) PhoneTerm() string {
+	if q.Phone != "" {
+		return q.Phone
+	}
+	value := phoneSearchDigits(q.Search)
+	if value == "" {
+		return q.Search
+	}
+	if strings.HasPrefix(value, "00") && possiblePhone("+"+value[2:]) {
+		return "+" + value[2:]
+	}
+	return value
 }

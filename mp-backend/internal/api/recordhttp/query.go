@@ -35,6 +35,13 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 			return Result{}, records.ErrInvalid
 		}
 		delete(m, "group")
+		if value, ok := m["phone"]; ok {
+			search.Phone, _ = value.(string)
+			if search.Phone == "" {
+				return Result{}, records.ErrInvalid
+			}
+			delete(m, "phone")
+		}
 		if value, ok := m["object"]; ok {
 			search.Object, _ = value.(string)
 			if search.Object == "" {

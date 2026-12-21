@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
+import { PreferencesContext, resolvePreferences, type PhoneDefaults } from './preferences'
 import { settingsNavigation } from './settings-navigation'
 import { TagSearchContext, useTagSearch, useWorkspaceSearch } from './WorkspaceSearch'
 
@@ -26,7 +27,7 @@ function TagTrigger() {
 }
 
 function workspace(response: (init: RequestInit) => Response | Promise<Response>, requestLeave?: (proceed: () => void) => void,
-  openSetting?: (path?: string) => void) {
+  openSetting?: (path?: string) => void, defaultCountry?: PhoneDefaults['defaultCountry']) {
   const mock = vi.fn(async (url: string, init: RequestInit) => {
     expect(url).toBe('/api/web/search')
     expect(init.method).toBe('POST')
@@ -53,7 +54,7 @@ function workspace(response: (init: RequestInit) => Response | Promise<Response>
   }
   render(<I18nProvider i18n={labels}><QueryClientProvider client={new QueryClient()}>
     <MemoryRouter>
-      <Host />
+      <PreferencesContext value={{ ...resolvePreferences(), defaultCountry }}><Host /></PreferencesContext>
       <Location />
     </MemoryRouter>
   </QueryClientProvider></I18nProvider>)
@@ -370,4 +371,25 @@ it('highlights literal content under the title in suggestions and table rows and
   visible = false
   await userEvent.click(screen.getByRole('button', { name: 'Refresh permissions' }))
   await waitFor(() => expect(screen.queryByText('Berlin')).toBeNull())
+})
+
+it('uses the workspace phone region in suggestions and results without changing the text query', async () => {
+  const search = '8 (495) 123-45-67'
+  const phone = '+74951234567'
+  const mock = workspace(() => Response.json({
+    items: [{ ...match('Album', 1), snippet: { before: '', match: phone, after: '' } }],
+    totals: { records: 1, tasks: 0 },
+  }), undefined, undefined, 'RU')
+  await userEvent.click(trigger())
+  const box = await screen.findByRole('combobox')
+  fireEvent.input(box, { target: { value: search } })
+  const option = await screen.findByRole('option', { name: /Album 1/ })
+  expect(option.querySelector('mark')).toHaveTextContent(phone)
+  await userEvent.keyboard('{Enter}')
+  const table = await screen.findByRole('table', { name: 'Records' })
+  await waitFor(() => expect(table.querySelector('mark')).toHaveTextContent(phone))
+  expect(mock.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+    expect.objectContaining({ search, phone, group: 'all' }),
+    expect.objectContaining({ search, phone, group: 'records' }),
+  ])
 })

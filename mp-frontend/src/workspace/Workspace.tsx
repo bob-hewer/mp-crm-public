@@ -245,7 +245,8 @@ function WorkspaceContent({ session, appearance }: Props) {
   const inTasks = object === 'tasks' || !!object && taskMenu(object)
   const selected: Section = calendar ? 'calendar' : inTasks ? 'tasks' : 'crm'
   const taskDrag = useTaskDrag(object === 'tasks' && tasks ? taskScope : undefined, dark, csrfToken)
-  const taskNavigation = useTaskMenu({ dark, csrfToken, preferences, catalog: items, go, inTasks: inTasks && !!tasks })
+  const taskNavigation = useTaskMenu({ dark, csrfToken, preferences, catalog: items, go, inTasks: inTasks && !!tasks,
+    scope: object === 'tasks' ? taskScope : undefined })
   const listsVisible = items.some(item => item.object === 'TaskList')
   const lists = useTaskLists(!!tasks && (inTasks || calendar), csrfToken, listsVisible, items, taskNavigation.crm, inTasks)
   // The complete directory can lose an invitation before the task page
@@ -625,8 +626,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 createInLane={canCreate && !opening ? values => startCreate(values, 'board') : undefined}
                 createAt={canCreate && !opening ? values => startCreate(values, 'calendar') : undefined}
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
-                boardRequested={taskNavigation.boardTarget === taskScope}
-                onBoardOpened={taskNavigation.clearTarget} catalog={items} preferences={preferences} />
+                catalog={items} preferences={preferences} />
             </TaskDragContext> : inInbox ? <div className="shell-list flex min-h-0 flex-1 flex-col gap-2">
               {assigned ?? (assignments.query.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
                 <p role="status" className="py-6 text-center text-muted">{i18n._('workflows.noTasks')}</p>)}

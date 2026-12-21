@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import product from '../../package.json' with { type: 'json' }
+import { checkSearchContacts } from './search-contacts-live'
 import { openUserMenu } from './user-menu'
 import { checkCardSources } from './card-sources-live'
 import { checkCalendarCreation } from './calendar-create-live'
@@ -451,12 +452,27 @@ async function checkTaskList(page: Page, name: string) {
   await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
   await dialog.getByRole('combobox', { name: /^(Badge on the right|Бейдж справа)$/ }).click()
   await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
-  const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/web/workspace/preferences'))
+  const saved = page.waitForResponse(response => {
+    const request = response.request()
+    if (request.method() !== 'PUT' || !response.url().endsWith('/api/web/workspace/preferences')) return false
+    const list = request.postDataJSON().values?.['recordViews.Task']?.tabs?.list
+    return list?.listGroupBy === 'status' && list.listFields?.endBadge === 'status'
+  })
   await dialog.getByRole('button', { name: /^(Apply|Применить)$/ }).click()
-  expect((await saved).status()).toBe(200)
-  await page.reload()
-  await expect(badges).toHaveCount(2)
+  const response = await saved
+  expect(response.status()).toBe(200)
+  expect((await response.json()).personal.values['recordViews.Task'].tabs.list).toMatchObject({
+    listGroupBy: 'status', listFields: { endBadge: 'status' },
+  })
   const group = page.getByRole('region', { name: /^(Open|Открыта)$/ })
+  await expect(dialog).toBeHidden()
+  await expect(group).toContainText(name)
+  await expect(badges).toHaveCount(2)
+  await page.reload()
+  await expect(page.getByRole('tab', { name: /^(List|Список)$/, selected: true })).toBeVisible()
+  await expect(task).toBeVisible()
+  await expect(group).toContainText(name)
+  await expect(badges).toHaveCount(2)
   await group.getByRole('button', { expanded: true, name: /^(Open|Открыта) / }).click()
   await expect(task).toHaveCount(0)
   await group.getByRole('button', { expanded: false, name: /^(Open|Открыта) / }).click()
@@ -1042,6 +1058,16 @@ test('the Go session survives a reload and ends on explicit sign-out', async ({ 
   }
 })
 
+const contactMarker = process.env.MPCRM_E2E_RECORD_MARKER
+if (contactMarker) test('global search finds a national number in the second contact', async ({ page }) => {
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  await expect(page.getByTestId('work-area')).toBeVisible()
+  await checkSearchContacts(page, contactMarker)
+})
+
 // Only the disposable installation may change defaults shared by all accounts.
 if (process.env.MPCRM_E2E_RECORD_MARKER) test('calendar timing stays in sync across two signed-in tabs', async ({ page }) => {
   await page.goto(baseURL)
@@ -1098,6 +1124,64 @@ if (cardMarker) test('task cards reopen on the selected board and in the global 
   await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
   expect((await profile).status()).toBe(200)
   await checkCardSources(page, cardMarker)
+})
+
+test('task list settings persist together on a disposable installation', async ({ page }) => {
+  const marker = process.env.MPCRM_E2E_RECORD_MARKER
+  test.skip(!marker, 'Creating a list requires the disposable installation.')
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  const profile = page.waitForResponse('**/api/web/profile')
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  expect((await profile).status()).toBe(200)
+  await checkWithCleanup(page, 'Edit and reopen a personal list', async () => {
+    const name = 'settings-' + marker
+    await page.goto('/crm/tasks/all')
+    const group = page.locator('[data-shell=menu]').getByRole('group', { name: /^(Personal|Личные)$/ })
+    await group.getByRole('button', { name: /^(Add|Добавить) · / }).click()
+    await page.getByRole('menuitem', { name: /^(List|Список)$/ }).click()
+    const input = group.getByRole('textbox', { name: /^(Menu label|Название в меню)$/ })
+    await input.fill(name)
+    const created = page.waitForResponse('**/records/TaskList')
+    await input.press('Enter')
+    const list = await (await created).json()
+    await expect(page).toHaveURL('/crm/tasks/' + list.id)
+    async function open() {
+      await group.getByRole('button', { name: new RegExp(' · ' + name + '$') }).click()
+      await page.getByRole('menuitem', { name: /^(Settings|Настройки)$/ }).click()
+    }
+    const dialog = page.getByRole('dialog', { name: new RegExp(' · ' + name + '$') })
+    const sharing = dialog.getByRole('switch', { name: /^(Sharing|Общий доступ)$/ })
+    const booking = dialog.getByRole('switch', { name: /^(Show list as a booking source|Показывать список при бронировании)$/ })
+    const color = dialog.getByRole('button', { name: /^(Choose color|Выбрать цвет)$/ })
+    await open()
+    await color.click()
+    await page.getByRole('button', { name: 'teal', exact: true }).click()
+    await sharing.click()
+    await expect(dialog.getByRole('combobox', { name: /^(Who has access|Кому открыт доступ)$/ })).toBeVisible()
+    await booking.click()
+    const write = page.waitForResponse('**/records/TaskList/' + list.id)
+    await dialog.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
+    const saved = await write
+    expect(saved.status()).toBe(200)
+    expect(saved.request().postDataJSON()).toEqual({
+      version: list.version, values: { color: 'teal', sharingEnabled: true, bookingEnabled: true },
+    })
+    await expect(dialog).toBeHidden()
+    await page.reload()
+    await open()
+    await expect(color).toHaveAccessibleDescription('teal')
+    await expect(sharing).toBeChecked()
+    await expect(booking).toBeChecked()
+    await dialog.getByRole('button', { name: /^(Cancel|Отмена)$/ }).click()
+    await expect(page).toHaveURL('/crm/tasks/' + list.id)
+  }, async () => {
+    const menu = await openUserMenu(page)
+    const logout = page.waitForResponse('**/api/web/iam/logout')
+    await menu.getByRole('button', { name: /^(Sign out|Выйти)$/ }).click()
+    expect((await logout).status()).toBe(204)
+  })
 })
 
 if (cardMarker) test('calendar creation preserves local time and task placement after reload', async ({ page }) => {

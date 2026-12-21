@@ -20,16 +20,22 @@ func (c *Catalog) canBindObjectField(object, setting, key, operation string) boo
 		if key == c.TitleField(object) || !QueryEnabled(f, "search") || !c.listedFieldAccess(object, key).Visible {
 			return false
 		}
-		use := c.AttributeUse(object, key)
-		attribute, ok := c.attribute(object, key)
-		if !ok || attribute.Field != key || attribute.Storage != "column" || !use.Visible || !use.Filterable {
+		// Compound contacts have separate kind, value and label grants.
+		// Only the value role participates in search.
+		kind := "text"
+		switch f.Type {
+		case "short_text", "long_text", "email", "phone", "url", "contact", "auto_number",
+			"multi_email", "multi_phone", "multi_url", "multi_contact":
+		case "rich_text":
+			kind = "json"
+		default:
 			return false
 		}
-		switch f.Type {
-		case "short_text", "long_text":
-			return attribute.Kind == "text"
-		case "rich_text":
-			return attribute.Kind == "json"
+		for _, a := range c.definitions.FieldTypes[f.Type].Attributes {
+			if a.Role == "value" && a.Storage == "column" && a.Kind == kind {
+				use := c.AttributeUse(object, key+a.Suffix)
+				return use.Visible && use.Filterable
+			}
 		}
 		return false
 	}
