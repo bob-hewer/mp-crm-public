@@ -83,6 +83,37 @@ func TestKanbanRequiredMove(t *testing.T) {
 	}
 }
 
+func TestKanbanPipelineRequiredOnReopen(t *testing.T) {
+	ctx := t.Context()
+	spec := strings.Replace(pipelineDeal, `"kind":"start"`, `"kind":"start","required":["note"]`, 1)
+	r, _, p := recordFixture(t, pipelineFiles(spec))
+	reject := func(err error) {
+		t.Helper()
+		if issues := records.ValidationIssues(err); len(issues) != 1 || issues[0].Field != "note" || issues[0].Code != "required" {
+			t.Fatal("missing start requirement", issues, err)
+		}
+	}
+	values := map[string]any{"name": "Reopen"}
+	_, err := r.Create(ctx, p, "Deal", records.Change{Values: values})
+	reject(err)
+	values["note"] = "Original"
+	row := fCreate(t, r, p, "Deal", values)
+	ref := records.Ref{Object: "Deal", ID: row.ID}
+	cmd := pipelines.Command{Version: 1, ModelRevision: r.snapshot().Digest(), To: "lost", Values: map[string]any{"note": nil}}
+	if _, err := r.Transition(ctx, p, ref, cmd, false); err != nil {
+		t.Fatal(err)
+	}
+	cmd.To, cmd.Version, cmd.Values = "new", 2, nil
+	for _, preview := range []bool{true, false} {
+		_, err := r.Transition(ctx, p, ref, cmd, preview)
+		reject(err)
+	}
+	cmd.Values = map[string]any{"note": "Again"}
+	if saved, err := r.Transition(ctx, p, ref, cmd, false); err != nil || saved.Version != 3 || saved.Values["stage"] != "new" {
+		t.Fatal(saved, err)
+	}
+}
+
 func TestKanbanPipelineRequired(t *testing.T) {
 	ctx := t.Context()
 	spec := strings.NewReplacer(
@@ -176,6 +207,14 @@ func TestKanbanTaskRequired(t *testing.T) {
 		if err != nil || len(page.Items) != 1 || page.Items[0].Values["status"] != "completed" || page.Items[0].Values["outcome"] != "Approved" || page.Items[0].Values["stageId"] != dst.ID {
 			t.Fatal(page, err)
 		}
+	}
+	reopen := records.Change{Version: 2, Values: values{"stageId": src.ID, "reminderMinutes": nil, "deadline": nil}}
+	if _, err := r.Update(ctx, p, "Task", task.ID, reopen); err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Update(ctx, p, "Task", task.ID, records.Change{Version: 3, Values: values{"stageId": dst.ID}})
+	if issues := records.ValidationIssues(err); len(issues) < 2 || issues[0].Field != "reminderMinutes" || issues[1].Field != "deadline" {
+		t.Fatal("return skipped task requirements", issues, err)
 	}
 }
 
