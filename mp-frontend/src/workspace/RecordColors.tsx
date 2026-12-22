@@ -11,12 +11,12 @@ import { buttonPalettes, type Tone } from '../ui/order-theme'
 import { ToneRow } from '../ui/TonePicker'
 import { Choice } from './BuilderFields'
 import { ColumnOption, type OptionEdit } from './ColumnOption'
-import type { ColumnPublication } from './column-publication'
+import { publishColumn, type ColumnPublication } from './column-publication'
 import type { Lane } from './board-model'
 import { catalogWrite } from './catalog-updates'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
 import type { ViewSettings } from './record-view-settings'
-import { manager, objectValue, receipt, saveOptionCatalog, type Manager } from './builder-model'
+import { manager, objectValue, saveOptionCatalog, type Manager } from './builder-model'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
 import { catalogOf, label, type Schema } from './schema'
 
@@ -80,11 +80,7 @@ export function useColumnColors({ dark, csrfToken, schema }: Screen, fieldKey?: 
     mutationFn: async (change: { key: string; color: CatalogColor } | { options: Catalog['options']; inserted?: () => void; publication?: ColumnPublication }) => {
       if (!id || !list || list.readOnly) throw new RecordRequestError(403)
       if ('options' in change && change.publication) {
-        const { body, candidate } = change.publication
-        if (body.revision !== revision) throw new RecordRequestError(409)
-        const result = receipt.parse(await request('admin/metadata', { method: 'POST', csrfToken, body }))
-        if (result.revision !== candidate) throw new RecordRequestError(409)
-        return result
+        return publishColumn(csrfToken, revision, change.publication)
       }
       const catalog = 'options' in change ? { key: list.key, name: list.name, names: list.names, options: change.options }
         : withOptionColor(list, change.key, change.color)

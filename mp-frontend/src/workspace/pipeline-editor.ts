@@ -15,7 +15,7 @@ const effect = z.strictObject({
   field: z.string(), kind: z.enum(['actor', 'now', 'clear', 'set']), value: z.json().optional(),
 })
 const transition = z.strictObject({
-  from: z.string(), to: z.string(), roles: fields, required: fields, effects: effect.array().optional(), hooks: fields,
+  from: z.string(), to: z.string(), disabled: z.boolean().optional(), roles: fields, required: fields, effects: effect.array().optional(), hooks: fields,
 })
 const alternative = z.strictObject({
   completeLabel: z.string().optional(), cancelLabel: z.string().optional(),
@@ -258,14 +258,15 @@ export function graphIssue(pipeline: Graph) {
   const start = stages.find(item => item.kind === 'start')!
   const active = new Set(stages.filter(item => !terminal(item)).map(item => item.key))
   const seen = new Set([start.key])
-  const pairs = new Map(stages.map(item => [item.key, new Set<string>()]))
-  for (const { from, to } of transitions) {
+  const pairs = new Map(stages.map(item => [item.key, new Map<string, boolean>()]))
+  for (const { from, to, disabled } of transitions) {
     const outgoing = pairs.get(from)
     if (!outgoing || !pairs.has(to) || from === to || outgoing.has(to) || (!active.has(from) && !active.has(to))) return 'invalidEdge'
-    outgoing.add(to)
+    outgoing.set(to, !disabled)
   }
   for (const from of seen) {
-    if (active.has(from)) for (const to of pairs.get(from)!) seen.add(to)
+    if (!active.has(from)) continue
+    for (const [to, enabled] of pairs.get(from)!) if (enabled) seen.add(to)
   }
   if (seen.size !== stages.length) return 'unreachable'
 }

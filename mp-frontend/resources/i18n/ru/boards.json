@@ -13,6 +13,8 @@
   "board.invalidSource": "Источник виджета изменился. Проверьте поля и группировку.",
   "board.addLeft": "Добавить колонку слева",
   "board.addRight": "Добавить колонку справа",
+  "board.routeAllowed": "Разрешён",
+  "board.routeBlocked": "Запрещён",
   "board.columnSettings": "Настройки колонки",
   "board.catalogScope": "Изменения увидят все, кто использует этот справочник",
   "board.columnColor": "Цвет колонки",

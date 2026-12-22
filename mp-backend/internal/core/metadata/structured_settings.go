@@ -65,7 +65,8 @@ var structuredSettings = func() map[string]SettingShape {
 	return map[string]SettingShape{
 		"pipeline": pipelineShape(),
 		"kanbanColumns": arrayShape(objectShape(members{
-			"field": nonempty, "key": nonempty, "entry": arrayShape(condition, 1, 100), "exit": arrayShape(condition, 1, 100),
+			"disabledTargets": arrayShape(nonempty, 1, 1000),
+			"field":           nonempty, "key": nonempty, "entry": arrayShape(condition, 1, 100), "exit": arrayShape(condition, 1, 100),
 		}, "field", "key"), 0, 10000),
 		"translations": objectShape(members{"ru": translation, "en": translation}),
 		"indexes": objectShape(members{

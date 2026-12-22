@@ -371,6 +371,7 @@ func browserSchemas() map[string]obj {
 						whenSetting("HTTP_TRUSTED_PROXY", obj{"description": "Immediate login proxy hostname or IP. Send the request through that proxy. Empty selects the direct peer."}),
 						whenSetting("MP_KANBAN_IN_COND", obj{"enum": []string{"true", "false"}}),
 						whenSetting("MP_KANBAN_OUT_COND", obj{"enum": []string{"true", "false"}}),
+						whenSetting("MP_KANBAN_TRANS", obj{"enum": []string{"true", "false"}}),
 						whenSetting("SESSION_SLIDING_EXPIRATION", obj{"enum": []string{"true", "false"}}),
 						whenSetting("SESSION_TTL_MINUTES", obj{"pattern": "^[0-9]+$", "description": "1 to 153722867 minutes for new sessions."}),
 						whenSetting("SESSION_IDLE_MINUTES", obj{"pattern": "^[0-9]+$", "description": "0 to 153722867 minutes. Reserved, no idle lock."}),

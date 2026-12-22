@@ -187,7 +187,7 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 				"openCalendarCard", "createCalendarCard", "openBoardCard", "createBoardCard",
 				"pluralLabel", "translations", "color", "icon", "showNavigation", "titleField", "searchFields", "historyEnabled":
 				continue
-			case "kanbanEnabled", "kanbanField", "kanbanColorColumns", "kanbanCreateInOptions",
+			case "kanbanEnabled", "kanbanField", "kanbanColumns", "kanbanColorColumns", "kanbanCreateInOptions",
 				"kanbanTotalField", "kanbanTotalOperation", "priorityEnabled", "priorityField",
 				"assigneeEnabled", "groupEnabled", "calendarEnabled", "tasksEnabled", "bookingEnabled", "scheduleStartField",
 				"scheduleEndField", "scheduleDurationField", "scheduleAllDayField", "taskDeadlineField":

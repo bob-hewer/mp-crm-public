@@ -194,6 +194,7 @@
   "environment.SESSION_IDLE_MINUTES": "Reserved inactivity threshold. It does not lock or expire sessions.",
   "environment.MP_KANBAN_IN_COND": "Check entry conditions on creation and column changes. Defaults to true.",
   "environment.MP_KANBAN_OUT_COND": "Check exit conditions on column changes. Set true to keep enforcing earlier rules. Defaults to false.",
+  "environment.MP_KANBAN_TRANS": "Allow administrators to set permitted destinations on ordinary and task boards. Defaults to false. Pipeline transitions always apply.",
   "environment.invalid_boolean": "Enter true or false.",
   "environment.SESSION_SLIDING_EXPIRATION": "For new sessions, true renews the lifetime on activity and false keeps the original deadline.",
   "environment.LOGIN_ACCOUNT_ATTEMPTS": "Consecutive password failures before a ten-minute account restriction.",

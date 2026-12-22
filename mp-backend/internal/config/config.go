@@ -145,6 +145,7 @@ func validate(path string, loaded startup) (Config, error) {
 	}{
 		{"MP_KANBAN_IN_COND", &cfg.Kanban.EntryConditions},
 		{"MP_KANBAN_OUT_COND", &cfg.Kanban.ExitConditions},
+		{"MP_KANBAN_TRANS", &cfg.Kanban.Transitions},
 	} {
 		switch loaded.public(setting.name, strconv.FormatBool(*setting.enabled)) {
 		case "true":
