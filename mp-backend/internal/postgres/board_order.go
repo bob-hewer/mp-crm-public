@@ -166,7 +166,7 @@ func (r *RecordRepository) MoveBoard(ctx context.Context, p access.Principal, m 
 		writer := RecordRepository{transaction: t}
 		switch {
 		case current == m.Value:
-			if pos.ModelRevision != "" || m.TaskOutcome != "" {
+			if pos.ModelRevision != "" || m.TaskOutcome != "" || m.Values != nil {
 				return records.ErrInvalid
 			}
 			// A pure reorder changes only the board revision and no business

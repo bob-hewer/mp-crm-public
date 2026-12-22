@@ -15,11 +15,43 @@ import (
 type ColumnPlan map[string]map[string]map[string]ColumnConditions
 
 type ColumnConditions struct {
-	Entry, Exit *Predicate
+	Entry, Exit            *Predicate
+	Required, ExitRequired []string
+}
+
+func (rules ColumnConditions) Empty() bool {
+	return rules.Entry == nil && rules.Exit == nil && len(rules.Required)+len(rules.ExitRequired) == 0
+}
+
+func ValidateRequired(c *metadata.Catalog, object string, fields []string) error {
+	seen := map[string]bool{}
+	for _, key := range fields {
+		_, ft, ok := c.RecordField(object, key)
+		if seen[key] || !ok || !records.ReadableField(c, access.Principal{}, object, key) || slices.ContainsFunc(ft.Attributes, func(a metadata.AttributeTemplate) bool { return a.Kind == "result" }) {
+			return records.ErrInvalid
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, policy records.KanbanCapabilities) (ColumnConditions, error) {
 	var result ColumnConditions
+	for _, item := range []struct {
+		enabled bool
+		raw     json.RawMessage
+		target  *[]string
+	}{
+		{policy.EntryRequired, source.Required, &result.Required},
+		{policy.ExitRequired, source.ExitRequired, &result.ExitRequired},
+	} {
+		if !item.enabled || item.raw == nil {
+			continue
+		}
+		if err := json.Unmarshal(item.raw, item.target); err != nil || *item.target == nil || len(*item.target) > 200 || ValidateRequired(c, object, *item.target) != nil {
+			return ColumnConditions{}, records.ErrInvalid
+		}
+	}
 	for _, item := range []struct {
 		enabled bool
 		raw     json.RawMessage
@@ -46,7 +78,7 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 
 func CompileColumns(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (ColumnPlan, error) {
 	result := ColumnPlan{}
-	if !policy.EntryConditions && !policy.ExitConditions {
+	if !policy.EntryConditions && !policy.ExitConditions && !policy.EntryRequired && !policy.ExitRequired {
 		return result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
@@ -99,7 +131,7 @@ func compileColumns(c *metadata.Catalog, object string, def metadata.Object, pol
 		fields[col.Field][col.Key] = conditions
 	}
 	for field, options := range fields {
-		maps.DeleteFunc(options, func(_ string, rules ColumnConditions) bool { return rules == (ColumnConditions{}) })
+		maps.DeleteFunc(options, func(_ string, rules ColumnConditions) bool { return rules.Empty() })
 		if len(options) == 0 {
 			delete(fields, field)
 		}

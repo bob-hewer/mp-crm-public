@@ -230,6 +230,13 @@ func (h *Handler) moveRecord(r *http.Request, p iam.Principal, op string, m map[
 		value, present := m["value"]
 		delete(m, "value")
 		move.Value = value
+		if raw, exists := m["values"]; exists {
+			move.Values, _ = raw.(map[string]any)
+			if move.Values == nil {
+				return Result{}, records.ErrInvalid
+			}
+			delete(m, "values")
+		}
 		if raw, present := m["position"]; present {
 			pos, _ := raw.(map[string]any)
 			v, ok := parseVersion(pos["boardVersion"])

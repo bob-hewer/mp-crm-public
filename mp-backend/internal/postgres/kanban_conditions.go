@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/pipelines"
@@ -78,6 +79,7 @@ func (g *recordGraph) columnChanges() ([]columnChange, error) {
 			options := t.columns[change.anchor.Object][change.field]
 			change.Exit = options[change.from].Exit
 			change.Entry = options[change.to].Entry
+			change.required = slices.Concat(options[change.from].ExitRequired, options[change.to].Required)
 		}
 		if change.Exit != nil || change.Entry != nil || len(change.required) > 0 {
 			result = append(result, change)
@@ -99,6 +101,38 @@ func (g *recordGraph) columnChanges() ([]columnChange, error) {
 		}
 	}
 	return result, nil
+}
+
+// Keep permission and storage failures opaque. A single field can be
+// required by multiple columns and an independent dynamic rule at once.
+func combineRequirements(independent, columns error) error {
+	if independent == nil && columns == nil {
+		return nil
+	}
+	combined := errors.Join(independent, columns)
+	issues := records.ValidationIssues(combined)
+	if len(issues) < 2 {
+		return combined
+	}
+	missing := map[endpoint]*records.FieldError{}
+	var result []error
+	for i := range issues {
+		issue := &issues[i]
+		if issue.Code == "required" {
+			ep := endpoint{records.Ref{Object: issue.Object, ID: issue.ID}, issue.Field}
+			if first := missing[ep]; first != nil {
+				for _, cause := range issue.CausedBy {
+					if !slices.Contains(first.CausedBy, cause) {
+						first.CausedBy = append(first.CausedBy, cause)
+					}
+				}
+				continue
+			}
+			missing[ep] = issue
+		}
+		result = append(result, issue)
+	}
+	return errors.Join(result...)
 }
 
 func (in *ruleInputs) checkColumns(changes []columnChange) error {
@@ -181,7 +215,15 @@ func (in *ruleInputs) checkColumn(change columnChange) error {
 		prefix = "pipeline_"
 	}
 	var issues []error
+	seen := map[string]bool{}
 	for _, key := range change.required {
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if !in.fieldReadable(ref, key) {
+			return records.ErrForbidden
+		}
 		var present bool
 		if _, relation := in.t.cat.RelationBinding(ref.Object, key); relation {
 			links, err := in.links(ref, key)

@@ -42,7 +42,7 @@ func Publish(ctx context.Context, c *metadata.Catalog, expected string, execute 
 		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
 	}
 	definitions := c.Definitions()
-	if _, err := expressions.CompileColumns(c, definitions, records.KanbanCapabilities{EntryConditions: true, ExitConditions: true}); err != nil {
+	if _, err := expressions.CompileColumns(c, definitions, records.KanbanCapabilities{EntryConditions: true, ExitConditions: true, EntryRequired: true, ExitRequired: true}); err != nil {
 		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
 	}
 	if _, err := pipelines.Compile(c, definitions); err != nil {
