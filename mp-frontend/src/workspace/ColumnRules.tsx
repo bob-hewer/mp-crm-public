@@ -19,8 +19,8 @@ export function canConfigureColumns(schema: Schema) {
     policy.entryConditions || policy.exitConditions || policy.entryAutomations || policy.exitAutomations || policy.transitions)
 }
 
-export function ColumnConditions({ dark, csrfToken, schema, value, change, names }: {
-  dark: boolean; csrfToken: string; schema?: Schema; names?: Record<string, string>; value: ColumnRules; change: (value: ColumnRules) => void
+export function ColumnConditions({ dark, csrfToken, schema, taskList, value, change, names }: {
+  dark: boolean; csrfToken: string; schema?: Schema; taskList?: string; names?: Record<string, string>; value: ColumnRules; change: (value: ColumnRules) => void
 }) {
   const { t } = usePipelineLabels(dark)
   const policy = schema?.kanban
@@ -33,6 +33,7 @@ export function ColumnConditions({ dark, csrfToken, schema, value, change, names
     {(['entry', 'exit'] as const).map(key =>
     (key === 'entry' ? policy?.entryConditions ?? true : policy?.exitConditions) &&
     <Conditions dark={dark} schema={schema} csrfToken={csrfToken} key={key} label={t(key)} value={value[key]}
+      taskColumn={schema?.object === 'Task' ? { listId: taskList } : undefined}
       change={conditions => change({ ...value, [key]: conditions })} />)}
     {schema && (policy?.entryAutomations || policy?.exitAutomations) && <ColumnProcesses dark={dark} object={schema.object}
       entry={!!policy.entryAutomations} exit={!!policy.exitAutomations} value={value} change={change} />}

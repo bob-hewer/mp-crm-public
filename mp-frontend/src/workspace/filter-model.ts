@@ -39,9 +39,10 @@ export function contextChoices({ attr, op, leftFx }: Rule): ContextValue[] {
   return choices
 }
 
+export type TaskMatch = 'parentTask' | 'subtasks' | 'noParent' | 'noSubtasks'
 export type Draft = { id: string } & (
   | Rule
-  | { kind: 'group'; op: 'and' | 'or'; args: Draft[] }
+  | { kind: 'group'; op: 'and' | 'or'; args: Draft[]; taskMatch?: TaskMatch }
   | { kind: 'saved'; original: object }
 )
 const supported = new Set(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'contains', 'startsWith', 'endsWith', 'notContains', 'oneOf', 'notOneOf', 'isNull'])
@@ -167,16 +168,25 @@ function linkedAttribute(path: string, fields: Map<string, Attribute>): Attribut
   }
 }
 
-export function restore(value: object, fields: Map<string, Attribute>): Draft {
+export function matchesRelatedTask(draft: Draft): boolean {
+  return draft.kind === 'group' && (!!draft.taskMatch || draft.args.some(matchesRelatedTask))
+}
+
+export function restore(value: object, fields: Map<string, Attribute>, taskRelations = false): Draft {
   // Only restore editable shapes that round-trip exactly. Unknown paths
   // and operand formats survive edits to sibling conditions in saved views.
   const saved: Draft = { ...node(), kind: 'saved', original: value }
   if (!isObject(value)) return saved
   const { op, args, field } = value
   const size = Object.keys(value).length
+  if (taskRelations && op === 'exists' && size === 3 && (field === 'parentTask' || field === 'subtasks') &&
+      fields.get(field)?.target === 'Task' && Array.isArray(args) && args.length === 1 && isObject(args[0])) {
+    const member = restore(args[0], fields)
+    return { ...member.kind === 'group' ? member : group([member]), taskMatch: field }
+  }
   if (size === 2 && Array.isArray(args) && args.length && args.every(isObject)) {
     if (op === 'and' || op === 'or') {
-      const children = args.map(arg => restore(arg, fields))
+      const children = args.map(arg => restore(arg, fields, taskRelations))
       const first = children[0]
       if (op === 'or' && first.kind === 'rule' && first.attr.ops.includes('oneOf') && children.every(child =>
         child.kind === 'rule' && child.attr === first.attr && child.op === 'has' && !child.context)) {
@@ -185,7 +195,7 @@ export function restore(value: object, fields: Map<string, Attribute>): Draft {
       return group(children, op)
     }
     if (op === 'not' && args.length === 1) {
-      return invert(restore(args[0], fields), value)
+      return invert(restore(args[0], fields, taskRelations), value)
     }
   }
   if (typeof op !== 'string' || size !== (op === 'isNull' ? 2 : 3)) return saved
@@ -230,6 +240,11 @@ export function restore(value: object, fields: Map<string, Attribute>): Draft {
 // replacing NOT(>=) with <, which would drop rows with accessible nulls.
 function invert(draft: Draft, original: object): Draft {
   if (draft.kind === 'group') {
+    // Negate the existence test, keeping every operand on the same task.
+    if (draft.taskMatch) {
+      const inverse = { subtasks: 'noSubtasks', parentTask: 'noParent', noSubtasks: 'subtasks', noParent: 'parentTask' } as const
+      return { ...draft, taskMatch: inverse[draft.taskMatch] }
+    }
     const children = draft.args.map(child => invert(child, { op: 'not', args: [encode(child)] }))
     return group(children, draft.op === 'and' ? 'or' : 'and')
   }
@@ -277,6 +292,11 @@ export function encode(node: Draft): object | undefined {
     const args = node.args.map(encode)
     if (!args.length || args.includes(undefined)) return
     condition = { op: node.op, args }
+    if (node.taskMatch) {
+      const field = node.taskMatch === 'parentTask' || node.taskMatch === 'noParent' ? 'parentTask' : 'subtasks'
+      const match = { field, op: 'exists', args: args.length === 1 ? args : [condition] }
+      return node.taskMatch === 'noParent' || node.taskMatch === 'noSubtasks' ? { op: 'not', args: [match] } : match
+    }
   } else {
     const draft = resolveTags(node)
     if (!draft) return

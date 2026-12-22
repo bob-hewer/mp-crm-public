@@ -17,6 +17,7 @@ import { options, type CatalogItem } from './schema'
 import { editableTaskField, type TaskChange } from './task-model'
 import { insertionRanks, taskOrder } from './task-order'
 import { usePageRights } from './page-rights'
+import { taskFieldContext, taskFieldSchema } from './task-fields'
 import { stageOutcome, useTaskStages } from './task-stages'
 
 type Insertion = {
@@ -60,8 +61,8 @@ function TaskTransitions({ dark, schema, current, row, choices, save }: Pick<Scr
     change={(target, allowed) => save(toggleTarget(blocked.filter(key => choices.has(key)), target, allowed))} />
 }
 
-export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writableBoard }: Screen & {
-  catalog: CatalogItem[]; id?: string; writableBoard?: RecordRow
+export function useBoardColumns({ schema, dark, csrfToken, catalog, id, scope, writableBoard }: Screen & {
+  catalog: CatalogItem[]; id?: string; scope: string; writableBoard?: RecordRow
 }) {
   const { t, b, i18n, primary, action, problem } = useBoardLabels(dark)
   const subject = useSubject()
@@ -89,6 +90,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
     color: row.ruleStates?.color?.visible !== false && typeof row.values.color === 'string' ? row.values.color :
       row.ruleStates?.outcome?.visible !== false ? statuses.find(status => status.key === row.values.outcome)?.color : undefined,
   }]))
+  const context = taskFieldContext(scope, id)
   const configure = canConfigureColumns(schema) && !!(schema.kanban?.entryRequired || schema.kanban?.exitRequired ||
     schema.kanban?.entryConditions || schema.kanban?.exitConditions || schema.kanban?.entryAutomations || schema.kanban?.exitAutomations)
   const stage = draft?.row
@@ -236,7 +238,8 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
           items={outcomes} display={key => i18n._('tasks.stage.' + key)}
           change={outcome => setDraft({ ...draft, outcome, key: crypto.randomUUID() })} />
         {draft.occupied && <p className="text-sm text-muted">{b('columnInUse')}</p>}
-        {configure && ready && <ColumnConditions schema={schema} dark={dark} csrfToken={csrfToken} value={draft.rules ?? rules.data ?? {}}
+        {configure && ready && <ColumnConditions schema={taskFieldSchema(schema, context)} taskList={context.listId}
+          dark={dark} csrfToken={csrfToken} value={draft.rules ?? rules.data ?? {}}
           change={rules => setDraft({ ...draft, rules, key: crypto.randomUUID() })} />}
         {message}
         <footer className="flex justify-end gap-2">

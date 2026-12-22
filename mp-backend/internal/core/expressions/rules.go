@@ -27,8 +27,14 @@ func RuleFilter(conditions []json.RawMessage) (json.RawMessage, error) {
 // Predicate stores every required input, including those in branches that
 // may short circuit. Resolve and authorize all of them before evaluation.
 type Predicate struct {
-	Tree   *Node
-	Inputs map[string]Path
+	Tree    *Node
+	Inputs  map[string]Path
+	Related map[string]RelatedPredicate
+}
+
+type RelatedPredicate struct {
+	Field  string
+	Filter *Predicate
 }
 
 type OptionRule struct {
@@ -209,6 +215,10 @@ func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metada
 // BindPredicate compiles a conjunction of record conditions against the published schema.
 // An empty source disallows references to a second record.
 func BindPredicate(c *metadata.Catalog, object, source string, list []json.RawMessage) (*Predicate, error) {
+	return bindPredicate(c, object, source, list, false)
+}
+
+func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMessage, taskRelations bool) (*Predicate, error) {
 	if len(list) == 0 {
 		return nil, nil
 	}
@@ -216,11 +226,15 @@ func BindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	tree, err := Parse(raw, "")
+	tree, err := parseFilter(raw, "", taskRelations)
 	if err != nil {
 		return nil, err
 	}
-	p := &Predicate{tree, map[string]Path{}}
+	return bindTree(c, object, source, tree)
+}
+
+func bindTree(c *metadata.Catalog, object, source string, tree *Node) (*Predicate, error) {
+	p := &Predicate{Tree: tree, Inputs: map[string]Path{}}
 	kind := func(key string) (string, error) {
 		obj, path := object, key
 		if strings.HasPrefix(key, "$source.") {
@@ -241,6 +255,24 @@ func BindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 	}
 	var bind func(*Node) error
 	bind = func(n *Node) error {
+		if n.Op == "exists" {
+			if _, err := LinkAttribute(c, object, n.Field); err != nil || !slices.Contains(c.RelationTargets(object, n.Field), object) {
+				return records.ErrInvalid
+			}
+			filter, err := bindTree(c, object, "", n.Args[0])
+			if err != nil {
+				return err
+			}
+			// Pre-authorize the complete member set as one boolean input.
+			// This reserved key cannot collide with an authored field path.
+			if p.Related == nil {
+				p.Related = map[string]RelatedPredicate{}
+			}
+			key := fmt.Sprintf("$exists.%d", len(p.Related))
+			p.Related[key] = RelatedPredicate{Field: n.Field, Filter: filter}
+			*n = Node{Op: "eq", Field: key, Value: true}
+			return nil
+		}
 		if len(n.Args) > 0 {
 			for _, child := range n.Args {
 				if err := bind(child); err != nil {

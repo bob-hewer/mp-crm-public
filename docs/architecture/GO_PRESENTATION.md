@@ -84,6 +84,25 @@ The browser first previews the proposed change through `POST /api/web/records/{o
 
 On an ordinary board, pass those edits as optional top-level `values` in `POST /api/web/presentation/kanban/move`. Use normal record inputs. Keep the grouping key, any explicit order field and any separately supplied `taskOutcome` outside `values`. Pure reorders and pipeline moves reject top-level edits. A manual pipeline move uses `position.values` with its model revision.
 
+### Related task conditions
+
+For a Task column, **Check task** in the [condition editor](../../mp-frontend/src/workspace/Filter.tsx) applies a group to the current task, its parent or one direct subtask. Choose **Any matching subtask** to require a match or **No matching subtask** to block it. Put all tests for one subtask in the same group. Two separate groups can match different subtasks. In a named list board, the board picker searches the list. In an AND group with a specific board the column picker searches that board.
+
+For example, the following entry condition blocks a parent while a direct subtask is in a particular column of another board in the same list. With no subtasks it passes.
+
+```json
+{"entry":[{"op":"not","args":[{"op":"exists","field":"subtasks","args":[
+  {"op":"and","args":[
+    {"field":"board","op":"has","value":"c306392d-e333-43df-80b9-8dfc6efc76c1"},
+    {"field":"stage","op":"has","value":"b4887e3a-5502-47bf-bf64-939a8d6f697d"}
+  ]}
+]}]}]}
+```
+
+The `exists` operator takes `parentTask` or `subtasks` and exactly one ordinary Task filter. It is available only in Task column conditions. It shares the outer filter's depth and size limits. A parent test requires a parent. Wrapping it in `not` also accepts an absent parent. The [evaluator](../../mp-backend/internal/postgres/task_column_relations.go) checks each member against the whole filter, including its own [effective column](#allowed-transitions). The independent `status` field keeps its actual value. The inferred column stays local to the condition.
+
+The evaluator checks both endpoints of the hierarchy link, every member and all input fields using the caller's access. An incomplete selection or a protected input prevents the move even under negation. The ordinary rule limit of 500 direct links applies. The card preview overlays changes to linked tasks and the writer checks the final graph again within the save transaction. A successful preview cannot authorize a later move after a related task changes. The [task hierarchy and completion checks](GO_TASKS.md#task-relationships) always apply.
+
 ### Allowed transitions
 
 The [column menu](../../mp-frontend/src/workspace/ColumnTransitions.tsx) shows a check mark beside each permitted destination. For field and task columns this submenu requires administrator access, an editable source and `MP_KANBAN_TRANS=true`. The setting defaults to `false`. Turning it off keeps the configuration, hides this menu and skips the additional route checks. [Pipeline transitions](GO_PIPELINES.md#capacity-history-and-workflow-requests) use their own graph and remain available independently.

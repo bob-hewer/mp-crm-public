@@ -55,6 +55,10 @@ func (n *Node) MembershipList() (string, []any) {
 // Parse accepts the visual editor's JSON or its textual equivalent. An absent
 // condition has no tree. Binding the field types happens after path resolution.
 func Parse(raw json.RawMessage, text string) (*Node, error) {
+	return parseFilter(raw, text, false)
+}
+
+func parseFilter(raw json.RawMessage, text string, taskRelations bool) (*Node, error) {
 	if len(raw) == 0 && text == "" {
 		return nil, nil
 	}
@@ -72,10 +76,10 @@ func Parse(raw json.RawMessage, text string) (*Node, error) {
 		return nil, records.ErrInvalid
 	}
 	var nodes int
-	return parseNode(root, 1, &nodes)
+	return parseNode(root, 1, &nodes, taskRelations)
 }
 
-func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
+func parseNode(m map[string]any, depth int, nodes *int, taskRelations bool) (*Node, error) {
 	(*nodes)++
 	if depth > maxFilterDepth || *nodes > maxFilterNodes {
 		return nil, records.ErrInvalid
@@ -83,14 +87,24 @@ func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
 	n := new(Node)
 	n.Op, _ = m["op"].(string)
 	switch n.Op {
-	case "and", "or", "not":
+	case "and", "or", "not", "exists":
+		if n.Op == "exists" {
+			n.Field, _ = m["field"].(string)
+			if !taskRelations || n.Field != "subtasks" && n.Field != "parentTask" {
+				return nil, records.ErrInvalid
+			}
+			// One member scope per path. The nested condition shares the
+			// outer tree's size and depth limits.
+			taskRelations = false
+			delete(m, "field")
+		}
 		children, _ := m["args"].([]any)
-		if len(m) != 2 || len(children) == 0 || n.Op == "not" && len(children) != 1 {
+		if len(m) != 2 || len(children) == 0 || (n.Op == "not" || n.Op == "exists") && len(children) != 1 {
 			return nil, records.ErrInvalid
 		}
 		for _, child := range children {
 			raw, _ := child.(map[string]any)
-			arg, err := parseNode(raw, depth+1, nodes)
+			arg, err := parseNode(raw, depth+1, nodes, taskRelations)
 			if err != nil {
 				return nil, err
 			}
