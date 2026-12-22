@@ -90,6 +90,9 @@ func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish
 	if note.Values["label"] != "Written after delegated publication" {
 		t.Fatal("delegated schema save did not create its field")
 	}
+	direction := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"Task":{"settings":{"kanbanColumns":[{"field":"status","key":"open","disabledTargets":["completed"]}]}}}}`, saved.Revision))
+	member.call("POST", manager+"/preview", subject.CSRFToken, direction, 403, nil)
+	member.call("POST", manager, subject.CSRFToken, direction, 403, nil)
 
 	// A delegated manager can edit the label without changing the additional
 	// grant requirement. Both the preview and the save must reject omission.
