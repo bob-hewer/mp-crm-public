@@ -40,9 +40,9 @@ type Model struct {
 
 type Stage struct {
 	Limits
-	Kind        string
-	Required    []string
-	Entry, Exit *expressions.Predicate
+	Kind     string
+	Required []string
+	expressions.ColumnConditions
 }
 
 func (s Stage) Final() bool { return s.Kind == "success" || s.Kind == "failure" }
@@ -105,9 +105,9 @@ type definition struct {
 	Field, Assignee string
 	Stages          []struct {
 		Limits
-		Key, Kind   string
-		Required    []string
-		Entry, Exit []json.RawMessage
+		Key, Kind string
+		Required  []string
+		records.ColumnRules
 	}
 	Transitions []struct {
 		From, To               string
@@ -123,13 +123,19 @@ type definition struct {
 // Compile runs before schema publication and again when preparing a record
 // model. The same catalog and settings supply both the graph and its guards.
 func Compile(c *metadata.Catalog, defs metadata.Definitions) (map[string]*Model, error) {
+	return CompileFor(c, defs, records.KanbanCapabilities{EntryConditions: true, ExitConditions: true})
+}
+
+// CompileFor binds only enabled predicates in the runtime model. The
+// publication boundary validates authored metadata before it becomes active.
+func CompileFor(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (map[string]*Model, error) {
 	models := map[string]*Model{}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		raw := defs.Objects[object].Settings["pipeline"]
 		if raw == nil || defs.Objects[object].Inactive() {
 			continue
 		}
-		m, err := compileModel(c, object, raw)
+		m, err := compileModel(c, object, raw, policy)
 		if err != nil {
 			issue := metadata.InvalidSetting("invalid_pipeline", nil, err)
 			return nil, metadata.AtObjectSource(object, metadata.AtSourcePath("/settings/pipeline", issue))
@@ -139,12 +145,12 @@ func Compile(c *metadata.Catalog, defs metadata.Definitions) (map[string]*Model,
 	return models, nil
 }
 
-func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Model, error) {
+func compileModel(c *metadata.Catalog, object string, raw json.RawMessage, policy records.KanbanCapabilities) (*Model, error) {
 	var def definition
 	if err := json.Unmarshal(raw, &def); err != nil {
 		return nil, err
 	}
-	m, err := compileGraph(c, object, def, true)
+	m, err := compileGraph(c, object, def, true, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +181,7 @@ func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Mod
 	}
 	for _, alt := range def.Alternatives {
 		alt.Field, alt.Selector = m.Field, m.Selector
-		other, err := compileGraph(c, object, alt, false)
+		other, err := compileGraph(c, object, alt, false, policy)
 		if err != nil {
 			return nil, err
 		}
@@ -195,7 +201,7 @@ func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Mod
 	return m, nil
 }
 
-func compileGraph(c *metadata.Catalog, object string, def definition, primary bool) (*Model, error) {
+func compileGraph(c *metadata.Catalog, object string, def definition, primary bool, policy records.KanbanCapabilities) (*Model, error) {
 	f, _, ok := c.RecordField(object, def.Field)
 	if !ok || !c.HasRecordObject(object) || object == "User" || object == "Role" || object == "Group" || f.Type != "enum" || !records.WritableField(c, access.Principal{}, object, def.Field, false) || string(f.Settings["allowCustomOptions"]) == "true" {
 		return nil, errors.New("pipeline requires a writable enum with fixed options")
@@ -224,10 +230,7 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 		}
 		stage := Stage{Limits: s.Limits, Kind: s.Kind, Required: s.Required}
 		var err error
-		stage.Entry, err = expressions.BindPredicate(c, object, "", s.Entry)
-		if err == nil {
-			stage.Exit, err = expressions.BindPredicate(c, object, "", s.Exit)
-		}
+		stage.ColumnConditions, err = expressions.BindColumn(c, object, s.ColumnRules, policy)
 		if err != nil {
 			return nil, fmt.Errorf("stage %q: %w", s.Key, err)
 		}

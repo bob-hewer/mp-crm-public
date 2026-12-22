@@ -9,6 +9,7 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { insertColumnCommands, useBoardLabels } from './Boards'
 import type { ColumnSide } from './board-model'
+import { canConfigureColumns, ColumnConditions, columnRules, type ColumnRules } from './ColumnRules'
 import { Choice, TextEntry } from './BuilderFields'
 import { quiet, schemaQuery, useSubject, type Screen } from './runtime'
 import { options, type CatalogItem } from './schema'
@@ -22,7 +23,7 @@ type Insertion = {
 }
 type Draft = {
   row?: RecordRow; name: string; outcome: string; key: string; occupied?: boolean
-  color?: string; insertion?: Insertion
+  color?: string; insertion?: Insertion; rules?: ColumnRules
 }
 type Operation = { edit: Draft } | { remove: RecordRow } | { from: number; to: number }
 
@@ -56,6 +57,18 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
       row.ruleStates?.outcome?.visible !== false ? statuses.find(status => status.key === row.values.outcome)?.color : undefined,
   }]))
   const path = 'records/TaskStage'
+  const configure = canConfigureColumns(schema)
+  const stage = draft?.row
+  const rules = useQuery({
+    ...quiet, enabled: configure && !!stage, queryKey: ['crm', 'taskStages', subject, current, stage?.id, stage?.version, schema.kanban],
+    queryFn: async ({ signal }) => {
+      if (!stage) throw new RecordRequestError(409)
+      const row = recordRow.extend({ columnRules }).parse(await request(path + '/' + stage.id, { method: 'GET' }, signal))
+      if (row.id !== stage.id || row.version !== stage.version) throw new RecordRequestError(409)
+      return row.columnRules
+    },
+  })
+  const ready = !configure || !stage || rules.isSuccess
   const change = useMutation({
     ...quiet,
     mutationFn: async (operation: Operation) => {
@@ -63,11 +76,15 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
         const { id, version } = operation.remove
         await request(path + '/' + id + '?version=' + version, { method: 'DELETE', csrfToken })
       } else if ('edit' in operation) {
-        const { row, name, outcome, color, key, insertion } = operation.edit
+        const { row, name, outcome, color, key, insertion, rules } = operation.edit
+        const columnRules = configure && rules ? {
+          ...schema.kanban?.entryConditions && { entry: rules.entry ?? [] },
+          ...schema.kanban?.exitConditions && { exit: rules.exit ?? [] },
+        } : undefined
         const values = { name: name.trim(), ...(!row || stageOutcome(row) !== outcome) && { outcome },
           ...color && color !== row?.values.color && { color } }
         if (row) await request(path + '/' + row.id, {
-          method: 'PATCH', csrfToken, body: { version: row.version, values }, idempotencyKey: key,
+          method: 'PATCH', csrfToken, body: { version: row.version, values, columnRules }, idempotencyKey: key,
         })
         else {
           if (!insertion || insertion.boardId !== current) throw new RecordRequestError(409)
@@ -79,7 +96,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
             ...neighbors.map(change => ({ object: 'TaskStage', ...change })),
           ]
           const saved = recordRow.parse(await request(path, { method: 'POST', csrfToken, idempotencyKey: key,
-            body: { values: { ...values, position, boardId: current }, related } }))
+            body: { values: { ...values, position, boardId: current }, related, columnRules } }))
           insertion.inserted?.(saved.id)
         }
       } else {
@@ -151,7 +168,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
     })
     return items
   }
-  const error = change.error ?? model.error ?? rights.find(page => page.isError)?.error
+  const error = change.error ?? rules.error ?? model.error ?? rights.find(page => page.isError)?.error
   const title = draft?.row ? b('columnSettings') : createLabel
   const colorAllowed = model.data && editableTaskField(model.data, 'color', !draft?.row) &&
     draft?.row?.ruleStates?.color?.visible !== false && draft?.row?.ruleStates?.color?.editable !== false
@@ -161,9 +178,9 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
     {append && <ButtonControl label={createLabel} appearance={action} leading={<IconPlus />} disabled={busy} onClick={() => start(append)} />}
     {!draft && message}
     {draft && <Modal title={title} open onClose={() => { if (!busy) setDraft(undefined) }}>
-      <form className="grid w-96 max-w-full gap-3 p-3" onSubmit={event => {
+      <form className="grid max-h-[90dvh] w-96 max-w-full gap-3 overflow-y-auto p-3" onSubmit={event => {
         event.preventDefault()
-        if (!busy && draft.name.trim()) change.mutate({ edit: draft })
+        if (event.currentTarget === event.target && ready && !busy && draft.name.trim()) change.mutate({ edit: draft })
       }}>
         <h2 className="font-semibold">{title}</h2>
         {!custom && <p className="text-sm text-muted">{b('firstColumn')}</p>}
@@ -178,10 +195,12 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
           items={outcomes} display={key => i18n._('tasks.stage.' + key)}
           change={outcome => setDraft({ ...draft, outcome, key: crypto.randomUUID() })} />
         {draft.occupied && <p className="text-sm text-muted">{b('columnInUse')}</p>}
+        {configure && ready && <ColumnConditions schema={schema} dark={dark} csrfToken={csrfToken} value={draft.rules ?? rules.data ?? {}}
+          change={rules => setDraft({ ...draft, rules, key: crypto.randomUUID() })} />}
         {message}
         <footer className="flex justify-end gap-2">
           <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={busy} onClick={() => setDraft(undefined)} />
-          <ButtonControl label={t('apply')} appearance={primary} type="submit" disabled={busy || !draft.name.trim()} />
+          <ButtonControl label={t('apply')} appearance={primary} type="submit" disabled={!ready || busy || !draft.name.trim()} />
         </footer>
       </form>
     </Modal>}

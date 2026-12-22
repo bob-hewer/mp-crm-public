@@ -109,6 +109,9 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileCollaboration(ctx, tx, migrate); err != nil {
 		return err
 	}
+	if err := reconcileTaskColumnRules(ctx, tx); err != nil {
+		return err
+	}
 	if err := reconcileTasks(ctx, tx); err != nil {
 		return err
 	}
@@ -162,6 +165,7 @@ type RecordRepository struct {
 	models           *atomic.Pointer[recordModel]
 }
 type recordModel struct {
+	kanban        records.KanbanCapabilities
 	workflow      *recordModel
 	editorFields  map[string]map[string][]metadata.Attribute
 	editorRules   map[string]map[string]expressions.FieldRules
@@ -170,6 +174,7 @@ type recordModel struct {
 	duplicateKeys map[string][]schema.CompositeKey
 	uniqueFields  map[string]map[string]schema.CompositeKey
 	compositeKeys map[string][]schema.CompositeKey
+	columns       expressions.ColumnPlan
 	dynamic       expressions.RulePlan
 	ruleError     error
 	calculations  []calculationStep
@@ -183,7 +188,24 @@ type recordModel struct {
 	retries       map[string]*atomic.Int64
 }
 
+// ConfigureKanban runs before loading the publication. A checked restart
+// builds a new service, keeping in-flight transactions on their own model.
+func (s *Service) ConfigureKanban(policy records.KanbanCapabilities) {
+	s.kanban = &policy
+}
+
+func (s *Service) buildRecordModel(c *metadata.Catalog) *recordModel {
+	if s.kanban == nil {
+		return newRecordModel(c)
+	}
+	return recordModelFor(c, *s.kanban)
+}
+
 func newRecordModel(c *metadata.Catalog) *recordModel {
+	return recordModelFor(c, records.DefaultKanban())
+}
+
+func recordModelFor(c *metadata.Catalog, policy records.KanbanCapabilities) *recordModel {
 	keys := make(map[string][]schema.CompositeKey)
 	fields := map[string]map[string]schema.CompositeKey{}
 	hints := map[string][]schema.CompositeKey{}
@@ -213,8 +235,12 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 		}
 	}
 	plan, err := expressions.CompileRules(c)
+	columns, columnErr := expressions.CompileColumns(c, defs, policy)
+	if err == nil {
+		err = columnErr
+	}
 	defaults, defaultErr := records.CompileDefaults(c)
-	models, pipelineErr := pipelines.Compile(c, defs)
+	models, pipelineErr := pipelines.CompileFor(c, defs, policy)
 	if err == nil {
 		err = pipelineErr
 	}
@@ -237,7 +263,7 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 			rules[object][rule.Field] = rule
 		}
 	}
-	model := &recordModel{editorFields: attrs, editorRules: rules, dynamic: plan, ruleError: err, pipelines: models,
+	model := &recordModel{kanban: policy, columns: columns, editorFields: attrs, editorRules: rules, dynamic: plan, ruleError: err, pipelines: models,
 		cat: c, defs: defs, duplicateKeys: hints, uniqueFields: fields, retries: retries, compositeKeys: keys, calculations: calculationPlan(c),
 		previewFields: draftFields(c),
 		generators:    generatorPlan(c),
@@ -254,7 +280,7 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 // including when a committed catalog is recovered after a lost commit reply.
 func (s *Service) PrepareRecordModel(c *metadata.Catalog) {
 	if model := s.recordModel.Load(); model == nil || model.cat.Digest() != c.Digest() {
-		s.recordModel.Store(newRecordModel(c))
+		s.recordModel.Store(s.buildRecordModel(c))
 	}
 }
 
@@ -269,7 +295,7 @@ func (s *Service) Records(snapshot func() *metadata.Catalog) *RecordRepository {
 	// A reader-only pool may attach to an already active publication.
 	if s.recordModel.Load() == nil {
 		if c := snapshot(); c != nil {
-			s.recordModel.CompareAndSwap(nil, newRecordModel(c))
+			s.recordModel.CompareAndSwap(nil, s.buildRecordModel(c))
 		}
 	}
 	return &RecordRepository{httpClock: databaseTime, pool: s.sessionPool, snapshot: snapshot, models: &s.recordModel}
@@ -498,6 +524,14 @@ func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, o
 		row, err = t.readWithImages(ref, true, images)
 		if err != nil {
 			return err
+		}
+		if object == "TaskStage" && p.KeyID == "" && t.decisions[object].Admin && (t.kanban.EntryConditions || t.kanban.ExitConditions) {
+			rules, err := t.readTaskColumnRules([]string{id}, []string{id})
+			if err != nil {
+				return err
+			}
+			value := rules[id]
+			row.ColumnRules = &value
 		}
 		if err := t.externalServiceValues(object, row); err != nil {
 			return err

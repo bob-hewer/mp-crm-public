@@ -1,0 +1,52 @@
+package app
+
+import (
+	"fmt"
+	"strconv"
+	"testing"
+
+	"mpcrm/internal/core/records"
+)
+
+func TestInstallationKanbanConditionsAcrossRestart(t *testing.T) {
+	const entry, exit = "MP_KANBAN_IN_COND", "MP_KANBAN_OUT_COND"
+	t.Setenv(entry, "true")
+	t.Setenv(exit, "false")
+	f := settingsServer(t)
+	const manager = "/api/web/admin/metadata"
+	const path = "/api/web/records/Proposal"
+	var catalog struct{ Revision string }
+	f.browser.call("GET", manager, "", nil, 200, &catalog)
+	body := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"Proposal":{"fields":{"phase":{"type":"enum","settings":{"options":["new","won"]}}},"settings":{"kanbanColumns":[{"field":"phase","key":"new","entry":[{"field":"name","op":"eq","value":"Ready"}],"exit":[{"field":"name","op":"eq","value":"Paid"}]}]}}}}`, catalog.Revision))
+	f.browser.call("POST", manager+"/preview", f.csrf, body, 200, nil)
+	f.browser.call("POST", manager, f.csrf, body, 200, nil)
+	check := func(on bool) string {
+		t.Helper()
+		var view records.RecordSchema
+		etag := f.browser.call("GET", path+"/schema", "", nil, 200, &view).Get("ETag")
+		if view.Kanban == nil || !view.Kanban.Manage || view.Kanban.EntryConditions != on || view.Kanban.ExitConditions == on {
+			t.Fatal("stale browser capabilities", view.Kanban)
+		}
+		return etag
+	}
+	before := check(true)
+	create := []byte(`{"values":{"name":"Draft","phase":"new"}}`)
+	f.browser.call("POST", path, f.csrf, create, 400, nil)
+	var attempt struct{ Revision string }
+	f.change(map[string]string{entry: "false", exit: "true"}, 202, &attempt)
+	f.waitForState("ready")
+	f.revision = strconv.Quote(attempt.Revision)
+	if after := check(false); after == before {
+		t.Fatal("settings change reused editor tag", after)
+	}
+	var row records.Row
+	f.browser.call("POST", path, f.csrf, create, 201, &row)
+	move := []byte(`{"version":1,"values":{"phase":"won"}}`)
+	f.browser.call("PATCH", path+"/"+row.ID, f.csrf, move, 400, nil)
+	f.reboot()
+	check(false)
+	f.browser.call("PATCH", path+"/"+row.ID, f.csrf, move, 400, nil)
+	f.reset(entry, exit)
+	check(true)
+	f.browser.call("PATCH", path+"/"+row.ID, f.csrf, move, 200, nil)
+}

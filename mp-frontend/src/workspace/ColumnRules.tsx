@@ -1,0 +1,24 @@
+import { z } from 'zod'
+import { Conditions } from './BuilderConditions'
+import { usePipelineLabels } from './pipeline-labels'
+import type { Schema } from './schema'
+
+const conditions = z.array(z.record(z.string(), z.json())).optional()
+export const columnRules = z.object({ entry: conditions, exit: conditions })
+export type ColumnRules = z.infer<typeof columnRules>
+
+export function canConfigureColumns(schema: Schema) {
+  const policy = schema.kanban
+  return !!policy?.manage && (policy.entryConditions || policy.exitConditions)
+}
+
+export function ColumnConditions({ dark, csrfToken, schema, value, change }: {
+  dark: boolean; csrfToken: string; schema?: Schema; value: ColumnRules; change: (value: ColumnRules) => void
+}) {
+  const { t } = usePipelineLabels(dark)
+  const policy = schema?.kanban
+  return <>{(['entry', 'exit'] as const).map(key =>
+    (key === 'entry' ? policy?.entryConditions ?? true : policy?.exitConditions) &&
+    <Conditions dark={dark} schema={schema} csrfToken={csrfToken} key={key} label={t(key)} value={value[key]}
+      change={conditions => change({ ...value, [key]: conditions })} />)}</>
+}

@@ -38,7 +38,7 @@ An edge with `disabled: true` retains its place, roles, required fields, effects
 
 Moving into success completes a card. Moving into failure cancels it. Only an explicit edge from a terminal stage into an active stage reopens a card. An optional `roles` list restricts an edge to members of at least one listed role UUID or administrators. Ordinary record, field, relation and credential checks still apply.
 
-The target stage and the chosen edge can each require fields. The writer checks their union on arrival. It evaluates the source's `exit` and target's `entry` predicates against the same proposed record, including edits, effects, links and calculations. Predicates use the [field rule language](FIELD_VALUES_GO.md#dynamic-rules). Use ordinary field rules for conditions that must hold on subsequent edits within the same stage.
+The target stage and the chosen edge can each require fields. The writer checks their union on arrival. It evaluates the enabled [column conditions](GO_PRESENTATION.md#column-conditions), the source’s `exit` and target’s `entry`, against the same proposed record, including edits, effects, links and calculations. Predicates use the [field rule language](FIELD_VALUES_GO.md#dynamic-rules). Use ordinary field rules for conditions that must hold on subsequent edits within the same stage.
 
 Effects target distinct writable fields. A `set` effect supplies a non-null `value` in the [field format](FIELD_VALUES_GO.md), using a map of attribute roles for compound fields. A `clear` resets the field. A `now` writes the transaction's UTC evaluation time into a datetime. An `actor` assigns the caller's subject to a single User relation. Only `set` accepts a value. The graph owns the stage assignment.
 
@@ -105,7 +105,7 @@ Both POST operations take the same body. Copy both revisions from the GET respon
 
 Send ordinary PATCH inputs in `values`, including a new sort rank when moving a card. Use `{}` when no edits are needed. Supplying the stage or any effect target is invalid, even with a null value. On a stale model or record (409), refresh both the card and the available actions. A full board or stage also returns 409. Correct field issues, including `required`, `pipeline_exit` and `pipeline_entry`, before retrying a rejected proposal.
 
-New cards enter the start stage and pass its entry checks. The record writer rejects a different initial value and rejects direct stage edits on existing cards, including nested and batch commands. The record schema excludes the stage from ordinary updates. A reorder within the current stage can update just the sort field.
+New cards enter the start stage and pass its enabled entry checks. The record writer rejects a different initial value and rejects direct stage edits on existing cards, including nested and batch commands. The record schema excludes the stage from ordinary updates. A reorder within the current stage can update just the sort field.
 
 ## Capacity, history and workflow requests
 

@@ -52,6 +52,26 @@ A cross-column move and its positions share a serializable transaction and an id
 
 A board can add one field reduction per column to the server's row counts. The client resolves the logical field against the reader's schema and requests one grouped analytics dataset for the same search and filter. This avoids separate requests per lane and keeps totals independent of pagination. The two requests share journal subscriptions but can observe different commits. A mismatched access revision or failed reduction suppresses the totals and offers a retry. An empty column has zero sum and count. A missing result for a populated column stays blank.
 
+### Column conditions
+
+The [record writer](../../mp-backend/internal/postgres/kanban_conditions.go) owns entry and exit checks. A view can display a value, hide it or change its order. The checks belong to the underlying state and run once per changed field regardless of open tabs. The [shared editor](../../mp-frontend/src/workspace/ColumnRules.tsx) uses the existing [dynamic conditions](FIELD_VALUES_GO.md#dynamic-rules) for three kinds of source.
+
+| Source | Owner and identity | Editing contract |
+| --- | --- | --- |
+| Single-select field | `settings.kanbanColumns` on the object, unique by `field` and option `key` | The administrator publishes the [complete object](../../mp-frontend/src/workspace/column-publication.ts) at the observed metadata revision after preview. Edits to an option can accompany that publication. Other fields using the catalog keep their own conditions. |
+| [Pipeline](GO_PIPELINES.md) | The selected graph’s stage | Use the existing `entry` and `exit` properties. The pipeline owns its stage field exclusively. |
+| [Named task column](GO_TASKS.md#task-board-columns) | A TaskStage record, keyed by its ID | Administrator-only `columnRules` on browser create, versioned update and single-record read. Conditions bind to Task fields. The [store](../../mp-backend/internal/postgres/task_column_rules.go) shares the stage transaction and permanent deletion. It belongs to full installation backups. Configuration-only exchanges exclude system records. |
+
+A field example checks for partial payment before leaving a column.
+
+```json
+{"kanbanColumns":[{"field":"status","key":"waiting","exit":[{"field":"balance","op":"lt","value":{"field":"amount"}}]}]}
+```
+
+The [compiler](../../mp-backend/internal/core/expressions/columns.go) binds enabled conditions to the same candidate and permissions as dynamic field rules. A newly created record enters its initial column. On change, the writer checks exit from the previous value followed by entry to the proposed value. Returning to a column checks entry again. A rank change, an unrelated edit or assigning an unchanged value performs neither check. Independent field rules, pipeline routes, required fields, task constraints and capacity still apply. Draft and command previews use the proposed graph. The write repeats the checks in the transaction, including for batch commands, API keys, imports and workflows. A failed check leaves both the record and its position unchanged. An unreadable input denies the operation without disclosing the value.
+
+The browser reads `kanban.entryConditions`, `kanban.exitConditions` and `kanban.manage` from the editor schema. The [installation switches](../../mp-backend/README.md#environment-variables) are independent and participate in the editor cache tag. A disabled direction has no editor and no runtime predicate. Task reads fetch only enabled properties, and stage updates omit untouched properties. An empty array clears a submitted direction. Metadata publication still validates the complete authored document, including saved conditions for a later restart. Preserve those properties when changing unrelated settings. New rule types should extend the same source, capabilities and change detection so previews and writes stay aligned.
+
 ## Object and global calendars
 
 The [global calendar adapter](../../mp-frontend/src/workspace/calendar-model.ts) splits the selection into two kinds of streams. Object calendars use the presentation request below. Inbox, task lists and task-enabled CRM sources each use a separate [task query](GO_TASKS.md#browser-workspace) with the same visible range converted to instants. This preserves list visibility and CRM context checks. A task stream advances by offset and carries no presentation cursor. If several selected lists return a task, the adapter keeps the highest visible version for that task ID. A CRM record and a task linked to it remain separate events.

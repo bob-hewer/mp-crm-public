@@ -50,7 +50,7 @@ func (e *InvalidSetting) Error() string {
 		return fmt.Sprintf("%s must be a whole number of minutes between 1 and %d", e.Name, maxSessionMinutes)
 	case "invalid_session_idle":
 		return fmt.Sprintf("%s must be a whole number of minutes between 0 and %d", e.Name, maxSessionMinutes)
-	case "invalid_session_sliding":
+	case "invalid_session_sliding", "invalid_boolean":
 		return e.Name + " must be true or false"
 	case "invalid_attempts":
 		return e.Name + " must be an integer from 1 to 2147483647"
@@ -63,6 +63,7 @@ func (e *InvalidSetting) Error() string {
 }
 
 var restartInputs = []string{
+	"MP_KANBAN_IN_COND", "MP_KANBAN_OUT_COND",
 	"WORKFLOW_HTTP_ORIGINS", "HTTP_TRUSTED_ORIGIN", "HTTP_TRUSTED_PROXY",
 	"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD",
 	"REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD",
