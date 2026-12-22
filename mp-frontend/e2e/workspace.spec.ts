@@ -6397,8 +6397,12 @@ test('comment edits and deletion reach a second reader and retain replies after 
     await route.fulfill({ status: 204 })
     invalidate!()
   })
-  await Promise.all([reader.goto(url), page.goto(url)])
   const thread = (tab: Page) => tab.locator('[data-card-block=comments]')
+  // Navigation finishes before the workspace loads the record and mounts its discussion.
+  await Promise.all([reader, page].map(async tab => {
+    await tab.goto(url)
+    await thread(tab).waitFor()
+  }))
   const first = (tab: Page) => thread(tab).getByRole('article').first()
   await expect(first(reader)).toContainText('Review')
   await expect(thread(reader).getByRole('textbox')).toHaveCount(0)
@@ -6432,6 +6436,7 @@ test('comment edits and deletion reach a second reader and retain replies after 
     await expect(first(tab)).toBeFocused()
   }
   await reader.reload()
+  await thread(reader).waitFor()
   await expect(first(reader)).toContainText('Comment deleted')
   await expect(thread(reader)).toContainText('Answer')
   await remove('Answer')
