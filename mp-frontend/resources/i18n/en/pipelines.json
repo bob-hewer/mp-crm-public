@@ -33,6 +33,8 @@
   "cancelLabel": "“Cancel” button label",
   "settings": "Pipeline settings",
   "addStage": "Add stage",
+  "allowEdge": "Allow transition",
+  "disabledEdge": "Disabled",
   "addEdge": "Add transition",
   "editStage": "Edit stage",
   "editEdge": "Edit transition",

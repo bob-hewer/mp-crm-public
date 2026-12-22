@@ -126,6 +126,7 @@
   "task_performer_wip": "The selected person has reached their limit of tasks in progress.",
   "kanban_entry": "The entry conditions for the target column are unmet.",
   "kanban_exit": "The exit conditions for the current column are unmet.",
+  "kanban_transition": "Moving to this column from the current column is not allowed.",
   "pipeline_entry": "The entry conditions for the target stage are unmet.",
   "pipeline_exit": "The exit conditions for the current stage are unmet.",
   "invalid_condition": "Check the fields and values in the conditions.",

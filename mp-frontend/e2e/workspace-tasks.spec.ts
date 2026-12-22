@@ -666,6 +666,41 @@ test('nested tasks use only visible list thumbnails and keep the chosen appearan
   expect(new Set(images)).toEqual(new Set([member]))
 })
 
+test('status transitions use only the factory Task override and preserve unrelated fields', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const revision = 'a'.repeat(64)
+  const candidate = 'b'.repeat(64)
+  const settings = { taskFieldScopes: { brief: 'inbox' } }
+  const fields = { brief: { type: 'short_text' } }
+  const item = { key: 'Task', open: true, instance: false, addFields: true, addRelations: true,
+    overrideSource: { fields, settings }, properties: [{ path: '/settings/kanbanColumns', editable: true }] }
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision, items: [{ object: 'Task', navigation: true, actions }],
+  } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, revision,
+    kanban: { manage: true, transitions: true, entryConditions: false, exitConditions: false } } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/metadata', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { revision, objects: [item], relationTargets: [], fieldTypes: [] } })
+  })
+  await page.route('**/api/web/admin/metadata/preview', route => {
+    expect(route.request().postDataJSON()).toEqual({ revision, objects: {
+      Task: { fields, settings: { ...settings, kanbanColumns: [{ field: 'status', key: 'open', disabledTargets: ['completed'] }] } },
+    } })
+    return route.fulfill({ json: { revision, candidate, objects: [item] } })
+  })
+  await page.goto('/crm/tasks/inbox')
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  await page.getByRole('button', { name: /Column settings · open/i }).click()
+  await page.getByRole('menuitem', { name: 'Allowed transitions' }).hover()
+  await page.getByRole('menuitemcheckbox', { name: /completed/i }).click()
+  const dialog = page.getByRole('dialog', { name: 'Allowed transitions' })
+  await dialog.getByRole('button', { name: 'Preview' }).click()
+  await expect(dialog.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+})
+
 test('task board scope follows the board display across reloads without changing the source', async ({ page, iam }) => {
   iam.state = 'authenticated'
   iam.preferences = { locale: 'ru' }
@@ -1819,7 +1854,7 @@ for (const order of ['source', 'personal']) test('a named board inserts a cancel
       actions: object === 'TaskBoard' ? [...actions, 'delete'] : object === 'TaskList' ? ['read'] : actions })),
   } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
-    ...schema, kanban: { manage: true, entryConditions: true, exitConditions: false, entryAutomations: false, exitAutomations: true }, fields: {
+    ...schema, kanban: { manage: true, entryConditions: true, exitConditions: false, entryAutomations: false, exitAutomations: true, transitions: personal }, fields: {
       ...schema.fields, name: { ...schema.fields.name, attributes: [{ ...schema.fields.name.attributes[0], operators: ['eq'] }] },
       board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage') },
   } }))
@@ -1842,8 +1877,17 @@ for (const order of ['source', 'personal']) test('a named board inserts a cancel
     revision: 'r', items: stages.map(({ id, version }) => ({ id, version, actions: ['update'] })),
   } }))
   await page.route('**/api/web/records/TaskStage/query', route => route.fulfill({ json: { items: stages } }))
+  await page.route('**/api/web/records/TaskStage/' + previous, route =>
+    route.fulfill({ json: { ...stages.find(row => row.id === previous), columnRules: {} } }))
   let columnRules = {}
-  await page.route('**/api/web/records/TaskStage/' + task, route => route.fulfill({ json: { ...stages[1], columnRules } }))
+  await page.route('**/api/web/records/TaskStage/' + task, route => {
+    if (route.request().method() === 'PATCH') {
+      expect(route.request().postDataJSON()).toEqual({ version: 1, values: {}, columnRules: { disabledTargets: [previous] } })
+      columnRules = { ...columnRules, ...route.request().postDataJSON().columnRules }
+      stages[1].version++
+    }
+    return route.fulfill({ json: { ...stages[1], columnRules } })
+  })
   await page.route('**/api/web/records/TaskStage', route => {
     columnRules = route.request().postDataJSON().columnRules
     expect(columnRules).toMatchObject({ entry: [expect.objectContaining({ field: 'name', value: 'Rejected' })] })
@@ -1890,7 +1934,24 @@ for (const order of ['source', 'personal']) test('a named board inserts a cancel
   await page.reload()
   await expect(lane).toHaveAttribute('aria-label', 'Rejected')
   await expect(lane.locator('[data-lane-color]')).toHaveAttribute('style', /--color-rose-500/)
-  await lane.getByRole('button', { name: 'Column settings · Rejected' }).click()
+  const menu = lane.getByRole('button', { name: 'Column settings · Rejected' })
+  const directions = page.getByRole('menuitem', { name: 'Allowed transitions' })
+  await menu.click()
+  if (personal) {
+    await directions.hover()
+    const print = page.getByRole('menuitemcheckbox', { name: 'Print' })
+    await expect(print).toBeChecked()
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Rejected' })).toHaveCount(0)
+    await print.click()
+    await expect.poll(() => stages[1].version).toBe(2)
+    await page.reload()
+    await menu.click()
+    await directions.hover()
+    await expect(print).not.toBeChecked()
+    await expect(page.getByRole('menuitemcheckbox', { name: 'Review' })).toBeChecked()
+    await print.press('ArrowLeft')
+    await expect(print).toHaveCount(0)
+  } else await expect(directions).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'Column settings' }).click()
   await expect(page.getByRole('combobox', { name: 'Task action' })).toHaveText('Cancels the task')
   await expect(page.getByRole('button', { name: 'Edit condition' })).toBeVisible()

@@ -220,7 +220,8 @@ func TestKanbanTaskStageRules(t *testing.T) {
 func TestKanbanBrowserAndIntegration(t *testing.T) {
 	ctx := t.Context()
 	columns := strings.Replace(orderColumns, `"kanbanColumns":[`, `"kanbanColumns":[{"field":"status","key":"paid","entryAutomations":[{"key":"prepare","phase":"before"}]},`, 1)
-	repo, pool, p := aclRecordFixture(t, pipelineFiles(columns))
+	spec := strings.Replace(columns, `"key":"waiting"`, `"key":"waiting","disabledTargets":["paid"]`, 1)
+	repo, pool, p := aclRecordFixture(t, pipelineFiles(spec))
 	ordinary := discussionMember(t, repo, p, "kanban-member@example.org")
 	r := repo.RecordRepository
 	type values = map[string]any
@@ -228,13 +229,16 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 	grant := relationGrants(t, repo, p, role.ID)
 	grant("TaskBoard", "read")
 	grant("TaskStage", "read", "update")
-	grant("Deal", "read", "create")
+	grant("Deal", "read", "create", "update")
 	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Studio"})
 	stage := fCreate(t, r, p, "TaskStage", map[string]any{"name": "Review", "boardId": board.ID})
 	f := workflowFixture{T: t, RecordRepository: r, pool: pool, admin: p}
 	f.publish("prepare", prepareDeal)
 	f.publish("onTask", `{"label":"Notify","object":"Task","scope":"record","trigger":{"pipeline":true},"start":"done","nodes":{"done":{"kind":"end"}}}`)
-	h := &recordhttp.Handler{Repository: r, Snapshot: r.snapshot}
+	db := &Service{sessionPool: pool}
+	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, EntryAutomations: true, Transitions: true})
+	writer := db.Records(r.snapshot)
+	h := &recordhttp.Handler{Repository: writer, Snapshot: r.snapshot}
 	path := "/records/TaskStage/" + stage.ID
 	route, _ := recordhttp.Match(path)
 	rules := `{"version":1,"values":{"name":"Review"},"columnRules":{"entryAutomations":[{"key":"onTask","phase":"after"}],"entry":[{"field":"name","op":"eq","value":"Reviewed"}]}}`
@@ -253,7 +257,18 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 	if err := save(ordinary, strings.Replace(rules, "1", "2", 1)); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("ordinary editor changed private settings", err)
 	}
-	if row, err := r.Get(ctx, ordinary, "TaskStage", stage.ID); err != nil || row.ColumnRules != nil {
+	next := fCreate(t, r, p, "TaskStage", values{"name": "Print", "boardId": board.ID})
+	direction := `{"version":2,"values":{},"columnRules":{"disabledTargets":["` + next.ID + `"]}}`
+	if err := save(ordinary, direction); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("ordinary editor changed a direction", err)
+	}
+	if err := save(p, direction); err != nil {
+		t.Fatal("browser change", err)
+	}
+	if row, err := writer.Get(ctx, p, "TaskStage", stage.ID); err != nil || row.ColumnRules == nil || row.ColumnRules.Entry == nil || row.ColumnRules.EntryAutomations == nil || row.ColumnRules.DisabledTargets == nil {
+		t.Fatal("saving the route must preserve conditions", row, err)
+	}
+	if row, err := writer.Get(ctx, ordinary, "TaskStage", stage.ID); err != nil || row.ColumnRules != nil {
 		t.Fatal("leaked rules", row, err)
 	}
 	accounts := repo.service.Accounts()
@@ -293,6 +308,15 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 	paid := call("POST", "/records/Deal", `{"values":{"name":"Paid","status":"paid"}}`, 201)
 	if !strings.Contains(paid, `"amount":10`) {
 		t.Fatal("v1 skipped entry preparation", paid)
+	}
+	call("PATCH", path, direction, 400)
+	row := fCreate(t, r, p, "Deal", values{"name": "Sale", "status": "waiting", "amount": 10})
+	reply := call("PATCH", "/records/Deal/"+row.ID, `{"version":1,"values":{"status":"paid"}}`, 400)
+	if !strings.Contains(reply, "kanban_transition") {
+		t.Fatal("unexpected reason for rejection", reply)
+	}
+	if current, err := r.Get(ctx, p, "Deal", row.ID); err != nil || current.Version != 1 || current.Values["status"] != "waiting" {
+		t.Fatal("a rejected API change must leave the row untouched", current, err)
 	}
 	call("POST", "/records/Deal", `{"values":{"name":"Pending","status":"waiting","amount":0}}`, 400)
 	call("POST", "/records/Deal", `{"values":{"name":"Pending","status":"waiting","amount":10}}`, 201)
@@ -397,12 +421,16 @@ func TestKanbanDisabledQueries(t *testing.T) {
 	}
 	defer traced.Close()
 	for _, step := range []struct {
-		entry, exit bool
-		stage       string
-		reads       int64
-	}{{true, true, src.ID, 0}, {false, false, dst.ID, 0}, {true, false, src.ID, 1}, {false, true, dst.ID, 1}, {true, true, src.ID, 2}} {
+		entry, exit, routes bool
+		stage               string
+		reads               int64
+	}{
+		{true, true, true, src.ID, 0}, {false, false, false, dst.ID, 0}, {true, false, false, src.ID, 1},
+		{false, true, false, dst.ID, 1}, {true, true, false, src.ID, 2}, {false, false, true, dst.ID, 1},
+		{true, true, true, src.ID, 3},
+	} {
 		db := &Service{sessionPool: traced}
-		db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: step.entry, ExitConditions: step.exit})
+		db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: step.entry, ExitConditions: step.exit, Transitions: step.routes})
 		r := db.Records(base.snapshot)
 		counter.n.Store(0)
 		row, err = r.Update(ctx, actor, "Task", row.ID, records.Change{Version: row.Version, Values: values{"stageId": step.stage}})

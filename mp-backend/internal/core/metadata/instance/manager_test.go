@@ -141,7 +141,7 @@ func TestTaskFieldScopeManager(t *testing.T) {
 		"/settings/openRelatedCard": "", "/settings/createRelatedCard": "",
 		"/settings/openCalendarCard": "", "/settings/createCalendarCard": `"panel"`,
 		"/settings/openBoardCard": `"panel"`, "/settings/createBoardCard": "",
-		"/settings/taskFieldScopes": `{"note":"inbox"}`, "/settings/searchFields": "",
+		"/settings/taskFieldScopes": `{"note":"inbox"}`, "/settings/searchFields": "", "/settings/kanbanColumns": "",
 	}
 	for _, prop := range item.Properties {
 		value, found := want[prop.Path]
@@ -166,13 +166,18 @@ func TestTaskFieldScopeManager(t *testing.T) {
 	if err != nil || next.TaskFieldScopes()["note"] != "all" || next.Definitions().Objects["Task"].Fields["note"].Type != "short_text" || next.HasSameAdminSettings(c) {
 		t.Fatal("replacement lost a custom field or bypassed scope protection", err)
 	}
+	routes := bytes.Replace(item.OverrideSource, []byte(`"settings":{`), []byte(`"settings":{"kanbanColumns":[{"field":"status","key":"open","disabledTargets":["completed"]}],`), 1)
+	changed, err := f.service.PreviewObjects(ctx, revision, map[string]json.RawMessage{"Task": routes})
+	if err != nil || changed.HasSameAdminSettings(c) || changed.FieldAccess("Task", "status").Open || changed.TaskFieldScopes()["note"] != "inbox" {
+		t.Fatal("changing task routes must be administrator-only and retain status protection", err)
+	}
 	view.RestrictAdminSettings()
 	restricted := task(view)
 	if restricted.OverrideSource != nil {
 		t.Fatal("override leaked to delegated manager")
 	}
 	for _, prop := range restricted.Properties {
-		if prop.Path == "/settings/taskFieldScopes" && (prop.Editable || prop.Value != nil) {
+		if (prop.Path == "/settings/taskFieldScopes" || prop.Path == "/settings/kanbanColumns") && (prop.Editable || prop.Value != nil) {
 			t.Fatal("private task scope leaked to delegated manager")
 		}
 	}

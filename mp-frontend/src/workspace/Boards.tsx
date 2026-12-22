@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button'
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { IconColumnInsertLeft, IconColumnInsertRight, IconGitBranch, IconPlus, IconSettings } from '@tabler/icons-react'
-import { useContext, useState, type ComponentProps, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useState, type ComponentProps, type ReactNode } from 'react'
 import type { z } from 'zod'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
@@ -13,6 +13,7 @@ import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
 import { RecordBoard } from '../ui/records/RecordBoard'
 import { BoardCard } from './BoardCard'
+import { useFieldTransitions } from './ColumnTransitions'
 import { RecordTable, RecordTitleLink } from '../ui/records/RecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { SettingsDialog } from '../ui/SettingsDialog'
@@ -44,7 +45,10 @@ import type { ColorPlan, ColorView } from './record-colors'
 
 export { BoardVisibleFields } from './RecordListDialogs'
 
+const PipelineTransitions = lazy(async () => ({ default: (await import('./BoardWip')).PipelineTransitions }))
+
 export type PipelineColumn = {
+  route?: { to: string; allowed: boolean }
   stage: string
   editStage?: boolean
   side?: ColumnSide
@@ -204,10 +208,11 @@ function Columns(props: Props & {
   colorEditor?: ColumnColorEditor
 }) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
-  const { b, t } = useBoardLabels(dark)
+  const { b, t, problem } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const { groups } = props
   const total = useBoardTotal(schema, props.options?.boardTotal, dark)
+  const routes = useFieldTransitions(props, groupBy)
   // One grouped request covers the complete selection, including unloaded cards.
   const totals = useGroupDataset(props, criteria, groupBy, total ? [total.measure] : [],
     props.membersOf ? scopedGroups : chart, props.membersOf)
@@ -289,7 +294,7 @@ function Columns(props: Props & {
     const preset = (props.createInLane || props.quickEntry) && props.item?.actions.includes('create') &&
       boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
     const appearance = laneAppearance(group, props.colorEditor)
-    const commands: Command[] = []
+    const commands: ActionMenuEntry[] = []
     function inserted(side: ColumnSide, key: string) {
       if (!props.options?.laneOrder?.length || stage === null) return
       const laneOrder = insertedLane(props.all.map(item => item.value), stage, side, key)
@@ -300,6 +305,10 @@ function Columns(props: Props & {
       commands.push({ id: 'stage', label: b('stageSettings'), icon: <IconGitBranch size={16} />, onClick: () => props.openLimit?.({ stage, editStage: true }) })
       if (available) commands.push(...insertColumnCommands(b, side =>
         props.openLimit?.({ stage, editStage: true, side, inserted: key => inserted(side, key) })))
+      commands.push({ id: 'transitions', content: <Suspense fallback={null}>
+        <PipelineTransitions dark={dark} schema={schema} csrfToken={props.csrfToken} pipeline={pipeline.key}
+          field={groupBy} stage={stage} change={route => props.openLimit?.({ stage, route })} />
+      </Suspense> })
     } else if (stage !== null && !pipeline && props.colorEditor?.keys.has(stage)) {
       const editor = props.colorEditor
       const option = { key: stage, name: group.label, color: group.color }
@@ -308,6 +317,7 @@ function Columns(props: Props & {
       if (editor.canAppend && !editor.pipelineBound && !editor.pending) commands.push(...insertColumnCommands(b, side =>
         editor.open({ ...option, side, inserted: key => inserted(side, key) })))
     }
+    if (!pipeline && stage !== null && group.active) commands.push(...routes.menu(stage))
     return {
       id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,
       quickEntry: preset && props.quickEntry?.(preset),
@@ -344,6 +354,7 @@ function Columns(props: Props & {
       access={access(row)} saved={() => { reload(); refreshTotals() }} />,
   }
   return <>
+    {routes.dialog}
     {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} edge={prompt.edge} title={groups[prompt.drop.index].label}
       pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
       submit={values => move.mutate({ ...prompt.drop, values })} />}
@@ -351,7 +362,8 @@ function Columns(props: Props & {
       reload={() => { reload(); refreshTotals() }} />}
     {denied && <LoadError error={denied.error} dark={dark} reload={() => void denied.refetch()} />}
     {move.isError && !prompt && <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
-        ? t('capacity') : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
+        ? t('capacity') : move.error instanceof RecordRequestError && move.error.issues.some(issue => issue.code === 'kanban_transition')
+          ? problem(move.error) : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
       {taskStatus ? <TaskStatusBoard schema={schema} csrfToken={csrfToken} dark={dark} open={open}
         board={board} grants={grants} groups={groups} acl={current.scope.acl} boardVersion={current.boardVersion}

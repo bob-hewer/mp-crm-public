@@ -44,14 +44,14 @@ func reconcileTaskColumnRules(ctx context.Context, tx pgx.Tx) error {
 // Patches replace only the submitted property. An explicitly empty list
 // clears that property. Disabled directions cannot be erased by a stale UI.
 func (t *recordTx) saveTaskColumnRules(ref records.Ref, patch *records.ColumnRules) error {
-	if ref.Object != "TaskStage" || patch.Entry == nil && patch.Exit == nil && patch.EntryAutomations == nil && patch.ExitAutomations == nil {
+	if ref.Object != "TaskStage" || patch.Entry == nil && patch.Exit == nil && patch.EntryAutomations == nil && patch.ExitAutomations == nil && patch.DisabledTargets == nil {
 		return records.ErrInvalid
 	}
 	if err := lockAdministrator(t.ctx, t.Tx, t.actor, records.ErrForbidden); err != nil {
 		return err
 	}
 	if !t.kanban.EntryConditions && patch.Entry != nil || !t.kanban.ExitConditions && patch.Exit != nil ||
-		!t.kanban.EntryAutomations && patch.EntryAutomations != nil || !t.kanban.ExitAutomations && patch.ExitAutomations != nil {
+		!t.kanban.EntryAutomations && patch.EntryAutomations != nil || !t.kanban.ExitAutomations && patch.ExitAutomations != nil || !t.kanban.Transitions && patch.DisabledTargets != nil {
 		return records.ErrConflict
 	}
 	rules, err := expressions.BindColumn(t.cat, "Task", *patch, t.kanban)
@@ -69,6 +69,23 @@ func (t *recordTx) saveTaskColumnRules(ref records.Ref, patch *records.ColumnRul
 			}
 		}
 	}
+	if len(rules.DisabledTargets) > 0 {
+		targets := sortedKeys(rules.DisabledTargets)
+		for _, target := range targets {
+			if !records.ValidID(target) || target == ref.ID {
+				return records.ErrInvalid
+			}
+		}
+		var valid bool
+		err := t.QueryRow(t.ctx, "SELECT count(*)=$3 FROM "+objectTable("TaskStage")+" s JOIN "+objectTable("TaskStage")+" d ON d."+attr("boardId")+"=s."+attr("boardId")+
+			" WHERE s.id=$1 AND "+activeKeyPredicate("TaskStage", "d")+" d.id=ANY($2::text[]::uuid[])", ref.ID, targets, len(targets)).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return records.ErrInvalid
+		}
+	}
 	for _, item := range []struct {
 		property string
 		raw      json.RawMessage
@@ -78,6 +95,7 @@ func (t *recordTx) saveTaskColumnRules(ref records.Ref, patch *records.ColumnRul
 		{"exit", patch.Exit, rules.Exit == nil},
 		{"entryAutomations", patch.EntryAutomations, len(rules.EntryAutomations) == 0},
 		{"exitAutomations", patch.ExitAutomations, len(rules.ExitAutomations) == 0},
+		{"disabledTargets", patch.DisabledTargets, len(rules.DisabledTargets) == 0},
 	} {
 		if item.raw == nil {
 			continue
@@ -107,6 +125,7 @@ func (t *recordTx) readTaskColumnRules(entries, exits []string) (map[string]reco
 		{t.kanban.ExitConditions, "exit", exits},
 		{t.kanban.EntryAutomations, "entryAutomations", entries},
 		{t.kanban.ExitAutomations, "exitAutomations", exits},
+		{t.kanban.Transitions, "disabledTargets", exits},
 	} {
 		if !side.enabled || len(side.ids) == 0 {
 			continue
@@ -128,6 +147,8 @@ func (t *recordTx) readTaskColumnRules(entries, exits []string) (map[string]reco
 				rules.EntryAutomations = value
 			case "exitAutomations":
 				rules.ExitAutomations = value
+			case "disabledTargets":
+				rules.DisabledTargets = value
 			}
 			result[id] = rules
 			return nil

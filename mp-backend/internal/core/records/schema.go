@@ -23,6 +23,7 @@ type WorkflowBinding struct {
 // ColumnRules stores each direction independently. The editor can omit
 // disabled properties on a patch without removing their saved definitions.
 type ColumnRules struct {
+	DisabledTargets  json.RawMessage `json:"disabledTargets,omitempty"`
 	EntryAutomations json.RawMessage `json:"entryAutomations,omitempty"`
 	ExitAutomations  json.RawMessage `json:"exitAutomations,omitempty"`
 	Entry            json.RawMessage `json:"entry,omitempty"`
@@ -32,6 +33,7 @@ type ColumnRules struct {
 // KanbanCapabilities is the effective policy of the running installation.
 // Manage is projected per browser session and never accepted in a command.
 type KanbanCapabilities struct {
+	Transitions      bool `json:"transitions"`
 	EntryAutomations bool `json:"entryAutomations"`
 	ExitAutomations  bool `json:"exitAutomations"`
 	EntryConditions  bool `json:"entryConditions"`

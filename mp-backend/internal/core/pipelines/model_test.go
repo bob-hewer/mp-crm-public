@@ -60,6 +60,8 @@ func TestPipelineGraphPublication(t *testing.T) {
 		{`"kind":"start"`, `"kind":"normal"`},
 		{`"field":"phase"`, `"field":"value"`},
 		{`"to":"c"`, `"to":"b"`},
+		{`"to":"c"`, `"to":"c","disabled":true`},
+		{`"to":"c"`, `"to":"b","disabled":true`},
 		{`"from":"a","to":"c"`, `"from":"b","to":"c"`},
 		{`"field":"value","op"`, `"field":"unknown","op"`},
 		{`"required":["name"]`, `"required":["missing"]`},

@@ -92,27 +92,14 @@ func (g *recordGraph) columnChanges(graph *records.Graph) ([]columnChange, error
 		}
 	}
 
-	if t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.EntryAutomations || t.kanban.ExitAutomations {
-		var stages []columnChange
-		for _, rec := range graph.Records() {
-			if rec.Ref().Object != "Task" || !rec.IsAssigned("stageId") {
-				continue
-			}
-			ep := endpoint{rec.Ref(), "stage"}
-			to, _ := rec.Assignments()["stageId"].(string)
-			var from string
-			if !rec.IsDraft() {
-				prior, err := g.baseline(ep)
-				if err != nil {
-					return nil, err
-				}
-				if len(prior) > 0 {
-					from = prior[0].ID
-				}
-			}
-			if from != to {
-				stages = append(stages, columnChange{endpoint: ep, from: from, to: to})
-			}
+	if t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.EntryAutomations || t.kanban.ExitAutomations || t.kanban.Transitions {
+		edits, err := taskColumnEdits(graph)
+		if err != nil {
+			return nil, err
+		}
+		stages, err := t.taskColumnChanges(edits)
+		if err != nil {
+			return nil, err
 		}
 		if len(stages) > 0 {
 			bound, err := t.bindTaskColumns(stages)
@@ -126,6 +113,9 @@ func (g *recordGraph) columnChanges(graph *records.Graph) ([]columnChange, error
 }
 
 func (change *columnChange) bind(from, to expressions.ColumnConditions) {
+	if from.DisabledTargets[change.to] {
+		change.DisabledTargets = from.DisabledTargets
+	}
 	change.Exit, change.Entry = from.Exit, to.Entry
 	change.ExitAutomations, change.EntryAutomations = from.ExitAutomations, to.EntryAutomations
 }
@@ -145,6 +135,9 @@ func (in *ruleInputs) checkColumns(changes []columnChange) error {
 	for _, change := range changes {
 		if !in.fieldReadable(change.anchor, change.field) {
 			return records.ErrForbidden
+		}
+		if change.DisabledTargets[change.to] {
+			return fieldIssue(change.endpoint, "kanban_transition")
 		}
 		if err := in.checkColumn(change); err != nil {
 			if len(records.ValidationIssues(err)) == 0 {

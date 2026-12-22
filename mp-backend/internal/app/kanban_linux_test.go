@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 
 	"mpcrm/internal/core/records"
@@ -105,4 +106,50 @@ func TestInstallationKanbanAutomationsAcrossRestart(t *testing.T) {
 	f.reset(entry, exit)
 	check(true)
 	move(4, "new", "new")
+}
+
+func TestInstallationKanbanRoutesAcrossRestart(t *testing.T) {
+	const switchName = "MP_KANBAN_TRANS"
+	t.Setenv(switchName, "false")
+	f := settingsServer(t)
+	const manager = "/api/web/admin/metadata"
+	const path = "/api/web/records/Task"
+	var catalog struct{ Revision string }
+	f.browser.call("GET", manager, "", nil, 200, &catalog)
+	var row records.Row
+	f.browser.call("POST", path, f.csrf, []byte(`{"values":{"name":"Existing task"}}`), 201, &row)
+	doc := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"Task":{"settings":{"kanbanColumns":[{"field":"status","key":"open","disabledTargets":["completed"]}]}}}}`, catalog.Revision))
+	// Publication validates a suspended route too. None of these failures
+	// can advance the revision or prevent the following valid publication.
+	for _, targets := range []string{`["open"]`, `["completed","completed"]`, `["unknown"]`} {
+		invalid := strings.Replace(string(doc), `["completed"]`, targets, 1)
+		f.browser.call("POST", manager, f.csrf, []byte(invalid), 400, nil)
+	}
+	f.browser.call("POST", manager+"/preview", f.csrf, doc, 200, nil)
+	f.browser.call("POST", manager, f.csrf, doc, 200, nil)
+	check := func(enabled bool) string {
+		t.Helper()
+		var view records.RecordSchema
+		tag := f.browser.call("GET", path+"/schema", "", nil, 200, &view).Get("ETag")
+		if view.Kanban == nil || !view.Kanban.Manage || view.Kanban.Transitions != enabled {
+			t.Fatal("stale browser capabilities", view.Kanban)
+		}
+		return tag
+	}
+	before := check(false)
+	var change struct{ Revision string }
+	f.change(map[string]string{switchName: "true"}, 202, &change)
+	f.waitForState("ready")
+	f.revision = strconv.Quote(change.Revision)
+	if check(true) == before {
+		t.Fatal("transition switch must invalidate the editor tag")
+	}
+	move := []byte(`{"version":1,"values":{"status":"completed"}}`)
+	f.browser.call("PATCH", path+"/"+row.ID, f.csrf, move, 400, nil)
+	f.reboot()
+	check(true)
+	f.browser.call("PATCH", path+"/"+row.ID, f.csrf, move, 400, nil)
+	f.reset(switchName)
+	check(false)
+	f.browser.call("PATCH", path+"/"+row.ID, f.csrf, move, 200, nil)
 }

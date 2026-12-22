@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
-import { manager, objectValue, review, setting, sourceFor, withSetting, type Definition, type Publication } from './builder-model'
+import { manager, objectValue, receipt, review, setting, sourceFor, withSetting, type Definition, type Publication } from './builder-model'
 import { canConfigureColumns, columnRules, type ColumnRules } from './ColumnRules'
 import { quiet, useSubject, type Screen } from './runtime'
 
@@ -17,7 +17,8 @@ function withRules(definition: Definition, field: string, key: string, rules: Co
   const columns = readColumns(definition)
   const index = columns.findIndex(item => item.field === field && item.key === key)
   let column = columns[index] ?? { field, key }
-  for (const side of ['entry', 'exit', 'entryAutomations', 'exitAutomations'] as const) {
+  for (const side of ['entry', 'exit', 'entryAutomations', 'exitAutomations', 'disabledTargets'] as const) {
+    if (!Object.hasOwn(rules, side)) continue
     column = withSetting(column, side, rules[side])
   }
   if (Object.keys(column).length > 2) columns[index < 0 ? columns.length : index] = column
@@ -25,21 +26,30 @@ function withRules(definition: Definition, field: string, key: string, rules: Co
   return { ...definition, settings: withSetting(definition.settings ?? {}, 'kanbanColumns', columns.length ? columns : undefined) }
 }
 
-export function useColumnPublication({ schema, csrfToken, field, catalogId }: Pick<Screen, 'schema' | 'csrfToken'> & {
-  field: string; catalogId: string
+export async function publishColumn(csrfToken: string, revision: string, { body, candidate }: ColumnPublication) {
+  if (body.revision !== revision) throw new RecordRequestError(409)
+  const result = receipt.parse(await request('admin/metadata', { method: 'POST', csrfToken, body }))
+  if (result.revision !== candidate) throw new RecordRequestError(409)
+  return result
+}
+
+export function useColumnPublication({ schema, csrfToken, field, catalogId, enabled = true }: Pick<Screen, 'schema' | 'csrfToken'> & {
+  field: string; catalogId?: string; enabled?: boolean
 }) {
   const subject = useSubject()
   const { revision, object } = schema
   const source = useQuery({
-    ...quiet, enabled: canConfigureColumns(schema), staleTime: Infinity,
+    ...quiet, enabled: enabled && canConfigureColumns(schema), staleTime: Infinity,
     queryKey: ['crm', 'builder', 'column-rules', subject, object, field, catalogId, revision],
     queryFn: async ({ signal }) => {
       const current = manager.parse(await request('admin/metadata', { method: 'GET' }, signal))
       if (current.revision !== revision) throw new RecordRequestError(409)
       const item = current.objects.find(item => item.key === object)
-      if (!item?.open || item.instance === false || !setting(item, 'kanbanColumns')?.editable) return null
-      const definition = await sourceFor(object, csrfToken, signal)
-      if (objectValue(definition.fields?.[field]?.settings?.optionSource).catalogId !== catalogId) {
+      if (!item?.open || !setting(item, 'kanbanColumns')?.editable) return null
+      // A factory object accepts only the installation's override document.
+      const definition = item.instance === false ? item.overrideSource : await sourceFor(object, csrfToken, signal)
+      if (!definition) return null
+      if (item.instance !== false && objectValue(definition.fields?.[field]?.settings?.optionSource).catalogId !== catalogId) {
         throw new RecordRequestError(409)
       }
       return { definition, columns: readColumns(definition) }

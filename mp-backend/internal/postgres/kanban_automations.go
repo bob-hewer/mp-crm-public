@@ -35,6 +35,9 @@ func (g *recordGraph) prepareColumns(input *records.Graph) (*records.Graph, erro
 	seen := map[start]string{}
 	sources := map[string]process{}
 	for _, change := range changes {
+		if change.DisabledTargets[change.to] {
+			continue
+		}
 		bindings := slices.Concat(change.ExitAutomations, change.routeAutomations, change.EntryAutomations)
 		if len(bindings) == 0 {
 			continue

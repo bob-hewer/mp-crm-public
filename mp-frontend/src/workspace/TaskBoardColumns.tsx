@@ -3,13 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { recordRow, request, RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import type { Command } from '../ui/ActionMenu'
+import type { ActionMenuEntry } from '../ui/ActionMenu'
 import { ColorIconField } from '../ui/ColorIconField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { Modal } from '../ui/Modal'
 import { insertColumnCommands, useBoardLabels } from './Boards'
 import type { ColumnSide } from './board-model'
 import { canConfigureColumns, ColumnConditions, columnRules, type ColumnRules } from './ColumnRules'
+import { ColumnTransitions, toggleTarget } from './ColumnTransitions'
 import { Choice, TextEntry } from './BuilderFields'
 import { quiet, schemaQuery, useSubject, type Screen } from './runtime'
 import { options, type CatalogItem } from './schema'
@@ -25,7 +26,39 @@ type Draft = {
   row?: RecordRow; name: string; outcome: string; key: string; occupied?: boolean
   color?: string; insertion?: Insertion; rules?: ColumnRules
 }
-type Operation = { edit: Draft } | { remove: RecordRow } | { from: number; to: number }
+type Operation = { edit: Draft } | { remove: RecordRow } | { from: number; to: number } |
+  { row: RecordRow; disabledTargets: string[] }
+
+const path = 'records/TaskStage'
+
+function useTaskColumnRules(schema: Screen['schema'], current?: string, stage?: RecordRow) {
+  const subject = useSubject()
+  return useQuery({
+    ...quiet, enabled: !!stage, queryKey: ['crm', 'taskStages', subject, current, stage?.id, stage?.version, schema.kanban],
+    queryFn: async ({ signal }) => {
+      if (!stage) throw new RecordRequestError(409)
+      const row = recordRow.extend({ columnRules }).parse(await request(path + '/' + stage.id, { method: 'GET' }, signal))
+      if (row.id !== stage.id || row.version !== stage.version) throw new RecordRequestError(409)
+      return row.columnRules
+    },
+  })
+}
+
+// Mount only inside an open column menu. A whole board must not cause
+// an extra request for every stage, including the personally hidden ones.
+function TaskTransitions({ dark, schema, current, row, choices, save }: Pick<Screen, 'dark' | 'schema'> & {
+  current?: string; row: RecordRow; choices: ReadonlyMap<string, { label: string }>; save: (targets: string[]) => void
+}) {
+  const { problem } = useBoardLabels(dark)
+  const rules = useTaskColumnRules(schema, current, row)
+  if (rules.isError) return <Alert dark={dark} tone="error" title={problem(rules.error)} />
+  if (!rules.data) return null
+  const blocked = rules.data.disabledTargets ?? []
+  const destinations = [...choices].filter(([key]) => key !== row.id).map(([key, { label }]) =>
+    ({ key, label, allowed: !blocked.includes(key) }))
+  return <ColumnTransitions dark={dark} destinations={destinations}
+    change={(target, allowed) => save(toggleTarget(blocked.filter(key => choices.has(key)), target, allowed))} />
+}
 
 export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writableBoard }: Screen & {
   catalog: CatalogItem[]; id?: string; writableBoard?: RecordRow
@@ -56,18 +89,9 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
     color: row.ruleStates?.color?.visible !== false && typeof row.values.color === 'string' ? row.values.color :
       row.ruleStates?.outcome?.visible !== false ? statuses.find(status => status.key === row.values.outcome)?.color : undefined,
   }]))
-  const path = 'records/TaskStage'
-  const configure = canConfigureColumns(schema)
+  const configure = canConfigureColumns(schema) && !!(schema.kanban?.entryConditions || schema.kanban?.exitConditions || schema.kanban?.entryAutomations || schema.kanban?.exitAutomations)
   const stage = draft?.row
-  const rules = useQuery({
-    ...quiet, enabled: configure && !!stage, queryKey: ['crm', 'taskStages', subject, current, stage?.id, stage?.version, schema.kanban],
-    queryFn: async ({ signal }) => {
-      if (!stage) throw new RecordRequestError(409)
-      const row = recordRow.extend({ columnRules }).parse(await request(path + '/' + stage.id, { method: 'GET' }, signal))
-      if (row.id !== stage.id || row.version !== stage.version) throw new RecordRequestError(409)
-      return row.columnRules
-    },
-  })
+  const rules = useTaskColumnRules(schema, current, configure ? stage : undefined)
   const ready = !configure || !stage || rules.isSuccess
   const change = useMutation({
     ...quiet,
@@ -75,6 +99,13 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
       if ('remove' in operation) {
         const { id, version } = operation.remove
         await request(path + '/' + id + '?version=' + version, { method: 'DELETE', csrfToken })
+      } else if ('disabledTargets' in operation) {
+        const { row, disabledTargets } = operation
+        const saved = recordRow.parse(await request(path + '/' + row.id, {
+          method: 'PATCH', csrfToken, idempotencyKey: crypto.randomUUID(),
+          body: { version: row.version, values: {}, columnRules: { disabledTargets } },
+        }))
+        if (saved.id !== row.id || saved.version <= row.version) throw new RecordRequestError(409)
       } else if ('edit' in operation) {
         const { row, name, outcome, color, key, insertion, rules } = operation.edit
         const columnRules = configure && rules ? {
@@ -142,7 +173,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
   const createLabel = custom ? b('addColumn') : b('customColumns')
   const busy = change.isPending
   function menu(index: number, occupied: boolean, inserted?: (side: ColumnSide, key: string) => void) {
-    const items: Command[] = []
+    const items: ActionMenuEntry[] = []
     const row = rows[index]
     if (!row) {
       if (append) items.push({ id: 'add', label: createLabel, icon: <IconPlus size={16} />, onClick: () => start(append) })
@@ -167,6 +198,11 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
     if (rights?.version === row.version && rights.actions.includes('delete')) items.push({
       id: 'delete', label: b('deleteColumn'), tone: 'danger', icon: <IconTrash size={16} />, disabled: occupied,
       onClick: () => { change.reset(); ask(row) },
+    })
+    if (rights?.version === row.version && rights.actions.includes('update') && schema.kanban?.manage &&
+      schema.kanban.transitions && choices.size > 1) items.push({
+      id: 'transitions', content: <TaskTransitions dark={dark} schema={schema} current={current} row={row} choices={choices}
+        save={disabledTargets => change.mutate({ row, disabledTargets })} />,
     })
     return items
   }

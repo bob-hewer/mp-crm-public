@@ -9,7 +9,7 @@ import { optionKey } from '../ui/catalog-model'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { useRoleOptions } from './builder-access'
-import { Choice, TextEntry } from './BuilderFields'
+import { Choice, TextEntry, Toggle } from './BuilderFields'
 import { definitionFieldCaption } from './builder-model'
 import { Multiple, Processes } from './ColumnProcesses'
 import { ColumnConditions } from './ColumnRules'
@@ -236,6 +236,8 @@ function TransitionDialog({ editing, ...props }: FormProps & { editing: Extract<
         <Choice key={key} dark={dark} label={t(key)} items={keys} value={item[key]} display={key => names.get(key) ?? key}
           change={value => update({ ...item, [key]: value })} />)}
     </div>
+    {existing && <Toggle dark={dark} label={t('allowEdge')} checked={!item.disabled}
+      change={allowed => update({ ...item, disabled: !allowed || undefined })} />}
     {item.from && item.to && !validEdge && <Alert dark={dark} tone="error" title={t('invalidEdge')} />}
     <Multiple dark={dark} label={t('required')} names={fieldNames(props, locale)} limit={200}
       value={item.required} change={required => update({ ...item, required })} />

@@ -380,3 +380,56 @@ func TestKanbanPreparedValueValidation(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestKanbanTaskOutcomeAutomations(t *testing.T) {
+	ctx := t.Context()
+	f := columnWorkflowFixture(t, orderColumns)
+	p := f.admin
+	db := &Service{sessionPool: f.pool}
+	db.ConfigureKanban(records.KanbanCapabilities{EntryAutomations: true, ExitAutomations: true, Transitions: true})
+	r := db.Records(f.snapshot)
+	type values = map[string]any
+	board := fCreate(t, r, p, "TaskBoard", values{"name": "Delivery"})
+	f.publish("prepare", strings.NewReplacer(`"Deal"`, `"Task"`, `"amount":{"literal":10}`, `"name":{"literal":"Prepared"}`).Replace(prepareDeal))
+	f.publish("notify", `{"label":"Notify","object":"Task","scope":"record","trigger":{"pipeline":true},"start":"done","nodes":{"done":{"kind":"end"}}}`)
+	done, err := r.Create(ctx, p, "TaskStage", records.Change{
+		Values:      values{"name": "Done", "boardId": board.ID, "outcome": "completed", "position": 1},
+		ColumnRules: &records.ColumnRules{EntryAutomations: json.RawMessage(`[{"key":"prepare","phase":"before"}]`), ExitAutomations: json.RawMessage(`[{"key":"notify","phase":"after"}]`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fCreate(t, r, p, "TaskStage", values{"name": "Paid", "boardId": board.ID, "outcome": "completed", "position": 2})
+	start, err := r.Create(ctx, p, "TaskStage", records.Change{
+		Values:      values{"name": "Queue", "boardId": board.ID},
+		ColumnRules: &records.ColumnRules{DisabledTargets: json.RawMessage(`["` + done.ID + `"]`), ExitAutomations: json.RawMessage(`[{"key":"notify","phase":"after"}]`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := fCreate(t, r, p, "Task", values{"name": "New", "boardId": board.ID, "stageId": start.ID})
+	check := func(want int) {
+		t.Helper()
+		runs, err := r.WorkflowRuns(ctx, p, "notify", "", 10)
+		if err != nil || len(runs.Items) != want {
+			t.Fatal("unexpected starts", runs, err)
+		}
+	}
+	complete := records.Change{Version: 1, Values: values{"status": "completed"}}
+	if _, err := r.Update(ctx, p, "Task", card.ID, complete); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("disabled transition", err)
+	}
+	check(0)
+	if _, err := r.Update(ctx, p, "TaskStage", start.ID, records.Change{Version: start.Version, Values: values{}, ColumnRules: &records.ColumnRules{DisabledTargets: json.RawMessage(`[]`)}}); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := r.Update(ctx, p, "Task", card.ID, complete)
+	if err != nil || moved.Values["stageId"] != nil || moved.Values["name"] != "Prepared" {
+		t.Fatal("implicit entry", moved, err)
+	}
+	check(1)
+	reopened, err := r.Update(ctx, p, "Task", card.ID, records.Change{Version: 2, Values: values{"status": "open"}})
+	if err != nil || reopened.Values["stageId"] != nil {
+		t.Fatal("implicit exit", reopened, err)
+	}
+	check(2)
+	f.drain()
+}

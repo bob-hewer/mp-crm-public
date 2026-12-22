@@ -23,7 +23,7 @@ func pipelineShape() SettingShape {
 		"field": key, "kind": choiceShape("set", "clear", "now", "actor"), "value": {Kind: "value"},
 	}, "field", "kind")
 	transition := objectShape(members{
-		"from": key, "to": key, "roles": arrayShape(key, 1, 100), "required": fields,
+		"from": key, "to": key, "disabled": {Kind: "boolean"}, "roles": arrayShape(key, 1, 100), "required": fields,
 		"effects": keyedArrayShape(effect, 1, 30, "field"), "hooks": arrayShape(key, 1, 30),
 	}, "from", "to")
 	label := SettingShape{Kind: "text", MinLength: 1, MaxLength: 120}

@@ -15,16 +15,30 @@ import (
 type ColumnPlan map[string]map[string]map[string]ColumnConditions
 
 type ColumnConditions struct {
+	DisabledTargets                   map[string]bool
 	EntryAutomations, ExitAutomations []records.WorkflowBinding
 	Entry, Exit                       *Predicate
 }
 
 func (c ColumnConditions) Empty() bool {
-	return c.Entry == nil && c.Exit == nil && len(c.EntryAutomations) == 0 && len(c.ExitAutomations) == 0
+	return len(c.DisabledTargets) == 0 && c.Entry == nil && c.Exit == nil && len(c.EntryAutomations) == 0 && len(c.ExitAutomations) == 0
 }
 
 func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, policy records.KanbanCapabilities) (ColumnConditions, error) {
 	var result ColumnConditions
+	if policy.Transitions && source.DisabledTargets != nil {
+		var targets []string
+		if err := json.Unmarshal(source.DisabledTargets, &targets); err != nil || targets == nil || len(targets) > 1000 {
+			return ColumnConditions{}, records.ErrInvalid
+		}
+		result.DisabledTargets = make(map[string]bool, len(targets))
+		for _, target := range targets {
+			if target == "" || result.DisabledTargets[target] {
+				return ColumnConditions{}, records.ErrInvalid
+			}
+			result.DisabledTargets[target] = true
+		}
+	}
 	for _, item := range []struct {
 		enabled bool
 		raw     json.RawMessage
@@ -73,7 +87,7 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 
 func CompileColumns(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (ColumnPlan, error) {
 	result := ColumnPlan{}
-	if !policy.EntryConditions && !policy.ExitConditions && !policy.EntryAutomations && !policy.ExitAutomations {
+	if !policy.EntryConditions && !policy.ExitConditions && !policy.EntryAutomations && !policy.ExitAutomations && !policy.Transitions {
 		return result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
@@ -122,6 +136,14 @@ func compileColumns(c *metadata.Catalog, object string, def metadata.Object, pol
 		conditions, err := BindColumn(c, object, col.ColumnRules, policy)
 		if err != nil {
 			return nil, err
+		}
+		for target := range conditions.DisabledTargets {
+			if target == col.Key {
+				return nil, records.ErrInvalid
+			}
+			if _, err := records.DecodeDraftValues(c, access.Principal{}, records.Ref{Object: object}, map[string]any{col.Field: target}, false); err != nil {
+				return nil, err
+			}
 		}
 		fields[col.Field][col.Key] = conditions
 	}
