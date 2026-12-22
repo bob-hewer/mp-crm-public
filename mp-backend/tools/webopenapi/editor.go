@@ -106,13 +106,17 @@ func extendEditorSchemas(s map[string]obj) {
 	s["PreviewDefinitions"] = object(obj{"catalogOptions": ref("CatalogOptionEdits"), "revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
 	boolean := obj{"type": "boolean"}
 	s["RecordSchema"]["properties"].(obj)["kanban"] = object(obj{
-		"entryRequired": boolean, "exitRequired": boolean, "entryConditions": boolean, "exitConditions": boolean, "transitions": boolean, "manage": boolean,
-	}, "entryRequired", "exitRequired", "entryConditions", "exitConditions", "transitions", "manage")
+		"entryRequired": boolean, "exitRequired": boolean, "entryConditions": boolean, "exitConditions": boolean, "entryAutomations": boolean, "exitAutomations": boolean, "transitions": boolean, "manage": boolean,
+	}, "entryRequired", "exitRequired", "entryConditions", "exitConditions", "entryAutomations", "exitAutomations", "transitions", "manage")
 	conditions := obj{"type": "array", "items": ref("QueryFilter"), "maxItems": 100}
 	targets := obj{"type": "array", "items": obj{"type": "string", "format": "uuid"}, "maxItems": 1000, "uniqueItems": true}
+	bindings := obj{"type": "array", "maxItems": 30, "items": object(obj{
+		"key":   obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,62}$"},
+		"phase": obj{"enum": []string{"before", "after"}},
+	}, "key", "phase")}
 	requiredFields := obj{"type": "array", "items": text, "maxItems": 200, "uniqueItems": true}
-	s["TaskColumnRules"] = obj{"type": "object", "properties": obj{"required": requiredFields, "exitRequired": requiredFields, "entry": conditions, "exit": conditions, "disabledTargets": targets}, "additionalProperties": false,
-		"description": "TaskStage administrator settings for enabled conditions, required fields on Task and excluded destination column IDs on the same board. Omit unchanged properties. An empty list clears one property."}
+	s["TaskColumnRules"] = obj{"type": "object", "properties": obj{"required": requiredFields, "exitRequired": requiredFields, "entry": conditions, "exit": conditions, "entryAutomations": bindings, "exitAutomations": bindings, "disabledTargets": targets}, "additionalProperties": false,
+		"description": "TaskStage administrator settings for enabled conditions, required fields and workflow bindings on Task and excluded destination column IDs on the same board. Omit unchanged properties. An empty list clears one property."}
 	for _, name := range []string{"CreateRecord", "UpdateRecord", "Record"} {
 		s[name]["properties"].(obj)["columnRules"] = ref("TaskColumnRules")
 	}

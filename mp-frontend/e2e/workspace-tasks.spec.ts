@@ -1851,6 +1851,9 @@ for (const order of ['source', 'personal']) test('a named board inserts a cancel
   if (personal) await columnWorkspace(page, {}, {
     'recordViews.Task': { tabs: { [folder]: { groupBy: 'stage', laneOrder: [previous, member] } } },
   })
+  await page.route('**/api/web/admin/workflows?limit=200', route => route.fulfill({ json: { items: [
+    { key: 'notify', object: 'Task', label: 'Notify', revision: 1, published: 1, pipeline: true, publishedObject: 'Task', publishedLabel: 'Notify' },
+  ] } }))
   const board = { id: folder, version: 3, values: { name: 'Studio' } }
   let writable = false
   const stages = [
@@ -1862,7 +1865,7 @@ for (const order of ['source', 'personal']) test('a named board inserts a cancel
       actions: object === 'TaskBoard' ? [...actions, 'delete'] : object === 'TaskList' ? ['read'] : actions })),
   } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
-    ...schema, kanban: { manage: true, entryConditions: true, exitConditions: false, transitions: personal }, fields: {
+    ...schema, kanban: { manage: true, entryConditions: true, exitConditions: false, entryAutomations: false, exitAutomations: true, transitions: personal }, fields: {
       ...schema.fields, name: { ...schema.fields.name, attributes: [{ ...schema.fields.name.attributes[0], operators: ['eq'] }] },
       board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage') },
   } }))
@@ -1899,6 +1902,8 @@ for (const order of ['source', 'personal']) test('a named board inserts a cancel
   await page.route('**/api/web/records/TaskStage', route => {
     columnRules = route.request().postDataJSON().columnRules
     expect(columnRules).toMatchObject({ entry: [expect.objectContaining({ field: 'name', value: 'Rejected' })] })
+    expect(columnRules).toHaveProperty('exitAutomations', [{ key: 'notify', phase: 'after' }])
+    expect(columnRules).not.toHaveProperty('entryAutomations')
     const { values, related } = route.request().postDataJSON()
     expect(related).toEqual([{ object: 'TaskBoard', id: folder, version: 3, values: {} },
       { object: 'TaskStage', id: previous, version: 4, values: { position: 20 } }])
@@ -1923,6 +1928,9 @@ for (const order of ['source', 'personal']) test('a named board inserts a cancel
   await page.getByRole('combobox', { name: 'Task action' }).click()
   await page.getByRole('option', { name: 'Cancels the task' }).click()
   await expect(page.getByText('Exit conditions')).toHaveCount(0)
+  await page.getByRole('button', { name: 'On exit after saving' }).click()
+  await page.getByRole('option', { name: /Notify/ }).click()
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Add condition' }).click()
   const filter = page.getByRole('dialog', { name: 'Filter', exact: true })
   await filter.getByRole('combobox', { name: 'Value', exact: true }).fill('Rejected')
@@ -1958,6 +1966,7 @@ for (const order of ['source', 'personal']) test('a named board inserts a cancel
   await page.getByRole('menuitem', { name: 'Column settings' }).click()
   await expect(page.getByRole('combobox', { name: 'Task action' })).toHaveText('Cancels the task')
   await expect(page.getByRole('button', { name: 'Edit condition' })).toBeVisible()
+  await expect(page.getByText('Notify · notify', { exact: true })).toBeVisible()
 })
 
 test('a task board owns its named columns, order, quick entry and terminal moves', async ({ page, iam }) => {

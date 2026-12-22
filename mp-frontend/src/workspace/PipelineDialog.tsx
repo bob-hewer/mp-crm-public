@@ -1,6 +1,5 @@
-import { useLingui } from '@lingui/react'
-import { IconPlus, IconTrash } from '@tabler/icons-react'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { IconTrash } from '@tabler/icons-react'
+import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { request } from '../records'
@@ -12,7 +11,8 @@ import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { useRoleOptions } from './builder-access'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import { definitionFieldCaption } from './builder-model'
-import { ColumnConditions, Multiple } from './ColumnRules'
+import { Multiple, Processes } from './ColumnProcesses'
+import { ColumnConditions } from './ColumnRules'
 import { PipelineEffects, type DraftEffect } from './PipelineEffects'
 import type { PipelineProps } from './PipelineSettings'
 import {
@@ -21,7 +21,6 @@ import {
 import { usePipelineLabels } from './pipeline-labels'
 import { quiet, useSubject } from './runtime'
 import { recordSchema, type Schema } from './schema'
-import { catalog } from './workflow-model'
 
 export type Selection = { type: 'settings' } |
   { type: 'stage'; key?: string; editCatalog?: boolean; position?: number; cancel?: () => void } |
@@ -203,40 +202,6 @@ function Roles({ dark, csrfToken, value, change }: Pick<Props, 'dark' | 'csrfTok
     </div>}
     {roles.hasNextPage && <ButtonControl label={t('loadRoles')} appearance={action} disabled={roles.isFetching}
       onClick={() => void roles.fetchNextPage()} />}
-  </>
-}
-
-function Processes({ dark, object, value = [], change }: Pick<Props, 'dark' | 'object'> & {
-  value?: string[]; change: (keys?: string[]) => void
-}) {
-  const { t, action } = usePipelineLabels(dark)
-  const { i18n } = useLingui()
-  const subject = useSubject()
-  const list = useInfiniteQuery({
-    ...quiet, queryKey: ['crm', 'pipeline-processes', subject], initialPageParam: '',
-    queryFn: async ({ pageParam, signal }) =>
-      catalog.parse(await request('admin/workflows?limit=200' + (pageParam ? '&cursor=' + pageParam : ''),
-        { method: 'GET' }, signal)),
-    getNextPageParam: result => result.nextCursor,
-  })
-  // An unpublished draft may have a different trigger, title and target.
-  const names = Object.fromEntries((list.data?.pages ?? []).flatMap(page => page.items
-    .filter(item => item.published > 0 && item.pipeline && item.publishedObject === object)
-    .map(item => [item.key, item.publishedLabel ? item.publishedLabel + ' · ' + item.key : item.key])))
-  const unavailable = value.filter(key => !Object.hasOwn(names, key))
-  return <>
-    <Multiple dark={dark} label={t('hooks')} names={names} value={value} change={change} limit={30} />
-    <ButtonControl label={i18n._('workflows.new')} leading={<IconPlus />} appearance={action} nativeButton={false}
-      render={<a href={'/crm/workflows?new=1&pipelineObject=' + encodeURIComponent(object)} target="_blank" rel="noopener" />} />
-    {list.isError ? <div className="flex items-center gap-2">
-      <Alert dark={dark} tone="warning" title={t('processError')} />
-      <ButtonControl appearance={action} label={t('retry')} onClick={() => void list.refetch()} />
-    </div> : list.hasNextPage ?
-      <ButtonControl label={t('loadProcesses')} appearance={action} disabled={list.isFetching}
-        onClick={() => void list.fetchNextPage()} /> :
-      !list.isPending && unavailable.length > 0 && <Alert dark={dark} tone="warning" title={t('unavailableProcesses')}
-        description={unavailable.join(', ')} />}
-    <p className="text-sm text-muted">{t('hookHint')}</p>
   </>
 }
 

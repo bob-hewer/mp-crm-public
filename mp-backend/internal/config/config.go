@@ -147,6 +147,8 @@ func validate(path string, loaded startup) (Config, error) {
 		{"MP_KANBAN_OUT_REQUIRED", &cfg.Kanban.ExitRequired},
 		{"MP_KANBAN_IN_COND", &cfg.Kanban.EntryConditions},
 		{"MP_KANBAN_OUT_COND", &cfg.Kanban.ExitConditions},
+		{"MP_KANBAN_IN_AUTO", &cfg.Kanban.EntryAutomations},
+		{"MP_KANBAN_OUT_AUTO", &cfg.Kanban.ExitAutomations},
 		{"MP_KANBAN_TRANS", &cfg.Kanban.Transitions},
 	} {
 		switch loaded.public(setting.name, strconv.FormatBool(*setting.enabled)) {

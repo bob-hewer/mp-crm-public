@@ -125,7 +125,7 @@ Activation starts visits for existing live cards. A transition closes the curren
 
 History is scoped to the current graph and field. The reader needs access to the stage and, when present, the selector in both the current record and its history. Work limits apply independently to each graph, even if the same stage key occurs in both.
 
-An edge can list unique process keys in `hooks`. Publish each for the same object with the pipeline trigger enabled. A transition enqueues the pinned workflow run and first step with the record ID, source and destination stages inside the same transaction. An unavailable binding or a failed enqueue rolls back the transition. Workers execute the steps after commit, keeping network operations outside the write transaction.
+Stages use the shared [column automation phases](GO_WORKFLOWS.md#column-automations). An edge can list unique process keys in `hooks`. Publish each for the same object with the pipeline trigger enabled. A transition enqueues the pinned workflow run and first step with the record ID, source and destination stages inside the same transaction. An unavailable binding or a failed enqueue rolls back the transition. Workers execute the steps after commit, keeping network operations outside the write transaction.
 
 ## Measure visits across records
 

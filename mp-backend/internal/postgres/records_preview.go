@@ -92,10 +92,6 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		if _, err := t.displayPlan(root.Object, relatedFields); err != nil {
 			return err
 		}
-		decoded := map[records.Ref]records.Input{}
-		chosen := map[records.Ref]map[string]bool{}
-		proposed := map[records.Ref]metadata.RowScopes{}
-		var tags tagEdits
 		for _, rec := range g.Records() {
 			if err := t.authorizeGraphAccess(rec); err != nil {
 				return err
@@ -110,6 +106,19 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 					return records.ErrVersionConflict
 				}
 			}
+		}
+		plan := t.newGraph(g.Root().Ref())
+		g, err = plan.prepareColumns(g)
+		if err != nil {
+			return err
+		}
+		decoded := map[records.Ref]records.Input{}
+		chosen := map[records.Ref]map[string]bool{}
+		proposed := map[records.Ref]metadata.RowScopes{}
+		var tags tagEdits
+		for _, rec := range g.Records() {
+			ref := rec.Ref()
+			fieldsToCheck := plan.previewSelection(ref, selected[ref])
 			action := "update"
 			if rec.IsDraft() {
 				action = "create"
@@ -121,11 +130,11 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			}
 			proposed[rec.Ref()] = mask
 			if field := t.cat.TagField(ref.Object); field != "" {
-				if _, ok := selected[ref][field]; ok {
+				if _, ok := fieldsToCheck[field]; ok {
 					tags.add(rec, field)
 				}
 			}
-			in, fields, invalid, err := t.previewDraftNode(rec, selected[rec.Ref()], mask)
+			in, fields, invalid, err := t.previewDraftNode(rec, fieldsToCheck, mask)
 			if err != nil {
 				return err
 			}
@@ -134,7 +143,6 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			issues = append(issues, invalid...)
 		}
 		total := 0
-		plan := t.newGraph(g.Root().Ref())
 		for _, rec := range g.Records() {
 			ref := rec.Ref()
 			if err := t.checkDraftRelations(g, rec, decoded[ref], proposed[ref], &total); err != nil {

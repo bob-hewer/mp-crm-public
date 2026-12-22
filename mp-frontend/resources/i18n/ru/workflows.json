@@ -156,7 +156,7 @@
   "workflows.task_cancelled": "Отмена задачи",
   "workflows.task_reopened": "Повторное открытие задачи",
   "workflows.dateField": "Запуск по полю даты",
-  "workflows.pipeline": "Запускать при переходе между стадиями",
+  "workflows.pipeline": "Запускать при смене колонки или стадии",
   "workflows.cron": "Расписание cron",
   "workflows.cronHelp": "Пять полей. Например, 0 9 * * 1 запускает процесс по понедельникам в 09:00.",
   "workflows.zone": "Часовой пояс",

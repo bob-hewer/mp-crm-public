@@ -3,6 +3,7 @@ import { optionLabel, type CatalogOption } from '../ui/catalog-model'
 import { objectValue, relation, type Definition, type Manager, type Settings } from './builder-model'
 import { defaultPipelineLabel } from './pipeline'
 import { options, translatedOptionLabel } from './schema'
+import { columnAutomations } from './workflow-model'
 
 export const kinds = ['start', 'normal', 'success', 'failure'] as const
 const limits = { wip: z.int().optional(), perAssignee: z.int().optional() }
@@ -10,6 +11,7 @@ const fields = z.string().array().optional()
 const predicates = z.record(z.string(), z.json()).array().optional()
 const stage = z.strictObject({
   key: z.string(), kind: z.enum(kinds), ...limits, required: fields, exitRequired: fields, entry: predicates, exit: predicates,
+  entryAutomations: columnAutomations, exitAutomations: columnAutomations,
 })
 const effect = z.strictObject({
   field: z.string(), kind: z.enum(['actor', 'now', 'clear', 'set']), value: z.json().optional(),

@@ -122,7 +122,7 @@ The private directory contains a versioned manifest, SHA-256 checksums, database
 - Redis keeps its persistent dataset, including draft data and command receipts. The restored database hostname, port and name preserve the [draft namespace](../mp-backend/internal/redis/draft_store.go). Original expiration deadlines continue to apply.
 - The state archive preserves installation and maintenance markers, session identity, credential encryption keys, volume binding and the published installation files. Development installations also include the revision history and a separate archive for `custom/metadata`.
 - For [installation variable replacements](ARCHITECTURE.md#installation-variables), the daemon produces an encrypted `settings/accepted` with the current accepted revision. The archive omits `settings/trial`, restart outcomes and the separate settings key. Wait for any change in progress to finish before starting maintenance.
-- The manifest records image IDs, catalog revision and selected CRM process inputs, including the original workflow origins and OAuth client IDs. Resetting a restored override returns to its original input. Host deployment settings and the original `.env` require independent preservation.
+- The manifest records image IDs, catalog revision and selected CRM process inputs, including the original [Kanban switches](../mp-backend/README.md#environment-variables), workflow origins and OAuth client IDs. Resetting a restored override returns to its original input. Host deployment settings and the original `.env` require independent preservation.
 
 #### Preserve the settings key separately
 

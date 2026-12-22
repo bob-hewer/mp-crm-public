@@ -194,6 +194,8 @@
   "environment.SESSION_IDLE_MINUTES": "Reserved inactivity threshold. It does not lock or expire sessions.",
   "environment.MP_KANBAN_IN_REQUIRED": "Require the selected fields on column entry and creation. Defaults to true.",
   "environment.MP_KANBAN_OUT_REQUIRED": "Require the selected fields on leaving a column. Defaults to false.",
+  "environment.MP_KANBAN_IN_AUTO": "Run automations on column entry and record creation. Defaults to true.",
+  "environment.MP_KANBAN_OUT_AUTO": "Run automations on column exit. Defaults to false.",
   "environment.MP_KANBAN_IN_COND": "Check entry conditions on creation and column changes. Defaults to true.",
   "environment.MP_KANBAN_OUT_COND": "Check exit conditions on column changes. Set true to keep enforcing earlier rules. Defaults to false.",
   "environment.MP_KANBAN_TRANS": "Allow administrators to set permitted destinations on ordinary and task boards. Defaults to false. Pipeline transitions always apply.",

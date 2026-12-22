@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -45,19 +44,31 @@ func reconcileTaskColumnRules(ctx context.Context, tx pgx.Tx) error {
 // Patches replace only the submitted property. An explicitly empty list
 // clears that property. Disabled directions cannot be erased by a stale UI.
 func (t *recordTx) saveTaskColumnRules(ref records.Ref, patch *records.ColumnRules) error {
-	if ref.Object != "TaskStage" || patch.Entry == nil && patch.Exit == nil && patch.DisabledTargets == nil && patch.Required == nil && patch.ExitRequired == nil {
+	if ref.Object != "TaskStage" || patch.Entry == nil && patch.Exit == nil && patch.EntryAutomations == nil && patch.ExitAutomations == nil && patch.DisabledTargets == nil && patch.Required == nil && patch.ExitRequired == nil {
 		return records.ErrInvalid
 	}
 	if err := lockAdministrator(t.ctx, t.Tx, t.actor, records.ErrForbidden); err != nil {
 		return err
 	}
-	if !t.kanban.EntryConditions && patch.Entry != nil || !t.kanban.ExitConditions && patch.Exit != nil || !t.kanban.Transitions && patch.DisabledTargets != nil ||
+	if !t.kanban.EntryConditions && patch.Entry != nil || !t.kanban.ExitConditions && patch.Exit != nil ||
+		!t.kanban.EntryAutomations && patch.EntryAutomations != nil || !t.kanban.ExitAutomations && patch.ExitAutomations != nil || !t.kanban.Transitions && patch.DisabledTargets != nil ||
 		!t.kanban.EntryRequired && patch.Required != nil || !t.kanban.ExitRequired && patch.ExitRequired != nil {
 		return records.ErrConflict
 	}
 	rules, err := expressions.BindColumn(t.cat, "Task", *patch, t.kanban)
 	if err != nil {
 		return fieldIssue(endpoint{ref, ""}, "invalid_condition")
+	}
+	for _, side := range [][]records.WorkflowBinding{rules.EntryAutomations, rules.ExitAutomations} {
+		for _, binding := range side {
+			d, err := t.columnProcess(binding.Key)
+			if err != nil {
+				return err
+			}
+			if d.Object != "Task" || binding.Phase == "before" && !t.canPrepare(d.Definition) {
+				return records.ErrConflict
+			}
+		}
 	}
 	if len(rules.DisabledTargets) > 0 {
 		targets := sortedKeys(rules.DisabledTargets)
@@ -85,6 +96,8 @@ func (t *recordTx) saveTaskColumnRules(ref records.Ref, patch *records.ColumnRul
 		{"exitRequired", patch.ExitRequired, len(rules.ExitRequired) == 0},
 		{"entry", patch.Entry, rules.Entry == nil},
 		{"exit", patch.Exit, rules.Exit == nil},
+		{"entryAutomations", patch.EntryAutomations, len(rules.EntryAutomations) == 0},
+		{"exitAutomations", patch.ExitAutomations, len(rules.ExitAutomations) == 0},
 		{"disabledTargets", patch.DisabledTargets, len(rules.DisabledTargets) == 0},
 	} {
 		if item.raw == nil {
@@ -115,6 +128,8 @@ func (t *recordTx) readTaskColumnRules(entries, exits []string) (map[string]reco
 		{t.kanban.ExitRequired, "exitRequired", exits},
 		{t.kanban.EntryConditions, "entry", entries},
 		{t.kanban.ExitConditions, "exit", exits},
+		{t.kanban.EntryAutomations, "entryAutomations", entries},
+		{t.kanban.ExitAutomations, "exitAutomations", exits},
 		{t.kanban.Transitions, "disabledTargets", exits},
 	} {
 		if !side.enabled || len(side.ids) == 0 {
@@ -137,6 +152,10 @@ func (t *recordTx) readTaskColumnRules(entries, exits []string) (map[string]reco
 				rules.Entry = value
 			case "exit":
 				rules.Exit = value
+			case "entryAutomations":
+				rules.EntryAutomations = value
+			case "exitAutomations":
+				rules.ExitAutomations = value
 			case "disabledTargets":
 				rules.DisabledTargets = value
 			}
@@ -174,11 +193,8 @@ func (t *recordTx) bindTaskColumns(changes []columnChange) ([]columnChange, erro
 	}
 	result := changes[:0]
 	for _, change := range changes {
-		change.Entry = bound[change.to].Entry
-		change.Exit = bound[change.from].Exit
-		change.DisabledTargets = bound[change.from].DisabledTargets
-		change.required = slices.Concat(bound[change.from].ExitRequired, bound[change.to].Required)
-		if len(change.required) > 0 || change.DisabledTargets[change.to] || change.Entry != nil || change.Exit != nil {
+		change.bind(bound[change.from], bound[change.to])
+		if !change.Empty() || len(change.required) > 0 {
 			result = append(result, change)
 		}
 	}

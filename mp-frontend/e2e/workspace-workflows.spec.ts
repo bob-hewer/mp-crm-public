@@ -1184,7 +1184,7 @@ test('a process started from a pipeline saves its selected trigger without a syn
   await page.goto('/crm/workflows?new=1&pipelineObject=Order')
   const trigger = page.getByRole('combobox', { name: 'Trigger type' })
   const start = page.locator('.react-flow__node')
-  await expect(trigger).toContainText('Start on a pipeline transition')
+  await expect(trigger).toContainText('Start on a column or stage change')
   await expect(start).toHaveCount(1)
   await page.getByText('For integrations', { exact: true }).click()
   await page.getByRole('textbox', { name: 'Process key', exact: true }).fill('notify')

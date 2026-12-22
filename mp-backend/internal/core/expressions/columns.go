@@ -15,13 +15,14 @@ import (
 type ColumnPlan map[string]map[string]map[string]ColumnConditions
 
 type ColumnConditions struct {
-	DisabledTargets        map[string]bool
-	Entry, Exit            *Predicate
-	Required, ExitRequired []string
+	Required, ExitRequired            []string
+	DisabledTargets                   map[string]bool
+	EntryAutomations, ExitAutomations []records.WorkflowBinding
+	Entry, Exit                       *Predicate
 }
 
-func (rules ColumnConditions) Empty() bool {
-	return len(rules.DisabledTargets) == 0 && rules.Entry == nil && rules.Exit == nil && len(rules.Required)+len(rules.ExitRequired) == 0
+func (c ColumnConditions) Empty() bool {
+	return len(c.Required) == 0 && len(c.ExitRequired) == 0 && len(c.DisabledTargets) == 0 && c.Entry == nil && c.Exit == nil && len(c.EntryAutomations) == 0 && len(c.ExitAutomations) == 0
 }
 
 func ValidateRequired(c *metadata.Catalog, object string, fields []string) error {
@@ -69,6 +70,28 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 	for _, item := range []struct {
 		enabled bool
 		raw     json.RawMessage
+		target  *[]records.WorkflowBinding
+	}{
+		{policy.EntryAutomations, source.EntryAutomations, &result.EntryAutomations},
+		{policy.ExitAutomations, source.ExitAutomations, &result.ExitAutomations},
+	} {
+		if !item.enabled || item.raw == nil {
+			continue
+		}
+		if err := json.Unmarshal(item.raw, item.target); err != nil || len(*item.target) > 30 {
+			return ColumnConditions{}, records.ErrInvalid
+		}
+		seen := map[string]bool{}
+		for _, binding := range *item.target {
+			if !records.ValidWorkflowName(binding.Key) || seen[binding.Key] || binding.Phase != "before" && binding.Phase != "after" {
+				return ColumnConditions{}, records.ErrInvalid
+			}
+			seen[binding.Key] = true
+		}
+	}
+	for _, item := range []struct {
+		enabled bool
+		raw     json.RawMessage
 		target  **Predicate
 	}{
 		{policy.EntryConditions, source.Entry, &result.Entry},
@@ -92,7 +115,7 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 
 func CompileColumns(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (ColumnPlan, error) {
 	result := ColumnPlan{}
-	if !policy.Transitions && !policy.EntryConditions && !policy.ExitConditions && !policy.EntryRequired && !policy.ExitRequired {
+	if !policy.EntryRequired && !policy.ExitRequired && !policy.EntryConditions && !policy.ExitConditions && !policy.EntryAutomations && !policy.ExitAutomations && !policy.Transitions {
 		return result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {

@@ -14,39 +14,36 @@ type taskColumnEdit struct {
 	status       string
 }
 
-func (g *recordGraph) taskColumnEdits() []taskColumnEdit {
-	byID := map[string]taskColumnEdit{}
-	for ep, value := range g.single {
-		if ep.anchor.Object != "Task" || (ep.field != "stage" && ep.field != "board") {
+// Use the placement-normalized assignments before decoding the final graph.
+// Keep an explicit clear distinct from a field the command did not touch.
+func taskColumnEdits(graph *records.Graph) ([]taskColumnEdit, error) {
+	var edits []taskColumnEdit
+	for _, rec := range graph.Records() {
+		if rec.Ref().Object != "Task" || !rec.IsAssigned("stageId") && !rec.IsAssigned("boardId") && !rec.IsAssigned("status") {
 			continue
 		}
-		edit := byID[ep.anchor.ID]
-		edit.ref, edit.create = ep.anchor, g.isNew(ep.anchor)
-		if ep.field == "stage" {
-			edit.stage = &value.ID
-		} else {
-			edit.board = &value.ID
+		edit := taskColumnEdit{ref: rec.Ref(), create: rec.IsDraft()}
+		values := rec.Assignments()
+		if raw, ok := values["boardId"]; ok {
+			board, _ := raw.(string)
+			if raw != nil && !records.ValidID(board) {
+				return nil, taskInvalid("task_board")
+			}
+			edit.board = &board
 		}
-		byID[ep.anchor.ID] = edit
-	}
-	for id, node := range g.nodes {
-		if node.ref.Object != "Task" {
-			continue
+		if raw, ok := values["stageId"]; ok {
+			stage, _ := raw.(string)
+			if raw != nil && !records.ValidID(stage) {
+				return nil, taskInvalid("task_stage")
+			}
+			edit.stage = &stage
 		}
-		if status, ok := node.data.Columns["status"].(string); ok {
-			edit := byID[id]
-			edit.ref, edit.create, edit.status = node.ref, node.create, status
-			byID[id] = edit
-		}
-	}
-	var result []taskColumnEdit
-	for _, id := range sortedKeys(byID) {
-		edit := byID[id]
+		edit.status, _ = values["status"].(string)
 		if !edit.create || edit.stage != nil || edit.board != nil {
-			result = append(result, edit)
+			edits = append(edits, edit)
 		}
 	}
-	return result
+	return edits, nil
 }
 
 // Legacy status edits can clear the explicit stage. Follow the board's first

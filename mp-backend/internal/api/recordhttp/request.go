@@ -84,6 +84,18 @@ func readChange(w http.ResponseWriter, r *http.Request, route Route, browser boo
 			if key == "disabledTargets" && ok && len(list) <= 1000 {
 				continue
 			}
+			if key == "entryAutomations" || key == "exitAutomations" {
+				if !ok || len(list) > 30 {
+					return cmd, records.ErrInvalid
+				}
+				for _, member := range list {
+					binding, _ := member.(map[string]any)
+					if len(binding) != 2 || binding["key"] == nil || binding["phase"] == nil {
+						return cmd, records.ErrInvalid
+					}
+				}
+				continue
+			}
 			if key != "entry" && key != "exit" || !ok || len(list) > 100 {
 				return cmd, records.ErrInvalid
 			}
