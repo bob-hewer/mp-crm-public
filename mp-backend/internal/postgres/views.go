@@ -50,7 +50,8 @@ func (r *RecordRepository) Views(ctx context.Context, p iam.Principal, object st
 	return list, nil
 }
 
-// Every visible definition is eligible for favorites. Only tabs can be a default.
+// Generated tabs already have a key. Their filter definitions are never
+// standalone favorites or defaults. A smart filter can only be a favorite.
 func viewChoices(items []records.SavedView) map[string]bool {
 	ids := make(map[string]bool, len(items))
 	for _, item := range items {
