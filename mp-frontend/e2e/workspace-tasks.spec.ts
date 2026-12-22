@@ -1998,8 +1998,9 @@ test('a task board owns its named columns, order, quick entry and terminal moves
     items: ['Task', 'TaskBoard', 'TaskStage', 'TaskList'].map(object => ({ object, navigation: false, serviceOnly: true,
       actions: object === 'TaskList' ? ['read'] : [...actions, 'delete'] })),
   } }))
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ status: 403, json: { error: 'FORBIDDEN' } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
-    ...schema, fields: { ...schema.fields, board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage') },
+    ...schema, kanban: { manage: true, entryRequired: true, entryConditions: false, exitConditions: false }, fields: { ...schema.fields, board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage') },
   } }))
   await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
     items: [{ id: folder, version: 1, values: { name: 'Studio', private: true, boardId: previous } }],
@@ -2035,6 +2036,7 @@ test('a task board owns its named columns, order, quick entry and terminal moves
       return route.fulfill({ json: { items: columns.sort((a, b) => a.values.position - b.values.position) } })
     }
     if (path === 'TaskStage') {
+      expect(request.postDataJSON()).not.toHaveProperty('columnRules')
       const { values } = request.postDataJSON()
       expect(values.boardId).toBe(list)
       const row = { id: columns.length ? member : previous, version: 1, values }
@@ -2043,11 +2045,14 @@ test('a task board owns its named columns, order, quick entry and terminal moves
     }
     const index = columns.findIndex(column => column.id === path)
     const row = columns[index]
+    if (request.method() === 'GET') return route.fulfill({ json: { ...row, columnRules: { required: ['name'] } } })
     if (request.method() === 'DELETE') {
       expect(url.searchParams.get('version')).toBe(String(row.version))
       columns.splice(index, 1)
       return route.fulfill({ status: 204 })
     }
+    if (request.postDataJSON().values.name === 'Review') expect(request.postDataJSON()).not.toHaveProperty('columnRules')
+    if (request.postDataJSON().values.name === 'Signed off') expect(request.postDataJSON().columnRules).toEqual({ required: [] })
     expect(request.postDataJSON().version).toBe(row.version)
     Object.assign(row.values, request.postDataJSON().values)
     return route.fulfill({ json: { ...row, version: ++row.version } })
@@ -2084,6 +2089,12 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   const save = page.getByRole('dialog').getByRole('button', { name: 'Apply' })
   const lanes = page.locator('[data-column]')
   await page.getByRole('button', { name: 'Set up custom columns' }).click()
+  const toggleName = async (times: number) => {
+    await page.getByRole('combobox', { name: 'Required on entry' }).click()
+    for (let i = 0; i < times; i++) await page.getByRole('option', { name: /^name$/i }).click()
+    await page.keyboard.press('Escape')
+  }
+  await toggleName(2)
   await title.fill('Draft')
   await save.click()
   await expect(lanes).toHaveCount(1)
@@ -2100,9 +2111,15 @@ test('a task board owns its named columns, order, quick entry and terminal moves
   await expectBoardFit(page.getByRole('tabpanel'))
   await page.getByRole('button', { name: 'Column settings · Draft' }).click()
   await page.getByRole('menuitem', { name: 'Column settings' }).click()
+  await toggleName(2)
   await title.fill('Review')
   await save.click()
   await expect(lanes.first()).toHaveAttribute('aria-label', 'Review')
+  await page.getByRole('button', { name: 'Column settings · Signed off' }).click()
+  await page.getByRole('menuitem', { name: 'Column settings' }).click()
+  await toggleName(1)
+  await save.click()
+  await expect(title).toHaveCount(0)
   await lanes.first().locator('[data-board-handle]').dragTo(lanes.last(), { steps: 15, targetPosition: { x: 220, y: 25 } })
   await expect(lanes.first()).toHaveAttribute('aria-label', 'Signed off')
   const add = lanes.first().getByRole('textbox', { name: 'Add task' })

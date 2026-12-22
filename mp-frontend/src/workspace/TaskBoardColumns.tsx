@@ -113,7 +113,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, scope, w
         const { row, name, outcome, color, key, insertion, rules: edited } = operation.edit
         // Omission preserves inaccessible rules. An explicit empty list clears a rule.
         const changed = (field: keyof ColumnRules) => JSON.stringify(edited?.[field] ?? []) !== JSON.stringify(rules.data?.[field] ?? [])
-        const columnRules = configure && edited ? {
+        const patch = configure && edited ? {
           ...schema.kanban?.entryRequired && changed('required') && { required: edited.required ?? [] },
           ...schema.kanban?.exitRequired && changed('exitRequired') && { exitRequired: edited.exitRequired ?? [] },
           ...schema.kanban?.entryConditions && changed('entry') && { entry: edited.entry ?? [] },
@@ -121,6 +121,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, scope, w
           ...schema.kanban?.entryAutomations && changed('entryAutomations') && { entryAutomations: edited.entryAutomations ?? [] },
           ...schema.kanban?.exitAutomations && changed('exitAutomations') && { exitAutomations: edited.exitAutomations ?? [] },
         } : undefined
+        const columnRules = patch && Object.keys(patch).length ? patch : undefined
         const values = { name: name.trim(), ...(!row || stageOutcome(row) !== outcome) && { outcome },
           ...color && color !== row?.values.color && { color } }
         if (row) await request(path + '/' + row.id, {
