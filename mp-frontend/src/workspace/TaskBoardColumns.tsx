@@ -91,7 +91,8 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, scope, w
       row.ruleStates?.outcome?.visible !== false ? statuses.find(status => status.key === row.values.outcome)?.color : undefined,
   }]))
   const context = taskFieldContext(scope, id)
-  const configure = canConfigureColumns(schema) && !!(schema.kanban?.entryConditions || schema.kanban?.exitConditions || schema.kanban?.entryAutomations || schema.kanban?.exitAutomations)
+  const configure = canConfigureColumns(schema) && !!(schema.kanban?.entryRequired || schema.kanban?.exitRequired ||
+    schema.kanban?.entryConditions || schema.kanban?.exitConditions || schema.kanban?.entryAutomations || schema.kanban?.exitAutomations)
   const stage = draft?.row
   const rules = useTaskColumnRules(schema, current, configure ? stage : undefined)
   const ready = !configure || !stage || rules.isSuccess
@@ -111,6 +112,8 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, scope, w
       } else if ('edit' in operation) {
         const { row, name, outcome, color, key, insertion, rules } = operation.edit
         const columnRules = configure && rules ? {
+          ...schema.kanban?.entryRequired && { required: rules.required ?? [] },
+          ...schema.kanban?.exitRequired && { exitRequired: rules.exitRequired ?? [] },
           ...schema.kanban?.entryConditions && { entry: rules.entry ?? [] },
           ...schema.kanban?.exitConditions && { exit: rules.exit ?? [] },
           ...schema.kanban?.entryAutomations && { entryAutomations: rules.entryAutomations ?? [] },

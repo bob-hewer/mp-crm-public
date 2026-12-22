@@ -1,7 +1,8 @@
 export { paint } from '../ui/catalog-colors'
 import { z } from 'zod'
 import { trackWrite } from '../record-writes'
-import { recordRow, request, type RecordValues } from '../records'
+import type { Schema } from './schema'
+import { RecordRequestError, recordRow, request, type RecordProjection, type RecordValues } from '../records'
 import en from '../../resources/i18n/en/pipelines.json'
 import ru from '../../resources/i18n/ru/pipelines.json'
 
@@ -21,6 +22,24 @@ export const pipeline = z.object({
 })
 export type Edge = z.infer<typeof transition>
 
+// The preview evaluates the whole proposed record. The stage description
+// is an upper bound and cannot tell which inputs effects already filled.
+export function missingFields(reason: unknown, object: string, id: string) {
+  if (!(reason instanceof RecordRequestError) || ![400, 422].includes(reason.status)) return []
+  const fields = new Set<string>()
+  for (const issue of reason.issues) {
+    if (issue.object && issue.object !== object || issue.id && issue.id !== id) continue
+    if (issue.code === 'required' && issue.field) fields.add(issue.field)
+    if (object === 'Task' && issue.code === 'task_outcome') fields.add('outcome')
+  }
+  return [...fields]
+}
+
+export function canSupplyFields(schema: Schema, row: RecordProjection, required: string[]) {
+  return required.every(key => Object.hasOwn(schema.fields, key) && schema.fields[key].update &&
+    row.ruleStates?.[key]?.visible !== false && row.ruleStates?.[key]?.editable !== false)
+}
+
 type TransitionRequest = {
   modelRevision: string; version: number; to: string; values: RecordValues
 }
@@ -32,9 +51,10 @@ export async function previewTransition(path: string, csrfToken: string, body: T
 }
 
 export async function transitionRecord(target: { object: string; id: string; field: string },
-  csrfToken: string, body: TransitionRequest, idempotencyKey: string) {
+  csrfToken: string, body: TransitionRequest, idempotencyKey: string, onValidated?: () => void) {
   const path = 'records/' + target.object + '/' + target.id
   const command = await previewTransition(path, csrfToken, body)
+  onValidated?.()
   return trackWrite({ ...target, version: body.version }, [target.field, ...Object.keys(body.values)], async () =>
     recordRow.parse(await request(path + '/transition', { ...command, idempotencyKey })))
 }

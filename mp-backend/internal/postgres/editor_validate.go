@@ -113,10 +113,11 @@ func (plan *recordGraph) checkProposedGraph(graph *records.Graph) error {
 		return err
 	}
 	in := t.ruleInputs(graph)
-	if err := in.validateRules(prior, nil); err != nil {
-		return err
+	rulesErr := in.validateRules(prior, nil)
+	if rulesErr != nil && len(records.ValidationIssues(rulesErr)) == 0 {
+		return rulesErr
 	}
-	return plan.previewColumns(in)
+	return combineRequirements(rulesErr, plan.previewColumns(in))
 }
 
 // Only an explicit membership delta on a saved task may edit this inverse.

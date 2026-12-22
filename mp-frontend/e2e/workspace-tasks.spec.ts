@@ -1635,7 +1635,8 @@ test('a board drop keeps the original position until the required result and sta
     { object: 'Task', navigation: false, serviceOnly: true, actions },
   ] } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
-    ...schema, fields: { ...schema.fields, position: field('position', 'integer') },
+    ...schema, kanban: { manage: false, entryConditions: false, exitConditions: false, entryRequired: true, exitRequired: false },
+    fields: { ...schema.fields, reference: { ...field('reference'), settings: { label: 'Reference' } }, position: field('position', 'integer') },
   } }))
   const row = { id: task, version: 3, values: { name: 'Print', status: 'open', position: 5 },
     ruleStates: { status: { requiresOutcome: true } } }
@@ -1650,8 +1651,16 @@ test('a board drop keeps the original position until the required result and sta
   const slow = new Promise<void>(resolve => { resume = resolve })
   await page.route('**/api/web/tasks/{preview,apply}', async route => {
     const op = route.request().url().endsWith('/preview') ? 'preview' : 'apply'
+    const patch = route.request().postDataJSON().changes[0].values
+    if (!patch.reference) {
+      expect(op).toBe('preview')
+      expect(patch).toEqual({ status: 'completed', position: 30 })
+      return route.fulfill({ status: 400, json: { error: 'INVALID_RECORD', issues: [
+        { object: 'Task', id: task, field: 'reference', code: 'required' }, { object: 'Task', code: 'task_outcome' },
+      ] } })
+    }
     commands.push(op)
-    const values = { status: 'completed', position: 30, outcome: 'Printed' }
+    const values = { status: 'completed', position: 30, outcome: 'Printed', reference: 'Invoice' }
     expect(route.request().postDataJSON()).toEqual({ changes: [{ id: task, version: 3, values }] })
     const next = { id: task, version: 4, values: { ...row.values, ...values } }
     if (op === 'apply') {
@@ -1671,12 +1680,14 @@ test('a board drop keeps the original position until the required result and sta
   await drop()
   const dialog = page.getByRole('dialog')
   const result = dialog.getByRole('textbox', { name: 'Result' })
+  await expect(dialog.getByRole('textbox', { name: 'Reference' })).toHaveCount(1)
   await result.fill('Draft')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(source).toContainText('Print')
   expect(commands).toEqual([])
   await drop()
+  await dialog.getByRole('textbox', { name: 'Reference' }).fill('Invoice')
   await result.fill('  ')
   await expect(dialog.getByRole('button', { name: 'Apply changes' })).toBeDisabled()
   await result.fill('Printed')

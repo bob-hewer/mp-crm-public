@@ -82,6 +82,7 @@ export function canCreateRelated(field: FieldInfo, item?: CatalogItem) {
 
 export const recordSchema = z.object({
   kanban: z.object({
+    entryRequired: z.boolean().optional(), exitRequired: z.boolean().optional(),
     entryConditions: z.boolean(), exitConditions: z.boolean(), manage: z.boolean(),
     transitions: z.boolean().optional(), entryAutomations: z.boolean().optional(), exitAutomations: z.boolean().optional(),
   }).optional(),

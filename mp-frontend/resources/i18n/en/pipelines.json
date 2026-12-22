@@ -65,6 +65,8 @@
   "assigneeHint": "The per-assignee limit uses a single user relation from the Relations tab.",
   "createAssignee": "Add a single user relation on the Relations tab to set a per-assignee limit.",
   "none": "None",
+  "entryRequired": "Required on entry",
+  "exitRequired": "Required on exit",
   "required": "Required fields",
   "entry": "Entry conditions",
   "exit": "Exit conditions",

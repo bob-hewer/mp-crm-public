@@ -185,10 +185,9 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 		}
 	}
 	inputs := t.ruleInputs(nil)
-	if len(prior) > 0 {
-		if err := inputs.validateRules(prior, nil); err != nil {
-			return nil, err
-		}
+	rulesErr := inputs.validateRules(prior, nil)
+	if rulesErr != nil && len(records.ValidationIssues(rulesErr)) == 0 {
+		return nil, rulesErr
 	}
 	for _, ep := range touched {
 		if err := t.checkAccess(ep.anchor, "update", []string{ep.field}); err != nil {
@@ -198,8 +197,8 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 			return nil, err
 		}
 	}
-	if err := inputs.checkColumns(g.columns); err != nil {
-		return nil, err
+	if err := combineRequirements(rulesErr, inputs.checkColumns(g.columns)); err != nil {
+		return nil, g.withTaskOutcomes(inputs, err)
 	}
 	if err := g.finishPipelines(); err != nil {
 		return nil, err

@@ -1192,7 +1192,7 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
     if (req.url().endsWith('/preview')) {
       preview = req.postData()!
       expect(req.postDataJSON()).toEqual({ revision: model, objects: { Deal: { ...definition, settings: {
-        kanbanColumns: [{ field: 'phase', key: 'new', exit, exitAutomations, entryAutomations: [{ key: 'prepare', phase: 'before' }], entry: [{ field: 'name', op: 'eq', value: 'Ready' }],
+        kanbanColumns: [{ field: 'phase', key: 'new', exit, exitAutomations, required: ['name'], entryAutomations: [{ key: 'prepare', phase: 'before' }], entry: [{ field: 'name', op: 'eq', value: 'Ready' }],
           ...model === candidate && { disabledTargets: ['won'] } }],
       } } } })
       return route.fulfill({ json: { revision: model, candidate: model === revision ? candidate : 'c'.repeat(64), objects: [item] } })
@@ -1205,7 +1205,7 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: model, items: [object] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', titleField: 'name', revision: model, maxHops: 2,
-    kanban: { entryConditions: true, exitConditions: model !== revision, entryAutomations: true, exitAutomations: model !== revision, transitions: model !== revision, manage: true },
+    kanban: { entryRequired: true, exitRequired: model !== revision, entryConditions: true, exitConditions: model !== revision, entryAutomations: true, exitAutomations: model !== revision, transitions: model !== revision, manage: true },
     fields: { ...fields, phase: { ...fields.phase, update: true, settings: { label: 'Stage', optionSource, options: choices } } },
   } }))
   await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
@@ -1220,6 +1220,10 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
   }
   await page.goto('/crm/Deal')
   await open('Kanban')
+  await expect(page.getByText('Required on exit')).toHaveCount(0)
+  await page.getByRole('combobox', { name: 'Required on entry' }).click()
+  await page.getByRole('option', { name: 'Name' }).click()
+  await page.keyboard.press('Escape')
   await expect(page.getByText('Exit conditions')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /On exit/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'On entry before saving' }).click()
@@ -1235,6 +1239,7 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.reload()
   await open('My board')
+  await expect(page.getByRole('combobox', { name: 'Required on exit' })).toBeVisible()
   await expect(page.getByText('Exit conditions')).toBeVisible()
   await expect(page.getByText('Prepare · prepare', { exact: true })).toBeVisible()
   await expect(page.getByText('Notify · notify', { exact: true })).toBeVisible()
@@ -1747,6 +1752,70 @@ test('a short first page continues when its column enters the horizontal viewpor
   expect(reads).toEqual(['new', 'lost'])
 })
 
+test('an ordinary drop asks once, keeps rejected edits and commits the corrected value with the move', async ({ page }) => {
+  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase' } } } }
+  const workspace = { workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false }
+  const moving = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  const reason = { ...fields.name, settings: { label: 'Reason' }, attributes: [{ ...fields.name.attributes[0], key: 'reason' }] }
+  let writes = 0
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: workspace }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields: { ...fields, reason, phase: { ...fields.phase, update: true } }, titleField: 'name', revision: candidate, maxHops: 2,
+    kanban: { entryRequired: true, exitRequired: true, entryConditions: true, exitConditions: false, manage: false },
+  } }))
+  await page.route('**/api/web/records/Deal/' + id + '?**', route => route.fulfill({ json: moving }))
+  await page.route('**/api/web/presentation/kanban', route => {
+    const columns = route.request().postDataJSON().columns.map(({ value }: { value: string | null }) => {
+      const items = value === moving.values.phase ? [moving] : []
+      return { items, total: items.length }
+    })
+    return route.fulfill({ json: { scope, columns } })
+  })
+  await page.route('**/api/web/records/Deal/' + id + '/validate', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ version: 1, values: { phase: 'won' } })
+    const issue = { object: 'Deal', id, field: 'reason', code: 'required' }
+    if (!body.values.reason) return route.fulfill({ status: 400, json: { error: 'INVALID_RECORD', issues: [issue, issue] } })
+    if (body.values.reason === 'Denied') return route.fulfill({ status: 400, json: {
+      error: 'INVALID_RECORD', issues: [{ ...issue, code: 'invalid_value' }],
+    } })
+    return route.fulfill({ json: { version: 1, schemaRevision: candidate } })
+  })
+  await page.route('**/api/web/presentation/kanban/move', route => {
+    expect(route.request().postDataJSON()).toEqual({ object: 'Deal', id, version: 1, groupBy: 'phase', value: 'won', values: { reason: 'Final' } })
+    writes++
+    Object.assign(moving.values, { phase: 'won', reason: 'Final' })
+    moving.version++
+    return route.fulfill({ json: moving })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  const card = page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })
+  const won = page.getByRole('region', { name: 'Won', exact: true })
+  const prompt = page.getByRole('dialog', { name: 'Won' })
+  const input = prompt.locator('[data-field-usage=admin] input')
+  const confirm = prompt.getByRole('button', { name: 'Move' })
+  const drop = () => card.dragTo(won.locator('[data-items]'), { steps: 12 })
+  await drop()
+  await expect(input).toHaveCount(1)
+  await expect(confirm).toBeDisabled()
+  await prompt.getByRole('button', { name: 'Cancel' }).click()
+  await expect(card).toBeVisible()
+  await drop()
+  await input.fill('Denied')
+  await confirm.click()
+  await expect(prompt.getByRole('alert').filter({ hasText: 'Could not complete' })).toBeVisible()
+  await expect(input).toHaveValue('Denied')
+  await expect(page.locator('[aria-label=New] [data-items]')).toContainText('Acme')
+  expect(writes).toBe(0)
+  await input.fill('Final')
+  await confirm.click()
+  await expect(prompt).toHaveCount(0)
+  await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
+  expect(writes).toBe(1)
+})
+
 test('an automatic board places a drop by its decimal sort before the server replies', async ({ page }) => {
   const sort = [{ field: 'fee', desc: true }]
   const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', sort } } } }
@@ -1810,7 +1879,8 @@ test('a manual board rolls back a rejected reorder and collects required transit
   let attempts = 0
   let previewed = false
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
-    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+    object: 'Deal', fields: { ...fields, reason: { ...fields.name, settings: { label: 'Reason' },
+      attributes: [{ key: 'reason', role: 'value', kind: 'text', sortable: true }] } }, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
   } }))
   let reject!: () => void
   const wait = new Promise<void>(resolve => { reject = resolve })
@@ -1826,12 +1896,15 @@ test('a manual board rolls back a rejected reorder and collects required transit
   await page.route('**/api/web/records/Deal/' + id + '?**', route => route.fulfill({ json: first }))
   await page.route('**/api/web/records/Deal/' + id + '/pipeline', route => route.fulfill({ json: {
     modelRevision: candidate, version: 1, field: 'phase', stage: 'new', kind: 'start',
-    history: [], transitions: [{ from: 'new', to: 'won', kind: 'complete', required: ['name'] }],
+    history: [], transitions: [{ from: 'new', to: 'won', kind: 'complete', required: ['name', 'reason'] }],
   } }))
   await page.route('**/api/web/records/Deal/' + id + '/transition-preview', route => {
-    expect(route.request().postDataJSON()).toEqual({ modelRevision: candidate, version: 1, to: 'won', values: { name: 'Final' } })
+    if (!route.request().postDataJSON().values.reason) return route.fulfill({ status: 400, json: {
+      error: 'INVALID_RECORD', issues: [{ object: 'Deal', id, field: 'reason', code: 'required' }],
+    } })
+    expect(route.request().postDataJSON()).toEqual({ modelRevision: candidate, version: 1, to: 'won', values: { reason: 'Final' } })
     previewed = true
-    return route.fulfill({ json: { id, version: 2, values: { name: 'Final', phase: 'won' } } })
+    return route.fulfill({ json: { id, version: 2, values: { name: 'Acme', phase: 'won', reason: 'Final' } } })
   })
   await page.route('**/api/web/presentation/kanban', route => {
     const body = route.request().postDataJSON()
@@ -1857,8 +1930,8 @@ test('a manual board rolls back a rejected reorder and collects required transit
     }
     expect(previewed).toBe(true)
     expect(body).toEqual({ object: 'Deal', groupBy: 'phase', id, version: 1, value: 'won',
-      position: { boardVersion: 2, modelRevision: candidate, values: { name: 'Final' } } })
-    first.values = { name: 'Final', phase: 'won' }
+      position: { boardVersion: 2, modelRevision: candidate, values: { reason: 'Final' } } })
+    Object.assign(first.values, { phase: 'won', reason: 'Final' })
     first.version++
     version++
     return route.fulfill({ json: first })
@@ -1891,10 +1964,12 @@ test('a manual board rolls back a rejected reorder and collects required transit
   await acme.dragTo(won.locator('[data-items]'), { steps: 12 })
   const prompt = page.getByRole('dialog', { name: 'Won' })
   const input = prompt.locator('[data-field-usage=admin] input')
-  await expect(input).toHaveValue('Acme')
+  await expect(input).toHaveCount(1)
+  await expect(input).toHaveValue('')
+  await expect(prompt).toContainText('Reason')
   await input.fill('Final')
   await prompt.getByRole('button', { name: 'Move' }).click()
-  await expect(won.getByRole('button', { name: 'Final' })).toBeVisible()
+  await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
   await expect.poll(() => version).toBe(3)
 })
 
@@ -1970,7 +2045,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published', reo
   const primary = { ...stages[0], key: 'main', label: initial === 'published' ? 'Sales' : '' }
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: modelRevision, maxHops: 2, pipelines: [primary],
-    kanban: { entryConditions: true, exitConditions: false, manage: true, exitAutomations: true },
+    kanban: { entryRequired: true, exitRequired: false, entryConditions: true, exitConditions: false, manage: true, exitAutomations: true },
   } }))
   const preset = { id, scope: 'shared', name: 'Current deals', version: 1, editable: false,
     filter: { field: 'name', op: 'eq', value: 'Acme' } }
@@ -2006,8 +2081,10 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published', reo
   const graph = { field: 'phase', wip: 8,
     stages: [{ key: 'new', kind: 'start', exitAutomations: [{ key: 'onExit', phase: 'after' }], exit: [{ field: 'name', op: 'eq', value: 'Legacy exit' }] }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
     transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }, ...reopen ? [reopen] : []] }
-  const source = { settings: { label: 'Deals', pipeline: graph }, fields: { phase: { type: 'enum',
-    settings: { optionSource: phase.settings.optionSource } } } }
+  const source = { settings: { label: 'Deals', pipeline: graph }, fields: {
+    name: { type: 'short_text', settings: { label: 'Name' } },
+    phase: { type: 'enum', settings: { optionSource: phase.settings.optionSource } },
+  } }
   const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
     properties: [{ path: '/settings/pipeline', editable: true }] }
   await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
@@ -2049,7 +2126,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published', reo
           return route.fulfill({ json: { revision, candidate, objects: [item] } })
         }
         expect(req.postDataJSON()).toEqual({ revision, objects: { Deal: { ...source, settings: { ...source.settings,
-          pipeline: { ...graph, stages: [{ ...graph.stages[0], wip: 2 }, ...graph.stages.slice(1)] } } } },
+          pipeline: { ...graph, stages: [{ ...graph.stages[0], wip: 2, required: ['name'] }, ...graph.stages.slice(1)] } } } },
           catalogOptions: { [savedId]: [{ ...catalog.options[0], color: 'lime' }, ...catalog.options.slice(1)] } })
         return route.fulfill({ json: { revision, candidate, objects: [item] } })
       }
@@ -2203,13 +2280,17 @@ test('the pipeline column menu opens its stage directly and publishes its catalo
     await command.click()
     await expect(page.getByRole('textbox', { name: 'Stage name' })).toHaveValue('New')
     await expect(page.getByText('Entry conditions')).toBeVisible()
+    await expect(page.getByText('Required on exit')).toHaveCount(0)
     await expect(page.getByText('Exit conditions')).toHaveCount(0)
     await expect(page.getByText('Legacy exit')).toHaveCount(0)
     await expect(page.getByRole('button', { name: /On entry/ })).toHaveCount(0)
     await expect(page.getByText('Moved · onExit', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Choose color' }).click()
   }
   await open()
+  await page.getByRole('combobox', { name: 'Required on entry' }).click()
+  await page.getByRole('option', { name: 'Name', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Choose color' }).click()
   const lime = page.getByRole('group', { name: 'Colors' }).getByRole('button', { name: 'lime', exact: true })
   await lime.click()
   await page.getByRole('textbox', { name: 'Work in progress limit' }).fill('2')
@@ -2220,6 +2301,8 @@ test('the pipeline column menu opens its stage directly and publishes its catalo
   await page.reload()
   await expect(first.locator('[data-heading-fill]')).toHaveAttribute('style', /--color-lime-500/)
   await open()
+  await expect(page.getByRole('dialog', { name: 'Edit stage' }).getByText('Name', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Choose color' }).click()
   await expect(lime).toHaveAttribute('aria-pressed', 'true')
 })
 

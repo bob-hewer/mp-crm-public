@@ -18,7 +18,7 @@ func cleanEnvironment(t *testing.T) {
 		DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD
 		HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY WORKFLOW_HTTP_ORIGINS
 		MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES
-		MP_KANBAN_IN_COND MP_KANBAN_OUT_COND MP_KANBAN_IN_AUTO MP_KANBAN_OUT_AUTO MP_KANBAN_TRANS SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
+		MP_KANBAN_IN_REQUIRED MP_KANBAN_OUT_REQUIRED MP_KANBAN_IN_COND MP_KANBAN_OUT_COND MP_KANBAN_IN_AUTO MP_KANBAN_OUT_AUTO MP_KANBAN_TRANS SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
 		LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET
 		YANDEX_OAUTH_CLIENT_ID YANDEX_OAUTH_CLIENT_SECRET`) {
 		t.Setenv(key, "")
@@ -407,7 +407,7 @@ func TestInstallationVariablesIncludeOnlyApplicationInputs(t *testing.T) {
 		DB_NAME DB_HOST DB_PORT DB_USER DB_PASSWORD REDIS_HOST REDIS_PORT REDIS_PASSWORD
 		HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY MP_CRM_HOST
 		STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES
-		MP_KANBAN_IN_COND MP_KANBAN_OUT_COND MP_KANBAN_IN_AUTO MP_KANBAN_OUT_AUTO MP_KANBAN_TRANS SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
+		MP_KANBAN_IN_REQUIRED MP_KANBAN_OUT_REQUIRED MP_KANBAN_IN_COND MP_KANBAN_OUT_COND MP_KANBAN_IN_AUTO MP_KANBAN_OUT_AUTO MP_KANBAN_TRANS SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS
 		LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS WORKFLOW_HTTP_ORIGINS
 		GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET YANDEX_OAUTH_CLIENT_ID YANDEX_OAUTH_CLIENT_SECRET
 		MPCRM_ENV_FILE XDG_STATE_HOME XDG_RUNTIME_DIR SSL_CERT_FILE SSL_CERT_DIR`) {
@@ -512,7 +512,7 @@ func TestKanbanRuleSwitches(t *testing.T) {
 		t.Fatal(err)
 	}
 	revision, rows := current.Environment()
-	defaults := map[string]string{"MP_KANBAN_IN_COND": "true", "MP_KANBAN_OUT_COND": "false", "MP_KANBAN_IN_AUTO": "true", "MP_KANBAN_OUT_AUTO": "false", "MP_KANBAN_TRANS": "false"}
+	defaults := map[string]string{"MP_KANBAN_IN_REQUIRED": "true", "MP_KANBAN_OUT_REQUIRED": "false", "MP_KANBAN_IN_COND": "true", "MP_KANBAN_OUT_COND": "false", "MP_KANBAN_IN_AUTO": "true", "MP_KANBAN_OUT_AUTO": "false", "MP_KANBAN_TRANS": "false"}
 	for _, record := range rows {
 		if want, ok := defaults[record.Name]; ok && record.Editable && record.Apply == "restart" && *record.Value == want && *record.Default == want {
 			delete(defaults, record.Name)
@@ -524,13 +524,13 @@ func TestKanbanRuleSwitches(t *testing.T) {
 	if _, _, err := current.Prepare(revision, []Change{{Name: "MP_KANBAN_IN_COND", Value: new("1")}}); err == nil {
 		t.Fatal("accepted non-boolean")
 	}
-	next, restart, err := current.Prepare(revision, []Change{{Name: "MP_KANBAN_IN_COND", Value: new("false")}, {Name: "MP_KANBAN_OUT_COND", Value: new("true")}, {Name: "MP_KANBAN_TRANS", Value: new("true")}})
+	next, restart, err := current.Prepare(revision, []Change{{Name: "MP_KANBAN_IN_REQUIRED", Value: new("false")}, {Name: "MP_KANBAN_OUT_REQUIRED", Value: new("true")}, {Name: "MP_KANBAN_IN_COND", Value: new("false")}, {Name: "MP_KANBAN_OUT_COND", Value: new("true")}, {Name: "MP_KANBAN_TRANS", Value: new("true")}})
 	if err != nil || !restart {
 		t.Fatal(restart, err)
 	}
 	_, rows = next.Environment()
 	for _, record := range rows {
-		if record.Name == "MP_KANBAN_IN_COND" && *record.Value != "false" || (record.Name == "MP_KANBAN_OUT_COND" || record.Name == "MP_KANBAN_TRANS") && *record.Value != "true" {
+		if (record.Name == "MP_KANBAN_IN_REQUIRED" || record.Name == "MP_KANBAN_IN_COND") && *record.Value != "false" || (record.Name == "MP_KANBAN_OUT_REQUIRED" || record.Name == "MP_KANBAN_OUT_COND" || record.Name == "MP_KANBAN_TRANS") && *record.Value != "true" {
 			t.Fatal(record)
 		}
 	}

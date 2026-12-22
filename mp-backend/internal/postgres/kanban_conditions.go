@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/pipelines"
@@ -11,6 +12,7 @@ import (
 
 type columnChange struct {
 	endpoint
+	creating         bool
 	from, to         string
 	pipeline         *pipelines.Model
 	required         []string
@@ -92,7 +94,7 @@ func (g *recordGraph) columnChanges(graph *records.Graph) ([]columnChange, error
 		}
 	}
 
-	if t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.EntryAutomations || t.kanban.ExitAutomations || t.kanban.Transitions {
+	if t.kanban.EntryRequired || t.kanban.ExitRequired || t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.EntryAutomations || t.kanban.ExitAutomations || t.kanban.Transitions {
 		edits, err := taskColumnEdits(graph)
 		if err != nil {
 			return nil, err
@@ -109,6 +111,10 @@ func (g *recordGraph) columnChanges(graph *records.Graph) ([]columnChange, error
 			result = append(result, bound...)
 		}
 	}
+	for i, change := range result {
+		rec, _ := graph.Lookup(change.anchor)
+		result[i].creating = rec.IsDraft()
+	}
 	return result, nil
 }
 
@@ -116,8 +122,43 @@ func (change *columnChange) bind(from, to expressions.ColumnConditions) {
 	if from.DisabledTargets[change.to] {
 		change.DisabledTargets = from.DisabledTargets
 	}
+	if change.pipeline == nil {
+		change.required = slices.Concat(from.ExitRequired, to.Required)
+	}
 	change.Exit, change.Entry = from.Exit, to.Entry
 	change.ExitAutomations, change.EntryAutomations = from.ExitAutomations, to.EntryAutomations
+}
+
+// Keep permission and storage failures opaque. A single field can be
+// required by multiple columns and an independent dynamic rule at once.
+func combineRequirements(independent, columns error) error {
+	if independent == nil && columns == nil {
+		return nil
+	}
+	combined := errors.Join(independent, columns)
+	issues := records.ValidationIssues(combined)
+	if len(issues) < 2 {
+		return combined
+	}
+	missing := map[endpoint]*records.FieldError{}
+	var result []error
+	for i := range issues {
+		issue := &issues[i]
+		if issue.Code == "required" {
+			ep := endpoint{records.Ref{Object: issue.Object, ID: issue.ID}, issue.Field}
+			if first := missing[ep]; first != nil {
+				for _, cause := range issue.CausedBy {
+					if !slices.Contains(first.CausedBy, cause) {
+						first.CausedBy = append(first.CausedBy, cause)
+					}
+				}
+				continue
+			}
+			missing[ep] = issue
+		}
+		result = append(result, issue)
+	}
+	return errors.Join(result...)
 }
 
 func (in *ruleInputs) checkColumns(changes []columnChange) error {
@@ -173,6 +214,38 @@ func (g *recordGraph) previewColumns(in *ruleInputs) error {
 	return in.checkColumns(g.columns)
 }
 
+// A diagnostic that invites the user to supply a value must not expose a
+// hidden field or promise a write that the current principal cannot make.
+func (in *ruleInputs) canSupply(ref records.Ref, key string, create bool) error {
+	t := in.t
+	if !records.WritableField(t.cat, t.actor, ref.Object, key, create) {
+		return records.ErrForbidden
+	}
+	if !create {
+		if err := t.checkAccess(ref, "update", []string{key}); err != nil {
+			return err
+		}
+		if _, link := t.cat.RelationBinding(ref.Object, key); link {
+			if err := t.checkRelationMutation(endpoint{ref, key}); err != nil {
+				return err
+			}
+		}
+	} else if err := t.checkFields(ref.Object, t.decisions[ref.Object], "create", in.masks[ref], []string{key}); err != nil {
+		return err
+	}
+	rule := t.editorRules[ref.Object][key]
+	if rule.Visible != nil || rule.Editable != nil {
+		state, err := in.state(ref, rule)
+		if err != nil {
+			return err
+		}
+		if state.Visible != nil && !*state.Visible || state.Editable != nil && !*state.Editable {
+			return records.ErrForbidden
+		}
+	}
+	return nil
+}
+
 func (in *ruleInputs) checkColumn(change columnChange) error {
 	ref, field := change.anchor, change.field
 	prefix := "kanban_"
@@ -180,7 +253,15 @@ func (in *ruleInputs) checkColumn(change columnChange) error {
 		prefix = "pipeline_"
 	}
 	var issues []error
+	seen := map[string]bool{}
 	for _, key := range change.required {
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if !in.fieldReadable(ref, key) {
+			return records.ErrForbidden
+		}
 		var present bool
 		if _, relation := in.t.cat.RelationBinding(ref.Object, key); relation {
 			links, err := in.links(ref, key)
@@ -189,16 +270,19 @@ func (in *ruleInputs) checkColumn(change columnChange) error {
 			}
 			present = len(links) != 0
 		} else {
-			value, readable, err := records.ReadFieldValue(in.t.cat, ref.Object, key, in.values[ref])
-			if err != nil {
-				return err
+			f, ft, _ := in.t.cat.RecordField(ref.Object, key)
+			present = true
+			for attr := range ft.RecordInputKeys(key) {
+				if records.MissingRequiredInput(f.Type, in.values[ref][attr]) {
+					present = false
+					break
+				}
 			}
-			if !readable {
-				return records.ErrForbidden
-			}
-			present = !value.Empty()
 		}
 		if !present {
+			if err := in.canSupply(ref, key, change.creating); err != nil {
+				return err
+			}
 			issues = append(issues, &records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "required", CausedBy: []records.IssueCause{{Object: ref.Object, ID: ref.ID, Field: field, Action: "update"}}})
 		}
 	}
@@ -218,4 +302,34 @@ func (in *ruleInputs) checkColumn(change columnChange) error {
 		}
 	}
 	return errors.Join(issues...)
+}
+
+// The independent task invariant runs after graph validation. If a missing
+// input stops the plan early, include the authorized hint from the proposed
+// row once, even if both the status and named stage need extra fields.
+func (g *recordGraph) withTaskOutcomes(in *ruleInputs, validation error) error {
+	seen := map[records.Ref]bool{}
+	for _, issue := range records.ValidationIssues(validation) {
+		if issue.Object != "Task" || issue.Code != "required" {
+			continue
+		}
+		ref := records.Ref{Object: issue.Object, ID: issue.ID}
+		seen[ref] = seen[ref] || issue.Field == "outcome"
+	}
+	for ref, asked := range seen {
+		if asked || in.values[ref]["status"] != "completed" {
+			continue
+		}
+		row, err := g.t.readRecord(ref, true)
+		if err != nil {
+			return err
+		}
+		if row.RuleStates["status"].RequiresOutcome {
+			if err := in.canSupply(ref, "outcome", g.isNew(ref)); err != nil {
+				return err
+			}
+			validation = errors.Join(validation, records.WithRecord(taskInvalid("task_outcome"), ref))
+		}
+	}
+	return validation
 }

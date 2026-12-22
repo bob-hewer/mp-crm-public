@@ -30,7 +30,7 @@ import { useBoardPages } from './useBoardPages'
 import { useBoardRights } from './page-rights'
 import { laneAppearance, useColumnColors, type ColumnColorEditor } from './RecordColors'
 import { BoardVisibleFields, VisibleColumns } from './RecordListDialogs'
-import type { Edge } from './pipeline'
+import { canSupplyFields, missingFields } from './pipeline'
 import { TransitionDialog } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
@@ -244,24 +244,30 @@ function Columns(props: Props & {
   const refreshTotals = () => { if (total) void totals.refetch() }
   useDatasetUpdates(current?.scope, csrfToken, reload)
   useDatasetUpdates(totals.data?.scope, csrfToken, refreshTotals)
-  const [prompt, ask] = useState<{ edge: Edge; detail: RecordProjection; drop: Drop }>()
+  const [prompt, ask] = useState<{ required: string[]; detail: RecordProjection; drop: Drop }>()
+  const [validated, setValidated] = useState<Drop>()
   const move = useMutation({
     ...quiet,
-    mutationFn: ({ row, index, position, values }: Drop) => {
+    mutationFn: (drop: Drop) => {
+      const { row, index, position, values } = drop
       if (!canMove || !groups[index].active) throw new RecordRequestError(403)
-      return moveCard(props, row, groupBy, groups[index].value, position, values)
+      return moveCard(props, row, groupBy, groups[index].value, position, values, () => setValidated(drop))
     },
+    onSettled() { setValidated(undefined) },
     async onSuccess(resultRow, drop) {
-      if ('edge' in resultRow) { ask({ ...resultRow, drop }); return }
+      if ('required' in resultRow) { ask({ ...resultRow, drop }); return }
       ask(undefined)
       refreshTotals()
       await result.refetch()
     },
     onError(reason) {
-      if (reason instanceof RecordRequestError && reason.status === 409 && reason.code !== 'PIPELINE_CAPACITY') {
+      if (reason instanceof RecordRequestError && [403, 404, 409].includes(reason.status) && reason.code !== 'PIPELINE_CAPACITY') {
         ask(undefined)
         void result.refetch()
         refreshTotals()
+      } else if (prompt) {
+        const additional = missingFields(reason, schema.object, prompt.detail.id)
+        if (additional.length) ask({ ...prompt, required: [...new Set([...prompt.required, ...additional])] })
       }
     },
   })
@@ -281,7 +287,7 @@ function Columns(props: Props & {
     const records = [...first.items]
     const page = pages.get(index)
     // Keep the cache authoritative. A failed operation simply drops this overlay.
-    const optimistic = !taskStatus && move.isPending && move.variables
+    const optimistic = !taskStatus && move.isPending && validated
     if (optimistic && current.boardVersion === optimistic.position?.boardVersion && current.scope.acl === optimistic.acl) {
       const source = records.findIndex(item => item.id === optimistic.row.id)
       if (source !== -1) records.splice(source, 1)
@@ -355,15 +361,15 @@ function Columns(props: Props & {
   }
   return <>
     {routes.dialog}
-    {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} edge={prompt.edge} title={groups[prompt.drop.index].label}
-      pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
+    {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} required={prompt.required} title={groups[prompt.drop.index].label}
+      denied={!canSupplyFields(schema, prompt.detail, prompt.required)} pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
       submit={values => move.mutate({ ...prompt.drop, values })} />}
     {totalError && <LoadError error={totals.error ?? new RecordRequestError(409)} dark={dark}
       reload={() => { reload(); refreshTotals() }} />}
     {denied && <LoadError error={denied.error} dark={dark} reload={() => void denied.refetch()} />}
     {move.isError && !prompt && <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
         ? t('capacity') : move.error instanceof RecordRequestError && move.error.issues.some(issue => issue.code === 'kanban_transition')
-          ? problem(move.error) : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
+          ? problem(move.error) : move.error instanceof RecordRequestError && move.error.status === 403 ? t('denied') : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
       {taskStatus ? <TaskStatusBoard schema={schema} csrfToken={csrfToken} dark={dark} open={open}
         board={board} grants={grants} groups={groups} acl={current.scope.acl} boardVersion={current.boardVersion}

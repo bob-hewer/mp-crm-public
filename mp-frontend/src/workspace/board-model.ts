@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { trackWrite } from '../record-writes'
 import { getRecord, RecordRequestError, page, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { compareDecimal } from '../ui/feedback/validation'
-import { pipeline, previewTransition, transitionRecord } from './pipeline'
+import { canSupplyFields, missingFields, pipeline, previewTransition, transitionRecord } from './pipeline'
 import { scope, type Membership } from './presentation'
 import type { Screen } from './runtime'
 import { displayKeys, fieldVisible, label, listFields, options, totalOperation as operation, valueFields, type display as renderField, type FieldInfo, type Schema } from './schema'
@@ -257,43 +257,52 @@ export function dropPosition(boardVersion: number, row: RecordRow, column: reado
 
 export function commitCard({ object, id, version }: { object: string; id: string; version: number },
   groupBy: string, value: Value, csrfToken: string, idempotencyKey: string,
-  position?: Position & { modelRevision?: string; values?: RecordValues }, taskOutcome?: string) {
-  const body = { object, id, version, groupBy, value, position, taskOutcome }
-  const fields = [groupBy, ...Object.keys(position?.values ?? {}), ...taskOutcome ? ['outcome'] : []]
+  position?: Position & { modelRevision?: string; values?: RecordValues }, taskOutcome?: string, values?: RecordValues) {
+  const body = { object, id, version, groupBy, value, position, taskOutcome, values }
+  const fields = [groupBy, ...Object.keys(values ?? position?.values ?? {}), ...taskOutcome ? ['outcome'] : []]
   return trackWrite({ object, id, version }, fields, async () =>
     recordRow.parse(await request('presentation/kanban/move', { method: 'POST', csrfToken, body, idempotencyKey })))
 }
 
 export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, groupBy: string, value: Value,
-  position?: Position, values?: RecordValues) {
+  position?: Position, values?: RecordValues, onValidated?: () => void) {
   const { object } = schema
   const { id, version } = row
   const idempotencyKey = crypto.randomUUID()
-  // The server excludes every pipeline field from ordinary updates. A
-  // read-only enum alone does not imply a pipeline or a permitted edge.
-  function commit(target?: Position & { modelRevision?: string; values?: RecordValues }) {
-    return commitCard({ object, id, version }, groupBy, value, csrfToken, idempotencyKey, target)
-  }
-  if (schema.fields[groupBy].update || position && row.values[groupBy] === value) {
-    return commit(position)
-  }
-  if (typeof value !== 'string') throw new RecordRequestError(403)
   const path = 'records/' + object + '/' + id
-  const state = pipeline.parse(await request(path + '/pipeline', { method: 'GET' }))
-  if (state.modelRevision !== schema.revision || state.version !== version) throw new RecordRequestError(409)
-  const edge = state.transitions.find(edge => edge.from === state.stage && edge.to === value)
-  if (state.field !== groupBy || !edge || edge.required?.some(key => !Object.hasOwn(schema.fields, key))) throw new RecordRequestError(403)
-  if (edge.required?.length && values === undefined) {
+  const target = { object, id, version }
+  if (position && row.values[groupBy] === value) {
+    onValidated?.()
+    return commitCard(target, groupBy, value, csrfToken, idempotencyKey, position)
+  }
+  try {
+    if (schema.fields[groupBy].update) {
+      if (schema.kanban) {
+        const response = await request(path + '/validate', { method: 'POST', csrfToken, body: { version, values: { ...values, [groupBy]: value } } })
+        const view = z.object({ version: z.int(), schemaRevision: z.string() }).parse(response)
+        if (view.version !== version || view.schemaRevision !== schema.revision) throw new RecordRequestError(409)
+      }
+      onValidated?.()
+      return await commitCard(target, groupBy, value, csrfToken, idempotencyKey, position, undefined, values)
+    }
+    if (typeof value !== 'string') throw new RecordRequestError(403)
+    const state = pipeline.parse(await request(path + '/pipeline', { method: 'GET' }))
+    if (state.modelRevision !== schema.revision || state.version !== version) throw new RecordRequestError(409)
+    const edge = state.transitions.find(edge => edge.from === state.stage && edge.to === value)
+    if (state.field !== groupBy || !edge) throw new RecordRequestError(403)
+    const body = { modelRevision: state.modelRevision, version, to: value, values: values ?? {} }
+    if (!position) return await transitionRecord({ object, id, field: groupBy }, csrfToken, body, idempotencyKey, onValidated)
+    await previewTransition(path, csrfToken, body)
+    onValidated?.()
+    return await commitCard(target, groupBy, value, csrfToken, idempotencyKey, { ...position, modelRevision: state.modelRevision, values: body.values })
+  } catch (reason) {
+    const required = missingFields(reason, object, id)
+    if (!required.length || values !== undefined) throw reason
     const detail = await getRecord(object, id, { includeAvatar: false, includeCover: false })
     if (detail.version !== version) throw new RecordRequestError(409)
-    return { edge, detail }
+    if (!canSupplyFields(schema, detail, required)) throw new RecordRequestError(403)
+    return { required, detail }
   }
-  const body = { modelRevision: state.modelRevision, version, to: value, values: values ?? {} }
-  if (position) {
-    await previewTransition(path, csrfToken, body)
-    return commit({ ...position, modelRevision: state.modelRevision, values: body.values })
-  }
-  return transitionRecord({ object, id, field: groupBy }, csrfToken, body, idempotencyKey)
 }
 
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])

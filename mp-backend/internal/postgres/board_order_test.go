@@ -232,12 +232,12 @@ func TestPresentationManualTaskCompletion(t *testing.T) {
 	r, _, admin := aclRecordFixture(t, nil)
 	type values = map[string]any
 	board := fCreate(t, r, admin, "TaskBoard", values{"name": "Print", "requireOutcome": true})
-	task := fCreate(t, r, admin, "Task", values{"name": "Proofs", "boardId": board.ID, "status": "open"})
+	task := fCreate(t, r, admin, "Task", values{"name": "Proofs", "boardId": board.ID, "status": "open", "deadline": "2031-01-01T00:00:00Z"})
 	anchor := fCreate(t, r, admin, "Task", values{"name": "Review", "status": "completed"})
 	other := fCreate(t, r, admin, "Task", values{"name": "Unfinished", "status": "open"})
 	body := func(status, before string) string {
 		return `{"object":"Task","groupBy":"status","id":"` + task.ID + `","version":1,"value":"` + status +
-			`","taskOutcome":"Approved","position":{"boardVersion":1,"before":"` + before + `"}}`
+			`","taskOutcome":"Approved","values":{"reminderMinutes":0},"position":{"boardVersion":1,"before":"` + before + `"}}`
 	}
 	editor := discussionMember(t, r, admin, "editor@example.com")
 	role := fCreate(t, r, admin, "Role", values{"key": "editor", "name": "Editor", "users": []any{values{"id": editor.SubjectID}}})
@@ -248,7 +248,7 @@ func TestPresentationManualTaskCompletion(t *testing.T) {
 	if err := r.publishACL(ctx, admin, "Task", acl); err != nil {
 		t.Fatal(err)
 	}
-	proposal := []tasks.Edit{{ID: task.ID, Version: task.Version, Values: values{"status": "completed", "outcome": "Approved"}}}
+	proposal := []tasks.Edit{{ID: task.ID, Version: task.Version, Values: values{"status": "completed", "outcome": "Approved", "reminderMinutes": 0}}}
 	if _, err := r.TaskPlan(ctx, editor, proposal, true); err != nil {
 		t.Fatal("preview", err)
 	}
@@ -259,12 +259,12 @@ func TestPresentationManualTaskCompletion(t *testing.T) {
 	viewMove(t, r.RecordRepository, editor, "kanban", body("completed", anchor.ID), "lost-grant", records.ErrForbidden)
 	viewMove(t, r.RecordRepository, admin, "kanban", body("cancelled", anchor.ID), "not-completion", records.ErrInvalid)
 	viewMove(t, r.RecordRepository, admin, "kanban", body("completed", other.ID), "wrong-anchor", records.ErrVersionConflict)
-	if row, err := r.Get(ctx, admin, "Task", task.ID); err != nil || row.Version != 1 || row.Values["status"] != "open" || row.Values["outcome"] != nil {
+	if row, err := r.Get(ctx, admin, "Task", task.ID); err != nil || row.Version != 1 || row.Values["status"] != "open" || row.Values["outcome"] != nil || row.Values["reminderMinutes"] != nil {
 		t.Fatal("a failed drop saved part of the change", row, err)
 	}
 	for range 2 {
 		saved := viewMove(t, r.RecordRepository, admin, "kanban", body("completed", anchor.ID), "complete", nil)
-		if saved.Version != 2 || saved.Values["status"] != "completed" || saved.Values["outcome"] != "Approved" {
+		if saved.Version != 2 || saved.Values["status"] != "completed" || saved.Values["outcome"] != "Approved" || saved.Values["reminderMinutes"] != float64(0) {
 			t.Fatal(saved)
 		}
 	}

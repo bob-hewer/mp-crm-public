@@ -211,6 +211,11 @@ func (m *oldPipeline) graph() (map[string]any, error) {
 		if len(s.Required) > 0 {
 			stage["required"] = s.Required
 		}
+		if len(s.Exit) > 0 {
+			exit := slices.Clone(s.Exit)
+			slices.Sort(exit)
+			stage["exitRequired"] = slices.Compact(exit)
+		}
 		if len(s.Conditions) > 0 {
 			stage["entry"] = s.Conditions
 		}
@@ -233,7 +238,7 @@ func (m *oldPipeline) graph() (map[string]any, error) {
 			return SectionError("legacy_pipeline")
 		}
 		edge := map[string]any{"from": from.Key, "to": to.Key}
-		required := slices.Concat(from.Exit, r.Required)
+		required := slices.Clone(r.Required)
 		if len(required) > 0 {
 			slices.Sort(required)
 			edge["required"] = slices.Compact(required)

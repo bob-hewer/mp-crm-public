@@ -943,6 +943,27 @@ it('checks concurrent toggles independently and stops before applying a stale ve
   expect(show).not.toHaveBeenCalled()
 })
 
+it('keeps the task stage and requests its missing fields and result in one dialog', async () => {
+  const { wrapper, fetch, calls } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ error: 'invalid_record', issues: [
+    { code: 'required', id: task.id, field: 'reference' }, { code: 'task_outcome' },
+  ] }, { status: 400 }))
+  function Move() {
+    const stage = useTaskTransition({ ...props, schema: { ...descriptor, fields: {
+      ...descriptor.fields, reference: { ...field('reference'), settings: { label: 'Reference' } },
+    } }, allowed: () => true })
+    return <><button onClick={() => stage.submit({ row: task, status: 'completed',
+      changes: [{ id: task.id, version: task.version, values: { stageId: second } }] })}>Move</button>{stage.feedback}</>
+  }
+  render(<Move />, { wrapper })
+  await click('Move')
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByRole('textbox', { name: 'Reference' })).toBeVisible()
+  expect(dialog.getByRole('textbox', { name: 'Result' })).toBeVisible()
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+  expect(calls().map(item => item.url)).toEqual(['/api/web/tasks/preview'])
+})
+
 it('shares one pending command between a column and a checkbox and rechecks the destination before writing', async () => {
   const { wrapper, fetch, calls } = setup()
   let answer!: (response: Response) => void

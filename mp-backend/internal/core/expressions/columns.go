@@ -15,13 +15,26 @@ import (
 type ColumnPlan map[string]map[string]map[string]ColumnConditions
 
 type ColumnConditions struct {
+	Required, ExitRequired            []string
 	DisabledTargets                   map[string]bool
 	EntryAutomations, ExitAutomations []records.WorkflowBinding
 	Entry, Exit                       *Predicate
 }
 
 func (c ColumnConditions) Empty() bool {
-	return len(c.DisabledTargets) == 0 && c.Entry == nil && c.Exit == nil && len(c.EntryAutomations) == 0 && len(c.ExitAutomations) == 0
+	return len(c.Required) == 0 && len(c.ExitRequired) == 0 && len(c.DisabledTargets) == 0 && c.Entry == nil && c.Exit == nil && len(c.EntryAutomations) == 0 && len(c.ExitAutomations) == 0
+}
+
+func ValidateRequired(c *metadata.Catalog, object string, fields []string) error {
+	seen := map[string]bool{}
+	for _, key := range fields {
+		_, ft, ok := c.RecordField(object, key)
+		if seen[key] || !ok || !records.ReadableField(c, access.Principal{}, object, key) || slices.ContainsFunc(ft.Attributes, func(a metadata.AttributeTemplate) bool { return a.Kind == "result" }) {
+			return records.ErrInvalid
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, policy records.KanbanCapabilities) (ColumnConditions, error) {
@@ -37,6 +50,21 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 				return ColumnConditions{}, records.ErrInvalid
 			}
 			result.DisabledTargets[target] = true
+		}
+	}
+	for _, item := range []struct {
+		enabled bool
+		raw     json.RawMessage
+		target  *[]string
+	}{
+		{policy.EntryRequired, source.Required, &result.Required},
+		{policy.ExitRequired, source.ExitRequired, &result.ExitRequired},
+	} {
+		if !item.enabled || item.raw == nil {
+			continue
+		}
+		if err := json.Unmarshal(item.raw, item.target); err != nil || *item.target == nil || len(*item.target) > 200 || ValidateRequired(c, object, *item.target) != nil {
+			return ColumnConditions{}, records.ErrInvalid
 		}
 	}
 	for _, item := range []struct {
@@ -87,7 +115,7 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 
 func CompileColumns(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (ColumnPlan, error) {
 	result := ColumnPlan{}
-	if !policy.EntryConditions && !policy.ExitConditions && !policy.EntryAutomations && !policy.ExitAutomations && !policy.Transitions {
+	if !policy.EntryRequired && !policy.ExitRequired && !policy.EntryConditions && !policy.ExitConditions && !policy.EntryAutomations && !policy.ExitAutomations && !policy.Transitions {
 		return result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {

@@ -432,6 +432,29 @@ it('moves ordinary cards by version and only commits a pipeline transition after
   expect(preview[1].headers).not.toHaveProperty('Idempotency-Key')
 })
 
+it('previews a column change and sends only the missing values with the original anchor', async () => {
+  const result = { ...row, version: 4, values: { ...row.values, phase: 'done', amount: 0 } }
+  const model = { ...schema, kanban: { manage: false, entryConditions: false, exitConditions: false, entryRequired: true },
+    fields: { ...schema.fields, amount: { ...common, type: 'integer', attributes: [{ ...attribute, key: 'amount', kind: 'integer' }] } } }
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/validate')) {
+      const { values } = JSON.parse(String(init.body))
+      const missing = { object: 'Deal', id, code: 'required', field: 'amount' }
+      return values.amount === 0 ? Response.json({ schemaRevision: 'v1', version: 3 }) :
+        Response.json({ error: 'INVALID_RECORD', issues: [missing, missing] }, { status: 400 })
+    }
+    return Response.json(init.method === 'GET' ? row : result)
+  })
+  vi.stubGlobal('fetch', calls)
+  const position = { boardVersion: 7, before: '98f585b1-f172-4d4a-8678-5aae34108f96' }
+  const change = (values?: { amount: number }) => moveCard({ ...props, schema: model }, row, 'phase', 'done', position, values)
+  expect(await change()).toMatchObject({ required: ['amount'] })
+  expect(calls.mock.calls.some(([url]) => url.endsWith('/move'))).toBe(false)
+  expect(await change({ amount: 0 })).toEqual(result)
+  expect(JSON.parse(String(calls.mock.calls.at(-1)?.[1].body))).toEqual({ object: 'Deal', id, version: 3, groupBy: 'phase',
+    value: 'done', values: { amount: 0 }, position })
+})
+
 it('projects sort inputs for optimistic drops without adding them to card details', async () => {
   const fee = { ...common, type: 'currency', attributes: [{ ...attribute, key: 'feeValue', kind: 'decimal' }] }
   const model = { ...schema, fields: { ...schema.fields, fee } }
@@ -479,17 +502,23 @@ it('scopes a manual board to the default pipeline, including older records witho
 })
 
 it('loads required transition values from the full record, previews and commits the transition with its position', async () => {
-  const edge = { from: 'new', to: 'done', kind: 'complete', required: ['name'] }
+  const edge = { from: 'new', to: 'done', kind: 'complete', required: ['name', 'reason'] }
   const state = { modelRevision: 'v1', version: 3, field: 'phase', stage: 'new', kind: 'start', transitions: [edge], history: [] }
-  const calls = vi.fn(async (url: string, _: RequestInit) => Response.json(url.endsWith('/pipeline') ? state : row))
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/transition-preview') && !JSON.parse(String(init.body)).values.reason) {
+      return Response.json({ error: 'INVALID_RECORD', issues: [{ id, field: 'reason', code: 'required' }] }, { status: 400 })
+    }
+    return Response.json(url.endsWith('/pipeline') ? state : row)
+  })
   vi.stubGlobal('fetch', calls)
-  const screen = { ...props, schema: { ...schema, fields: { ...schema.fields, phase: { ...schema.fields.phase, update: false } } } }
+  const screen = { ...props, schema: { ...schema, fields: { ...schema.fields, phase: { ...schema.fields.phase, update: false },
+    reason: { ...schema.fields.name, attributes: [{ ...attribute, key: 'reason' }] } } } }
   const position = { boardVersion: 2 }
   const partial = { ...row, values: { phase: 'new' } }
   const pending = await moveCard(screen, partial, 'phase', 'done', position)
-  expect(pending).toMatchObject({ edge, detail: { ...row, object: 'Deal' } })
-  expect(calls.mock.calls.every(([, options]) => options.method === 'GET')).toBe(true)
-  const values = { name: 'Final' }
+  expect(pending).toMatchObject({ required: ['reason'], detail: { ...row, object: 'Deal' } })
+  expect(calls.mock.calls.every(([, options]) => !Object.hasOwn(options.headers ?? {}, 'Idempotency-Key'))).toBe(true)
+  const values = { reason: 'Final' }
   await moveCard(screen, partial, 'phase', 'done', position, values)
   const [preview, commit] = calls.mock.calls.slice(-2)
   expect(preview[0]).toMatch(/\/transition-preview$/)

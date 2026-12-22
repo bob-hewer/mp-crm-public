@@ -68,6 +68,55 @@ func TestInstallationKanbanConditionsAcrossRestart(t *testing.T) {
 	f.browser.call("PATCH", path+"/"+row.ID, f.csrf, move, 200, nil)
 }
 
+func TestInstallationKanbanRequiredAcrossRestart(t *testing.T) {
+	const entry, exit = "MP_KANBAN_IN_REQUIRED", "MP_KANBAN_OUT_REQUIRED"
+	t.Setenv(entry, "true")
+	t.Setenv(exit, "false")
+	f := settingsServer(t)
+	const manager = "/api/web/admin/metadata"
+	const path = "/api/web/records/Proposal"
+	var catalog struct{ Revision string }
+	f.browser.call("GET", manager, "", nil, 200, &catalog)
+	body := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"Proposal":{"fields":{"phase":{"type":"enum","settings":{"options":["new","won"]}},"amount":{"type":"integer"}},"settings":{"kanbanColumns":[{"field":"phase","key":"new","required":["amount"],"exitRequired":["amount"]}]}}}}`, catalog.Revision))
+	f.browser.call("POST", manager+"/preview", f.csrf, body, 200, nil)
+	f.browser.call("POST", manager, f.csrf, body, 200, nil)
+	check := func(in bool) string {
+		t.Helper()
+		var view records.RecordSchema
+		tag := f.browser.call("GET", path+"/schema", "", nil, 200, &view).Get("ETag")
+		if view.Kanban == nil || view.Kanban.EntryRequired != in || view.Kanban.ExitRequired == in || !view.Kanban.EntryConditions || view.Kanban.ExitConditions {
+			t.Fatal("stale or coupled switches", view.Kanban)
+		}
+		return tag
+	}
+	before := check(true)
+	create := []byte(`{"values":{"name":"Draft","phase":"new"}}`)
+	f.browser.call("POST", path, f.csrf, create, 400, nil)
+	var attempt struct{ Revision string }
+	f.change(map[string]string{entry: "false", exit: "true"}, 202, &attempt)
+	f.waitForState("ready")
+	f.revision = strconv.Quote(attempt.Revision)
+	if check(false) == before {
+		t.Fatal("required settings reused editor tag")
+	}
+	var row records.Row
+	f.browser.call("POST", path, f.csrf, create, 201, &row)
+	move := []byte(`{"version":1,"values":{"phase":"won"}}`)
+	f.browser.call("POST", path+"/"+row.ID+"/validate", f.csrf, move, 400, nil)
+	f.reboot()
+	check(false)
+	f.browser.call("PATCH", path+"/"+row.ID, f.csrf, move, 400, nil)
+	corrected := []byte(`{"version":1,"values":{"phase":"won","amount":0}}`)
+	f.browser.call("POST", path+"/"+row.ID+"/validate", f.csrf, corrected, 200, nil)
+	f.browser.call("PATCH", path+"/"+row.ID, f.csrf, corrected, 200, &row)
+	if row.Version != 2 || row.Values["amount"] != float64(0) || row.Values["phase"] != "won" {
+		t.Fatal("incomplete drop", row)
+	}
+	f.reset(entry, exit)
+	check(true)
+	f.browser.call("POST", path, f.csrf, create, 400, nil)
+}
+
 func TestInstallationKanbanAutomationsAcrossRestart(t *testing.T) {
 	const entry, exit = "MP_KANBAN_IN_AUTO", "MP_KANBAN_OUT_AUTO"
 	t.Setenv(entry, "true")

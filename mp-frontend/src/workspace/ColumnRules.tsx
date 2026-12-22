@@ -1,27 +1,36 @@
 import { z } from 'zod'
 import { Conditions } from './BuilderConditions'
-import { ColumnProcesses } from './ColumnProcesses'
+import { ColumnProcesses, Multiple } from './ColumnProcesses'
 import { columnAutomations } from './workflow-model'
 import { usePipelineLabels } from './pipeline-labels'
-import type { Schema } from './schema'
+import { label, type Schema } from './schema'
 
+const fields = z.string().array().optional()
 const conditions = z.array(z.record(z.string(), z.json())).optional()
 export const columnRules = z.object({
+  required: fields, exitRequired: fields,
   entry: conditions, exit: conditions, entryAutomations: columnAutomations, exitAutomations: columnAutomations, disabledTargets: z.string().array().optional(),
 })
 export type ColumnRules = z.infer<typeof columnRules>
 
 export function canConfigureColumns(schema: Schema) {
   const policy = schema.kanban
-  return !!policy?.manage && !!(policy.entryConditions || policy.exitConditions || policy.entryAutomations || policy.exitAutomations || policy.transitions)
+  return !!policy?.manage && !!(policy.entryRequired || policy.exitRequired ||
+    policy.entryConditions || policy.exitConditions || policy.entryAutomations || policy.exitAutomations || policy.transitions)
 }
 
-export function ColumnConditions({ dark, csrfToken, schema, taskList, value, change }: {
-  dark: boolean; csrfToken: string; schema?: Schema; taskList?: string; value: ColumnRules; change: (value: ColumnRules) => void
+export function ColumnConditions({ dark, csrfToken, schema, taskList, value, change, names }: {
+  dark: boolean; csrfToken: string; schema?: Schema; taskList?: string; names?: Record<string, string>; value: ColumnRules; change: (value: ColumnRules) => void
 }) {
   const { t } = usePipelineLabels(dark)
   const policy = schema?.kanban
-  return <>{(['entry', 'exit'] as const).map(key =>
+  const available = names ?? Object.fromEntries(Object.entries(schema?.fields ?? {}).filter(([, field]) =>
+    field.update && field.type !== 'result').map(([key, field]) => [key, label(key, field)]))
+  return <>{(['required', 'exitRequired'] as const).map(key =>
+    (key === 'required' ? policy?.entryRequired ?? (!!schema && !!names) : policy?.exitRequired) &&
+    <Multiple key={key} dark={dark} label={t(key === 'required' ? 'entryRequired' : key)} names={available} limit={200}
+      value={value[key]} change={items => change({ ...value, [key]: items })} />)}
+    {(['entry', 'exit'] as const).map(key =>
     (key === 'entry' ? policy?.entryConditions ?? true : policy?.exitConditions) &&
     <Conditions dark={dark} schema={schema} csrfToken={csrfToken} key={key} label={t(key)} value={value[key]}
       taskColumn={schema?.object === 'Task' ? { listId: taskList } : undefined}

@@ -89,6 +89,7 @@ func presentationSchemas() map[string]obj {
 	placement["dependentRequired"] = obj{"modelRevision": []string{"values"}, "values": []string{"modelRevision"}}
 	placement["description"] = "Use one visible neighbor in the destination column, or omit both to append. Include modelRevision and values only when changing pipeline stages."
 	boardMove := object(obj{"object": text, "id": ref("RecordId"), "version": ref("RecordVersion"), "groupBy": text, "value": option, "orderField": text, "order": obj{"type": []string{"string", "integer"}}, "position": placement,
+		"values":      obj{"type": "object", "description": "Additional record edits for an ordinary column change. Omit the grouping and order attributes. Pipeline positions use position.values."},
 		"taskOutcome": obj{"type": "string", "pattern": `\S`, "description": "Result text when completing a Task in manual order."},
 	}, "object", "id", "version", "groupBy", "value")
 	boardMove["if"] = obj{"required": []string{"taskOutcome"}}

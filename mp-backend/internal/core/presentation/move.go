@@ -98,6 +98,7 @@ func calendarSeconds(start, end time.Time, zone string) (int64, bool) {
 type BoardMove struct {
 	Target
 	Position    *BoardPosition `json:"position,omitempty"`
+	Values      map[string]any `json:"values,omitempty"`
 	TaskOutcome string         `json:"taskOutcome,omitempty"`
 	GroupBy     string         `json:"groupBy"`
 	Value       any            `json:"value"`
@@ -147,6 +148,15 @@ func (m BoardMove) Change(cat *metadata.Catalog) (records.Change, error) {
 		return records.Change{}, records.ErrInvalid
 	}
 	values := map[string]any{m.GroupBy: value}
+	if m.Values != nil && m.Position != nil && m.Position.ModelRevision != "" {
+		return records.Change{}, records.ErrInvalid
+	}
+	for key, v := range m.Values {
+		if key == m.GroupBy || key == m.OrderField || key == "outcome" && m.TaskOutcome != "" {
+			return records.Change{}, records.ErrInvalid
+		}
+		values[key] = v
+	}
 	if m.TaskOutcome != "" {
 		if m.Object != "Task" || m.GroupBy != "status" || value != "completed" || m.Position == nil ||
 			m.Position.ModelRevision != "" || strings.TrimSpace(m.TaskOutcome) == "" {

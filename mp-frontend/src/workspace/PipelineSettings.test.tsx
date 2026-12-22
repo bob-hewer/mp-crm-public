@@ -8,9 +8,25 @@ import { createI18n } from '../i18n'
 import { Builder } from './Builder'
 import type { Definition } from './builder-model'
 import { readGraph, stageOptions } from './pipeline-editor'
+import { ColumnConditions } from './ColumnRules'
 import { PipelineSettings } from './PipelineSettings'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('shows only enabled field lists and preserves hidden requirements on a column patch', async () => {
+  const change = vi.fn()
+  const name = { type: 'short_text', multiple: false, create: true, update: true,
+    attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }], settings: { label: 'Name' } }
+  const model = { object: 'Order', revision: 'one', maxHops: 2, fields: { name },
+    kanban: { entryRequired: false, exitRequired: true, entryConditions: false, exitConditions: false, manage: true } }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <ColumnConditions dark={false} csrfToken="token" schema={model} value={{ required: ['name'] }} change={change} />
+  </QueryClientProvider></I18nProvider>)
+  expect(screen.queryByText('Required on entry')).toBeNull()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Required on exit' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Name' }))
+  expect(change).toHaveBeenCalledWith({ required: ['name'], exitRequired: ['name'] })
+})
 
 function start(automations = false) {
   const change = vi.fn<(next: Definition) => void>()

@@ -23,6 +23,8 @@ type WorkflowBinding struct {
 // ColumnRules stores each direction independently. The editor can omit
 // disabled properties on a patch without removing their saved definitions.
 type ColumnRules struct {
+	Required         json.RawMessage `json:"required,omitempty"`
+	ExitRequired     json.RawMessage `json:"exitRequired,omitempty"`
 	DisabledTargets  json.RawMessage `json:"disabledTargets,omitempty"`
 	EntryAutomations json.RawMessage `json:"entryAutomations,omitempty"`
 	ExitAutomations  json.RawMessage `json:"exitAutomations,omitempty"`
@@ -33,6 +35,8 @@ type ColumnRules struct {
 // KanbanCapabilities is the effective policy of the running installation.
 // Manage is projected per browser session and never accepted in a command.
 type KanbanCapabilities struct {
+	EntryRequired    bool `json:"entryRequired"`
+	ExitRequired     bool `json:"exitRequired"`
 	Transitions      bool `json:"transitions"`
 	EntryAutomations bool `json:"entryAutomations"`
 	ExitAutomations  bool `json:"exitAutomations"`
@@ -42,7 +46,7 @@ type KanbanCapabilities struct {
 }
 
 func DefaultKanban() KanbanCapabilities {
-	return KanbanCapabilities{EntryConditions: true, EntryAutomations: true}
+	return KanbanCapabilities{EntryConditions: true, EntryRequired: true, EntryAutomations: true}
 }
 
 // WorkflowFields supplements the card schema only in a graph editor.

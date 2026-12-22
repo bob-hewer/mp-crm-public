@@ -184,10 +184,8 @@ function StageDialog({ editing, ...props }: FormProps & { editing: Extract<Selec
     </div>}
     {editCatalog && !fixed && <p className="text-sm text-muted">{t('sharedStages')}</p>}
     {controls}
-    <Multiple dark={dark} label={t('required')} names={fieldNames(props, locale)} limit={200}
-      value={stage.required} change={required => update({ ...stage, required })} />
     {props.error}
-    <ColumnConditions {...props} value={stage} change={rules => update({ ...stage, ...rules })} />
+    <ColumnConditions {...props} names={fieldNames(props, locale)} value={stage} change={rules => update({ ...stage, ...rules })} />
   </Editor>
 }
 
