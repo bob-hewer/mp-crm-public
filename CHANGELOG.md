@@ -2,7 +2,13 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
-## Unreleased
+## 0.1.0-alpha.6
+
+### Upgrade requirements
+
+- [Update from alpha.3, alpha.4 or alpha.5](deploy/INSTALL.md#update-to-alpha6) using the same Compose project and mounts. Back up the installation and copy file stores separately before updating. Keep the original images and configuration.
+- Alpha.5 needs no new database migration. Alpha.3 and alpha.4 run the [one-way alpha.5 migration](CHANGELOG.md#010-alpha5) on upgrade. Review permissions and pipeline exit conditions before starting the new image.
+- Update the browser client and server together. Earlier clients cannot read the new quick entry settings. To return to a previous release, [restore the pre-upgrade backup](docs/OPERATIONS.md#recover-to-a-new-installation) with its file stores.
 
 ### Changed
 

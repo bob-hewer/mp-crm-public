@@ -9,17 +9,31 @@ const repository = 'ghcr.io/bob-hewer/mp-crm-public';
 const anchor = 'x-crm-image: &crm-image ';
 const taggedAnchor = '${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}';
 const services = ['server', 'install', 'proxy'];
+const pinned = '0.1.0-alpha.3';
+const dataLayout = '0.1.0-alpha.5';
 
 // Do not regenerate the old installation from the candidate's templates.
 // All other lines, including any operator-specific settings, stay in place.
-export function upgradeFiles(compose, env, sourceImage, tagged = false) {
-  assert.deepEqual(compose.match(/^x-crm-image:.*$/gm), [
-    anchor + (tagged ? taggedAnchor : sourceImage),
-  ]);
-  assert.equal(
-    compose.match(/^    image: \*crm-image$/gm)?.length,
-    services.length,
-  );
+export function upgradeFiles(compose, env, source) {
+  const tagged = source.version !== pinned;
+  if (source.version === dataLayout) {
+    // The directory-based archive also pins the one-shot directory initializer.
+    assert.doesNotMatch(compose, /^x-crm-image:/m);
+    assert.equal(
+      compose
+        .split('\n')
+        .filter((line) => line === '    image: ' + taggedAnchor).length,
+      services.length + 1,
+    );
+  } else {
+    assert.deepEqual(compose.match(/^x-crm-image:.*$/gm), [
+      anchor + (tagged ? taggedAnchor : source.image),
+    ]);
+    assert.equal(
+      compose.match(/^    image: \*crm-image$/gm)?.length,
+      services.length,
+    );
+  }
   if (tagged) {
     const registryLine = /^MP_CRM_IMAGE_REPOSITORY=.+$/gm;
     const tagLine = /^MP_CRM_IMAGE_TAG=.+$/gm;
@@ -40,7 +54,7 @@ export function upgradeFiles(compose, env, sourceImage, tagged = false) {
   const settings = env.endsWith('\n') ? env : env + '\n';
   return {
     compose: compose
-      .replace(anchor + sourceImage + '\n', '')
+      .replace(anchor + source.image + '\n', '')
       .replaceAll(
         'image: *crm-image',
         'image: ${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}',
@@ -190,10 +204,11 @@ function snapshot({ compose, cli }, migrated = false) {
   };
 }
 
-function checkSelection({ compose, project }, image) {
+function checkSelection({ compose, project }, image, directories) {
   const config = JSON.parse(compose('config', '--format', 'json'));
   assert.equal(config.name, project);
   for (const name of services) assert.equal(config.services[name].image, image);
+  if (directories) assert.equal(config.services.prepare.image, image);
 }
 
 function container({ compose, exec }, service, checkHealth = false) {
@@ -208,18 +223,26 @@ function container({ compose, exec }, service, checkHealth = false) {
   return { image, status, code: Number(code), health };
 }
 
-async function checkReady(instance, release, migrations) {
+async function checkReady(instance, release, migrations, directories) {
   const { compose, cli } = instance;
-  const installer = container(instance, 'install');
-  assert.equal(installer.image, release.id);
-  assert.equal(installer.status, 'exited');
-  assert.equal(installer.code, 0);
+  for (const name of directories ? ['prepare', 'install'] : ['install']) {
+    const job = container(instance, name);
+    assert.equal(job.image, release.id);
+    assert.equal(job.status, 'exited');
+    assert.equal(job.code, 0);
+  }
   const log = compose('logs', '--no-log-prefix', '--no-color', 'install');
   assert.equal(
     log.split('Applying installation migrations through mpcrm migrate --start.')
       .length - 1,
     migrations,
   );
+  if (directories)
+    assert.match(
+      log,
+      /^Metadata revision: \S+/m,
+      'Missing installer completion',
+    );
   for (const name of ['server', 'proxy']) {
     const deadline = Date.now() + 120000;
     while (true) {
@@ -263,17 +286,21 @@ export async function exerciseTransition(
   local,
   route,
 ) {
-  const migrating = route.rollback === null;
-  const tagged = source.version === '0.1.0-alpha.4';
+  const directories = source.version === dataLayout;
+  const forwardOnly = route.rollback === null;
+  // Only alpha.3 and alpha.4 still need the access and records migration.
+  // The alpha.5 archive already has that schema but needs a backup for recovery.
+  const migrating = forwardOnly && !directories;
   const { compose, cli, verifyData, start } = instance;
   const file = join(directory, 'compose.yaml');
   const environment = join(directory, '.env');
   checkSelection(
     instance,
-    tagged ? local + ':' + source.version : source.image,
+    source.version === pinned ? source.image : local + ':' + source.version,
+    directories,
   );
   start('--wait', '--wait-timeout', '600');
-  await checkReady(instance, source, 1);
+  await checkReady(instance, source, 1, directories);
   cli(
     'metadata',
     'save',
@@ -282,21 +309,20 @@ export async function exerciseTransition(
   );
   verifyData('setup');
   verifyData('write');
-  if (migrating) instance.backup();
-  const initial = snapshot(instance);
+  if (forwardOnly) instance.backup();
+  const initial = snapshot(instance, directories);
   const files = upgradeFiles(
     readFileSync(file, 'utf8'),
     readFileSync(environment, 'utf8'),
-    source.image,
-    tagged,
+    source,
   );
   writeFileSync(file, files.compose);
   writeFileSync(environment, files.env(candidate.version));
-  checkSelection(instance, repository + ':' + candidate.version);
+  checkSelection(instance, repository + ':' + candidate.version, directories);
 
   async function deploy(release, interrupt = false) {
     writeFileSync(environment, files.env(release.version, local));
-    checkSelection(instance, local + ':' + release.version);
+    checkSelection(instance, local + ':' + release.version, directories);
     if (interrupt) {
       // Keep the previous installer and proxy until the retry.
       compose('pull');
@@ -315,8 +341,8 @@ export async function exerciseTransition(
     }
     compose('pull');
     compose('up', '-d');
-    await checkReady(instance, release, migrating ? 1 : 0);
-    const current = snapshot(instance, migrating);
+    await checkReady(instance, release, migrating ? 1 : 0, directories);
+    const current = snapshot(instance, forwardOnly);
     if (migrating) {
       assert.equal(
         current.identity,
@@ -338,17 +364,17 @@ export async function exerciseTransition(
     verifyData('write');
     return current;
   }
-  if (!migrating) {
+  if (!forwardOnly) {
     await deploy(candidate);
     await deploy(source);
   }
   const final = await deploy(candidate, true);
-  if (migrating) {
+  if (forwardOnly) {
     // Fresh containers give the installer a fresh log. The original volumes
     // must be usable without running a second migration or losing new writes.
     compose('rm', '--stop', '--force', 'proxy', 'install', 'server');
     compose('up', '-d');
-    await checkReady(instance, candidate, 0);
+    await checkReady(instance, candidate, 0, directories);
     assert.deepEqual(snapshot(instance, true), final);
     verifyData('restart');
     verifyData('write');
@@ -359,7 +385,7 @@ export async function exerciseTransition(
       candidateId: candidate.id,
       schemaDigest: final.schema,
       metadataRevision: final.metadata,
-      ...(migrating && {
+      ...(forwardOnly && {
         backupRecovery: 'passed',
         sourceSchemaDigest: initial.schema,
       }),
@@ -406,7 +432,7 @@ export async function verifyComposeTransition(run, previous, next, route) {
     return await withRegistry(run, [source, candidate], async (local) => {
       const instance = installation(
         directory,
-        source.version === '0.1.0-alpha.4'
+        source.version !== pinned
           ? {
               MP_CRM_IMAGE_REPOSITORY: local,
               MP_CRM_IMAGE_TAG: source.version,
@@ -448,7 +474,7 @@ export async function verifyComposeTransition(run, previous, next, route) {
           route,
         );
       } finally {
-        instance.stop('--volumes');
+        instance.cleanup(source.id);
       }
     });
   } finally {

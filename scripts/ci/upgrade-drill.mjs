@@ -124,24 +124,28 @@ export function releaseCatalog() {
   return JSON.parse(readFileSync(catalogFile, 'utf8'));
 }
 
-// Keep the reversible drill for the published pair. A skipped version still
-// needs its own source archive, writes and interruption before migration.
+// Skipped releases still need their own source archive, writes and interruption.
+// A forward-only route can require recovery even with an unchanged schema.
 export function composeTransitions(version, catalog) {
   const cases = upgradeQualification(version, catalog);
   if (!cases.length && compareVersions(version, deploymentProtocolFloor) <= 0)
     return [];
-  const [edge, upgrade] = catalog.transitions;
-  const migrating = version === '0.1.0-alpha.5';
+  const releases = [
+    deploymentProtocolFloor,
+    '0.1.0-alpha.4',
+    '0.1.0-alpha.5',
+    '0.1.0-alpha.6',
+  ];
+  const [edge, ...upgrades] = catalog.transitions;
   if (
-    (!migrating && version !== '0.1.0-alpha.4') ||
     catalog.rollback_floor !== deploymentProtocolFloor ||
-    edge?.from !== deploymentProtocolFloor ||
-    edge.to !== '0.1.0-alpha.4' ||
-    !edge.reverse ||
-    (migrating &&
-      (upgrade?.from !== edge.to ||
-        upgrade.to !== version ||
-        upgrade.reverse !== null))
+    catalog.transitions.length !== releases.indexOf(version) ||
+    catalog.transitions.some(
+      ({ from, to, reverse }, index) =>
+        from !== releases[index] ||
+        to !== releases[index + 1] ||
+        (index === 0 ? !reverse : reverse !== null),
+    )
   )
     throw new Error('Unsupported Compose transition matrix');
   for (const step of [edge.forward, edge.reverse])
@@ -150,11 +154,12 @@ export function composeTransitions(version, catalog) {
       [],
       'A tag-only change cannot run migrations',
     );
-  if (migrating)
+  for (const upgrade of upgrades)
     assert.deepEqual(
       upgrade.forward,
       {
-        migrations: ['alpha5-access-and-records'],
+        migrations:
+          upgrade.to === '0.1.0-alpha.5' ? ['alpha5-access-and-records'] : [],
         backupRequired: true,
         recovery: 'restore-backup-and-file-stores',
       },
@@ -173,7 +178,9 @@ export function releaseCompatibility(candidateVersion, catalogBytes) {
     transitions: catalog.transitions.map(({ from, to, forward, reverse }) => ({
       from,
       to,
-      ...(forward.migrations?.length && { forward }),
+      ...((forward.migrations?.length || forward.backupRequired) && {
+        forward,
+      }),
       rollback: reverse !== null && compareVersions(from, floor) >= 0,
     })),
   };
