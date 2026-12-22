@@ -11,6 +11,7 @@ import type { LiveQuery, LiveRecords } from '../record-live'
 import { RecordRequestError, request, type RecordValues } from '../records'
 import { initialCardLayout, panelInset } from '../ui/card/card-layout'
 import { ButtonControl } from '../ui/ActionControls'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { useLabels as usePrimitiveLabels } from '../ui/primitive-preview'
 import { CalendarToolbarContext, nextViewName, useViewRename, viewAfterRemoval, ViewTab, ViewTabList, ViewTabMenu } from '../ui/ViewTabs'
 import { SortableViewTab, SortableViewTabs, viewTabLayout } from '../ui/SortableViewTab'
@@ -612,7 +613,7 @@ function RecordViews(props: Props & {
   if (canQuery) {
     if (sortable) displayCommands.push({ id: 'sortOrder', label: t('sortOrder'), icon: <IconSortAscending />,
       onClick: () => show('sort') })
-    if (canEditBase && presentation !== 'board' && presentation !== 'calendar') displayCommands.push({ id: 'viewFilter', label: t('viewFilter'), icon: <IconFilter />,
+    if (canEditBase && presentation === 'analytics') displayCommands.push({ id: 'viewFilter', label: t('viewFilter'), icon: <IconFilter />,
       disabled: busy, onClick: editBase })
     if (selected) {
       for (const next of modes) if (next !== presentation) modeCommands.push({
@@ -630,8 +631,10 @@ function RecordViews(props: Props & {
             change={next => void applyColumns(next, styles)} />,
         })
       }
-      if (rows === 'list') {
+      if (rows === 'list' || canEditBase) {
         displayCommands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
+      }
+      if (rows === 'list') {
         const layout = appearance.layout === 'twoLines' ? 'singleLine' : 'twoLines'
         displayCommands.push({ id: 'layout', label: t(layout), onClick: () => updateSettings({ layout }) })
       }
@@ -792,8 +795,13 @@ function RecordViews(props: Props & {
         }} />}
       {dialog === 'share' && editable && selected?.scope === 'personal' &&
         <RecordViewShare dark={dark} csrfToken={csrfToken} path={path} source={selected} close={close} reload={reload} />}
-      {dialog === 'settings' && rows === 'list' && <ListSettings dark={dark} schema={displaySchema} settings={options} hierarchy grouping imageAvailable={!!availableImage}
-        close={close} apply={patch => { updateSettings(patch); close() }} />}
+      {dialog === 'settings' && rows && (rows === 'list'
+        ? <ListSettings dark={dark} schema={displaySchema} settings={options} viewFilter={settings.viewFilter}
+            hierarchy grouping imageAvailable={!!availableImage} close={close} apply={patch => { updateSettings(patch); close() }} />
+        : settings.viewFilter && <SettingsDialog dark={dark} title={t('viewSettings')} onClose={close}>
+            {settings.viewFilter}
+            <p className="text-sm text-muted">{t('viewFilterHint')}</p>
+          </SettingsDialog>)}
     </>}
   </>
   const menu = commands.length ? { label: t('viewOptions'), items: commands, finalFocus: rename.finalFocus } : undefined

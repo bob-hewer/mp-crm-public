@@ -157,7 +157,7 @@ The server advertises whether the user may create personal or shared views. The 
 
 ### View filters and smart filters
 
-Choose **Configure → View filter** on a board or calendar, or use the CRM tab command. The [view filter dialog](../../mp-frontend/src/workspace/ViewFilter.tsx) opens the shared condition editor without the smart filter catalog or preset picker. Applying or clearing conditions saves the current definition at the version that opened the dialog, preserving its name, scope, display, columns and order. Closing without applying leaves it intact. A conflict reloads the catalog and requires the editor to reopen the current version.
+Choose **Configure → View filter** on an editable CRM table, list, gallery, board or calendar. Analytics keeps the **View filter** command in its tab menu. The active filter tag reopens the conditions for authorized editors. The [view filter dialog](../../mp-frontend/src/workspace/ViewFilter.tsx) opens the shared condition editor without the smart filter catalog or preset picker. Applying or clearing conditions saves the current definition at the version that opened the dialog, preserving its name, scope, display, columns and order. Closing without applying leaves it intact. A conflict reloads the catalog and requires the editor to reopen the current version.
 
 The [view controller](../../mp-frontend/src/workspace/RecordList.tsx) combines this predicate with temporary conditions and selected favorites using AND. Search narrows the same result. Each presentation uses this selection, including board totals and measures, calendar sources and analytics. Clearing temporary criteria leaves the view filter intact. Changing the selection clears checked rows.
 

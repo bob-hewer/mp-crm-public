@@ -426,7 +426,9 @@ it.each(['Apply', 'Clear'])('updates the base filter separately from the active 
   const socket = connect()
   socket.page(1, 'First')
   await userEvent.click(screen.getByRole('button', { name: 'Team' }))
-  await option('View filter')
+  await option('Configure')
+  const settings = within(await screen.findByRole('dialog', { name: 'Configure' }))
+  await userEvent.click(settings.getByRole('button', { name: 'View filter' }))
   const form = within(await screen.findByRole('dialog', { name: 'View filter' }))
   expect(form.queryByRole('region', { name: 'Smart filters' })).toBeNull()
   expect(form.queryByRole('combobox', { name: 'Smart filters' })).toBeNull()
@@ -440,6 +442,8 @@ it.each(['Apply', 'Clear'])('updates the base filter separately from the active 
   const updated = { ...named, version: 2, filter }
   calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...data, items: [updated, smart] }))
   await userEvent.click(form.getByRole('button', { name: action }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'View filter' })).toBeNull())
+  await userEvent.click(settings.getByRole('button', { name: 'Cancel' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/views/' + first)
   expect(calls.mock.calls[1][1].method).toBe('PUT')
@@ -857,7 +861,7 @@ it('does not offer writes when the saved view API is in read-only mode', async (
     preferences: { ...data.preferences, defaultId: second } })
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
   await screen.findByRole('menuitem', { name: 'Visible fields' })
-  for (const name of ['Add', 'Rename', 'Clear default', 'Save view', 'Delete view', 'Remove from favorite views']) {
+  for (const name of ['Add', 'Rename', 'Configure', 'View filter', 'Clear default', 'Save view', 'Delete view', 'Remove from favorite views']) {
     expect(screen.queryByRole('menuitem', { name })).toBeNull()
   }
 })
