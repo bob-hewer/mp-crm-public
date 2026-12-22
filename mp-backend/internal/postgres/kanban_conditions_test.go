@@ -217,6 +217,38 @@ func TestKanbanTaskStageRules(t *testing.T) {
 	}
 }
 
+func TestKanbanTaskStatusConditions(t *testing.T) {
+	ctx := t.Context()
+	base, pool, actor := recordFixture(t, nil)
+	db := &Service{sessionPool: pool}
+	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, ExitConditions: true})
+	r := db.Records(base.snapshot)
+	type values = map[string]any
+	board := fCreate(t, r, actor, "TaskBoard", values{"name": "Delivery"})
+	start := fCreate(t, r, actor, "TaskStage", values{"name": "Queue", "boardId": board.ID})
+	rules := records.ColumnRules{
+		Entry: json.RawMessage(`[{"field":"name","op":"eq","value":"Ready"}]`),
+		Exit:  json.RawMessage(`[{"field":"name","op":"eq","value":"Revised"}]`),
+	}
+	if _, err := r.Create(ctx, actor, "TaskStage", records.Change{Values: values{"name": "Done", "boardId": board.ID, "outcome": "completed"}, ColumnRules: &rules}); err != nil {
+		t.Fatal(err)
+	}
+	card := fCreate(t, r, actor, "Task", values{"name": "Draft", "boardId": board.ID, "stageId": start.ID})
+	ref := records.Ref{Object: "Task", ID: card.ID}
+	reject := func(status, code string) {
+		t.Helper()
+		edit := records.Node{Object: "Task", ID: card.ID, Version: card.Version, Values: values{"status": status}}
+		assertPreviewAndSaveIssue(t, r, actor, edit, nil, map[records.Ref]values{ref: edit.Values},
+			records.FieldError{Object: "Task", ID: card.ID, Field: "stage", Code: code})
+	}
+	reject("completed", "kanban_entry")
+	card, err := r.Update(ctx, actor, "Task", card.ID, records.Change{Version: card.Version, Values: values{"name": "Ready", "status": "completed"}})
+	if err != nil || card.Values["stageId"] != nil {
+		t.Fatal("status change must preserve an implicit column", card, err)
+	}
+	reject("open", "kanban_exit")
+}
+
 func TestKanbanBrowserAndIntegration(t *testing.T) {
 	ctx := t.Context()
 	spec := strings.Replace(orderColumns, `"key":"waiting"`, `"key":"waiting","disabledTargets":["paid"]`, 1)

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -18,9 +19,24 @@ func TestInstallationKanbanConditionsAcrossRestart(t *testing.T) {
 	const path = "/api/web/records/Proposal"
 	var catalog struct{ Revision string }
 	f.browser.call("GET", manager, "", nil, 200, &catalog)
-	body := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"Proposal":{"fields":{"phase":{"type":"enum","settings":{"options":["new","won"]}}},"settings":{"kanbanColumns":[{"field":"phase","key":"new","entry":[{"field":"name","op":"eq","value":"Ready"}],"exit":[{"field":"name","op":"eq","value":"Paid"}]}]}}}}`, catalog.Revision))
+	initial := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"Proposal":{"fields":{"phase":{"type":"enum","settings":{"options":["new","won"]}}}}}}`, catalog.Revision))
+	f.browser.call("POST", manager, f.csrf, initial, 200, &catalog)
+	var existing records.Row
+	f.browser.call("POST", path, f.csrf, []byte(`{"values":{"name":"Draft","phase":"won"}}`), 201, &existing)
+	// Use the published source, including the catalog created from the initial options.
+	var source struct {
+		Objects map[string]map[string]json.RawMessage
+	}
+	f.browser.call("POST", "/api/web/admin/configuration/export", f.csrf, []byte(`{"objects":["Proposal"],"sourceOnly":true}`), 200, &source)
+	source.Objects["Proposal"]["settings"] = json.RawMessage(`{"kanbanColumns":[{"field":"phase","key":"new","entry":[{"field":"name","op":"eq","value":"Ready"}],"exit":[{"field":"name","op":"eq","value":"Paid"}]}]}`)
+	body, err := json.Marshal(map[string]any{"revision": catalog.Revision, "objects": source.Objects})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.browser.call("POST", manager+"/preview", f.csrf, body, 200, nil)
 	f.browser.call("POST", manager, f.csrf, body, 200, nil)
+	f.browser.call("PATCH", path+"/"+existing.ID, f.csrf, []byte(`{"version":1,"values":{"phase":"new"}}`), 400, nil)
+	f.browser.call("PATCH", path+"/"+existing.ID, f.csrf, []byte(`{"version":1,"values":{"name":"Ready","phase":"new"}}`), 200, nil)
 	check := func(on bool) string {
 		t.Helper()
 		var view records.RecordSchema
