@@ -19,7 +19,7 @@ import { TaskBookingConflict, TaskPlanReview, taskField, taskIssueText, type Tas
 import type { RelationRecord } from '../ui/RelationControl'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { TaskContextField } from './TaskContextField'
-import { QuickTaskForm } from './TaskQuickForm'
+import { QuickTaskForm, TaskEntryFrame } from './TaskQuickForm'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
 import type { FieldInfo, Schema } from './schema'
 import {
@@ -76,11 +76,12 @@ export function TaskQuickEntry({ dark, csrfToken, ...entry }: Base & QuickEntry)
   if (!schema.data || !editableTaskField(schema.data, 'name', true)) return null
   if (entry.initial.parentTaskId && (!editableTaskField(schema.data, 'parentTask', true) ||
     entry.initial.listId && !editableTaskField(schema.data, 'list', true))) return null
-  return <EditorForm key={generation} dark={dark} csrfToken={csrfToken} schema={schema.data}
+  const form = <EditorForm key={generation} dark={dark} csrfToken={csrfToken} schema={schema.data}
     edit={{ ...entry, object: 'Task', mode: 'quick', inline: true }} close={() => {
       reset(n => n + 1)
       entry.onClose?.()
     }} />
+  return entry.compact ? <TaskEntryFrame>{form}</TaskEntryFrame> : form
 }
 
 function editorProjection(schema: Schema, edit: TaskEdit, fields: readonly string[]) {
@@ -309,6 +310,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   }
   const rebooking = useTaskRebooking(dark, csrfToken)
   const attempted = useRef<TaskChange[]>([])
+  const writing = useRef(false)
   const save = useMutation({
     ...quiet,
     mutationFn: async (operation: 'discard' | 'submit' | 'apply' | { backlog: string }) => {
@@ -384,7 +386,15 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
       }
       if (saved || operation === 'discard') close()
     },
+    onSettled() { writing.current = false },
   })
+  // Enter, pointer activation or leaving the form can arrive before React
+  // renders isPending. Only one operation may consume this draft revision.
+  function writeDraft(operation: 'submit' | 'discard' | { backlog: string }) {
+    if (writing.current) return
+    writing.current = true
+    save.mutate(operation)
+  }
   const busy = save.isPending || creatingTag
   const cancel = () => {
     if (busy) return
@@ -403,7 +413,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     (!draft && !Object.keys(commands).length) || ((!!draft || inline) && !String(values.name ?? '').trim())
   const occupied = busyBookingTask(save.error)
   const bookingConflict = occupied && <TaskBookingConflict inline dark={dark} disabled={disabled}
-    keep={() => save.mutate({ backlog: occupied })} />
+    keep={() => writeDraft({ backlog: occupied })} />
   function localize(name: string, field: FieldInfo): FieldInfo {
     if (name === schema.tagField) return { ...field, update: draft ? field.create : field.update }
     const link = !field.relation || !!draft || !!grants?.includes('relate') || name === 'assignee' && !!grants?.includes('assign')
@@ -465,9 +475,9 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
         context={edit.crmObject && <TaskContextField required dark={dark} csrfToken={csrfToken}
           targets={[edit.crmObject]} value={owner} change={selectOwner} disabled={busy} />}
         compact={edit.compact} parentTitle={edit.parentTitle} change={change} prepare={ensureDraft} ready={!!draft} available={available}
-        submit={() => save.mutate('submit')} discard={() => {
+        submit={() => writeDraft('submit')} discard={() => {
           if (!draft && !opening.current) close()
-          else save.mutate('discard')
+          else writeDraft('discard')
         }}
         priority={schema.fields.priority && localize('priority', schema.fields.priority)}
         render={(name, compact) => name === 'stage' ? columnChoice : visible && draft && <RecordInput dark={dark} csrfToken={csrfToken} name={name} mode="admin"
@@ -475,7 +485,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           field={localize(name, schema.fields[name])} row={visible} revision={draft.revision} taskPlacement={taskPlacement}
           candidateIds={name === 'assignee' ? eligible : undefined}
           onInvalid={(key, message) => setInvalid(old => ({ ...old, [key]: message }))} onChange={change} />}>
-        {bookingConflict || !!error && <Alert dark={dark} tone="error" title={problem(error)} description={issueText} />}
+        {bookingConflict || !!error && <Alert inline={edit.compact} dark={dark} tone="error" title={problem(error)} description={issueText} />}
       </QuickTaskForm>
     </FieldSet>
   }

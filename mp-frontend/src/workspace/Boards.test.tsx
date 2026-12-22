@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -43,9 +44,16 @@ function mount(View: typeof Board, handler: (body: object) => unknown, extra: Pa
   const fetcher = vi.fn(async (_: string, init: RequestInit) => Response.json(await handler(JSON.parse(String(init.body)))))
   vi.stubGlobal('fetch', fetcher)
   const open = vi.fn()
+  function InteractiveBoard() {
+    const [options, setOptions] = useState(extra.options)
+    return <View {...props} open={open} {...extra} options={options} updateSettings={extra.updateSettings && (patch => {
+      extra.updateSettings?.(patch)
+      setOptions(current => ({ ...current, ...patch }))
+    })} />
+  }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Asia/Colombo' }}>
-      <View {...props} open={open} {...extra} />
+      <InteractiveBoard />
     </PreferencesContext.Provider>
   </QueryClientProvider></I18nProvider>)
   return { fetcher, open }
@@ -123,8 +131,9 @@ it('clears field-specific settings when choosing an extensible catalog and saves
   await user.keyboard('{Escape}')
   await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
   expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
-    groupBy: 'channel', hidden: [], laneOrder: [], createInOptions: ['Online'],
+    groupBy: 'channel', hidden: [], laneOrder: [], createInOptions: [],
   }))
+  expect(updateSettings).toHaveBeenLastCalledWith({ groupBy: 'channel', createInOptions: ['Online'] })
   expect(updateSettings.mock.calls[0][0]).not.toHaveProperty('extra')
 })
 
@@ -345,7 +354,8 @@ it.each([true, false])('keeps the catalog marker on a neutral pipeline with colo
     { schema: model, fixedPipeline: true, options: { groupBy: 'phase', boardPipeline: '', colorColumns: columns } })
   const lane = await screen.findByRole('region', { name: 'New' })
   const [shown, suppressed] = within(lane).getAllByRole('article')
-  expect(shown).toHaveTextContent('New')
+  expect(shown).toHaveTextContent('Acme')
+  expect(shown).not.toHaveTextContent('New')
   expect(shown).not.toHaveTextContent(id.slice(0, 8))
   expect(shown).not.toHaveAttribute('style')
   expect(suppressed).not.toHaveTextContent('New')
@@ -368,7 +378,7 @@ it('uses catalog colors even with disabled legacy colors and a saved lane overri
   const lane = await screen.findByRole('region', { name: 'New' })
   expect(lane.style.borderTopColor).toBe('')
   expect(lane.querySelector<HTMLElement>('[data-lane-color]')?.style.backgroundColor).toBe('#19355A')
-  expect(within(lane).getByRole('article')).toHaveTextContent('New')
+  expect(within(lane).getByRole('article')).not.toHaveTextContent('New')
 })
 
 it('reorders only visible columns and retains hidden keys when moving a heading', async () => {

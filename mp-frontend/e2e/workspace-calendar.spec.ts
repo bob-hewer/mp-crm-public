@@ -300,7 +300,7 @@ test('a saved calendar keeps its filter, point mapping, period and option colors
   await expect(page.getByRole('button', { name: 'Planning', exact: true })).toHaveCount(0)
   await expect(tab).toHaveAttribute('aria-selected', 'true')
   await menu.click()
-  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
   const form = page.getByRole('dialog', { name: 'Calendar settings' })
   for (const [label, value] of [['Default view', 'Week'], ['End field', 'No end'], ['Event color field', 'Stage']]) {
     await form.getByRole('combobox', { name: label }).click()

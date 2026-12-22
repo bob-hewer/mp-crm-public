@@ -158,6 +158,9 @@ func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b pre
 			if b.Manual {
 				orderBoard(&plan, b.GroupBy, b.Columns[i].Value, out.BoardVersion)
 			}
+			// Each column and continuation needs the same visibility and
+			// inline editing hints as a live list, including member boards.
+			t.enableLiveRules(b.Object, &plan)
 			page, err := t.pageFromSelection(b.Object, q, plan)
 			if err != nil {
 				return err

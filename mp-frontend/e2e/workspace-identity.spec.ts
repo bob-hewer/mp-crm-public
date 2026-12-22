@@ -370,6 +370,7 @@ async function directories(page: Page, live = false) {
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {
       'recordOpening.Group': { table: { view: 'dialog' }, direct: { view: 'dialog' } },
+      'recordViews.User': { tabs: { table: { sort: [{ field: 'login', desc: true }] } } },
     } }, canManage: true, aclRevision: live ? Number(revision[0]) : undefined,
     personal: { revision: 1, values: { 'recordViews.User': { tabs: { [saved.id]: { mode: 'gallery' } } } } },
   } }))
@@ -493,8 +494,10 @@ test('temporary filters and sorting stay with their directory across tab changes
   await page.goto('/crm/User')
   const area = page.getByTestId('work-area')
   const header = area.getByRole('columnheader', { name: /name/i })
+  const login = area.getByRole('columnheader', { name: /login/i })
   const alex = area.getByRole('link', { name: 'Alex Doe' })
   await expect(alex).toBeVisible()
+  await expect(login).toHaveAttribute('aria-sort', 'descending')
   await header.getByRole('button', { name: /name$/i }).click()
   await expect(header).toHaveAttribute('aria-sort', 'ascending')
   await area.getByRole('button', { name: 'Only Jordan' }).click()
@@ -508,6 +511,10 @@ test('temporary filters and sorting stay with their directory across tab changes
   await expect(alex).toHaveCount(0)
   await area.getByRole('button', { name: 'Only Jordan' }).click()
   await expect(alex).toBeVisible()
+  expect(iam.requests.filter(request => request.url().endsWith('/workspace/preferences'))).toHaveLength(0)
+  await page.reload()
+  await expect(login).toHaveAttribute('aria-sort', 'descending')
+  await expect(header).not.toHaveAttribute('aria-sort')
 })
 
 test('directory row menus open the corresponding side card and return to that directory', async ({ page, iam }) => {

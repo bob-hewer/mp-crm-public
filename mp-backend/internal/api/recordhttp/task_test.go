@@ -178,3 +178,24 @@ func TestTaskQueryOptionalTotal(t *testing.T) {
 		}
 	}
 }
+
+func TestNamedBoardSort(t *testing.T) {
+	query := func(sort []any) tasks.Query {
+		t.Helper()
+		q, err := decodeTaskQuery(map[string]any{"scope": "all", "boardId": records.NewID(), "groupBy": "stage", "sort": sort})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	if q := query([]any{}); q.Sort == nil {
+		t.Fatal("explicit empty sort must not fall back to manual positions")
+	}
+	q := query([]any{map[string]any{"field": "name", "desc": true}})
+	if len(q.Sort) != 1 || q.Sort[0].Field != "name" || !q.Sort[0].Desc {
+		t.Fatal(q.Sort)
+	}
+	if _, err := decodeTaskQuery(map[string]any{"scope": "all", "sort": []any{}}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("ordinary task lists keep their position order", err)
+	}
+}

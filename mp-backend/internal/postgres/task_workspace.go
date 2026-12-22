@@ -173,7 +173,11 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		}
 		// Keep the workspace's offset contract while sharing the record
 		// reader's related field permissions and page byte budget.
-		if t.decisions["Task"].PermitsValue("read", metadata.ScopeAll, "position", "position") {
+		// Omitted order keeps the shared task positions. An explicitly
+		// empty automatic order uses the ordinary ascending ID tie breaker.
+		if q.Sort != nil {
+			query.Sort = q.Sort
+		} else if t.decisions["Task"].PermitsValue("read", metadata.ScopeAll, "position", "position") {
 			query.Sort = []records.QuerySort{{Field: "position"}}
 		}
 		if q.GroupBy != "" {

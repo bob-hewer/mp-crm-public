@@ -17,7 +17,7 @@ func taskEndpoints() []endpoint {
 	}
 }
 
-func taskSchemas() map[string]obj {
+func taskSchemas(recordQuery obj) map[string]obj {
 	id := obj{"type": "string", "format": "uuid"}
 	version := obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger}
 	object := func(props obj, required ...string) obj {
@@ -47,6 +47,8 @@ func taskSchemas() map[string]obj {
 		}, "items"),
 		"TaskContext": object(obj{"id": id, "version": version, "object": text, "recordId": id, "remove": obj{"type": "boolean"}}, "id", "version", "object", "recordId", "remove"),
 		"TaskQuery": object(obj{
+			"sort": obj{"allOf": []any{recordQuery["properties"].(obj)["sort"]},
+				"description": "Card order for boardId with groupBy. Omit for manual positions or pass [] for ascending record ID."},
 			"filter":        ref("QueryFilter"),
 			"search":        obj{"type": "string", "minLength": 1, "maxLength": 256, "description": "Case-insensitive substring of the readable task title. Whitespace alone is invalid."},
 			"fields":        obj{"type": "array", "items": text, "uniqueItems": true, "maxItems": 1000, "description": "Logical Task fields. Omit for all readable values, use [] for no direct values."},
