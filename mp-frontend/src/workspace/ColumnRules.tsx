@@ -1,15 +1,19 @@
 import { z } from 'zod'
 import { Conditions } from './BuilderConditions'
+import { ColumnProcesses } from './ColumnProcesses'
+import { columnAutomations } from './workflow-model'
 import { usePipelineLabels } from './pipeline-labels'
 import type { Schema } from './schema'
 
 const conditions = z.array(z.record(z.string(), z.json())).optional()
-export const columnRules = z.object({ entry: conditions, exit: conditions })
+export const columnRules = z.object({
+  entry: conditions, exit: conditions, entryAutomations: columnAutomations, exitAutomations: columnAutomations,
+})
 export type ColumnRules = z.infer<typeof columnRules>
 
 export function canConfigureColumns(schema: Schema) {
   const policy = schema.kanban
-  return !!policy?.manage && (policy.entryConditions || policy.exitConditions)
+  return !!policy?.manage && (policy.entryConditions || policy.exitConditions || policy.entryAutomations || policy.exitAutomations)
 }
 
 export function ColumnConditions({ dark, csrfToken, schema, value, change }: {
@@ -20,5 +24,8 @@ export function ColumnConditions({ dark, csrfToken, schema, value, change }: {
   return <>{(['entry', 'exit'] as const).map(key =>
     (key === 'entry' ? policy?.entryConditions ?? true : policy?.exitConditions) &&
     <Conditions dark={dark} schema={schema} csrfToken={csrfToken} key={key} label={t(key)} value={value[key]}
-      change={conditions => change({ ...value, [key]: conditions })} />)}</>
+      change={conditions => change({ ...value, [key]: conditions })} />)}
+    {schema && (policy?.entryAutomations || policy?.exitAutomations) && <ColumnProcesses dark={dark} object={schema.object}
+      entry={!!policy.entryAutomations} exit={!!policy.exitAutomations} value={value} change={change} />}
+  </>
 }

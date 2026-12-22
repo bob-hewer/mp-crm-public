@@ -6,7 +6,7 @@ A process describes a task on one object. A button, an API request or a trigger 
 
 An administrator or authorized human delegate edits a draft with `GET` and `PUT /api/web/admin/workflows/{key}`. Use an ASCII lowercase letter followed by up to 62 letters or digits for process keys, node names and parameters. Browser mutations require a trusted origin and CSRF header.
 
-`GET /api/web/admin/workflows` lists drafts in key order within the caller’s [editor access](#editing-and-running-in-the-browser). Each item reports the key, draft revision, label, object, configured scope, placements, optional button settings and active version number. The separate `publishedLabel`, `publishedObject`, `publishedScope` and `pipeline` describe the active version. Pipeline and subprocess selectors use these values so an unfinished edit cannot redirect a launch. Supply the returned `nextCursor` as `cursor` to continue after the last key. The default `limit` is 50 and the allowed range is 1 through 200.
+`GET /api/web/admin/workflows` lists drafts in key order within the caller’s [editor access](#editing-and-running-in-the-browser). Each item reports the key, draft revision, label, object, configured scope, placements, optional button settings and active version number. The separate `publishedLabel`, `publishedObject`, `publishedScope`, `pipeline` and [`beforeSave`](#column-automations) describe the active version. Pipeline and subprocess selectors use these values so an unfinished edit cannot redirect a launch. Supply the returned `nextCursor` as `cursor` to continue after the last key. The default `limit` is 50 and the allowed range is 1 through 200.
 
 For example, given a `Note` object with a writable text field `name`, create the [addNote action](#named-actions). To subscribe a process to that action, send the following body to `PUT /api/web/admin/workflows/createNote`.
 
@@ -44,7 +44,7 @@ In the editor, **Unpublish** stops future starts. The first edit by a user with 
 
 The graph editor shows one publication indicator, a dot on **Publish**. A tooltip and a screen reader description explain the state. A green dot requires a clean draft with its own revision active. Yellow indicates pending publication, including an inactive draft or a newer draft alongside a resumed version. A failed validation turns the dot red and selects the affected step or trigger. The description includes the reason. Editing clears this result. A conflict or connection error is reported separately from validation. The server remains authoritative for accepted runs and the version pinned to each one.
 
-An administrator can delete a process after confirmation. `DELETE /api/web/admin/workflows/{key}` requires both the draft `revision` and the current `published` version in its JSON body. A first publication can change the active version without changing the revision, so the repository locks the draft and checks both. A stale selection returns HTTP 409. Pipeline hooks, references in other drafts including nested loops and parallel branches, and dependencies reachable from live publications also block deletion with HTTP 409 and `record_in_use`.
+An administrator can delete a process after confirmation. `DELETE /api/web/admin/workflows/{key}` requires both the draft `revision` and the current `published` version in its JSON body. A first publication can change the active version without changing the revision, so the repository locks the draft and checks both. A stale selection returns HTTP 409. Column bindings including suspended directions, pipeline hooks, references in other drafts including nested loops and parallel branches, and dependencies reachable from live publications also block deletion with HTTP 409 and `record_in_use`.
 
 Deletion hides the draft and stops new direct starts, including pending date triggers. The key stays reserved. Published versions, pinned subprocesses, ongoing runs and their history remain available for execution and audit. A reference found only in an old publication does not prevent deletion.
 
@@ -231,6 +231,21 @@ The [subscriber](../../mp-backend/internal/postgres/workflow_triggers.go) checks
 * `trigger.dateField` schedules a record-scoped occurrence on creation, restoration or a change to the selected date or datetime. A date means midnight in the selected IANA zone, defaulting to UTC. A datetime is already an instant. `offsetSeconds` can shift execution by up to 31,536,000 seconds either way. Clearing or changing the field or deleting the record retires the prior pending occurrence. Publication itself does not scan historical records.
 * An object schedule runs under the publisher. Use five cron fields with `trigger.cron` and `trigger.zone`, or supply an RFC 3339 `startAt` for a single execution. An optional `intervalSeconds` between 60 and 31,536,000 repeats from that start. A durable job carries the version and due instant. It creates a run and schedules any next occurrence in one transaction. Missed occurrences can be processed after a restart.
 * Automatic triggers cannot require missing user inputs. `suppressTriggers:true` suppresses further record and pipeline starts from the process's own writes. The cause identifies the triggering change or run. Automation depth, including child calls, is limited to eight levels.
+
+### Column automations
+
+Use [column settings](GO_PRESENTATION.md#column-conditions) to select published record workflows for the same object with `trigger.pipeline` enabled. The [picker](../../mp-frontend/src/workspace/ColumnProcesses.tsx) uses the active version even while a newer draft is being edited. A direction accepts up to 30 distinct process keys.
+
+```json
+{"entryAutomations":[{"key":"prepareOrder","phase":"before"},{"key":"sendConfirmation","phase":"after"}]}
+```
+
+The [writer](../../mp-backend/internal/postgres/kanban_automations.go) resolves the current publication and the actual source and destination once per change. `context.from` and `context.to` carry enum keys, pipeline stage keys or task column IDs. An absent side is an empty string. The initial column counts as an entry. A reorder within a column and a change to unrelated fields do not select a binding.
+
+* **Before saving** uses the common [preparation contract](../../mp-backend/internal/core/workflows/preparation.go). The catalog advertises `beforeSave` for a single update of the same object with `context.id` and `context.version`, optionally followed by an empty end. A task move, a change to a guarded grouping field, pipeline selector or stage, a separate command, a wait, compensation and external effects are ineligible. The command resolves its bindings on a private graph. On creation the pending version is zero. Assignments replace submitted values before the ordinary writer checks codecs, permissions, field rules, relations and column requirements. The record and prepared fields share one version. Preview repeats the preparation without starting a run.
+* **After saving** enqueues the pinned publication with the final record version through the normal journal subscriber. A worker can observe the job only after commit. Any failed validation, enqueue failure or rollback discards the entire change. If a publication is missing or has become incompatible, update the binding or republish the process before retrying.
+
+Bindings are considered on exit, on the transition and on entry. The first occurrence of a process in a phase supplies its context. Opposite phases for the same process in one change conflict. A matching record event does not repeat a preparation or enqueue a second run. A retry using the same [idempotency key](INTEGRATIONS.md#discovery-and-requests) returns the accepted response. Existing pipeline transition `hooks` use the after phase independently of [column switches](../../mp-backend/README.md#environment-variables).
 
 ### Workflow assignments
 

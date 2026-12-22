@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/document"
@@ -10,22 +11,37 @@ import (
 	"mpcrm/internal/core/metadata"
 )
 
+var workflowName = regexp.MustCompile("^[a-z][A-Za-z0-9]{0,62}$")
+
+func ValidWorkflowName(key string) bool { return workflowName.MatchString(key) }
+
+type WorkflowBinding struct {
+	Key   string `json:"key"`
+	Phase string `json:"phase"`
+}
+
 // ColumnRules stores each direction independently. The editor can omit
 // disabled properties on a patch without removing their saved definitions.
 type ColumnRules struct {
-	Entry json.RawMessage `json:"entry,omitempty"`
-	Exit  json.RawMessage `json:"exit,omitempty"`
+	EntryAutomations json.RawMessage `json:"entryAutomations,omitempty"`
+	ExitAutomations  json.RawMessage `json:"exitAutomations,omitempty"`
+	Entry            json.RawMessage `json:"entry,omitempty"`
+	Exit             json.RawMessage `json:"exit,omitempty"`
 }
 
 // KanbanCapabilities is the effective policy of the running installation.
 // Manage is projected per browser session and never accepted in a command.
 type KanbanCapabilities struct {
-	EntryConditions bool `json:"entryConditions"`
-	ExitConditions  bool `json:"exitConditions"`
-	Manage          bool `json:"manage"`
+	EntryAutomations bool `json:"entryAutomations"`
+	ExitAutomations  bool `json:"exitAutomations"`
+	EntryConditions  bool `json:"entryConditions"`
+	ExitConditions   bool `json:"exitConditions"`
+	Manage           bool `json:"manage"`
 }
 
-func DefaultKanban() KanbanCapabilities { return KanbanCapabilities{EntryConditions: true} }
+func DefaultKanban() KanbanCapabilities {
+	return KanbanCapabilities{EntryConditions: true, EntryAutomations: true}
+}
 
 // WorkflowFields supplements the card schema only in a graph editor.
 type WorkflowFields struct {

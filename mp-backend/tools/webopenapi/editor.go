@@ -101,11 +101,15 @@ func extendEditorSchemas(s map[string]obj) {
 	s["PreviewDefinitions"] = object(obj{"catalogOptions": ref("CatalogOptionEdits"), "revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
 	boolean := obj{"type": "boolean"}
 	s["RecordSchema"]["properties"].(obj)["kanban"] = object(obj{
-		"entryConditions": boolean, "exitConditions": boolean, "manage": boolean,
-	}, "entryConditions", "exitConditions", "manage")
+		"entryConditions": boolean, "exitConditions": boolean, "entryAutomations": boolean, "exitAutomations": boolean, "manage": boolean,
+	}, "entryConditions", "exitConditions", "entryAutomations", "exitAutomations", "manage")
 	conditions := obj{"type": "array", "items": ref("QueryFilter"), "maxItems": 100}
-	s["TaskColumnRules"] = obj{"type": "object", "properties": obj{"entry": conditions, "exit": conditions}, "additionalProperties": false,
-		"description": "TaskStage administrator settings for enabled conditions on Task. Omit unchanged properties. An empty list clears one property."}
+	bindings := obj{"type": "array", "maxItems": 30, "items": object(obj{
+		"key":   obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,62}$"},
+		"phase": obj{"enum": []string{"before", "after"}},
+	}, "key", "phase")}
+	s["TaskColumnRules"] = obj{"type": "object", "properties": obj{"entry": conditions, "exit": conditions, "entryAutomations": bindings, "exitAutomations": bindings}, "additionalProperties": false,
+		"description": "TaskStage administrator settings for enabled conditions and workflow bindings on Task. Omit unchanged properties. An empty list clears one property."}
 	for _, name := range []string{"CreateRecord", "UpdateRecord", "Record"} {
 		s[name]["properties"].(obj)["columnRules"] = ref("TaskColumnRules")
 	}

@@ -369,6 +369,8 @@ func browserSchemas() map[string]obj {
 					"allOf": []obj{
 						whenSetting("WORKFLOW_HTTP_ORIGINS", obj{"description": "Comma-separated public HTTPS origins. Empty disables direct workflow requests."}),
 						whenSetting("HTTP_TRUSTED_PROXY", obj{"description": "Immediate login proxy hostname or IP. Send the request through that proxy. Empty selects the direct peer."}),
+						whenSetting("MP_KANBAN_IN_AUTO", obj{"enum": []string{"true", "false"}}),
+						whenSetting("MP_KANBAN_OUT_AUTO", obj{"enum": []string{"true", "false"}}),
 						whenSetting("MP_KANBAN_IN_COND", obj{"enum": []string{"true", "false"}}),
 						whenSetting("MP_KANBAN_OUT_COND", obj{"enum": []string{"true", "false"}}),
 						whenSetting("SESSION_SLIDING_EXPIRATION", obj{"enum": []string{"true", "false"}}),

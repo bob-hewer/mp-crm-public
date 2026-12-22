@@ -192,6 +192,8 @@
   "environment.METADATA_DIR": "Directory for custom metadata. The operator must prepare compatible metadata before startup.",
   "environment.SESSION_TTL_MINUTES": "Lifetime of newly issued sessions.",
   "environment.SESSION_IDLE_MINUTES": "Reserved inactivity threshold. It does not lock or expire sessions.",
+  "environment.MP_KANBAN_IN_AUTO": "Run automations on column entry and record creation. Defaults to true.",
+  "environment.MP_KANBAN_OUT_AUTO": "Run automations on column exit. Defaults to false.",
   "environment.MP_KANBAN_IN_COND": "Check entry conditions on creation and column changes. Defaults to true.",
   "environment.MP_KANBAN_OUT_COND": "Check exit conditions on column changes. Set true to keep enforcing earlier rules. Defaults to false.",
   "environment.invalid_boolean": "Enter true or false.",

@@ -17,7 +17,7 @@ function withRules(definition: Definition, field: string, key: string, rules: Co
   const columns = readColumns(definition)
   const index = columns.findIndex(item => item.field === field && item.key === key)
   let column = columns[index] ?? { field, key }
-  for (const side of ['entry', 'exit'] as const) {
+  for (const side of ['entry', 'exit', 'entryAutomations', 'exitAutomations'] as const) {
     column = withSetting(column, side, rules[side])
   }
   if (Object.keys(column).length > 2) columns[index < 0 ? columns.length : index] = column

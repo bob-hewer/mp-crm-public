@@ -80,6 +80,8 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
         const columnRules = configure && rules ? {
           ...schema.kanban?.entryConditions && { entry: rules.entry ?? [] },
           ...schema.kanban?.exitConditions && { exit: rules.exit ?? [] },
+          ...schema.kanban?.entryAutomations && { entryAutomations: rules.entryAutomations ?? [] },
+          ...schema.kanban?.exitAutomations && { exitAutomations: rules.exitAutomations ?? [] },
         } : undefined
         const values = { name: name.trim(), ...(!row || stageOutcome(row) !== outcome) && { outcome },
           ...color && color !== row?.values.color && { color } }

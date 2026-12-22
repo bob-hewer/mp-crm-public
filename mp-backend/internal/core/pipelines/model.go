@@ -121,7 +121,7 @@ type definition struct {
 // Compile runs before schema publication and again when preparing a record
 // model. The same catalog and settings supply both the graph and its guards.
 func Compile(c *metadata.Catalog, defs metadata.Definitions) (map[string]*Model, error) {
-	return CompileFor(c, defs, records.KanbanCapabilities{EntryConditions: true, ExitConditions: true})
+	return CompileFor(c, defs, records.KanbanCapabilities{EntryConditions: true, ExitConditions: true, EntryAutomations: true, ExitAutomations: true})
 }
 
 // CompileFor binds only enabled predicates in the runtime model. The

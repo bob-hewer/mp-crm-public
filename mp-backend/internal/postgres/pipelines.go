@@ -322,12 +322,5 @@ func (g *recordGraph) finishPipelines() error {
 			}
 		}
 	}
-	if e := g.transition; e != nil {
-		for _, process := range e.Hooks {
-			if err := t.requestPipelineWorkflow(process, g.root, e.From, e.To); err != nil {
-				return err
-			}
-		}
-	}
 	return nil
 }

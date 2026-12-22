@@ -1,5 +1,11 @@
 package metadata
 
+func columnAutomations() SettingShape {
+	return keyedArrayShape(objectShape(members{
+		"key": {Kind: "text", MinLength: 1, MaxLength: 63}, "phase": choiceShape("before", "after"),
+	}, "key", "phase"), 1, 30, "key")
+}
+
 // The manager validates the wire shape. Binding stages, conditions, permissions
 // and effect operands against the complete catalog belongs to core/pipelines.
 func pipelineShape() SettingShape {
@@ -10,6 +16,7 @@ func pipelineShape() SettingShape {
 	predicate := arrayShape(SettingShape{Kind: "document"}, 1, 100)
 	stage := objectShape(members{
 		"key": key, "kind": choiceShape("start", "normal", "success", "failure"),
+		"entryAutomations": columnAutomations(), "exitAutomations": columnAutomations(),
 		"entry": predicate, "exit": predicate, "required": fields, "wip": limit, "perAssignee": limit,
 	}, "key", "kind")
 	effect := objectShape(members{

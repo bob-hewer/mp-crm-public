@@ -245,15 +245,21 @@ const linkWorkflowEvents = `, linked AS (
 
 func (t *recordTx) triggerWorkflows(batch []*pendingChange, defs map[string][]process) ([]workflowLink, error) {
 	var links []workflowLink
-	if len(defs) == 0 {
-		return nil, nil
-	}
 	// The journal appends this same sorted batch. Keep definition order
 	// within each record and the event start ahead of a date occurrence.
 	for _, e := range batch {
+		// Only the finalized command reaches this boundary. Pipeline previews,
+		// cancelled mutations and failed validation leave no job to consume.
+		for _, hook := range e.columnWorkflows {
+			if hook.phase == "after" {
+				if _, err := t.beginProcess(hook.process, hook.frame, launch{Cause: "pipeline:" + t.workflowCause, Depth: t.workflowDepth}); err != nil {
+					return nil, err
+				}
+			}
+		}
 		for _, d := range defs[e.Object] {
 			var event bool
-			if !slices.Contains(e.pipelineStarts, d.Key) {
+			if !slices.ContainsFunc(e.columnWorkflows, func(hook columnWorkflow) bool { return hook.process.Key == d.Key }) {
 				var err error
 				event, err = t.matchesWorkflowEvent(e, d.Trigger)
 				if err != nil {

@@ -254,7 +254,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	draftSummary := object(obj{"key": key, "label": text, "object": text, "revision": ref("RecordVersion"), "published": revision,
 		"previousVersion": ref("RecordVersion"), "previousWebhook": flag,
 		"publishedLabel": text, "publishedObject": text, "pipeline": flag, "scope": enum("object", "record", "selection"),
-		"hasPublishedInputs": flag, "publishedScope": enum("object", "record", "selection"), "button": ref("WorkflowButton"),
+		"beforeSave": flag, "hasPublishedInputs": flag, "publishedScope": enum("object", "record", "selection"), "button": ref("WorkflowButton"),
 		"webhook": flag, "publishedWebhook": flag, "combined": flag,
 		"actionKey": key, "publishedAction": flag, "previousAction": flag,
 		"placements": obj{"type": "array", "items": enum("button", "api"), "uniqueItems": true}},

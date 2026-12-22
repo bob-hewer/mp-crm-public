@@ -525,7 +525,7 @@ func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, o
 		if err != nil {
 			return err
 		}
-		if object == "TaskStage" && p.KeyID == "" && t.decisions[object].Admin && (t.kanban.EntryConditions || t.kanban.ExitConditions) {
+		if object == "TaskStage" && p.KeyID == "" && t.decisions[object].Admin && (t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.EntryAutomations || t.kanban.ExitAutomations) {
 			rules, err := t.readTaskColumnRules([]string{id}, []string{id})
 			if err != nil {
 				return err

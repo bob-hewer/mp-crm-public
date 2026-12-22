@@ -50,3 +50,59 @@ func TestInstallationKanbanConditionsAcrossRestart(t *testing.T) {
 	check(true)
 	f.browser.call("PATCH", path+"/"+row.ID, f.csrf, move, 200, nil)
 }
+
+func TestInstallationKanbanAutomationsAcrossRestart(t *testing.T) {
+	const entry, exit = "MP_KANBAN_IN_AUTO", "MP_KANBAN_OUT_AUTO"
+	t.Setenv(entry, "true")
+	t.Setenv(exit, "false")
+	f := settingsServer(t)
+	const manager = "/api/web/admin/metadata"
+	const path = "/api/web/records/Proposal"
+	var catalog struct{ Revision string }
+	f.browser.call("GET", manager, "", nil, 200, &catalog)
+	body := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"Proposal":{"fields":{"phase":{"type":"enum","settings":{"options":["new","won"]}}},"settings":{"kanbanColumns":[{"field":"phase","key":"new","entryAutomations":[{"key":"mark","phase":"before"}],"exitAutomations":[{"key":"mark","phase":"before"}]}]}}}}`, catalog.Revision))
+	f.browser.call("POST", manager+"/preview", f.csrf, body, 200, nil)
+	f.browser.call("POST", manager, f.csrf, body, 200, nil)
+	const workflow = "/api/web/admin/workflows/mark"
+	definition := []byte(`{"revision":0,"definition":{"label":"Mark","object":"Proposal","scope":"record","trigger":{"pipeline":true},"start":"mark","nodes":{"mark":{"kind":"command","commands":[{"op":"update","object":"Proposal","id":{"ref":"context.id"},"version":{"ref":"context.version"},"values":{"name":{"ref":"context.to"}}}]}}}}`)
+	f.browser.call("PUT", workflow, f.csrf, definition, 200, nil)
+	f.browser.call("POST", workflow+"/publish", f.csrf, []byte(`{"revision":1,"published":0,"active":true}`), 200, nil)
+	check := func(in bool) string {
+		t.Helper()
+		var view records.RecordSchema
+		tag := f.browser.call("GET", path+"/schema", "", nil, 200, &view).Get("ETag")
+		if view.Kanban == nil || view.Kanban.EntryAutomations != in || view.Kanban.ExitAutomations == in || !view.Kanban.EntryConditions || view.Kanban.ExitConditions {
+			t.Fatal("stale or coupled switches", view.Kanban)
+		}
+		return tag
+	}
+	before := check(true)
+	var row records.Row
+	f.browser.call("POST", path, f.csrf, []byte(`{"values":{"name":"Draft","phase":"new"}}`), 201, &row)
+	if row.Values["name"] != "new" || row.Version != 1 {
+		t.Fatal("creation", row)
+	}
+	move := func(version int, phase, want string) {
+		t.Helper()
+		body := []byte(fmt.Sprintf(`{"version":%d,"values":{"name":"Draft","phase":%q}}`, version, phase))
+		f.browser.call("PATCH", path+"/"+row.ID, f.csrf, body, 200, &row)
+		if row.Values["name"] != want || row.Version != int64(version+1) {
+			t.Fatal("move", phase, row)
+		}
+	}
+	move(1, "won", "Draft")
+	var attempt struct{ Revision string }
+	f.change(map[string]string{entry: "false", exit: "true"}, 202, &attempt)
+	f.waitForState("ready")
+	f.revision = strconv.Quote(attempt.Revision)
+	if check(false) == before {
+		t.Fatal("automation settings reused editor tag")
+	}
+	move(2, "new", "Draft")
+	f.reboot()
+	check(false)
+	move(3, "won", "won")
+	f.reset(entry, exit)
+	check(true)
+	move(4, "new", "new")
+}

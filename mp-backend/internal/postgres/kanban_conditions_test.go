@@ -219,7 +219,8 @@ func TestKanbanTaskStageRules(t *testing.T) {
 
 func TestKanbanBrowserAndIntegration(t *testing.T) {
 	ctx := t.Context()
-	repo, _, p := aclRecordFixture(t, pipelineFiles(orderColumns))
+	columns := strings.Replace(orderColumns, `"kanbanColumns":[`, `"kanbanColumns":[{"field":"status","key":"paid","entryAutomations":[{"key":"prepare","phase":"before"}]},`, 1)
+	repo, pool, p := aclRecordFixture(t, pipelineFiles(columns))
 	ordinary := discussionMember(t, repo, p, "kanban-member@example.org")
 	r := repo.RecordRepository
 	type values = map[string]any
@@ -230,10 +231,13 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 	grant("Deal", "read", "create")
 	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Studio"})
 	stage := fCreate(t, r, p, "TaskStage", map[string]any{"name": "Review", "boardId": board.ID})
+	f := workflowFixture{T: t, RecordRepository: r, pool: pool, admin: p}
+	f.publish("prepare", prepareDeal)
+	f.publish("onTask", `{"label":"Notify","object":"Task","scope":"record","trigger":{"pipeline":true},"start":"done","nodes":{"done":{"kind":"end"}}}`)
 	h := &recordhttp.Handler{Repository: r, Snapshot: r.snapshot}
 	path := "/records/TaskStage/" + stage.ID
 	route, _ := recordhttp.Match(path)
-	rules := `{"version":1,"values":{"name":"Review"},"columnRules":{"entry":[{"field":"name","op":"eq","value":"Reviewed"}]}}`
+	rules := `{"version":1,"values":{"name":"Review"},"columnRules":{"entryAutomations":[{"key":"onTask","phase":"after"}],"entry":[{"field":"name","op":"eq","value":"Reviewed"}]}}`
 	save := func(actor iam.Principal, body string) error {
 		req := httptest.NewRequestWithContext(ctx, "PATCH", path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -283,6 +287,13 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 		t.Fatal("exposed editor capabilities via v1")
 	}
 	call("PATCH", path, rules, 400)
+	if strings.Contains(call("GET", path, "", 200), "onTask") {
+		t.Fatal("exposed task automation via v1")
+	}
+	paid := call("POST", "/records/Deal", `{"values":{"name":"Paid","status":"paid"}}`, 201)
+	if !strings.Contains(paid, `"amount":10`) {
+		t.Fatal("v1 skipped entry preparation", paid)
+	}
 	call("POST", "/records/Deal", `{"values":{"name":"Pending","status":"waiting","amount":0}}`, 400)
 	call("POST", "/records/Deal", `{"values":{"name":"Pending","status":"waiting","amount":10}}`, 201)
 }
