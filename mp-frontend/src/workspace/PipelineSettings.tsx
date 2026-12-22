@@ -195,8 +195,9 @@ function Editor({ graph, ...props }: PipelineProps & { graph: Graph }) {
       </Tabs.Panel>
       <Tabs.Panel value="transitions">
         <ul className="divide-y divide-divider rounded-lg border border-divider bg-surface">
-          {graph.transitions.map(({ from, to }, i) => <li className="flex flex-wrap items-center justify-between p-1" key={i}>
+          {graph.transitions.map(({ from, to, disabled }, i) => <li className="flex flex-wrap items-center justify-between p-1" key={i}>
             <ButtonControl appearance={action} label={name(from) + ' → ' + name(to)} leading={<IconArrowRight />} onClick={() => edge(i)} />
+            {disabled && <span className="px-2 text-sm text-muted">{t('disabledEdge')}</span>}
             {final(from) && <span className="px-2 text-sm text-muted">{t('reopen')}</span>}
           </li>)}
         </ul>

@@ -4,12 +4,12 @@ import { usePipelineLabels } from './pipeline-labels'
 import type { Schema } from './schema'
 
 const conditions = z.array(z.record(z.string(), z.json())).optional()
-export const columnRules = z.object({ entry: conditions, exit: conditions })
+export const columnRules = z.object({ entry: conditions, exit: conditions, disabledTargets: z.string().array().optional() })
 export type ColumnRules = z.infer<typeof columnRules>
 
 export function canConfigureColumns(schema: Schema) {
   const policy = schema.kanban
-  return !!policy?.manage && (policy.entryConditions || policy.exitConditions)
+  return !!policy?.manage && !!(policy.entryConditions || policy.exitConditions || policy.transitions)
 }
 
 export function ColumnConditions({ dark, csrfToken, schema, value, change }: {

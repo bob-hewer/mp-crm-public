@@ -123,6 +123,7 @@ Rows marked **Installation operator only** are read-only. Select the environment
 | `SESSION_SLIDING_EXPIRATION` | `true` (default) or `false`. A sliding session renews from its latest activity. A fixed session expires relative to issuance. |
 | `MP_KANBAN_IN_COND` | Optional boolean, `true` by default. Checks [entry conditions](../docs/architecture/GO_PRESENTATION.md#column-conditions) on creation and every arrival at a value or stage. Set `false` to hide and suspend them. |
 | `MP_KANBAN_OUT_COND` | Optional boolean, `false` by default. Set `true` to show and check exit conditions on leaving a value or stage, including existing pipeline rules. |
+| `MP_KANBAN_TRANS` | Optional boolean, `false` by default. Set `true` to edit and enforce [allowed transitions](../docs/architecture/GO_PRESENTATION.md#allowed-transitions) on single-select and task boards. Set `false` to suspend these restrictions while keeping the configuration. Pipeline transitions and task constraints always apply. |
 | `HTTP_ENABLED` | Native Go daemon HTTP switch, defaults to false. The Compose server sets it to true |
 | `HTTP_TRUSTED_ORIGIN` | Optional exact public origin for browser mutations, for example `https://crm.example.com` behind TLS termination. Defaults to HTTP with `MP_CRM_HOST` and `HTTP_PORT`. Replacing or resetting this value in CRM requires [administrator sign-in](../docs/OPERATIONS.md#browser-access-and-proxies) when the effective origin changes. |
 | `HTTP_TRUSTED_PROXY` | Optional immediate proxy allowed to supply a verified client IP. The native default is the direct peer and Compose uses Caddy. See [proxy configuration](../docs/architecture/AUTHENTICATION.md#client-address-behind-a-proxy). |
@@ -133,7 +134,7 @@ Rows marked **Installation operator only** are read-only. Select the environment
 
 For example, adding just `SESSION_SLIDING_EXPIRATION=false` uses the default one-day lifetime measured from sign-in. Existing sessions keep the policy under which they were issued. See [session storage and renewal](../docs/ARCHITECTURE.md#durable-browser-sessions) for minute rounding and cache recovery.
 
-**Upgrading an installation with pipeline exit conditions.** To continue enforcing saved exits from the first write, supply `MP_KANBAN_OUT_COND=true` in the server environment before starting the upgraded server. Both switches accept only lowercase `true` and `false`. They also appear in the installation settings and take effect after the checked restart. Re-enabling a direction restores the saved conditions without editing the graph. No value is required in Compose or the environment template.
+**Upgrading an installation with pipeline exit conditions.** To continue enforcing saved exits from the first write, supply `MP_KANBAN_OUT_COND=true` in the server environment before starting the upgraded server. The Kanban switches accept only lowercase `true` and `false`. They also appear in the installation settings and take effect after the checked restart. Re-enabling a direction restores the saved conditions without editing the graph. No value is required in Compose or the environment template.
 
 #### Compose settings
 

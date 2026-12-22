@@ -15,12 +15,13 @@ import (
 type ColumnPlan map[string]map[string]map[string]ColumnConditions
 
 type ColumnConditions struct {
+	DisabledTargets        map[string]bool
 	Entry, Exit            *Predicate
 	Required, ExitRequired []string
 }
 
 func (rules ColumnConditions) Empty() bool {
-	return rules.Entry == nil && rules.Exit == nil && len(rules.Required)+len(rules.ExitRequired) == 0
+	return len(rules.DisabledTargets) == 0 && rules.Entry == nil && rules.Exit == nil && len(rules.Required)+len(rules.ExitRequired) == 0
 }
 
 func ValidateRequired(c *metadata.Catalog, object string, fields []string) error {
@@ -37,6 +38,19 @@ func ValidateRequired(c *metadata.Catalog, object string, fields []string) error
 
 func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, policy records.KanbanCapabilities) (ColumnConditions, error) {
 	var result ColumnConditions
+	if policy.Transitions && source.DisabledTargets != nil {
+		var targets []string
+		if err := json.Unmarshal(source.DisabledTargets, &targets); err != nil || targets == nil || len(targets) > 1000 {
+			return ColumnConditions{}, records.ErrInvalid
+		}
+		result.DisabledTargets = make(map[string]bool, len(targets))
+		for _, target := range targets {
+			if target == "" || result.DisabledTargets[target] {
+				return ColumnConditions{}, records.ErrInvalid
+			}
+			result.DisabledTargets[target] = true
+		}
+	}
 	for _, item := range []struct {
 		enabled bool
 		raw     json.RawMessage
@@ -78,7 +92,7 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 
 func CompileColumns(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (ColumnPlan, error) {
 	result := ColumnPlan{}
-	if !policy.EntryConditions && !policy.ExitConditions && !policy.EntryRequired && !policy.ExitRequired {
+	if !policy.Transitions && !policy.EntryConditions && !policy.ExitConditions && !policy.EntryRequired && !policy.ExitRequired {
 		return result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
@@ -127,6 +141,14 @@ func compileColumns(c *metadata.Catalog, object string, def metadata.Object, pol
 		conditions, err := BindColumn(c, object, col.ColumnRules, policy)
 		if err != nil {
 			return nil, err
+		}
+		for target := range conditions.DisabledTargets {
+			if target == col.Key {
+				return nil, records.ErrInvalid
+			}
+			if _, err := records.DecodeDraftValues(c, access.Principal{}, records.Ref{Object: object}, map[string]any{col.Field: target}, false); err != nil {
+				return nil, err
+			}
 		}
 		fields[col.Field][col.Key] = conditions
 	}

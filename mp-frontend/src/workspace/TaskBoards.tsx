@@ -32,6 +32,7 @@ import type { WeekStart } from './task-lists'
 import { automaticSlot, boardCardFields, boardFields, boardPreset, boardSort, boardTerms, insertedLane, lanes, type ColumnSide, type Criteria, type Lane } from './board-model'
 import { combineFilter } from './filter-model'
 import { maxBoardLanes, useRecordImage, type ViewSettings } from './record-view-settings'
+import { useFieldTransitions } from './ColumnTransitions'
 import { BoardSettings, hiddenLanes, reorderedLanes } from './BoardSettings'
 import { colorPlan, type ColorView } from './record-colors'
 import { laneAppearance } from './RecordColors'
@@ -289,6 +290,7 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   const related = useRelatedFields(schema, selected)
   const image = useRecordImage(schema, true)
   const groupBy = grouping ?? (setup?.custom ? 'stage' : 'status')
+  const routes = useFieldTransitions(props, groupBy === 'status' && !setup?.loading ? groupBy : '')
   const { shown: extra, projection: cardFields } = boardCardFields(related.schema, groupBy, selected)
   // The backlog belongs to the list, but its records have no board.
   const freeSchema = taskFieldSchema(related.schema, taskFieldContext(scope))
@@ -474,7 +476,8 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
       ...laneAppearance(stage),
       records: byColumn.get(stage.value) ?? [],
       quickEntry: entry(stage.value, stagePreset(stage)),
-      actions: <ColumnMenu dark={dark} label={stage.label} commands={busy || !setup ? [] : setup.menu(sourceIndex, occupied, inserted)} />,
+      actions: <ColumnMenu dark={dark} label={stage.label} commands={busy ? [] :
+        [...setup?.menu(sourceIndex, occupied, inserted) ?? [], ...routes.menu(stage.value)]} />,
     })
   })
   for (const lane of columns) {
@@ -545,6 +548,7 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   const name = (row: RecordRow) => field(row, 'name') || t('record')
   return <>
     {settings}
+    {routes.dialog}
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
     {failure}
     {transfer.feedback}

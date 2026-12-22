@@ -1186,20 +1186,21 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
     } })
     if (req.url().endsWith('/preview')) {
       preview = req.postData()!
-      expect(req.postDataJSON()).toEqual({ revision, objects: { Deal: { ...definition, settings: {
-        kanbanColumns: [{ field: 'phase', key: 'new', exit, entry: [{ field: 'name', op: 'eq', value: 'Ready' }] }],
+      expect(req.postDataJSON()).toEqual({ revision: model, objects: { Deal: { ...definition, settings: {
+        kanbanColumns: [{ field: 'phase', key: 'new', exit, entry: [{ field: 'name', op: 'eq', value: 'Ready' }],
+          ...model === candidate && { disabledTargets: ['won'] } }],
       } } } })
-      return route.fulfill({ json: { revision, candidate, objects: [item] } })
+      return route.fulfill({ json: { revision: model, candidate: model === revision ? candidate : 'c'.repeat(64), objects: [item] } })
     }
     expect(req.postData()).toBe(preview)
     definition = req.postDataJSON().objects.Deal
-    model = candidate
+    model = model === revision ? candidate : 'c'.repeat(64)
     return route.fulfill({ json: { revision: model } })
   })
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: model, items: [object] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', titleField: 'name', revision: model, maxHops: 2,
-    kanban: { entryConditions: true, exitConditions: model === candidate, manage: true },
+    kanban: { entryConditions: true, exitConditions: model !== revision, transitions: model !== revision, manage: true },
     fields: { ...fields, phase: { ...fields.phase, update: true, settings: { label: 'Stage', optionSource, options: choices } } },
   } }))
   await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
@@ -1208,6 +1209,7 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
   const open = async (tab: string) => {
     await page.getByRole('tab', { name: tab, exact: true }).click()
     await page.getByRole('button', { name: 'Column settings · New' }).click()
+    if (model === revision) await expect(page.getByRole('menuitem', { name: 'Allowed transitions' })).toHaveCount(0)
     await page.getByRole('menuitem', { name: 'Column settings' }).click()
     await expect(page.getByText('Entry conditions')).toBeVisible()
   }
@@ -1225,6 +1227,23 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
   await open('My board')
   await expect(page.getByText('Exit conditions')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Edit condition' })).toHaveCount(2)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  const directions = async () => {
+    await page.getByRole('button', { name: 'Column settings · New' }).click()
+    await page.getByRole('menuitem', { name: 'Allowed transitions' }).hover()
+  }
+  await directions()
+  const won = page.getByRole('menuitemcheckbox', { name: 'Won' })
+  await expect(won).toBeChecked()
+  await won.click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.reload()
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  await directions()
+  await expect(won).not.toBeChecked()
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Lost' })).toBeChecked()
 })
 
 test('ordinary Kanban tabs remember their own single-select grouping beside a fixed pipeline', async ({ page }) => {
@@ -1918,7 +1937,7 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
 })
 
-async function openColorBoard(page: Page, initial: 'imported' | 'published') {
+async function openColorBoard(page: Page, initial: 'imported' | 'published', reopen?: { from: string; to: string }) {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   let modelRevision = initial === 'published' ? revision : candidate
   const colors = ['#FBEAAC', '#19355A', '#C17C52']
@@ -1971,7 +1990,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
   } }))
   const graph = { field: 'phase', wip: 8,
     stages: [{ key: 'new', kind: 'start', exit: [{ field: 'name', op: 'eq', value: 'Legacy exit' }] }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
-    transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }] }
+    transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }, ...reopen ? [reopen] : []] }
   const source = { settings: { label: 'Deals', pipeline: graph }, fields: { phase: { type: 'enum',
     settings: { optionSource: phase.settings.optionSource } } } }
   const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
@@ -2000,6 +2019,11 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
     }
     if (req.url().endsWith('/preview')) {
       reviewed = req.postData()
+      if (reopen) {
+        expect(req.postDataJSON()).toEqual({ revision: modelRevision, objects: { Deal: { ...source, settings: { ...source.settings,
+          pipeline: { ...graph, transitions: [...graph.transitions.slice(0, 2), { ...reopen, ...modelRevision === revision && { disabled: true } }] } } } } })
+        return route.fulfill({ json: { revision: modelRevision, candidate: modelRevision === revision ? candidate : revision, objects: [item] } })
+      }
       if (req.postDataJSON().catalogOptions) {
         const added = req.postDataJSON().catalogOptions[savedId].find((item: { key: string }) => item.key === 'review')
         if (added) {
@@ -2021,6 +2045,11 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
     }
     expect(req.postData()).toBe(reviewed)
     published = true
+    if (reopen) {
+      graph.transitions = req.postDataJSON().objects.Deal.settings.pipeline.transitions
+      modelRevision = modelRevision === revision ? candidate : revision
+      return route.fulfill({ json: { revision: modelRevision } })
+    }
     if (req.postDataJSON().catalogOptions) {
       catalog.options = req.postDataJSON().catalogOptions[savedId]
       graph.stages = req.postDataJSON().objects.Deal.settings.pipeline.stages
@@ -2044,6 +2073,40 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
   await expect(first.locator('h2 button [data-lane-color]')).toBeVisible()
   return { state, primary, board, lane, first, marker, isPublished: () => published }
 }
+
+test('pipeline directions restore the full reopening route and keep the last arrival path', async ({ page }) => {
+  const reopen = { from: 'won', to: 'new', required: ['name'], roles: [savedId], hooks: ['restart'],
+    effects: [{ field: 'name', kind: 'set', value: 'Reopened' }] }
+  const { lane, board, state } = await openColorBoard(page, 'published', reopen)
+  const menu = async (name: string) => {
+    await lane(name).getByRole('button', { name: 'Column settings · ' + name }).click()
+    await page.getByRole('menuitem', { name: 'Allowed transitions' }).hover()
+  }
+  const item = (name: string) => page.getByRole('menuitemcheckbox', { name, exact: true })
+  for (const enabled of [true, false]) {
+    await menu('Won')
+    await expect(item('New')).toHaveAttribute('aria-checked', String(enabled))
+    await expect(item('Lost')).toHaveCount(0)
+    await expect(item('Won')).toHaveCount(0)
+    await item('New').click()
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
+    await page.getByRole('button', { name: 'Publish', exact: true }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.reload()
+    await board.click()
+  }
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  await expect(page.getByRole('button', { name: 'Won → New', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New → Lost', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add transition' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await menu('New')
+  await item('Lost').click()
+  await expect(page.getByText('Every stage must be reachable from the start without reopening a card.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Preview', exact: true })).toBeDisabled()
+  expect(state.personal.revision).toBe(5)
+})
 
 test('a reviewed board limit follows its source across reopening and reload without writing the view', async ({ page }) => {
   const { state, board, isPublished } = await openColorBoard(page, 'imported')
@@ -2221,7 +2284,9 @@ test('colors the permanent pipeline board, keeps its scope fixed and previews a 
   await board.click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
   await first.getByRole('button', { name: 'Column settings · New' }).click()
-  await expect(page.getByRole('menuitem', { name: /Hide column|Configure|Column WIP limits/ })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: /Hide column|^Configure$|Column WIP limits/ })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Configure stage', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Allowed transitions', exact: true })).toBeVisible()
   await page.getByRole('menuitem', { name: 'Column settings' }).click()
   await expect(page.getByRole('heading', { name: 'Column WIP limits' })).toBeVisible()
   await page.getByRole('textbox', { name: 'Work in progress limit' }).fill('4')

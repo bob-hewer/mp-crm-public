@@ -103,6 +103,44 @@ func TestAdminMetadataObjectDeletionPreview(t *testing.T) {
 	}
 }
 
+func TestKanbanRoutesRequireAdministrator(t *testing.T) {
+	const fields = `"fields":{"status":{"type":"enum","settings":{"options":["open","completed"]}}}`
+	const columns = `"kanbanColumns":[{"field":"status","key":"open","disabledTargets":["completed"]}]`
+	catalog, err := metadata.LoadChanges(resources.Factory(), nil, map[string]json.RawMessage{
+		"Deal": json.RawMessage(`{` + fields + `,"settings":{` + columns + `}}`),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, admin := range []bool{false, true} {
+		h := NewRouter(origin, Providers{
+			Sessions: new(testIAM), Metadata: &previewMetadata{current: catalog},
+			CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) { return true, nil },
+			IsAdministrator:   func(context.Context, iam.Principal) (bool, error) { return admin, nil },
+		})
+		cookie := h.cookie(sessionCookie, "").Name + "=signed-in"
+		for _, tc := range []struct {
+			change    string
+			adminOnly bool
+		}{
+			{`"Task":{"settings":{` + columns + `}}`, true},
+			{`"Deal":{` + fields + `}`, true},
+			{`"Deal":{` + fields + `,"settings":{"kanbanColumns":[{"field":"status","key":"completed","disabledTargets":["open"]}]}}`, true},
+			{`"Deal":{` + fields + `,"settings":{"label":"Order","kanbanColumns":[{"key":"open","field":"status","disabledTargets":["completed"]}]}}`, false},
+		} {
+			body := fmt.Sprintf(`{"revision":%q,"objects":{%s}}`, catalog.Digest(), tc.change)
+			w := call(h, "POST", adminPath+"/preview", body, "Cookie", cookie, "Origin", origin, "X-CSRF-Token", "session-csrf", "Content-Type", "application/json")
+			want := 200
+			if tc.adminOnly && !admin {
+				want = 403
+			}
+			if w.Code != want {
+				t.Fatalf("admin=%v change=%s status=%d want=%d", admin, tc.change, w.Code, want)
+			}
+		}
+	}
+}
+
 func TestAdminMetadataGETAndSingleExplicitSave(t *testing.T) {
 	service := new(metadataSpy)
 	var grants int
