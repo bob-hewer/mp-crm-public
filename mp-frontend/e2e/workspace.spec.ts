@@ -7,7 +7,7 @@ import {
   actions, columnWorkspace, expectColumns, fields, id, orderCardModes, schema, scrollAndPaint, steps, setupWorkspace, workspaceRoutes,
 } from './workspace-fixture'
 
-setupWorkspace()
+const currentOrder = setupWorkspace()
 
 const twoColumnViewport = { width: 1800, height: 950 }
 
@@ -2577,6 +2577,7 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
 })
 
 test('transition input stays editable after failed preview and cancel is a separate action', async ({ page }) => {
+  currentOrder().values.name = ''
   await page.setViewportSize(twoColumnViewport)
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     ...schema, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new',
@@ -2585,12 +2586,17 @@ test('transition input stays editable after failed preview and cancel is a separ
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   await card.getByRole('button', { name: 'Expand' }).click()
+  const preview = page.waitForResponse('**/api/web/records/Order/' + id + '/transition-preview')
   await card.getByRole('button', { name: 'review', exact: true }).click()
+  expect((await preview).request().postDataJSON()).toEqual({ version: 1, modelRevision: 'r', to: 'review', values: {} })
   const dialog = page.getByRole('dialog')
   const input = dialog.locator('[data-field-usage=admin] input')
+  await expect(dialog.getByRole('button', { name: 'Move' })).toBeDisabled()
   await input.fill('Blocked')
   await dialog.getByRole('button', { name: 'Move' }).click()
   await expect(dialog.locator('[data-field-help=issue]')).toBeVisible()
+  await expect(card.locator('[aria-current=step]')).toHaveText('new')
+  await expect(input).toBeEditable()
   await expect(input).toHaveValue('Blocked')
   await input.fill('Allowed')
   await dialog.getByRole('button', { name: 'Move' }).click()

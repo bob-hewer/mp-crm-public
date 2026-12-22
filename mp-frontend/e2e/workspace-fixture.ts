@@ -32,11 +32,13 @@ export const schema = {
 }
 
 export function setupWorkspace() {
+  let order: Awaited<ReturnType<typeof workspaceRoutes>>
   test.beforeEach(async ({ page, iam }) => {
     iam.state = 'authenticated'
     iam.canManageTheme = true
-    await workspaceRoutes(page)
+    order = await workspaceRoutes(page)
   })
+  return () => order
 }
 
 export async function orderCardModes(page: Page, settings: CardSettings) {
@@ -140,13 +142,16 @@ export async function workspaceRoutes(page: Page) {
         row.version++
         for (const [ws, selection] of sockets) frame(ws, selection)
         return send(row)
-      case 'POST /' + id + '/transition-preview':
+      case 'POST /' + id + '/transition-preview': {
         expect(req.headers()['idempotency-key']).toBeUndefined()
-        if (req.postDataJSON().values.name === 'Blocked') return route.fulfill({ status: 400, json: {
-          error: 'invalid', issues: [{ field: 'name', code: 'required' }],
+        const body = req.postDataJSON()
+        const values = { ...row.values, ...body.values, stage: body.to }
+        if (body.to === 'review' && (!values.name || values.name === 'Blocked')) return route.fulfill({ status: 400, json: {
+          error: 'validation_failed', issues: [{ object: 'Order', id, field: 'name', code: values.name ? 'invalid_when' : 'required' }],
         } })
-        preview = req.postDataJSON()
-        return send(row)
+        preview = body
+        return send({ id, version: row.version + 1, values })
+      }
       case 'POST /' + id + '/transition':
         expect(req.headers()['idempotency-key']).toBeTruthy()
         expect(req.postDataJSON()).toEqual(preview)
@@ -163,6 +168,7 @@ export async function workspaceRoutes(page: Page) {
       default: return route.fallback()
     }
   })
+  return row
 }
 
 export async function columnWorkspace(page: Page, defaults = {}, personal = {}) {
