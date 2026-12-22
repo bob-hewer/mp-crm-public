@@ -2170,10 +2170,10 @@ it('reorders only visible rows without losing personal positions outside the cur
   expect(mergeVisibleOrder(['a', 'a', 'c'], ['c', 'a'])).toEqual(['c', 'a'])
 })
 
-it('keeps a remembered filtered tab blocked after a reload if its definition loses field access', async () => {
-  const storage = workspaceStorage('filtered-views')
+it.each(['selected', 'default'])('blocks a %s filtered tab after a reload if it loses field access', async mode => {
+  const storage = workspaceStorage('filtered-views-' + mode)
   let views: object = { ...data, items: [{ ...personal, filter: { field: 'name', op: 'eq', value: 'First' } }],
-    preferences: { version: 1, favorites: [] } }
+    preferences: { version: 1, favorites: [], defaultId: mode === 'default' ? personal.id : undefined } }
   vi.stubGlobal('fetch', async (url: string) => Response.json(url.endsWith('/views') ? views : { items: [] }))
   const mount = () => render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <WorkspaceStorageContext value={storage}>
@@ -2182,7 +2182,7 @@ it('keeps a remembered filtered tab blocked after a reload if its definition los
     </WorkspaceStorageContext>
   </QueryClientProvider></I18nProvider>)
   const firstVisit = mount()
-  await userEvent.click(await screen.findByRole('tab', { name: 'Mine' }))
+  if (mode === 'selected') await userEvent.click(await screen.findByRole('tab', { name: 'Mine' }))
   expect(await screen.findByRole('button', { name: 'View filter' })).toBeVisible()
   firstVisit.unmount()
   views = { ...data, items: [], preferences: { version: 1, favorites: [] } }

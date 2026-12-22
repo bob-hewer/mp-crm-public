@@ -212,8 +212,13 @@ function RecordViews(props: Props & {
   const currentTab = (key: string) => key === 'pipeline:' && primaryKey ? key + primaryKey : key
   const storage = useWorkspaceStorage()
   const viewKey = 'records.' + schema.object + '.view'
+  const availableTab = (key: string) => automatic.has(currentTab(key)) || saved.has(key)
+  const lastFiltered = () => storage.read(viewKey + '.filtered', z.string())
   const [remembered, setActive] = useWorkspaceState(viewKey,
-    z.string().refine(key => automatic.has(currentTab(key)) || saved.has(key) || storage.read(viewKey + '.filtered', z.string()) === key), () => {
+    z.string().refine(key => availableTab(key) || lastFiltered() === key), () => {
+      // A server default can open without ever writing a local selection.
+      const previous = lastFiltered()
+      if (previous && !availableTab(previous)) return previous
       if (defaultId && saved.has(defaultId)) return defaultId
       const initial = savedMode('table')
       return [...automatic].find(([, tab]) => tab.mode === initial)?.[0] ?? 'table'
