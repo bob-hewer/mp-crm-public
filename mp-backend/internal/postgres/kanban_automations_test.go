@@ -111,8 +111,8 @@ func TestKanbanTaskAutomations(t *testing.T) {
 	r, p := f.RecordRepository, f.admin
 	type values = map[string]any
 	board := fCreate(t, r, p, "TaskBoard", values{"name": "Team"})
-	first := fCreate(t, r, p, "TaskStage", values{"name": "Start", "boardId": board.ID})
-	review := fCreate(t, r, p, "TaskStage", values{"name": "Review", "boardId": board.ID})
+	first := fCreate(t, r, p, "TaskStage", values{"name": "Start", "boardId": board.ID, "position": 10})
+	review := fCreate(t, r, p, "TaskStage", values{"name": "Review", "boardId": board.ID, "position": 20})
 	f.publish("prepare", strings.NewReplacer(`"Deal"`, `"Task"`, `"amount":{"literal":10}`, `"name":{"literal":"Prepared"}`).Replace(prepareDeal))
 	f.publish("notify", `{"label":"Notify","object":"Task","scope":"record","trigger":{"pipeline":true},"start":"done","nodes":{"done":{"kind":"end"}}}`)
 	policy := records.KanbanCapabilities{EntryAutomations: true, ExitAutomations: true}
@@ -166,6 +166,27 @@ func TestKanbanTaskAutomations(t *testing.T) {
 	update(all, edit.Values, "Prepared", 1)
 	update(all, values{"name": "Reviewed"}, "Reviewed", 1)
 	update(all, values{"stageId": first.ID}, "Reviewed", 2)
+	update(all, edit.Values, "Prepared", 2)
+	graph, err := records.NewGraph(all.snapshot(), "Task", row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlink := func(stage string, version int64, launches int) {
+		t.Helper()
+		if err := graph.EditMembership(graph.Root().Ref(), "stage", records.Ref{Object: "TaskStage", ID: stage}, false); err != nil {
+			t.Fatal(err)
+		}
+		got, err := all.WriteGraph(ctx, p, graph)
+		if err != nil || got[graph.Root().Ref()].Version != version {
+			t.Fatal("unlink", got, err)
+		}
+		page, err := all.WorkflowRuns(ctx, p, "notify", "", 10)
+		if err != nil || len(page.Items) != launches {
+			t.Fatal("exit launches", page, err)
+		}
+	}
+	unlink(first.ID, row.Version, 2)
+	unlink(review.ID, row.Version+1, 3)
 	f.drain()
 }
 

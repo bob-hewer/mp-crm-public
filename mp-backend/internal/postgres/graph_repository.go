@@ -127,7 +127,8 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 		}
 	}
 	root := graph.Root().Ref()
-	if _, err := g.planGraphNodes(graph); err != nil {
+	graph, err := g.planGraphNodes(graph)
+	if err != nil {
 		return nil, err
 	}
 	edits := graph.MembershipEdits()
@@ -236,7 +237,11 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) (*records.Graph, erro
 			return nil, err
 		}
 	}
-	graph, err := t.taskPlacements(graph)
+	graph, err := g.resolveTaskUnlinks(graph)
+	if err != nil {
+		return nil, err
+	}
+	graph, err = t.taskPlacements(graph)
 	if err != nil {
 		return nil, err
 	}

@@ -473,3 +473,50 @@ func TestKanbanDisabledQueries(t *testing.T) {
 		}
 	}
 }
+
+func TestKanbanTaskUnlink(t *testing.T) {
+	ctx := t.Context()
+	base, pool, p := recordFixture(t, nil)
+	db := &Service{sessionPool: pool}
+	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, ExitConditions: true})
+	r := db.Records(base.snapshot)
+	type values = map[string]any
+	board := fCreate(t, r, p, "TaskBoard", values{"name": "Board"})
+	first := fCreate(t, r, p, "TaskStage", values{"name": "First", "boardId": board.ID, "position": 10})
+	second := fCreate(t, r, p, "TaskStage", values{"name": "Second", "boardId": board.ID, "position": 20})
+	card := fCreate(t, r, p, "Task", values{"name": "Blocked", "boardId": board.ID, "stageId": second.ID})
+	condition := json.RawMessage(`[{"field":"name","op":"eq","value":"Ready"}]`)
+	setRules := func(stage records.Row, rules records.ColumnRules) {
+		t.Helper()
+		if _, err := r.Update(ctx, p, "TaskStage", stage.ID, records.Change{Version: stage.Version, Values: values{}, ColumnRules: &rules}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRules(first, records.ColumnRules{Entry: condition})
+	unlink := func(field, object, id string, version int64) (records.Row, error) {
+		return r.ChangeLink(ctx, p, "Task", card.ID, field, records.Ref{Object: object, ID: id}, false, version)
+	}
+	reject := func(field, object, id, code string) {
+		t.Helper()
+		_, err := unlink(field, object, id, card.Version)
+		if issues := records.ValidationIssues(err); len(issues) == 0 || issues[0].Code != code {
+			t.Fatalf("unlink %s should enforce %s, got %v %v", field, code, issues, err)
+		}
+	}
+	reject("stage", "TaskStage", second.ID, "kanban_entry")
+	setRules(second, records.ColumnRules{Exit: condition})
+	reject("stage", "TaskStage", second.ID, "kanban_exit")
+	reject("board", "TaskBoard", board.ID, "kanban_exit")
+	if got, err := unlink("stage", "TaskStage", first.ID, card.Version); err != nil || got.Version != card.Version || got.Values["stageId"] != second.ID {
+		t.Fatal("different target must not move the task", got, err)
+	}
+	if _, err := r.Update(ctx, p, "Task", card.ID, records.Change{Version: card.Version, Values: values{"name": "Ready"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unlink("stage", "TaskStage", second.ID, card.Version); !errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal("stale version", err)
+	}
+	if got, err := unlink("board", "TaskBoard", board.ID, card.Version+1); err != nil || got.Values["boardId"] != nil || got.Values["stageId"] != nil {
+		t.Fatal("leaving the board must clear its explicit stage", got, err)
+	}
+}
