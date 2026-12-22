@@ -494,3 +494,35 @@ it('only resolves a context tag offered by the current filter and validates type
   expect(encode({ ...quantity, tagInputs: [{ fx: true, text: '{$value.42}' }] }))
     .toEqual({ field: 'quantity', op: 'oneOf', value: [42] })
 })
+
+it('keeps an inaccessible related task condition opaque without displaying its stored identity', async () => {
+  const apply = vi.fn()
+  const id = 'b41bf64c-0f43-4164-a065-5c305b100257'
+  const value = { field: 'subtasks', op: 'exists', args: [{ field: 'board', op: 'has', value: id }] }
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider i18n={createI18n(['en'])}>
+    <Filter schema={{ ...schema, object: 'Task' }} dark={false} csrfToken="test" value={value} taskColumn={{}}
+      onClose={vi.fn()} onApply={apply} />
+  </I18nProvider></QueryClientProvider>)
+  expect(screen.queryByText(new RegExp(id))).toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Check task' })).toBeNull()
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenCalledWith(value)
+})
+
+it('keeps a negated subtask group together while editing its fields in a task column condition', async () => {
+  const apply = vi.fn()
+  const tasks = { ...schema, object: 'Task', fields: {
+    ...schema.fields, subtasks: { ...field('subtasksIds', 'json', ['has']), relation: 'many', multiple: true, targets: ['Task'] },
+  } }
+  const filter = (value: number) => ({ op: 'not', args: [{ op: 'exists', field: 'subtasks', args: [
+    { op: 'and', args: [{ ...first, value }, { field: 'published', op: 'eq', value: true }] },
+  ] }] })
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider i18n={createI18n(['en'])}>
+    <Filter schema={tasks} dark={false} csrfToken="test" value={filter(1)} taskColumn={{}}
+      onClose={vi.fn()} onApply={apply} />
+  </I18nProvider></QueryClientProvider>)
+  expect(screen.getByRole('combobox', { name: 'Check task' })).toHaveTextContent('No matching subtask')
+  edit('7')
+  await userEvent.click(button('Apply'))
+  expect(apply).toHaveBeenCalledWith(filter(7))
+})

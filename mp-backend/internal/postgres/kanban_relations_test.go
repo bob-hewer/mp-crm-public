@@ -2,10 +2,19 @@ package postgres
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
+	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/api/v1"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
+	"mpcrm/internal/iam"
 )
 
 func TestKanbanSubtaskAcrossBoards(t *testing.T) {
@@ -15,6 +24,16 @@ func TestKanbanSubtaskAcrossBoards(t *testing.T) {
 	add := func(object string, fields values) records.Row {
 		t.Helper()
 		return fCreate(t, r, p, object, fields)
+	}
+	model, err := r.RecordSchema(ctx, p, "Task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, target := range map[string]string{"parentTask": "Task", "subtasks": "Task", "board": "TaskBoard", "stage": "TaskStage"} {
+		field := model.Fields[key]
+		if !slices.Contains(field.Targets, target) || !slices.ContainsFunc(field.Attributes, func(a records.AttributeDescription) bool { return slices.Contains(a.Operators, "has") }) {
+			t.Fatal("missing editor membership field", key, field)
+		}
 	}
 	list := add("TaskList", values{"name": "Publishing"})
 	editor := add("TaskBoard", values{"name": "Editorial", "listId": list.ID})
@@ -34,6 +53,7 @@ func TestKanbanSubtaskAcrossBoards(t *testing.T) {
 	if _, err := r.TaskPlan(ctx, p, []tasks.Edit{edit}, true); err != nil {
 		t.Fatal("no subtasks", err)
 	}
+	add("Task", values{"name": "Layout", "parentTaskId": parent.ID, "listId": list.ID, "boardId": editor.ID})
 	add("Task", values{"name": "Proofread", "parentTaskId": parent.ID, "listId": list.ID, "boardId": print.ID, "stageId": review.ID})
 	cover := add("Task", values{"name": "Cover", "parentTaskId": parent.ID, "listId": list.ID, "boardId": print.ID, "priority": "high"})
 	before, err := r.Get(ctx, p, "Task", parent.ID)
@@ -41,8 +61,24 @@ func TestKanbanSubtaskAcrossBoards(t *testing.T) {
 		t.Fatal(err)
 	}
 	edit.Version = before.Version
+	// The editor and production columns are on different boards. Each
+	// operand matches a child, but no child can match the pair.
+	split, err := r.Create(ctx, p, "TaskStage", records.Change{
+		Values: values{"name": "Check boards", "boardId": editor.ID},
+		ColumnRules: &records.ColumnRules{Entry: json.RawMessage(`[{"field":"subtasks","op":"exists","args":[{"op":"and","args":[
+            {"field":"board","op":"has","value":"` + editor.ID + `"},
+            {"field":"stage","op":"has","value":"` + review.ID + `"}
+        ]}]}]`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Update(ctx, p, "Task", parent.ID, records.Change{Version: before.Version, Values: values{"stageId": split.ID}})
+	if issues := records.ValidationIssues(err); len(issues) != 1 || issues[0].Code != "kanban_entry" {
+		t.Fatal("combined the board and column of different subtasks", issues, err)
+	}
 	if _, err := r.TaskPlan(ctx, p, []tasks.Edit{edit}, true); err != nil {
-		t.Fatal("the two subtasks must not satisfy a single filter together", err)
+		t.Fatal("the priority and column must belong to one subtask", err)
 	}
 	cover, err = r.Update(ctx, p, "Task", cover.ID, records.Change{Version: cover.Version, Values: values{"stageId": review.ID}})
 	if err != nil {
@@ -123,4 +159,92 @@ func TestKanbanParentEffectiveColumn(t *testing.T) {
 	if _, err := r.TaskPlan(ctx, p, []tasks.Edit{edit, {ID: parent.ID, Version: parent.Version, Values: values{"stageId": first}}}, false); err != nil {
 		t.Fatal("atomic return to the first column", err)
 	}
+}
+
+func TestKanbanRelatedTaskAccess(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, nil)
+	r := repo.RecordRepository
+	type values = map[string]any
+	accounts := repo.service.Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "Writer", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := fCreate(t, r, admin, "Role", values{"name": "Editor", "key": "editor", "users": []any{values{"id": api.SubjectID}}})
+	grant := relationGrants(t, repo, admin, role.ID)
+	grant("TaskBoard", "read", "relate")
+	grant("TaskStage", "read", "relate")
+	grant("Task", "read", "update", "create", "relate")
+	board := fCreate(t, r, admin, "TaskBoard", values{"name": "Posters"})
+	start := fCreate(t, r, admin, "TaskStage", values{"name": "Start", "boardId": board.ID})
+	gate := fCreate(t, r, admin, "TaskStage", values{"name": "Print", "boardId": board.ID})
+	path := "/records/TaskStage/" + gate.ID
+	route, _ := recordhttp.Match(path)
+	h := &recordhttp.Handler{Repository: r, Snapshot: r.snapshot}
+	body := `{"version":1,"values":{},"columnRules":{"entry":[{"op":"not","args":[{"field":"subtasks","op":"exists","args":[{"field":"priority","op":"eq","value":"high"}]}]}]}}`
+	req := httptest.NewRequestWithContext(ctx, "PATCH", path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if _, err := h.Execute(httptest.NewRecorder(), req, admin, route); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := r.Get(ctx, admin, "TaskStage", gate.ID); err != nil || saved.ColumnRules == nil || !strings.Contains(string(saved.ColumnRules.Entry), "subtasks") {
+		t.Fatal("reopen the predicate", saved, err)
+	}
+	parent := fCreate(t, r, api, "Task", values{"name": "Layout", "boardId": board.ID, "stageId": start.ID})
+	fCreate(t, r, api, "Task", values{"name": "Proof", "parentTaskId": parent.ID})
+	secret := fCreate(t, r, admin, "Task", values{"name": "Hidden draft", "parentTaskId": parent.ID, "priority": "high"})
+	parent, err = r.Get(ctx, admin, "Task", parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := tasks.Edit{ID: parent.ID, Version: parent.Version, Values: values{"stageId": gate.ID}}
+	router := v1.NewRecordRouter(accounts, h)
+	write := func(want int) string {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, "PATCH", "/records/Task/"+parent.ID, strings.NewReader(fmt.Sprintf(`{"version":%d,"values":{"stageId":%q}}`, parent.Version, gate.ID)))
+		req.Header.Set("Authorization", "Bearer "+key.Token)
+		req.Header.Set("Content-Type", "application/json")
+		reply := httptest.NewRecorder()
+		router.ServeHTTP(reply, req)
+		if reply.Code != want {
+			t.Fatal(want, reply.Code, reply.Body)
+		}
+		return reply.Body.String()
+	}
+	acl := records.ObjectACL{OwnerField: "createdBy", Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "own"},
+		{RoleID: role.ID, Action: "update", Scope: "own"},
+		{RoleID: role.ID, Action: "relate", Scope: "own"},
+	}}
+	for _, hidden := range []string{"", "parentTask", "priority", "subtasks"} {
+		if hidden != "" {
+			acl.Grants[0].Scope = "all"
+			acl.Grants[0].FieldAccess = map[string]metadata.AccessLevel{hidden: metadata.AccessNone}
+		}
+		if err := repo.publishACL(ctx, admin, "Task", acl); err != nil {
+			t.Fatal(err)
+		}
+		if page, err := r.TaskPlan(ctx, api, []tasks.Edit{edit}, true); !errors.Is(err, records.ErrForbidden) || len(records.ValidationIssues(err)) != 0 || len(page.Items) != 0 {
+			t.Fatal("private input exposed through preview", hidden, page, err)
+		}
+		reply := write(403)
+		for _, s := range []string{secret.ID, "Hidden draft", "subtasks", "priority", "kanban_entry"} {
+			if strings.Contains(reply, s) {
+				t.Fatal("private input exposed through API", hidden, reply)
+			}
+		}
+	}
+	grant("Task", "read", "update", "relate")
+	if body := write(400); !strings.Contains(body, "kanban_entry") || strings.Contains(body, secret.ID) || strings.Contains(body, "Hidden draft") {
+		t.Fatal("a reader sees only the reason for the refusal", body)
+	}
+	if _, err := r.Update(ctx, admin, "Task", secret.ID, records.Change{Version: secret.Version, Values: values{"priority": "normal"}}); err != nil {
+		t.Fatal(err)
+	}
+	write(200)
 }
