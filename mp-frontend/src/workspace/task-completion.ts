@@ -4,6 +4,7 @@ import { RecordRequestError, type RecordRow } from '../records'
 import { quiet, useSubject } from './runtime'
 import { fieldVisible, options, type Schema } from './schema'
 import { canPlanTaskField, editableTaskField, taskName, refreshTaskViews, taskPlan, type TaskEdit, type TaskGrant } from './task-model'
+import type { Transition } from './task-transition'
 
 export function allowsTaskStatus(schema: Schema, row: Pick<RecordRow, 'values' | 'ruleStates'>, status: string, viaStage = false) {
   // Moving between open columns does not restart a task already in progress.
@@ -41,27 +42,44 @@ type ToggleOptions = {
   conflict?: () => void
 }
 
-// Lists, boards and cards can show the same task at once.
-// Share the pending lock only. The last authorized projection remains
-// authoritative until the server accepts the change and publishes the row.
+type TaskMutation = Toggle | { id: string; target: Transition }
+
+function pendingStatus(change: TaskMutation) {
+  const { id } = change
+  if (!('target' in change)) return { id, version: change.version, status: change.review ? undefined : change.status }
+  const { row, status, changes } = change.target
+  const keepProgress = status === 'open' && row.values.status === 'in_progress' &&
+    changes.some(item => item.id === id && typeof item.values.stageId === 'string')
+  return { id, version: row.version, status: keepProgress ? 'in_progress' : status }
+}
+
+// Only project into displayed rows. Preview, authorization and apply still
+// use the original version. Dropping a failed mutation restores every view.
 export function useTaskLock() {
   const client = useQueryClient()
   const mutationKey = ['crm', 'task-toggle', useSubject()]
   const changes = useMutationState({
     filters: { mutationKey, status: 'pending' },
-    select: mutation => (mutation.state.variables as { id: string }).id,
+    select: mutation => pendingStatus(mutation.state.variables as TaskMutation),
   })
-  const pending = useMemo(() => new Set(changes), [changes])
+  const targets = useMemo(() => new Map(changes.map(change => [change.id, change])), [changes])
+  const pending = useMemo(() => new Set(targets.keys()), [targets])
+  function project<T extends Pick<RecordRow, 'id' | 'values' | 'ruleStates'> & { version?: number }>(row: T): T {
+    const change = targets.get(row.id)
+    if (!change?.status || change.version !== row.version || typeof row.values.status !== 'string' ||
+      row.ruleStates?.status?.visible === false || change.status === row.values.status) return row
+    return { ...row, values: { ...row.values, status: change.status } }
+  }
   function locked(id: string) {
     return pending.has(id) || client.isMutating({ mutationKey,
       predicate: mutation => (mutation.state.variables as { id: string }).id === id }) > 0
   }
-  return { mutationKey, pending, locked }
+  return { mutationKey, pending, locked, project }
 }
 
 export function useTaskToggle(options: ToggleOptions) {
   const client = useQueryClient()
-  const { mutationKey, pending, locked } = useTaskLock()
+  const { mutationKey, pending, locked, project } = useTaskLock()
   const [failure, setFailure] = useState<Toggle & { error: Error }>()
   const latest = useRef(options)
   useLayoutEffect(() => { latest.current = options })
@@ -116,7 +134,7 @@ export function useTaskToggle(options: ToggleOptions) {
       options.show({ object: 'Task', mode: 'complete', row, requireOutcome: true })
     } else command.mutate(target)
   }
-  return { pending, failure: failure && options.current(failure.id).row ? failure : undefined, toggle }
+  return { pending, project, failure: failure && options.current(failure.id).row ? failure : undefined, toggle }
 }
 
 export function taskLineCompletion(schema: Schema | undefined, row: RecordRow, grant: TaskGrant | undefined,

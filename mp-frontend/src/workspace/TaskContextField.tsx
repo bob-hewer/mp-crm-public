@@ -17,7 +17,7 @@ type Props = {
   | { multiple?: false; value: RelationRecord | null; change: (record: RelationRecord | null) => void }
 )
 
-// CRM tasks and quick entry use one owner. Ordinary tasks share the same
+// CRM tasks use one owner. Ordinary tasks share the same
 // polymorphic search and navigation with the collection of editable tags.
 export function TaskContextField(props: Props) {
   const { dark, csrfToken, targets, disabled, readOnly, required, caption, onOpen } = props

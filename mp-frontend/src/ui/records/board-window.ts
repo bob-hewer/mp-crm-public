@@ -15,7 +15,8 @@ export function useBoardWindow<T>(
     useAnimationFrameWithResizeObserver: true,
     count: records.length, getScrollElement: () => viewport.current,
     getItemKey: useCallback((index: number) => rowId(records[index]), [records, rowId]),
-    estimateSize: () => 100, gap: 8, overscan: 3,
+    // The first gap scrolls away so cards pass directly under the header.
+    estimateSize: () => 100, paddingStart: 8, gap: 8, overscan: 3,
     rangeExtractor: range => {
       const indices = defaultRangeExtractor(range)
       if (pinned >= 0 && !indices.includes(pinned)) return [...indices, pinned].sort((a, b) => a - b)
@@ -26,8 +27,7 @@ export function useBoardWindow<T>(
     initialRect: { width: 0, height: 1 },
     observeElementRect: (instance, notify) => observeElementRect(instance, rect => {
       if (!rect.height) return
-      // An inline retry can take more height than a title-only card.
-      // Keep the last loaded card visible if the user scrolled to the end.
+      // Keep the final card visible when the header expands at the end of a column.
       const element = instance.scrollElement
       const previous = instance.scrollRect?.height
       if (element && previous && previous > rect.height && element.scrollTop > 0 &&

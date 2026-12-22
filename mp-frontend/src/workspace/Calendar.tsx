@@ -1,7 +1,7 @@
 import type { PluginInput } from '@fullcalendar/react'
 import { IconSettings } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries } from '@tanstack/react-query'
-import { useContext, useState, type ReactNode } from 'react'
+import { useContext, useState, useTransition, type ReactNode } from 'react'
 import { z } from 'zod'
 import { useFieldDisplay } from './field-display'
 import { displayProjection, displayValues } from './display-path'
@@ -157,12 +157,14 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
     const body = calendarMove(source, { ...previous, id: previous.recordId }, range, timeZone)
     move.mutate({ body, idempotencyKey: crypto.randomUUID(), revert })
   }
+  const [retrying, startRetry] = useTransition()
   function retry() {
     move.reset()
-    void refresh()
-    for (const grant of rights) if (grant.isError) void grant.refetch()
+    startRetry(async () => {
+      await Promise.all([refresh(), ...rights.filter(grant => grant.isError).map(grant => grant.refetch())])
+    })
   }
-  return { records, reschedule, retry, error: rights.find(item => item.error)?.error ?? move.error }
+  return { records, reschedule, retry, retrying, error: rights.find(item => item.error)?.error ?? move.error }
 }
 
 export function WorkspaceCalendar({ dark, csrfToken, preferences, available, open, createAt, settings, update, failure, reload }: {
@@ -207,7 +209,7 @@ export function WorkspaceCalendar({ dark, csrfToken, preferences, available, ope
       <Alert dark={dark} tone="error" title={problem(error)} />
       <ButtonControl label={t('refresh')} appearance={input} onClick={moves.retry} />
     </div>}
-    {result.isFetching && <ShellLoading>{t('loading')}</ShellLoading>}
+    {(result.isLoading || result.isFetchingNextPage || moves.retrying) && <ShellLoading foreground>{t('loading')}</ShellLoading>}
     {result.hasNextPage && !result.isError && <ButtonControl label={t('loadEvents')} appearance={input}
       className="self-start" disabled={result.isFetching} onClick={() => void result.fetchNextPage()} />}
     <ShellCalendar key={settings.display?.period ?? initialDisplay.period} today={today} context={context} records={moves.records} onReschedule={moves.reschedule}
@@ -281,7 +283,7 @@ function ObjectCalendar({ dark, schema, csrfToken, open, source, options, calend
   return <>
     {result.hasNextPage && <ButtonControl label={t('loadEvents')} appearance={input} disabled={result.isFetching}
       className="self-start" onClick={() => void result.fetchNextPage()} />}
-    {result.isFetching && <ShellLoading>{t('loading')}</ShellLoading>}
+    {(result.isLoading || result.isFetchingNextPage || moves.retrying) && <ShellLoading foreground>{t('loading')}</ShellLoading>}
     {!!error && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={problem(error)} />
       <ButtonControl label={t('refresh')} appearance={input} onClick={moves.retry} />

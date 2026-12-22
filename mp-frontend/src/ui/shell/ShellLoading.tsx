@@ -1,5 +1,5 @@
-// Keep pending states available to assistive technology without displacing
-// content or flashing text during navigation and background refreshes.
-export function ShellLoading({ children }: { children: string }) {
-  return <span role="status" data-shell-loading="" className="sr-only">{children}</span>
+// Only the owner of a user action can start workspace progress. A local
+// loading state (for example a field fetching its choices) cannot extend it.
+export function ShellLoading({ children, foreground }: { children: string; foreground?: boolean }) {
+  return <span role="status" data-workspace-progress={foreground || undefined} className="sr-only">{children}</span>
 }

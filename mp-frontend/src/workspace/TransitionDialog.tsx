@@ -11,17 +11,22 @@ import { type Screen, useLabels } from './runtime'
 import type { FieldInfo } from './schema'
 import { RecordInput } from './RecordInput'
 
-export function TransitionFailure({ dark, error }: { dark: boolean; error: unknown }) {
+export function TransitionFailure({ dark, error, fallback, onClick }: {
+  dark: boolean; error: unknown; fallback?: string; onClick?: () => void
+}) {
   const { i18n, problem } = useLabels(dark)
   const { t } = usePipelineLabels(dark)
   if (!error) return null
-  const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const code = error instanceof RecordRequestError ? error.code : undefined
   const issues = error instanceof RecordRequestError ? error.issues : []
-  const title = code === 'PIPELINE_CAPACITY' ? t('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? t('stale') : problem(error)
+  const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const details = issues.map(issue => issue.code === 'pipeline_entry' ? t('entryFailed') :
-    issue.code === 'pipeline_exit' ? t('exitFailed') : describeIssue(issue, labels))
-  return <Alert tone="error" dark={dark} title={title}
+    issue.code === 'pipeline_exit' ? t('exitFailed') : issue.code === 'task_parent' ? t('taskParentFailed') :
+      describeIssue(issue, labels))
+  const taskFailure = issues.findIndex(issue => issue.code === 'task_parent' || issue.code === 'task_open_subtasks')
+  const title = code === 'PIPELINE_CAPACITY' ? t('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? t('stale') :
+    details[taskFailure] ?? fallback ?? problem(error)
+  return <Alert tone="error" dark={dark} title={title} onClick={onClick}
     description={details.filter(detail => detail !== title).join(' ')} />
 }
 

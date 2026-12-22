@@ -67,6 +67,8 @@ func validDisplaySetting(key string, value any) bool {
 		return displayStrings(value, 0, 1001, true, false)
 	case "createInOptions":
 		return displayStrings(value, 0, 1000, false, false)
+	case "quickEntryHidden":
+		return displayStrings(value, 0, 1001, false, false)
 	case "layout":
 		return displayChoice(value, "singleLine", "twoLines")
 	case "lines":
@@ -101,7 +103,7 @@ func validDisplaySetting(key string, value any) bool {
 		return true
 	case "listGroupBy", "listGroupSum", "parentField":
 		return value == nil || displayKey(value)
-	case "locked", "standaloneBoard", "colorColumns":
+	case "locked", "standaloneBoard", "colorColumns", "quickEntry":
 		_, ok := value.(bool)
 		return ok
 	case "groupBy":

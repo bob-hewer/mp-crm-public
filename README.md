@@ -82,7 +82,9 @@ The branch builds a full application image and a separate Linux backend preview.
 Run this command in an interactive terminal and follow the [installer prompts](deploy/INSTALL.md#interactive-installation).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh | bash
+curl -fsSL \
+  https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh \
+  | bash
 ```
 
 The production installer creates `data/` beside `compose.yaml`. For an existing installation with Docker volumes, follow the [one-time transfer procedure](deploy/INSTALL.md#move-existing-docker-volumes-into-data).

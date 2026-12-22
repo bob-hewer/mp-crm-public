@@ -1,5 +1,5 @@
 import { Field } from '@base-ui/react/field'
-import { IconArrowBackUp, IconFileUpload, IconFileX, IconMessages, IconPaperclip, IconPencil, IconSend, IconTextSize, IconTrash, IconX } from '@tabler/icons-react'
+import { IconArrowBackUp, IconArrowUp, IconFileUpload, IconFileX, IconMessages, IconPaperclip, IconPencil, IconTextSize, IconTrash, IconX } from '@tabler/icons-react'
 import { EditorContent, useEditor, type JSONContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { exitSuggestion } from '@tiptap/suggestion'
@@ -328,7 +328,7 @@ export function CardComments({ t, dark, date, people, messages, composer, onJump
             </Field.Root>}
             <ToggleControl label={t('formatting')} iconOnly leading={<IconTextSize />} appearance={action}
               onMouseDown={event => event.preventDefault()} pressed={format} onPressedChange={setFormat} disabled={busy} />
-            <ButtonControl type="submit" className="ms-auto" label={t('send')} iconOnly leading={<IconSend />}
+            <ButtonControl type="submit" className="ms-auto" label={t('send')} iconOnly leading={<IconArrowUp />}
               disabled={!canSend} loading={busy ? 'left' : undefined} appearance={{ ...action, variant: 'soft', tone: 'accent' }} />
           </div>
         </div>

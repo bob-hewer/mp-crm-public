@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react'
 import type { RecordRow } from '../records'
 import { RecordBoard } from '../ui/records/RecordBoard'
 import { dropPosition, type Lane } from './board-model'
+import { boardMove, projectMove } from './board-move'
 import type { Screen } from './runtime'
 import { allowsTaskStatus } from './task-completion'
 import { canPlanTaskField, type TaskRights } from './task-model'
@@ -32,9 +33,12 @@ export function TaskStatusBoard({ board, grants, groups, acl, boardVersion, save
         Object.keys(change.values).every(key => canPlanTaskField(schema, targetRow(current, target.inputs), grants.get(change.id), key))
     },
   })
+  const proposed = transition.proposed
+  const placement = proposed?.board?.acl === acl && proposed.board.position?.boardVersion === boardVersion
+    ? proposed.placement : undefined
   return <>
     {transition.feedback}
-    <RecordBoard {...board} pending={board.pending || transition.busy}
+    <RecordBoard {...board} columns={projectMove(board.columns, placement)} pending={board.pending || transition.busy}
       canMove={row => !transition.pending.has(row.id) && canPlanTaskField(schema, row, grants.get(row.id), 'status')}
       onMove={(row, column, slot) => {
         if (transition.busy || board.pending || board.readOnly) return
@@ -42,7 +46,8 @@ export function TaskStatusBoard({ board, grants, groups, acl, boardVersion, save
         if (!status) return
         if (row.values.status === status) return board.onMove(row, column, slot)
         const position = boardVersion ? dropPosition(boardVersion, row, column.records, slot) : undefined
-        transition.submit({ row, status, board: { acl, position }, changes: [{ id: row.id, version: row.version, values: { status } }] })
+        transition.submit({ row, status, board: { acl, position }, placement: boardMove(board.columns, row, column.id, slot),
+          changes: [{ id: row.id, version: row.version, values: { status } }] })
       }} />
   </>
 }

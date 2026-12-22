@@ -90,6 +90,7 @@ type TableProps<T extends object> = {
   label: string
   emptyLabel: ReactNode
   busy?: boolean
+  foreground?: boolean
   data: T[]
   columns: RecordColumns<T>
   rowId: (record: T) => string
@@ -117,7 +118,7 @@ type TableProps<T extends object> = {
 // The scroll viewport owns overflow at narrow widths. Only horizontal rules
 // separate rows, so a table can also span a card with its own outside frame.
 export function RecordTable<T extends object>({
-  label, emptyLabel, busy, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, cellRef, renderCell, editCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
+  label, emptyLabel, busy, foreground, data, columns, rowId, alignEnd, virtual: viewport, sort, onSortChange, onRowOpen, selectRow, selectAll, cellRef, renderCell, editCell, lineCount, editColumns, rowColor, footer, rowActions, pagination,
 }: TableProps<T>) {
   const rowClick = useRowClick()
   const [localSort, setSorting] = useState<SortingState>([])
@@ -240,7 +241,7 @@ export function RecordTable<T extends object>({
         if (current) track(current, current.x, current.y)
       } : undefined}
       onBlur={virtual ? () => view.setFocus(undefined) : undefined}>
-      <table aria-label={label} aria-busy={busy} aria-rowcount={virtual ? rowCount : undefined}
+      <table aria-label={label} aria-busy={busy} data-workspace-progress={foreground || undefined} aria-rowcount={virtual ? rowCount : undefined}
         aria-colcount={view.width ? leaves.length + leading : undefined}
         style={view.totalWidth !== undefined ? { width: view.totalWidth + inset } : undefined}
         className={`w-full min-w-full whitespace-nowrap bg-surface ${framed ? 'border-separate border-spacing-0' : 'border-y border-record-divider'} ${textClasses('body', 'sm')} ${view.width ? 'table-fixed' : ''}`}>

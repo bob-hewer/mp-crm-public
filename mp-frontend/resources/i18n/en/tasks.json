@@ -27,6 +27,7 @@
   "tasks.expandAll": "Expand all",
   "tasks.collapseAll": "Collapse all",
   "tasks.quick": "Add task",
+  "tasks.quickEntry": "Quick entry",
   "tasks.untitled": "Untitled task",
   "tasks.quickPrompt": "What would you like to do?",
   "tasks.quickDates": "Schedule",

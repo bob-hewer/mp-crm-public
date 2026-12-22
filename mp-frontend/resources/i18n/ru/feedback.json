@@ -1,4 +1,5 @@
 {
+  "task_open_subtasks": "Есть незакрытые подзадачи.",
   "fileChooseOne": "Выберите файл",
   "fileChooseMany": "Выберите файлы",
   "fileDragOne": "или перетащите его сюда",

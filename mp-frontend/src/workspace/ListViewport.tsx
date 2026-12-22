@@ -2,7 +2,6 @@ import { useEffectEvent, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { RecordRequestError } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
-import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { ListPosition } from './local-search'
 import { useLabels } from './runtime'
 
@@ -63,7 +62,6 @@ export function ListViewport({ dark, pages, more, loading, error, scroll, criter
   }, [ready, pages])
   return <div ref={viewport} data-list-scroll="" className="min-h-0 flex-1 overflow-auto">
     <div ref={content}>{children}</div>
-    {loading && <ShellLoading>{t('loading')}</ShellLoading>}
     {!!error && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="error" title={problem(error)} />
       <ButtonControl label={t('retry')} appearance={action} disabled={loading} onClick={more} />

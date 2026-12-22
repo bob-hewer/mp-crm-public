@@ -269,6 +269,9 @@ func (t *recordTx) ensureRoot(source, root records.Ref, s metadata.RecordSchedul
 	if _, err = plan.persistGraph(input); err != nil {
 		return err
 	}
+	if status, ok := values["status"]; ok {
+		t.trackChange(root).closedByPipeline = status == "completed" || status == "cancelled"
+	}
 	if create {
 		if err = t.checkAccess(root, "relate", nil); err != nil {
 			return err

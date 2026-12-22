@@ -2,6 +2,19 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
+## Unreleased
+
+### Changed
+
+- Kanban shows a dropped card immediately, including while the server checks required fields. Column counts and sums follow the move. A refused or cancelled move restores the previous placement. Task checkboxes and title styling follow the same interaction.
+- Task boards can hide quick entry for the whole board or individual columns. CRM task lists and their boards omit quick entry. The compact board form places priority beside the date controls. List and board forms share the expansion animation. Soft arrow buttons submit tasks and comments.
+- The top loading bar responds to user actions at a steady speed. Floating success, warning and error messages expire after one, two and three seconds respectively. Recovery controls remain available.
+
+### Fixed
+
+- Loading more cards keeps existing schedules visible. Variable-height cards stay separated, scroll under the header and clip at the rounded lower edge. The task state indicator is centered in its tag.
+- Completing or cancelling a pipeline stage explains when open subtasks block the change. The server checks again at commit and rolls back the transition if a subtask has reopened.
+
 ## 0.1.0-alpha.5
 
 ### Breaking changes and upgrade requirements

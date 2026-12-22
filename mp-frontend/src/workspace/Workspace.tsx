@@ -572,7 +572,7 @@ function WorkspaceContent({ session, appearance }: Props) {
           loads. Only the shell should accept input during that interval. */}
       <div className="workspace-content relative flex min-h-0 min-w-0 flex-1 overflow-hidden" inert={switching} aria-busy={switching}>
         <div aria-hidden className="workspace-progress pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 overflow-hidden">
-          <div className="h-full w-1/4 rounded-full bg-accent" />
+          <div className="h-full bg-accent" />
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <SettingsTabs section={sectionTabs} directory={sectionTabs?.id === 'access'} current={currentPage} go={go} dark={dark}
@@ -580,10 +580,10 @@ function WorkspaceContent({ session, appearance }: Props) {
             currentPage === 'integrations' && allowed('apiKeys', 'read') || currentPage === 'webhooks' && allowed('outgoing', 'read'))
             ? <SettingsSearch key={currentPage} scope={currentPage} dark={dark} locale={locale} />
             : sectionTabs?.id === 'access' && admin && (currentPage === 'User' || !canVisit('User')) && <Accounts {...screen} />}>
-        <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+        <Suspense fallback={<ShellLoading foreground>{t('loading')}</ShellLoading>}>
           {result.isError ? <><Alert dark={dark} tone="error" title={problem(result.error)} />
             <ButtonControl label={t('reload')} appearance={action} onClick={() => void result.refetch()} /></> :
-            !result.data || (!object && preferences.read.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
+            !result.data || (!object && preferences.read.isPending) ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
             !object && home ? <Navigate replace to={'/crm/' + home + search + hash} /> :
             object === 'search' && !section ? global.results ?? <Navigate replace to="/crm" /> :
             current && !trash && section === 'trash' ? <Navigate replace to={'/crm/trash/' + current.object + search + hash} /> :
@@ -599,7 +599,7 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'workflows' && !section && new URLSearchParams(search).get('tab') === 'inbox' ?
               <Navigate replace to="/crm/tasks/inbox" /> :
             (object === 'workflows' || object === 'workflow-actions') && preferences.read.isPending ?
-              <ShellLoading>{t('loading')}</ShellLoading> :
+              <ShellLoading foreground>{t('loading')}</ShellLoading> :
             object === 'workflows' && canVisit(object) && (!section || allowed('automations', 'read')) ?
               <Workflows {...screen} navigation={automation} admin={admin} items={standalone} workflowKey={section}
                 canRead={allowed('automations', 'read')} canCreate={allowed('automations', 'create')}
@@ -628,7 +628,7 @@ function WorkspaceContent({ session, appearance }: Props) {
                 canReadGraph={allowed('automations', 'read')} canEditOutgoing={allowed('outgoing', 'update')}
                 canCreate={allowed('actions', 'create')} canUpdate={allowed('actions', 'update')} /> :
             object === 'general' && !canVisit(object) ?
-              preferences.read.isPending || !appearance.snapshot && !appearance.failed ? <ShellLoading>{t('loading')}</ShellLoading> :
+              preferences.read.isPending || !appearance.snapshot && !appearance.failed ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
                 <Navigate replace to={'/crm/preferences' + search + hash} /> :
             object === 'general' || object === 'preferences' || object === 'notifications' ?
               <Settings key={object} csrfToken={csrfToken} page={object} appearance={appearance} preferences={preferences} /> :
@@ -647,12 +647,12 @@ function WorkspaceContent({ session, appearance }: Props) {
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
                 catalog={items} preferences={preferences} />
             </TaskDragContext> : inInbox ? <div className="shell-list flex min-h-0 flex-1 flex-col gap-2">
-              {assigned ?? (assignments.query.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+              {assigned ?? (assignments.query.isPending ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
                 <p role="status" className="py-6 text-center text-muted">{i18n._('workflows.noTasks')}</p>)}
             </div> : calendar ? <>
               {!!sourceErrors.length && <Alert dark={dark} tone="error" title={problem(sourceErrors[0].error) + ' · ' + t('retry')}
                 onClick={() => sourceErrors.forEach(item => void item.refetch())} />}
-              {preferences.read.isPending || sources.some(item => item.isPending) ? <ShellLoading>{t('loading')}</ShellLoading> :
+              {preferences.read.isPending || sources.some(item => item.isPending) ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
                 <WorkspaceCalendar {...screen} preferences={preferences} available={calendars} open={open} settings={calendarPreferences.current ?? {}}
                   createAt={!opening && !cards.length && targets.length ? range => {
                     for (const target of targets) {
@@ -663,13 +663,13 @@ function WorkspaceContent({ session, appearance }: Props) {
                   update={calendarPreferences.setDraft} failure={calendarPreferences.failure ?? preferences.read.error}
                   reload={calendarPreferences.reload} />}
             </> :
-            categoryRoute ? categories.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+            categoryRoute ? categories.isPending ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
               categories.isError ? <><Alert dark={dark} tone="error" title={problem(categories.error)} />
                 <ButtonControl label={t('retry')} appearance={action} onClick={() => void categories.refetch()} /></> :
               !category ? <Alert dark={dark} tone="warning" title={t('denied')} /> :
               <ResourceCategoryView key={category.id} {...screen} category={category} open={open}
                 createAction={createAction} /> :
-            directory && preferences.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+            directory && preferences.read.isPending ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
             current?.serviceOnly && !trash && tasks ? <Navigate replace to="/crm/tasks/all" /> :
             current && (trash || !current.serviceOnly && (showList || section === 'record')) ?
               <ListDimensionsProvider>
@@ -788,10 +788,10 @@ function ObjectPage({ calendarPicker, taskOwner, tasksEnabled, catalogRevision, 
   const trash = route === 'trash'
   const card = (section === 'record' || section === 'draft') && z.guid().safeParse(key).success
   if (section && !card && !trash) return <Navigate replace to={path} />
-  if (trash) return data.data ? <Trash key={catalogRevision} dark={dark} csrfToken={csrfToken} schema={data.data} item={item} admin={admin} /> : <ShellLoading>{t('loading')}</ShellLoading>
+  if (trash) return data.data ? <Trash key={catalogRevision} dark={dark} csrfToken={csrfToken} schema={data.data} item={item} admin={admin} /> : <ShellLoading foreground>{t('loading')}</ShellLoading>
   // Only a list route may start loading views before the schema arrives.
   // Opening a card from a loaded list keeps that list mounted.
-  if (card && (!data.data || preferences.read.isPending)) return <ShellLoading>{t('loading')}</ShellLoading>
+  if (card && (!data.data || preferences.read.isPending)) return <ShellLoading foreground>{t('loading')}</ShellLoading>
   const draft = section === 'draft'
   const opening = card ? recordOpening(item, state, draft) : undefined
   function open(id: string) {

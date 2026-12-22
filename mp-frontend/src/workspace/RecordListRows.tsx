@@ -269,7 +269,7 @@ function LoadedList({ source, rows, pages }: { source: Props; rows: readonly Rec
   const open = (row: RecordRow) => source.open(row.id)
   const list = { label: source.label, workspace: true, emptyLabel: t('empty'),
     grouping,
-    data,
+    data: schema.object === 'Task' && toggle.pending.size ? data.map(toggle.project) : data,
     rowId, onVisibleOrder: source.onVisibleOrder, onRowOpen: open,
     children: (row: RecordRow, branch?: ReactNode) => {
       const title = headline(source, row).title
@@ -368,7 +368,7 @@ function Page(props: Props) {
     if (current !== 'ready' || !live.rows.length) props.onVisibleOrder?.([])
     else if (mode === 'gallery') props.onVisibleOrder?.(live.rows.map(row => row.id))
   }, [current, mode, props.onVisibleOrder, live.rows])
-  if (current !== 'ready') return current === 'connecting' ? <ShellLoading>{t('loading')}</ShellLoading> : null
+  if (current !== 'ready') return current === 'connecting' ? <ShellLoading foreground>{t('loading')}</ShellLoading> : null
   if (mode === 'list') return <ContinuousList key={signature} source={props} live={live} query={query} />
   return <>
     <div key={offset} className="min-h-0 flex-1 overflow-auto">

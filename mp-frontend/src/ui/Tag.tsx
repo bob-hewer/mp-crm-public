@@ -77,7 +77,7 @@ export function Tag({
       {onClick && <Button type="button" disabled={disabled} aria-label={label} aria-pressed={pressed} onClick={onClick}
         className="absolute inset-0 cursor-pointer rounded-[inherit]" />}
       {avatar && <ControlAvatar avatar={avatar} className="h-4/5" />}
-      {leading && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{leading}</span>}
+      {leading && <span aria-hidden className={`pointer-events-none inline-grid place-items-center [&_svg]:size-full ${icon}`}>{leading}</span>}
       {href && !disabled ? (
         <Hint onlyOverflow content={label} trigger={
           <a href={href} data-field-view=""

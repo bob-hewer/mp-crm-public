@@ -140,6 +140,7 @@ function OpenedCard(props: Props & { onEnter?: () => void }) {
     covered={covered || switching} requestLeave={present && !switching ? props.requestLeave : null}
     size={size} width={width} calendarClose={props.calendarPicker ? beginClose : undefined} />)
   return <LayoutCommandHost.Provider value={covered || switching ? 'covered' : 'panel'}>
+    {switching && !covered && <ShellLoading foreground>{t('loading')}</ShellLoading>}
     {props.calendarPicker ? <CreationFrame label={t('record')} resizeLabel={labels('resizeCard')}
       layout={{ ...initialCardLayout, width, modal }} size={size} defaultSize={props.defaultSize}
       slideIn={!!props.onEnter} beginClose={beginClose}>{contents}</CreationFrame> : contents}
@@ -463,7 +464,7 @@ function CardSession(props: Props & {
   const operation = grants.includes('delete') ? 'delete' : grants.includes('archive') ? 'archive' : undefined
   // Before the handoff this session owns no inputs, actions or layout commands.
   if (onReady || !presented && leaving) return null
-  if (!picker && !modal && preparing) return <ShellLoading>{t('loading')}</ShellLoading>
+  if (!picker && !modal && preparing) return <ShellLoading foreground>{t('loading')}</ShellLoading>
   const change = (values: RecordValues) => {
     save.reset()
     // Let the server decide whether this category offers a work mode
@@ -564,7 +565,7 @@ function CardSession(props: Props & {
         if (draft) void server.refetch()
         else { refresh(); remount(true) }
       })} />}
-      {!failed && (!row || waiting) && !error && <ShellLoading>{t('loading')}</ShellLoading>}
+      {!failed && (!row || waiting) && !error && <ShellLoading foreground={preparing}>{t('loading')}</ShellLoading>}
       {projected && props.taskOwner && <div className="px-3">
         <TaskContextField required dark={dark} csrfToken={csrfToken} targets={[props.taskOwner]}
           value={owner} change={value => { save.reset(); selectOwner(value) }} disabled={blocked} />

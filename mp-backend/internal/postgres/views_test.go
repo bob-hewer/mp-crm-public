@@ -251,6 +251,8 @@ func TestSavedViewBrowserDisplay(t *testing.T) {
 		`{"mode":"board","laneOrder":[3]}`,
 		`{"mode":"board","boardTotal":{"field":"amount","op":"invalid"}}`,
 		`{"mode":"board","createInOptions":true}`,
+		`{"mode":"board","quickEntry":1}`,
+		`{"mode":"board","quickEntryHidden":[null]}`,
 		`{"mode":"board","extra":["a.b.c"]}`,
 		`{"mode":"board","boardColors":{"mode":"field","field":2}}`,
 	} {
@@ -296,7 +298,7 @@ func TestTaskBoardViewScope(t *testing.T) {
 	route, _ := recordhttp.Match(path)
 	create := func() error {
 		r := httptest.NewRequestWithContext(ctx, "POST", path, strings.NewReader(
-			`{"scope":"shared","name":"Board","taskBoard":"`+id+`","display":{"mode":"board","extra":["name"]}}`))
+			`{"scope":"shared","name":"Board","taskBoard":"`+id+`","display":{"mode":"board","extra":["name"],"quickEntry":false,"quickEntryHidden":["open"]}}`))
 		r.Header.Set("Content-Type", "application/json")
 		_, err := h.Execute(httptest.NewRecorder(), r, admin, route)
 		return err
@@ -310,6 +312,10 @@ func TestTaskBoardViewScope(t *testing.T) {
 	mine, err := repo.Views(ctx, admin, "Task")
 	if err != nil || len(mine.Items) != 1 {
 		t.Fatal(mine, err)
+	}
+	raw, err := json.Marshal(mine.Items)
+	if err != nil || !bytes.Contains(raw, []byte(`"quickEntry":false`)) || !bytes.Contains(raw, []byte(`"quickEntryHidden":["open"]`)) {
+		t.Fatal("lost board quick entry settings", string(raw), err)
 	}
 	theirs, err := repo.Views(ctx, reader, "Task")
 	if err != nil || len(theirs.Items) != 0 || len(theirs.Unavailable) != 0 {

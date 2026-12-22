@@ -267,6 +267,29 @@ it('nests visible tasks across pages and changes hierarchy through the list tab 
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
+it('reports initial load and explicit refresh but keeps scrolling into the next task page quiet', async () => {
+  const { wrapper, fetch } = setup()
+  const replies: ((value: Response) => void)[] = []
+  fetch.mockImplementation(() => new Promise(resolve => replies.push(resolve)))
+  const { container } = render(<Tasks {...props} scope="all" open={vi.fn()} />, { wrapper })
+  const progress = () => container.querySelector('[data-workspace-progress]')
+  await waitFor(() => expect(replies).toHaveLength(1))
+  expect(progress()).not.toBeNull()
+  replies[0](Response.json({ items: [task], nextOffset: 1 }))
+  await screen.findByText('Prepare notes')
+  scrollToEnd()
+  await waitFor(() => expect(replies).toHaveLength(2))
+  expect(progress()).toBeNull()
+  replies[1](Response.json({ items: [{ id: second, version: 2, values: { name: 'Conference' } }] }))
+  await screen.findByText('Conference')
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Refresh' }))
+  await waitFor(() => expect(replies).toHaveLength(3))
+  expect(progress()).not.toBeNull()
+  replies[2](Response.json({ items: [task] }))
+  await waitFor(() => expect(progress()).toBeNull())
+})
+
 it('retries the failed page and never falls back to all tasks on an invalid scope', async () => {
   const { wrapper, fetch, calls } = setup()
   fetch.mockResolvedValueOnce(failures()).mockResolvedValueOnce(Response.json({ items: [task], nextOffset: 5 }))
@@ -884,7 +907,7 @@ it.each([
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-it('keeps the saved status while checking and applying, and allows a retry after a conflict', async () => {
+it('projects completion through preview and apply, rolls back on conflict and requests a missing result', async () => {
   const commands: string[] = []
   const replies: ((value: Response) => void)[] = []
   loadTasks(path => {
@@ -895,9 +918,10 @@ it('keeps the saved status while checking and applying, and allows a retry after
   await waitFor(() => expect(control).toBeEnabled())
   const check = () => {
     expect(control).toBeDisabled()
-    expect(control).not.toBeChecked()
+    expect(control).toBeChecked()
+    expect(control.querySelector('.tabler-icon-check')).not.toBeNull()
     expect(control).toHaveAttribute('aria-busy', 'true')
-    expect(screen.getByRole('button', { name: 'Prepare notes' })).not.toHaveClass('line-through')
+    expect(screen.getByRole('button', { name: 'Prepare notes' })).toHaveClass('line-through')
   }
   await userEvent.click(control)
   await waitFor(() => expect(commands).toEqual(['POST tasks/preview']))
@@ -909,6 +933,7 @@ it('keeps the saved status while checking and applying, and allows a retry after
   await screen.findByRole('alert')
   await waitFor(() => expect(control).toBeEnabled())
   expect(control).not.toBeChecked()
+  expect(screen.getByRole('button', { name: 'Prepare notes' })).not.toHaveClass('line-through')
   await userEvent.click(control)
   await waitFor(() => expect(commands).toEqual(['POST tasks/preview', 'POST tasks/apply', 'POST tasks/preview']))
   replies[2](Response.json({ error: 'invalid_record', issues: [{ code: 'task_outcome' }] }, { status: 400 }))
@@ -928,9 +953,14 @@ it('checks concurrent toggles independently and stops before applying a stale ve
   const toggle = (id: string, version = task.version) => result.current.toggle({ id, version, status: 'completed' })
   act(() => { toggle(first, 1); toggle(first); toggle(first); toggle(second) })
   await waitFor(() => expect(result.current.pending.size).toBe(2))
+  expect(result.current.project(rows[0]).values.status).toBe('completed')
+  expect(result.current.project(rows[1]).values.status).toBe('completed')
+  const hidden = { ...task, ruleStates: { status: { visible: false } } }
+  expect(result.current.project(hidden)).toBe(hidden)
   expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview', '/api/web/tasks/preview'])
   const proposed = (id: string) => Response.json({ items: [{ id, version: 4, values: { ...task.values, status: 'completed' } }] })
   rows[0] = { ...task, version: 4 }
+  expect(result.current.project(rows[0])).toBe(rows[0])
   replies[0](proposed(first))
   await waitFor(() => expect(result.current.failure?.error).toMatchObject({ status: 409 }))
   await waitFor(() => expect(result.current.pending.size).toBe(1))
@@ -982,11 +1012,13 @@ it('shares one pending command between a column and a checkbox and rechecks the 
     result.current.header.toggle({ id: task.id, version: task.version, status: 'completed' })
   })
   await waitFor(() => expect(result.current.header.pending.has(task.id)).toBe(true))
+  expect(result.current.header.project(task).values.status).toBe('completed')
   rerender(false)
   answer(Response.json({ items: [{ ...task, version: 4, values: { status: 'completed', stageId: second } }] }))
   await waitFor(() => expect(conflict).toHaveBeenCalledOnce())
   expect(calls()).toEqual([{ url: '/api/web/tasks/preview', body: { changes } }])
   await waitFor(() => expect(result.current.header.pending.size).toBe(0))
+  expect(result.current.header.project(task)).toBe(task)
 })
 
 it('checks cancellation before writing and links to open children outside the list', async () => {
@@ -1040,6 +1072,7 @@ it.each(['status', 'stageId'])('keeps the selected board and explicit %s on a co
   })
   render(<TaskQuickEntry {...props} compact initial={initial} />, { wrapper })
   await click('Add task', 'textbox')
+  expect(screen.queryByRole('combobox', { name: 'Board column' })).toBeNull()
   const entry = screen.getByRole('textbox', { name: 'Add task' })
   fireEvent.change(entry, { target: { value: 'Plan' } })
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith('drafts'))).toBe(true))
@@ -1048,7 +1081,7 @@ it.each(['status', 'stageId'])('keeps the selected board and explicit %s on a co
   expect(fetch.mock.calls.some(([url]) => /\/(TaskList|TaskStage)\//.test(url))).toBe(false)
 })
 
-it('offers the named columns of a compact task destination and requires a choice before saving', async () => {
+it('offers the named columns of an inline task destination and requires a choice before saving', async () => {
   const { TaskQuickEntry } = await import('./TaskEditor')
   const { wrapper, fetch } = setup()
   const written: RecordValues[] = []
@@ -1069,7 +1102,7 @@ it('offers the named columns of a compact task destination and requires a choice
     }
     return Response.json(task)
   })
-  render(<TaskQuickEntry {...props} compact initial={{ boardId: member }} />, { wrapper })
+  render(<TaskQuickEntry {...props} initial={{ boardId: member }} />, { wrapper })
   const entry = await screen.findByRole('textbox', { name: 'Add task' })
   await userEvent.type(entry, 'Plan{Enter}')
   expect(written).toEqual([])

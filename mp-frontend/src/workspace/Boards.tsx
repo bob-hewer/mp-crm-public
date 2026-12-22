@@ -8,17 +8,17 @@ import { RecordRequestError, type RecordProjection, type RecordRow, type RecordV
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { Alert } from '../ui/feedback/Feedback'
-import { isColumnIssue } from '../ui/feedback/messages'
+import { adjustMeasure, boardMove, projectMove, type BoardMove } from './board-move'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
-import { RecordBoard } from '../ui/records/RecordBoard'
+import { RecordBoard, type BoardColumn } from '../ui/records/RecordBoard'
 import { BoardCard } from './BoardCard'
 import { useFieldTransitions } from './ColumnTransitions'
 import { RecordTable, RecordTitleLink } from '../ui/records/RecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { SettingsDialog } from '../ui/SettingsDialog'
-import { BoardSettings, boardTotal, hiddenLanes, reorderedLanes } from './BoardSettings'
+import { allowsQuickEntry, BoardSettings, boardTotal, hiddenLanes, reorderedLanes } from './BoardSettings'
 import { Choice, Toggle } from './BuilderFields'
 import { SummarySettings, SummaryTable } from './DashboardSummary'
 import { summaryRequest, validSummary, type Summary } from './dashboard-model'
@@ -32,7 +32,7 @@ import { useBoardRights } from './page-rights'
 import { laneAppearance, useColumnColors, type ColumnColorEditor } from './RecordColors'
 import { BoardVisibleFields, VisibleColumns } from './RecordListDialogs'
 import { canSupplyFields, missingFields, targetInputs, targetRow } from './pipeline'
-import { TransitionDialog } from './TransitionDialog'
+import { TransitionDialog, TransitionFailure } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
 import { quiet, type Screen, useLabels } from './runtime'
@@ -155,13 +155,13 @@ export function Board(input: Props) {
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
     {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} viewFilter={props.viewFilter} dark={dark} schema={schema}
       groupBy={groupBy} groups={all} grouping={input.groupingControl ?? grouping} order source={input.boardSource} colorViews={input.colorViews} displayError={input.displayError}
-      options={{ ...options, createInOptions: creationColumns(schema, groupBy, options) }}
+      quickEntry={!!props.quickEntry} options={{ ...options, createInOptions: creationColumns(schema, groupBy, options) }}
       creation={all.flatMap(group => group.value !== null && boardPreset(schema, groupBy, group, options.boardPipeline) ? [group.value] : [])}
       close={props.onCloseSettings} updateSettings={patch => input.updateSettings?.(patch)}
       fields={<BoardVisibleFields inMenu={false} dark={dark} schema={related.schema} groupBy={groupBy}
         extra={options.extra} change={extra => input.updateSettings?.({ extra })} />} />}
     {!criteria || !groups.length ? <Alert dark={dark} tone="error" title={b('pipelineMissing')} /> :
-      related.loading || image.pending ? <ShellLoading>{t('loading')}</ShellLoading> :
+      related.loading || image.pending ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
       <DatasetSubscriptions csrfToken={props.csrfToken} mode={props.membersOf ? 'changes' : 'periodic'}>
         <Columns {...props} all={all} image={image.available} displaySchema={related.schema} colorEditor={colors.editor} moveColumn={moveColumn} criteria={criteria}
           key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} projection={projection} />
@@ -175,7 +175,7 @@ export function LoadError({ error, dark, reload, inline }: { error: unknown; dar
   return <Alert inline={inline} dark={dark} tone="error" title={title + ' · ' + t('reload')} onClick={reload} />
 }
 
-type Drop = { row: RecordRow; index: number; slot: number; acl: number; position?: Position; values?: RecordValues }
+type Drop = { row: RecordRow; index: number; placement?: BoardMove; acl: number; position?: Position; values?: RecordValues }
 
 export function useBoardTotal(schema: Schema, selected: ViewSettings['boardTotal'], dark: boolean) {
   const { t, i18n } = useLabels(dark)
@@ -188,7 +188,7 @@ export function useBoardTotal(schema: Schema, selected: ViewSettings['boardTotal
   const title = label(column, model)
   const operation = t('total.' + op)
   return {
-    measure: { field, op },
+    column: op === 'sum' || op === 'count' ? column : undefined, measure: { field, op },
     format(count: number, value?: Group['values'][number]) {
       // An empty lane can have no group. Do not turn an unavailable measure
       // on a populated lane into a zero.
@@ -196,6 +196,12 @@ export function useBoardTotal(schema: Schema, selected: ViewSettings['boardTotal
       return {
         label: title === operation ? title : title + ' · ' + operation,
         value: formatMeasure(value ?? empty, unit, i18n.locale, op === 'count' ? undefined : model, field, display),
+        adjust(row: RecordRow, delta: -1 | 1, next: number) {
+          if (!next && op !== 'sum' && op !== 'count') return formatMeasure(null, unit, i18n.locale, model, field, display)
+          if (row.ruleStates?.[column]?.visible === false) return
+          const result = adjustMeasure(op, value ?? empty, row.values[field], delta, next)
+          if (result !== undefined) return formatMeasure(result, unit, i18n.locale, op === 'count' ? undefined : model, field, display)
+        },
       }
     },
   }
@@ -209,7 +215,7 @@ function Columns(props: Props & {
   colorEditor?: ColumnColorEditor
 }) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
-  const { b, t, problem } = useBoardLabels(dark)
+  const { b, t } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const { groups } = props
   const total = useBoardTotal(schema, props.options?.boardTotal, dark)
@@ -223,7 +229,7 @@ function Columns(props: Props & {
   const title = titleKey(schema)
   const manual = props.options?.boardOrder === 'manual'
   const terms = manual || !canMove ? [] : boardTerms(schema, props.order)
-  const included = [title, groupBy, props.image?.field, ...props.projection, ...terms.map(term => term.key)]
+  const included = [title, groupBy, props.image?.field, total?.column, ...props.projection, ...terms.map(term => term.key)]
     .filter((key): key is string => !!key && !!props.displaySchema.fields[key])
   const projection = displayProjection([...new Set([...included, ...(props.decoration?.fields ?? [])])], props.displaySchema)
   const fits = projection.fields.length + (projection.relatedFields?.length ?? 0) <= 1000
@@ -239,21 +245,21 @@ function Columns(props: Props & {
   const tagEdit = schema.tagField && props.extra.includes(schema.tagField) && schema.fields[schema.tagField].update
   const dates = props.extra.some(key => schema.fields[key]?.schedule)
   const { grants, rights, access } = useBoardRights(canMove && (taskStatus || tagEdit || dates) ? schema : undefined,
-    current?.columns.flatMap(column => column.items) ?? [], csrfToken)
+    current?.columns.flatMap(column => column.items) ?? [], csrfToken, current?.scope.acl)
   const denied = rights.find(page => page.isError)
   const reload = () => void result.refetch()
   const refreshTotals = () => { if (total) void totals.refetch() }
   useDatasetUpdates(current?.scope, csrfToken, reload)
   useDatasetUpdates(totals.data?.scope, csrfToken, refreshTotals)
   const [prompt, ask] = useState<{ required: string[]; detail: RecordProjection; drop: Drop }>()
-  const [validated, setValidated] = useState<Drop>()
+  const [drop, project] = useState<Drop>()
+  const [validated, setValidated] = useState<RecordRow>()
   const move = useMutation({
     ...quiet,
     mutationFn: (drop: Drop) => {
       const { row, index, position, values } = drop
       if (!canMove || !groups[index].active) throw new RecordRequestError(403)
-      return moveCard(props, row, groupBy, groups[index].value, position, values, preview =>
-        setValidated(preview && !position ? { ...drop, row: preview, values: undefined } : drop))
+      return moveCard(props, row, groupBy, groups[index].value, position, values, setValidated)
     },
     onSettled() { setValidated(undefined) },
     async onSuccess(resultRow, drop) {
@@ -261,8 +267,10 @@ function Columns(props: Props & {
       ask(undefined)
       refreshTotals()
       await result.refetch()
+      project(undefined)
     },
     onError(reason) {
+      project(undefined)
       if (reason instanceof RecordRequestError && [403, 404, 409].includes(reason.status) && reason.code !== 'PIPELINE_CAPACITY') {
         ask(undefined)
         void result.refetch()
@@ -277,7 +285,7 @@ function Columns(props: Props & {
     },
   })
   if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
-  if (!current) return <ShellLoading>{t('loading')}</ShellLoading>
+  if (!current) return <ShellLoading foreground>{t('loading')}</ShellLoading>
   const totalError = total && (totals.isError || totals.data && (totals.data.scope.acl !== current.scope.acl ||
     totals.data.groups.some(group => group.keys.length !== 1 || group.values.length !== 1)))
   const byLane = new Map(totals.data?.groups.map(group => [group.keys[0], group.values[0]]))
@@ -289,18 +297,8 @@ function Columns(props: Props & {
     options(schema.fields[groupBy]).some(item => item.active && !pipeline.stages.includes(item.key)))
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
-    const records = [...first.items]
+    const records = first.items
     const page = pages.get(index)
-    // Keep the cache authoritative. A failed operation simply drops this overlay.
-    const optimistic = !taskStatus && move.isPending && validated
-    if (optimistic && current.boardVersion === optimistic.position?.boardVersion && current.scope.acl === optimistic.acl) {
-      const source = records.findIndex(item => item.id === optimistic.row.id)
-      if (source !== -1) records.splice(source, 1)
-      if (index === optimistic.index) {
-        const card = previewCard(optimistic.row, group, optimistic.values)
-        records.splice(manual ? optimistic.slot : automaticSlot(terms, card, records), 0, card)
-      }
-    }
     const stage = group.value
     const preset = (props.createInLane || props.quickEntry) && props.item?.actions.includes('create') &&
       boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
@@ -331,7 +329,7 @@ function Columns(props: Props & {
     if (!pipeline && stage !== null && group.active) commands.push(...routes.menu(stage, props.colorEditor?.keys.has(stage)))
     return {
       id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,
-      quickEntry: preset && props.quickEntry?.(preset),
+      quickEntry: preset && stage !== null && allowsQuickEntry(props.options, stage) && props.quickEntry?.(preset),
       aggregate: !totalError && totals.data ? total?.format(first.total, byLane.get(stage)) : undefined,
       actions: <>
         {props.createInLane && props.item?.actions.includes('create') &&
@@ -347,8 +345,19 @@ function Columns(props: Props & {
     return row.ruleStates?.[key]?.visible === false ? '' : display(field, displayValues(row, key, field), key)
   }
   const name = (row: RecordRow) => title && value(row, title) || row.id
+  function submit(next: Drop) {
+    project(next)
+    move.mutate(next)
+  }
+  let shown: readonly BoardColumn<RecordRow>[] = columns
+  if (drop?.placement && current.scope.acl === drop.acl && current.boardVersion === drop.position?.boardVersion) {
+    const card = validated ?? previewCard(drop.row, groups[drop.index], drop.values)
+    const placement = manual ? drop.placement : { ...drop.placement,
+      index: automaticSlot(terms, card, columns[drop.index].records) }
+    shown = projectMove(columns, placement, card)
+  }
   const board: ComponentProps<typeof RecordBoard<RecordRow>> = {
-    columns, label: b('board'), emptyLabel: t('empty'), columnWidth: width, readOnly: !canMove,
+    columns: shown, label: b('board'), emptyLabel: t('empty'), columnWidth: width, readOnly: !canMove,
     onMoveColumn: props.moveColumn, moveLabel: row => t('move') + ' · ' + name(row), rowId: row => row.id,
     pending: move.isPending || prompt?.drop.acl === current.scope.acl,
     automaticIndex: manual ? undefined : (row, column) => {
@@ -358,7 +367,8 @@ function Columns(props: Props & {
     onMove(row, column, slot) {
       if (move.isPending || prompt?.drop.acl === current.scope.acl || !manual && column.records.some(item => item.id === row.id)) return
       const position = current.boardVersion ? dropPosition(current.boardVersion, row, column.records, slot) : undefined
-      move.mutate({ row, index: columns.findIndex(item => item.id === column.id), slot, position, acl: current.scope.acl })
+      submit({ row, index: columns.findIndex(item => item.id === column.id), position, acl: current.scope.acl,
+        placement: boardMove(columns, row, column.id, slot) })
     },
     children: row => <BoardCard title={name(row)} color={fits ? props.decoration?.color(row) : undefined} onOpen={() => open(row.id)}
       row={row} schema={props.displaySchema} fields={props.extra} image={props.image} dark={dark} csrfToken={csrfToken}
@@ -367,14 +377,14 @@ function Columns(props: Props & {
   return <>
     {routes.dialog}
     {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} required={prompt.required} title={groups[prompt.drop.index].label}
-      denied={!canSupplyFields(schema, prompt.detail, prompt.required)} pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
-      submit={values => move.mutate({ ...prompt.drop, values })} />}
+      denied={!canSupplyFields(schema, prompt.detail, prompt.required)} pending={move.isPending} error={move.error} clear={move.reset}
+      close={() => { ask(undefined); project(undefined); move.reset() }} submit={values => submit({ ...prompt.drop, values })} />}
     {totalError && <LoadError error={totals.error ?? new RecordRequestError(409)} dark={dark}
       reload={() => { reload(); refreshTotals() }} />}
     {denied && <LoadError error={denied.error} dark={dark} reload={() => void denied.refetch()} />}
-    {move.isError && !prompt && <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
-        ? t('capacity') : move.error instanceof RecordRequestError && move.error.issues.some(isColumnIssue)
-          ? problem(move.error) : move.error instanceof RecordRequestError && move.error.status === 403 ? t('denied') : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
+    {move.isError && !prompt && <TransitionFailure dark={dark} error={move.error}
+      fallback={move.error instanceof RecordRequestError && move.error.status === 403 ? t('denied') : b('moveFailed')}
+      onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
       {taskStatus ? <TaskStatusBoard schema={schema} csrfToken={csrfToken} dark={dark} open={open}
         board={board} grants={grants} groups={groups} acl={current.scope.acl} boardVersion={current.boardVersion}
@@ -453,7 +463,7 @@ function Chart(props: Props & { by?: string; measure?: string; summary?: Summary
   const reload = () => void result.refetch()
   usePresentationUpdates(result.data?.scope, csrfToken, reload)
   if (result.isError) return <LoadError error={result.error} dark={dark} reload={reload} />
-  if (!result.data) return <ShellLoading>{t('loading')}</ShellLoading>
+  if (!result.data) return <ShellLoading foreground>{t('loading')}</ShellLoading>
   const groups = result.data.groups
   const drilldown = detail && <Drilldown {...props} {...detail} close={() => show(undefined)} />
   if (summary) {
@@ -526,7 +536,7 @@ export function Drilldown({ schema, open, csrfToken, dark, group, title, close }
       </header>
       {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
       {error ? <LoadError dark={dark} error={error} reload={reload} /> :
-        !result.data ? <ShellLoading>{t('loading')}</ShellLoading> :
+        !result.data ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
           <RecordTable<RecordRow> label={title} emptyLabel={t('empty')} data={result.data.pages.flatMap(p => p.records.items)}
             rowId={row => row.id}
             renderCell={(row, field, value) => field === (fields.length ? key : 'record') && row.ruleStates?.[field]?.visible !== false

@@ -53,7 +53,7 @@ export function Dashboard(props: Props) {
     if (data && !mounted) measureWidth()
   }, [data, mounted, measureWidth])
   const close = () => show(undefined)
-  if (!data) return read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : <>
+  if (!data) return read.isPending ? <ShellLoading foreground>{t('loading')}</ShellLoading> : <>
     <Alert dark={dark} tone="error" title={problem(read.error)} />
     <ButtonControl label={t('retry')} appearance={input} onClick={() => void read.refetch()} />
   </>
@@ -273,7 +273,7 @@ function Source({ items, dark, csrfToken, widget, open, header }: Props & {
         result.isError ? <>
           <Alert dark={dark} tone="warning" title={problem(result.error)} />
           <ButtonControl appearance={input} label={t('retry')} onClick={() => void result.refetch()} />
-        </> : !result.data ? <ShellLoading>{t('loading')}</ShellLoading> :
+        </> : !result.data ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
         <DashboardWidget dark={dark} csrfToken={csrfToken} schema={result.data} widget={widget}
           criteria={{ filter: widget.filter, search: widget.search }} open={id => open(widget.object, id)} />}
     </div>

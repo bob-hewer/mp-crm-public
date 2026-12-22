@@ -169,7 +169,7 @@ export function useTaskHeader(props: Props) {
       onChange: next => change(dates.changes(next)) }
   }
   if (schema.object !== 'Task') return { fields, task, feedback, busy }
-  const completion = taskCompletion(schema, row)
+  const completion = taskCompletion(schema, completionChange.project(row))
   if (completion && (draft || typeof values.status === 'string')) {
     const { checked, mode, target } = completion
     const disabled = locked || !completion.available || !writable('status')

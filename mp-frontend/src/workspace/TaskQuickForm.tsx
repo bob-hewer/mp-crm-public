@@ -1,5 +1,5 @@
 import { Popover } from '@base-ui/react/popover'
-import { IconCalendarShare, IconDots, IconPlus, IconSun, IconSunrise } from '@tabler/icons-react'
+import { IconArrowDown, IconCalendarShare, IconDots, IconPlus, IconSun, IconSunrise } from '@tabler/icons-react'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Temporal } from 'temporal-polyfill'
@@ -25,7 +25,6 @@ type Props = {
   disabled: boolean
   compact?: boolean
   parentTitle?: string
-  context?: ReactNode
   ready: boolean
   prepare: () => void
   available: (name: string) => boolean
@@ -93,7 +92,7 @@ export function TaskEntryFrame({ children }: { children: ReactNode }) {
       stop()
     }
   }, [])
-  return <div ref={frame} className="min-w-0 overflow-clip rounded-b-lg"><div ref={body}>{children}</div></div>
+  return <div ref={frame} data-quick-entry="" className="min-w-0 overflow-clip rounded-b-lg"><div ref={body}>{children}</div></div>
 }
 
 // Card ranges include the last day. A task stores an exclusive end instant
@@ -117,7 +116,7 @@ function taskDates(values: RecordValues, timeZone: string): ScheduleValue {
   return value
 }
 
-export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTitle, context, ready, prepare, available, render, change,
+export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTitle, ready, prepare, available, render, change,
   submit, discard, priority, children }: Props) {
   const { i18n, action, primary } = useLabels(dark)
   const text = (name: string) => i18n._('tasks.' + name)
@@ -197,9 +196,12 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
   }
   const surface = compact ? `rounded-b-lg motion-safe:transition-colors motion-safe:duration-150 ${expanded ? 'bg-surface' : 'bg-elevated'}`
     : 'rounded-lg bg-elevated/50 focus-within:inset-ring focus-within:inset-ring-accent/60'
+  const priorityChoice = expanded && priority && available('priority') && <CardPriority dark={dark} locale={locale}
+    options={options(priority)} value={typeof values.priority === 'string' ? values.priority : null}
+    disabled={busy} onChange={(priority: string) => change({ priority })} />
   return <div ref={host} className="min-w-0">
-    {/* A column clips overflow. Keep its menus on the shell surface but inside this editor's dismissal boundary. */}
-    {compact && outer?.current ? createPortal(<div ref={portal} />, outer.current) : <div ref={portal} />}
+    {/* Keep menus outside the animated frame but inside this editor's dismissal boundary. */}
+    {outer?.current ? createPortal(<div ref={portal} />, outer.current) : <div ref={portal} />}
     <ControlPortalContext.Provider value={portal}>
       <form className={`flex min-w-0 flex-col gap-1 px-2 py-1 ${surface}`}
         onKeyDown={event => {
@@ -217,12 +219,9 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
               value={String(values.name ?? '')} onFocus={() => expand(true)} onClick={() => expand(true)}
               appearance={{ ...action, variant: 'none' }} onValueChange={name => change({ name })} />
           </div>
-          {expanded && priority && available('priority') && <CardPriority dark={dark} locale={locale}
-            options={options(priority)} value={typeof values.priority === 'string' ? values.priority : null}
-            disabled={busy} onChange={(priority: string) => change({ priority })} />}
+          {!compact && priorityChoice}
         </div>
-        {expanded && context}
-        {expanded && available('stage') && render('stage')}
+        {expanded && !compact && available('stage') && render('stage')}
         {expanded && <div data-task-actions="" className="flex min-w-0 flex-wrap items-center gap-1" inert={busy}>
           {(interval || deadline) && <CardSchedule dark={dark} locale={locale} compact value={dates} onChange={applyDates}
             available={{ interval, deadline, allDay }} />}
@@ -232,7 +231,8 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
           {showTags && <div ref={tags} className="min-w-0 max-w-full">{ready ? render('tags', true) : !values.name &&
             <ButtonControl label={card('addTag')} leading={<IconPlus />} appearance={action} iconOnly
               onClick={() => { addTag(true); prepare() }} />}</div>}
-          <div className="ms-auto flex items-center gap-1">
+          <div className={`ms-auto flex max-w-full items-center justify-end gap-1 ${compact && priorityChoice ? 'min-w-18 flex-1' : 'min-w-0'}`}>
+            {compact && priorityChoice}
             {!compact && !!more.length && <Popover.Root onOpenChange={open => { if (open) prepare() }}>
               <Hint content={text('quickMore')} trigger={<Popover.Trigger render={<ButtonControl label={text('quickMore')}
                 iconOnly leading={<IconDots />} appearance={action} />} />} />
@@ -245,8 +245,8 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
                 </Popover.Positioner>
               </Popover.Portal>
             </Popover.Root>}
-            <ButtonControl label={text('quickAdd')} appearance={primary} type="submit" disabled={disabled}
-              iconOnly={compact} leading={compact ? <IconPlus /> : undefined} />
+            <ButtonControl label={text('quickAdd')} appearance={{ ...primary, variant: 'soft' }} type="submit" disabled={disabled}
+              iconOnly leading={<IconArrowDown />} />
           </div>
         </div>}
         {children}

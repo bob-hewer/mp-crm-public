@@ -3,6 +3,7 @@ import { RecordRequestError, request, taskPage } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTitleLink } from '../ui/records/RecordTable'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { quiet, useLabels, useSubject } from './runtime'
 import { taskIssueText } from './TaskPlanReview'
 
@@ -28,7 +29,7 @@ function BlockerLinks({ id, scope, csrfToken, dark, open }: Pick<Props, 'id' | '
     }, signal)),
     getNextPageParam: page => page.nextOffset,
   })
-  if (result.isPending || result.isRefetching) return <span role="status">{t('loading')}</span>
+  if (result.isPending || result.isRefetching) return <ShellLoading>{t('loading')}</ShellLoading>
   if (result.error) {
     if (result.error instanceof RecordRequestError && [400, 403, 404].includes(result.error.status)) return null
     return <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} />

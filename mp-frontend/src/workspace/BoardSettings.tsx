@@ -3,7 +3,7 @@ import { createContext, useContext, useLayoutEffect, useState, type ReactNode } 
 import { CrmField } from '../ui/CrmField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { SettingsDialog } from '../ui/SettingsDialog'
-import { CheckboxControl } from '../ui/ValueControls'
+import { CheckboxControl, SwitchControl } from '../ui/ValueControls'
 import { colorAccent } from '../ui/catalog-colors'
 import { RecordList } from '../ui/records/RecordList'
 import { Alert } from '../ui/feedback/Feedback'
@@ -27,6 +27,7 @@ type Props = {
   source?: ReactNode
   viewFilter?: ReactNode
   creation: string[]
+  quickEntry?: boolean
   order: boolean
   colorViews?: ColorView[]
   stage?: string
@@ -52,10 +53,16 @@ export function reorderedLanes(groups: Column[], hidden: Set<Lane['value']>, fro
   return groups.map(group => hidden.has(group.value) ? group.value : visible[index++])
 }
 
-function VisibleLanes({ groups, groupBy, dark, options, updateSettings, fixedOrder }: Props) {
-  const { t, input } = useLabels(dark)
+export function allowsQuickEntry(options: ViewSettings | undefined, column: string) {
+  return options?.quickEntry !== false && !options?.quickEntryHidden?.includes(column)
+}
+
+function VisibleLanes({ groups, groupBy, dark, options, updateSettings, fixedOrder, quickEntry, creation }: Props) {
+  const { t, input, i18n } = useLabels(dark)
   const hidden = hiddenLanes(groups, groupBy, options)
   const visible = groups.filter(group => !hidden.has(group.value))
+  const entryLabel = i18n._('tasks.quickEntry')
+  const showEntry = quickEntry && creation.length > 0
   function move(group: Column, to: number) {
     const target = groups[to]
     if (target.fixed) return
@@ -65,12 +72,19 @@ function VisibleLanes({ groups, groupBy, dark, options, updateSettings, fixedOrd
     updateSettings({ groupBy, laneOrder })
   }
   return <section className="grid min-w-0 grid-cols-1 gap-1.5">
-    <h3 className="px-1 font-medium">{t('visibleLanes')}</h3>
+    <div className="flex flex-wrap items-center justify-between gap-1 px-1">
+      <h3 className="font-medium">{t('visibleLanes')}</h3>
+      {showEntry && <SwitchControl appearance={{ ...input, variant: 'none', size: 'sm' }} label={entryLabel}
+        checked={options.quickEntry !== false} onCheckedChange={quickEntry => updateSettings({ quickEntry })} />}
+    </div>
     <RecordList label={t('visibleLanes')} emptyLabel={t('empty')} data={groups} rowId={group => JSON.stringify(group.value)}
       dragSurface canMove={group => !fixedOrder && !group.fixed}
       moveLabel={group => t('move') + ' · ' + group.label} onReorder={(group, _, to) => move(group, to)}>
       {group => {
         const shown = !hidden.has(group.value)
+        const column = group.value
+        const canCreate = column !== null && creation.includes(column) &&
+          (!options.createInOptions?.length || options.createInOptions.includes(column))
         return <div className="flex min-w-0 flex-1 items-center gap-2 pe-2">
           <CheckboxControl appearance={{ ...input, variant: 'none', size: 'sm' }} label={group.label} checked={shown}
             disabled={shown && visible.length === 1} onCheckedChange={checked => {
@@ -80,8 +94,16 @@ function VisibleLanes({ groups, groupBy, dark, options, updateSettings, fixedOrd
               updateSettings({ groupBy, hidden: [...next] })
             }}>{false}</CheckboxControl>
           <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colorAccent(group.color) ?? 'var(--color-slate-500)' }} />
-          <span className="truncate select-none">{group.label}</span>
-          {!fixedOrder && !group.fixed && <IconGripVertical aria-hidden size={11} className="pointer-events-none ms-auto shrink-0 text-muted" />}
+          <span className="me-auto truncate select-none">{group.label}</span>
+          {showEntry && column !== null && <SwitchControl hideLabel label={entryLabel + ' · ' + group.label}
+            appearance={{ ...input, variant: 'none', size: 'sm' }} disabled={!canCreate || options.quickEntry === false}
+            checked={canCreate && allowsQuickEntry(options, column)} onCheckedChange={checked => {
+              const excluded = new Set(options.quickEntryHidden)
+              if (checked) excluded.delete(column)
+              else excluded.add(column)
+              updateSettings({ groupBy, quickEntryHidden: [...excluded] })
+            }} />}
+          {!fixedOrder && !group.fixed && <IconGripVertical aria-hidden size={11} className="pointer-events-none shrink-0 text-muted" />}
         </div>
       }}
     </RecordList>

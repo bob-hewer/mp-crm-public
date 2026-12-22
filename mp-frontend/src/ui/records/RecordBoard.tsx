@@ -18,7 +18,7 @@ export type BoardColumn<T> = {
   quickEntry?: ReactNode
   heading: ReactNode
   actions?: ReactNode
-  aggregate?: { label: string; value: string }
+  aggregate?: { label: string; value: string; adjust?: (row: T, delta: -1 | 1, count: number) => string | undefined }
   total?: number
   /** Supply while a continuation is available. Omit during a request or after an error. */
   onEndReached?: () => void
@@ -42,10 +42,10 @@ type BoardProps<T> = {
   children: (record: T) => ReactNode
 }
 
-function SortableCard({ id, label, index, group, children, readOnly, pending, top, measure, step, active }: {
+function SortableCard({ id, label, index, group, children, readOnly, pending, marginTop, measure, step, active }: {
   active: boolean
   step: (direction: Direction) => void
-  top: number
+  marginTop: number
   measure: (element: HTMLDivElement | null) => void
   id: string
   label: string
@@ -65,9 +65,9 @@ function SortableCard({ id, label, index, group, children, readOnly, pending, to
     measure(element)
   }, [drag.ref, measure])
   return (
-    <div ref={attach} style={{ top }} data-index={index} data-record={id} tabIndex={readOnly ? undefined : 0}
+    <div ref={attach} style={{ marginTop }} data-index={index} data-record={id} tabIndex={readOnly ? undefined : 0}
       role="group" aria-label={readOnly ? undefined : label}
-      className={`absolute inset-x-0 rounded-lg focus-visible:outline-accent ${floating ? 'opacity-25' : ''}`}>
+      className={`relative rounded-lg focus-visible:-outline-offset-2 focus-visible:outline-accent ${floating ? 'opacity-25' : ''}`}>
       {children}
     </div>
   )
@@ -81,23 +81,28 @@ function Cards<T>({ records, column, slots, dragged, step, rowId, moveLabel, chi
   return <div ref={viewport} onScroll={remember}
     onFocusCapture={event => setFocus(event.target.closest<HTMLElement>('[data-record]')?.dataset.record)}
     onBlurCapture={() => setFocus(undefined)}
-    className="-mx-2 min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-2 [overflow-anchor:none]">
-    <div ref={drop.ref} data-items className="relative min-h-full" style={{ height }}>
-      {visible.map(({ index, start }) => {
+    className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-lg [overflow-anchor:none]">
+    <div ref={drop.ref} data-items className="relative flow-root" style={{ minHeight: `max(100%, ${height}px)` }}>
+      {/* Reserve skipped ranges, including gaps around a pinned card. Mounted
+          cards stay in flow so a height change moves neighbours before measurement. */}
+      {visible.map(({ index, start }, position) => {
         const record = records[index]
         const id = rowId(record)
         return <SortableCard key={id} id={id} label={moveLabel(record)} group={column.id} index={index}
-          active={record === dragged} top={start} measure={measure} step={step}
+          active={record === dragged} marginTop={start - (visible[position - 1]?.end ?? 0)} measure={measure} step={step}
           readOnly={readOnly || canMove && !canMove(record)} pending={pending}>
           {children(record)}
         </SortableCard>
       })}
       {!records.length && (
-        <div className="rounded-lg border border-dashed border-control-border px-3 py-8 text-center text-sm text-muted">
+        <div className="mt-2 rounded-lg border border-dashed border-control-border px-3 py-8 text-center text-sm text-muted">
           {emptyLabel}
         </div>
       )}
     </div>
+    {column.footer && <div className="sticky bottom-0 z-10 max-h-full overflow-auto rounded-lg bg-surface shadow-md">
+      {column.footer}
+    </div>}
   </div>
 }
 
@@ -129,10 +134,10 @@ function Lane<T>({ column, isDropTarget, children, width, index, move }: {
   return (
     <section ref={surface} data-column={column.id} aria-label={column.label}
       style={{ width: width ?? 300 }}
-      className={`flex min-h-0 shrink-0 flex-col overflow-clip rounded-lg p-2 inset-ring inset-ring-divider/45 ${colorTransition}
+      className={`relative flex min-h-0 shrink-0 flex-col overflow-clip rounded-lg p-2 inset-ring inset-ring-divider/45 ${colorTransition}
         data-dnd-dragging:shadow-xl data-dnd-dragging:ring-2 data-dnd-dragging:ring-record-selection ${isDropTarget
         ? 'bg-record-selection/10 inset-ring-record-selection/50' : 'bg-elevated'}`}>
-      <header role="group" aria-label={column.label} className="relative isolate -mx-2 -mt-2 mb-2 shrink-0 rounded-lg
+      <header role="group" aria-label={column.label} className="relative isolate z-10 -mx-2 -mt-2 shrink-0 rounded-lg
         shadow-[0_4px_8px_-4px_light-dark(rgb(0_0_0/15%),rgb(0_0_0/25%))]
         after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-divider/65">
         <div className="relative isolate overflow-clip rounded-t-lg last:rounded-b-lg">
@@ -165,7 +170,6 @@ function Lane<T>({ column, isDropTarget, children, width, index, move }: {
         {column.quickEntry}
       </header>
       {children}
-      {column.footer}
     </section>
   )
 }

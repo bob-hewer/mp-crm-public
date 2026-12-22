@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconCalendar, IconCalendarWeek, IconChartGantt, IconLayoutKanban, IconList, IconListTree, IconPlus, IconRefresh, IconSettings, IconTrash, IconUserCheck, IconUsers } from '@tabler/icons-react'
 import { hashKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useEffect, useMemo, useState, useTransition, type ReactNode } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -185,7 +185,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       name: text('boards'), scope: 'personal', taskBoard: boardKey, sort: boardSettings.sort,
       display: savedDisplay({ ...boardSettings, mode: 'board' }),
     } : { name: selected === 'list' ? text('list') : tabs.find(tab => tab.id === selected)!.label, scope: 'personal', builtin: filterKey })} />
-  const loading = <ShellLoading>{t('loading')}</ShellLoading>
+  const loading = <ShellLoading foreground>{t('loading')}</ShellLoading>
   const filterBlock = catalogViews.isPending || preferences?.read.isPending ? loading :
     catalogViews.isError || unavailable ? <>
       <Alert dark={dark} tone="warning" title={t('blockedViewFilter')} />
@@ -290,8 +290,9 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     }
     return items
   }
+  const [refreshing, startRefresh] = useTransition()
   const plan = useTaskPlan({ schema: descriptor, dark, csrfToken, records, grants,
-    loading: result.isFetching, reload: () => void result.refetch() })
+    loading: result.isFetching, reload: () => startRefresh(async () => { await result.refetch() }) })
   const reload = plan.refresh
   const more = () => void result.fetchNextPage({ cancelRefetch: false })
   const initial = useMemo(() => {
@@ -312,7 +313,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     <Alert dark={dark} tone="error" title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={action} disabled={result.isFetching}
       onClick={retryPage ? more : reload} />
-  </> : result.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : null
+  </> : result.isPending ? <ShellLoading foreground>{t('loading')}</ShellLoading> : null
   const error = seen.error ?? schema.error ?? rights.find(page => page.isError)?.error
   const order = taskOrder(descriptor, records, grants, hierarchical, result.hasNextPage)
   const hierarchy = hierarchical ? {
@@ -387,7 +388,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const boardId = selected === 'board' && boardSelection?.id
   const createAction = boardTab && canCreate ? renderCreateAction?.({
     ...initial, ...boardId && editableTaskField(descriptor, 'board', true) && { boardId },
-  }) : !source && renderCreateAction?.()
+  }) : (!source || selected === 'list' && canCreate) && renderCreateAction?.()
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} tools={workflows.buttons}
@@ -396,6 +397,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       <ViewTab ref={tabTarget('list')} active={selected === 'list'} value="list" name={text('list')} icon={IconList} />
       {tabs.map(({ id, label, icon }) => <ViewTab key={id} ref={tabTarget(id)} active={selected === id} value={id} name={label} icon={icon} />)}
     </ViewTabList>
+    {(refreshing || timeline && result.isFetchingNextPage) && loading}
     {filters.toolbar}
     {workflows.controls}
     {scopeChange.isError && <Alert dark={dark} tone="error" title={scopeChange.error instanceof RecordRequestError && scopeChange.error.code === 'privateDisplay' ? t('privateDisplay') : problem(scopeChange.error)} />}
@@ -439,9 +441,9 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
         })}
       </div>}
       <CalendarToolbarContext value={calendarBar ? toolbar : undefined}>
-        <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+        <Suspense fallback={<ShellLoading foreground>{t('loading')}</ShellLoading>}>
           {boardTab ? <TaskBoards key={scope + selected} fixedGroup={fixedGroup} dark={dark} csrfToken={csrfToken} schema={descriptor}
-            scope={scope} criteria={criteria} weekStart={weekStart} open={id => open(id, 'board')} catalog={catalog} initial={canCreate ? initial : undefined}
+            scope={scope} criteria={criteria} weekStart={weekStart} open={id => open(id, 'board')} catalog={catalog} initial={canCreate && !source ? initial : undefined}
             onSelection={setBoardSelection} options={stored || summary || fixedGroup ? boardSettings : personal.tabs.board}
             boardSettings={id => stored && taskBoardViewKey(scope, id) === boardKey ? boardSettings : personal.tabs[taskBoardViewKey(scope, id)]}
             viewFilter={viewFilter} filterBlock={filterBlock} selectedBoard={boardSelection?.id}
@@ -465,7 +467,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     <Tabs.Panel value="list" className="shell-list flex min-h-0 flex-1 flex-col gap-2">
       {canCreate && (parent ? <TaskQuickEntry key={parent.id} dark={dark} csrfToken={csrfToken} parentTitle={title(parent)}
         initial={subtaskInitial(parent, byList ? scope : undefined)} onClose={() => setParentId(undefined)} /> :
-        <TaskQuickEntry key={scope} dark={dark} csrfToken={csrfToken} initial={initial} crmObject={source?.object} />)}
+        !source && <TaskQuickEntry key={scope} dark={dark} csrfToken={csrfToken} initial={initial} />)}
       {assignments}
       {plan.feedback}
       {completion.failure && <TaskTransitionAlert {...completion.failure} dark={dark} csrfToken={csrfToken} open={open} />}
@@ -474,7 +476,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
         key={'list:' + scope} dark={dark} pages={pages.length} loading={result.isFetching}
         error={result.isFetchNextPageError ? result.error : undefined} more={result.hasNextPage ? more : undefined}>
         {(!assignments || !!rows.length) && <RecordList {...listProps} grouping={grouping} workspace compactTree onRowOpen={openTask} label={t('tasks')} emptyLabel={text('empty')}
-          data={rows} rowId={row => row.id}>
+          data={completion.pending.size ? rows.map(completion.project) : rows} rowId={row => row.id}>
           {(row, branch) => {
             const actions = commands(row)
             const grant = grants.get(row.id)
