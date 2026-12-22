@@ -56,8 +56,9 @@ export function TransitionDialog({ dark, schema, csrfToken, row, required, title
     })
   })
   return <Modal open onClose={() => { if (!pending) close() }} title={title}>
-    <DraftFields><FieldSet usage="admin" layout="tile"><div className="grid w-96 max-w-full gap-3 p-3">
+    <DraftFields><FieldSet usage="admin" layout="tile"><div className="flex min-h-0 w-96 max-w-full flex-col gap-3 p-3">
       <h2 className="font-semibold">{title}</h2>
+      <div className="grid min-h-0 gap-3 overflow-y-auto">
       {denied ? <Alert dark={dark} tone="warning" title={t('denied')} /> : <fieldset className="grid min-w-0 gap-3" disabled={pending}>
         {required.map(key => {
           const issue = issues.find(item => item.field === key && (!item.id || item.id === row.id))
@@ -69,7 +70,8 @@ export function TransitionDialog({ dark, schema, csrfToken, row, required, title
         })}
       </fieldset>}
       {!denied && (notice ?? <TransitionFailure dark={dark} error={error} />)}
-      <div className="flex justify-end gap-2">
+      </div>
+      <div className="flex shrink-0 justify-end gap-2">
         <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={pending} onClick={close} />
         <ButtonControl label={confirmLabel ?? t('move')} appearance={{ ...primary, size: 'md' }}
           disabled={pending || locked || denied || incomplete || Object.values(invalid).some(Boolean)} onClick={() => submit(values)} />

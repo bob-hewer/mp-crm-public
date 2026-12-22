@@ -5,7 +5,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { CardStages, stageStripClass } from '../ui/card/CardStages'
 import { Alert } from '../ui/feedback/Feedback'
 import { options, type Schema } from './schema'
-import { canSupplyFields, missingFields, pipeline, transitionRecord, type Edge } from './pipeline'
+import { canSupplyFields, missingFields, targetInputs, targetRow, pipeline, transitionRecord, type Edge } from './pipeline'
 import { usePipelineLabels } from './pipeline-labels'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels } from './runtime'
@@ -35,7 +35,7 @@ export function PipelineStrip(props: Props) {
   const { t: p } = usePipelineLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
   const path = 'records/' + schema.object + '/' + row.id
-  const [edge, choose] = useState<Edge>()
+  const [edge, choose] = useState<Edge & { inputs: string[] }>()
   const stages = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'pipeline', path, version, schema.revision], initialPageParam: 0,
     queryFn: async ({ signal, pageParam }) => {
@@ -65,7 +65,7 @@ export function PipelineStrip(props: Props) {
     onSuccess() { choose(undefined); props.refresh() },
     onError(reason, { target, values }) {
       const required = missingFields(reason, schema.object, row.id)
-      if (required.length) choose({ ...target, required: [...new Set([...(values && target.required || []), ...required])] })
+      if (required.length) choose({ ...target, inputs: [...(edge?.inputs ?? []), ...targetInputs(reason, schema.object, row.id)], required: [...new Set([...(values && target.required || []), ...required])] })
       if (reason instanceof RecordRequestError && [403, 404, 409].includes(reason.status) && reason.code !== 'PIPELINE_CAPACITY') {
         choose(undefined)
         props.refresh()
@@ -97,6 +97,7 @@ export function PipelineStrip(props: Props) {
     send.reset()
     send.mutate({ target })
   }
+  const proposed = targetRow(row, edge?.inputs)
   return <section aria-label={t('stages')} className={stageStripClass} inert={stages.isPending}>
     {stale && <div className="flex items-center gap-2"><Alert dark={dark} tone="warning" title={p('stale')} />{reload}</div>}
     <CardStages dark={dark} locale={i18n.locale} t={t} graph={graph} choices={choices} stage={state.stage}
@@ -107,7 +108,7 @@ export function PipelineStrip(props: Props) {
           onClick={() => void stages.fetchNextPage()} />}
       </> }} />
     {!edge && <TransitionFailure dark={dark} error={send.error} />}
-    {edge?.required && (canSupplyFields(schema, row, edge.required) ? <TransitionDialog {...props} required={edge.required} title={name(edge.to)} pending={send.isPending} locked={locked}
+    {edge?.required && (canSupplyFields(schema, proposed, edge.required) ? <TransitionDialog {...props} row={proposed} required={edge.required} title={name(edge.to)} pending={send.isPending} locked={locked}
       error={send.variables?.values && send.error} clear={send.reset} close={() => { choose(undefined); send.reset() }}
       submit={values => send.mutate({ target: edge, values })} /> : <Alert dark={dark} tone="error" title={t('denied')} />)}
   </section>

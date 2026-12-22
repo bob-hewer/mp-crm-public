@@ -146,6 +146,9 @@ func combineRequirements(independent, columns error) error {
 		if issue.Code == "required" {
 			ep := endpoint{records.Ref{Object: issue.Object, ID: issue.ID}, issue.Field}
 			if first := missing[ep]; first != nil {
+				if issue.Params["canSupply"] == true {
+					first.Params = issue.Params
+				}
 				for _, cause := range issue.CausedBy {
 					if !slices.Contains(first.CausedBy, cause) {
 						first.CausedBy = append(first.CausedBy, cause)
@@ -285,7 +288,13 @@ func (in *ruleInputs) checkColumn(change columnChange, selected map[records.Ref]
 			if err := in.canSupply(ref, key, change.creating); err != nil {
 				return err
 			}
-			issues = append(issues, &records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "required", CausedBy: []records.IssueCause{{Object: ref.Object, ID: ref.ID, Field: field, Action: "update"}}})
+			issue := &records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "required", CausedBy: []records.IssueCause{{Object: ref.Object, ID: ref.ID, Field: field, Action: "update"}}}
+			// Only a checked target-state hint may supersede the current
+			// record's dynamic visibility in a browser transition editor.
+			if !change.creating && in.t.actor.KeyID == "" {
+				issue.Params = map[string]any{"canSupply": true}
+			}
+			issues = append(issues, issue)
 		}
 	}
 	if partial && !selected[ref][field] {

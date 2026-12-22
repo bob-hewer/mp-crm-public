@@ -89,14 +89,26 @@ func presentationSchemas() map[string]obj {
 	placement["dependentRequired"] = obj{"modelRevision": []string{"values"}, "values": []string{"modelRevision"}}
 	placement["description"] = "Use one visible neighbor in the destination column, or omit both to append. Include modelRevision and values only when changing pipeline stages."
 	boardMove := object(obj{"object": text, "id": ref("RecordId"), "version": ref("RecordVersion"), "groupBy": text, "value": option, "orderField": text, "order": obj{"type": []string{"string", "integer"}}, "position": placement,
-		"values":      obj{"type": "object", "description": "Additional record edits for an ordinary column change. Omit the grouping and order attributes. Pipeline positions use position.values."},
-		"taskOutcome": obj{"type": "string", "pattern": `\S`, "description": "Result text when completing a Task in manual order."},
+		"values":         obj{"type": "object", "description": "Additional record edits for an ordinary column change. Omit the grouping and order attributes. Pipeline positions use position.values."},
+		"bookingBacklog": obj{"type": "boolean", "description": "Keep a confirmed booking conflict in the task backlog."},
+		"rebook":         ref("TaskRebooking"),
+		"taskOutcome":    obj{"type": "string", "pattern": `\S`, "description": "Result text when completing a Task in manual order."},
 	}, "object", "id", "version", "groupBy", "value")
 	boardMove["if"] = obj{"required": []string{"taskOutcome"}}
 	boardMove["then"] = obj{"required": []string{"position"}, "properties": obj{
 		"object": obj{"const": "Task"}, "groupBy": obj{"const": "status"}, "value": obj{"const": "completed"},
 		"position": obj{"not": obj{"required": []string{"modelRevision"}}},
 	}}
+	boardMove["allOf"] = []obj{
+		{"if": obj{"anyOf": []obj{{"required": []string{"bookingBacklog"}}, {"required": []string{"rebook"}}}},
+			"then": obj{"required": []string{"position"}, "properties": obj{
+				"object": obj{"const": "Task"}, "groupBy": obj{"const": "status"},
+				"position": obj{"not": obj{"required": []string{"modelRevision"}}},
+			}}},
+		{"if": obj{"required": []string{"rebook"}}, "then": obj{"required": []string{"values"}, "properties": obj{
+			"bookingBacklog": obj{"const": false}, "values": obj{"required": []string{"assigneeId"}, "properties": obj{"assigneeId": ref("RecordId")}},
+		}}},
+	}
 	boardMove["description"] = "groupBy must be a filterable single-choice enum in both automatic and manual order."
 	boardMove["not"] = obj{"required": []string{"position", "orderField"}}
 	boardMove["dependentRequired"] = obj{"orderField": []string{"order"}, "order": []string{"orderField"}}

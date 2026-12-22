@@ -245,6 +245,7 @@ function TransitionDialog({ editing, ...props }: FormProps & { editing: Extract<
     <Conditions {...props} label={t('transitionConditions')} value={item.conditions}
       taskColumn={props.object === 'Task' ? {} : undefined} change={conditions => update({ ...item, conditions })} />
     <Processes dark={dark} object={props.object} groups={[{
+      id: 'transition',
       before: t('beforeSave'), after: t('afterSave'), bindings: transitionAutomations(item),
       change: automations => update({ ...item, hooks: undefined, automations }),
     }]} />

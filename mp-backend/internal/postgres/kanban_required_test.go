@@ -289,3 +289,25 @@ func TestKanbanAssigneeCandidates(t *testing.T) {
 		t.Fatal("required assignee must remain selectable", page, err)
 	}
 }
+
+func TestKanbanTargetFieldAccess(t *testing.T) {
+	ctx := t.Context()
+	spec := strings.Replace(requiredColumns, `"balance":{"type":"integer"}`, `"balance":{"type":"integer","settings":{"rules":{
+		"visible":[{"field":"status","op":"eq","value":"new"}],"editable":[{"field":"status","op":"eq","value":"new"}]}}}`, 1)
+	r, _, p := recordFixture(t, pipelineFiles(spec))
+	row := fCreate(t, r, p, "Deal", map[string]any{"name": "Order", "status": "new"})
+	states, err := r.DraftRuleStates(ctx, p, records.Node{Object: "Deal", ID: row.ID, Version: row.Version, Values: map[string]any{"status": "new"}}, nil)
+	visible := states["balance"].Visible
+	if err != nil || visible == nil || *visible {
+		t.Fatal("field must start hidden", states, err)
+	}
+	node := records.Node{Object: "Deal", ID: row.ID, Version: row.Version, Values: map[string]any{"status": "paid"}}
+	_, err = r.ValidateEdits(ctx, p, node, nil, nil)
+	if issues := records.ValidationIssues(err); len(issues) != 1 || issues[0].Field != "balance" || issues[0].Params["canSupply"] != true {
+		t.Fatal("missing target-state input hint", issues, err)
+	}
+	node.Values["balance"] = 0
+	if _, err := r.Update(ctx, p, "Deal", row.ID, records.Change{Version: row.Version, Values: node.Values}); err != nil {
+		t.Fatal("target field", err)
+	}
+}

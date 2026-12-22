@@ -43,6 +43,7 @@ import { taskOrder } from './task-order'
 import { allowsTaskStatus } from './task-completion'
 import { useListBoards } from './useListBoards'
 import { useTaskBoardPages } from './useTaskBoardPages'
+import { targetRow } from './pipeline'
 import { useTaskTransition } from './task-transition'
 import { useBoardRights } from './page-rights'
 import { useWorkspaceState } from './workspace-state'
@@ -395,7 +396,7 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
         if (!stage || stage.outcome !== source.status) return false
       }
       return (row.id !== source.row.id || !source.status || allowsTaskStatus(schema, row, source.status, !!change.values.stageId)) &&
-        Object.keys(change.values).every(key => canWrite(row, key, source.sourceGrant))
+        Object.keys(change.values).every(key => canWrite(row.id === source.row.id ? targetRow(row, source.inputs) : row, key, source.sourceGrant))
     },
   })
   function drop(row: RecordRow, lane: BoardColumn<RecordRow>, index: number, sourceGrant?: TaskGrant) {

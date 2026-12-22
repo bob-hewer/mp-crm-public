@@ -861,3 +861,35 @@ func TestTaskAutomaticBookingBacklogChoice(t *testing.T) {
 		}
 	}
 }
+
+func TestKanbanManualTaskBookingBacklog(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, nil)
+	type data = map[string]any
+	room := fCreate(t, r, p, "PlanningResource", data{"name": "Studio", "kind": "place", "capacity": 1, "timeZone": "UTC"})
+	board := fCreate(t, r, p, "TaskBoard", data{"name": "Sessions", "autoBooking": true, "resources": []any{data{"id": room.ID}}})
+	if _, err := r.Reserve(ctx, p, reservationFixture(room)); err != nil {
+		t.Fatal(err)
+	}
+	old := fCreate(t, r, p, "TaskStage", data{"boardId": board.ID, "outcome": "cancelled", "name": "Cancelled"})
+	if _, err := r.Create(ctx, p, "TaskStage", records.Change{Values: data{"boardId": board.ID, "name": "Open"},
+		ColumnRules: &records.ColumnRules{Required: json.RawMessage(`["start","end"]`)}}); err != nil {
+		t.Fatal(err)
+	}
+	task := fCreate(t, r, p, "Task", data{"name": "Interview", "boardId": board.ID, "stageId": old.ID})
+	move := func(confirmation string) string {
+		return `{"object":"Task","id":"` + task.ID + `","version":1,"groupBy":"status","value":"open","position":{"boardVersion":1},` + confirmation +
+			`"values":{"start":"2026-03-02T10:00:00Z","end":"2026-03-02T11:00:00Z"}}`
+	}
+	viewMove(t, r, p, "kanban", move(""), "busy", records.ErrInvalid)
+	for range 2 {
+		saved := viewMove(t, r, p, "kanban", move(`"bookingBacklog":true,`), "keep", nil)
+		if saved.Version != 2 || saved.Values["status"] != "open" {
+			t.Fatal("confirmed task", saved)
+		}
+	}
+	backlog, err := r.ResourceBacklog(ctx, p, planning.Backlog{})
+	if err != nil || len(backlog.Items) != 1 || backlog.Items[0].ID != task.ID || backlog.Items[0].Values["start"] != "2026-03-02T10:00:00Z" {
+		t.Fatal("manual move lost backlog", backlog, err)
+	}
+}

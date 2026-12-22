@@ -5,6 +5,7 @@ import { dropPosition, type Lane } from './board-model'
 import type { Screen } from './runtime'
 import { allowsTaskStatus } from './task-completion'
 import { canPlanTaskField, type TaskRights } from './task-model'
+import { targetRow } from './pipeline'
 import { useTaskTransition } from './task-transition'
 
 type Props = Screen & {
@@ -28,7 +29,7 @@ export function TaskStatusBoard({ board, grants, groups, acl, boardVersion, save
       return target.board?.acl === acl && target.board.position?.boardVersion === boardVersion &&
         !!current && current.version === change.version && groups.some(group => group.value === target.status && group.active) &&
         !!target.status && allowsTaskStatus(schema, current, target.status) &&
-        Object.keys(change.values).every(key => canPlanTaskField(schema, current, grants.get(change.id), key))
+        Object.keys(change.values).every(key => canPlanTaskField(schema, targetRow(current, target.inputs), grants.get(change.id), key))
     },
   })
   return <>

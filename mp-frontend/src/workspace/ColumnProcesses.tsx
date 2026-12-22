@@ -64,6 +64,7 @@ function ProcessList({ dark, object, keys, children }: Source & {
 }
 
 type Group = {
+  id: 'entryAutomations' | 'exitAutomations' | 'transition'
   before: string
   after: string
   bindings: NonNullable<ColumnRules['entryAutomations']>
@@ -75,7 +76,7 @@ export function Processes({ dark, object, groups }: Source & { groups: Group[] }
   const keys = groups.flatMap(group => group.bindings.map(item => item.key))
   return <>
     <ProcessList dark={dark} object={object} keys={keys}>{({ names, before }) =>
-      groups.map(group => <div key={group.before} className="grid gap-3 sm:grid-cols-2">
+      groups.map(group => <div key={group.id} className="grid gap-3 sm:grid-cols-2">
         {(['before', 'after'] as const).map(phase => {
           const other = group.bindings.filter(item => item.phase !== phase)
           const choices = Object.fromEntries(Object.entries(names).filter(([key]) =>
@@ -100,6 +101,7 @@ export function ColumnProcesses({ dark, object, value, change, entry, exit }: So
   const { t } = usePipelineLabels(dark)
   const sides = (['entryAutomations', 'exitAutomations'] as const).filter(key => key === 'entryAutomations' ? entry : exit)
   return <Processes dark={dark} object={object} groups={sides.map(side => ({
+    id: side,
     before: t(side === 'entryAutomations' ? 'entryBefore' : 'exitBefore'),
     after: t(side === 'entryAutomations' ? 'entryAfter' : 'exitAfter'),
     bindings: value[side] ?? [],

@@ -35,6 +35,21 @@ export function missingFields(reason: unknown, object: string, id: string) {
   return [...fields]
 }
 
+// Required alone does not override the source record's dynamic rules.
+// Only the writer can confirm that an input is available at the destination.
+export function targetInputs(reason: unknown, object: string, id: string) {
+  if (!(reason instanceof RecordRequestError) || ![400, 422].includes(reason.status)) return []
+  return reason.issues.flatMap(issue => issue.object === object && issue.id === id && issue.code === 'required' &&
+    issue.field && issue.params?.canSupply === true ? [issue.field] : [])
+}
+
+export function targetRow<T extends Pick<RecordProjection, 'ruleStates'>>(row: T, inputs?: string[]): T {
+  if (!inputs?.length) return row
+  const ruleStates = { ...row.ruleStates }
+  for (const key of inputs) ruleStates[key] = { ...ruleStates[key], visible: true, editable: true }
+  return { ...row, ruleStates }
+}
+
 export function canSupplyFields(schema: Schema, row: RecordProjection, required: string[]) {
   return required.every(key => Object.hasOwn(schema.fields, key) && schema.fields[key].update &&
     row.ruleStates?.[key]?.visible !== false && row.ruleStates?.[key]?.editable !== false)

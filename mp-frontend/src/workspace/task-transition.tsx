@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { RecordRequestError, type RecordRow, type RecordValues } from '../records'
 import { Alert } from '../ui/feedback/Feedback'
-import { canSupplyFields, missingFields } from './pipeline'
+import { canSupplyFields, missingFields, targetInputs, targetRow } from './pipeline'
 import { commitCard, type Position } from './board-model'
 import { TransitionDialog } from './TransitionDialog'
 import { quiet, useLabels, type Screen } from './runtime'
@@ -14,6 +14,7 @@ import { TaskTransitionAlert } from './TaskTransitionAlert'
 
 type Transition = {
   row: RecordRow; status?: string; changes: TaskChange[]; sourceGrant?: TaskGrant
+  inputs?: string[]
   board?: { acl: number; position?: Position }
 }
 type Props = Screen & {
@@ -54,7 +55,8 @@ export function useTaskTransition(props: Props) {
     } else {
       const fields = missingFields(error, 'Task', target.row.id)
       if (fields.length && fields.some(key => !prompt?.required.includes(key))) {
-        ask({ target, required: [...new Set([...(prompt?.required ?? []), ...fields])] })
+        const inputs = [...new Set([...(target.inputs ?? []), ...targetInputs(error, 'Task', target.row.id)])]
+        ask({ target: { ...target, inputs }, required: [...new Set([...(prompt?.required ?? []), ...fields])] })
         return
       }
     }
@@ -71,12 +73,14 @@ export function useTaskTransition(props: Props) {
         const { row, board } = target
         // A manual board owns a separate order and revision. Its writer
         // applies the previewed task values and the anchor atomically.
-        const { status, outcome, ...fields } = plan.changes[0].values
+        const { values, bookingBacklog, rebook } = plan.changes[0]
+        const { status, outcome, ...fields } = values
         const result = status === 'completed' && typeof outcome === 'string' ? outcome : undefined
         if (!result && outcome !== undefined) fields.outcome = outcome
         const saved = board?.position && typeof status === 'string'
-          ? await commitCard({ object: 'Task', id: row.id, version: row.version }, 'status', status,
-            csrfToken, plan.key, board.position, result, Object.keys(fields).length ? fields : undefined)
+          ? await commitCard({ object: 'Task', id: row.id, version: row.version, groupBy: 'status', value: status,
+            position: board.position, taskOutcome: result, values: Object.keys(fields).length ? fields : undefined,
+            bookingBacklog, rebook }, csrfToken, plan.key)
           : (await taskPlan(plan.changes, csrfToken, plan.key)).find(item => item.id === row.id)
         if (saved) props.saved?.(saved)
         ask(undefined)
@@ -103,7 +107,7 @@ export function useTaskTransition(props: Props) {
     ask(undefined)
     report(undefined)
   }
-  const row = prompt && { ...prompt.target.row, object: 'Task' }
+  const row = prompt && targetRow({ ...prompt.target.row, object: 'Task' }, prompt.target.inputs)
   const editable = prompt && row && canSupplyFields(schema, row, prompt.required) && allowed(prompt.target)
   const code = failure?.error instanceof RecordRequestError ? failure.error.code : undefined
   const notice = failure && (busyBookingTask(failure.error) === failure.target.row.id

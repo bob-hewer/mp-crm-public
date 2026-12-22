@@ -31,7 +31,7 @@ import { useBoardPages } from './useBoardPages'
 import { useBoardRights } from './page-rights'
 import { laneAppearance, useColumnColors, type ColumnColorEditor } from './RecordColors'
 import { BoardVisibleFields, VisibleColumns } from './RecordListDialogs'
-import { canSupplyFields, missingFields } from './pipeline'
+import { canSupplyFields, missingFields, targetInputs, targetRow } from './pipeline'
 import { TransitionDialog } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
@@ -268,7 +268,10 @@ function Columns(props: Props & {
         refreshTotals()
       } else if (prompt) {
         const additional = missingFields(reason, schema.object, prompt.detail.id)
-        if (additional.length) ask({ ...prompt, required: [...new Set([...prompt.required, ...additional])] })
+        if (additional.length) {
+          const detail = targetRow(prompt.detail, targetInputs(reason, schema.object, prompt.detail.id))
+          if (canSupplyFields(schema, detail, additional)) ask({ ...prompt, detail, required: [...new Set([...prompt.required, ...additional])] })
+        }
       }
     },
   })

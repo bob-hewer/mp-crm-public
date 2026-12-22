@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import { trackWrite } from '../record-writes'
-import { getRecord, RecordRequestError, page, recordRow, request, type RecordRow, type RecordValues } from '../records'
+import { getRecord, RecordRequestError, page, recordRow, request, type RecordRow, type RecordValues, type Rebooking } from '../records'
 import { compareDecimal } from '../ui/feedback/validation'
-import { canSupplyFields, missingFields, pipeline, previewTransition, transitionRecord } from './pipeline'
+import { canSupplyFields, missingFields, targetInputs, targetRow, pipeline, previewTransition, transitionRecord } from './pipeline'
 import { scope, type Membership } from './presentation'
 import type { Screen } from './runtime'
 import { displayKeys, fieldVisible, label, listFields, options, totalOperation as operation, valueFields, type display as renderField, type FieldInfo, type Schema } from './schema'
@@ -255,10 +255,16 @@ export function dropPosition(boardVersion: number, row: RecordRow, column: reado
   return previous ? { boardVersion, after: previous.id } : { boardVersion }
 }
 
-export function commitCard({ object, id, version }: { object: string; id: string; version: number },
-  groupBy: string, value: Value, csrfToken: string, idempotencyKey: string,
-  position?: Position & { modelRevision?: string; values?: RecordValues }, taskOutcome?: string, values?: RecordValues) {
-  const body = { object, id, version, groupBy, value, position, taskOutcome, values }
+type CardMove = { id: string; version: number; value: Value } & (
+  | { object: string; groupBy: string; position?: Position & { modelRevision?: never; values?: never }; values?: RecordValues }
+  | { object: string; groupBy: string; position: Position & { modelRevision: string; values: RecordValues }; values?: never }
+  | { object: 'Task'; groupBy: 'status'; position: Position & { modelRevision?: never; values?: never }
+      taskOutcome?: string; values?: RecordValues; bookingBacklog?: boolean; rebook?: Rebooking }
+)
+
+export function commitCard(body: CardMove, csrfToken: string, idempotencyKey: string) {
+  const { object, id, version, groupBy, position, values } = body
+  const taskOutcome = 'taskOutcome' in body && body.taskOutcome
   const fields = [groupBy, ...Object.keys(values ?? position?.values ?? {}), ...taskOutcome ? ['outcome'] : []]
   return trackWrite({ object, id, version }, fields, async () =>
     recordRow.parse(await request('presentation/kanban/move', { method: 'POST', csrfToken, body, idempotencyKey })))
@@ -270,10 +276,10 @@ export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, gr
   const { id, version } = row
   const idempotencyKey = crypto.randomUUID()
   const path = 'records/' + object + '/' + id
-  const target = { object, id, version }
+  const target = { object, id, version, groupBy, value }
   if (position && row.values[groupBy] === value) {
     onValidated?.()
-    return commitCard(target, groupBy, value, csrfToken, idempotencyKey, position)
+    return commitCard({ ...target, position }, csrfToken, idempotencyKey)
   }
   try {
     if (schema.fields[groupBy].update) {
@@ -283,7 +289,7 @@ export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, gr
         if (view.version !== version || view.schemaRevision !== schema.revision) throw new RecordRequestError(409)
       }
       onValidated?.()
-      return await commitCard(target, groupBy, value, csrfToken, idempotencyKey, position, undefined, values)
+      return await commitCard({ ...target, position, values }, csrfToken, idempotencyKey)
     }
     if (typeof value !== 'string') throw new RecordRequestError(403)
     const state = pipeline.parse(await request(path + '/pipeline', { method: 'GET' }))
@@ -294,11 +300,11 @@ export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, gr
     if (!position) return await transitionRecord({ object, id, field: groupBy }, csrfToken, body, idempotencyKey, onValidated)
     await previewTransition(path, csrfToken, body)
     onValidated?.()
-    return await commitCard(target, groupBy, value, csrfToken, idempotencyKey, { ...position, modelRevision: state.modelRevision, values: body.values })
+    return await commitCard({ ...target, position: { ...position, modelRevision: state.modelRevision, values: body.values } }, csrfToken, idempotencyKey)
   } catch (reason) {
     const required = missingFields(reason, object, id)
     if (!required.length || values !== undefined) throw reason
-    const detail = await getRecord(object, id, { includeAvatar: false, includeCover: false })
+    const detail = targetRow(await getRecord(object, id, { includeAvatar: false, includeCover: false }), targetInputs(reason, object, id))
     if (detail.version !== version) throw new RecordRequestError(409)
     if (!canSupplyFields(schema, detail, required)) throw new RecordRequestError(403)
     return { required, detail }

@@ -74,8 +74,8 @@ export function TaskCardStage({ schema, row, caption, dark, csrfToken, writable,
     dark, schema, csrfToken, track: editor?.track, conflict: editor?.failure,
     allowed: (change, target) => !!editable && !editor?.paused && change.id === editor?.snapshot?.id &&
       change.version === editor.snapshot.version && (!('outcome' in change.values) ||
-        editableTaskField(schema, 'outcome', false) && row.ruleStates?.outcome?.editable !== false &&
-        row.ruleStates?.outcome?.visible !== false) &&
+        editableTaskField(schema, 'outcome', false) && (target.inputs?.includes('outcome') || row.ruleStates?.outcome?.editable !== false &&
+        row.ruleStates?.outcome?.visible !== false)) &&
       stages.some(column => column.id === change.values.stageId && stageOutcome(column) === target.status && permitted(column)),
     saved: saved => {
       editor?.save.observeVersion(saved.version)

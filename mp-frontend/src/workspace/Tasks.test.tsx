@@ -946,13 +946,13 @@ it('checks concurrent toggles independently and stops before applying a stale ve
 it('keeps the task stage and requests its missing fields and result in one dialog', async () => {
   const { wrapper, fetch, calls } = setup()
   fetch.mockResolvedValueOnce(Response.json({ error: 'invalid_record', issues: [
-    { code: 'required', id: task.id, field: 'reference' }, { code: 'task_outcome' },
+    { code: 'required', object: 'Task', id: task.id, field: 'reference', params: { canSupply: true } }, { code: 'task_outcome' },
   ] }, { status: 400 }))
   function Move() {
     const stage = useTaskTransition({ ...props, schema: { ...descriptor, fields: {
       ...descriptor.fields, reference: { ...field('reference'), settings: { label: 'Reference' } },
     } }, allowed: () => true })
-    return <><button onClick={() => stage.submit({ row: task, status: 'completed',
+    return <><button onClick={() => stage.submit({ row: { ...task, ruleStates: { reference: { visible: false, editable: false } } }, status: 'completed',
       changes: [{ id: task.id, version: task.version, values: { stageId: second } }] })}>Move</button>{stage.feedback}</>
   }
   render(<Move />, { wrapper })
@@ -1411,4 +1411,20 @@ it('uses the shared task board filter on its first read and blocks an unavailabl
   await screen.findByText(/The view filter is unavailable/)
   expect(reads.filter(read => read.groupBy).map(read => read.filter)).toEqual([filter])
   expect(reads[0].filter).toBeUndefined()
+})
+
+it('keeps a confirmed backlog choice with the manual task position and dates', async () => {
+  const { wrapper, fetch, calls } = setup()
+  const values = { status: 'open', start: '2030-01-01T10:00:00Z', end: '2030-01-01T11:00:00Z' }
+  const changes = [{ id: task.id, version: task.version, values, bookingBacklog: true }]
+  const position = { boardVersion: 7, before: second }
+  const saved = { ...task, version: task.version + 1, values }
+  fetch.mockResolvedValueOnce(Response.json({ items: [saved] })).mockResolvedValueOnce(Response.json(saved))
+  const { result } = renderHook(() => useTaskTransition({ ...props, schema: descriptor, allowed: () => true }), { wrapper })
+  act(() => result.current.submit({ row: task, changes, board: { acl: 1, position } }))
+  await waitFor(() => expect(calls()).toEqual([
+    { url: '/api/web/tasks/preview', body: { changes } },
+    { url: '/api/web/presentation/kanban/move', body: { object: 'Task', id: task.id, version: task.version,
+      groupBy: 'status', value: 'open', position, bookingBacklog: true, values: { start: values.start, end: values.end } } },
+  ]))
 })
