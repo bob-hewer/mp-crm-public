@@ -263,7 +263,11 @@ export async function checkPipelineBoard(page: Page, marker: string) {
   const published = await page.request.post(metadata, { headers, data: { revision, objects: { Bid: {
     fields: {
       phase: { type: 'enum', settings: { options: ['draft', 'won', 'lost'] } },
-      reason: { type: 'short_text', settings: { label: 'Reason' } },
+      reason: { type: 'short_text', settings: { label: 'Reason', rules: {
+        visible: [{ field: 'phase', op: 'eq', value: 'draft' }],
+        editable: [{ field: 'phase', op: 'eq', value: 'draft' }],
+        required: [{ field: 'phase', op: 'eq', value: 'lost' }],
+      } } },
       decision: { type: 'short_text', settings: { label: 'Decision' } },
       balance: { type: 'integer', settings: { label: 'Balance' } },
     },
@@ -283,19 +287,35 @@ export async function checkPipelineBoard(page: Page, marker: string) {
   await page.goto('/crm/Bid')
   await page.getByRole('tab', { name: 'Bids', exact: true }).click()
   await publishBidRoute(page, metadata, headers)
+  const draftState = { reason: { visible: false, editable: false, required: false } }
+  const savedState = { reason: { visible: true, editable: true, required: true } }
+  const rowPath = path + '/' + id
+  const draft = await page.request.get(rowPath)
+  expect(draft.status()).toBe(200)
+  expect(await draft.json()).toMatchObject({ id, version, values: { phase: 'draft' }, ruleStates: draftState })
 
   const origin = page.getByRole('region', { name: 'draft', exact: true })
   const lost = page.getByRole('region', { name: 'lost', exact: true })
   const card = origin.getByRole('button', { name, exact: true })
   const drag = () => card.dragTo(lost.locator('[data-items]'), { steps: 20 })
   const dialog = page.getByRole('dialog', { name: /^lost$/i })
+  const missing = page.waitForResponse('**' + rowPath + '/transition-preview')
   await drag()
+  const required = await missing
+  expect(required.status()).toBe(400)
+  expect((await required.json()).issues).toContainEqual(expect.objectContaining({
+    id, object: 'Bid', field: 'reason', code: 'required', params: expect.objectContaining({ canSupply: true }),
+  }))
+  await expect(dialog.getByRole('textbox', { name: /Reason/ })).toBeEditable()
   await expect(dialog.getByRole('textbox')).toHaveCount(2)
   await expect(dialog.getByText('Balance', { exact: true })).toHaveCount(0)
   await dialog.getByRole('textbox', { name: /Reason/ }).fill('Discarded')
   await dialog.getByRole('button', { name: /^(Cancel|Отмена)$/ }).click()
   await expect(card).toBeVisible()
   const unchanged = async () => {
+    const original = await (await page.request.get(rowPath)).json()
+    expect(original).toMatchObject({ id, version, values: { phase: 'draft' }, ruleStates: draftState })
+    for (const key of ['balance', 'reason', 'decision']) expect(original.values[key] ?? null).toBeNull()
     const result = await page.request.get(path + '/' + id + '/pipeline')
     expect(await result.json()).toMatchObject({ version, stage: 'draft', history: [{ stage: 'draft' }] })
   }
@@ -328,10 +348,11 @@ export async function checkPipelineBoard(page: Page, marker: string) {
   const values = { reason: 'No stock', decision: 'Declined' }
   expect(after.request().postDataJSON()).toMatchObject({ version, to: 'lost', values })
   expect(after.request().postDataJSON()).toEqual(before.request().postDataJSON())
-  const outcome = { id, version: version + 1, values: { ...values, phase: 'lost', balance: 0 } }
+  const outcome = { id, version: version + 1, values: { ...values, phase: 'lost', balance: 0 }, ruleStates: savedState }
   expect(await before.json()).toMatchObject(outcome)
   expect(await after.json()).toMatchObject(outcome)
   await expect(lost.getByRole('button', { name, exact: true })).toBeVisible()
   await page.reload()
   await expect(lost.getByRole('button', { name, exact: true })).toBeVisible()
+  expect(await (await page.request.get(rowPath)).json()).toMatchObject(outcome)
 }
