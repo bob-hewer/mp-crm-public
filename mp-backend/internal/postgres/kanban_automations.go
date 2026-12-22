@@ -159,3 +159,12 @@ func (g *recordGraph) previewSelection(ref records.Ref, selected map[string]any)
 	}
 	return selected
 }
+
+func (g *recordGraph) preparedSelection(graph *records.Graph, selected map[records.Ref]map[string]any) map[records.Ref]map[string]any {
+	extended := maps.Clone(selected)
+	for _, node := range graph.Records() {
+		ref := node.Ref()
+		extended[ref] = g.previewSelection(ref, selected[ref])
+	}
+	return extended
+}

@@ -26,14 +26,29 @@ func (r *RecordRepository) CanOpenDraft(ctx context.Context, p iam.Principal, ob
 // Rule states and query substitutions evaluate a detached copy. As in a
 // single-field preview, unrelated invalid edits must not block evaluation.
 // Field diagnostics belong to preview and save, after authorization.
-func (t *recordTx) normalizedDraftGraph(root records.Node, related []records.Node) (*records.Graph, map[records.Ref][]string, error) {
+func (t *recordTx) normalizedDraftGraph(root records.Node, related []records.Node, projection *recordGraph) (*records.Graph, map[records.Ref][]string, error) {
 	g, err := records.CommandGraph(t.cat, root, related)
 	if err != nil {
 		return nil, nil, err
 	}
+	if projection != nil {
+		g, err = t.taskPlacements(g)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	generated, err := t.applyDefaults(g)
 	if err != nil {
 		return nil, nil, err
+	}
+	// A draft read (including the post-reservation PATCH projection) uses
+	// the pure preparation on a private graph. It never schedules hooks or
+	// replaces the editable values used as query source bindings.
+	if projection != nil {
+		g, err = projection.prepareColumns(g)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, rec := range g.Records() {
 		_, err := t.decoder.NormalizeDraftRecord(t.actor, rec)

@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"maps"
 
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -32,11 +31,7 @@ func (r *RecordRepository) ValidateEdits(ctx context.Context, p iam.Principal, r
 			if len(problems) > 0 {
 				return errors.Join(problems...)
 			}
-			selected = maps.Clone(selected)
-			for _, node := range graph.Records() {
-				ref := node.Ref()
-				selected[ref] = plan.previewSelection(ref, selected[ref])
-			}
+			selected = plan.preparedSelection(graph, selected)
 		} else if err = plan.checkProposedGraph(graph); err != nil {
 			return err
 		}

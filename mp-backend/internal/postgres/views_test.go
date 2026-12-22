@@ -923,6 +923,9 @@ func TestTaskBoardPersonalBindingPrecedence(t *testing.T) {
 			t.Fatal("wrong binding", got, err)
 		}
 	}
+	if _, err := repo.SetViewPreferences(ctx, reader, "Task", records.ViewPreferences{Favorites: []string{shared.ID}, DefaultID: shared.ID}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("accepted a shadowed shared preference", err)
+	}
 	grant([]string{"name"})
 	got, err := repo.Views(ctx, reader, "Task")
 	if err != nil || len(got.Items) != 0 || !slices.Equal(got.Unavailable, []string{spec.TaskBoard}) {

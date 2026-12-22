@@ -56,9 +56,16 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 		}
 	}
 	err := r.run(ctx, p, func(t *recordTx) error {
-		g, generated, err := t.normalizedDraftGraph(root, related)
+		var plan *recordGraph
+		if root.Version == 0 {
+			plan = t.newGraph(records.Ref{Object: root.Object, ID: root.ID})
+		}
+		g, generated, err := t.normalizedDraftGraph(root, related, plan)
 		if err != nil {
 			return err
+		}
+		if plan != nil && selected != nil {
+			selected = plan.preparedSelection(g, selected)
 		}
 		return t.projectDraft(g, generated, selected, relatedFields, &out)
 	})

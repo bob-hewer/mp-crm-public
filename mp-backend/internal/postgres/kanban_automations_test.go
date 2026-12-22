@@ -556,6 +556,13 @@ func TestKanbanPreparedProjection(t *testing.T) {
 	).Replace(orderColumns)
 	f := columnWorkflowFixture(t, columns)
 	f.publish("prepare", prepareDeal)
+	draft := records.Node{Object: "Deal", ID: records.NewID(), Values: map[string]any{"name": "Order", "status": "waiting", "amount": 5}}
+	for _, selected := range []map[records.Ref]map[string]any{nil, {records.Ref{Object: "Deal", ID: draft.ID}: draft.Values}} {
+		projection, err := f.ProjectDraft(ctx, f.admin, draft, nil, selected)
+		if err != nil || len(projection.Preview) != 1 || projection.Preview[0].Values["total"] != int64(20) || draft.Values["amount"] != 5 {
+			t.Fatal("prepared draft projection without replacing user inputs", projection, err)
+		}
+	}
 	row := fCreate(t, f.RecordRepository, f.admin, "Deal", map[string]any{"name": "Order", "status": "new", "amount": 5})
 	edit := records.Node{Object: "Deal", ID: row.ID, Version: 1, Values: map[string]any{"status": "waiting"}}
 	for _, selected := range []map[records.Ref]map[string]any{nil, {records.Ref{Object: "Deal", ID: row.ID}: edit.Values}} {

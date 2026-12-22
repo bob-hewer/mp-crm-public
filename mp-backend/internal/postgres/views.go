@@ -76,8 +76,15 @@ func (t *recordTx) canEditSharedView(object string, spec records.ViewSpec) bool 
 }
 
 func (t *recordTx) listViews(object string, write bool, ids []string, unavailable *[]string) ([]records.SavedView, error) {
-	stmt := "SELECT id::text,version,owner_id IS NULL,spec FROM " + savedViews + " WHERE object_key=$1 AND (owner_id=$2 OR owner_id IS NULL)"
+	stmt := "SELECT id::text,version,owner_id IS NULL,spec FROM " + savedViews + " candidate WHERE object_key=$1 AND (owner_id=$2 OR owner_id IS NULL)"
 	args := []any{object, t.actor.SubjectID}
+	// A later shared binding cannot replace somebody else's personal
+	// predicate. Resolve precedence before checking visibility so a stale
+	// personal definition blocks the tab instead of opening a broader one.
+	if object == "Task" {
+		stmt += " AND (owner_id IS NOT NULL OR spec->>'taskBoard' IS NULL OR NOT EXISTS (SELECT FROM " + savedViews +
+			" own WHERE own.object_key=$1 AND own.owner_id=$2 AND own.spec->>'taskBoard'=candidate.spec->>'taskBoard'))"
+	}
 	if ids != nil {
 		stmt += " AND id=ANY($3::text[]::uuid[])"
 		args = append(args, ids)
@@ -105,20 +112,6 @@ func (t *recordTx) listViews(object string, write bool, ids []string, unavailabl
 	})
 	if err != nil {
 		return nil, err
-	}
-	// A later shared binding cannot replace somebody else's personal
-	// predicate. Resolve precedence before checking visibility so a stale
-	// personal definition blocks the tab instead of opening a broader one.
-	if object == "Task" {
-		personal := map[string]bool{}
-		for _, view := range items {
-			if view.TaskBoard != "" && view.Scope == records.PersonalView {
-				personal[view.TaskBoard] = true
-			}
-		}
-		items = slices.DeleteFunc(items, func(view records.SavedView) bool {
-			return view.Scope == records.SharedView && personal[view.TaskBoard]
-		})
 	}
 	original := items
 	items, err = t.visibleViews(object, items)
