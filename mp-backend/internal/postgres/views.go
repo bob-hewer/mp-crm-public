@@ -106,6 +106,20 @@ func (t *recordTx) listViews(object string, write bool, ids []string, unavailabl
 	if err != nil {
 		return nil, err
 	}
+	// A later shared binding cannot replace somebody else's personal
+	// predicate. Resolve precedence before checking visibility so a stale
+	// personal definition blocks the tab instead of opening a broader one.
+	if object == "Task" {
+		personal := map[string]bool{}
+		for _, view := range items {
+			if view.TaskBoard != "" && view.Scope == records.PersonalView {
+				personal[view.TaskBoard] = true
+			}
+		}
+		items = slices.DeleteFunc(items, func(view records.SavedView) bool {
+			return view.Scope == records.SharedView && personal[view.TaskBoard]
+		})
+	}
 	original := items
 	items, err = t.visibleViews(object, items)
 	if err == nil && unavailable != nil && t.actor.KeyID == "" && len(items) < len(original) {

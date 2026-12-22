@@ -18,9 +18,12 @@ export const view = z.object({
   smartFilter: z.boolean().optional(),
   replaceFilter: z.boolean().optional(),
 })
-const views = z.object({
+// A stale display must not hide neighbouring tabs or broaden its own
+// predicate. Keep the query intact and prevent a lossy replacement.
+const readableView = view.or(view.omit({ display: true }).transform((item): Saved => ({ ...item, editable: false })))
+export const views = z.object({
   unavailable: z.string().array().optional(),
-  items: view.array(), canCreatePersonal: z.boolean(), canCreateShared: z.boolean(),
+  items: readableView.array(), canCreatePersonal: z.boolean(), canCreateShared: z.boolean(),
   preferences: z.object({ version: z.int(), favorites: z.guid().array(), defaultId: z.guid().optional() }),
 })
 export type Saved = z.infer<typeof view>

@@ -246,6 +246,13 @@ func TestSavedViewBrowserDisplay(t *testing.T) {
 		`{"filterFavorites":["` + filter.ID + `"]}`,
 		`{"tableColors":{"mode":"rules","rules":[{"view":"` + filter.ID + `","tone":{"palette":"amber","shade":"400"}}]}}`,
 		`{"search":"temporary"}`,
+		`{"mode":"board","visibleFields":[]}`,
+		`{"mode":"board","boardOrder":"left"}`,
+		`{"mode":"board","laneOrder":[3]}`,
+		`{"mode":"board","boardTotal":{"field":"amount","op":"invalid"}}`,
+		`{"mode":"board","createInOptions":true}`,
+		`{"mode":"board","extra":["a.b.c"]}`,
+		`{"mode":"board","boardColors":{"mode":"field","field":2}}`,
 	} {
 		if err := publish(display); !errors.Is(err, records.ErrInvalid) {
 			t.Fatal("published private input", display, err)
@@ -839,7 +846,7 @@ func TestBoundViewFilters(t *testing.T) {
 	}
 	const filter = `{"field":"name","op":"eq","value":"nested"}`
 	for _, tab := range []struct{ object, key string }{
-		{"Deal", "pipeline:main"}, {"Task", "task:assignee:mine"}, {"Task", "task:week:today"}, {"Task", "task:calendar:all"},
+		{"Deal", "pipeline:main"}, {"Task", "task:assignee:mine"}, {"Task", "task:week:today"}, {"Task", "task:calendar:all"}, {"Task", "task:list:mine"},
 	} {
 		saved, err := repo.CreateView(ctx, admin, tab.object, records.ViewSpec{
 			Name: "Automatic", Scope: records.PersonalView, Builtin: tab.key, Filter: json.RawMessage(filter),
@@ -867,5 +874,58 @@ func TestBoundViewFilters(t *testing.T) {
 	theirs, err = repo.Views(ctx, reader, "Task")
 	if err != nil || len(theirs.Items) != 1 || len(theirs.Unavailable) != 0 || string(theirs.Items[0].Filter) != filter {
 		t.Fatal("updated shared predicate", theirs, err)
+	}
+}
+
+func TestTaskBoardPersonalBindingPrecedence(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, nil)
+	reader := discussionMember(t, repo, admin, "board.reader")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Reader", "key": "reader",
+		"users": []any{map[string]any{"id": reader.SubjectID}}})
+	grant := func(fields []string) {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: "all", Fields: fields},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(nil)
+	spec := records.ViewSpec{Name: "Mine", Scope: records.PersonalView, TaskBoard: "task:boards:all",
+		Display: json.RawMessage(`{"mode":"board"}`), Filter: json.RawMessage(`{"field":"priority","op":"eq","value":"high"}`)}
+	mine, err := repo.CreateView(ctx, reader, "Task", spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	predicate, err := repo.CreateView(ctx, reader, "Task", records.ViewSpec{Name: "My filter", Scope: records.PersonalView, SmartFilter: true, Filter: spec.Filter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Display = json.RawMessage(`{"mode":"board","boardColors":{"mode":"rules","rules":[{"view":"` + predicate.ID + `","tone":{"palette":"amber","shade":"400"}}]}}`)
+	mine, err = repo.ReplaceView(ctx, reader, "Task", mine.ID, mine.Version, spec)
+	if err != nil {
+		t.Fatal("personal task board must keep private coloring", err)
+	}
+	spec.Name, spec.Scope, spec.Filter = "Public", records.SharedView, nil
+	if _, err := repo.CreateView(ctx, admin, "Task", spec); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("published a personal color rule", err)
+	}
+	spec.Display = json.RawMessage(`{"mode":"board"}`)
+	shared, err := repo.CreateView(ctx, admin, "Task", spec)
+	if err != nil {
+		t.Fatal("other users' private settings must not be detectable", err)
+	}
+	for actor, expected := range map[*iam.Principal]string{&admin: shared.ID, &reader: mine.ID} {
+		got, err := repo.Views(ctx, *actor, "Task")
+		got.Items = slices.DeleteFunc(got.Items, func(v records.SavedView) bool { return v.SmartFilter })
+		if err != nil || len(got.Items) != 1 || got.Items[0].ID != expected {
+			t.Fatal("wrong binding", got, err)
+		}
+	}
+	grant([]string{"name"})
+	got, err := repo.Views(ctx, reader, "Task")
+	if err != nil || len(got.Items) != 0 || !slices.Equal(got.Unavailable, []string{spec.TaskBoard}) {
+		t.Fatal("unreadable personal filter must block shared fallback", got, err)
 	}
 }

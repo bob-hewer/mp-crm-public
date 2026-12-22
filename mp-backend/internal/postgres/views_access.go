@@ -65,7 +65,7 @@ func (v *viewValidator) builtin(key string) ([]records.Ref, error) {
 			return nil, nil
 		}
 	}
-	for _, prefix := range []string{"task:assignee:", "task:week:", "task:calendar:"} {
+	for _, prefix := range []string{"task:list:", "task:assignee:", "task:week:", "task:calendar:"} {
 		if scope, ok := strings.CutPrefix(key, prefix); ok {
 			return v.taskBoard("task:boards:" + scope)
 		}
@@ -284,7 +284,8 @@ func (t *recordTx) visibleViews(object string, items []records.SavedView) ([]rec
 
 // The browser owns the display format. Keep view references out of opaque
 // preference documents when crossing scopes. Only color rules may refer to
-// other definitions, and only to shared predicates the editor can read.
+// other definitions. Private task boards cannot be copied to another owner
+// and may keep personal predicates until publication.
 func (t *recordTx) checkViewDisplay(object string, spec records.ViewSpec) error {
 	if len(spec.Display) == 0 {
 		return nil
@@ -295,35 +296,13 @@ func (t *recordTx) checkViewDisplay(object string, spec records.ViewSpec) error 
 	}
 	var ids []string
 	for key, value := range display {
-		switch key {
-		case "mode":
-			switch value {
-			case "table", "list", "gallery", "board", "analytics", "calendar":
-			default:
-				return records.ErrInvalid
+		if key == "tableColors" || key == "boardColors" {
+			refs, err := displayColors(value)
+			if err != nil {
+				return err
 			}
-		case "tableColors", "boardColors":
-			color, ok := value.(map[string]any)
-			if !ok {
-				return records.ErrInvalid
-			}
-			rules, ok := color["rules"].([]any)
-			if color["mode"] == "rules" && (!ok || len(rules) == 0 || len(rules) > 16) {
-				return records.ErrInvalid
-			}
-			for _, raw := range rules {
-				rule, _ := raw.(map[string]any)
-				id, _ := rule["view"].(string)
-				if !records.ValidID(id) {
-					return records.ErrInvalid
-				}
-				ids = append(ids, id)
-			}
-		case "visibleFields", "layout", "listFields", "listGroupBy", "listGroupSum", "lines", "image", "format",
-			"parentField", "locked", "groupBy", "boardOrder", "standaloneBoard", "boardPipeline", "extra", "hidden",
-			"laneOrder", "boardTotal", "colorColumns", "createInOptions", "totals", "calendar", "display", "summary",
-			"analyticsBy", "measure":
-		default:
+			ids = append(ids, refs...)
+		} else if !validDisplaySetting(key, value) {
 			return records.ErrInvalid
 		}
 	}
@@ -336,7 +315,7 @@ func (t *recordTx) checkViewDisplay(object string, spec records.ViewSpec) error 
 	}
 	visible := make(map[string]bool)
 	for _, item := range items {
-		visible[item.ID] = item.Scope == records.SharedView && len(item.Filter) != 0
+		visible[item.ID] = (item.Scope == records.SharedView || spec.Scope == records.PersonalView && spec.TaskBoard != "") && len(item.Filter) != 0
 	}
 	for _, id := range ids {
 		if !visible[id] {
