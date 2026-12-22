@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"mpcrm/internal/core/access"
-	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
@@ -269,7 +268,7 @@ func (g *recordGraph) finishPipelines() error {
 	if len(t.pipelines) == 0 {
 		return nil
 	}
-	inputs := t.ruleInputs(nil)
+
 	type admission struct{ object, origin string }
 	entering := map[admission][]string{}
 	capacity := map[string]bool{}
@@ -285,37 +284,16 @@ func (g *recordGraph) finishPipelines() error {
 			continue
 		}
 		origin := "restore"
-		if node.create || transition {
-			if transition {
-				m = g.transitionGraph
-				origin = "transition"
-				if g.transition.Kind == "reopen" {
-					origin = "reopen"
-				}
-			} else {
-				origin = "create"
-				if m.Selector != "" {
-					selected, _ := node.data.Columns[m.Selector].(string)
-					m = m.Select(selected)
-				}
+		if transition {
+			origin = "transition"
+			if g.transition.Kind == "reopen" {
+				origin = "reopen"
 			}
-			if m == nil {
-				return records.ErrInvalid
-			}
-			stage := m.Stages[m.Start]
-			required := stage.Required
-			var exit *expressions.Predicate
-			if transition {
-				stage = m.Stages[g.transition.To]
-				required = g.transition.Required
-				exit = m.Stages[g.transition.From].Exit
-				if err := t.leaveStages([]string{ref.ID}); err != nil {
-					return err
-				}
-			}
-			if err := inputs.checkStage(ref, m.Field, required, exit, stage.Entry); err != nil {
+			if err := t.leaveStages([]string{ref.ID}); err != nil {
 				return err
 			}
+		} else if node.create {
+			origin = "create"
 		}
 		a := admission{ref.Object, origin}
 		entering[a] = append(entering[a], id)
@@ -352,49 +330,4 @@ func (g *recordGraph) finishPipelines() error {
 		}
 	}
 	return nil
-}
-
-func (in *ruleInputs) checkStage(ref records.Ref, field string, required []string, exit, entry *expressions.Predicate) error {
-	if len(required) == 0 && exit == nil && entry == nil {
-		return nil
-	}
-	if err := in.load([]records.Ref{ref}); err != nil {
-		return err
-	}
-	var issues []error
-	for _, key := range required {
-		var present bool
-		if _, relation := in.t.cat.RelationBinding(ref.Object, key); relation {
-			links, err := in.links(ref, key)
-			if err != nil {
-				return err
-			}
-			present = len(links) != 0
-		} else {
-			value, readable, err := records.ReadFieldValue(in.t.cat, ref.Object, key, in.values[ref])
-			if err != nil {
-				return err
-			}
-			if !readable {
-				return records.ErrForbidden
-			}
-			present = !value.Empty()
-		}
-		if !present {
-			issues = append(issues, &records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "required", CausedBy: []records.IssueCause{{Object: ref.Object, ID: ref.ID, Field: field, Action: "update"}}})
-		}
-	}
-	for _, check := range []struct {
-		predicate *expressions.Predicate
-		code      string
-	}{{exit, "pipeline_exit"}, {entry, "pipeline_entry"}} {
-		ok, err := in.match(ref, records.Ref{}, check.predicate)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			issues = append(issues, fieldIssue(endpoint{ref, field}, check.code))
-		}
-	}
-	return errors.Join(issues...)
 }

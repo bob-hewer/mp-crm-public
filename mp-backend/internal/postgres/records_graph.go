@@ -38,6 +38,7 @@ func (ep endpoint) symmetricTaskLink() bool {
 // directions to the owning FK or edge table and verify each supplied endpoint
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
+	columnRules     *records.ColumnRules
 	listResolution  *records.AssignmentResolution
 	createCRMRoot   bool
 	mayLeaveList    bool
@@ -134,6 +135,7 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 			return err
 		}
 		plan := t.newGraph(root)
+		plan.columnRules = cmd.ColumnRules
 		if resolution := cmd.AssignmentResolution; resolution != nil {
 			if root.Object != "TaskList" || cmd.Version < 1 || len(cmd.Related) > 0 || resolution.Revision == "" ||
 				resolution.AssigneeID != "" && !records.ValidID(resolution.AssigneeID) {

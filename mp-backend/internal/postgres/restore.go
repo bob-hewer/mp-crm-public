@@ -89,7 +89,7 @@ func (s *Service) PublishRestore(ctx context.Context, c *metadata.Catalog, base 
 		if tag.RowsAffected() != 1 {
 			return restoreBlocker(ctx, tx, p.SubjectID)
 		}
-		restore = newRecordTx(ctx, tx, newRecordModel(c), p, records.GraphRules{})
+		restore = newRecordTx(ctx, tx, s.buildRecordModel(c), p, records.GraphRules{})
 		restore.suppressWorkflows = true
 		if plan.AdministratorAvatar != nil {
 			if err := restore.checkArchiveAvatar(plan, files.uploads != nil); err != nil {

@@ -127,7 +127,7 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 		}
 	}
 	root := graph.Root().Ref()
-	if err := g.planGraphNodes(graph); err != nil {
+	if _, err := g.planGraphNodes(graph); err != nil {
 		return nil, err
 	}
 	edits := graph.MembershipEdits()
@@ -176,11 +176,21 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 			}
 		}
 	}
+	changes, err := g.columnChanges()
+	if err != nil {
+		return nil, err
+	}
 	if err := g.writePlanned(edits...); err != nil {
 		return nil, err
 	}
+	if g.columnRules != nil {
+		if err := t.saveTaskColumnRules(root, g.columnRules); err != nil {
+			return nil, err
+		}
+	}
+	inputs := t.ruleInputs(nil)
 	if len(prior) > 0 {
-		if err := t.ruleInputs(nil).validateRules(prior, nil); err != nil {
+		if err := inputs.validateRules(prior, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -191,6 +201,9 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 		if err := t.checkRelationMutation(ep); err != nil {
 			return nil, err
 		}
+	}
+	if err := inputs.checkColumns(changes); err != nil {
+		return nil, err
 	}
 	if err := g.finishPipelines(); err != nil {
 		return nil, err
@@ -216,32 +229,37 @@ func (t *recordTx) notifyGraphCommit(root records.Ref) {
 	}
 }
 
-func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
+func (g *recordGraph) planGraphNodes(graph *records.Graph) (*records.Graph, error) {
 	t := g.t
 	// Check every identity before returning any field diagnostics.
 	for _, r := range graph.Records() {
 		if err := t.authorizeGraphNode(r); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	graph, err := t.taskPlacements(graph)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Internal graph callers may reuse the submitted edits if this
 	// transaction fails. Apply defaults to a detached graph on this path too.
 	if t.defaultError != nil {
-		return t.defaultError
+		return nil, t.defaultError
 	}
 	for _, node := range graph.Records() {
 		if node.IsDraft() && len(t.defaults[node.Ref().Object]) != 0 {
 			graph = graph.Clone()
 			if _, err := t.applyDefaults(graph); err != nil {
-				return err
+				return nil, err
 			}
 			break
 		}
 	}
+	return graph, g.decodeGraphNodes(graph)
+}
+
+func (g *recordGraph) decodeGraphNodes(graph *records.Graph) error {
+	t := g.t
 	values, err := t.decoder.ValidateGraph(graph, t.actor)
 	if err != nil {
 		if !errors.Is(err, records.ErrInvalid) {
@@ -282,7 +300,7 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
 		if err := g.checkStageAssignment(g.nodes[ref.ID]); err != nil {
 			return err
 		}
-		if rec.IsDraft() || len(data.Values) > 0 {
+		if rec.IsDraft() || len(data.Values) > 0 || g.columnRules != nil && g.root == ref {
 			g.changed[ref] = true
 		}
 	}

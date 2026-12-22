@@ -29,6 +29,7 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"bookingEnabled":        {Kind: "boolean"},
 	"calendarEnabled":       {Kind: "boolean"},
 	"kanbanEnabled":         {Kind: "boolean"},
+	"kanbanColumns":         {Kind: "kanbanColumns"},
 	"kanbanField":           {Kind: "text"},
 	"kanbanColorColumns":    {Kind: "boolean"},
 	"kanbanCreateInOptions": {Kind: "textList"},

@@ -1,0 +1,152 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+
+	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/records"
+)
+
+const taskColumnRules = recordNamespace + ".task_column_rules"
+
+// A named column is a record. Its administrator-only configuration must
+// never be projected as record values, searchable text or field history.
+func reconcileTaskColumnRules(ctx context.Context, tx pgx.Tx) error {
+	var installed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_catalog.pg_attribute
+ WHERE attrelid=$1::regclass AND attname='task_column_rules_store' AND NOT attisdropped)`, accountRegistration).Scan(&installed); err != nil {
+		return err
+	}
+	if !installed {
+		_, err := tx.Exec(ctx, `CREATE TABLE `+taskColumnRules+`(
+ stage_id uuid NOT NULL REFERENCES `+accountIdentities+`(id) ON DELETE CASCADE,
+ property text NOT NULL, value jsonb NOT NULL,
+ PRIMARY KEY(stage_id,property));
+ ALTER TABLE `+accountRegistration+` ADD COLUMN task_column_rules_store regclass;
+ UPDATE `+accountRegistration+` SET task_column_rules_store='`+taskColumnRules+`'::regclass WHERE singleton;
+ ALTER TABLE `+accountRegistration+` ALTER COLUMN task_column_rules_store SET NOT NULL`)
+		return err
+	}
+	var present bool
+	if err := tx.QueryRow(ctx, "SELECT task_column_rules_store IS NOT DISTINCT FROM pg_catalog.to_regclass($1) FROM "+accountRegistration+" WHERE singleton", taskColumnRules).Scan(&present); err != nil {
+		return err
+	}
+	if !present {
+		return errors.New("task column rules storage was lost or replaced")
+	}
+	return nil
+}
+
+// Patches replace only the submitted property. An explicitly empty list
+// clears that property. Disabled directions cannot be erased by a stale UI.
+func (t *recordTx) saveTaskColumnRules(ref records.Ref, patch *records.ColumnRules) error {
+	if ref.Object != "TaskStage" || patch.Entry == nil && patch.Exit == nil {
+		return records.ErrInvalid
+	}
+	if err := lockAdministrator(t.ctx, t.Tx, t.actor, records.ErrForbidden); err != nil {
+		return err
+	}
+	if !t.kanban.EntryConditions && patch.Entry != nil || !t.kanban.ExitConditions && patch.Exit != nil {
+		return records.ErrConflict
+	}
+	rules, err := expressions.BindColumn(t.cat, "Task", *patch, t.kanban)
+	if err != nil {
+		return fieldIssue(endpoint{ref, ""}, "invalid_condition")
+	}
+	for _, item := range []struct {
+		property string
+		raw      json.RawMessage
+		clear    bool
+	}{
+		{"entry", patch.Entry, rules.Entry == nil},
+		{"exit", patch.Exit, rules.Exit == nil},
+	} {
+		if item.raw == nil {
+			continue
+		}
+		if item.clear {
+			_, err = t.Exec(t.ctx, "DELETE FROM "+taskColumnRules+" WHERE stage_id=$1 AND property=$2", ref.ID, item.property)
+		} else {
+			_, err = t.Exec(t.ctx, "INSERT INTO "+taskColumnRules+" (stage_id,property,value) VALUES ($1,$2,$3) ON CONFLICT(stage_id,property) DO UPDATE SET value=EXCLUDED.value", ref.ID, item.property, item.raw)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Fetch a direction once for all affected tasks. No rule-store query is
+// issued for a disabled property, an empty side or a pure reorder.
+func (t *recordTx) readTaskColumnRules(entries, exits []string) (map[string]records.ColumnRules, error) {
+	result := map[string]records.ColumnRules{}
+	for _, side := range []struct {
+		enabled  bool
+		property string
+		ids      []string
+	}{
+		{t.kanban.EntryConditions, "entry", entries},
+		{t.kanban.ExitConditions, "exit", exits},
+	} {
+		if !side.enabled || len(side.ids) == 0 {
+			continue
+		}
+		rows, err := t.Query(t.ctx, "SELECT stage_id::text,value FROM "+taskColumnRules+" WHERE property=$1 AND stage_id=ANY($2::text[]::uuid[])", side.property, side.ids)
+		if err != nil {
+			return nil, err
+		}
+		var id string
+		var value json.RawMessage
+		_, err = pgx.ForEachRow(rows, []any{&id, &value}, func() error {
+			rules := result[id]
+			if side.property == "entry" {
+				rules.Entry = value
+			} else {
+				rules.Exit = value
+			}
+			result[id] = rules
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func (t *recordTx) bindTaskColumns(changes []columnChange) ([]columnChange, error) {
+	var entries, exits []string
+	for _, change := range changes {
+		if change.to != "" {
+			entries = append(entries, change.to)
+		}
+		if change.from != "" {
+			exits = append(exits, change.from)
+		}
+	}
+	sources, err := t.readTaskColumnRules(entries, exits)
+	if err != nil {
+		return nil, err
+	}
+	bound := map[string]expressions.ColumnConditions{}
+	for id, source := range sources {
+		rules, err := expressions.BindColumn(t.cat, "Task", source, t.kanban)
+		if err != nil {
+			return nil, records.ErrForbidden
+		}
+		bound[id] = rules
+	}
+	result := changes[:0]
+	for _, change := range changes {
+		change.Entry = bound[change.to].Entry
+		change.Exit = bound[change.from].Exit
+		if change.Entry != nil || change.Exit != nil {
+			result = append(result, change)
+		}
+	}
+	return result, nil
+}

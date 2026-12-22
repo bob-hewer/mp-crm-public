@@ -363,7 +363,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	}
 	var cmd records.Change
 	if r.Method == "POST" || r.Method == "PATCH" || r.Method == "PUT" && route.Target.ID == "" {
-		cmd, err = readChange(w, r, route)
+		cmd, err = readChange(w, r, route, p.KeyID == "")
 		if err != nil {
 			return Result{}, err
 		}

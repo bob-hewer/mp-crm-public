@@ -14,7 +14,7 @@ import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { useRoleOptions } from './builder-access'
 import { Choice, TextEntry } from './BuilderFields'
 import { definitionFieldCaption } from './builder-model'
-import { Conditions } from './BuilderConditions'
+import { ColumnConditions } from './ColumnRules'
 import { PipelineEffects, type DraftEffect } from './PipelineEffects'
 import type { PipelineProps } from './PipelineSettings'
 import {
@@ -203,8 +203,7 @@ function StageDialog({ editing, ...props }: FormProps & { editing: Extract<Selec
     <Multiple dark={dark} label={t('required')} names={fieldNames(props, locale)} limit={200}
       value={stage.required} change={required => update({ ...stage, required })} />
     {props.error}
-    {(['entry', 'exit'] as const).map(key => <Conditions {...props} key={key} label={t(key)} value={stage[key]}
-      change={value => update({ ...stage, [key]: value })} />)}
+    <ColumnConditions {...props} value={stage} change={rules => update({ ...stage, ...rules })} />
   </Editor>
 }
 

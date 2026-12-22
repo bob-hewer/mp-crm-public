@@ -138,6 +138,7 @@ func installError(stage string, err error) error {
 // apply is true only for the explicit migrate command. Ordinary startup and
 // migrate status both use the same set of read-only compatibility checks.
 func (i installation) prepare(ctx context.Context, db *postgres.Service, apply bool) (*installed, error) {
+	db.ConfigureKanban(i.cfg.Kanban)
 	source := i.cfg.MetadataDir
 	metadataDir := filepath.Join(i.dir, "metadata")
 	if source == "" {

@@ -1556,7 +1556,9 @@ test('a named board inserts a cancellation column between dense stages in one ve
       actions: object === 'TaskBoard' ? [...actions, 'delete'] : object === 'TaskList' ? ['read'] : actions })),
   } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
-    ...schema, fields: { ...schema.fields, board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage') },
+    ...schema, kanban: { manage: true, entryConditions: true, exitConditions: false }, fields: {
+      ...schema.fields, name: { ...schema.fields.name, attributes: [{ ...schema.fields.name.attributes[0], operators: ['eq'] }] },
+      board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage') },
   } }))
   await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
     items: [{ id: list, version: 1, values: { name: 'Publishing', boardId: null } }],
@@ -1577,7 +1579,11 @@ test('a named board inserts a cancellation column between dense stages in one ve
     revision: 'r', items: stages.map(({ id, version }) => ({ id, version, actions: ['update'] })),
   } }))
   await page.route('**/api/web/records/TaskStage/query', route => route.fulfill({ json: { items: stages } }))
+  let columnRules = {}
+  await page.route('**/api/web/records/TaskStage/' + task, route => route.fulfill({ json: { ...stages[1], columnRules } }))
   await page.route('**/api/web/records/TaskStage', route => {
+    columnRules = route.request().postDataJSON().columnRules
+    expect(columnRules).toMatchObject({ entry: [expect.objectContaining({ field: 'name', value: 'Rejected' })] })
     const { values, related } = route.request().postDataJSON()
     expect(related).toEqual([{ object: 'TaskBoard', id: folder, version: 3, values: {} },
       { object: 'TaskStage', id: previous, version: 4, values: { position: 20 } }])
@@ -1601,6 +1607,11 @@ test('a named board inserts a cancellation column between dense stages in one ve
   await page.getByRole('textbox', { name: 'Column name' }).fill('Rejected')
   await page.getByRole('combobox', { name: 'Task action' }).click()
   await page.getByRole('option', { name: 'Cancels the task' }).click()
+  await expect(page.getByText('Exit conditions')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Add condition' }).click()
+  const filter = page.getByRole('dialog', { name: 'Filter', exact: true })
+  await filter.getByRole('combobox', { name: 'Value', exact: true }).fill('Rejected')
+  await filter.getByRole('button', { name: 'Apply', exact: true }).click()
   await page.getByRole('button', { name: 'Choose color' }).click()
   await page.getByRole('button', { name: 'rose', exact: true }).click()
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
@@ -1611,6 +1622,7 @@ test('a named board inserts a cancellation column between dense stages in one ve
   await lane.getByRole('button', { name: 'Column settings · Rejected' }).click()
   await page.getByRole('menuitem', { name: 'Column settings' }).click()
   await expect(page.getByRole('combobox', { name: 'Task action' })).toHaveText('Cancels the task')
+  await expect(page.getByRole('button', { name: 'Edit condition' })).toBeVisible()
 })
 
 test('a task board owns its named columns, order, quick entry and terminal moves', async ({ page, iam }) => {

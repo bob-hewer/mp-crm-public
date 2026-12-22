@@ -135,7 +135,7 @@ Editing a color requires both `catalogs.read` and `catalogs.update` in the admin
 
 The editor reads the complete source catalog and changes only the matching option’s color. It [publishes the catalog](FIELD_VALUES_GO.md#contacts-and-shared-choices) through `PUT /api/web/admin/metadata/catalogs` with the observed metadata revision. Using the source preserves localized captions, icons and other options. A stale revision causes a conflict. The new color applies wherever the option appears.
 
-The column menu opens column settings for WIP limits and a separate stage and transition editor for authorized administrators. [Pipeline capacity](GO_PIPELINES.md#capacity-history-and-workflow-requests) is published through metadata review and applies across views. Conditional card and [table row coloring](TABLES.md#conditional-colors) remain view preferences with a separate rule editor.
+The column menu exposes [entry and exit conditions](GO_PRESENTATION.md#column-conditions) for enabled directions. It opens column settings for WIP limits and a separate stage and transition editor for authorized administrators. [Pipeline capacity](GO_PIPELINES.md#capacity-history-and-workflow-requests) is published through metadata review and applies across views. Conditional card and [table row coloring](TABLES.md#conditional-colors) remain view preferences with a separate rule editor.
 
 ### Selection and saved views
 

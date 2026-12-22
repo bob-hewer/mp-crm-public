@@ -10,6 +10,23 @@ import (
 	"mpcrm/internal/core/metadata"
 )
 
+// ColumnRules stores each direction independently. The editor can omit
+// disabled properties on a patch without removing their saved definitions.
+type ColumnRules struct {
+	Entry json.RawMessage `json:"entry,omitempty"`
+	Exit  json.RawMessage `json:"exit,omitempty"`
+}
+
+// KanbanCapabilities is the effective policy of the running installation.
+// Manage is projected per browser session and never accepted in a command.
+type KanbanCapabilities struct {
+	EntryConditions bool `json:"entryConditions"`
+	ExitConditions  bool `json:"exitConditions"`
+	Manage          bool `json:"manage"`
+}
+
+func DefaultKanban() KanbanCapabilities { return KanbanCapabilities{EntryConditions: true} }
+
 // WorkflowFields supplements the card schema only in a graph editor.
 type WorkflowFields struct {
 	Revision string                      `json:"revision"`
@@ -21,6 +38,7 @@ type WorkflowFields struct {
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
+	Kanban           *KanbanCapabilities         `json:"kanban,omitempty"`
 	TaskFieldScopes  map[string]string           `json:"taskFieldScopes,omitempty"`
 	Schedule         map[string]string           `json:"schedule,omitempty"`
 	Pipelines        []PipelineDescription       `json:"pipelines,omitempty"`

@@ -83,7 +83,7 @@ func importDataError(err error) bool {
 // Role creates a publication checkpoint and PlanningResource initializes
 // its booking policy in the graph writer. Keep those pages sequential.
 func (t *recordTx) planScalarImports(object string, rows []map[string]any) ([]*plannedRecord, error) {
-	if len(rows) < 2 || t.pipelines[object] != nil || len(t.dynamic[object]) > 0 || len(t.generators[object]) > 0 || t.rules.BeforeSave != nil || object == "Role" || object == "PlanningResource" {
+	if len(rows) < 2 || t.pipelines[object] != nil || len(t.columns[object]) != 0 || len(t.dynamic[object]) > 0 || len(t.generators[object]) > 0 || t.rules.BeforeSave != nil || object == "Role" || object == "PlanningResource" {
 		return nil, nil
 	}
 	def := t.defs.Objects[object]
@@ -103,7 +103,7 @@ func (t *recordTx) planScalarImports(object string, rows []map[string]any) ([]*p
 			return nil, nil
 		}
 		g := t.newGraph(graph.Root().Ref())
-		if err := g.planGraphNodes(graph); err != nil {
+		if _, err := g.planGraphNodes(graph); err != nil {
 			// A preceding row could fail a database constraint first.
 			if errors.Is(err, records.ErrInvalid) || errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
 				return nil, nil
