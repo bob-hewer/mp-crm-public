@@ -148,7 +148,9 @@ func TestLegacyPipelineRebindsGraphAndOwnedCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := models["Deal"]
-	if m == nil || m.Start != "new" || len(m.Stages) != 3 || len(m.Transitions) != 4 || m.Transitions[0].Required[0] != "name" || m.Transitions[0].Hooks[0] != workflowKey("11111111-1234-4123-a123-123456789020") {
+	want := records.WorkflowBinding{Key: workflowKey("11111111-1234-4123-a123-123456789020"), Phase: "after"}
+	if m == nil || m.Start != "new" || len(m.Stages) != 3 || len(m.Transitions) != 4 ||
+		m.Transitions[0].Required[0] != "name" || !slices.Equal(m.Transitions[0].Automations, []records.WorkflowBinding{want}) {
 		t.Fatalf("invalid model: %+v", m)
 	}
 	runtime, err := pipelines.CompileFor(c, c.Definitions(), records.DefaultKanban())

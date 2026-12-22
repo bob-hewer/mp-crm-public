@@ -76,12 +76,13 @@ it('opens an overflow transition and shows capacity rejection without dropping t
   expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({ version: 3, modelRevision: 'r1', to: 'recheck', values: {} })
 })
 
-it('shows entry and exit guard failures rather than a generic invalid stage value', async () => {
+it('distinguishes route conditions from entry and exit guard failures', async () => {
   mount(() => Response.json({ error: 'INVALID_RECORD', issues: [
-    { field: 'phase', code: 'pipeline_entry' }, { field: 'phase', code: 'pipeline_exit' },
+    { field: 'phase', code: 'pipeline_transition' }, { field: 'phase', code: 'pipeline_entry' }, { field: 'phase', code: 'pipeline_exit' },
   ] }, { status: 400 }))
   fireEvent.click(await screen.findByRole('button', { name: 'review' }))
   const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('The transition conditions are not met.')
   expect(alert).toHaveTextContent('The destination stage conditions are not met.')
   expect(alert).toHaveTextContent('The current stage exit conditions are not met.')
 })

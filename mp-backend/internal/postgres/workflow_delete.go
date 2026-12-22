@@ -45,8 +45,8 @@ func (t *recordTx) checkWorkflowReferences(key string) error {
 	// Deletion checks the authored references, including bindings suspended
 	// on this installation. A restart must be able to restore those bindings.
 	policy := records.KanbanCapabilities{EntryAutomations: true, ExitAutomations: true}
+	match := func(binding records.WorkflowBinding) bool { return binding.Key == key }
 	referenced := func(column expressions.ColumnConditions) bool {
-		match := func(binding records.WorkflowBinding) bool { return binding.Key == key }
 		return slices.ContainsFunc(column.EntryAutomations, match) || slices.ContainsFunc(column.ExitAutomations, match)
 	}
 	columns, err := expressions.CompileColumns(t.cat, t.defs, policy)
@@ -74,7 +74,7 @@ func (t *recordTx) checkWorkflowReferences(key string) error {
 				}
 			}
 			for _, edge := range graph.Transitions {
-				if slices.Contains(edge.Hooks, key) {
+				if slices.ContainsFunc(edge.Automations, match) {
 					return records.ErrInUse
 				}
 			}

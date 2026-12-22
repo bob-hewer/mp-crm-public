@@ -11,7 +11,7 @@ import { catalogOptions } from './BuilderOptions'
 import { PipelineDirectory, PipelineHeading } from './BuilderPipelines'
 import { caption, catalogLabels, objectValue, pluralCaption, primaryCardFields, setting, type FieldSummary, type Manager, type ObjectSummary } from './builder-model'
 import { projectedText } from './Operations'
-import { pipelineRows, readGraph } from './pipeline-editor'
+import { pipelineRows, readGraph, transitionAutomations } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 
 const separateTabs = new Set(['indexes', 'pipeline', 'translations'])
@@ -145,7 +145,9 @@ function PublishedPipeline({ dark, item, catalogs }: Omit<Props, 'tab'>) {
         { id: 'roles', header: p('roles'), accessorFn: row => row.roles?.length ? list(row.roles) : p('allRoles') },
         { id: 'required', header: p('required'), accessorFn: row => list(row.required) },
         { id: 'effects', header: p('effects'), accessorFn: row => list(row.effects) },
-        { id: 'hooks', header: p('hooks'), accessorFn: row => list(row.hooks) },
+        { id: 'conditions', header: p('transitionConditions'), accessorFn: row => list(row.conditions) },
+        { id: 'before', header: p('beforeSave'), accessorFn: row => list(transitionAutomations(row).filter(item => item.phase === 'before').map(item => item.key)) },
+        { id: 'after', header: p('afterSave'), accessorFn: row => list(transitionAutomations(row).filter(item => item.phase === 'after').map(item => item.key)) },
       ]} />
   </>
 }

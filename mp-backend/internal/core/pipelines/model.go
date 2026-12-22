@@ -17,7 +17,6 @@ import (
 	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
-	"mpcrm/internal/core/workflows"
 )
 
 type Limits struct {
@@ -51,8 +50,10 @@ type Transition struct {
 	// Action.Required is the enabled union advertised to clients. Keep
 	// the authored route requirements independent of stage policy.
 	RouteRequired []string
+	Conditions    *expressions.Predicate
 	Disabled      bool
-	Roles, Hooks  []string
+	Roles         []string
+	Automations   []records.WorkflowBinding
 	Effects       []effect
 }
 
@@ -114,6 +115,8 @@ type definition struct {
 		From, To               string
 		Disabled               bool
 		Required, Roles, Hooks []string
+		Conditions             json.RawMessage
+		Automations            []records.WorkflowBinding
 		Effects                []struct {
 			Field, Kind string
 			Value       json.RawMessage
@@ -265,13 +268,25 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 		if err := expressions.ValidateRequired(c, object, e.Required); err != nil {
 			return nil, err
 		}
-		edge := Transition{Action: Action{From: e.From, To: e.To, Kind: transitionKind(from, to)}, RouteRequired: e.Required, Roles: e.Roles, Hooks: e.Hooks, Disabled: e.Disabled}
+		conditions, err := expressions.BindColumnPredicate(c, object, e.Conditions)
+		if err != nil {
+			return nil, fmt.Errorf("transition %q to %q: %w", e.From, e.To, err)
+		}
+		edge := Transition{
+			Action:        Action{From: e.From, To: e.To, Kind: transitionKind(from, to)},
+			RouteRequired: e.Required, Conditions: conditions, Roles: e.Roles, Disabled: e.Disabled,
+			Automations: e.Automations,
+		}
+		// Older graphs always scheduled hooks after a successful transition.
+		for _, key := range e.Hooks {
+			edge.Automations = append(edge.Automations, records.WorkflowBinding{Key: key, Phase: "after"})
+		}
 		for _, field := range slices.Concat(from.ExitRequired, edge.RouteRequired, to.Required) {
 			if !slices.Contains(edge.Required, field) {
 				edge.Required = append(edge.Required, field)
 			}
 		}
-		if !uniqueKeys(e.Roles, records.ValidID) || !uniqueKeys(e.Hooks, workflows.ValidName) {
+		if !uniqueKeys(e.Roles, records.ValidID) || !records.ValidWorkflowBindings(edge.Automations) {
 			return nil, errors.New("expected unique role UUIDs and process keys")
 		}
 		used := map[string]bool{m.Field: true, m.Selector: true}

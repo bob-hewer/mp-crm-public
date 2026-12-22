@@ -63,15 +63,34 @@ function ProcessList({ dark, object, keys, children }: Source & {
   </>
 }
 
-export function Processes({ dark, object, value = [], change }: Source & {
-  value?: string[]; change: (keys?: string[]) => void
-}) {
+type Group = {
+  before: string
+  after: string
+  bindings: NonNullable<ColumnRules['entryAutomations']>
+  change: (bindings: ColumnRules['entryAutomations']) => void
+}
+
+export function Processes({ dark, object, groups }: Source & { groups: Group[] }) {
   const { t } = usePipelineLabels(dark)
+  const keys = groups.flatMap(group => group.bindings.map(item => item.key))
   return <>
-    <ProcessList dark={dark} object={object} keys={value}>{({ names }) =>
-      <Multiple dark={dark} label={t('hooks')} names={names} value={value} change={change} limit={30} />}
+    <ProcessList dark={dark} object={object} keys={keys}>{({ names, before }) =>
+      groups.map(group => <div key={group.before} className="grid gap-3 sm:grid-cols-2">
+        {(['before', 'after'] as const).map(phase => {
+          const other = group.bindings.filter(item => item.phase !== phase)
+          const choices = Object.fromEntries(Object.entries(names).filter(([key]) =>
+            (phase === 'after' || before.has(key)) && !other.some(item => item.key === key)))
+          return <Multiple key={phase} dark={dark} label={group[phase]} names={choices} limit={30 - other.length}
+            value={group.bindings.filter(item => item.phase === phase).map(item => item.key)}
+            change={items => {
+              const selected = (items ?? []).map(key => ({ key, phase }))
+              const next = phase === 'before' ? [...selected, ...other] : [...other, ...selected]
+              group.change(next.length ? next : undefined)
+            }} />
+        })}
+      </div>)}
     </ProcessList>
-    <p className="text-sm text-muted">{t('hookHint')}</p>
+    <p className="text-sm text-muted">{t('columnHookHint')}</p>
   </>
 }
 
@@ -80,27 +99,10 @@ export function ColumnProcesses({ dark, object, value, change, entry, exit }: So
 }) {
   const { t } = usePipelineLabels(dark)
   const sides = (['entryAutomations', 'exitAutomations'] as const).filter(key => key === 'entryAutomations' ? entry : exit)
-  const keys = sides.flatMap(side => (value[side] ?? []).map(item => item.key))
-  return <>
-    <ProcessList dark={dark} object={object} keys={keys}>{({ names, before }) =>
-      sides.map(side => <div key={side} className="grid gap-3 sm:grid-cols-2">
-        {(['before', 'after'] as const).map(phase => {
-          const bindings = value[side] ?? []
-          const other = bindings.filter(item => item.phase !== phase)
-          const choices = Object.fromEntries(Object.entries(names).filter(([key]) =>
-            (phase === 'after' || before.has(key)) && !other.some(item => item.key === key)))
-          const label = side === 'entryAutomations' ? phase === 'before' ? 'entryBefore' : 'entryAfter'
-            : phase === 'before' ? 'exitBefore' : 'exitAfter'
-          return <Multiple key={phase} dark={dark} label={t(label)} names={choices} limit={30 - other.length}
-            value={bindings.filter(item => item.phase === phase).map(item => item.key)}
-            change={items => {
-              const selected = (items ?? []).map(key => ({ key, phase }))
-              const next = phase === 'before' ? [...selected, ...other] : [...other, ...selected]
-              change({ ...value, [side]: next.length ? next : undefined })
-            }} />
-        })}
-      </div>)}
-    </ProcessList>
-    <p className="text-sm text-muted">{t('columnHookHint')}</p>
-  </>
+  return <Processes dark={dark} object={object} groups={sides.map(side => ({
+    before: t(side === 'entryAutomations' ? 'entryBefore' : 'exitBefore'),
+    after: t(side === 'entryAutomations' ? 'entryAfter' : 'exitAfter'),
+    bindings: value[side] ?? [],
+    change: items => change({ ...value, [side]: items }),
+  }))} />
 }

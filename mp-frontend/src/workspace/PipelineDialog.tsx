@@ -9,6 +9,7 @@ import { optionKey } from '../ui/catalog-model'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { useRoleOptions } from './builder-access'
+import { Conditions } from './BuilderConditions'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import { definitionFieldCaption } from './builder-model'
 import { Multiple, Processes } from './ColumnProcesses'
@@ -16,7 +17,7 @@ import { ColumnConditions } from './ColumnRules'
 import { PipelineEffects, type DraftEffect } from './PipelineEffects'
 import type { PipelineProps } from './PipelineSettings'
 import {
-  canLink, defaultAssignee, kinds, pipelineOptions, removeStage, saveStage, stageOptions, userFields, writeGraph, type Graph, type Stage,
+  canLink, defaultAssignee, kinds, pipelineOptions, removeStage, saveStage, stageOptions, transitionAutomations, userFields, writeGraph, type Graph, type Stage,
 } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 import { quiet, useSubject } from './runtime'
@@ -240,8 +241,13 @@ function TransitionDialog({ editing, ...props }: FormProps & { editing: Extract<
     <Multiple dark={dark} label={t('required')} names={fieldNames(props, locale)} limit={200}
       value={item.required} change={required => update({ ...item, required })} />
     <Roles {...props} value={item.roles} change={roles => update({ ...item, roles })} />
-    <Processes {...props} value={item.hooks} change={hooks => update({ ...item, hooks })} />
     {props.error}
+    <Conditions {...props} label={t('transitionConditions')} value={item.conditions}
+      taskColumn={props.object === 'Task' ? {} : undefined} change={conditions => update({ ...item, conditions })} />
+    <Processes dark={dark} object={props.object} groups={[{
+      before: t('beforeSave'), after: t('afterSave'), bindings: transitionAutomations(item),
+      change: automations => update({ ...item, hooks: undefined, automations }),
+    }]} />
     <PipelineEffects {...props} effects={effects} change={setEffects} names={fieldNames(props, locale)} />
   </Editor>
 }

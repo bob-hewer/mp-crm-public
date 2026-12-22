@@ -657,3 +657,55 @@ func TestPipelineDisableAndRestoreRoute(t *testing.T) {
 		t.Fatal(reopened, err)
 	}
 }
+
+func TestPipelineTransitionConditions(t *testing.T) {
+	ctx := t.Context()
+	spec := strings.NewReplacer(
+		`"kind":"failure"`, `"kind":"failure","entry":[{"field":"amount","op":"gt","value":5}]`,
+		`"from":"new","to":"lost"`, `"from":"new","to":"lost","conditions":[{"field":"reason","op":"eq","value":"unqualified"}]`,
+		`"from":"work","to":"lost"`, `"from":"work","to":"lost","conditions":[{"field":"reason","op":"eq","value":"refused"}]`,
+	).Replace(pipelineDeal)
+	r, pool, admin := recordFixture(t, pipelineFiles(spec))
+	db := &Service{sessionPool: pool}
+	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, ExitConditions: true})
+	all := db.Records(r.snapshot)
+	row := fCreate(t, r, admin, "Deal", map[string]any{"name": "Order", "amount": 1})
+	ref := records.Ref{Object: "Deal", ID: row.ID}
+	cmd := pipelines.Command{Version: 1, ModelRevision: r.snapshot().Digest(), To: "work"}
+	if _, err := all.Transition(ctx, admin, ref, cmd, false); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Version, cmd.To = 2, "lost"
+	check := func(repo *RecordRepository, codes ...string) {
+		t.Helper()
+		for _, preview := range []bool{true, false} {
+			_, err := repo.Transition(ctx, admin, ref, cmd, preview)
+			issues := records.ValidationIssues(err)
+			if len(issues) != len(codes) {
+				t.Fatalf("preview %v: want %v, got %+v, %v", preview, codes, issues, err)
+			}
+			for i, issue := range issues {
+				if issue.Field != "stage" || issue.Code != codes[i] {
+					t.Fatal(issues)
+				}
+			}
+		}
+	}
+	check(all, "pipeline_exit", "pipeline_transition", "pipeline_entry")
+	db = &Service{sessionPool: pool}
+	db.ConfigureKanban(records.KanbanCapabilities{})
+	check(db.Records(r.snapshot), "pipeline_transition")
+	cmd.Values = map[string]any{"approved": true, "reason": "refused", "amount": 6}
+	if _, err := all.Transition(ctx, admin, ref, cmd, false); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Version, cmd.To, cmd.Values = 3, "new", nil
+	if _, err := all.Transition(ctx, admin, ref, cmd, false); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Version, cmd.To = 4, "lost"
+	got, err := all.Transition(ctx, admin, ref, cmd, false)
+	if err != nil || got.Values["reason"] != "unqualified" || got.Version != 5 {
+		t.Fatal(got, err)
+	}
+}

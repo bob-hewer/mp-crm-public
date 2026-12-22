@@ -17,6 +17,7 @@ const effect = z.strictObject({
   field: z.string(), kind: z.enum(['actor', 'now', 'clear', 'set']), value: z.json().optional(),
 })
 const transition = z.strictObject({
+  conditions: predicates, automations: columnAutomations,
   from: z.string(), to: z.string(), disabled: z.boolean().optional(), roles: fields, required: fields, effects: effect.array().optional(), hooks: fields,
 })
 const alternative = z.strictObject({
@@ -31,6 +32,11 @@ export type Graph = z.infer<typeof graph>
 export type Stage = z.infer<typeof stage>
 export type Effect = z.infer<typeof effect>
 export type Transition = z.infer<typeof transition>
+// Keep existing hooks in the authored document until the user changes a binding.
+export function transitionAutomations(edge: Transition) {
+  return [...edge.automations ?? [], ...(edge.hooks ?? []).map(key => ({ key, phase: 'after' as const }))]
+}
+
 type Labels = Record<typeof kinds[number] | 'stage', string> & { pipeline?: { key: string; label: string } }
 
 // Older single graphs have no authored identity. Keep their display name

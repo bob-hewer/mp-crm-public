@@ -18,10 +18,11 @@ export function TransitionFailure({ dark, error }: { dark: boolean; error: unkno
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const code = error instanceof RecordRequestError ? error.code : undefined
   const issues = error instanceof RecordRequestError ? error.issues : []
-  return <Alert tone="error" dark={dark}
-    title={code === 'PIPELINE_CAPACITY' ? t('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? t('stale') : problem(error)}
-    description={issues.map(issue => issue.code === 'pipeline_entry' ? t('entryFailed') :
-      issue.code === 'pipeline_exit' ? t('exitFailed') : describeIssue(issue, labels)).join(' ')} />
+  const title = code === 'PIPELINE_CAPACITY' ? t('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? t('stale') : problem(error)
+  const details = issues.map(issue => issue.code === 'pipeline_entry' ? t('entryFailed') :
+    issue.code === 'pipeline_exit' ? t('exitFailed') : describeIssue(issue, labels))
+  return <Alert tone="error" dark={dark} title={title}
+    description={details.filter(detail => detail !== title).join(' ')} />
 }
 
 type Props = Screen & {
