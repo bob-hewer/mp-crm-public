@@ -43,7 +43,7 @@ func verifyPrivateStorage(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) e
 		"general_role_installed", "generated_stores", "login_guard_stores", "pending_role_acl_store",
 		"pipeline_visit_store", "preferences_store", "push_store", "record_history_store",
 		"record_layout_store", "record_lifecycle_store", "record_merge_store", "record_replay_store",
-		"record_selection_store", "record_views_store", "role_keys_installed", "transfer_history_store", "upload_store",
+		"record_selection_store", "record_views_store", "role_keys_installed", "task_column_rules_store", "transfer_history_store", "upload_store",
 		"upsert_conflict_store", "webhook_store", "outgoing_store", "http_quota_store", "workflow_store", "workflow_action_store",
 	}
 	var missing string

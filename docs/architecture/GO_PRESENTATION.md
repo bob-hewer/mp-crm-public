@@ -62,6 +62,8 @@ The [record writer](../../mp-backend/internal/postgres/kanban_conditions.go) own
 | [Pipeline](GO_PIPELINES.md) | The selected graph’s stage | Use the existing `entry` and `exit` properties. The pipeline owns its stage field exclusively. |
 | [Named task column](GO_TASKS.md#task-board-columns) | A TaskStage record, keyed by its ID | Administrator-only `columnRules` on browser create, versioned update and single-record read. Conditions bind to Task fields. The [store](../../mp-backend/internal/postgres/task_column_rules.go) shares the stage transaction and permanent deletion. It belongs to full installation backups. Configuration-only exchanges exclude system records. |
 
+For installations that predate the task column rule store, the [read-only catalog check](GO_METADATA.md#physical-storage-and-publication) reports a pending migration even when the catalog digest is unchanged. The migration adds an empty store and preserves existing columns and versions. A missing or replaced store after registration requires recovery.
+
 A field example checks for partial payment before leaving a column.
 
 ```json
