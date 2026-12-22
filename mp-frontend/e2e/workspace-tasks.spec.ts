@@ -6045,6 +6045,7 @@ test('task column conditions reopen a parent and a single subtask on another boa
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog', { name: 'Column settings' })).toBeVisible()
   release()
+  await expect(page.getByRole('dialog', { name: 'Column settings' })).toHaveCount(0)
   await expect.poll(() => rules).toEqual({ entry: [
     { op: 'exists', field: 'parentTask', args: [{ field: 'name', op: 'eq', value: 'Release' }] },
     { op: 'not', args: [{ op: 'exists', field: 'subtasks', args: [{ op: 'and', args: [
@@ -6067,6 +6068,9 @@ test('task column conditions reopen a parent and a single subtask on another boa
   await choose('Check task', 'Any matching subtask')
   await apply.click()
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  // The manager's open editor can still refresh its rules after the PATCH.
+  // Finish that session before loading the board with restricted permissions.
+  await expect(page.getByRole('dialog', { name: 'Column settings' })).toHaveCount(0)
   await expect.poll(() => rules).toMatchObject({ entry: [expect.anything(), { field: 'subtasks', op: 'exists' }] })
   manager = false
   await page.reload()

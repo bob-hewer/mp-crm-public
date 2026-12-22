@@ -248,6 +248,7 @@ test('holding a drag at the bottom continues into the next page of the target co
   const x = footer.x + footer.width / 2
   await page.mouse.down()
   await page.mouse.move(x, footer.y - 6, { steps: 18 })
+  await expect(review.getByText('60 loaded')).toBeInViewport()
   await waitForScrollingCard(review, 'Review 36')
   await page.mouse.move(x, footer.y - 160)
   await expect(review.getByRole('button', { name: 'Open 1', exact: true })).toBeInViewport()
