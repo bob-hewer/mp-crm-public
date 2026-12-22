@@ -252,7 +252,8 @@ function Columns(props: Props & {
     mutationFn: (drop: Drop) => {
       const { row, index, position, values } = drop
       if (!canMove || !groups[index].active) throw new RecordRequestError(403)
-      return moveCard(props, row, groupBy, groups[index].value, position, values, () => setValidated(drop))
+      return moveCard(props, row, groupBy, groups[index].value, position, values, preview =>
+        setValidated(preview && !position ? { ...drop, row: preview, values: undefined } : drop))
     },
     onSettled() { setValidated(undefined) },
     async onSuccess(resultRow, drop) {

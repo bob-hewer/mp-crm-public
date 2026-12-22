@@ -34,7 +34,7 @@ type BoardProps<T> = {
   readOnly?: boolean
   canMove?: (record: T) => boolean
   onMoveColumn?: (from: number, to: number) => void
-  automaticIndex?: (record: T, column: BoardColumn<T>) => number
+  automaticIndex?: (record: T, column: BoardColumn<T>) => number | undefined
   pending?: boolean
   rowId: (record: T) => string
   moveLabel: (record: T) => string

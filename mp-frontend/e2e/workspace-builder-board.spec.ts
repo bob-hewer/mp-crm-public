@@ -1824,7 +1824,7 @@ test('an ordinary drop asks once, keeps rejected edits and commits the corrected
   expect(writes).toBe(1)
 })
 
-test('an automatic board places a drop by its decimal sort before the server replies', async ({ page }) => {
+for (const pipeline of [false, true]) test(`an automatic board places a drop by its decimal sort before the server replies (${pipeline ? 'transition preview' : 'ordinary'})`, async ({ page }) => {
   const sort = [{ field: 'fee', desc: true }]
   const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', sort } } } }
   const workspace = { workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false }
@@ -1842,7 +1842,7 @@ test('an automatic board places a drop by its decimal sort before the server rep
   await page.route('**/api/web/workspace', route => route.fulfill({ json: workspace }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
-    object: 'Deal', fields: { ...fields, fee, phase: { ...fields.phase, update: true } }, titleField: 'name', revision: candidate, maxHops: 2,
+    object: 'Deal', fields: { ...fields, fee, phase: { ...fields.phase, update: !pipeline } }, titleField: 'name', revision: candidate, maxHops: 2,
   } }))
   await page.route('**/api/web/presentation/kanban', route => {
     const body = route.request().postDataJSON()
@@ -1855,13 +1855,24 @@ test('an automatic board places a drop by its decimal sort before the server rep
     if (moving.version === 2) refreshed = true
     return route.fulfill({ json: { scope, columns } })
   })
-  await page.route('**/api/web/presentation/kanban/move', async route => {
-    expect(route.request().postDataJSON()).toEqual({ object: 'Deal', id, version: 1, groupBy: 'phase', value: 'won' })
+  const path = '**/api/web/records/Deal/' + id
+  const expected = pipeline ? ['Middle', 'Top', 'Low', 'Empty'] : ['Top', 'Middle', 'Low', 'Empty']
+  const prepared = { ...moving.values, phase: 'won', fee: pipeline ? '120' : moving.values.fee }
+  if (pipeline) {
+    await page.route(path + '/pipeline', route => route.fulfill({ json: {
+      modelRevision: candidate, version: 1, field: 'phase', stage: 'new', kind: 'start',
+      transitions: [{ from: 'new', to: 'won', kind: 'complete' }], history: [],
+    } }))
+    await page.route(path + '/transition-preview', route => route.fulfill({ json: { ...moving, values: prepared } }))
+  }
+  await page.route(pipeline ? path + '/transition' : '**/api/web/presentation/kanban/move', async route => {
+    expect(route.request().postDataJSON()).toEqual(pipeline ? { modelRevision: candidate, version: 1, to: 'won', values: {} } :
+      { object: 'Deal', id, version: 1, groupBy: 'phase', value: 'won' })
     writing = true
     await wait
-    moving.values.phase = 'won'
+    moving.values = prepared
     moving.version++
-    destination.splice(1, 0, moving)
+    destination.splice(pipeline ? 0 : 1, 0, moving)
     return route.fulfill({ json: moving })
   })
   await page.goto('/crm/Deal')
@@ -1871,11 +1882,11 @@ test('an automatic board places a drop by its decimal sort before the server rep
     { steps: 12, targetPosition: { x: 8, y: 1 } })
   await expect.poll(() => writing).toBe(true)
   const cards = won.getByRole('article')
-  await expect(cards).toContainText(['Top', 'Middle', 'Low', 'Empty'])
+  await expect(cards).toContainText(expected)
   expect(refreshed).toBe(false)
   release()
   await expect.poll(() => refreshed).toBe(true)
-  await expect(cards).toContainText(['Top', 'Middle', 'Low', 'Empty'])
+  await expect(cards).toContainText(expected)
 })
 
 test('a manual board rolls back a rejected reorder and collects required transition fields before saving', async ({ page }) => {

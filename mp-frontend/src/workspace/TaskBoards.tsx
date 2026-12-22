@@ -309,20 +309,20 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   const ready = !related.loading && !image.pending
   const tasks = useTaskBoardPages({ ...props, schema: related.schema }, id, ready && !setup?.loading,
     groupBy, projection, total?.measure, image.available, sort)
-  const free = useTaskBoardPages({ ...props, schema: freeSchema }, 'none', backlog && expanded && ready, 'board',
-    projection, freeTotal?.measure, image.available, freeSort)
   const assigned = tasks.current?.items ?? []
+  const summary = grouping ? taskSummaryLanes({ schema, group: grouping, scope, rows: assigned, timeZone, b, columns: tasks.current?.columns,
+    locale: i18n.locale, weekStart: props.weekStart, order: options?.laneOrder }) : undefined
+  const groups = summary ? summary.map(lane => ({ ...lane, value: lane.id })) : stages
+  const all = backlog ? [{ value: 'none', label: b('backlog'), fixed: true }, ...groups] : groups
+  const hidden = hiddenLanes(all, groupBy, options)
+  const free = useTaskBoardPages({ ...props, schema: freeSchema }, 'none', backlog && ready && !hidden.has('none'),
+    'board', projection, freeTotal?.measure, image.available, freeSort, { collapsed: !expanded })
   const unassigned = free.current?.items ?? []
   const item = catalog.find(entry => entry.object === 'Task')
   // The scoped query already identifies membership. A task may occur on both
   // pages during a concurrent move. Prefer the selected board in that case.
   const records = new Map([...unassigned, ...assigned].map(row => [row.id, row]))
   const rows = [...records.values()]
-  const summary = grouping ? taskSummaryLanes({ schema, group: grouping, scope, rows, timeZone, b, columns: tasks.current?.columns,
-    locale: i18n.locale, weekStart: props.weekStart, order: options?.laneOrder }) : undefined
-  const groups = summary ? summary.map(lane => ({ ...lane, value: lane.id })) : stages
-  const all = backlog ? [{ value: 'none', label: b('backlog'), fixed: true }, ...groups] : groups
-  const hidden = hiddenLanes(all, groupBy, options)
   const fixedOrder = byDeadline || all.length > maxBoardLanes
   const sourceOrder = setup?.custom && !options?.laneOrder?.length && !hidden.size
   const move = sourceOrder ? setup.move : fixedOrder ? undefined : (from: number, to: number) => {
@@ -338,6 +338,8 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
     if (field === 'boardId') return !!grant?.actions.includes('relate') && canPlanTaskField(schema, row, grant, 'board')
     return canPlanTaskField(schema, row, grant, field)
   }
+  const canRank = taskOrder(schema, records, grants, false, false).canMove
+  const retainedOrder = boardTerms(schema, [{ field: 'position' }])
   const [waiting, wait] = useState<{
     row: RecordRow; column: string; index: number; offset: number; revision: string; acl?: number
   }>()
@@ -363,13 +365,13 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
       values[setup?.custom ? 'stageId' : 'status'] = lane.id
     }
     if (Object.keys(values).some(key => !canWrite(row, key))) throw new RecordRequestError(403)
-    if (automatic) return Object.keys(values).length ? [{ id: row.id, version: row.version, values }] : []
+    if (automatic || !canRank(row)) return Object.keys(values).length ? [{ id: row.id, version: row.version, values }] : []
     const source = unassign ? free : tasks
     const column = source.columns.get(lane.id)
     const next = source.pages.get(lane.id)
     const order = taskOrder(schema, records, grants, false, !!next)
     const atEdge = index === lane.records.length - Number(lane.records.some(item => item.id === row.id))
-    const ranked = next && atEdge && order.canMove(row) ? 'orderMore' : order.change(row, lane.records, index)
+    const ranked = next && atEdge ? 'orderMore' : order.change(row, lane.records, index)
     // A boundary is not the end of the order. Wait for the next neighbour
     // before proposing a position, even when the status also changes.
     if (ranked === 'orderMore' && next && column?.nextOffset !== undefined) {
@@ -378,14 +380,11 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
       if (!next.pending) void next.load()
       return []
     }
-    if (typeof ranked === 'string' && (ranked !== 'orderUnavailable' || !Object.keys(values).length)) {
-      throw new RecordRequestError(400, ranked)
-    }
-    const changes = typeof ranked === 'string' ? [] : ranked
-    const moving = changes.find(change => change.id === row.id)
+    if (typeof ranked === 'string') throw new RecordRequestError(400, ranked)
+    const moving = ranked.find(change => change.id === row.id)
     if (moving) Object.assign(moving.values, values)
-    else if (Object.keys(values).length) changes.push({ id: row.id, version: row.version, values })
-    return changes
+    else if (Object.keys(values).length) ranked.push({ id: row.id, version: row.version, values })
+    return ranked
   }
   const transfer = useTaskTransition({ schema, dark, csrfToken, open,
     allowed(change, source) {
@@ -443,11 +442,14 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   const columns: BoardColumn<RecordRow>[] = []
   if (backlog && !hidden.has('none')) {
     const label = b('backlog')
+    const count = free.result.isError ? undefined : free.current?.total
     columns.push({
       id: 'none', label, heading: label, fixed: true, records: byColumn.get('none') ?? [],
       collapsed: !expanded && <button type="button" className="flex w-full cursor-pointer flex-col items-center gap-2 rounded-lg py-3 hover:bg-surface"
-        aria-label={label} aria-expanded={false} onClick={() => expand(true)}>
-        <IconChevronRight aria-hidden size={18} /><BoardColorDot /><span className="[writing-mode:vertical-rl]">{label}</span>
+        aria-label={label} aria-description={count?.toString()} aria-expanded={false} onClick={() => expand(true)}>
+        <IconChevronRight aria-hidden size={18} /><BoardColorDot />
+        <span className="[writing-mode:vertical-rl]">{label}</span>
+        {count !== undefined && <span className="text-sm tabular-nums text-muted [writing-mode:vertical-rl]">{count}</span>}
       </button>,
       quickEntry: expanded && entry('none', stagePreset()),
       actions: <ButtonControl iconOnly appearance={action} label={label} leading={<IconChevronLeft />} onClick={() => expand(false)} />,
@@ -562,12 +564,15 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
         canMove={row => !transfer.pending.has(row.id) && (byDeadline ? canWrite(row, 'deadline') : byAssignee ? canWrite(row, 'assigneeId') :
           [...(backlog ? ['boardId'] : []), setup?.custom ? 'stageId' : 'status', ...automatic ? [] : ['position']]
             .some(key => canWrite(row, key)))}
-        automaticIndex={automatic ? (row, lane) => {
+        automaticIndex={(row, lane) => {
+          if (grouping) return
+          // Changing a stage is independent of the permission to assign positions.
+          if (!automatic) return canRank(row) ? undefined : automaticSlot(retainedOrder, row, lane.records)
           const next = stages.find(stage => stage.value === lane.id)
           const status = next && (setup?.custom ? setup.choices.get(lane.id)?.outcome : lane.id)
           const values = { ...row.values, ...status && { status: status === 'open' && row.values.status === 'in_progress' ? 'in_progress' : status } }
           return automaticSlot(lane.id === 'none' ? boardTerms(freeSchema, freeSort) : terms, { ...row, values }, lane.records)
-        } : undefined}
+        }}
         onMoveColumn={move && ((from, to) => move(from - start, to - start))}
         onMove={(row, lane, index) => {
           if (grouping && (lane.id === 'unavailable' || lane.records.includes(row))) return

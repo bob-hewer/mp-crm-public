@@ -2238,8 +2238,12 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
     else requested = query.fields
     if (query.boardId !== primary.id) expect(query.fields).not.toContain('elsewhere')
     if (query.boardId === 'none') {
-      backlogReads++
       expect(query.includeTotal).toBe(true)
+      if (query.limit === 1) {
+        expect(query.fields).toEqual(['status'])
+        return route.fulfill({ json: { items: [row], total: 81 } })
+      }
+      backlogReads++
     }
     const items = !query.boardId || query.boardId === (assigned ?? 'none') ? [row] : []
     return route.fulfill({ json: { items, total: items.length } })
@@ -2354,6 +2358,8 @@ for (const source of ['list', 'crm']) test(`the ${source} board picker keeps its
   expect((await boardSaved).postDataJSON().values['recordViews.Task'].tabs[extra.id].extra).toEqual(['schedule', 'take'])
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
+  await expect(button('Without a board')).toContainText('81')
+  await expect(page.locator('[data-column="none"] [data-record]')).toHaveCount(0)
   expect(backlogReads).toBe(0)
   await expect(button('Without a board').locator('[data-lane-color]')).toBeVisible()
   await button('Without a board').click()
@@ -5688,6 +5694,45 @@ async function configureTaskBoard(page: Page) {
   await expect(page.getByRole('heading', { name: 'Review' })).toBeVisible()
   return { board, dialog, open, close, boards, revoke: () => { allowed = false }, order: () => order }
 }
+
+test('a manual task board previews the retained position when only the stage is writable', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await configureTaskBoard(page)
+  const moving = { id: previous, version: 1, values: { name: 'Print', boardId: folder, stageId: member, status: 'open', position: 90 } }
+  const first = { id: list, version: 1, values: { name: 'Design', boardId: folder, stageId: task, status: 'completed', position: 20 } }
+  const rows = [first, moving]
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, fields: { ...schema.fields, board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage'),
+      position: { ...field('position', 'integer'), update: false } },
+  } }))
+  await page.route('**/api/web/tasks/query', route => {
+    const items = route.request().postDataJSON().boardId === folder ? rows : []
+    return route.fulfill({ json: { items, total: items.length } })
+  })
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: {
+    revision: 'r', items: rows.map(({ id, version }) => ({ id, version, actions })),
+  } }))
+  const commands: object[] = []
+  await page.route('**/api/web/tasks/{preview,apply}', route => {
+    commands.push(route.request().postDataJSON())
+    const next = { ...moving, version: 2, values: { ...moving.values, stageId: task, status: 'completed' } }
+    if (route.request().url().endsWith('/apply')) Object.assign(moving, next)
+    return route.fulfill({ json: { items: [next] } })
+  })
+  await page.reload()
+  const print = page.getByRole('group', { name: /Move.*Print/ })
+  await print.press('Space')
+  await expect(print).toHaveAttribute('aria-grabbed', 'true')
+  await page.keyboard.press('ArrowRight')
+  const target = page.locator('[data-column="' + task + '"]')
+  await expect(target.getByText('Print')).toBeVisible()
+  await page.keyboard.press('ArrowUp')
+  await expect(target.locator('[data-record]')).toContainText(['Design', 'Print'])
+  await page.keyboard.press('Space')
+  const command = { changes: [{ id: previous, version: 1, values: { stageId: task } }] }
+  await expect.poll(() => commands).toEqual([command, command])
+  await expect(target.locator('[data-record]')).toContainText(['Design', 'Print'])
+})
 
 test('a named task board remembers card order, creation, hidden columns and display order independently', async ({ page, iam }) => {
   iam.state = 'authenticated'

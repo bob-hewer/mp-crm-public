@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { trackWrite } from '../record-writes'
-import { getRecord, RecordRequestError, page, recordRow, request, type RecordRow, type RecordValues, type Rebooking } from '../records'
+import { getRecord, RecordRequestError, page, recordDraft, recordRow, request, type RecordRow, type RecordValues, type Rebooking } from '../records'
 import { compareDecimal } from '../ui/feedback/validation'
 import { canSupplyFields, missingFields, targetInputs, targetRow, pipeline, previewTransition, transitionRecord } from './pipeline'
 import { scope, type Membership } from './presentation'
@@ -271,7 +271,7 @@ export function commitCard(body: CardMove, csrfToken: string, idempotencyKey: st
 }
 
 export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, groupBy: string, value: Value,
-  position?: Position, values?: RecordValues, onValidated?: () => void) {
+  position?: Position, values?: RecordValues, onValidated?: (preview?: RecordRow) => void) {
   const { object } = schema
   const { id, version } = row
   const idempotencyKey = crypto.randomUUID()
@@ -283,12 +283,17 @@ export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, gr
   }
   try {
     if (schema.fields[groupBy].update) {
+      let preview: RecordRow | undefined
       if (schema.kanban) {
         const response = await request(path + '/validate', { method: 'POST', csrfToken, body: { version, values: { ...values, [groupBy]: value } } })
-        const view = z.object({ version: z.int(), schemaRevision: z.string() }).parse(response)
+        const view = recordDraft.pick({ preview: true, ruleStates: true })
+          .extend({ version: z.int(), schemaRevision: z.string() }).parse(response)
         if (view.version !== version || view.schemaRevision !== schema.revision) throw new RecordRequestError(409)
+        const prepared = view.preview?.find(item => item.object === object && item.id === id)
+        if (prepared || view.ruleStates) preview = { ...row, ruleStates: view.ruleStates ?? row.ruleStates,
+          values: { ...row.values, ...values, [groupBy]: value, ...prepared?.values } }
       }
-      onValidated?.()
+      onValidated?.(preview)
       return await commitCard({ ...target, position, values }, csrfToken, idempotencyKey)
     }
     if (typeof value !== 'string') throw new RecordRequestError(403)
@@ -298,8 +303,9 @@ export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, gr
     if (state.field !== groupBy || !edge) throw new RecordRequestError(403)
     const body = { modelRevision: state.modelRevision, version, to: value, values: values ?? {} }
     if (!position) return await transitionRecord({ object, id, field: groupBy }, csrfToken, body, idempotencyKey, onValidated)
-    await previewTransition(path, csrfToken, body)
-    onValidated?.()
+    const preview = await previewTransition(path, csrfToken, body)
+    if (preview.row.id !== id) throw new RecordRequestError(409)
+    onValidated?.(preview.row)
     return await commitCard({ ...target, position: { ...position, modelRevision: state.modelRevision, values: body.values } }, csrfToken, idempotencyKey)
   } catch (reason) {
     const required = missingFields(reason, object, id)

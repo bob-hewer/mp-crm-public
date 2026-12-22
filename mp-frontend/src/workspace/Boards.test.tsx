@@ -414,7 +414,9 @@ it('preserves the original catalog when coloring a string option and refuses pro
 it('moves ordinary cards by version and only commits a pipeline transition after permission and preview', async () => {
   const state = { modelRevision: 'v1', version: 3, field: 'phase', stage: 'new', kind: 'start',
     transitions: [{ from: 'new', to: 'done', kind: 'complete' }], history: [] }
-  const calls = vi.fn(async (url: string, _: RequestInit) => Response.json(url.endsWith('/pipeline') ? state : row))
+  const final = { ...row, values: { ...row.values, phase: 'done', name: 'Prepared' } }
+  const calls = vi.fn(async (url: string, _: RequestInit) =>
+    Response.json(url.endsWith('/pipeline') ? state : url.endsWith('/transition-preview') ? final : row))
   vi.stubGlobal('fetch', calls)
   await moveCard(props, row, 'phase', 'done')
   expect(calls.mock.calls[0][0]).toBe('/api/web/presentation/kanban/move')
@@ -422,7 +424,9 @@ it('moves ordinary cards by version and only commits a pipeline transition after
   const pipeline = { ...props, schema: { ...schema, fields: { ...schema.fields, phase: { ...schema.fields.phase, update: false } } } }
   await expect(moveCard(pipeline, row, 'phase', 'lost')).rejects.toMatchObject({ status: 403 })
   expect(calls).toHaveBeenCalledTimes(2)
-  await moveCard(pipeline, row, 'phase', 'done')
+  const validated = vi.fn()
+  await moveCard(pipeline, row, 'phase', 'done', undefined, undefined, validated)
+  expect(validated).toHaveBeenCalledWith(final)
   const [get, preview, move] = calls.mock.calls.slice(-3)
   expect(get[0]).toBe('/api/web/records/Deal/' + id + '/pipeline')
   expect(preview[0]).toMatch(/\/transition-preview$/)
@@ -440,17 +444,20 @@ it('previews a column change and sends only the missing values with the original
     if (url.endsWith('/validate')) {
       const { values } = JSON.parse(String(init.body))
       const missing = { object: 'Deal', id, code: 'required', field: 'amount' }
-      return values.amount === 0 ? Response.json({ schemaRevision: 'v1', version: 3 }) :
+      return values.amount === 0 ? Response.json({ schemaRevision: 'v1', version: 3,
+        preview: [{ object: 'Deal', id, values: { score: 42 } }] }) :
         Response.json({ error: 'INVALID_RECORD', issues: [missing, missing] }, { status: 400 })
     }
     return Response.json(init.method === 'GET' ? row : result)
   })
   vi.stubGlobal('fetch', calls)
   const position = { boardVersion: 7, before: '98f585b1-f172-4d4a-8678-5aae34108f96' }
-  const change = (values?: { amount: number }) => moveCard({ ...props, schema: model }, row, 'phase', 'done', position, values)
+  const validated = vi.fn()
+  const change = (values?: { amount: number }) => moveCard({ ...props, schema: model }, row, 'phase', 'done', position, values, validated)
   expect(await change()).toMatchObject({ required: ['amount'] })
   expect(calls.mock.calls.some(([url]) => url.endsWith('/move'))).toBe(false)
   expect(await change({ amount: 0 })).toEqual(result)
+  expect(validated).toHaveBeenCalledWith({ ...row, values: { ...row.values, phase: 'done', amount: 0, score: 42 } })
   expect(JSON.parse(String(calls.mock.calls.at(-1)?.[1].body))).toEqual({ object: 'Deal', id, version: 3, groupBy: 'phase',
     value: 'done', values: { amount: 0 }, position })
 })

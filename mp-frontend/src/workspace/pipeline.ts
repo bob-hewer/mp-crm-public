@@ -2,7 +2,7 @@ export { paint } from '../ui/catalog-colors'
 import { z } from 'zod'
 import { trackWrite } from '../record-writes'
 import type { Schema } from './schema'
-import { RecordRequestError, recordRow, request, type RecordProjection, type RecordValues } from '../records'
+import { RecordRequestError, recordRow, request, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import en from '../../resources/i18n/en/pipelines.json'
 import ru from '../../resources/i18n/ru/pipelines.json'
 
@@ -61,15 +61,16 @@ type TransitionRequest = {
 
 export async function previewTransition(path: string, csrfToken: string, body: TransitionRequest) {
   const command = { method: 'POST', csrfToken, body } as const
-  recordRow.parse(await request(path + '/transition-preview', command))
-  return command
+  const row = recordRow.parse(await request(path + '/transition-preview', command))
+  return { command, row }
 }
 
 export async function transitionRecord(target: { object: string; id: string; field: string },
-  csrfToken: string, body: TransitionRequest, idempotencyKey: string, onValidated?: () => void) {
+  csrfToken: string, body: TransitionRequest, idempotencyKey: string, onValidated?: (row: RecordRow) => void) {
   const path = 'records/' + target.object + '/' + target.id
-  const command = await previewTransition(path, csrfToken, body)
-  onValidated?.()
+  const { command, row } = await previewTransition(path, csrfToken, body)
+  if (row.id !== target.id) throw new RecordRequestError(409)
+  onValidated?.(row)
   return trackWrite({ ...target, version: body.version }, [target.field, ...Object.keys(body.values)], async () =>
     recordRow.parse(await request(path + '/transition', { ...command, idempotencyKey })))
 }
