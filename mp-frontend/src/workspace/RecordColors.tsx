@@ -5,23 +5,23 @@ import { RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ColorPicker, type CatalogColor } from '../ui/ColorIconField'
 import { colorAccent } from '../ui/catalog-colors'
-import { FieldSet } from '../ui/field-presentation'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { buttonPalettes, type Tone } from '../ui/order-theme'
 import { ToneRow } from '../ui/TonePicker'
-import { Choice, Toggle } from './BuilderFields'
+import { Choice } from './BuilderFields'
+import { ColumnOption, type OptionEdit } from './ColumnOption'
+import { invalidateColumnQueries, publishColumn, type ColumnPublication } from './column-publication'
 import type { Lane } from './board-model'
 import { catalogWrite } from './catalog-updates'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
 import type { ViewSettings } from './record-view-settings'
 import { manager, objectValue, saveOptionCatalog, type Manager } from './builder-model'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
-import { catalogOf, label, type FieldInfo } from './schema'
+import { catalogOf, label, type Schema } from './schema'
 
 type Props = Screen & {
   views: ColorView[]
   settings: ViewSettings
-  groupBy?: string
   close: () => void
   apply: (patch: ViewSettings) => void
 }
@@ -56,7 +56,8 @@ export function withOptionColor(list: Catalog, key: string, color: CatalogColor)
   return { key: list.key, name: list.name, names: list.names, options }
 }
 
-export function useColumnColors({ dark, csrfToken, schema }: Screen, field?: FieldInfo) {
+export function useColumnColors({ dark, csrfToken, schema }: Screen, fieldKey?: string) {
+  const field = fieldKey && schema.fields[fieldKey]
   const client = useQueryClient()
   const subject = useSubject()
   const { i18n } = useLabels(dark)
@@ -71,36 +72,49 @@ export function useColumnColors({ dark, csrfToken, schema }: Screen, field?: Fie
     },
   })
   const list = id ? source.data?.[id] : undefined
+  const [edit, setEdit] = useState<OptionEdit & { revision: string; id: string }>()
+  const current = edit && edit.id === id && edit.revision === revision ? edit : undefined
   const save = useMutation({
     ...quiet, mutationKey: catalogWrite('options'), scope: id ? { id } : undefined,
-    mutationFn: async ({ key, color }: { key: string; color: CatalogColor }) => {
-      if (!id || !list) throw new RecordRequestError(403)
-      return saveOptionCatalog(csrfToken, { id, revision, ...withOptionColor(list, key, color) })
+    mutationFn: async (change: { key: string; color: CatalogColor } | { options: Catalog['options']; inserted?: () => void; publication?: ColumnPublication }) => {
+      if (!id || !list || list.readOnly) throw new RecordRequestError(403)
+      if ('options' in change && change.publication) {
+        return publishColumn(csrfToken, revision, change.publication)
+      }
+      const catalog = 'options' in change ? { key: list.key, name: list.name, names: list.names, options: change.options }
+        : withOptionColor(list, change.key, change.color)
+      return saveOptionCatalog(csrfToken, { id, revision, ...catalog })
     },
     // The publication changes the model revision. Refresh its consumers without
     // requesting the old revision again or reloading unrelated workspace data.
-    onSuccess: () => Promise.all([
-      client.invalidateQueries({ queryKey: ['crm', 'builder'], refetchType: 'none' }),
-      client.invalidateQueries({ queryKey: ['crm', 'schema', subject] }),
-      client.invalidateQueries({ queryKey: ['crm', 'catalog', subject] }),
-    ]),
+    onSuccess: (_, change) => {
+      if ('options' in change) {
+        change.inserted?.()
+        setEdit(undefined)
+      }
+      return invalidateColumnQueries(client, subject)
+    },
   })
   const keys = useMemo(() => new Set(list?.options.map(item => typeof item === 'string' ? item : objectValue(item).key)), [list])
-  const editor = list && !list.readOnly && !source.isError ? {
-    keys,
+  const editor = id && list && !list.readOnly && !source.isError ? {
+    keys, canAppend: list.options.length < 1000, pipelineBound: list.pipelineBound,
+    open: (next: OptionEdit) => { save.reset(); setEdit({ ...next, id, revision }) },
     dark, label: i18n._('board.columnColor'), pending: save.isPending, change: save.mutate,
   } : undefined
   function reload() {
     save.reset()
     void client.invalidateQueries({ queryKey: ['crm'] })
   }
-  return { editor, error: id ? save.error ?? source.error : null, reload }
+  const dialog = current && editor && fieldKey && list && <ColumnOption dark={dark}
+    schema={schema} csrfToken={csrfToken} field={fieldKey} catalogId={current.id} list={list} edit={current} pending={save.isPending} error={save.error}
+    save={(options, inserted, publication) => save.mutate({ options, inserted, publication })} close={() => { save.reset(); setEdit(undefined) }}
+    reload={() => { setEdit(undefined); reload() }} />
+  return { editor, dialog, error: id && !dialog ? save.error ?? source.error : null, reload }
 }
 
 export type ColumnColorEditor = ReturnType<typeof useColumnColors>['editor']
 
-export function laneAppearance(lane: Lane, enabled = true, editor?: ColumnColorEditor) {
-  if (!enabled) return {}
+export function laneAppearance(lane: Lane, editor?: ColumnColorEditor) {
   const color = colorAccent(lane.color) ?? 'var(--color-slate-500)'
   const key = lane.value
   if (!editor || key === null || !editor.keys.has(key)) return { color }
@@ -114,22 +128,41 @@ export function laneAppearance(lane: Lane, enabled = true, editor?: ColumnColorE
   return { color, colorPicker }
 }
 
-export function RecordColors({ dark, schema, views, settings, groupBy, close, apply }: Props) {
+export function ColorControls({ dark, schema, views, initial, stage, change, close }: {
+  dark: boolean; schema: Schema; views: ColorView[]; initial?: ColorSettings; stage?: string
+  change: (next: ColorSettings) => void; close?: () => void
+}) {
   const { t, action, primary } = useLabels(dark)
   const button = { ...action, size: 'md' } as const
-  const initial = groupBy ? settings.boardColors : settings.tableColors
-  const [mode, setMode] = useState<ColorSettings['mode']>(initial?.mode ?? 'none')
+  const [mode, chooseMode] = useState<ColorSettings['mode']>(initial?.mode ?? 'none')
   const enums = enumColors(schema)
-  const [field, selectField] = useState(initial?.mode === 'field' ? initial.field : enums[0])
-  const [rules, setRules] = useState(initial?.mode === 'rules' ? initial.rules : [])
-  const [columns, setColumns] = useState(settings.colorColumns ?? schema.views?.kanbanColorColumns ?? true)
+  if (stage) enums.unshift('stage')
+  const [field, chooseField] = useState(initial?.mode === 'field' ? initial.field : enums[0])
+  const [rules, chooseRules] = useState(initial?.mode === 'rules' ? initial.rules : [])
+  const dirty = useDialogChanges(mode, field, rules)
   const available = useMemo(() => views.filter(view => view.filter && !colorPlan(schema, [view],
     { mode: 'rules', rules: [{ view: view.id, tone: defaultTone }] }).invalid), [schema, views])
   const choices = available.map(view => view.id)
   const first = choices.find(id => !rules.some(rule => rule.view === id))
   const missing = mode === 'field' ? !enums.includes(field) :
     mode === 'rules' && (!rules.length || rules.some(rule => !choices.includes(rule.view)))
-  const title = t(groupBy ? 'boardColors' : 'tableColors')
+  function setMode(next: ColorSettings['mode']) {
+    chooseMode(next)
+    if (close) return
+    if (next === 'none') change({ mode: next })
+    if (next === 'field' && enums.includes(field)) change({ mode: next, field })
+    if (next === 'rules' && rules.length) change({ mode: next, rules })
+  }
+  function selectField(next: string) {
+    chooseField(next)
+    if (!close) change({ mode: 'field', field: next })
+  }
+  function setRules(next: typeof rules) {
+    chooseRules(next)
+    if (close) return
+    if (next.length) change({ mode: 'rules', rules: next })
+    else setMode('none')
+  }
   function move(index: number, step: number) {
     const next = [...rules]
     next.splice(index + step, 0, ...next.splice(index, 1))
@@ -137,52 +170,56 @@ export function RecordColors({ dark, schema, views, settings, groupBy, close, ap
   }
   function save() {
     const colors: ColorSettings = mode === 'field' ? { mode, field } : mode === 'rules' ? { mode, rules } : { mode }
-    apply(groupBy ? { boardColors: colors, groupBy, colorColumns: columns } : { tableColors: colors })
-    close()
+    change(colors)
+    close?.()
   }
-  return <Modal open onClose={close} title={title}>
-    <FieldSet usage="admin">
-      <div className="flex max-h-[90dvh] w-[min(34rem,94vw)] max-w-full flex-col gap-3 p-3">
-        <h2 className="font-semibold">{title}</h2>
-        <div className="grid min-h-0 grid-cols-1 gap-3 overflow-auto p-1">
-          {groupBy && <Toggle dark={dark} label={t('colorColumns')} checked={columns} change={setColumns} />}
-          <Choice dark={dark} label={t(groupBy ? 'cardColor' : 'rowColor')} items={['none', 'field', 'rules']}
-            value={mode} display={key => t('color.' + key)}
-            change={key => setMode(key === 'field' || key === 'rules' ? key : 'none')} />
-          {mode === 'field' && (enums.length
-            ? <Choice dark={dark} label={t('field')} value={enums.includes(field) ? field : ''} items={enums}
-                display={key => label(key, schema.fields[key])} change={selectField} />
-            : <p>{t('noColorFields')}</p>)}
-          {mode === 'rules' && <>
-            <p className="text-sm text-muted">{t('colorRuleHint')}</p>
-            {rules.map((rule, i) => {
-              const eligible = choices.filter(id => id === rule.view || !rules.some(other => other.view === id))
-              const name = available.find(item => item.id === rule.view)?.name ?? t('missingView')
-              const replace = (next: typeof rule) => setRules(rules.map((item, index) => i === index ? next : item))
-              return <div key={i} className="grid min-w-0 grid-cols-1 gap-1 rounded-lg border border-divider p-2">
-                <div className="flex items-center gap-1">
-                  <span className="me-auto min-w-0 truncate font-semibold">{i + 1} · {name}</span>
-                  <ButtonControl label={t('up') + ' · ' + name} appearance={button} iconOnly leading={<IconArrowUp />}
-                    disabled={i === 0} onClick={() => move(i, -1)} />
-                  <ButtonControl label={t('down') + ' · ' + name} appearance={button} iconOnly leading={<IconArrowDown />}
-                    disabled={i === rules.length - 1} onClick={() => move(i, 1)} />
-                  <ButtonControl label={t('remove') + ' · ' + name} appearance={{ ...button, tone: 'danger' }} iconOnly leading={<IconTrash />}
-                    onClick={() => setRules(rules.filter((_, n) => n !== i))} />
-                </div>
-                <Choice dark={dark} label={t('savedFilter')} items={eligible} value={eligible.includes(rule.view) ? rule.view : ''}
-                  display={id => available.find(item => item.id === id)?.name ?? t('missingView')} change={view => replace({ ...rule, view })} />
-                <Swatch dark={dark} name={name} tone={rule.tone} change={tone => replace({ ...rule, tone })} />
-              </div>
-            })}
-            <ButtonControl label={t('addRule')} appearance={dialogSecondary(dark)} disabled={!first || rules.length >= 16}
-              onClick={() => { if (first) setRules([...rules, { view: first, tone: defaultTone }]) }} />
-          </>}
+  const modes = ['none']
+  if (enums.length || mode === 'field') modes.push('field')
+  if (choices.length || mode === 'rules') modes.push('rules')
+  const controls = <>
+    <div className="grid min-w-0 grid-cols-1 items-start gap-2.5 @lg:grid-cols-2">
+      <Choice dark={dark} label={t(close ? 'rowColor' : 'cardColor')} items={modes}
+        value={mode} display={key => t('color.' + key)}
+        change={key => setMode(key === 'field' || key === 'rules' ? key : 'none')} />
+      {(mode === 'field' || !close && mode === 'none' && !!enums.length) && (enums.length
+        ? <Choice dark={dark} label={t('field')} value={enums.includes(field) ? field : ''} items={enums} disabled={mode === 'none'}
+            display={key => stage && key === 'stage' ? stage : label(key, schema.fields[key])} change={selectField} />
+        : <p>{t('noColorFields')}</p>)}
+    </div>
+    {mode === 'rules' && <>
+      <p className="text-sm text-muted">{t('colorRuleHint')}</p>
+      {rules.map((rule, i) => {
+        const eligible = choices.filter(id => id === rule.view || !rules.some(other => other.view === id))
+        const name = available.find(item => item.id === rule.view)?.name ?? t('missingView')
+        const replace = (next: typeof rule) => setRules(rules.map((item, index) => i === index ? next : item))
+        return <div key={i} className="grid min-w-0 grid-cols-1 gap-1 rounded-lg border border-divider p-2">
+          <div className="flex items-center gap-1">
+            <span className="me-auto min-w-0 truncate font-semibold">{i + 1} · {name}</span>
+            <ButtonControl label={t('up') + ' · ' + name} appearance={button} iconOnly leading={<IconArrowUp />}
+              disabled={i === 0} onClick={() => move(i, -1)} />
+            <ButtonControl label={t('down') + ' · ' + name} appearance={button} iconOnly leading={<IconArrowDown />}
+              disabled={i === rules.length - 1} onClick={() => move(i, 1)} />
+            <ButtonControl label={t('remove') + ' · ' + name} appearance={{ ...button, tone: 'danger' }} iconOnly leading={<IconTrash />}
+              onClick={() => setRules(rules.filter((_, n) => n !== i))} />
+          </div>
+          <Choice dark={dark} label={t('savedFilter')} items={eligible} value={eligible.includes(rule.view) ? rule.view : ''}
+            display={id => available.find(item => item.id === id)?.name ?? t('missingView')} change={view => replace({ ...rule, view })} />
+          <Swatch dark={dark} name={name} tone={rule.tone} change={tone => replace({ ...rule, tone })} />
         </div>
-        <footer className="flex flex-wrap justify-end gap-2">
-          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
-          <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={missing} onClick={save} />
-        </footer>
-      </div>
-    </FieldSet>
-  </Modal>
+      })}
+      <ButtonControl label={t('addRule')} appearance={dialogSecondary(dark)} disabled={!first || rules.length >= 16}
+        onClick={() => { if (first) setRules([...rules, { view: first, tone: defaultTone }]) }} />
+    </>}
+  </>
+  if (!close) return controls
+  return <SettingsDialog title={t('tableColors')} dark={dark} dirty={dirty} onClose={close} onSave={save}
+    saveDisabled={missing} actions={<>
+      <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
+      <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={missing} onClick={save} />
+    </>}>{controls}</SettingsDialog>
+}
+
+export function RecordColors({ dark, schema, views, settings, close, apply }: Props) {
+  return <ColorControls dark={dark} schema={schema} views={views} initial={settings.tableColors}
+    close={close} change={tableColors => apply({ tableColors })} />
 }

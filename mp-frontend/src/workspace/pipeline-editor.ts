@@ -3,19 +3,22 @@ import { optionLabel, type CatalogOption } from '../ui/catalog-model'
 import { objectValue, relation, type Definition, type Manager, type Settings } from './builder-model'
 import { defaultPipelineLabel } from './pipeline'
 import { options, translatedOptionLabel } from './schema'
+import { columnAutomations } from './workflow-model'
 
 export const kinds = ['start', 'normal', 'success', 'failure'] as const
 const limits = { wip: z.int().optional(), perAssignee: z.int().optional() }
 const fields = z.string().array().optional()
 const predicates = z.record(z.string(), z.json()).array().optional()
 const stage = z.strictObject({
-  key: z.string(), kind: z.enum(kinds), ...limits, required: fields, entry: predicates, exit: predicates,
+  key: z.string(), kind: z.enum(kinds), ...limits, required: fields, exitRequired: fields, entry: predicates, exit: predicates,
+  entryAutomations: columnAutomations, exitAutomations: columnAutomations,
 })
 const effect = z.strictObject({
   field: z.string(), kind: z.enum(['actor', 'now', 'clear', 'set']), value: z.json().optional(),
 })
 const transition = z.strictObject({
-  from: z.string(), to: z.string(), roles: fields, required: fields, effects: effect.array().optional(), hooks: fields,
+  conditions: predicates, automations: columnAutomations,
+  from: z.string(), to: z.string(), disabled: z.boolean().optional(), roles: fields, required: fields, effects: effect.array().optional(), hooks: fields,
 })
 const alternative = z.strictObject({
   completeLabel: z.string().optional(), cancelLabel: z.string().optional(),
@@ -29,6 +32,11 @@ export type Graph = z.infer<typeof graph>
 export type Stage = z.infer<typeof stage>
 export type Effect = z.infer<typeof effect>
 export type Transition = z.infer<typeof transition>
+// Keep existing hooks in the authored document until the user changes a binding.
+export function transitionAutomations(edge: Transition) {
+  return [...edge.automations ?? [], ...(edge.hooks ?? []).map(key => ({ key, phase: 'after' as const }))]
+}
+
 type Labels = Record<typeof kinds[number] | 'stage', string> & { pipeline?: { key: string; label: string } }
 
 // Older single graphs have no authored identity. Keep their display name
@@ -123,16 +131,18 @@ function choiceKey(value: Settings[string]) {
 
 // A draft may append to a private list before publication. Keep the original
 // reference and every published value intact, including compact string entries.
-export function pipelineOptions(source: Definition, key: string, catalogs?: Catalogs) {
+export function pipelineOptions(source: Definition, key: string, catalogs?: Catalogs, editCatalog?: boolean) {
   const settings = source.fields?.[key]?.settings
   const { catalogId } = objectValue(settings?.optionSource)
   const linked = typeof catalogId === 'string'
   const list = linked ? catalogs?.[catalogId] : undefined
   const values = Array.isArray(settings?.options) ? settings.options : list?.options ?? []
-  const editable = linked ? !!list && !list.multiUse && !list.readOnly : Array.isArray(settings?.options)
+  // The builder may append to a private catalog through its field. The board
+  // submits explicit catalog edits, which require a separate catalog grant.
+  const editable = linked ? !!list && !list.readOnly && (editCatalog ?? !list.multiUse) : Array.isArray(settings?.options)
   return {
     values, linked, editable, canAppend: editable && values.length < 1000,
-    locked: (id: string) => !editable || !!list?.options.some(value => choiceKey(value) === id),
+    locked: (id: string) => !editable || !editCatalog && !!list?.options.some(value => choiceKey(value) === id),
   }
 }
 
@@ -202,7 +212,7 @@ export function activatePipeline(source: Definition, field: string | undefined, 
 }
 
 export function saveStage(source: Definition, pipeline: Graph, stage: Stage, label: string, color: string, position: number,
-  catalogs?: Catalogs, locale?: string) {
+  catalogs?: Catalogs, locale?: string, editCatalog?: boolean) {
   const current = pipeline.stages.find(item => item.key === stage.key)
   const stages = pipeline.stages.filter(item => item !== current).map(item =>
     stage.kind !== 'normal' && item.kind === stage.kind ? { ...item, kind: current?.kind ?? 'normal' } : item)
@@ -210,7 +220,7 @@ export function saveStage(source: Definition, pipeline: Graph, stage: Stage, lab
   const field = source.fields?.[pipeline.field]
   if (!field || field.type !== 'enum') return source
   const settings = { ...field?.settings }
-  const { values, canAppend, locked } = pipelineOptions(source, pipeline.field, catalogs)
+  const { values, canAppend, locked } = pipelineOptions(source, pipeline.field, catalogs, editCatalog)
   const index = values.findIndex(value => choiceKey(value) === stage.key)
   const before = stageOptions(source, pipeline.field, catalogs, locale).find(option => option.key === stage.key)
   if (!current && (before ? !before.active : !canAppend)) return source
@@ -256,14 +266,15 @@ export function graphIssue(pipeline: Graph) {
   const start = stages.find(item => item.kind === 'start')!
   const active = new Set(stages.filter(item => !terminal(item)).map(item => item.key))
   const seen = new Set([start.key])
-  const pairs = new Map(stages.map(item => [item.key, new Set<string>()]))
-  for (const { from, to } of transitions) {
+  const pairs = new Map(stages.map(item => [item.key, new Map<string, boolean>()]))
+  for (const { from, to, disabled } of transitions) {
     const outgoing = pairs.get(from)
     if (!outgoing || !pairs.has(to) || from === to || outgoing.has(to) || (!active.has(from) && !active.has(to))) return 'invalidEdge'
-    outgoing.add(to)
+    outgoing.set(to, !disabled)
   }
   for (const from of seen) {
-    if (active.has(from)) for (const to of pairs.get(from)!) seen.add(to)
+    if (!active.has(from)) continue
+    for (const [to, enabled] of pairs.get(from)!) if (enabled) seen.add(to)
   }
   if (seen.size !== stages.length) return 'unreachable'
 }

@@ -18,11 +18,13 @@ import (
 	"github.com/joho/godotenv"
 	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/integrations"
+	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/storage"
 	"mpcrm/internal/iam"
 )
 
 type Config struct {
+	Kanban                   records.KanbanCapabilities
 	environment              []Variable
 	oauth                    map[string]oauthClient
 	LoginLimits              iam.LoginLimits
@@ -135,6 +137,28 @@ func validate(path string, loaded startup) (Config, error) {
 		cfg.SessionSlidingExpiration = false
 	default:
 		return Config{}, &InvalidSetting{Name: "SESSION_SLIDING_EXPIRATION", Code: "invalid_session_sliding"}
+	}
+	cfg.Kanban = records.DefaultKanban()
+	for _, setting := range []struct {
+		name    string
+		enabled *bool
+	}{
+		{"MP_KANBAN_IN_REQUIRED", &cfg.Kanban.EntryRequired},
+		{"MP_KANBAN_OUT_REQUIRED", &cfg.Kanban.ExitRequired},
+		{"MP_KANBAN_IN_COND", &cfg.Kanban.EntryConditions},
+		{"MP_KANBAN_OUT_COND", &cfg.Kanban.ExitConditions},
+		{"MP_KANBAN_IN_AUTO", &cfg.Kanban.EntryAutomations},
+		{"MP_KANBAN_OUT_AUTO", &cfg.Kanban.ExitAutomations},
+		{"MP_KANBAN_TRANS", &cfg.Kanban.Transitions},
+	} {
+		switch loaded.public(setting.name, strconv.FormatBool(*setting.enabled)) {
+		case "true":
+			*setting.enabled = true
+		case "false":
+			*setting.enabled = false
+		default:
+			return Config{}, &InvalidSetting{Name: setting.name, Code: "invalid_boolean"}
+		}
 	}
 	cfg.WorkflowHTTPOrigins, err = integrations.ParseWorkflowOrigins(loaded.public("WORKFLOW_HTTP_ORIGINS", ""))
 	if err != nil {

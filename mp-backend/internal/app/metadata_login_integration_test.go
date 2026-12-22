@@ -492,15 +492,9 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	// Share the published catalog and accounts, but give each scenario its
 	// own deadline so earlier publications cannot exhaust a later request.
 	run := func(name string, scenario func(*testing.T, context.Context, browserIAMClient, browserIAMClient)) {
-		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-			defer cancel()
-			member := *browser
-			member.ctx, member.t = ctx, t
-			admin := member
-			admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
-			scenario(t, ctx, admin, member)
-		})
+		admin := *browser
+		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+		runBrowserScenario(t, name, admin, *browser, scenario)
 	}
 	run("live saved views and layout", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		var operator struct{ CSRFToken string }
@@ -1235,6 +1229,56 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	run("delegated administrative settings", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		testDelegatedSettings(t, admin, member, publish, root)
 	})
+	// Keep the extra pipeline object out of earlier role and schema publications.
+	run("kanban stage and catalog publication", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
+		var operator struct{ CSRFToken string }
+		admin.call("GET", auth+"session", "", nil, 200, &operator)
+		var view struct{ Revision string }
+		admin.call("GET", manager, "", nil, 200, &view)
+		const baseGraph = `"field":"phase","key":"main","selector":"flow",
+			"stages":[{"key":"new","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+			"transitions":[{"from":"new","to":"won"},{"from":"new","to":"lost"}]`
+		const original = `{"fields":{"phase":{"type":"enum","settings":{"options":["new","won","lost"]}},
+			"flow":{"type":"enum","settings":{"options":["main","service"],"defaultValue":"main"}}},
+			"settings":{"pipeline":{` + baseGraph + `,"alternatives":[{"key":"service",
+			"stages":[{"key":"new","kind":"start"},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+			"transitions":[{"from":"new","to":"won"},{"from":"new","to":"lost"}]}]}}}`
+		admin.call("POST", manager, operator.CSRFToken, save(view.Revision, "LaneTest", original), 200, &view)
+		const path = "/api/web/records/LaneTest/schema"
+		read := func() records.RecordSchema {
+			var model records.RecordSchema
+			admin.call("GET", path, "", nil, 200, &model)
+			return model
+		}
+		before := read()
+		var phase struct{ CatalogID string }
+		if err := json.Unmarshal(before.Fields["phase"].Settings["optionSource"], &phase); err != nil || phase.CatalogID == "" {
+			t.Fatal("missing phase catalog", err)
+		}
+		const revised = `{"fields":{"phase":{"type":"enum","settings":{"optionSource":%s}},
+			"flow":{"type":"enum","settings":{"optionSource":%s,"defaultValue":"main"}}},
+			"settings":{"pipeline":{` + baseGraph + `,"alternatives":[{"key":"service",
+			"stages":[{"key":"new","kind":"start"},{"key":"review","kind":"normal","wip":3},{"key":"won","kind":"success"},{"key":"lost","kind":"failure"}],
+			"transitions":[{"from":"new","to":"won"},{"from":"new","to":"lost"},{"from":"new","to":"review"}]}]}}}`
+		updated := fmt.Sprintf(revised, before.Fields["phase"].Settings["optionSource"], before.Fields["flow"].Settings["optionSource"])
+		change := marshal(map[string]any{
+			"revision": before.Revision, "objects": map[string]json.RawMessage{"LaneTest": json.RawMessage(updated)},
+			"catalogOptions": map[string]json.RawMessage{phase.CatalogID: json.RawMessage(`["new","won","lost",{"key":"review","label":"Review","color":"lime"}]`)},
+		})
+		var preview struct{ Candidate string }
+		admin.call("POST", manager+"/preview", operator.CSRFToken, change, 200, &preview)
+		if preview.Candidate == "" || read().Revision != before.Revision {
+			t.Fatal("preview changed the live schema")
+		}
+		admin.call("POST", manager, operator.CSRFToken, change, 200, &view)
+		admin.call("POST", manager, operator.CSRFToken, change, 409, nil)
+		after := read()
+		if after.Revision != preview.Candidate || len(after.Pipelines) != 2 || !reflect.DeepEqual(after.Pipelines[0], before.Pipelines[0]) ||
+			!slices.Equal(after.Pipelines[1].Stages, []string{"new", "review", "won", "lost"}) ||
+			!bytes.Contains(after.Fields["phase"].Settings["options"], []byte(`"lime"`)) {
+			t.Fatal("catalog and selected pipeline diverged", after.Pipelines, after.Fields["phase"].Settings)
+		}
+	})
 	run("password admission and administrative reset", func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		testLoginRestrictions(t, admin, member, credentials, memberLogin, uid)
 	})
@@ -1258,6 +1302,18 @@ type browserIAMClient struct {
 	ctx                   context.Context
 	base, origin, address string
 	client                *http.Client
+}
+
+// A nested scenario keeps both cookie jars but gets its own request deadline.
+func runBrowserScenario(t *testing.T, name string, admin, member browserIAMClient, scenario func(*testing.T, context.Context, browserIAMClient, browserIAMClient)) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+		defer cancel()
+		admin.ctx, admin.t = ctx, t
+		member.ctx, member.t = ctx, t
+		scenario(t, ctx, admin, member)
+	})
 }
 
 func (b *browserIAMClient) call(method, path, csrf string, body []byte, want int, out any) http.Header {

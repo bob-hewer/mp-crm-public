@@ -7,7 +7,7 @@ import {
   actions, columnWorkspace, expectColumns, fields, id, orderCardModes, schema, scrollAndPaint, steps, setupWorkspace, workspaceRoutes,
 } from './workspace-fixture'
 
-setupWorkspace()
+const currentOrder = setupWorkspace()
 
 const twoColumnViewport = { width: 1800, height: 950 }
 
@@ -1054,8 +1054,8 @@ test('imported table defaults and creation form use the current schema', async (
   const bounds = (await frame.boundingBox())!
   expect(bounds.y + bounds.height).toBeCloseTo(panel.y + panel.height, 0)
   expect(bounds.y + bounds.height).toBeLessThan(box.y + box.height - 5)
-  const tabs = (await page.locator('[data-shell=views]').boundingBox())!
-  expect(bounds.y).toBe(tabs.y + tabs.height + 5)
+  const filters = (await page.locator('[data-shell=filters]').boundingBox())!
+  expect(bounds.y).toBe(filters.y + filters.height + 5)
   for (const side of ['left', 'right']) {
     await expect(frame).toHaveCSS('border-top-' + side + '-radius', '8px')
     await expect(frame).toHaveCSS('border-bottom-' + side + '-radius', '8px')
@@ -2577,6 +2577,7 @@ test('one layout edit keeps all sizes interactive and saves or cancels a single 
 })
 
 test('transition input stays editable after failed preview and cancel is a separate action', async ({ page }) => {
+  currentOrder().values.name = ''
   await page.setViewportSize(twoColumnViewport)
   await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: {
     ...schema, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new',
@@ -2585,12 +2586,17 @@ test('transition input stays editable after failed preview and cancel is a separ
   await page.goto('/crm/Order/record/' + id)
   const card = page.getByRole('region', { name: 'Record' })
   await card.getByRole('button', { name: 'Expand' }).click()
+  const preview = page.waitForResponse('**/api/web/records/Order/' + id + '/transition-preview')
   await card.getByRole('button', { name: 'review', exact: true }).click()
+  expect((await preview).request().postDataJSON()).toEqual({ version: 1, modelRevision: 'r', to: 'review', values: {} })
   const dialog = page.getByRole('dialog')
   const input = dialog.locator('[data-field-usage=admin] input')
+  await expect(dialog.getByRole('button', { name: 'Move' })).toBeDisabled()
   await input.fill('Blocked')
   await dialog.getByRole('button', { name: 'Move' }).click()
   await expect(dialog.locator('[data-field-help=issue]')).toBeVisible()
+  await expect(card.locator('[aria-current=step]')).toHaveText('new')
+  await expect(input).toBeEditable()
   await expect(input).toHaveValue('Blocked')
   await input.fill('Allowed')
   await dialog.getByRole('button', { name: 'Move' }).click()
@@ -2653,18 +2659,19 @@ test('quick filters combine saved conditions without changing columns and save o
   await expect.poll(() => filter).toEqual({ op: 'and', args: [second, first] })
   await page.getByRole('tab', { selected: true }).hover()
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Save view' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Save view' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const modal = page.getByRole('dialog')
-  await modal.getByRole('textbox').fill('Paired')
-  await modal.getByRole('switch', { name: 'Save only the filter' }).click()
-  await modal.getByRole('button', { name: 'Save view' }).click()
-  await expect(modal).toHaveCount(0)
-  await expect(page.getByRole('tab', { name: 'Paired' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Filter applied', exact: true }).click()
+  await modal.getByRole('button', { name: 'Save as…' }).click()
+  await modal.getByRole('textbox', { name: 'Filter name' }).fill('Paired')
+  await modal.getByRole('button', { name: 'Save filter', exact: true }).click()
   const sidebar = modal.getByRole('region', { name: 'Smart filters' })
   await sidebar.getByRole('textbox', { name: 'Search' }).fill('pair')
   await sidebar.getByRole('button', { name: 'Paired', exact: true }).click()
   await expect(modal.getByRole('textbox', { name: 'Filter name' })).toHaveValue('Paired')
+  await modal.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('tab', { name: 'Paired' })).toHaveCount(0)
 })
 
 test('a shared filter delegate saves only a filter and cannot edit a shared view', async ({ page, iam }) => {
@@ -2683,7 +2690,7 @@ test('a shared filter delegate saves only a filter and cannot edit a shared view
       items, preferences: { version: 1, favorites: [], defaultId: view.id }, canCreatePersonal: true, canCreateShared: false,
     } })
     expect(req.method()).toBe('POST')
-    expect(req.postDataJSON()).toEqual({ name: 'Team filter', scope: 'shared', smartFilter: true, filter })
+    expect(req.postDataJSON()).toEqual({ name: 'Team filter', scope: 'shared', smartFilter: true, filter: { field: 'name', op: 'eq', value: 'First' } })
     const saved = { ...req.postDataJSON(), version: 1, editable: true, id: '95e42062-6aa6-4f4b-88be-bb32837def94' }
     items.push(saved)
     return route.fulfill({ json: saved, status: 201 })
@@ -2693,25 +2700,24 @@ test('a shared filter delegate saves only a filter and cannot edit a shared view
   const options = page.getByRole('button', { name: 'View options' })
   await page.getByRole('tab', { name: view.name }).hover()
   await options.click()
-  await expect(page.getByRole('menuitem', { name: 'Save view' })).toBeVisible()
-  for (const name of ['Update view', 'Delete view']) await expect(page.getByRole('menuitem', { name })).toHaveCount(0)
-  await page.getByRole('menuitem', { name: 'Save view' }).click()
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Shared' })).toHaveCount(0)
+  for (const name of ['Save view', 'Update view', 'Delete view']) await expect(page.getByRole('menuitem', { name })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const modal = page.getByRole('dialog')
-  await modal.getByRole('textbox').fill('Team filter')
+  await modal.getByRole('button', { name: 'New smart filter' }).click()
+  await modal.getByRole('textbox', { name: 'Filter name' }).fill('Team filter')
   await modal.getByRole('combobox', { name: 'Visibility' }).click()
   await page.getByRole('option', { name: 'Shared' }).click()
-  const toggle = modal.getByRole('switch', { name: 'Save only the filter' })
-  await expect(toggle).toBeChecked()
-  await expect(toggle).toBeDisabled()
-  await modal.getByRole('button', { name: 'Save view' }).click()
-  await expect(modal).toHaveCount(0)
-  await expect(page.getByRole('tab', { name: view.name })).toHaveAttribute('aria-selected', 'true')
-  await page.getByRole('button', { name: 'Filter applied', exact: true }).click()
+  await modal.getByRole('combobox', { name: 'Value' }).fill('First')
+  await modal.getByRole('button', { name: 'Save filter', exact: true }).click()
   const sidebar = modal.getByRole('region', { name: 'Smart filters' })
   await expect(sidebar.getByRole('button', { name: 'Team view', exact: true })).toHaveCount(0)
   await sidebar.getByRole('button', { name: 'Team filter', exact: true }).click()
   await expect(modal.getByRole('textbox', { name: 'Filter name' })).toBeEnabled()
   await expectDanger(modal.getByRole('button', { name: 'Delete filter · Team filter' }))
+  await modal.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('tab', { name: view.name })).toHaveAttribute('aria-selected', 'true')
 })
 
 for (const mode of ['light', 'dark']) test('main block toggles fields with neutral eyes in ' + mode + ' mode', async ({ page, iam }) => {
@@ -3651,7 +3657,7 @@ test('uses Shell navigation, menu sizing and view tabs directly in the authentic
   await expect(page.locator('[data-shell=header]')).toHaveCount(0)
   expect((await views.boundingBox())!.y).toBe(0)
   await expect(views.getByRole('button', { name: 'New record' })).toBeVisible()
-  await expect(views.getByRole('button', { name: 'Search', exact: true })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Filters and search' }).getByRole('button', { name: 'Search', exact: true })).toBeVisible()
   await expect(rail.getByRole('button', { name: 'Notifications' })).toBeVisible()
   await menu.getByRole('button', { name: 'Collapse menu' }).click()
   await expect(menu).toHaveCSS('width', '48px')
@@ -3703,7 +3709,7 @@ test('dynamic filter combines the current user with a saved comparison to a rela
   })
   await page.goto('/crm/Order')
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Filter' })
   const value = modal.getByRole('group', { name: 'Value', exact: true })
   const fx = value.getByRole('button', { name: 'Expression mode' })
@@ -3754,7 +3760,7 @@ test('Russian filter labels distinguish dates from numbers and keep compact grou
     },
   } }))
   await page.goto('/crm/Order')
-  await page.getByRole('button', { name: 'Фильтр', exact: true }).click()
+  await page.getByRole('button', { name: 'Фильтры', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Фильтр' })
   const choose = async (label: string, value: string) => {
     await modal.getByRole('combobox', { name: label, exact: true }).last().click()
@@ -3803,7 +3809,7 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
     })
   })
   await page.goto('/crm/Order')
-  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Filter' })
   async function choose(label: string, value: string) {
     await modal.getByRole('combobox', { name: label, exact: true }).last().click()
@@ -3859,7 +3865,7 @@ test('filter scopes linked collections and keeps nested AND and OR with negative
       { field: 'lines.name', op: 'notContains', value: 'Draft' }] },
   ] }
   await expect.poll(() => filter).toEqual(expected)
-  await page.getByRole('button', { name: 'Filter applied', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   await expect(modal.getByRole('combobox', { name: 'Value' }).nth(1)).toHaveValue('Lines.Artist.Plays')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(() => modal.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -3894,7 +3900,7 @@ test('filter switches between the literal, a compatible field and two independen
   })
   await page.goto('/crm/Order')
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Filter' })
   const operands = modal.locator('[data-field-type=dynamicFilter]')
   const lhs = operands.first()
@@ -4304,10 +4310,10 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   const filter = { field: 'name', op: 'ne', value: 'Hidden' }
   const settings = { people: { relationView: 'table', tables: { Person: {
     columns: ['name'], expandedColumns: ['name', 'stage'], expandedWidths: { name: 280 }, preference: person, filter,
-    views: ['calendar', 'kanban', 'table'], boardFields: ['name'], calendarFields: ['name', 'stage'],
+    views: ['calendar', 'kanban', 'table'], boardFields: ['name', 'day', 'stage'], calendarFields: ['name', 'stage'],
   } } } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
-    workspace: { formatVersion: 1, revision: 3, values: { 'recordViews.Person': { tabs: {
+    workspace: { formatVersion: 1, revision: 3, values: { kanbanColumnWidth: 340, 'recordViews.Person': { tabs: {
       board: { groupBy: 'stage', boardOrder: 'manual', boardTotal: { field: 'stage', op: 'count' } },
       calendar: { calendar: { startField: 'day', titleField: 'name' } },
     } } } }, personal: { revision: 2, values: { ['relatedTable.' + person]: { widths: { name: 368 } } } }, canManage: true,
@@ -4333,17 +4339,24 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await page.route('**/api/web/records/Person/' + person + '*', route => route.fulfill({ json: item }))
   await page.route('**/api/web/records/Person/' + other + '*', route => route.fulfill({ json: second }))
   await page.route('**/api/web/presentation/analytics', route => {
-    expect(route.request().postDataJSON()).toMatchObject({ kind: 'records', object: 'Person', membersOf, query: { filter } })
+    const body = route.request().postDataJSON()
+    if (body.kind === 'chart') {
+      expect(body).toMatchObject({ object: 'Person', membersOf, query: { filter, search: 'Ann' },
+        groupBy: ['stage'], measures: [{ field: 'stage', op: 'count' }] })
+      return route.fulfill({ json: { scope, groups: [{ keys: ['new'], values: [2] }] } })
+    }
+    expect(body).toMatchObject({ kind: 'records', object: 'Person', membersOf, query: { filter } })
     return route.fulfill({ json: { scope, records: { items: [item, second], total: 2 } } })
   })
   await page.route('**/api/web/presentation/kanban', route => {
     const body = route.request().postDataJSON()
     expect(body).toMatchObject({ object: 'Person', groupBy: 'stage', manual: true, membersOf, query: { filter, search: 'Ann' } })
+    expect(body.query.fields).toContain('day')
     const columns = body.columns.map(({ value, cursor }: { value: string; cursor?: string }) => {
       if (value !== 'new') return { items: [], total: 0 }
       if (!cursor) return { items: [item], total: 2, nextCursor: 'more' }
       expect(body.columns).toEqual([{ value: 'new', cursor: 'more' }])
-      return { items: [second], total: 2 }
+      return { items: [{ ...second, values: { ...second.values, day: '2026-10-22' } }], total: 2 }
     })
     return route.fulfill({ json: { scope, columns, boardVersion: 1 } })
   })
@@ -4368,6 +4381,10 @@ test('expanded related views keep the saved membership and filter in Kanban and 
   await modal.getByRole('button', { name: 'Kanban', exact: true }).click()
   await expect(modal.getByText('Anna', { exact: true })).toBeVisible()
   await expect(modal.getByText('Annette', { exact: true })).toBeVisible()
+  await expect(modal.getByRole('article').filter({ hasText: 'Annette' }).locator('dd')).toHaveText(['10/22/2026'])
+  const lane = modal.locator('[data-column]').first()
+  await expect(lane.locator('header').getByText('2', { exact: true })).toHaveCount(2)
+  await expect(lane).toHaveCSS('width', '340px')
   await expect(table).toHaveCount(0)
   await expectBoardFit(modal)
   await page.setViewportSize({ width: 400, height: 310 })
@@ -6380,8 +6397,12 @@ test('comment edits and deletion reach a second reader and retain replies after 
     await route.fulfill({ status: 204 })
     invalidate!()
   })
-  await Promise.all([reader.goto(url), page.goto(url)])
   const thread = (tab: Page) => tab.locator('[data-card-block=comments]')
+  // Navigation finishes before the workspace loads the record and mounts its discussion.
+  await Promise.all([reader, page].map(async tab => {
+    await tab.goto(url)
+    await thread(tab).waitFor()
+  }))
   const first = (tab: Page) => thread(tab).getByRole('article').first()
   await expect(first(reader)).toContainText('Review')
   await expect(thread(reader).getByRole('textbox')).toHaveCount(0)
@@ -6415,6 +6436,7 @@ test('comment edits and deletion reach a second reader and retain replies after 
     await expect(first(tab)).toBeFocused()
   }
   await reader.reload()
+  await thread(reader).waitFor()
   await expect(first(reader)).toContainText('Comment deleted')
   await expect(thread(reader)).toContainText('Answer')
   await remove('Answer')

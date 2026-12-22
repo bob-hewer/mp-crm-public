@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -203,12 +204,23 @@ func TestPresentationManualBoardRights(t *testing.T) {
 
 func TestPresentationManualBoardPipeline(t *testing.T) {
 	ctx := t.Context()
-	r, _, p := recordFixture(t, pipelineFiles(pipelineDeal))
+	const rule = `"from":"new","to":"work","conditions":[{"field":"amount","op":"gt","value":5}],"automations":[{"key":"notify","phase":"after"}]`
+	f := columnWorkflowFixture(t, strings.Replace(pipelineDeal, `"from":"new","to":"work"`, rule, 1))
+	f.publish("notify", notifyDeal)
+	r, p := f.RecordRepository, f.admin
+	checkRuns := func(count int) {
+		t.Helper()
+		if runs, err := r.WorkflowRuns(ctx, p, "notify", "", 10); err != nil || len(runs.Items) != count {
+			t.Fatal(runs, err)
+		}
+	}
 	first := fCreate(t, r, p, "Deal", map[string]any{"name": "First"})
 	second := fCreate(t, r, p, "Deal", map[string]any{"name": "Second"})
 	ref := records.Ref{Object: "Deal", ID: first.ID}
 	body := `{"object":"Deal","groupBy":"stage","id":"` + first.ID + `","version":1,"value":"work","position":{"boardVersion":1,"modelRevision":"` + r.snapshot().Digest() + `","values":{"amount":10}`
+	viewMove(t, r, p, "kanban", strings.Replace(body, `"amount":10`, `"amount":5`, 1)+`}}`, "blocked", records.ErrInvalid)
 	viewMove(t, r, p, "kanban", body+`,"before":"`+second.ID+`"}}`, "outside", records.ErrVersionConflict)
+	checkRuns(0)
 	history, err := r.Pipeline(ctx, p, ref, 0)
 	if err != nil || history.Stage != "new" || len(history.History) != 1 {
 		t.Fatal("failed position must roll back entry, effects and visits", history, err)
@@ -225,6 +237,7 @@ func TestPresentationManualBoardPipeline(t *testing.T) {
 	if err != nil || history.Stage != "work" || len(history.History) != 2 || history.Version != 2 {
 		t.Fatal("reorder must not apply the transition twice", history, err)
 	}
+	checkRuns(1)
 }
 
 func TestPresentationManualTaskCompletion(t *testing.T) {
@@ -232,12 +245,12 @@ func TestPresentationManualTaskCompletion(t *testing.T) {
 	r, _, admin := aclRecordFixture(t, nil)
 	type values = map[string]any
 	board := fCreate(t, r, admin, "TaskBoard", values{"name": "Print", "requireOutcome": true})
-	task := fCreate(t, r, admin, "Task", values{"name": "Proofs", "boardId": board.ID, "status": "open"})
+	task := fCreate(t, r, admin, "Task", values{"name": "Proofs", "boardId": board.ID, "status": "open", "deadline": "2031-01-01T00:00:00Z"})
 	anchor := fCreate(t, r, admin, "Task", values{"name": "Review", "status": "completed"})
 	other := fCreate(t, r, admin, "Task", values{"name": "Unfinished", "status": "open"})
 	body := func(status, before string) string {
 		return `{"object":"Task","groupBy":"status","id":"` + task.ID + `","version":1,"value":"` + status +
-			`","taskOutcome":"Approved","position":{"boardVersion":1,"before":"` + before + `"}}`
+			`","taskOutcome":"Approved","values":{"reminderMinutes":0},"position":{"boardVersion":1,"before":"` + before + `"}}`
 	}
 	editor := discussionMember(t, r, admin, "editor@example.com")
 	role := fCreate(t, r, admin, "Role", values{"key": "editor", "name": "Editor", "users": []any{values{"id": editor.SubjectID}}})
@@ -248,7 +261,7 @@ func TestPresentationManualTaskCompletion(t *testing.T) {
 	if err := r.publishACL(ctx, admin, "Task", acl); err != nil {
 		t.Fatal(err)
 	}
-	proposal := []tasks.Edit{{ID: task.ID, Version: task.Version, Values: values{"status": "completed", "outcome": "Approved"}}}
+	proposal := []tasks.Edit{{ID: task.ID, Version: task.Version, Values: values{"status": "completed", "outcome": "Approved", "reminderMinutes": 0}}}
 	if _, err := r.TaskPlan(ctx, editor, proposal, true); err != nil {
 		t.Fatal("preview", err)
 	}
@@ -259,12 +272,12 @@ func TestPresentationManualTaskCompletion(t *testing.T) {
 	viewMove(t, r.RecordRepository, editor, "kanban", body("completed", anchor.ID), "lost-grant", records.ErrForbidden)
 	viewMove(t, r.RecordRepository, admin, "kanban", body("cancelled", anchor.ID), "not-completion", records.ErrInvalid)
 	viewMove(t, r.RecordRepository, admin, "kanban", body("completed", other.ID), "wrong-anchor", records.ErrVersionConflict)
-	if row, err := r.Get(ctx, admin, "Task", task.ID); err != nil || row.Version != 1 || row.Values["status"] != "open" || row.Values["outcome"] != nil {
+	if row, err := r.Get(ctx, admin, "Task", task.ID); err != nil || row.Version != 1 || row.Values["status"] != "open" || row.Values["outcome"] != nil || row.Values["reminderMinutes"] != nil {
 		t.Fatal("a failed drop saved part of the change", row, err)
 	}
 	for range 2 {
 		saved := viewMove(t, r.RecordRepository, admin, "kanban", body("completed", anchor.ID), "complete", nil)
-		if saved.Version != 2 || saved.Values["status"] != "completed" || saved.Values["outcome"] != "Approved" {
+		if saved.Version != 2 || saved.Values["status"] != "completed" || saved.Values["outcome"] != "Approved" || saved.Values["reminderMinutes"] != float64(0) {
 			t.Fatal(saved)
 		}
 	}

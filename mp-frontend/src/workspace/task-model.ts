@@ -1,10 +1,21 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { z } from 'zod'
 import { beginWrite } from '../record-writes'
 import {
   getRecordFields, issue, queryCardTasks, RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues, type Rebooking,
 } from '../records'
 import { fieldVisible, type Schema } from './schema'
+
+// Keep the same receipt key when retrying a command after a lost response.
+export function useTaskCommandKey() {
+  const previous = useRef<{ body: string; key: string }>(undefined)
+  return (body: object) => {
+    const encoded = JSON.stringify(body)
+    if (previous.current?.body !== encoded) previous.current = { body: encoded, key: crypto.randomUUID() }
+    return previous.current.key
+  }
+}
 
 export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType'] as const
 export const taskModuleObjects = new Set<string>(['Task', ...taskObjects, 'TaskStage',
@@ -31,7 +42,7 @@ export const taskSections = {
   dependencies: ['predecessors'],
   TaskList: ['name', 'folder', 'position', 'private', 'members'],
   TaskFolder: ['name', 'position'],
-  TaskBoard: ['name', 'wipLimit', 'requireOutcome', 'resources', 'autoBooking'],
+  TaskBoard: ['name', 'requireOutcome', 'resources', 'autoBooking'],
   TaskType: ['name', 'board', 'personMode', 'requireOutcome'],
 }
 export type TaskMode = keyof typeof taskSections
@@ -84,12 +95,13 @@ export function editableTaskField(schema: Schema, name: string, create: boolean)
 // owning field. Check the same grant at drop time and during review.
 export function canPlanTaskField(schema: Schema, row: RecordRow, grant: TaskGrant | undefined, attribute: string) {
   if (grant?.version !== row.version || !grant.actions.includes('update')) return false
-  const field = ['parentTaskId', 'assigneeId', 'stageId', 'boardId', 'listId'].includes(attribute)
-    ? attribute.slice(0, -2) : attribute
+  const field = Object.hasOwn(schema.fields, attribute) ? attribute : Object.keys(schema.fields).find(key =>
+    schema.fields[key].attributes.some(item => item.key === attribute))
+  if (!field) return false
   const rules = row.ruleStates?.[field]
   if (rules?.visible === false || rules?.editable === false || !editableTaskField(schema, field, false)) return false
-  if (['parentTask', 'predecessors', 'stage', 'board', 'list'].includes(field)) return grant.actions.includes('relate')
   if (field === 'assignee') return grant.actions.includes('relate') || grant.actions.includes('assign')
+  if (schema.fields[field].relation) return grant.actions.includes('relate')
   return true
 }
 

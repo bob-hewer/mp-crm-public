@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { RecordRequestError, type RecordProjection, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Modal } from '../ui/Modal'
 import { feedbackLabels, describeIssue } from '../ui/feedback/messages'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
-import type { Edge } from './pipeline'
+import { DraftFields } from '../ui/field-edit'
 import { usePipelineLabels } from './pipeline-labels'
 import { type Screen, useLabels } from './runtime'
+import type { FieldInfo } from './schema'
 import { RecordInput } from './RecordInput'
 
 export function TransitionFailure({ dark, error }: { dark: boolean; error: unknown }) {
@@ -17,47 +18,64 @@ export function TransitionFailure({ dark, error }: { dark: boolean; error: unkno
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const code = error instanceof RecordRequestError ? error.code : undefined
   const issues = error instanceof RecordRequestError ? error.issues : []
-  return <Alert tone="error" dark={dark}
-    title={code === 'PIPELINE_CAPACITY' ? t('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? t('stale') : problem(error)}
-    description={issues.map(issue => issue.code === 'pipeline_entry' ? t('entryFailed') :
-      issue.code === 'pipeline_exit' ? t('exitFailed') : describeIssue(issue, labels)).join(' ')} />
+  const title = code === 'PIPELINE_CAPACITY' ? t('capacity') : code === 'PIPELINE_MODEL_CONFLICT' ? t('stale') : problem(error)
+  const details = issues.map(issue => issue.code === 'pipeline_entry' ? t('entryFailed') :
+    issue.code === 'pipeline_exit' ? t('exitFailed') : describeIssue(issue, labels))
+  return <Alert tone="error" dark={dark} title={title}
+    description={details.filter(detail => detail !== title).join(' ')} />
 }
 
 type Props = Screen & {
   row: RecordProjection
-  edge: Edge
+  required: string[]
   title: string
   pending: boolean
   locked?: boolean
+  denied?: boolean
+  notice?: ReactNode
+  fieldFor?: (key: string) => FieldInfo
+  confirmLabel?: string
   error: unknown
   close: () => void
   clear: () => void
   submit: (values: RecordValues) => void
 }
 
-export function TransitionDialog({ dark, schema, csrfToken, row, edge, title, pending, locked, error, close, clear, submit }: Props) {
+export function TransitionDialog({ dark, schema, csrfToken, row, required, title, pending, locked, denied, notice, fieldFor, confirmLabel, error, close, clear, submit }: Props) {
   const { t, i18n, primary } = useLabels(dark)
   const [values, setValues] = useState<RecordValues>({})
   const [invalid, setInvalid] = useState<Record<string, string | undefined>>({})
   const issues = error instanceof RecordRequestError ? error.issues : []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const incomplete = required.some(key => {
+    const field = schema.fields[key]
+    const attributes = field?.multiple ? [key] : field?.attributes.map(attribute => attribute.key)
+    return !attributes?.some(attr => {
+      const value = values[attr]
+      return typeof value === 'string' ? !!value.trim() : Array.isArray(value) ? !!value.length : value != null
+    })
+  })
   return <Modal open onClose={() => { if (!pending) close() }} title={title}>
-    <FieldSet usage="admin"><div className="grid w-96 max-w-full gap-3 p-3">
+    <DraftFields><FieldSet usage="admin" layout="tile"><div className="flex min-h-0 w-96 max-w-full flex-col gap-3 p-3">
       <h2 className="font-semibold">{title}</h2>
-      <fieldset className="grid min-w-0 gap-3" disabled={pending}>
-        {edge.required?.map(key => {
+      <div className="grid min-h-0 gap-3 overflow-y-auto">
+      {denied ? <Alert dark={dark} tone="warning" title={t('denied')} /> : <fieldset className="grid min-w-0 gap-3" disabled={pending}>
+        {required.map(key => {
           const issue = issues.find(item => item.field === key && (!item.id || item.id === row.id))
           return schema.fields[key] && <RecordInput key={key} name={key} mode="transition" row={row}
             issue={invalid[key] ?? (issue && describeIssue(issue, labels))}
-            field={schema.fields[key]} csrfToken={csrfToken} dark={dark}
+            field={fieldFor?.(key) ?? schema.fields[key]} disabled={pending} csrfToken={csrfToken} dark={dark}
             onChange={patch => { clear(); setValues(prev => ({ ...prev, ...patch })) }}
             onInvalid={(k, v) => setInvalid(prev => ({ ...prev, [k]: v }))} />
         })}
-      </fieldset>
-      <TransitionFailure dark={dark} error={error} />
-      <ButtonControl label={t('move')} appearance={{ ...primary, size: 'md' }} disabled={pending || locked || Object.values(invalid).some(Boolean)}
-        onClick={() => submit(values)} />
-      <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={pending} onClick={close} />
-    </div></FieldSet>
+      </fieldset>}
+      {!denied && (notice ?? <TransitionFailure dark={dark} error={error} />)}
+      </div>
+      <div className="flex shrink-0 justify-end gap-2">
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={pending} onClick={close} />
+        <ButtonControl label={confirmLabel ?? t('move')} appearance={{ ...primary, size: 'md' }}
+          disabled={pending || locked || denied || incomplete || Object.values(invalid).some(Boolean)} onClick={() => submit(values)} />
+      </div>
+    </div></FieldSet></DraftFields>
   </Modal>
 }

@@ -44,9 +44,9 @@ function diagram({ graph, name, color }: Props) {
   const shape = new LayoutGraph().setGraph({ rankdir: 'LR', ranksep: 90, nodesep: 50 })
   const stages = new Map(graph.stages.map(stage => [stage.key, stage]))
   for (const { key } of graph.stages) shape.setNode(key, { width, height })
-  const edges = graph.transitions.flatMap(({ from, to }, index) => {
+  const edges = graph.transitions.flatMap(({ from, to, disabled }, index) => {
     const origin = stages.get(from)
-    if (!origin || !stages.has(to)) return []
+    if (disabled || !origin || !stages.has(to)) return []
     const reopen = terminal(origin)
     if (!reopen) shape.setEdge(from, to, {})
     const ink = reopen ? 'var(--color-muted)' : 'var(--color-record-selection)'
@@ -82,7 +82,7 @@ export function PipelineCanvas(props: Props) {
   // Node positions are deliberately local. The publication schema stores only
   // the graph, never coordinates or viewport state.
   const key = JSON.stringify([reset, props.graph.stages.map(item => [item.key, item.kind, props.name(item.key), props.color(item.key)]),
-    props.graph.transitions.map(item => [item.from, item.to])])
+    props.graph.transitions.map(item => [item.from, item.to, item.disabled])])
   return <>
     <p className="mb-2 text-sm text-muted">{t('canvasHint')}</p>
     <div className="h-[clamp(20rem,51dvh,44rem)] overflow-hidden rounded-xl border border-divider">

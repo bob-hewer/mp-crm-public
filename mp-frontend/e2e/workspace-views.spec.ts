@@ -8,7 +8,7 @@ import {
 setupWorkspace()
 
 async function filterView(page: Page, text: string) {
-  const bar = page.locator('[data-shell=views]')
+  const bar = page.getByRole('group', { name: 'Filters and search' })
   await bar.getByRole('button', { name: 'Search', exact: true }).click()
   const input = bar.getByRole('textbox', { name: 'Search', exact: true })
   await input.fill(text)
@@ -64,7 +64,7 @@ test('save columns, favorite and select the default view, then delete it', async
       items: stored ? [stored] : [], preferences, canCreatePersonal: true, canCreateShared: false,
     } })
     if (req.method() === 'POST') {
-      expect(req.postDataJSON()).toEqual({ name: 'Short', scope: 'personal', columns: [{ field: 'name' }] })
+      expect(req.postDataJSON()).toEqual({ name: 'Table 2', scope: 'personal' })
       stored = { ...req.postDataJSON(), version: 1, id: viewId, editable: true }
       return route.fulfill({ status: 201, json: stored })
     }
@@ -86,7 +86,6 @@ test('save columns, favorite and select the default view, then delete it', async
   await page.getByRole('tab', { name: 'Table' }).hover()
   const menu = page.getByRole('button', { name: 'View options' })
   await menu.click()
-  const modal = page.getByRole('dialog')
   await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
   await page.locator('[data-visible-fields]').getByRole('button', { name: 'Stage' }).click()
   await page.keyboard.press('Escape')
@@ -95,11 +94,16 @@ test('save columns, favorite and select the default view, then delete it', async
   expect(snapshot.workspace.values).toEqual({ 'recordViews.Order': { tabs: { table: { visibleFields: ['name'] } } } })
   await page.getByRole('tab', { name: 'Table' }).hover()
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Save view' }).click()
-  await modal.getByRole('textbox').fill('Short')
-  await modal.getByRole('button', { name: 'Save view' }).click()
-  const saved = page.getByRole('tab', { name: 'Short' })
+  await page.getByRole('menuitem', { name: 'Add', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Table', exact: true }).click()
+  const saved = page.getByRole('tab', { name: 'Table 2' })
   await expect(saved).toHaveAttribute('aria-selected', 'true')
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  await page.locator('[data-visible-fields]').getByRole('button', { name: 'Stage' }).click()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
   // Restoring Stage on the built-in tab must leave the named view alone.
   await page.getByRole('tab', { name: 'Table', exact: true }).click()
   await page.getByRole('tab', { name: 'Table', exact: true }).hover()
@@ -832,23 +836,58 @@ test('dragging a column keeps its source through a jump across virtual columns',
   await expect(title).toBeFocused()
 })
 
-test('a saved table restores sticky columns and a keyboard-adjusted width', async ({ page }) => {
-  const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
-  const columns = [{ field: 'name', width: 180, pinned: 'left' }, { field: 'stage', width: 1900 }]
-  let definition = { id: viewId, name: 'Large', editable: true, scope: 'personal', version: 1, columns }
+test('switching the scope keeps the same named tab and its settings through conflicts and reloads', async ({ page, iam }) => {
+  iam.preferences = { locale: 'ru' }
+  const tabId = '95e42062-6aa6-4f4b-88be-bb32837def93'
+  let definition = { id: tabId, name: 'Short', editable: true, scope: 'personal', version: 1, columns: [{ field: 'name' }] }
+  const picker = page.getByRole('button', { name: 'Настройки представления', exact: true })
+  const toggle = page.getByRole('menuitemcheckbox', { name: 'Общая', exact: true })
+  const tab = page.getByRole('tab', { name: 'Short', exact: true })
+  await columnWorkspace(page, {}, { 'recordViews.Order': { tabs: { [tabId]: { mode: 'table', lines: 'twoLines' } } } })
   await page.route('**/api/web/records/Order/views**', route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: {
-      items: [definition], preferences: { version: 1, defaultId: viewId, favorites: [] },
-      canCreatePersonal: true, canCreateShared: false,
+      items: [definition], preferences: { version: 1, defaultId: tabId, favorites: [] },
+      canCreatePersonal: true, canCreateShared: true,
     } })
     expect(req.method()).toBe('PUT')
-    expect(req.postDataJSON()).toEqual({
-      name: definition.name, scope: 'personal', version: 1, columns: [{ ...columns[0], width: 170 }, columns[1]],
-    })
-    definition = { ...definition, ...req.postDataJSON(), version: 2 }
+    expect(req.url()).toContain('/views/' + tabId)
+    const body = req.postDataJSON()
+    expect(body).toEqual({ name: definition.name, scope: definition.scope === 'shared' ? 'personal' : 'shared',
+      columns: definition.columns, version: definition.version, display: { mode: 'table', lines: 'twoLines' } })
+    if (definition.version === 1) {
+      definition.version++
+      return route.fulfill({ status: 409, json: { error: 'record_version_conflict' } })
+    }
+    definition = { ...definition, ...body, version: definition.version + 1 }
     return route.fulfill({ json: definition })
   })
+  await page.goto('/crm/Order')
+  for (const [version, shared] of [[1, false], [2, false], [3, true]] as const) {
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(tab.locator('svg')).toHaveCount(1)
+    await picker.click()
+    await expect(toggle).toHaveAttribute('aria-checked', String(shared))
+    await expect(toggle.locator('svg')).toHaveCount(shared ? 1 : 0)
+    await toggle.click()
+    await expect.poll(() => definition.version).toBe(version + 1)
+    if (version === 1) await expect(page.getByRole('alert')).toBeVisible()
+    else await page.reload()
+  }
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab')).toHaveCount(2)
+  expect(definition.scope).toBe('personal')
+})
+
+test('a saved table restores sticky columns and a keyboard-adjusted width', async ({ page }) => {
+  const viewId = '95e42062-6aa6-4f4b-88be-bb32837def93'
+  const columns = [{ field: 'name', width: 180, pinned: 'left' }, { field: 'stage', width: 1900 }]
+  const definition = { id: viewId, name: 'Large', editable: true, scope: 'personal', version: 1, columns }
+  const snapshot = await columnWorkspace(page)
+  await page.route('**/api/web/records/Order/views**', route => route.fulfill({ json: {
+    items: [definition], preferences: { version: 1, defaultId: viewId, favorites: [] },
+    canCreatePersonal: true, canCreateShared: false,
+  } }))
   await page.goto('/crm/Order')
   const name = page.getByRole('columnheader', { name: /Subject/ })
   await expect(name).toHaveCSS('position', 'sticky')
@@ -858,11 +897,9 @@ test('a saved table restores sticky columns and a keyboard-adjusted width', asyn
   const left = (await name.boundingBox())!.x
   await page.getByRole('table').evaluate(table => { table.parentElement!.scrollLeft = 800 })
   expect((await name.boundingBox())!.x).toBe(left)
-  await page.getByRole('tab', { name: 'Large' }).hover()
-  await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'Update view' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Update view' }).click()
-  await expect.poll(() => definition.version).toBe(2)
+  await expect.poll(() => snapshot.personal.values).toMatchObject({
+    'recordViews.Order': { columnLayouts: { [viewId]: [{ ...columns[0], width: 170 }, columns[1]] } },
+  })
   await page.reload()
   await expect(name).toHaveCSS('position', 'sticky')
   await expect(name).toHaveCSS('width', '170px')
@@ -880,6 +917,35 @@ async function savedRowViews(page: Page, extra: { id: string; name: string }[] =
     [listId]: { mode: 'list' }, [galleryId]: { mode: 'gallery' },
   } } })
 }
+
+test('row views open their own record filter in Configure and cancel without changing the tab', async ({ page }) => {
+  await savedRowViews(page)
+  await page.goto('/crm/Order')
+  for (const name of ['Table', 'List', 'Gallery']) {
+    const tab = page.getByRole('tab', { name, exact: true })
+    await tab.click()
+    await page.getByRole('button', { name: 'View options' }).click()
+    await expect(page.getByRole('menuitem', { name: 'View filter' })).toHaveCount(0)
+    await page.getByRole('menuitem', { name: 'Configure', exact: true }).click()
+    const settings = page.getByRole('dialog', { name: 'Configure' })
+    const open = settings.getByRole('button', { name: 'View filter' })
+    await open.click()
+    const editor = page.getByRole('dialog', { name: 'View filter' })
+    await expect(editor.getByRole('region', { name: 'Smart filters' })).toHaveCount(0)
+    const value = editor.getByRole('combobox', { name: 'Value', exact: true })
+    await value.fill('Unsaved')
+    await editor.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Save changes?' }).getByRole('button', { name: 'No' }).click()
+    await expect(open).toHaveAttribute('aria-pressed', 'false')
+    await open.click()
+    await expect(value).toHaveValue('')
+    await page.keyboard.press('Escape')
+    await expect(open).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(settings).toBeHidden()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+  }
+})
 
 test('Schedule is visible without scrolling past audit fields in a long Russian table picker', async ({ page, iam }) => {
   iam.preferences = { locale: 'ru' }
@@ -1070,7 +1136,7 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await more.click()
   await expect(bar.getByRole('tab', { name: 'Table', selected: true })).toBeVisible()
   await expect(page.getByRole('menuitem').first()).toHaveText('Add')
-  await expect(page.getByRole('menuitem', { name: /^(Columns|Import and export|Search records|Filter|Sort order|Select records)$/ })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: /^(Columns|Import and export|Search records|Filters|Select records)$/ })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
   await expect(page.getByRole('menu', { name: 'Add' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Calendar' })).toHaveCount(0)
@@ -1082,7 +1148,11 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await expect.poll(() => snapshot.personal.revision).toBe(3)
   await page.setViewportSize({ width: 390, height: 720 })
   await expect(more).toBeInViewport({ ratio: 1 })
-  const commands = ['Select records', 'Search', 'Filter', 'Sort order', 'Export', 'Import', 'New record']
+  const commands = ['Select records', 'Export', 'Import', 'New record']
+  await expect(bar.getByRole('button', { name: /^(Filters|Search|Sort order)$/ })).toHaveCount(0)
+  const group = page.getByRole('group', { name: 'Filters and search' })
+  await expect(group).toBeInViewport({ ratio: 1 })
+  await expect(group.getByRole('button')).toHaveCount(2)
   const actions = commands.map(name => bar.getByRole('button', { name, exact: true }))
   for (const control of actions) await expect(control).toBeInViewport({ ratio: 1 })
   const boxes = await Promise.all(actions.map(control => control.boundingBox()))
@@ -1111,7 +1181,9 @@ test('adds a named gallery immediately, then renames it from the grouped tab men
   await page.getByRole('menuitem', { name: 'Rename' }).click()
   await expect(name).toHaveValue('Gallery')
   await name.fill('Orders')
+  const renamed = page.waitForResponse(response => response.url().endsWith('/views/' + galleryId) && response.request().method() === 'PUT')
   await name.press('Enter')
+  expect((await renamed).ok()).toBeTruthy()
   await expect(bar.getByRole('tab', { name: 'Orders', selected: true })).toBeVisible()
   await page.reload()
   await expect(bar.getByRole('tab', { name: 'Orders', selected: true })).toBeVisible()
@@ -1193,6 +1265,41 @@ test('CRM List keeps the selection, order and position across short pages and ad
   await expect(rows.first().getByRole('checkbox')).toHaveCount(0)
 })
 
+for (const mode of ['light', 'dark']) test('clearing current filters keeps object and tab favorites and the saved order in ' + mode, async ({ page, iam }) => {
+  iam.preferences = { mode }
+  const local = { id: galleryId, name: 'Current stage', filter: { field: 'stage', op: 'eq', value: 'new' } }
+  const global = { id, name: 'First order', filter: { field: 'name', op: 'eq', value: 'First' } }
+  const sort = [{ field: 'name', desc: true }]
+  const base = { op: 'or', args: [local.filter, { ...local.filter, value: 'work' }] }
+  await columnWorkspace(page, {}, { 'recordViews.Order': { tabs: { [listId]: { filterFavorites: [local.id, global.id] } } } })
+  await page.route('**/api/web/records/Order/views', route => route.fulfill({ json: {
+    items: [{ id: listId, name: 'Saved', scope: 'personal', editable: true, version: 1, sort, filter: base },
+      ...[global, local].map(item => ({ ...item, scope: 'shared', version: 1, editable: false, smartFilter: true }))],
+    preferences: { version: 1, defaultId: listId, favorites: [global.id] }, canCreatePersonal: true, canCreateShared: false,
+  } }))
+  let query: unknown
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const input = JSON.parse(String(message))
+      if (!input.query) return
+      query = input.query
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items: [], order: [], total: 0, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order')
+  const tags = page.getByRole('group', { name: 'Quick filters' })
+  await tags.getByRole('button', { name: local.name }).click()
+  await tags.getByRole('button', { name: global.name }).click()
+  await expect(tags.getByRole('button', { pressed: true })).toHaveCount(2)
+  await expect.poll(() => query).toMatchObject({ sort, filter: { op: 'and', args: [base, { op: 'and', args: [global.filter, local.filter] }] } })
+  await page.getByRole('button', { name: 'Filters' }).click()
+  await page.getByRole('dialog', { name: 'Filter' }).getByRole('button', { name: 'Clear', exact: true }).click()
+  for (const { name } of [local, global]) await expect(tags.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false')
+  await expect.poll(() => query).toMatchObject({ sort, filter: base })
+})
+
 test('CRM List changes search, filters and sort without admitting an old continuation', async ({ page }) => {
   await savedRowViews(page)
   const quick = { id: galleryId, name: 'Named', smartFilter: true, filter: { field: 'stage', op: 'eq', value: 'new' } }
@@ -1245,7 +1352,8 @@ test('CRM List changes search, filters and sort without admitting an old continu
   finish()
   await page.getByRole('group', { name: 'Quick filters' }).getByRole('button', { name: 'Named' }).click()
   await tail('filtered')
-  await page.getByRole('button', { name: 'Sort order' }).click()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Sort order' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'Add field' }).click()
   await dialog.getByRole('button', { name: 'Apply' }).click()
@@ -1278,8 +1386,8 @@ test('a CRM list groups by a single choice, keeps empty rows and reorders only w
   })
   async function groupBy(previous: string, value: string) {
     await page.getByRole('button', { name: 'View options' }).click()
-    await page.getByRole('menuitem', { name: 'View settings' }).click()
-    const dialog = page.getByRole('dialog', { name: 'View settings' })
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Configure' })
     const picker = dialog.getByRole('combobox', { name: 'Group by' })
     await expect(picker).toHaveText(previous)
     await picker.click()
@@ -1396,8 +1504,8 @@ test('grouped List aligns nested fields, retains selection and respects grants w
   const rows = group.getByRole('listitem')
   await expect(rows).toHaveCount(29)
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'View settings' }).click()
-  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
   const sum = settings.getByRole('combobox', { name: 'Group sum' })
   await expect(sum).toHaveText('No total')
   await sum.click()
@@ -1492,8 +1600,8 @@ test('List keeps earlier fields, adds a detail and two badges, and fits a narrow
   const first = rows.first()
   await expect(first).toContainText('Quartet')
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'View settings' }).click()
-  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
   await settings.getByRole('group', { name: 'Below the title' }).getByRole('button', { name: 'Visible fields' }).click()
   await page.locator('[data-visible-fields]').getByRole('button', { name: 'kind', exact: true }).click()
   await page.keyboard.press('Escape')
@@ -1529,7 +1637,7 @@ test('List keeps earlier fields, adds a detail and two badges, and fits a narrow
   expect((await box('Quartet')).y).toBe((await box('Jazz')).y)
   expect((await box('July')).y).toBeGreaterThan((await box('Jazz')).y)
   await page.setViewportSize({ width: 390, height: 768 })
-  await expectListFit(page.locator('[data-shell=views]'), first, rows.last())
+  await expectListFit(page.locator('[data-shell=filters]'), first, rows.last())
   expect((await box('Jazz')).y).toBeGreaterThan((await box('Tour')).y)
   expect((await box('new')).y).toBeGreaterThan((await box('100')).y)
 })
@@ -1731,15 +1839,15 @@ test('a long table keeps numbered pages visible, changes size and restores its c
   await confirm(1, 50)
   await expect(pages).toBeInViewport()
   const bounds = await pages.boundingBox()
-  const tabs = (await page.locator('[data-shell=views]').boundingBox())!
+  const filters = (await page.locator('[data-shell=filters]').boundingBox())!
   const heading = grid.locator('thead')
-  expect((await heading.boundingBox())!.y).toBe(tabs.y + tabs.height + 5)
+  expect((await heading.boundingBox())!.y).toBe(filters.y + filters.height + 5)
   const area = (await page.getByTestId('work-area').boundingBox())!
   expect(bounds!.y + bounds!.height).toBeCloseTo(area.y + area.height - 5, 0)
   await viewport.evaluate(el => { el.scrollTop = el.scrollHeight })
   await expect(grid.getByRole('link', { name: 'Order 50' })).toBeInViewport()
   expect(await pages.boundingBox()).toEqual(bounds)
-  expect((await heading.boundingBox())!.y).toBe(tabs.y + tabs.height + 5)
+  expect((await heading.boundingBox())!.y).toBe(filters.y + filters.height + 5)
   await number(3).press('Enter')
   await confirm(3, 50)
   await expect(number(3)).toBeFocused()
@@ -1767,7 +1875,8 @@ test('a long table keeps numbered pages visible, changes size and restores its c
   await page.reload()
   await confirm(3, 25)
   await page.getByRole('tab', { name: 'Table' }).hover()
-  await page.getByRole('button', { name: 'Sort order' }).click()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Sort order' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'Add field' }).click()
   await dialog.getByRole('button', { name: 'Apply' }).click()
@@ -2182,20 +2291,21 @@ test('List keeps its left edge and fits beside a docked card and on a narrow scr
   expect((await table.boundingBox())!.width).toBeGreaterThan(960)
   await bar.getByRole('tab', { name: 'List' }).click()
   const row = page.getByRole('listitem').filter({ hasText: 'First' })
-  await expectListFit(bar, row)
+  const filters = page.locator('[data-shell=filters]')
+  await expectListFit(filters, row)
   const frame = (await bar.boundingBox())!
   // The background extends past the last row to the edge of the work area.
   expect((await page.getByRole('tabpanel', { name: 'List' }).boundingBox())!.width).toBe(frame.width)
   for (const available of [961, 960, 959]) {
     await page.setViewportSize({ width: frame.x + 20 + available, height: 900 })
-    await expectListFit(bar, row)
+    await expectListFit(filters, row)
   }
   await page.setViewportSize({ width: 1650, height: 900 })
   await row.getByRole('button', { name: 'First' }).click()
   const card = page.getByRole('region', { name: 'Record' })
   await expect(card).toBeVisible()
   await expect.poll(async () => (await bar.boundingBox())!.width).toBeLessThan(960)
-  await expectListFit(bar, row)
+  await expectListFit(filters, row)
   const options = bar.getByRole('button', { name: 'View options' })
   await options.click()
   const menu = page.getByRole('menu')
@@ -2204,8 +2314,8 @@ test('List keeps its left edge and fits beside a docked card and on a narrow scr
   const popup = (await menu.boundingBox())!
   expect(popup.x).toBeCloseTo(trigger.x, 0)
   expect(popup.y).toBeGreaterThanOrEqual(trigger.y + trigger.height)
-  await menu.getByRole('menuitem', { name: 'View settings' }).click()
-  const dialog = page.getByRole('dialog', { name: 'View settings' })
+  await menu.getByRole('menuitem', { name: 'Configure' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Configure' })
   await expect(dialog).toBeInViewport({ ratio: 1 })
   const bounds = (await dialog.boundingBox())!
   expect(bounds.x + bounds.width / 2).toBeCloseTo(1650 / 2, 0)
@@ -2214,7 +2324,7 @@ test('List keeps its left edge and fits beside a docked card and on a narrow scr
   await card.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(card).toBeHidden()
   await page.setViewportSize({ width: 360, height: 760 })
-  await expectListFit(bar, row)
+  await expectListFit(filters, row)
   await bar.getByRole('button', { name: 'Select records' }).click()
   await expect(row.getByRole('checkbox')).toBeInViewport()
 })

@@ -18,7 +18,7 @@ import (
 
 func TestSavedViewTagNames(t *testing.T) {
 	ctx := t.Context()
-	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})
 	accounts := repo.service.Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "View reader", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -45,7 +45,7 @@ func TestSavedViewTagNames(t *testing.T) {
 	fCreate(t, repo, admin, "Deal", map[string]any{"name": "Green"})
 	const filter = `{"op":"and","args":[{"field":"name","op":"contains","value":"Green"},{"field":"tags","op":"contains","value":"legacy_key"}]}`
 	shared, err := repo.CreateView(ctx, admin, "Deal", records.ViewSpec{
-		Name: "By tag", Scope: records.SharedView, Filter: json.RawMessage(filter),
+		Name: "By tag", Scope: records.SharedView, Filter: json.RawMessage(filter), Display: json.RawMessage(`{"mode":"list"}`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestSavedViewTagNames(t *testing.T) {
 	}
 	grant("name", "tags")
 	call("GET", "views", "", 200, &list)
-	if len(list.Items) != 1 || list.Items[0].ID != shared.ID || !bytes.Contains(list.Items[0].Filter, []byte("Зелёный")) {
+	if len(list.Items) != 1 || list.Items[0].ID != shared.ID || len(list.Items[0].Display) != 0 || !bytes.Contains(list.Items[0].Filter, []byte("Зелёный")) {
 		t.Fatal(list)
 	}
 	var page records.QueryPage
@@ -88,15 +88,26 @@ func TestSavedViewTagNames(t *testing.T) {
 
 	const personal = `"name":"My view","scope":"personal","filter":{"field":"tags","op":"notContains","value":"GREEN"}`
 	var created, replaced records.SavedView
+	call("POST", "views", "{"+personal+`,"display":{"mode":"list"}}`, 400, nil)
+	call("POST", "views", "{"+personal+`,"builtin":"table"}`, 400, nil)
 	call("POST", "views", "{"+personal+"}", 201, &created)
 	if !bytes.Contains(created.Filter, []byte("Зелёный")) {
 		t.Fatal("expected base label", string(created.Filter))
 	}
 	path := "views/" + created.ID
+	// Simulate a definition with existing browser metadata. An integration
+	// can replace only the portion of the document exposed by its contract.
+	if _, err := pool.Exec(ctx, "UPDATE "+savedViews+` SET spec=jsonb_set(spec::jsonb,'{display}','{"mode":"list"}') WHERE id=$1`, created.ID); err != nil {
+		t.Fatal(err)
+	}
 	call("PUT", path, `{"version":1,`+strings.Replace(personal, "GREEN", "Missing", 1)+"}", 400, nil)
 	call("PUT", path, `{"version":1,`+personal+"}", 200, &replaced)
-	if replaced.Version != 2 || !bytes.Contains(replaced.Filter, []byte("Зелёный")) {
+	if replaced.Version != 2 || len(replaced.Display) != 0 || !bytes.Contains(replaced.Filter, []byte("Зелёный")) {
 		t.Fatal("replacement", replaced)
+	}
+	var mode string
+	if err := pool.QueryRow(ctx, "SELECT spec->'display'->>'mode' FROM "+savedViews+" WHERE id=$1", created.ID).Scan(&mode); err != nil || mode != "list" {
+		t.Fatal("integration replacement lost the display mode", err, mode)
 	}
 	// A tag rename changes the rendered predicate in both views. The
 	// original catalog version still works because saving a filter is read-only.
@@ -160,8 +171,8 @@ func TestSavedViewLifecycle(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID != high.ID {
 		t.Fatal(page, err)
 	}
-	if _, err := repo.ReplaceView(ctx, admin, "Deal", view.ID, 1, records.ViewSpec{Scope: records.SharedView, Name: "changed"}); !errors.Is(err, records.ErrInvalid) {
-		t.Fatal("scope changed", err)
+	if _, err := repo.ReplaceView(ctx, admin, "Deal", view.ID, 1, records.ViewSpec{Scope: records.SharedView, Name: "changed", SmartFilter: true, Filter: spec.Filter}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("changed a tab into a smart filter", err)
 	}
 	spec.Name = "Renamed"
 	updated, err := repo.ReplaceView(ctx, admin, "Deal", view.ID, 1, spec)
@@ -201,6 +212,170 @@ func TestSavedViewLifecycle(t *testing.T) {
 	if err := db.PublishCatalog(ctx, repo.snapshot(), false); err == nil {
 		t.Fatal("accepted replaced view store")
 	}
+}
+
+func TestSavedViewBrowserDisplay(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})
+	filter, err := repo.CreateView(ctx, admin, "Deal", records.ViewSpec{
+		Name: "Personal", Scope: records.PersonalView, SmartFilter: true,
+		Filter: json.RawMessage(`{"field":"name","op":"eq","value":"open"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, err := repo.CreateView(ctx, admin, "Deal", records.ViewSpec{Name: "Team", Scope: records.PersonalView})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := recordhttp.Handler{Repository: repo.RecordRepository, Snapshot: repo.snapshot}
+	path := "/records/Deal/views/" + tab.ID
+	route, ok := recordhttp.Match(path)
+	if !ok {
+		t.Fatal("view route")
+	}
+	publish := func(display string) error {
+		r := httptest.NewRequestWithContext(ctx, "PUT", path, strings.NewReader(
+			`{"scope":"shared","version":1,"name":"Team","display":`+display+`}`))
+		r.Header.Set("Content-Type", "application/json")
+		_, err := h.Execute(httptest.NewRecorder(), r, admin, route)
+		return err
+	}
+	for _, display := range []string{
+		`{"filterId":"` + filter.ID + `"}`,
+		`{"filterFavorites":["` + filter.ID + `"]}`,
+		`{"tableColors":{"mode":"rules","rules":[{"view":"` + filter.ID + `","tone":{"palette":"amber","shade":"400"}}]}}`,
+		`{"search":"temporary"}`,
+		`{"mode":"board","visibleFields":[]}`,
+		`{"mode":"board","boardOrder":"left"}`,
+		`{"mode":"board","laneOrder":[3]}`,
+		`{"mode":"board","boardTotal":{"field":"amount","op":"invalid"}}`,
+		`{"mode":"board","createInOptions":true}`,
+		`{"mode":"board","extra":["a.b.c"]}`,
+		`{"mode":"board","boardColors":{"mode":"field","field":2}}`,
+	} {
+		if err := publish(display); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal("published private input", display, err)
+		}
+	}
+	const display = `{"layout":"twoLines","mode":"list"}`
+	if err := publish(display); err != nil {
+		t.Fatal(err)
+	}
+	list, err := repo.Views(ctx, admin, "Deal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(list.Items)
+	if err != nil || len(list.Items) != 2 || !bytes.Contains(raw, []byte(`"display":`+display)) {
+		t.Fatal("lost presentation", string(raw), err)
+	}
+}
+
+func TestTaskBoardViewScope(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, nil)
+	reader := discussionMember(t, repo, admin, "board.reader")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Reader", "key": "reader",
+		"users": []any{map[string]any{"id": reader.SubjectID}}})
+	for _, object := range []string{"Task", "TaskBoard", "TaskList"} {
+		if err := repo.publishACL(ctx, admin, object, records.ObjectACL{Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: "all"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fCreate(t, repo, admin, "TaskList", map[string]any{"name": "Private", "private": true})
+	boards, err := repo.Query(ctx, admin, "TaskBoard", records.Query{Limit: 10})
+	if err != nil || len(boards.Items) != 1 {
+		t.Fatal(boards, err)
+	}
+	id := boards.Items[0].ID
+	h := recordhttp.Handler{Repository: repo.RecordRepository, Snapshot: repo.snapshot}
+	const path = "/records/Task/views"
+	route, _ := recordhttp.Match(path)
+	create := func() error {
+		r := httptest.NewRequestWithContext(ctx, "POST", path, strings.NewReader(
+			`{"scope":"shared","name":"Board","taskBoard":"`+id+`","display":{"mode":"board","extra":["name"]}}`))
+		r.Header.Set("Content-Type", "application/json")
+		_, err := h.Execute(httptest.NewRecorder(), r, admin, route)
+		return err
+	}
+	if err := create(); err != nil {
+		t.Fatal(err)
+	}
+	if err := create(); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("duplicate board settings", err)
+	}
+	mine, err := repo.Views(ctx, admin, "Task")
+	if err != nil || len(mine.Items) != 1 {
+		t.Fatal(mine, err)
+	}
+	theirs, err := repo.Views(ctx, reader, "Task")
+	if err != nil || len(theirs.Items) != 0 || len(theirs.Unavailable) != 0 {
+		t.Fatal("shared settings revealed a private board", theirs, err)
+	}
+	after, err := repo.Query(ctx, admin, "TaskBoard", records.Query{Limit: 10})
+	if err != nil || len(after.Items) != 1 || after.Items[0].ID != id || after.Items[0].Version != boards.Items[0].Version {
+		t.Fatal("sharing edited the source board", after, err)
+	}
+}
+
+func TestSavedViewScope(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{}`)}})
+	reader := discussionMember(t, repo, admin, "view.reader")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Reader", "key": "reader",
+		"users": []any{map[string]any{"id": reader.SubjectID}}})
+	if err := repo.publishACL(ctx, admin, "Deal", records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all", Fields: []string{"name"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	spec := records.ViewSpec{
+		Scope: records.PersonalView, Name: "Open",
+		Columns: []records.ViewColumn{{Field: "name", Width: 200}},
+		Sort:    []records.QuerySort{{Field: "name"}},
+		Filter:  json.RawMessage(`{"field":"name","op":"eq","value":"open"}`),
+	}
+	first, err := repo.CreateView(ctx, admin, "Deal", spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(p iam.Principal, version int64) {
+		t.Helper()
+		list, err := repo.Views(ctx, p, "Deal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if version == 0 && len(list.Items) == 0 && list.Preferences.DefaultID == "" && len(list.Preferences.Favorites) == 0 {
+			return
+		}
+		if len(list.Items) != 1 || list.Items[0].ID != first.ID || list.Items[0].Version != version ||
+			list.Items[0].Scope != spec.Scope || !slices.Equal(list.Items[0].Columns, spec.Columns) ||
+			!slices.Equal(list.Items[0].Sort, spec.Sort) || !bytes.Equal(list.Items[0].Filter, spec.Filter) {
+			t.Fatal("unexpected saved view", list, version)
+		}
+	}
+	check(reader, 0)
+	spec.Scope = records.SharedView
+	if _, err = repo.ReplaceView(ctx, admin, "Deal", first.ID, 1, spec); err != nil {
+		t.Fatal(err)
+	}
+	check(admin, 2)
+	check(reader, 2)
+	if _, err = repo.SetViewPreferences(ctx, reader, "Deal", records.ViewPreferences{Favorites: []string{first.ID}, DefaultID: first.ID}); err != nil {
+		t.Fatal(err)
+	}
+	spec.Scope = records.PersonalView
+	if _, err = repo.ReplaceView(ctx, admin, "Deal", first.ID, 1, spec); !errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal("stale scope change", err)
+	}
+	if _, err = repo.ReplaceView(ctx, admin, "Deal", first.ID, 2, spec); err != nil {
+		t.Fatal(err)
+	}
+	check(admin, 3)
+	check(reader, 0)
 }
 
 func TestSavedViewAccess(t *testing.T) {
@@ -347,6 +522,9 @@ func TestSharedFilterDelegation(t *testing.T) {
 	private.Scope = records.PersonalView
 	mine := create(editor, private)
 	theirs := create(admin, private)
+	if _, err := repo.ReplaceView(ctx, editor, "Deal", mine.ID, 1, filter); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("delegated editor published a personal view", err)
+	}
 	if _, err := repo.ReplaceView(ctx, editor, "Deal", theirs.ID, 1, private); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal("updated a private filter of another user", err)
 	}
@@ -500,6 +678,12 @@ func TestShareSavedView(t *testing.T) {
 			t.Fatalf("share %q: got %v, want %v", v.Name, err, want)
 		}
 	}
+	colored := create(sender, records.ViewSpec{Name: "Colored", Scope: records.PersonalView,
+		Display: json.RawMessage(`{"mode":"table","tableColors":{"mode":"rules","rules":[{"view":"` + source.ID + `","tone":{"palette":"amber","shade":"400"}}]}}`)})
+	share(sender, colored, recipient.SubjectID, records.ErrNotFound)
+	if err := repo.DeleteView(ctx, sender, "Deal", colored.ID, colored.Version); err != nil {
+		t.Fatal(err)
+	}
 	stale := source
 	stale.Version--
 	share(sender, stale, recipient.SubjectID, records.ErrVersionConflict)
@@ -593,5 +777,164 @@ func TestSavedViewInvalidCriteria(t *testing.T) {
 	list, err := repo.Views(ctx, admin, "Deal")
 	if err != nil || len(list.Items) != 0 {
 		t.Fatal(list, err)
+	}
+}
+
+func TestBuiltinViewFilter(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"secret":{"type":"short_text"}}}`)}})
+	reader := discussionMember(t, repo, admin, "criteria.reader")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Reader", "key": "reader",
+		"users": []any{map[string]any{"id": reader.SubjectID}}})
+	grant := func(fields ...string) {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, "Deal", records.ObjectACL{Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: "all", Fields: fields},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant("name", "secret")
+	h := recordhttp.Handler{Repository: repo.RecordRepository, Snapshot: repo.snapshot}
+	const path = "/records/Deal/views"
+	send := func(p iam.Principal, method, suffix, body string) (recordhttp.Result, error) {
+		t.Helper()
+		route, _ := recordhttp.Match(path + suffix)
+		r := httptest.NewRequestWithContext(ctx, method, path+suffix, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		return h.Execute(httptest.NewRecorder(), r, p, route)
+	}
+	const spec = `"name":"Table","scope":"personal","builtin":"table"`
+	const input = `{` + spec + `,"filter":{"field":"secret","op":"eq","value":"hidden"}}`
+	result, err := send(reader, "POST", "", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab := result.Body.(records.SavedView)
+	if _, err := send(reader, "POST", "", input); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("duplicated a built-in tab", err)
+	}
+	if _, err := send(reader, "PUT", "/"+tab.ID, strings.Replace(input, `"table"`, `"calendar","version":1`, 1)); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("reassigned a filter to another tab", err)
+	}
+	if _, err := send(reader, "PUT", "/"+tab.ID, `{"version":1,`+spec+`}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ReplaceView(ctx, reader, "Deal", tab.ID, tab.Version, tab.ViewSpec); !errors.Is(err, records.ErrVersionConflict) {
+		t.Fatal("stale filter write", err)
+	}
+	if _, err := repo.ReplaceView(ctx, reader, "Deal", tab.ID, 2, tab.ViewSpec); err != nil {
+		t.Fatal(err)
+	}
+	grant("name")
+	result, err = send(reader, "GET", "", "")
+	raw, _ := json.Marshal(result.Body)
+	if err != nil || !bytes.Contains(raw, []byte(`"unavailable":["table"]`)) || bytes.Contains(raw, []byte("secret")) || bytes.Contains(raw, []byte(tab.ID)) {
+		t.Fatal("expected only the inaccessible tab key", string(raw), err)
+	}
+	grant("name", "secret")
+	restored, err := repo.Views(ctx, reader, "Deal")
+	if err != nil || len(restored.Items) != 1 || restored.Items[0].Version != 3 || !bytes.Equal(restored.Items[0].Filter, tab.Filter) {
+		t.Fatal("did not recover the original filter", restored, err)
+	}
+}
+
+func TestBoundViewFilters(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, pipelineFiles(pipelineDeal))
+	reader := discussionMember(t, repo, admin, "task.criteria")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Reader", "key": "reader",
+		"users": []any{map[string]any{"id": reader.SubjectID}}})
+	if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all", Fields: []string{"name"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	const filter = `{"field":"name","op":"eq","value":"nested"}`
+	for _, tab := range []struct{ object, key string }{
+		{"Deal", "pipeline:main"}, {"Task", "task:assignee:mine"}, {"Task", "task:week:today"}, {"Task", "task:calendar:all"}, {"Task", "task:list:mine"},
+	} {
+		saved, err := repo.CreateView(ctx, admin, tab.object, records.ViewSpec{
+			Name: "Automatic", Scope: records.PersonalView, Builtin: tab.key, Filter: json.RawMessage(filter),
+		})
+		if err != nil || saved.Builtin != tab.key {
+			t.Fatalf("automatic tab %q: %v", tab.key, err)
+		}
+	}
+	const board = "task:boards:mine"
+	tab, err := repo.CreateView(ctx, admin, "Task", records.ViewSpec{
+		Name: "Private title", Scope: records.SharedView, TaskBoard: board, Display: json.RawMessage(`{"mode":"board"}`),
+		Filter: json.RawMessage(`{"field":"status","op":"eq","value":"completed"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := repo.Views(ctx, reader, "Task")
+	if err != nil || len(theirs.Items) != 0 || !slices.Equal(theirs.Unavailable, []string{board}) {
+		t.Fatal("an inaccessible filter must block its board without exposing the definition", theirs, err)
+	}
+	tab.Filter = json.RawMessage(filter)
+	if _, err := repo.ReplaceView(ctx, admin, "Task", tab.ID, tab.Version, tab.ViewSpec); err != nil {
+		t.Fatal(err)
+	}
+	theirs, err = repo.Views(ctx, reader, "Task")
+	if err != nil || len(theirs.Items) != 1 || len(theirs.Unavailable) != 0 || string(theirs.Items[0].Filter) != filter {
+		t.Fatal("updated shared predicate", theirs, err)
+	}
+}
+
+func TestTaskBoardPersonalBindingPrecedence(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := aclRecordFixture(t, nil)
+	reader := discussionMember(t, repo, admin, "board.reader")
+	role := fCreate(t, repo, admin, "Role", map[string]any{"name": "Reader", "key": "reader",
+		"users": []any{map[string]any{"id": reader.SubjectID}}})
+	grant := func(fields []string) {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, "Task", records.ObjectACL{Grants: []records.RoleGrant{
+			{RoleID: role.ID, Action: "read", Scope: "all", Fields: fields},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(nil)
+	spec := records.ViewSpec{Name: "Mine", Scope: records.PersonalView, TaskBoard: "task:boards:all",
+		Display: json.RawMessage(`{"mode":"board"}`), Filter: json.RawMessage(`{"field":"priority","op":"eq","value":"high"}`)}
+	mine, err := repo.CreateView(ctx, reader, "Task", spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	predicate, err := repo.CreateView(ctx, reader, "Task", records.ViewSpec{Name: "My filter", Scope: records.PersonalView, SmartFilter: true, Filter: spec.Filter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Display = json.RawMessage(`{"mode":"board","boardColors":{"mode":"rules","rules":[{"view":"` + predicate.ID + `","tone":{"palette":"amber","shade":"400"}}]}}`)
+	mine, err = repo.ReplaceView(ctx, reader, "Task", mine.ID, mine.Version, spec)
+	if err != nil {
+		t.Fatal("personal task board must keep private coloring", err)
+	}
+	spec.Name, spec.Scope, spec.Filter = "Public", records.SharedView, nil
+	if _, err := repo.CreateView(ctx, admin, "Task", spec); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("published a personal color rule", err)
+	}
+	spec.Display = json.RawMessage(`{"mode":"board"}`)
+	shared, err := repo.CreateView(ctx, admin, "Task", spec)
+	if err != nil {
+		t.Fatal("other users' private settings must not be detectable", err)
+	}
+	for actor, expected := range map[*iam.Principal]string{&admin: shared.ID, &reader: mine.ID} {
+		got, err := repo.Views(ctx, *actor, "Task")
+		got.Items = slices.DeleteFunc(got.Items, func(v records.SavedView) bool { return v.SmartFilter })
+		if err != nil || len(got.Items) != 1 || got.Items[0].ID != expected {
+			t.Fatal("wrong binding", got, err)
+		}
+	}
+	if _, err := repo.SetViewPreferences(ctx, reader, "Task", records.ViewPreferences{Favorites: []string{shared.ID}, DefaultID: shared.ID}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("accepted a shadowed shared preference", err)
+	}
+	grant([]string{"name"})
+	got, err := repo.Views(ctx, reader, "Task")
+	if err != nil || len(got.Items) != 0 || !slices.Equal(got.Unavailable, []string{spec.TaskBoard}) {
+		t.Fatal("unreadable personal filter must block shared fallback", got, err)
 	}
 }

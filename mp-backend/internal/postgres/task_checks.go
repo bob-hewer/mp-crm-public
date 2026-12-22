@@ -190,20 +190,25 @@ func (t *recordTx) validateTaskGraph(restoring bool) error {
 			include(&destination.direct, "board", "list", "taskType")
 			include(&assignment.direct, "list", "assignee")
 			include(&outcome.direct, "board", "taskType", "outcome", "status")
-			include(&wipTasks, "board", "status")
-		case "TaskList":
+			include(&wipTasks, "board", "status", "assignee")
+		case "TaskList", "TaskStage":
 			for key, valid := range map[string]func(string) bool{"icon": fieldtypes.ValidOptionIcon, "color": fieldtypes.ValidOptionColor} {
+				if key == "icon" && c.Object == "TaskStage" {
+					continue
+				}
 				var value string
 				if raw := c.After.Columns[key]; len(raw) > 0 && (json.Unmarshal(raw, &value) != nil || !valid(value)) {
 					return &records.FieldError{Object: c.Object, Field: key, Code: "invalid_value"}
 				}
 			}
-			include(&destination.lists, "board")
-			include(&assignment.lists, "private", "sharingEnabled", "members", "createdBy", "owner")
+			if c.Object == "TaskList" {
+				include(&destination.lists, "board")
+				include(&assignment.lists, "private", "sharingEnabled", "members", "createdBy", "owner")
+			}
 		case "TaskBoard":
 			include(&destination.boards)
 			include(&outcome.boards, "requireOutcome")
-			include(&wipBoards, "wipLimit")
+			include(&wipBoards, "wipLimit", "wipLimitPerAssignee")
 		case "TaskType":
 			include(&destination.types, "board")
 			include(&outcome.types, "requireOutcome")
@@ -314,13 +319,21 @@ func (t *recordTx) validateTaskGraph(restoring bool) error {
 	if len(wipTasks)+len(wipBoards) > 0 {
 		// Moving away can only release capacity. Lock limited destinations in
 		// a stable order. Serializable isolation still protects stale snapshots.
+		individual := "NULL::bigint"
+		if _, ok := t.defs.Objects["TaskBoard"].Fields["wipLimitPerAssignee"]; ok {
+			individual = "b." + attr("wipLimitPerAssignee")
+		}
 		queue("task_wip", `limits AS (
-   SELECT b.id,b.`+attr("wipLimit")+` wip FROM `+objectTable("TaskBoard")+` b
-   WHERE `+activeKeyPredicate("TaskBoard", "b")+` b.`+attr("wipLimit")+` IS NOT NULL AND b.id IN (
+   SELECT b.id,b.`+attr("wipLimit")+` wip, `+individual+` per_assignee FROM `+objectTable("TaskBoard")+` b
+   WHERE `+activeKeyPredicate("TaskBoard", "b")+` (b.`+attr("wipLimit")+` IS NOT NULL OR `+individual+` IS NOT NULL) AND b.id IN (
     SELECT board FROM task WHERE id=ANY($1::text[]::uuid[]) AND state='in_progress'
     UNION SELECT unnest($2::text[])::uuid)
    ORDER BY b.id FOR NO KEY UPDATE)
-   SELECT EXISTS(SELECT FROM limits WHERE wip<(SELECT count(*) FROM task x WHERE x.board=limits.id AND x.state='in_progress'))`, wipTasks, wipBoards)
+   SELECT EXISTS(SELECT FROM limits
+    WHERE (wip IS NOT NULL AND wip<(SELECT count(*) FROM task x WHERE x.board=limits.id AND x.state='in_progress'))
+       OR (per_assignee IS NOT NULL AND EXISTS(SELECT FROM task x
+           WHERE x.board=limits.id AND x.state='in_progress' AND x.assignee IS NOT NULL
+           GROUP BY x.assignee HAVING count(*)>limits.per_assignee)))`, wipTasks, wipBoards)
 	}
 	return t.SendBatch(t.ctx, &batch).Close()
 }

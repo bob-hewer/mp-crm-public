@@ -1,16 +1,25 @@
 import { z } from 'zod'
 import { trackWrite } from '../record-writes'
-import { getRecord, RecordRequestError, page, recordRow, request, type RecordRow, type RecordValues } from '../records'
+import { getRecord, RecordRequestError, page, recordDraft, recordRow, request, type RecordRow, type RecordValues, type Rebooking } from '../records'
 import { compareDecimal } from '../ui/feedback/validation'
-import { pipeline, previewTransition, transitionRecord } from './pipeline'
+import { canSupplyFields, missingFields, targetInputs, targetRow, pipeline, previewTransition, transitionRecord } from './pipeline'
 import { scope, type Membership } from './presentation'
 import type { Screen } from './runtime'
-import { fieldVisible, label, options, totalOperation as operation, valueFields, type display as renderField, type FieldInfo, type Schema } from './schema'
+import { displayKeys, fieldVisible, label, listFields, options, totalOperation as operation, valueFields, type display as renderField, type FieldInfo, type Schema } from './schema'
 import type { LiveQuery } from '../record-live'
 
 export type Criteria = { search?: string; filter?: object }
 type Value = string | null
 export type Lane = { value: Value; label: string; color?: string; active: boolean }
+export type ColumnSide = 'left' | 'right'
+
+export function insertedLane(order: Value[], anchor: string, side: ColumnSide, key: string) {
+  const next = order.filter(item => item !== key)
+  const index = next.indexOf(anchor)
+  if (index < 0) return order
+  next.splice(index + Number(side === 'right'), 0, key)
+  return next
+}
 
 type Operation = z.infer<typeof operation>
 // Keep every displayed total in one presentation/analytics snapshot.
@@ -110,6 +119,25 @@ export function titleKey(schema: Schema) {
   return Object.hasOwn(schema.fields, key) && fieldVisible(schema.fields[key], 'list') ? key : undefined
 }
 
+export function boardCardFields(schema: Schema, groupBy: string, extra: string[] = ['createdBy', 'updatedAt']) {
+  const fixed = new Set([titleKey(schema), groupBy, ...(schema.pipelines?.map(graph => graph.field) ?? [])])
+  if (schema.object === 'Task') {
+    fixed.add('status')
+    fixed.add('stage')
+  }
+  const tags = schema.tagField
+  if (tags) fixed.add(tags)
+  const available = listFields(schema).filter(key => !fixed.has(key) && schema.fields[key].type !== 'image')
+  const allowed = new Set(available)
+  const selected = displayKeys(schema, extra)
+  const shown = selected.filter(key => allowed.has(key))
+  if (tags && schema.fields[tags]?.type === 'multi_enum' && fieldVisible(schema.fields[tags], 'list')) shown.push(tags)
+  const projection = [...shown]
+  if (schema.object === 'Task' && shown.some(key => !key.includes('.') && schema.fields[key].schedule) &&
+    schema.fields.milestone && fieldVisible(schema.fields.milestone, 'list')) projection.push('milestone')
+  return { available, selected, shown, projection }
+}
+
 export function boardSelection(schema: Schema, criteria: Criteria, key?: string) {
   if (!key) return criteria
   const selected = schema.pipelines?.find(item => item.key === key)
@@ -190,7 +218,7 @@ export type BoardRequest = {
   object: string
   groupBy: string
   manual?: boolean
-  query: Criteria & { fields: string[]; relatedFields?: string[]; limit: number; includeAvatar: false; sort?: LiveQuery['sort'] }
+  query: Criteria & { fields: string[]; relatedFields?: string[]; limit: number; includeAvatar: boolean; includeCover?: boolean; sort?: LiveQuery['sort'] }
 }
 
 const maxBoardColumns = 32
@@ -227,45 +255,66 @@ export function dropPosition(boardVersion: number, row: RecordRow, column: reado
   return previous ? { boardVersion, after: previous.id } : { boardVersion }
 }
 
-export function commitCard({ object, id, version }: { object: string; id: string; version: number },
-  groupBy: string, value: Value, csrfToken: string, idempotencyKey: string,
-  position?: Position & { modelRevision?: string; values?: RecordValues }, taskOutcome?: string) {
-  const body = { object, id, version, groupBy, value, position, taskOutcome }
-  const fields = [groupBy, ...Object.keys(position?.values ?? {}), ...taskOutcome ? ['outcome'] : []]
+type CardMove = { id: string; version: number; value: Value } & (
+  | { object: string; groupBy: string; position?: Position & { modelRevision?: never; values?: never }; values?: RecordValues }
+  | { object: string; groupBy: string; position: Position & { modelRevision: string; values: RecordValues }; values?: never }
+  | { object: 'Task'; groupBy: 'status'; position: Position & { modelRevision?: never; values?: never }
+      taskOutcome?: string; values?: RecordValues; bookingBacklog?: boolean; rebook?: Rebooking }
+)
+
+export function commitCard(body: CardMove, csrfToken: string, idempotencyKey: string) {
+  const { object, id, version, groupBy, position, values } = body
+  const taskOutcome = 'taskOutcome' in body && body.taskOutcome
+  const fields = [groupBy, ...Object.keys(values ?? position?.values ?? {}), ...taskOutcome ? ['outcome'] : []]
   return trackWrite({ object, id, version }, fields, async () =>
     recordRow.parse(await request('presentation/kanban/move', { method: 'POST', csrfToken, body, idempotencyKey })))
 }
 
 export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, groupBy: string, value: Value,
-  position?: Position, values?: RecordValues) {
+  position?: Position, values?: RecordValues, onValidated?: (preview?: RecordRow) => void) {
   const { object } = schema
   const { id, version } = row
   const idempotencyKey = crypto.randomUUID()
-  // The server excludes every pipeline field from ordinary updates. A
-  // read-only enum alone does not imply a pipeline or a permitted edge.
-  function commit(target?: Position & { modelRevision?: string; values?: RecordValues }) {
-    return commitCard({ object, id, version }, groupBy, value, csrfToken, idempotencyKey, target)
-  }
-  if (schema.fields[groupBy].update || position && row.values[groupBy] === value) {
-    return commit(position)
-  }
-  if (typeof value !== 'string') throw new RecordRequestError(403)
   const path = 'records/' + object + '/' + id
-  const state = pipeline.parse(await request(path + '/pipeline', { method: 'GET' }))
-  if (state.modelRevision !== schema.revision || state.version !== version) throw new RecordRequestError(409)
-  const edge = state.transitions.find(edge => edge.from === state.stage && edge.to === value)
-  if (state.field !== groupBy || !edge || edge.required?.some(key => !Object.hasOwn(schema.fields, key))) throw new RecordRequestError(403)
-  if (edge.required?.length && values === undefined) {
-    const detail = await getRecord(object, id, { includeAvatar: false, includeCover: false })
+  const target = { object, id, version, groupBy, value }
+  if (position && row.values[groupBy] === value) {
+    onValidated?.()
+    return commitCard({ ...target, position }, csrfToken, idempotencyKey)
+  }
+  try {
+    if (schema.fields[groupBy].update) {
+      let preview: RecordRow | undefined
+      if (schema.kanban) {
+        const response = await request(path + '/validate', { method: 'POST', csrfToken, body: { version, values: { ...values, [groupBy]: value } } })
+        const view = recordDraft.pick({ preview: true, ruleStates: true })
+          .extend({ version: z.int(), schemaRevision: z.string() }).parse(response)
+        if (view.version !== version || view.schemaRevision !== schema.revision) throw new RecordRequestError(409)
+        const prepared = view.preview?.find(item => item.object === object && item.id === id)
+        if (prepared || view.ruleStates) preview = { ...row, ruleStates: view.ruleStates ?? row.ruleStates,
+          values: { ...row.values, ...values, [groupBy]: value, ...prepared?.values } }
+      }
+      onValidated?.(preview)
+      return await commitCard({ ...target, position, values }, csrfToken, idempotencyKey)
+    }
+    if (typeof value !== 'string') throw new RecordRequestError(403)
+    const state = pipeline.parse(await request(path + '/pipeline', { method: 'GET' }))
+    if (state.modelRevision !== schema.revision || state.version !== version) throw new RecordRequestError(409)
+    const edge = state.transitions.find(edge => edge.from === state.stage && edge.to === value)
+    if (state.field !== groupBy || !edge) throw new RecordRequestError(403)
+    const body = { modelRevision: state.modelRevision, version, to: value, values: values ?? {} }
+    if (!position) return await transitionRecord({ object, id, field: groupBy }, csrfToken, body, idempotencyKey, onValidated)
+    const preview = await previewTransition(path, csrfToken, body)
+    if (preview.row.id !== id) throw new RecordRequestError(409)
+    onValidated?.(preview.row)
+    return await commitCard({ ...target, position: { ...position, modelRevision: state.modelRevision, values: body.values } }, csrfToken, idempotencyKey)
+  } catch (reason) {
+    const required = missingFields(reason, object, id)
+    if (!required.length || values !== undefined) throw reason
+    const detail = targetRow(await getRecord(object, id, { includeAvatar: false, includeCover: false }), targetInputs(reason, object, id))
     if (detail.version !== version) throw new RecordRequestError(409)
-    return { edge, detail }
+    if (!canSupplyFields(schema, detail, required)) throw new RecordRequestError(403)
+    return { required, detail }
   }
-  const body = { modelRevision: state.modelRevision, version, to: value, values: values ?? {} }
-  if (position) {
-    await previewTransition(path, csrfToken, body)
-    return commit({ ...position, modelRevision: state.modelRevision, values: body.values })
-  }
-  return transitionRecord({ object, id, field: groupBy }, csrfToken, body, idempotencyKey)
 }
 
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])

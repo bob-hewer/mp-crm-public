@@ -19,7 +19,7 @@ import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import {
   allowFx, combineFilter, compatible, conjunction, contextChoices, empty, encode, fits, group, hasFormula, hasOpaque,
-  list, literalType, operand, parseFilterTime, resolveTags, restore, rule, terms, unary, type Attribute, type ContextValue, type Draft, type Preset,
+  list, literalType, matchesRelatedTask, operand, parseFilterTime, resolveTags, restore, rule, terms, unary, type Attribute, type ContextValue, type Draft, type Preset, type TaskMatch,
 } from './filter-model'
 import { useSavedViews, smartPresets } from './saved-views'
 import { fieldMenu, useFilterFields } from './filter-fields'
@@ -66,23 +66,24 @@ function AppliedTags({ dark, active, change }: { dark: boolean; active: Preset[]
 
 type Changes = { filter?: object; search?: string; quick?: Preset[] }
 
-export function FilterTags({ dark, schema, sourceSchema, value, favorites, active, search, change, edit, baseFilter, editBase }: Pick<Screen, 'dark' | 'schema'> & {
-  sourceSchema?: Schema; baseFilter?: object; editBase?: () => void
+export function FilterTags({ dark, schema, taskRelations, sourceSchema, toolbar, value, favorites, active, search, change, edit, baseFilter, editBase }: Pick<Screen, 'dark' | 'schema'> & {
+  taskRelations?: boolean; sourceSchema?: Schema; baseFilter?: object; editBase?: () => void; toolbar?: boolean
   value?: object; favorites: Preset[]; active: Preset[]; search?: string
   change: (patch: Changes) => void; edit: () => void
 }) {
   const { t, f, operator, locale, contextLabel } = useFilterLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
   const { fields } = useFilterFields(schema, sourceSchema, f('source'), locale, false, value)
-  const manual = terms(value).map(term => restore(term, fields))
-  const choices = favorites.filter(item => item.filter !== baseFilter && item.filter !== value)
+  const manual = terms(value).map(term => restore(term, fields, taskRelations))
+  const visibleFavorites = favorites.filter(item => item.filter !== baseFilter && item.filter !== value)
+  const choices = new Map([...visibleFavorites, ...active].map(item => [item.id, item]))
   const opaque = manual.some(hasOpaque)
-  const remaining = active.filter(item => !choices.some(favorite => favorite.id === item.id))
-  if (!baseFilter && !choices.length && !manual.length && !search && !active.length) return null
+  if (!baseFilter && !choices.size && !manual.length && !search) return null
+  const shape = toolbar ? 'badge' : 'pill'
   const appearance = filterTag(dark)
   function caption(draft: Draft): string {
     if (draft.kind === 'saved') return f('saved')
-    if (draft.kind === 'group') return f(draft.op) + ' · ' + draft.args.length
+    if (draft.kind === 'group') return [draft.taskMatch && f(draft.taskMatch), f(draft.op), draft.args.length].filter(Boolean).join(' · ')
     const { attr, op } = draft
     const values = unary(op) ? [] : draft.rightFx ? [draft.rightExpression] :
       draft.context ? [contextLabel(draft.context)] : draft.rightField ? [draft.rightField.title] :
@@ -93,14 +94,14 @@ export function FilterTags({ dark, schema, sourceSchema, value, favorites, activ
     return [draft.leftFx ? draft.leftExpression : attr.title, operator(op, attr.kind), values.join(', ')].filter(Boolean).join(' · ')
   }
   return <div role="group" aria-label={f('quickFilters')}
-    className="flex max-h-32 shrink-0 flex-wrap items-center gap-1 overflow-y-auto shell-inset-x py-1">
+    className={'flex max-h-32 max-w-full flex-wrap items-center gap-1 overflow-y-auto ' + (toolbar ? '' : 'shrink-0 shell-inset-x py-1')}>
     {baseFilter && <Tag shape="pill" label={t('viewFilter')} leading={<IconFilter />} appearance={appearance} onClick={editBase} />}
-    {choices.map(item => {
+    {Array.from(choices.values(), item => {
       const selected = active.some(preset => preset.id === item.id)
       const off = () => change({ quick: active.filter(preset => preset.id !== item.id) })
       const quick = [...active, item]
       const combined = combineFilter(value, quick, baseFilter)
-      return <Tag key={item.id} shape="pill" label={item.name} pressed={selected}
+      return <Tag key={item.id} shape={shape} label={item.name} pressed={selected}
         appearance={selected ? appearance : { ...appearance, tone: 'content' }}
         disabled={!selected && (!!combined && !fits(combined) || opaque)}
         onClick={selected ? off : () => change({ quick })} />
@@ -109,22 +110,22 @@ export function FilterTags({ dark, schema, sourceSchema, value, favorites, activ
       trailingAction={{ label: t('clearSearch'), icon: <IconX />, onClick: () => change({ search: undefined }) }} />}
     {manual.map((draft, index) => {
       const title = caption(draft)
-      return <Tag key={index} shape="pill" label={title} appearance={appearance} onClick={edit}
+      return <Tag key={index} shape={shape} label={title} appearance={appearance} onClick={edit}
         trailingAction={{ label: t('remove') + ' · ' + title, icon: <IconX />,
           onClick: () => change({ filter: conjunction(terms(value).filter((_, i) => i !== index)) }) }} />
     })}
-    <AppliedTags dark={dark} active={remaining} change={quick => change({ quick: active.filter(preset => !remaining.includes(preset) || quick.includes(preset)) })} />
   </div>
 }
 
 type FilterProps = Screen & {
+  taskColumn?: { listId?: string }
   title?: string; value?: object; sourceSchema?: Schema; deterministic?: boolean; baseFilter?: object
   onClose: () => void; onApply: (filter?: object, quick?: Preset[]) => void
 }
 
 type PanelProps = FilterProps & {
   footer?: HTMLElement | null; active?: Preset[]; readOnly?: boolean
-  initialDraft?: ReturnType<typeof group>; onEdit?: (draft: ReturnType<typeof group>) => void
+  initialDraft?: ReturnType<typeof group>; onEdit?: (draft: ReturnType<typeof group>, ready?: object) => void
   tools?: (filter?: object) => ReactNode
   actions?: (filter?: object) => ReactNode
 }
@@ -170,45 +171,47 @@ export function FilterPanel(props: PanelProps) {
 
 type TargetChoices = { items: Record<string, string>; search: (text: string) => void; empty: string }
 
-function TargetOptions({ object, csrfToken, dark, value, expression, children }: Pick<Screen, 'dark' | 'csrfToken'> & {
-  object: string; value: string; expression?: string; children: (choices: TargetChoices) => ReactNode
+function TargetOptions({ object, csrfToken, dark, value, expression, filter, children }: Pick<Screen, 'dark' | 'csrfToken'> & {
+  object: string; value: string; expression?: string; filter?: object; children: (choices: TargetChoices) => ReactNode
 }) {
   const id = expression?.match(/^\{\$value\.([a-f0-9-]{36})\}$/i)?.[1]
   const ids = [...new Set([value, id ?? ''].filter(Boolean))]
-  const { current, records, empty, search } = useTargetRecords({ dark, csrfToken, object, ids })
+  const { current, records, empty, search } = useTargetRecords({ dark, csrfToken, object, ids, filter })
   const fx = expression !== undefined
   useEffect(() => { if (fx) search('') }, [fx, search])
   const items = Object.fromEntries([...current, ...records].map(row => [row.id, row.label]))
   return children({ items, search, empty })
 }
 
-function FilterEditor({ dark, csrfToken, value, active = [], onApply, baseFilter, deterministic, actions, readOnly,
+function FilterEditor({ dark, csrfToken, taskColumn, value, active = [], onApply, baseFilter, deterministic, actions, readOnly,
   initialDraft, onEdit, tools, footer, catalog: fieldCatalog }: PanelProps & { catalog: ReturnType<typeof useFilterFields> }) {
   const { fields, failure } = fieldCatalog
   const { t, primary, f, locale, operator, contextLabel, problem } = useFilterLabels(dark)
   const first = [...fields.values()].find(attr => !attr.source)
   const [root, setRoot] = useState(() => {
     if (initialDraft) return initialDraft
-    const initial = value ? restore(value, fields) : !active.length && first ? rule(first) : undefined
+    const initial = value ? restore(value, fields, !!taskColumn) : !active.length && first ? rule(first) : undefined
     return initial?.kind === 'group' ? initial : group(initial ? [initial] : [])
   })
   const [excluded, exclude] = useState<string[]>([])
   const quick = active.filter(item => !excluded.includes(item.id))
   // The editor always has one group at its root. A standalone predicate
   // keeps its compact wire format until a connective is needed.
-  const standalone = root.op === 'and' && root.args.length === 1 && root.args[0].kind !== 'group' &&
-    !(value && 'op' in value && value.op === 'and')
-  const result = encode(standalone ? root.args[0] : root)
+  function prepare(draft: typeof root) {
+    const standalone = !draft.taskMatch && draft.op === 'and' && draft.args.length === 1 && draft.args[0].kind !== 'group' &&
+      !(value && 'op' in value && value.op === 'and')
+    const result = encode(standalone ? draft.args[0] : draft)
+    const incomplete = !!draft.args.length && !result
+    const query = combineFilter(result, quick, baseFilter)
+    const overLimit = query && !fits(query)
+    const ready = !overLimit && !incomplete ? combineFilter(result, quick) : undefined
+    return { result, overLimit, ready }
+  }
+  const { result, overLimit, ready } = prepare(root)
   function editRoot(next: typeof root) {
-    onEdit?.(next)
+    onEdit?.(next, prepare(next).ready)
     setRoot(next)
   }
-  const emptyGroup = !root.args.length
-  const incomplete = !emptyGroup && !result
-  const combined = combineFilter(result, quick)
-  const query = combineFilter(result, quick, baseFilter)
-  const overLimit = query && !fits(query)
-  const ready = !overLimit && !incomplete ? combined : undefined
   const { t: fieldText } = useInputLabels(locale)
   const { timeZone } = useContext(PreferencesContext)
   const catalog = useExpressionCatalog(hasFormula(root), 'sql')
@@ -230,7 +233,20 @@ function FilterEditor({ dark, csrfToken, value, active = [], onApply, baseFilter
         emptyLabel={f('select')} onValueChange={next => next && change(next)} />}
     </CrmField>
   }
-  function render(draft: Draft, update: (next: Draft) => void, depth = 1, remove?: () => void): ReactNode {
+  const taskMatches: TaskMatch[] = []
+  if (taskColumn && fields.get('parentTask')?.target === 'Task') taskMatches.push('parentTask', 'noParent')
+  if (taskColumn && fields.get('subtasks')?.target === 'Task') taskMatches.push('subtasks', 'noSubtasks')
+  function render(draft: Draft, update: (next: Draft) => void, depth = 1, remove?: () => void,
+    related = false, board?: string): ReactNode {
+    // Only siblings in a conjunction constrain each other. A board from an
+    // alternative branch or the current task must never scope a subtask.
+    if (taskColumn && draft.kind === 'group') {
+      if (draft.taskMatch) board = undefined
+      if (draft.op === 'and') {
+        const selected = draft.args.find(arg => arg.kind === 'rule' && !arg.unselected && arg.attr.key === 'board' && arg.op === 'has')
+        if (selected?.kind === 'rule') board = resolveTags(selected)?.values[0] || board
+      }
+    }
     function add(child: Draft) {
       if (draft.kind === 'group') update({ ...draft, args: [...draft.args, child] })
     }
@@ -259,6 +275,10 @@ function FilterEditor({ dark, csrfToken, value, active = [], onApply, baseFilter
       className={draft.kind === 'group' ?
         'grid min-w-0 gap-2 rounded border border-divider bg-elevated/50 p-2' : 'grid min-w-0 gap-2'}>
       {draft.kind === 'group' && <div className="flex flex-wrap items-end gap-2">
+        {!!taskMatches.length && !related && !draft.args.some(matchesRelatedTask) && <div className="w-64 max-w-full">
+          {select(f('checkTask'), { current: f('currentTask'), ...Object.fromEntries(taskMatches.map(key => [key, f(key)])) },
+            draft.taskMatch ?? 'current', key => update({ ...draft, taskMatch: taskMatches.find(item => item === key) }))}
+        </div>}
         <div className="w-24 max-w-full">
           {select(f('match'), { and: f('and'), or: f('or') }, draft.op,
             op => update({ ...draft, op: op === 'or' ? 'or' : 'and' }))}
@@ -269,12 +289,14 @@ function FilterEditor({ dark, csrfToken, value, active = [], onApply, baseFilter
           disabled={depth >= 9} onClick={() => add(group([rule(first)], draft.op === 'or' ? 'and' : 'or'))} />}
         {removeAction}
       </div>}
-      {draft.kind === 'saved' && <div className="flex justify-between gap-2"><details className="min-w-0"><summary>{f('saved')}</summary>
-        <code className="break-all">{JSON.stringify(draft.original)}</code></details>{removeAction}</div>}
+      {draft.kind === 'saved' && <div className="flex justify-between gap-2">
+        {taskColumn ? <span>{f('saved')}</span> : <details className="min-w-0"><summary>{f('saved')}</summary>
+          <code className="break-all">{JSON.stringify(draft.original)}</code></details>}{removeAction}</div>}
       {draft.kind === 'group' && draft.args.map((child, i) => render(child,
         next => update({ ...draft, args: draft.args.map((arg, j) => i === j ? next : arg) }), depth + 1,
         draft.args.length > 1 ? () => update({ ...draft, args: draft.args.filter((_, j) => i !== j) }) :
-          child.kind === 'group' && first ? () => update({ ...draft, args: [rule(first)] }) : undefined))}
+          child.kind === 'group' && first ? () => update({ ...draft, args: [rule(first)] }) : undefined,
+        related || !!draft.taskMatch, board))}
       {draft.kind === 'rule' && <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2
         max-sm:[&>*:nth-child(2)]:col-span-full max-sm:[&>*:nth-child(3)]:col-span-full sm:grid-cols-[minmax(0,320px)_160px_minmax(0,320px)_auto]">
         <ExpressionField fieldType="dynamicFilter" widthUnits="full" dark={dark} label={t('field')} {...label(t('field'), draft.leftFx)}
@@ -353,6 +375,8 @@ function FilterEditor({ dark, csrfToken, value, active = [], onApply, baseFilter
             }
             return <div key={i} className="grid min-w-0 gap-1">
               {target ? <TargetOptions key={draft.attr.key} dark={dark} csrfToken={csrfToken} object={target}
+                filter={taskColumn?.listId && draft.attr.key === 'board' ? { field: 'list', op: 'has', value: taskColumn.listId } :
+                  board && draft.attr.key === 'stage' ? { field: 'board', op: 'has', value: board } : undefined}
                 value={text} expression={tag?.fx ? tag.text : undefined}>{control}</TargetOptions> : control()}
               {!draft.rightField && draft.values.length > 1 && <ButtonControl label={f('remove')} appearance={dialogSecondary(dark)}
                 onClick={() => update({ ...draft, values: draft.values.filter((_, j) => i !== j),
@@ -392,7 +416,7 @@ function FilterEditor({ dark, csrfToken, value, active = [], onApply, baseFilter
           if (next.kind === 'group') editRoot(next)
         })}
       </ControlDisabledContext.Provider>
-      {!first && emptyGroup && t('noFields')}
+      {!first && !root.args.length && t('noFields')}
     </div>
     {overLimit && <Alert tone="error" dark={dark} title={f('limit')} />}
     {footer ? createPortal(buttons, footer) : buttons}

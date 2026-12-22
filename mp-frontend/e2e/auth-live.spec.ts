@@ -6,6 +6,7 @@ import { openUserMenu } from './user-menu'
 import { checkCardSources } from './card-sources-live'
 import { checkTaskTypes } from './task-types-live'
 import { checkCalendarCreation } from './calendar-create-live'
+import { checkKanban, checkPipelineBoard, checkRecordBoard } from './kanban-live'
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? ''
 const login = process.env.MPCRM_E2E_LOGIN?.trim() ?? ''
@@ -258,7 +259,7 @@ async function checkDisabledOutgoingRule(page: Page, origin: string, marker: str
 }
 
 // Use a separate cookie jar and an invited reader on the disposable installation.
-async function taskReader(page: Page, peer: Page, token: string) {
+async function taskReader(page: Page, peer: Page, token: string, roleKey: 'taskReader' | 'boardReader' = 'taskReader') {
   const origin = new URL(baseURL).origin
   const credentials = { login: 'reader-' + crypto.randomUUID() + '@example.com', password: crypto.randomUUID() }
   const headers = { origin, 'x-csrf-token': token }
@@ -278,17 +279,18 @@ async function taskReader(page: Page, peer: Page, token: string) {
   })
   expect(signedIn.status()).toBe(200)
   const { subjectId } = await (await peer.request.get('/api/web/iam/auth')).json()
-  // A new account starts without roles. Give it task reading only so that
-  // folder visibility uses the built-in navigation grants.
+  // Keep folder visibility on the built-in navigation grants. Only the
+  // named board scenario needs explicit read access to boards and stages.
   const role = await page.request.post('/api/web/records/Role', { headers, data: {
-    values: { key: 'taskReader', name: 'Task reader', users: [{ id: subjectId }] },
+    values: { key: roleKey, name: roleKey === 'taskReader' ? 'Task reader' : 'Board reader', users: [{ id: subjectId }] },
   } })
   expect(role.status()).toBe(201)
-  const endpoint = '/api/web/admin/acl/roles/taskReader'
+  const endpoint = '/api/web/admin/acl/roles/' + roleKey
   const { definition, revision, roleId } = await (await page.request.get(endpoint)).json()
   definition.admin.tasks.read = true
+  const read = [{ roleId, action: 'read', scope: 'all' }]
   const saved = await page.request.put(endpoint, { headers, data: {
-    definition, revision, policies: { Task: [{ roleId, action: 'read', scope: 'all' }] },
+    definition, revision, policies: { Task: read, ...roleKey === 'boardReader' && { TaskBoard: read, TaskStage: read } },
   } })
   expect(saved.status()).toBe(204)
   await peer.goto('/crm/tasks/all')
@@ -482,8 +484,8 @@ async function checkTaskList(page: Page, name: string) {
   const badges = task.getByText(/^(Open|Открыта)$/)
   await expect(badges).toHaveCount(1)
   await page.getByRole('button', { name: /^(View options|Настройки представления)$/ }).click()
-  await page.getByRole('menuitem', { name: /^(View settings|Настройки представления)$/ }).click()
-  const dialog = page.getByRole('dialog', { name: /^(View settings|Настройки представления)$/ })
+  await page.getByRole('menuitem', { name: /^(Configure|Настроить)$/ }).click()
+  const dialog = page.getByRole('dialog', { name: /^(Configure|Настроить)$/ })
   await dialog.getByRole('combobox', { name: /^(Group by|Группировка)$/ }).click()
   await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
   await dialog.getByRole('combobox', { name: /^(Badge on the right|Бейдж справа)$/ }).click()
@@ -1092,6 +1094,8 @@ const searchMarker = process.env.MPCRM_E2E_RECORD_MARKER
 if (searchMarker) for (const [title, check] of [
   ['global search finds a national number in the second contact', checkSearchContacts],
   ['list and card tags find the same records and tasks', checkSearchTags],
+  ['Kanban totals follow the saved filter and local search after reload', checkRecordBoard],
+  ['pipeline cancellation discards changes and one move fills both sets of requirements', checkPipelineBoard],
 ] as const) test(title, async ({ page }) => {
   await page.goto(baseURL)
   await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
@@ -1280,4 +1284,20 @@ if (cardMarker) test('calendar creation preserves local time and task placement 
   await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
   await expect(page.getByTestId('work-area')).toBeVisible()
   await checkCalendarCreation(page, cardMarker)
+})
+
+if (cardMarker) test('Kanban shares a task board with a reader and keeps temporary search personal', async ({ page, browser }) => {
+  await page.goto(baseURL)
+  await enterCredential(page.getByLabel(/^(Login|Логин)$/), login)
+  await enterCredential(page.getByLabel(/^(Password|Пароль)$/), password)
+  await page.getByRole('button', { name: /^(Sign in|Войти)$/ }).click()
+  await expect(page.getByTestId('work-area')).toBeVisible()
+  const { csrfToken } = await (await page.request.get('/api/web/iam/auth')).json()
+  const peer = await browser.newPage({ baseURL })
+  try {
+    await taskReader(page, peer, csrfToken, 'boardReader')
+    await checkKanban(page, peer, cardMarker, csrfToken)
+  } finally {
+    await peer.close()
+  }
 })

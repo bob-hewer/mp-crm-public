@@ -24,6 +24,7 @@ const list = '00000000-0000-4000-8000-000000000003'
 const task = { id: first, version: 3, values: { name: 'Prepare notes', status: 'in_progress', deadline: '2026-03-08T12:00:00Z' } }
 const failures = () => Response.json({ error: 'unavailable' }, { status: 503 })
 const props = { dark: false, csrfToken: 'session' }
+const emptyViews = { items: [], preferences: { version: 0, favorites: [] }, canCreatePersonal: false, canCreateShared: false }
 
 function scrollToEnd() {
   const viewport = document.querySelector('[data-list-scroll]')!
@@ -427,6 +428,8 @@ function loadTasks(other: (path: string, body: Record<string, unknown>, init: Re
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     if (init.method !== 'GET') expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('session')
     if (path === 'GET records/Task/schema') return Response.json(schema)
+    if (path === 'GET records/Task/views') return Response.json(emptyViews)
+    if (path === 'GET actions') return Response.json({ items: [] })
     if (path === 'GET records/TaskList/schema') return Response.json(listSchema)
     if (path === 'POST records/Task/query' && body.id === record.id) return Response.json({ items: [details] })
     if (path === 'POST tasks/query' && !['openChildren', 'openPredecessors'].includes(body.scope)) return Response.json({ items: [record], unseen: [first] })
@@ -444,6 +447,8 @@ it('keeps the list, assignee, week and board tabs fixed and groups the same list
   const { wrapper, fetch } = setup()
   const reads: unknown[] = []
   fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('records/Task/views')) return Response.json(emptyViews)
+    if (url.endsWith('actions')) return Response.json({ items: [] })
     if (url.endsWith('records/Task/schema')) return Response.json({ ...descriptor, fields: {
       ...descriptor.fields, deadline: field('deadline', 'datetime'),
     } })
@@ -473,7 +478,7 @@ it('keeps the list, assignee, week and board tabs fixed and groups the same list
     expect(query).toMatchObject({ scope: 'list', id: list, fields: expect.arrayContaining(['assignee']) })
     expect(query).not.toHaveProperty('boardId')
   }
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(fetch).toHaveBeenCalledTimes(5)
   await userEvent.keyboard('{Escape}')
   await click('Week', 'tab')
   await screen.findByRole('region', { name: 'No deadline' })
@@ -938,6 +943,27 @@ it('checks concurrent toggles independently and stops before applying a stale ve
   expect(show).not.toHaveBeenCalled()
 })
 
+it('keeps the task stage and requests its missing fields and result in one dialog', async () => {
+  const { wrapper, fetch, calls } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ error: 'invalid_record', issues: [
+    { code: 'required', object: 'Task', id: task.id, field: 'reference', params: { canSupply: true } }, { code: 'task_outcome' },
+  ] }, { status: 400 }))
+  function Move() {
+    const stage = useTaskTransition({ ...props, schema: { ...descriptor, fields: {
+      ...descriptor.fields, reference: { ...field('reference'), settings: { label: 'Reference' } },
+    } }, allowed: () => true })
+    return <><button onClick={() => stage.submit({ row: { ...task, ruleStates: { reference: { visible: false, editable: false } } }, status: 'completed',
+      changes: [{ id: task.id, version: task.version, values: { stageId: second } }] })}>Move</button>{stage.feedback}</>
+  }
+  render(<Move />, { wrapper })
+  await click('Move')
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByRole('textbox', { name: 'Reference' })).toBeVisible()
+  expect(dialog.getByRole('textbox', { name: 'Result' })).toBeVisible()
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+  expect(calls().map(item => item.url)).toEqual(['/api/web/tasks/preview'])
+})
+
 it('shares one pending command between a column and a checkbox and rechecks the destination before writing', async () => {
   const { wrapper, fetch, calls } = setup()
   let answer!: (response: Response) => void
@@ -1355,4 +1381,81 @@ it('offers only eligible roles and checks the chosen booking before confirming t
   await waitFor(() => expect(applied).toEqual([{ changes: [{ ...change, rebook: {
     booking: { id: booking, version: 2 }, performer: { id: second, version: 7 },
   } }] }]))
+})
+
+it('uses the shared task board filter on its first read and blocks an unavailable weekly filter', async () => {
+  const { wrapper, fetch } = setup()
+  const filter = { field: 'name', op: 'eq', value: 'Prepare notes' }
+  const reads: { groupBy?: string; filter?: unknown }[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('records/Task/views')) return Response.json({ ...emptyViews,
+      unavailable: ['task:week:mine'],
+      items: [{ id: first, name: 'Board', version: 2, editable: false, scope: 'shared',
+        taskBoard: 'task:boards:mine', display: { mode: 'board' }, filter }] })
+    if (url.endsWith('actions')) return Response.json({ items: [] })
+    if (url.endsWith('records/Task/schema')) return Response.json({ ...descriptor, fields: {
+      ...descriptor.fields, deadline: field('deadline', 'datetime'),
+    } })
+    if (url.endsWith('tasks/query')) {
+      reads.push(JSON.parse(String(init.body)))
+      return Response.json({ items: [task] })
+    }
+    throw Error(url)
+  })
+  const catalog = [{ object: 'Task', navigation: false, actions: ['read'] }]
+  render(<Tasks {...props} catalog={catalog} scope="mine" open={vi.fn()} />, { wrapper })
+  await screen.findByText('Prepare notes')
+  await click('Boards', 'tab')
+  await waitFor(() => expect(reads.at(-1)).toMatchObject({ scope: 'mine', groupBy: 'status', filter }))
+  await click('Week', 'tab')
+  await screen.findByText(/The view filter is unavailable/)
+  expect(reads.filter(read => read.groupBy).map(read => read.filter)).toEqual([filter])
+  expect(reads[0].filter).toBeUndefined()
+})
+
+it('keeps a confirmed backlog choice with the manual task position and dates', async () => {
+  const { wrapper, fetch, calls } = setup()
+  const values = { status: 'open', start: '2030-01-01T10:00:00Z', end: '2030-01-01T11:00:00Z' }
+  const changes = [{ id: task.id, version: task.version, values, bookingBacklog: true }]
+  const position = { boardVersion: 7, before: second }
+  const saved = { ...task, version: task.version + 1, values }
+  fetch.mockResolvedValueOnce(Response.json({ items: [saved] })).mockResolvedValueOnce(Response.json(saved))
+  const { result } = renderHook(() => useTaskTransition({ ...props, schema: descriptor, allowed: () => true }), { wrapper })
+  act(() => result.current.submit({ row: task, changes, board: { acl: 1, position } }))
+  await waitFor(() => expect(calls()).toEqual([
+    { url: '/api/web/tasks/preview', body: { changes } },
+    { url: '/api/web/presentation/kanban/move', body: { object: 'Task', id: task.id, version: task.version,
+      groupBy: 'status', value: 'open', position, bookingBacklog: true, values: { start: values.start, end: values.end } } },
+  ]))
+})
+
+it('applies the list predicate before the first task query and offers it in Configure', async () => {
+  const { wrapper, fetch } = setup()
+  const filter = { field: 'name', op: 'eq', value: 'Prepare notes' }
+  const reads: unknown[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('/views')) return Response.json({ ...emptyViews, canCreatePersonal: true,
+      unavailable: ['task:list:all'],
+      items: [{ id: first, name: 'List', version: 2, editable: true, scope: 'personal', builtin: 'task:list:mine', filter }] })
+    if (url.endsWith('actions')) return Response.json({ items: [] })
+    if (url.endsWith('records/Task/schema')) return Response.json(descriptor)
+    if (url.endsWith('tasks/query')) {
+      reads.push(JSON.parse(String(init.body)))
+      return Response.json({ items: [task] })
+    }
+    throw Error(url)
+  })
+  const catalog = [{ object: 'Task', navigation: false, actions: ['read'] }]
+  const show = (scope: string) => <Tasks {...props} catalog={catalog} scope={scope} open={vi.fn()} />
+  const view = render(show('mine'), { wrapper })
+  await screen.findByText('Prepare notes')
+  expect(reads).toEqual([expect.objectContaining({ scope: 'mine', filter })])
+  await click('View options')
+  await click('Configure', 'menuitem')
+  const dialog = within(await screen.findByRole('dialog', { name: 'Configure' }))
+  expect(dialog.getByRole('button', { name: 'View filter' })).toHaveAttribute('aria-pressed', 'true')
+  await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+  view.rerender(show('all'))
+  await screen.findByText(/The view filter is unavailable/)
+  expect(reads).toHaveLength(1)
 })

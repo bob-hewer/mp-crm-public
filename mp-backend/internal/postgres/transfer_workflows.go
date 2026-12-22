@@ -45,8 +45,8 @@ func (t *recordTx) restoreWorkflows(sections map[string][]byte) error {
 		}
 		for _, graph := range model.Variants() {
 			for _, edge := range graph.Transitions {
-				for _, key := range edge.Hooks {
-					d := active[key]
+				for _, binding := range edge.Automations {
+					d := active[binding.Key]
 					if !d.Trigger.Pipeline || d.Object != object {
 						return transfer.SectionError("legacy_workflow")
 					}

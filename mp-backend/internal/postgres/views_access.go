@@ -23,6 +23,56 @@ type viewValidator struct {
 	columns map[string]bool
 }
 
+// Named boards and aggregate boards use the same keys as personal
+// preferences. A shared display never grants access to the source itself.
+func (v *viewValidator) taskBoard(key string) ([]records.Ref, error) {
+	if v.object != "Task" || v.tx.actor.KeyID != "" {
+		return nil, records.ErrInvalid
+	}
+	target, id := "TaskBoard", key
+	if scope, aggregate := strings.CutPrefix(key, "task:boards:"); aggregate {
+		switch scope {
+		case "inbox", "all", "mine", "unassigned", "today", "week", "overdue":
+			return nil, nil
+		}
+		if object, crm := strings.CutPrefix(scope, "crm-"); crm && taskBoardObject(v.tx.cat, object) {
+			return nil, v.tx.allow(object, "read")
+		}
+		target, id = "TaskList", scope
+	}
+	if !records.ValidID(id) {
+		return nil, records.ErrInvalid
+	}
+	if err := v.tx.allow(target, "read"); err != nil {
+		return nil, err
+	}
+	return []records.Ref{{Object: target, ID: id}}, nil
+}
+
+// The binding is personal and immutable. Reuse the board scope checks
+// for the fixed task tabs so a hidden list cannot leak through its key.
+func (v *viewValidator) builtin(key string) ([]records.Ref, error) {
+	if v.tx.actor.KeyID != "" {
+		return nil, records.ErrInvalid
+	}
+	switch key {
+	case "table", "calendar", "board":
+		return nil, nil
+	}
+	if name, ok := strings.CutPrefix(key, "pipeline:"); ok {
+		m := v.tx.pipelines[v.object]
+		if m != nil && name != "" && m.Select(name) != nil {
+			return nil, nil
+		}
+	}
+	for _, prefix := range []string{"task:list:", "task:assignee:", "task:week:", "task:calendar:"} {
+		if scope, ok := strings.CutPrefix(key, prefix); ok {
+			return v.taskBoard("task:boards:" + scope)
+		}
+	}
+	return nil, records.ErrInvalid
+}
+
 func (v *viewValidator) check(spec records.ViewSpec) ([]records.Ref, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
@@ -56,8 +106,18 @@ func (v *viewValidator) check(spec records.ViewSpec) ([]records.Ref, error) {
 			return nil, err
 		}
 	}
+	var refs []records.Ref
+	var err error
+	if spec.Builtin != "" {
+		refs, err = v.builtin(spec.Builtin)
+	} else if spec.TaskBoard != "" {
+		refs, err = v.taskBoard(spec.TaskBoard)
+	}
+	if err != nil {
+		return nil, err
+	}
 	if len(spec.Filter) == 0 {
-		return nil, nil
+		return refs, nil
 	}
 	root, err := expressions.Parse(spec.Filter, "")
 	if err != nil {
@@ -67,7 +127,6 @@ func (v *viewValidator) check(spec records.ViewSpec) ([]records.Ref, error) {
 	if _, err := compiler.node(root); err != nil {
 		return nil, err
 	}
-	var refs []records.Ref
 	v.collectLinks(root, &refs)
 	return refs, nil
 }
@@ -221,4 +280,46 @@ func (t *recordTx) visibleViews(object string, items []records.SavedView) ([]rec
 		}
 	}
 	return out, nil
+}
+
+// The browser owns the display format. Keep view references out of opaque
+// preference documents when crossing scopes. Only color rules may refer to
+// other definitions. Publishing and delivering a copy both require shared predicates.
+func (t *recordTx) checkViewDisplay(object string, spec records.ViewSpec) error {
+	if len(spec.Display) == 0 {
+		return nil
+	}
+	display, err := jsonutil.ParseObject(spec.Display)
+	if err != nil || t.actor.KeyID != "" || spec.TaskBoard != "" && display["mode"] != "board" {
+		return records.ErrInvalid
+	}
+	var ids []string
+	for key, value := range display {
+		if key == "tableColors" || key == "boardColors" {
+			refs, err := displayColors(value)
+			if err != nil {
+				return err
+			}
+			ids = append(ids, refs...)
+		} else if !validDisplaySetting(key, value) {
+			return records.ErrInvalid
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	items, err := t.listViews(object, false, ids, nil)
+	if err != nil {
+		return err
+	}
+	visible := make(map[string]bool)
+	for _, item := range items {
+		visible[item.ID] = (item.Scope == records.SharedView || spec.Scope == records.PersonalView) && len(item.Filter) != 0
+	}
+	for _, id := range ids {
+		if !visible[id] {
+			return records.ErrInvalid
+		}
+	}
+	return nil
 }

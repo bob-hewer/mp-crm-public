@@ -331,7 +331,7 @@ it('keeps smart filters out of the tab order and applies them on top of the view
   await userEvent.click(bar.getByRole('button', { name: 'Team' }))
   await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { filter: { op: 'and', args: [filter, smart.filter] } } }))
   socket.page(2, 'Second')
-  await userEvent.click(screen.getByRole('button', { name: 'Filter applied' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filters', description: 'Filter applied' }))
   await userEvent.click(within(await screen.findByRole('dialog', { name: 'Filter' })).getByRole('button', { name: 'Clear' }))
   await waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ query: { filter } }))
   expect(bar.queryByRole('button', { name: /Remove/ })).toBeNull()
@@ -369,7 +369,7 @@ it('keeps the manual condition and active tag when switching tabs with different
   await option('List · for me')
   const socket = connect()
   socket.page(1, 'Studio')
-  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
   const form = within(await screen.findByRole('dialog', { name: 'Filter' }))
   await userEvent.type(form.getByRole('combobox', { name: 'Value' }), 'Studio')
   await userEvent.click(form.getByRole('button', { name: 'Apply' }))
@@ -387,6 +387,17 @@ it('keeps the manual condition and active tag when switching tabs with different
   expect(connect().sent[0]).toMatchObject({ query: { filter: { op: 'and', args: [other.filter, selection] } } })
   await userEvent.click(tabs.getByRole('tab', { name: 'Mine' }))
   expect(connect().sent[0]).toMatchObject({ query: { filter: selection } })
+})
+
+it.each(['shared', 'personal'])('offers personal color filters only for a personal saved display (%s)', async scope => {
+  live()
+  const tab = { ...personal, scope, display: { mode: 'table' } }
+  const other = { ...shared, scope: 'personal', filter: { field: 'name', op: 'eq', value: 'First' } }
+  await open({ ...data, canCreateShared: true, items: [tab, other] })
+  await option('Table colors')
+  const editor = within(await screen.findByRole('dialog', { name: 'Table colors' }))
+  await userEvent.click(editor.getByRole('combobox', { name: 'Row color' }))
+  expect(!!screen.queryByRole('option', { name: 'By rules' })).toBe(scope === 'personal')
 })
 
 it.each(['Kanban', 'Calendar', 'Analytics'])('sends smart filter tags together with the base filter to %s', async mode => {
@@ -414,6 +425,11 @@ it.each(['Kanban', 'Calendar', 'Analytics'])('sends smart filter tags together w
   await waitFor(() => expect(queries.at(-1)).toMatchObject({ filter: { op: 'and', args: [filter, smart.filter] } }))
   await userEvent.click(tags.getByRole('button', { name: 'Team' }))
   await waitFor(() => expect(queries.at(-1)).toMatchObject({ filter }))
+  if (mode === 'Analytics') {
+    await option('Configure')
+    const dialog = within(await screen.findByRole('dialog', { name: 'Configure' }))
+    expect(dialog.getByRole('button', { name: 'View filter' })).toBeVisible()
+  }
 })
 
 it.each(['Apply', 'Clear'])('updates the base filter separately from the active quick filters and stored view layout with %s', async action => {
@@ -426,20 +442,30 @@ it.each(['Apply', 'Clear'])('updates the base filter separately from the active 
   const socket = connect()
   socket.page(1, 'First')
   await userEvent.click(screen.getByRole('button', { name: 'Team' }))
-  await option('View filter')
+  await option('Configure')
+  const settings = within(await screen.findByRole('dialog', { name: 'Configure' }))
+  await userEvent.click(settings.getByRole('button', { name: 'View filter' }))
   const form = within(await screen.findByRole('dialog', { name: 'View filter' }))
-  const panel = within(form.getByRole('region', { name: 'Smart filters' }))
-  expect(panel.getByRole('button', { name: 'Current filter' })).toBeVisible()
+  expect(form.queryByRole('region', { name: 'Smart filters' })).toBeNull()
+  expect(form.queryByRole('combobox', { name: 'Smart filters' })).toBeNull()
   const input = form.getByRole('combobox', { name: 'Value' })
   expect(input).toHaveValue('First')
   const filter = action === 'Apply' ? { ...named.filter, value: 'Reviewed' } : undefined
   if (filter) {
     await userEvent.clear(input)
     await userEvent.type(input, filter.value)
+    await userEvent.keyboard('{Escape}{Escape}')
+    expect(input).toBeVisible()
+    await userEvent.click(form.getByRole('button', { name: /^Close$/ }))
+    expect(await screen.findByRole('dialog', { name: 'Save changes?' })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    expect(input).toHaveValue(filter.value)
   }
   const updated = { ...named, version: 2, filter }
   calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...data, items: [updated, smart] }))
   await userEvent.click(form.getByRole('button', { name: action }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'View filter' })).toBeNull())
+  await userEvent.click(settings.getByRole('button', { name: 'Cancel' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/views/' + first)
   expect(calls.mock.calls[1][1].method).toBe('PUT')
@@ -449,22 +475,45 @@ it.each(['Apply', 'Clear'])('updates the base filter separately from the active 
   expect(connect().sent.at(-1)).toMatchObject({ query: { filter: filter ? { op: 'and', args: [filter, smart.filter] } : smart.filter } })
 })
 
-it('saves only a reference for an automatic tab and publishes only accessible shared filters', async () => {
+it('imports a legacy reference as the tab’s own versioned predicate without publishing it in the appearance', async () => {
   const filter = { field: 'name', op: 'eq', value: 'First' }
-  const sharedFilter = { id: first, scope: 'shared', name: 'Team', filter } as const
-  expect(shareableSettings(schema, [sharedFilter], { filterId: first })).toBe(true)
-  expect(shareableSettings(schema, [{ ...sharedFilter, scope: 'personal' }], { filterId: first })).toBe(false)
-  expect(shareableSettings(schema, [], { filterId: first })).toBe(false)
+  const smart = { ...shared, smartFilter: true, filter }
+  const { calls } = openWithFilterSettings({ ...data, items: [smart], preferences: { version: 1, favorites: [] } },
+    { tabs: { table: { filterId: second }, calendar: { filterId: second } } })
+  await waitFor(() => expect(calls.mock.calls.some(([url, init]) => url.endsWith('/views') && init.method === 'POST')).toBe(true))
+  const writes = calls.mock.calls.filter(([url, init]) => url.endsWith('/views') && init.method === 'POST')
+  expect(writes.map(([, init]) => JSON.parse(String(init.body)))).toEqual([{ name: 'Table', builtin: 'table', scope: 'personal', filter }])
+  await screen.findByRole('button', { name: 'View filter' })
+  expect(screen.getAllByRole('tab')).toHaveLength(1)
   expect(publishedViewSettings.safeParse({ tabs: { table: { filter } } }).success).toBe(false)
-  const { result } = renderHook(() => useViewSettings('Order'))
-  act(() => result.current.update('table', { filterId: first }))
-  expect(result.current.own).toEqual({ table: { filterId: first } })
 })
 
-function openWithFilterSettings(views: object, settings: object) {
+it('does not follow changes to a legacy preset when the first save fails', async () => {
+  const smart = { ...shared, smartFilter: true, filter: { field: 'name', op: 'eq', value: 'First' } }
+  const views = { ...data, items: [smart], preferences: { version: 1, favorites: [] } }
+  const { client } = openWithFilterSettings(views, { tabs: { table: { filterId: second } } }, true)
+  await screen.findByRole('alert')
+  expect(screen.getByRole('button', { name: 'View filter' })).toBeVisible()
+  act(() => {
+    client.setQueriesData({ queryKey: ['crm', 'views'] }, { ...views, items: [{ ...smart, version: smart.version + 1,
+      filter: { ...smart.filter, value: 'Changed elsewhere' } }] })
+  })
+  await screen.findByText(/The view filter is unavailable/)
+  expect(screen.queryByRole('table')).toBeNull()
+})
+
+function openWithFilterSettings(views: object, settings: object, failSnapshot = false, failRead = false) {
   const workspace = { workspace: { formatVersion: 1, revision: 1, values: {} }, canManage: false,
     personal: { revision: 1, values: { 'recordViews.Order': settings } } }
   const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/workspace') && failRead) {
+      failRead = false
+      return Response.json({ error: 'unavailable' }, { status: 503 })
+    }
+    if (url.endsWith('/views') && init.method === 'POST') {
+      if (failSnapshot) return Response.json({ error: 'unavailable' }, { status: 503 })
+      return Response.json({ ...personal, id: '99873890-ccc6-41c7-b5ec-8979ff3d578b', ...JSON.parse(String(init.body)) })
+    }
     if (url.endsWith('/views')) return Response.json(views)
     if (url.endsWith('/actions')) return Response.json({ items: [] })
     if (url.endsWith('/workspace/preferences') && init.method === 'PUT') {
@@ -478,25 +527,30 @@ function openWithFilterSettings(views: object, settings: object) {
     return <RecordList dark={false} schema={schema} item={{ object: schema.object, navigation: true, actions: ['read'] }}
       csrfToken="session" open={vi.fn()} refresh={vi.fn()} preferences={preferences} />
   }
-  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}><List /></QueryClientProvider></I18nProvider>)
-  return { calls, workspace }
+  const client = new QueryClient()
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}><List /></QueryClientProvider></I18nProvider>)
+  return { calls, workspace, client }
 }
 
 it('requires an explicit choice after losing access to an automatic tab filter', async () => {
-  const { workspace } = openWithFilterSettings({ ...data, items: [], preferences: { version: 1, favorites: [] } },
+  const { calls } = openWithFilterSettings({ ...data, items: [personal], preferences: { version: 1, favorites: [] } },
     { tabs: { table: { filterId: second } } })
   await screen.findByText(/The view filter is unavailable/)
   expect(screen.queryByRole('table')).toBeNull()
+  await userEvent.click(screen.getByRole('tab', { name: 'Mine' }))
+  await userEvent.click(screen.getByRole('tab', { name: 'Table' }))
+  await screen.findByText(/The view filter is unavailable/)
   await userEvent.click(screen.getByRole('button', { name: 'View filter' }))
   const form = within(await screen.findByRole('dialog', { name: 'View filter' }))
-  const panel = within(form.getByRole('region', { name: 'Smart filters' }))
-  await userEvent.click(panel.getByRole('button', { name: 'No filter' }))
-  await userEvent.click(form.getByRole('button', { name: 'Apply' }))
-  await screen.findByRole('tab', { name: 'Table' })
-  await waitFor(() => expect(workspace.personal.values['recordViews.Order']).toEqual({ tabs: { table: { filterId: null } } }))
+  expect(form.queryByRole('region', { name: 'Smart filters' })).toBeNull()
+  await userEvent.click(form.getByRole('button', { name: 'Clear' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.queryByText(/The view filter is unavailable/)).toBeNull()
+  const write = calls.mock.calls.find(([url, init]) => url.endsWith('/views') && init.method === 'POST')
+  expect(JSON.parse(String(write?.[1].body))).toEqual({ name: 'Table', scope: 'personal', builtin: 'table' })
 })
 
-it('saves a favorite from View filter only for the current tab while retaining global favorites', async () => {
+it('saves a favorite from Filters only for the current tab while retaining global favorites', async () => {
   const local = { ...shared, smartFilter: true, filter: { field: 'name', op: 'eq', value: 'First' } }
   const global = { ...local, id: '1c575f49-85c3-493f-9539-f04e01f3cbac', name: 'Everywhere', filter: { ...local.filter, value: 'Second' } }
   const { calls, workspace } = openWithFilterSettings({
@@ -506,11 +560,12 @@ it('saves a favorite from View filter only for the current tab while retaining g
   const tags = () => within(screen.getByRole('group', { name: 'Quick filters' }))
   expect(tags().getByRole('button', { name: 'Everywhere' })).toBeVisible()
   expect(tags().queryByRole('button', { name: 'Team' })).toBeNull()
-  await option('View filter')
-  const form = within(await screen.findByRole('dialog', { name: 'View filter' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
+  const form = within(await screen.findByRole('dialog', { name: 'Filter' }))
   const panel = within(form.getByRole('region', { name: 'Smart filters' }))
-  await userEvent.click(panel.getByRole('button', { name: 'Add to favorite filters · Team' }))
-  expect(await panel.findByRole('button', { name: 'Remove from favorite filters · Team' })).toBeVisible()
+  await userEvent.click(panel.getByRole('button', { name: 'Team' }))
+  await userEvent.click(form.getByRole('button', { name: 'Pin to this tab' }))
+  expect(await form.findByRole('button', { name: 'Unpin from this tab' })).toBeVisible()
   await waitFor(() => expect(workspace.personal.values['recordViews.Order']).toEqual({
     tabs: { [first]: { lines: 'twoLines', filterFavorites: [local.id] } },
   }))
@@ -546,7 +601,7 @@ it('keeps a smart filter favorite when the favorite tabs are reordered', async (
 it('creates an independent shared smart filter from scratch without changing the open view', async () => {
   const views = { ...data, canCreateShared: true, items: [personal], preferences: { ...data.preferences, favorites: [] } }
   const { calls, tabs } = await open(views)
-  await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filters' }))
   const editor = within(await screen.findByRole('dialog', { name: 'Filter' }))
   const panel = within(editor.getByRole('region', { name: 'Smart filters' }))
   await userEvent.click(panel.getByRole('button', { name: 'New smart filter' }))
@@ -578,7 +633,7 @@ it('retains the manual draft while editing and deleting an active smart filter a
   const views = { ...data, items: [personal, smart] }
   const { calls } = await open(views)
   await userEvent.click(screen.getByRole('button', { name: 'Team' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Filter applied' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Filters', description: 'Filter applied' }))
   const editor = within(await screen.findByRole('dialog', { name: 'Filter' }))
   const panel = within(editor.getByRole('region', { name: 'Smart filters' }))
   expect(panel.getByText('Mine')).toBeVisible()
@@ -650,6 +705,84 @@ it('groups commands, shows a single leading icon and renames a saved view withou
   expect(JSON.parse(String(init.body))).toEqual({ name: 'Named', scope: 'personal', version: 1, filter, columns, sort })
 })
 
+it('changes the scope of one tab at its displayed version without capturing a temporary search', async () => {
+  const mine = { ...personal, filter: { field: 'name', op: 'eq', value: 'Open' }, sort: [{ field: 'name' }] }
+  const current = { ...data, canCreateShared: true, items: [mine] }
+  const { calls, tabs } = await open(current)
+  await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await userEvent.type(await screen.findByRole('textbox', { name: 'Search' }), 'temporary')
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  const toggle = await screen.findByRole('menuitemcheckbox', { name: 'Shared', checked: false })
+  for (const name of ['Save view', 'Update view', 'Reset', 'Set for everyone']) {
+    expect(screen.queryByRole('menuitem', { name })).toBeNull()
+  }
+  const next = { ...mine, scope: 'shared', version: 2, display: { mode: 'table' } }
+  calls.mockResolvedValueOnce(Response.json(next)).mockResolvedValueOnce(Response.json({ ...current, items: [next] }))
+  await userEvent.click(toggle)
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(3))
+  expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/views/' + mine.id)
+  expect(calls.mock.calls[1][1].method).toBe('PUT')
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    name: mine.name, scope: 'shared', version: 1, sort: mine.sort, filter: mine.filter, display: next.display,
+  })
+  expect(tabs.getAllByRole('tab').map(tab => tab.getAttribute('aria-label'))).toEqual(['Table', 'Mine'])
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  expect(await screen.findByRole('menuitemcheckbox', { name: 'Shared', checked: true })).toBeVisible()
+  expect(screen.getByRole('menuitem', { name: 'List' })).toBeVisible()
+})
+
+it('keeps failed shared settings for correction and saves the corrected display against the stored version', async () => {
+  live()
+  const team = { ...shared, editable: true, display: { mode: 'list', layout: 'twoLines' } }
+  const current = { ...data, canCreateShared: true, items: [team], preferences: { ...data.preferences, defaultId: team.id } }
+  const { calls } = await open(current)
+  calls.mockResolvedValueOnce(Response.json({ error: 'unavailable' }, { status: 503 }))
+  await option('Single line')
+  expect(await screen.findByText(/display changes have not been saved/)).toBeVisible()
+  const next = { ...team, version: 3 }
+  calls.mockResolvedValueOnce(Response.json(next))
+  await option('Two lines')
+  await waitFor(() => expect(screen.queryByText(/display changes have not been saved/)).toBeNull())
+  expect(calls.mock.calls[2][0]).toBe('/api/web/records/Order/views/' + team.id)
+  expect(JSON.parse(String(calls.mock.calls[2][1].body))).toEqual({
+    name: team.name, scope: 'shared', version: team.version, display: team.display,
+  })
+})
+
+it('lets the owner correct a rejected tab name without losing the entered text', async () => {
+  const { calls } = await open()
+  calls.mockResolvedValueOnce(Response.json({ error: 'invalid_record' }, { status: 400 }))
+  await option('Rename')
+  await userEvent.keyboard('Rejected{Enter}')
+  await screen.findByRole('alert')
+  await option('Rename')
+  const editor = await screen.findByRole('textbox', { name: 'View name' })
+  expect(editor).toHaveValue('Rejected')
+  const updated = { ...personal, name: 'Corrected', version: 2 }
+  calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...data, items: [updated] }))
+  await userEvent.clear(editor)
+  await userEvent.keyboard('Corrected{Enter}')
+  await screen.findByRole('tab', { name: 'Corrected', selected: true })
+})
+
+it('autosaves a changed sort on a shared tab without publishing a quick filter', async () => {
+  const team = { ...shared, editable: true, display: { mode: 'table' } }
+  const quick = { ...personal, smartFilter: true, filter: { field: 'name', op: 'eq', value: 'First' } }
+  const { calls } = await open({ ...data, canCreateShared: true, items: [team, quick],
+    preferences: { ...data.preferences, favorites: [first], defaultId: team.id } })
+  await userEvent.click(screen.getByRole('button', { name: 'Mine' }))
+  await option('Sort order')
+  const dialog = within(await screen.findByRole('dialog', { name: 'Sort order' }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Add field' }))
+  const sort = [{ field: 'name' }]
+  calls.mockResolvedValueOnce(Response.json({ ...team, version: 3, sort }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    name: team.name, scope: 'shared', version: 2, sort, display: team.display,
+  })
+})
+
 it('allows a personal name on an automatic tab and lists a configured calendar for quick creation', async () => {
   const { calls } = await open({ ...data, items: [] }, { ...schema, fields: { name: field, starts },
     views: { scheduleStartField: 'starts' } })
@@ -677,24 +810,19 @@ it('offers a manual board by any eligible field without a pipeline, and no calen
   expect(await screen.findByRole('menuitem', { name: 'Kanban' })).toBeVisible()
   expect(screen.queryByRole('menuitem', { name: 'Calendar' })).toBeNull()
   expect(screen.queryByRole('dialog')).toBeNull()
-  await userEvent.keyboard('{Escape}{Escape}')
-  await option('Save view')
-  const dialog = within(await screen.findByRole('dialog', { name: 'Save view' }))
-  expect(dialog.getByRole('button', { name: 'Save view' })).toBeDisabled()
-  await userEvent.click(dialog.getByRole('combobox', { name: 'View type' }))
-  const board = await screen.findByRole('option', { name: 'Kanban' })
-  expect(screen.queryByRole('option', { name: 'Calendar' })).toBeNull()
-  expect(screen.getByRole('option', { name: 'List' })).toBeVisible()
-  await userEvent.click(board)
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Kanban' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Create a Kanban board' }))
+  expect(dialog.getByRole('button', { name: 'Add' })).toBeDisabled()
   await userEvent.click(dialog.getByRole('combobox', { name: 'Group by' }))
   await userEvent.click(await screen.findByRole('option', { name: 'priority' }))
   expect(dialog.getByRole('combobox', { name: 'Group by' })).toHaveTextContent('priority')
   expect(calls).toHaveBeenCalledTimes(1)
+  await userEvent.clear(dialog.getByRole('textbox'))
   await userEvent.type(dialog.getByRole('textbox'), 'Urgency')
   const created = { ...personal, name: 'Urgency' }
   calls.mockResolvedValueOnce(Response.json(created)).mockResolvedValueOnce(Response.json({ ...data, items: [created] }))
     .mockResolvedValueOnce(boardPage(3))
-  await userEvent.click(dialog.getByRole('button', { name: 'Save view' }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Add' }))
   await screen.findByRole('tab', { name: 'Urgency', selected: true })
   await screen.findByRole('region', { name: 'Kanban' })
   expect(JSON.parse(String(calls.mock.calls[3][1].body))).toMatchObject({
@@ -759,7 +887,7 @@ it('does not offer writes when the saved view API is in read-only mode', async (
     preferences: { ...data.preferences, defaultId: second } })
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
   await screen.findByRole('menuitem', { name: 'Visible fields' })
-  for (const name of ['Add', 'Rename', 'Clear default', 'Save view', 'Delete view', 'Remove from favorite views']) {
+  for (const name of ['Add', 'Rename', 'Configure', 'View filter', 'Clear default', 'Save view', 'Delete view', 'Remove from favorite views']) {
     expect(screen.queryByRole('menuitem', { name })).toBeNull()
   }
 })
@@ -943,6 +1071,22 @@ it('keeps the fields for each aggregate task board separate from its list, named
   expect(publishedViewSettings.safeParse({ tabs: next.result.current.tabs }).success).toBe(false)
 })
 
+it('lets a user correct their rejected personal display at the original revision', async () => {
+  const { write, people } = columnPreferences()
+  const client = new QueryClient()
+  const { result } = renderHook(() => useViewSettings('Order', useWorkspacePreferences('admin', 'session')), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+  await waitFor(() => expect(result.current.defaults?.table).toBeDefined())
+  write.mockResolvedValueOnce(Response.json({ error: 'invalid_record' }, { status: 400 }))
+  act(() => result.current.rename('table', 'Rejected'))
+  await waitFor(() => expect(result.current.failure).toMatchObject({ status: 400 }))
+  expect(result.current.names.table).toBe('Rejected')
+  act(() => result.current.rename('table', 'Corrected'))
+  await waitFor(() => expect(people.admin.values['recordViews.Order']).toMatchObject({ names: { table: 'Corrected' } }))
+  expect(result.current.failure).toBeFalsy()
+})
+
 it('keeps personal names separate from published appearance and supports restoring the system name', async () => {
   const { people, workspace } = columnPreferences()
   const client = new QueryClient()
@@ -1021,7 +1165,7 @@ it.each(['Contact', 'Order'])('uses fresh revisions only for disjoint changes af
   }
 })
 
-it('keeps shared tab visibility separate from its definition when resetting personal columns', async () => {
+it('keeps personal widths and ordering when shared field visibility changes', async () => {
   const { mount, people, workspace, write, other, table } = columnPreferences()
   const settings = { ...other, columnLayouts: {
     [second]: [{ field: 'name', width: 290, pinned: 'left' }, { field: 'code', width: 230, pinned: 'right' }],
@@ -1039,10 +1183,10 @@ it('keeps shared tab visibility separate from its definition when resetting pers
   await userEvent.click(await screen.findByRole('tab', { name: 'Team' }))
   expect(await visibleOrder()).toEqual(['name', 'code'])
   await userEvent.keyboard('{Escape}{Escape}')
-  await option('Reset')
-  await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
-  expect(people.admin.values['recordViews.Order']).toEqual(other)
-  expect(await visibleOrder()).toEqual(['code', 'name'])
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  await screen.findByRole('menuitem', { name: 'Visible fields' })
+  expect(screen.queryByRole('menuitem', { name: 'Reset' })).toBeNull()
+  expect(people.admin.values['recordViews.Order']).toEqual(settings)
 })
 
 it('remembers a private tab selection immediately without publishing it', async () => {
@@ -1094,33 +1238,14 @@ async function delegatedFilter(extra: object) {
   return write
 }
 
-it('allows a shared filter delegate to publish only the predicate of a view with columns and sorting', async () => {
+it('does not let a shared filter delegate publish a tab with a predicate, columns and sorting', async () => {
   const filter = { field: 'name', op: 'eq', value: 'First' }
   const write = await delegatedFilter({ filter, columns: [{ field: 'name' }], sort: [{ field: 'name' }] })
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
-  await screen.findByRole('menuitem', { name: 'Save view' })
-  for (const name of ['Update view', 'Delete view', 'Set for everyone']) expect(screen.queryByRole('menuitem', { name })).toBeNull()
-  await userEvent.click(screen.getByRole('menuitem', { name: 'Save view' }))
-  const form = within(await screen.findByRole('dialog', { name: 'Save view' }))
-  await userEvent.type(form.getByRole('textbox'), 'New filter')
-  expect(form.getByRole('switch', { name: 'Save only the filter' })).not.toBeChecked()
-  await userEvent.click(form.getByRole('combobox', { name: 'Visibility' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'Shared' }))
-  const toggle = form.getByRole('switch', { name: 'Save only the filter' })
-  expect(toggle).toBeChecked()
-  expect(toggle).toBeDisabled()
-  await userEvent.click(form.getByRole('combobox', { name: 'Visibility' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'Personal' }))
-  expect(toggle).not.toBeChecked()
-  expect(toggle).toBeEnabled()
-  await userEvent.click(form.getByRole('combobox', { name: 'Visibility' }))
-  await userEvent.click(await screen.findByRole('option', { name: 'Shared' }))
-  await userEvent.click(form.getByRole('button', { name: 'Save view' }))
-  await waitFor(() => expect(write).toHaveBeenCalledOnce())
-  const [url, init] = write.mock.calls[0]
-  expect(url).toBe('/api/web/records/Order/views')
-  expect(init.method).toBe('POST')
-  expect(JSON.parse(String(init.body))).toEqual({ name: 'New filter', scope: 'shared', filter, smartFilter: true })
+  await screen.findByRole('menuitem', { name: 'Visible fields' })
+  for (const name of ['Rename', 'Update view', 'Delete view', 'Set for everyone']) expect(screen.queryByRole('menuitem', { name })).toBeNull()
+  expect(screen.queryByRole('menuitemcheckbox', { name: 'Shared' })).toBeNull()
+  expect(write).not.toHaveBeenCalled()
 })
 
 it('selects the preceding favorite only after a successful deletion of the active view', async () => {
@@ -1144,12 +1269,8 @@ it('selects the preceding favorite only after a successful deletion of the activ
 it('lets a delegate update or delete an editable shared filter at the displayed version', async () => {
   const filter = { field: 'name', op: 'eq', value: 'First' }
   const write = await delegatedFilter({ filter })
-  await option('Update view')
-  const form = within(await screen.findByRole('dialog', { name: 'Update view' }))
-  expect(form.queryByRole('combobox', { name: 'Visibility' })).toBeNull()
-  expect(form.getByRole('switch', { name: 'Save only the filter' })).toBeDisabled()
-  await userEvent.type(form.getByRole('textbox'), ' two')
-  await userEvent.click(form.getByRole('button', { name: 'Update view' }))
+  await option('Rename')
+  await userEvent.keyboard('{End} two{Enter}')
   await screen.findByRole('tab', { selected: true, name: 'Team two' })
   const [url, init] = write.mock.calls[0]
   expect(url).toBe('/api/web/records/Order/views/' + second)
@@ -1165,13 +1286,9 @@ it('lets a delegate update or delete an editable shared filter at the displayed 
 it('keeps new views personal when the shared filter delegate has no active predicate', async () => {
   await delegatedFilter({})
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
-  await screen.findByRole('menuitem', { name: 'Save view' })
-  expect(screen.queryByRole('menuitem', { name: 'Update view' })).toBeNull()
+  await screen.findByRole('menuitem', { name: 'Add' })
+  expect(screen.queryByRole('menuitemcheckbox', { name: 'Shared' })).toBeNull()
   expect(screen.queryByRole('menuitem', { name: 'Delete view' })).toBeNull()
-  await userEvent.click(screen.getByRole('menuitem', { name: 'Save view' }))
-  const form = within(await screen.findByRole('dialog', { name: 'Save view' }))
-  expect(form.queryByRole('combobox', { name: 'Visibility' })).toBeNull()
-  expect(form.queryByRole('switch', { name: 'Save only the filter' })).toBeNull()
 })
 
 it('preserves the full shared view editor for administrators', async () => {
@@ -1181,14 +1298,10 @@ it('preserves the full shared view editor for administrators', async () => {
   const { calls } = await open(views, { ...schema, fields: { name: field, code: field } })
   expect(await visibleOrder()).toEqual(['name', 'code'])
   await userEvent.keyboard('{Escape}{Escape}')
-  await option('Update view')
-  const toggle = screen.getByRole('switch', { name: 'Save only the filter' })
-  expect(toggle).toBeEnabled()
-  expect(toggle).not.toBeChecked()
+  await option('Rename')
   const updated = { ...item, version: 3, name: 'Team A' }
   calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...views, items: [updated] }))
-  await userEvent.type(screen.getByRole('textbox', { name: 'View name' }), ' A')
-  await userEvent.click(screen.getByRole('button', { name: 'Update view' }))
+  await userEvent.keyboard('{End} A{Enter}')
   await screen.findByRole('tab', { name: 'Team A', selected: true })
   expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
     name: 'Team A', version: 2, scope: 'shared', columns, sort: item.sort, filter: item.filter,
@@ -1203,7 +1316,7 @@ function adminView(manage = true, privateRule = false) {
   const mine = { revision: 9, values: { taskDayStart: '09:00', [key]: { order: [first, second],
     columnLayouts: { [second]: [{ field: 'name', width: 308 }] },
     tabs: { [second]: { columns: [{ field: 'name', width: 210 }], tableColors: { mode: 'rules', rules: [rule] } },
-      [first]: { mode: 'list' } } } } }
+      [first]: { mode: 'list', ...privateRule && { tableColors: { mode: 'rules', rules: [rule] } } } } } } }
   const snapshot = { canManage: manage, workspace: common, personal: mine }
   const saved = { ...data, canCreateShared: true, preferences: { ...data.preferences, defaultId: second },
     items: [shared, personal].map(item => ({ ...item, editable: true, filter: { field: 'name', op: 'eq', value: 'secret criterion' } })) }
@@ -1219,43 +1332,25 @@ function adminView(manage = true, privateRule = false) {
   return { write, key, rule, common }
 }
 
-it('publishes just the active shared tab after confirmation without copying private order, criteria or tab IDs', async () => {
-  const { write, key, rule, common } = adminView()
-  await screen.findByRole('tab', { selected: true, name: 'Team' })
+it('publishes only the named tab without personal order, column layout or neighboring IDs', async () => {
+  const { write } = adminView()
+  await userEvent.click(await screen.findByRole('tab', { name: 'Mine' }))
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
-  const publish = await screen.findByRole('menuitem', { name: 'Set for everyone' })
-  expect(screen.getByRole('menuitem', { name: 'Reset' })).toBeVisible()
-  expect(screen.queryByRole('menuitem', { name: 'Remove shared display settings' })).toBeNull()
-  await userEvent.click(publish)
-  expect(write).not.toHaveBeenCalled()
-  await userEvent.click(screen.getByRole('button', { name: 'Set for everyone' }))
+  await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Shared', checked: false }))
   await waitFor(() => expect(write).toHaveBeenCalledOnce())
   const [url, init] = write.mock.calls[0]
-  expect(url).toBe('/api/web/admin/workspace')
-  expect(JSON.parse(String(init.body))).toEqual({ ...common, values: { ...common.values,
-    [key]: { tabs: { gallery: { image: 'cover' }, [second]: { mode: 'table', lines: 'twoLines',
-      tableColors: { mode: 'rules', rules: [rule] } } } } } })
+  expect(url).toBe('/api/web/records/Order/views/' + first)
+  expect(JSON.parse(String(init.body))).toEqual({
+    name: 'Mine', scope: 'shared', version: 1, filter: { field: 'name', op: 'eq', value: 'secret criterion' },
+    display: { mode: 'list' },
+  })
 })
 
-it('resets just one personal tab to its workspace defaults while retaining the other tabs and their order', async () => {
-  const { write, key } = adminView(false)
-  await screen.findByRole('tab', { selected: true, name: 'Team' })
-  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
-  await screen.findByRole('menuitem', { name: 'Reset' })
-  expect(screen.queryByRole('menuitem', { name: 'Set for everyone' })).toBeNull()
-  await userEvent.click(screen.getByRole('menuitem', { name: 'Reset' }))
-  await waitFor(() => expect(write).toHaveBeenCalledOnce())
-  const [url, init] = write.mock.calls[0]
-  expect(url).toBe('/api/web/workspace/preferences')
-  expect(JSON.parse(String(init.body))).toEqual({ workspaceRevision: 3, revision: 9, values: { taskDayStart: '09:00',
-    [key]: { order: [first, second], tabs: { [first]: { mode: 'list' } } } } })
-})
-
-it('keeps color rules tied to personal filters out of the public document', async () => {
+it('keeps color rules tied to personal filters out of the shared tab', async () => {
   const { write } = adminView(true, true)
-  await screen.findByRole('tab', { selected: true, name: 'Team' })
-  await option('Set for everyone')
-  expect(screen.queryByRole('button', { name: 'Set for everyone' })).toBeNull()
+  await userEvent.click(await screen.findByRole('tab', { name: 'Mine' }))
+  await userEvent.click(screen.getByRole('button', { name: 'View options' }))
+  await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Shared' }))
   expect(await screen.findByText(/only shared filters/)).toBeVisible()
   expect(write).not.toHaveBeenCalled()
 })
@@ -1285,7 +1380,8 @@ it('keeps record actions outside the view menu and hides forbidden operations', 
   expect(screen.getByRole('button', { name: 'Clear search' })).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'View options' }))
   expect(await screen.findByRole('menuitem', { name: 'Add' })).toHaveAttribute('aria-disabled', 'true')
-  for (const name of ['Search records', 'Clear search', 'Filter', 'Sort order', 'Columns', 'Select records', 'Bulk operations', 'Export', 'Import']) {
+  expect(screen.getByRole('menuitem', { name: 'Sort order' })).toBeVisible()
+  for (const name of ['Search records', 'Clear search', 'Filters', 'Columns', 'Select records', 'Bulk operations', 'Export', 'Import']) {
     expect(screen.queryByRole('menuitem', { name })).toBeNull()
   }
   await userEvent.keyboard('{Escape}')
@@ -1304,13 +1400,9 @@ it('replaces only an editable view and retains column settings, hidden fields, s
   const { calls } = await open({ ...data, items: [mine] }, { ...schema, fields: { name: field, extra: field } })
   const updated = { ...mine, name: 'Renamed', version: 2 }
   calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...data, items: [updated] }))
-  await option('Update view')
-  const dialog = within(await screen.findByRole('dialog', { name: 'Update view' }))
-  const name = dialog.getByRole('textbox')
-  expect(name).toHaveValue('Mine')
-  await userEvent.clear(name)
-  await userEvent.type(name, 'Renamed')
-  await userEvent.click(dialog.getByRole('button', { name: 'Update view' }))
+  await option('Rename')
+  await userEvent.clear(screen.getByRole('textbox', { name: 'View name' }))
+  await userEvent.keyboard('Renamed{Enter}')
   expect(await screen.findByRole('tab', { name: 'Renamed' })).toHaveAttribute('aria-selected', 'true')
   expect(calls.mock.calls[1][0]).toBe('/api/web/records/Order/views/' + first)
   expect(calls.mock.calls[1][1].method).toBe('PUT')
@@ -1334,12 +1426,13 @@ it('retains widths, pins, hidden fields and filters and keeps related fields out
   expect(related.getByRole('button', { name: 'name', pressed: true })).toBeVisible()
   expect(picker.getAllByRole('button', { pressed: true }).map(node => node.textContent)).toEqual(['name', 'code', 'parent.name'])
   await userEvent.keyboard('{Escape}{Escape}{Escape}')
-  await option('Update view')
-  calls.mockResolvedValueOnce(Response.json({ ...mine, version: 2 }))
-  await userEvent.click(screen.getByRole('button', { name: 'Update view' }))
+  await option('Rename')
+  calls.mockResolvedValueOnce(Response.json({ ...mine, version: 2, name: 'Updated' }))
+  await userEvent.clear(screen.getByRole('textbox', { name: 'View name' }))
+  await userEvent.keyboard('Updated{Enter}')
   await waitFor(() => expect(calls.mock.calls.length).toBeGreaterThan(1))
   expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
-    name: 'Mine', scope: 'personal', version: 1, columns: [name, hidden, { field: 'code' }], filter,
+    name: 'Updated', scope: 'personal', version: 1, columns: [name, hidden], filter,
   })
 })
 
@@ -1706,8 +1799,8 @@ it('uses fixed list slots and selectable pairs independently of table columns an
   expect(screen.queryByText('Normal')).toBeNull()
   list.page(1, 'First', '', 2, { values: { name: 'First', priority: null } })
   expect(await screen.findByText('Normal')).toBeVisible()
-  await option('View settings')
-  const dialog = within(await screen.findByRole('dialog', { name: 'View settings' }))
+  await option('Configure')
+  const dialog = within(await screen.findByRole('dialog', { name: 'Configure' }))
   const top = within(dialog.getByRole('group', { name: 'Top row' }))
   const bottom = within(dialog.getByRole('group', { name: 'Bottom row' }))
   await userEvent.click(top.getByRole('button', { name: 'Visible fields' }))
@@ -1800,8 +1893,8 @@ it('requests an avatar only after enabling list images and drops it when a row r
   expect(list.sent.at(-1)).toMatchObject({ query: { fields: ['name'], includeAvatar: false } })
   list.page(1, 'First')
   calls.mockResolvedValueOnce(new Response(null, { status: 404 }))
-  await option('View settings')
-  const dialog = within(await screen.findByRole('dialog', { name: 'View settings' }))
+  await option('Configure')
+  const dialog = within(await screen.findByRole('dialog', { name: 'Configure' }))
   await userEvent.click(await dialog.findByRole('combobox', { name: 'Row image' }))
   await userEvent.click(await screen.findByRole('option', { name: 'Avatar' }))
   await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
@@ -2105,4 +2198,57 @@ it('does not request suppressed list fields, including fields in an older saved 
 it('reorders only visible rows without losing personal positions outside the current window', () => {
   expect(mergeVisibleOrder(['a', 'b', 'c', 'd'], ['d', 'a', 'e'])).toEqual(['d', 'b', 'c', 'a', 'e'])
   expect(mergeVisibleOrder(['a', 'a', 'c'], ['c', 'a'])).toEqual(['c', 'a'])
+})
+
+it.each(['selected', 'default'])('blocks a %s filtered tab after a reload if it loses field access', async mode => {
+  const storage = workspaceStorage('filtered-views-' + mode)
+  let views: object = { ...data, items: [{ ...personal, filter: { field: 'name', op: 'eq', value: 'First' } }],
+    preferences: { version: 1, favorites: [], defaultId: mode === 'default' ? personal.id : undefined } }
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url.endsWith('/views') ? views : { items: [] }))
+  const mount = () => render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <WorkspaceStorageContext value={storage}>
+      <RecordList dark={false} schema={schema} item={{ object: schema.object, navigation: true, actions: ['read'] }}
+        csrfToken="session" open={vi.fn()} refresh={vi.fn()} />
+    </WorkspaceStorageContext>
+  </QueryClientProvider></I18nProvider>)
+  const firstVisit = mount()
+  if (mode === 'selected') await userEvent.click(await screen.findByRole('tab', { name: 'Mine' }))
+  expect(await screen.findByRole('button', { name: 'View filter' })).toBeVisible()
+  firstVisit.unmount()
+  views = { ...data, items: [], preferences: { version: 1, favorites: [] } }
+  mount()
+  await screen.findByRole('tab', { selected: true, name: 'View unavailable. Select another view.' })
+  expect(screen.queryByRole('table')).toBeNull()
+  expect(screen.queryByText('First')).toBeNull()
+  await userEvent.click(screen.getByRole('tab', { name: 'Table' }))
+  expect(await screen.findByRole('tab', { selected: true, name: 'Table' })).toBeVisible()
+  storage.write('records.Order.view', undefined)
+})
+
+it('waits for legacy workspace filter references when the first workspace read fails', async () => {
+  const filter = { field: 'name', op: 'eq', value: 'First' }
+  const smart = { ...shared, smartFilter: true, filter }
+  openWithFilterSettings({ ...data, items: [smart], preferences: { version: 1, favorites: [] } },
+    { tabs: { table: { filterId: second } } }, false, true)
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('table')).toBeNull()
+  await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  await screen.findByRole('button', { name: 'View filter' })
+})
+
+it('guards navigation while a view display is pending and after a failed save', async () => {
+  const team = { ...shared, editable: true, display: { mode: 'table' } }
+  const { calls } = await open({ ...data, canCreateShared: true, items: [team],
+    preferences: { ...data.preferences, favorites: [], defaultId: team.id } })
+  let finish!: (value: Response) => void
+  calls.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+  await option('Sort order')
+  const dialog = within(await screen.findByRole('dialog', { name: 'Sort order' }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Add field' }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
+  const guarded = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  expect(guarded()).toBe(true)
+  finish(Response.json({ error: 'unavailable' }, { status: 503 }))
+  await screen.findByRole('alert')
+  expect(guarded()).toBe(true)
 })

@@ -85,6 +85,16 @@ func extendEditorSchemas(s map[string]obj) {
 		"version": update["version"], "values": update["values"], "related": update["related"],
 	}, "version", "values")
 	integer := obj{"type": "integer"}
+	for _, schema := range []string{"ViewSpec", "ReplaceView", "SavedView"} {
+		properties := s[schema]["properties"].(obj)
+		properties["display"] = obj{"type": "object", "description": "Browser tab display settings. Excludes smart filters, personal references and temporary criteria."}
+		properties["builtin"] = obj{"type": "string", "description": "Immutable personal filter for an automatic tab. Omit sort, columns, display, taskBoard and smartFilter."}
+		properties["taskBoard"] = obj{"type": "string", "description": "Immutable Task board display binding. A board UUID or task:boards: followed by a task scope."}
+	}
+	s["ViewList"]["properties"].(obj)["unavailable"] = obj{
+		"type": "array", "items": obj{"type": "string"},
+		"description": "Readable automatic tab or task board keys whose saved definition cannot be used. Do not load these tabs without criteria.",
+	}
 	s["ShareView"] = object(obj{"version": ref("RecordVersion"), "recipientId": ref("RecordId")}, "version", "recipientId")
 	text := obj{"type": "string"}
 	captions := obj{"type": "object", "additionalProperties": false, "properties": obj{
@@ -95,6 +105,40 @@ func extendEditorSchemas(s map[string]obj) {
 	}, "revision", "object", "translations")
 	s["PreviewDefinitions"] = object(obj{"catalogOptions": ref("CatalogOptionEdits"), "revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
 	boolean := obj{"type": "boolean"}
+	s["RecordSchema"]["properties"].(obj)["kanban"] = object(obj{
+		"entryRequired": boolean, "exitRequired": boolean, "entryConditions": boolean, "exitConditions": boolean, "entryAutomations": boolean, "exitAutomations": boolean, "transitions": boolean, "manage": boolean,
+	}, "entryRequired", "exitRequired", "entryConditions", "exitConditions", "entryAutomations", "exitAutomations", "transitions", "manage")
+	// Keep ordinary query and integration filters unchanged. Task column
+	// groups may combine ordinary comparisons and per-member predicates,
+	// but the member itself accepts only an ordinary Task filter.
+	s["TaskColumnCondition"] = obj{"anyOf": []any{
+		ref("QueryFilter"),
+		object(obj{
+			"op":    obj{"const": "exists"},
+			"field": obj{"enum": []string{"parentTask", "subtasks"}},
+			"args":  obj{"type": "array", "items": ref("QueryFilter"), "minItems": 1, "maxItems": 1},
+		}, "op", "field", "args"),
+		object(obj{
+			"op":   obj{"enum": []string{"and", "or"}},
+			"args": obj{"type": "array", "items": ref("TaskColumnCondition"), "minItems": 1},
+		}, "op", "args"),
+		object(obj{
+			"op":   obj{"const": "not"},
+			"args": obj{"type": "array", "items": ref("TaskColumnCondition"), "minItems": 1, "maxItems": 1},
+		}, "op", "args"),
+	}}
+	conditions := obj{"type": "array", "items": ref("TaskColumnCondition"), "maxItems": 100}
+	targets := obj{"type": "array", "items": obj{"type": "string", "format": "uuid"}, "maxItems": 1000, "uniqueItems": true}
+	bindings := obj{"type": "array", "maxItems": 30, "items": object(obj{
+		"key":   obj{"type": "string", "pattern": "^[a-z][A-Za-z0-9]{0,62}$"},
+		"phase": obj{"enum": []string{"before", "after"}},
+	}, "key", "phase")}
+	requiredFields := obj{"type": "array", "items": text, "maxItems": 200, "uniqueItems": true}
+	s["TaskColumnRules"] = obj{"type": "object", "properties": obj{"required": requiredFields, "exitRequired": requiredFields, "entry": conditions, "exit": conditions, "entryAutomations": bindings, "exitAutomations": bindings, "disabledTargets": targets}, "additionalProperties": false,
+		"description": "TaskStage administrator settings for enabled conditions, required fields and workflow bindings on Task and excluded destination column IDs on the same board. Omit unchanged properties. An empty list clears one property."}
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "Record"} {
+		s[name]["properties"].(obj)["columnRules"] = ref("TaskColumnRules")
+	}
 	array := func(items obj) obj { return obj{"type": "array", "items": items} }
 	properties := array(object(obj{
 		"path": text, "kind": text, "editable": boolean, "value": obj{}, "declaration": obj{"type": "object"},

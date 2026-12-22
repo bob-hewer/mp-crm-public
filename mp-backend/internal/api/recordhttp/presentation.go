@@ -230,6 +230,13 @@ func (h *Handler) moveRecord(r *http.Request, p iam.Principal, op string, m map[
 		value, present := m["value"]
 		delete(m, "value")
 		move.Value = value
+		if raw, exists := m["values"]; exists {
+			move.Values, _ = raw.(map[string]any)
+			if move.Values == nil {
+				return Result{}, records.ErrInvalid
+			}
+			delete(m, "values")
+		}
 		if raw, present := m["position"]; present {
 			pos, _ := raw.(map[string]any)
 			v, ok := parseVersion(pos["boardVersion"])
@@ -259,7 +266,21 @@ func (h *Handler) moveRecord(r *http.Request, p iam.Principal, op string, m map[
 			move.Order = order
 			delete(m, "order")
 		}
-		if !present || !viewText(m, "groupBy", &move.GroupBy) || !optionalText(m, "taskOutcome", &move.TaskOutcome) || len(m) != 0 {
+		if !present || !viewText(m, "groupBy", &move.GroupBy) || !optionalText(m, "taskOutcome", &move.TaskOutcome) {
+			return Result{}, records.ErrInvalid
+		}
+		if move.Object == "Task" && move.GroupBy == "status" && move.Position != nil && move.Position.ModelRevision == "" {
+			backlog, err := takeBookingBacklog(m)
+			if err != nil {
+				return Result{}, err
+			}
+			move.BookingBacklog = backlog
+			move.Rebook, err = takeRebooking(m)
+			if err != nil {
+				return Result{}, err
+			}
+		}
+		if len(m) != 0 {
 			return Result{}, records.ErrInvalid
 		}
 		build = move.Change

@@ -60,6 +60,8 @@ func TestPipelineGraphPublication(t *testing.T) {
 		{`"kind":"start"`, `"kind":"normal"`},
 		{`"field":"phase"`, `"field":"value"`},
 		{`"to":"c"`, `"to":"b"`},
+		{`"to":"c"`, `"to":"c","disabled":true`},
+		{`"to":"c"`, `"to":"b","disabled":true`},
 		{`"from":"a","to":"c"`, `"from":"b","to":"c"`},
 		{`"field":"value","op"`, `"field":"unknown","op"`},
 		{`"required":["name"]`, `"required":["missing"]`},
@@ -74,6 +76,10 @@ func TestPipelineGraphPublication(t *testing.T) {
 		{`"kind":"start"`, `"kind":"start","limit":2`},
 		{`"onReopen"`, `"onReopen","onReopen"`},
 		{`"onReopen"`, `"bad name"`},
+		{`"hooks":["onReopen"]`, `"conditions":[{"field":"absent","op":"eq","value":1}]`},
+		{`"hooks":["onReopen"]`, `"automations":[{"key":"bad name","phase":"after"}]`},
+		{`"hooks":["onReopen"]`, `"automations":[{"key":"prepare","phase":"unexpected"}]`},
+		{`"hooks":["onReopen"]`, `"hooks":["onReopen"],"automations":[{"key":"onReopen","phase":"before"}]`},
 	} {
 		if _, err := check(strings.Replace(definition, pair[0], pair[1], 1)); err == nil {
 			t.Errorf("accepted %v", pair)

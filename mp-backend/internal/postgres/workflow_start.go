@@ -110,32 +110,12 @@ func (t *recordTx) beginProcess(d process, f workflows.Frame, in launch) (workfl
 	return workflows.Receipt{ID: id, Version: d.Version}, nil
 }
 
-func (t *recordTx) requestPipelineWorkflow(key string, ref records.Ref, from, to string) error {
-	if t.suppressWorkflows || t.workflowDepth >= workflows.MaxDepth {
-		return nil
-	}
+func (t *recordTx) columnProcess(key string) (process, error) {
 	d, err := t.process(key, 0)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && (!d.Trigger.Pipeline || d.Object != ref.Object) {
-		return records.ErrConflict
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !d.Trigger.Pipeline {
+		return process{}, records.ErrConflict
 	}
-	if err != nil {
-		return err
-	}
-	f := d.InitialFrame()
-	if err := d.Parameters.Bind(f, "input", nil); err != nil {
-		return err
-	}
-	f.Put("context.id", "uuid", ref.ID)
-	f.Put("context.from", "text", from)
-	f.Put("context.to", "text", to)
-	if _, err = t.beginProcess(d, f, launch{Cause: "pipeline:" + t.workflowCause, Depth: t.workflowDepth}); err != nil {
-		return err
-	}
-	// The transition is also a record update. Keep the hook's from/to
-	// context when a second condition matches the same journal entry.
-	change := t.trackChange(ref)
-	change.pipelineStarts = append(change.pipelineStarts, key)
-	return nil
+	return d, err
 }
 
 func (r *RecordRepository) StartWorkflow(ctx context.Context, p access.Principal, key, mode string, input workflows.Input, request string) (out workflows.Receipt, err error) {

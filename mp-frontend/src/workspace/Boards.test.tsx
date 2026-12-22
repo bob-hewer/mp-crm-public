@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -43,9 +44,16 @@ function mount(View: typeof Board, handler: (body: object) => unknown, extra: Pa
   const fetcher = vi.fn(async (_: string, init: RequestInit) => Response.json(await handler(JSON.parse(String(init.body)))))
   vi.stubGlobal('fetch', fetcher)
   const open = vi.fn()
+  function InteractiveBoard() {
+    const [options, setOptions] = useState(extra.options)
+    return <View {...props} open={open} {...extra} options={options} updateSettings={extra.updateSettings && (patch => {
+      extra.updateSettings?.(patch)
+      setOptions(current => ({ ...current, ...patch }))
+    })} />
+  }
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <PreferencesContext.Provider value={{ ...resolvePreferences(), timeZone: 'Asia/Colombo' }}>
-      <View {...props} open={open} {...extra} />
+      <InteractiveBoard />
     </PreferencesContext.Provider>
   </QueryClientProvider></I18nProvider>)
   return { fetcher, open }
@@ -57,7 +65,8 @@ it('inherits board defaults and creates a draft only from an active allowed colu
     kanbanTotalField: 'name', kanbanTotalOperation: 'count' as const }
   const { fetcher } = mount(Board, body => 'kind' in body ? { scope, groups: [] } :
     { scope, columns: [{ items: [], total: 0 }, { items: [], total: 0 }, { items: [], total: 0 }] },
-  { schema: { ...schema, views }, item: { object: schema.object, navigation: true, actions: ['read', 'create'] }, createInLane })
+  { schema: { ...schema, views }, options: { boardTotal: undefined },
+    item: { object: schema.object, navigation: true, actions: ['read', 'create'] }, createInLane })
   fireEvent.click(await screen.findByRole('button', { name: 'New record · New' }))
   expect(createInLane).toHaveBeenCalledWith({ phase: 'new' })
   expect(screen.getByRole('button', { name: 'New record · Done' })).toBeDisabled()
@@ -122,8 +131,9 @@ it('clears field-specific settings when choosing an extensible catalog and saves
   await user.keyboard('{Escape}')
   await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
   expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
-    groupBy: 'channel', hidden: [], laneOrder: [], createInOptions: ['Online'],
+    groupBy: 'channel', hidden: [], laneOrder: [], createInOptions: [],
   }))
+  expect(updateSettings).toHaveBeenLastCalledWith({ groupBy: 'channel', createInOptions: ['Online'] })
   expect(updateSettings.mock.calls[0][0]).not.toHaveProperty('extra')
 })
 
@@ -305,7 +315,9 @@ it('orders lanes by stable key and requests one precise total for all matching r
   { schema: model, options: { ...options, laneOrder: ['deleted', 'done', null, 'done'] } })
   expect(await screen.findByRole('region', { name: 'New' })).toHaveTextContent('Acme')
   await screen.findByText(/9,007,199,254,740,993.25 EUR/)
-  expect(screen.getByRole('region', { name: 'Done' })).toHaveTextContent('Sum · 0 EUR')
+  const empty = within(screen.getByRole('region', { name: 'Done' }))
+  expect(empty.getByText('0 EUR')).toBeVisible()
+  expect(empty.getByText(/· Sum$/)).toBeVisible()
   expect(screen.getAllByRole('region').map(region => region.getAttribute('aria-label'))).toEqual(['Kanban', 'Done', 'No value', 'New'])
   const calls = fetcher.mock.calls.map(([, request]) => JSON.parse(String(request.body)))
   expect(calls).toHaveLength(2)
@@ -342,12 +354,13 @@ it.each([true, false])('keeps the catalog marker on a neutral pipeline with colo
     { schema: model, fixedPipeline: true, options: { groupBy: 'phase', boardPipeline: '', colorColumns: columns } })
   const lane = await screen.findByRole('region', { name: 'New' })
   const [shown, suppressed] = within(lane).getAllByRole('article')
-  expect(shown).toHaveTextContent('New')
+  expect(shown).toHaveTextContent('Acme')
+  expect(shown).not.toHaveTextContent('New')
   expect(shown).not.toHaveTextContent(id.slice(0, 8))
   expect(shown).not.toHaveAttribute('style')
   expect(suppressed).not.toHaveTextContent('New')
   expect(suppressed.querySelector('.tag-frame')).toBeNull()
-  expect(lane.style.borderTopColor).toBe('#FBEAAC')
+  expect(lane.querySelector<HTMLElement>('[data-heading-fill]')?.style.backgroundColor).toBe('#FBEAAC')
   expect(lane.style.backgroundColor).toBe('')
   expect(within(lane).queryByRole('button', { name: 'Column color · New' })).toBeNull()
   const heading = within(lane).getByRole('heading', { name: 'New' })
@@ -355,7 +368,7 @@ it.each([true, false])('keeps the catalog marker on a neutral pipeline with colo
   expect(JSON.parse(String(fetcher.mock.calls[0][1].body)).query.fields).toEqual(['name', 'phase'])
 })
 
-it('leaves non-stage columns neutral when their colors are disabled, even with a saved lane override', async () => {
+it('uses catalog colors even with disabled legacy colors and a saved lane override', async () => {
   const phase = { ...schema.fields.phase, settings: { options: [{ key: 'new', label: 'New', color: '#19355A' }] } }
   mount(Board, () => ({ scope, boardVersion: 1, columns: [{ items: [row], total: 1 }] }),
     { schema: { ...schema, fields: { ...schema.fields, phase } }, options: publishedViewSettings.parse({ tabs: { board: {
@@ -364,8 +377,8 @@ it('leaves non-stage columns neutral when their colors are disabled, even with a
     } } }).tabs?.board })
   const lane = await screen.findByRole('region', { name: 'New' })
   expect(lane.style.borderTopColor).toBe('')
-  expect(lane.style.getPropertyValue('--color-record-lane')).toBe('')
-  expect(within(lane).getByRole('article')).toHaveTextContent('New')
+  expect(lane.querySelector<HTMLElement>('[data-lane-color]')?.style.backgroundColor).toBe('#19355A')
+  expect(within(lane).getByRole('article')).not.toHaveTextContent('New')
 })
 
 it('reorders only visible columns and retains hidden keys when moving a heading', async () => {
@@ -401,7 +414,9 @@ it('preserves the original catalog when coloring a string option and refuses pro
 it('moves ordinary cards by version and only commits a pipeline transition after permission and preview', async () => {
   const state = { modelRevision: 'v1', version: 3, field: 'phase', stage: 'new', kind: 'start',
     transitions: [{ from: 'new', to: 'done', kind: 'complete' }], history: [] }
-  const calls = vi.fn(async (url: string, _: RequestInit) => Response.json(url.endsWith('/pipeline') ? state : row))
+  const final = { ...row, values: { ...row.values, phase: 'done', name: 'Prepared' } }
+  const calls = vi.fn(async (url: string, _: RequestInit) =>
+    Response.json(url.endsWith('/pipeline') ? state : url.endsWith('/transition-preview') ? final : row))
   vi.stubGlobal('fetch', calls)
   await moveCard(props, row, 'phase', 'done')
   expect(calls.mock.calls[0][0]).toBe('/api/web/presentation/kanban/move')
@@ -409,7 +424,9 @@ it('moves ordinary cards by version and only commits a pipeline transition after
   const pipeline = { ...props, schema: { ...schema, fields: { ...schema.fields, phase: { ...schema.fields.phase, update: false } } } }
   await expect(moveCard(pipeline, row, 'phase', 'lost')).rejects.toMatchObject({ status: 403 })
   expect(calls).toHaveBeenCalledTimes(2)
-  await moveCard(pipeline, row, 'phase', 'done')
+  const validated = vi.fn()
+  await moveCard(pipeline, row, 'phase', 'done', undefined, undefined, validated)
+  expect(validated).toHaveBeenCalledWith(final)
   const [get, preview, move] = calls.mock.calls.slice(-3)
   expect(get[0]).toBe('/api/web/records/Deal/' + id + '/pipeline')
   expect(preview[0]).toMatch(/\/transition-preview$/)
@@ -417,6 +434,32 @@ it('moves ordinary cards by version and only commits a pipeline transition after
   expect(move[1].body).toBe(preview[1].body)
   expect(move[1].headers).toHaveProperty('Idempotency-Key')
   expect(preview[1].headers).not.toHaveProperty('Idempotency-Key')
+})
+
+it('previews a column change and sends only the missing values with the original anchor', async () => {
+  const result = { ...row, version: 4, values: { ...row.values, phase: 'done', amount: 0 } }
+  const model = { ...schema, kanban: { manage: false, entryConditions: false, exitConditions: false, entryRequired: true },
+    fields: { ...schema.fields, amount: { ...common, type: 'integer', attributes: [{ ...attribute, key: 'amount', kind: 'integer' }] } } }
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/validate')) {
+      const { values } = JSON.parse(String(init.body))
+      const missing = { object: 'Deal', id, code: 'required', field: 'amount' }
+      return values.amount === 0 ? Response.json({ schemaRevision: 'v1', version: 3,
+        preview: [{ object: 'Deal', id, values: { score: 42 } }] }) :
+        Response.json({ error: 'INVALID_RECORD', issues: [missing, missing] }, { status: 400 })
+    }
+    return Response.json(init.method === 'GET' ? row : result)
+  })
+  vi.stubGlobal('fetch', calls)
+  const position = { boardVersion: 7, before: '98f585b1-f172-4d4a-8678-5aae34108f96' }
+  const validated = vi.fn()
+  const change = (values?: { amount: number }) => moveCard({ ...props, schema: model }, row, 'phase', 'done', position, values, validated)
+  expect(await change()).toMatchObject({ required: ['amount'] })
+  expect(calls.mock.calls.some(([url]) => url.endsWith('/move'))).toBe(false)
+  expect(await change({ amount: 0 })).toEqual(result)
+  expect(validated).toHaveBeenCalledWith({ ...row, values: { ...row.values, phase: 'done', amount: 0, score: 42 } })
+  expect(JSON.parse(String(calls.mock.calls.at(-1)?.[1].body))).toEqual({ object: 'Deal', id, version: 3, groupBy: 'phase',
+    value: 'done', values: { amount: 0 }, position })
 })
 
 it('projects sort inputs for optimistic drops without adding them to card details', async () => {
@@ -466,17 +509,23 @@ it('scopes a manual board to the default pipeline, including older records witho
 })
 
 it('loads required transition values from the full record, previews and commits the transition with its position', async () => {
-  const edge = { from: 'new', to: 'done', kind: 'complete', required: ['name'] }
+  const edge = { from: 'new', to: 'done', kind: 'complete', required: ['name', 'reason'] }
   const state = { modelRevision: 'v1', version: 3, field: 'phase', stage: 'new', kind: 'start', transitions: [edge], history: [] }
-  const calls = vi.fn(async (url: string, _: RequestInit) => Response.json(url.endsWith('/pipeline') ? state : row))
+  const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/transition-preview') && !JSON.parse(String(init.body)).values.reason) {
+      return Response.json({ error: 'INVALID_RECORD', issues: [{ id, field: 'reason', code: 'required' }] }, { status: 400 })
+    }
+    return Response.json(url.endsWith('/pipeline') ? state : row)
+  })
   vi.stubGlobal('fetch', calls)
-  const screen = { ...props, schema: { ...schema, fields: { ...schema.fields, phase: { ...schema.fields.phase, update: false } } } }
+  const screen = { ...props, schema: { ...schema, fields: { ...schema.fields, phase: { ...schema.fields.phase, update: false },
+    reason: { ...schema.fields.name, attributes: [{ ...attribute, key: 'reason' }] } } } }
   const position = { boardVersion: 2 }
   const partial = { ...row, values: { phase: 'new' } }
   const pending = await moveCard(screen, partial, 'phase', 'done', position)
-  expect(pending).toMatchObject({ edge, detail: { ...row, object: 'Deal' } })
-  expect(calls.mock.calls.every(([, options]) => options.method === 'GET')).toBe(true)
-  const values = { name: 'Final' }
+  expect(pending).toMatchObject({ required: ['reason'], detail: { ...row, object: 'Deal' } })
+  expect(calls.mock.calls.every(([, options]) => !Object.hasOwn(options.headers ?? {}, 'Idempotency-Key'))).toBe(true)
+  const values = { reason: 'Final' }
   await moveCard(screen, partial, 'phase', 'done', position, values)
   const [preview, commit] = calls.mock.calls.slice(-2)
   expect(preview[0]).toMatch(/\/transition-preview$/)

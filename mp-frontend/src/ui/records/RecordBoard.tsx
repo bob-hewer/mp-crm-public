@@ -17,7 +17,8 @@ export type BoardColumn<T> = {
   collapsed?: ReactNode
   quickEntry?: ReactNode
   heading: ReactNode
-  summary?: ReactNode
+  actions?: ReactNode
+  aggregate?: { label: string; value: string }
   total?: number
   /** Supply while a continuation is available. Omit during a request or after an error. */
   onEndReached?: () => void
@@ -33,7 +34,7 @@ type BoardProps<T> = {
   readOnly?: boolean
   canMove?: (record: T) => boolean
   onMoveColumn?: (from: number, to: number) => void
-  automaticIndex?: (record: T, column: BoardColumn<T>) => number
+  automaticIndex?: (record: T, column: BoardColumn<T>) => number | undefined
   pending?: boolean
   rowId: (record: T) => string
   moveLabel: (record: T) => string
@@ -100,6 +101,13 @@ function Cards<T>({ records, column, slots, dragged, step, rowId, moveLabel, chi
   </div>
 }
 
+const neutral = 'var(--color-slate-500)'
+
+export function BoardColorDot({ color = neutral }: { color?: string }) {
+  return <span data-lane-color="" aria-hidden className="size-2.5 shrink-0 rounded-full ring ring-outline"
+    style={{ backgroundColor: color }} />
+}
+
 function Lane<T>({ column, isDropTarget, children, width, index, move }: {
   index: number
   move?: (from: number, to: number) => void
@@ -113,37 +121,49 @@ function Lane<T>({ column, isDropTarget, children, width, index, move }: {
   const surface = useRef<HTMLElement>(null)
   useImperativeHandle(column.dropRef, () => surface.current!, [])
   useImperativeHandle(move ? drag.ref : undefined, () => surface.current!, [])
-  if (column.collapsed) return <section ref={surface} aria-label={column.label} className="flex w-10 shrink-0 rounded-lg bg-elevated">
+  if (column.collapsed) return <section ref={surface} aria-label={column.label}
+    className="flex w-10 shrink-0 rounded-lg bg-elevated inset-ring inset-ring-divider/45">
     {column.collapsed}
   </section>
+  const { aggregate, color = neutral } = column
   return (
     <section ref={surface} data-column={column.id} aria-label={column.label}
-      style={{ ...width && { width, minWidth: width, flex: 'none' },
-        ...column.color && { borderTop: '3px solid ' + column.color } }}
-      className={`flex min-h-0 w-72 min-w-72 flex-1 flex-col overflow-clip rounded-lg p-2 ${colorTransition}
+      style={{ width: width ?? 300 }}
+      className={`flex min-h-0 shrink-0 flex-col overflow-clip rounded-lg p-2 inset-ring inset-ring-divider/45 ${colorTransition}
         data-dnd-dragging:shadow-xl data-dnd-dragging:ring-2 data-dnd-dragging:ring-record-selection ${isDropTarget
-        ? 'bg-record-selection/10 inset-ring inset-ring-record-selection/50' : 'bg-elevated'}`}>
-      <header role="group" aria-label={column.label}
-        className="relative -mx-2 -mt-2 mb-1 flex flex-wrap items-center gap-1.5 rounded-t-lg px-3 pt-3 pb-2">
-        {/* During drop animation dnd-kit retains the lane element. Keep its
-            activator mounted so aria-disabled never lands on the lane. */}
-        <button ref={drag.handleRef} type="button" aria-label={column.label} hidden={!move}
-          data-board-handle={move ? '' : undefined} aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight"
-          className="absolute inset-0 touch-none cursor-grab rounded-t-lg focus-visible:outline-record-selection active:cursor-grabbing"
-          onKeyDown={event => {
-            if (!move || !event.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
-            event.preventDefault()
-            move(index, index + (event.key === 'ArrowLeft' ? -1 : 1))
-          }} />
-        <h2 aria-label={column.label} className={`flex min-w-0 max-w-full items-center gap-2 wrap-anywhere ${textClasses('h6')}`}>
-          {column.colorPicker ? <span className="relative flex">{column.colorPicker}</span> : column.color && <span data-lane-color="" aria-hidden className="size-2.5 shrink-0 rounded-full ring ring-outline"
-            style={{ backgroundColor: column.color }} />}
-          {column.heading}
-        </h2>
-        <span className={`text-muted ${textClasses('numbers', 'sm')}`}>{column.total ?? column.records.length}</span>
-        <span className={`relative ms-auto text-muted ${textClasses('numbers', 'sm')}`}>{column.summary}</span>
+        ? 'bg-record-selection/10 inset-ring-record-selection/50' : 'bg-elevated'}`}>
+      <header role="group" aria-label={column.label} className="relative isolate -mx-2 -mt-2 mb-2 shrink-0 rounded-lg
+        shadow-[0_4px_8px_-4px_light-dark(rgb(0_0_0/15%),rgb(0_0_0/25%))]
+        after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-divider/65">
+        <div className="relative isolate overflow-clip rounded-t-lg last:rounded-b-lg">
+          {/* During drop animation dnd-kit retains the lane element. Keep its
+              activator mounted so aria-disabled never lands on the lane. */}
+          <button ref={drag.handleRef} type="button" aria-label={column.label} title={column.label} hidden={!move}
+            data-board-handle={move ? '' : undefined} aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight"
+            className="absolute inset-0 z-10 touch-none cursor-grab rounded-lg focus-visible:-outline-offset-2 focus-visible:outline-record-selection"
+            onKeyDown={event => {
+              if (!move || !event.shiftKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+              event.preventDefault()
+              move(index, index + (event.key === 'ArrowLeft' ? -1 : 1))
+            }} />
+          <div className="relative flex min-h-9.5 items-center gap-1.5 px-3 py-1.75">
+            <span data-heading-fill="" aria-hidden className="pointer-events-none absolute inset-0 -z-10 opacity-13"
+              style={{ backgroundColor: color }} />
+            <h2 aria-label={column.label} className={`flex min-w-0 items-center gap-2 ${textClasses('h6')}`}>
+              {column.colorPicker ? <span className="relative z-20 flex shrink-0">{column.colorPicker}</span> :
+                <BoardColorDot color={color} />}
+              <span className="truncate" title={column.label}>{column.heading}</span>
+            </h2>
+            <span className={`shrink-0 text-muted ${textClasses('numbers', 'sm')}`}>{column.total ?? column.records.length}</span>
+            <span className="relative z-20 ms-auto flex min-h-6 shrink-0 items-center gap-1 text-muted">{column.actions}</span>
+          </div>
+          {aggregate && <div className={`flex min-h-7.5 items-center justify-between gap-2 bg-surface px-3 ${textClasses('numbers', 'sm')}`}>
+            <span className="truncate text-muted" title={aggregate.label}>{aggregate.label}</span>
+            <span className="max-w-[70%] shrink-0 text-end font-medium wrap-anywhere">{aggregate.value}</span>
+          </div>}
+        </div>
+        {column.quickEntry}
       </header>
-      {column.quickEntry}
       {children}
       {column.footer}
     </section>
@@ -161,7 +181,7 @@ export function RecordBoard<T>({ columns, label, onMove, rowId, moveLabel, empty
     <SortableRecords<T, BoardColumn<T>> label={label} columns={columns} boardSlots={slots} onMove={onMove}
       onMoveColumn={move} rowId={rowId} automaticIndex={automaticIndex}
       className="record-board flex h-full min-h-0 w-full min-w-0 gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain"
-      preview={(record, keyboard) => keyboard ? null : <div className="rounded-lg shadow-lg ring ring-record-selection">{children(record)}</div>}>
+      preview={(record, keyboard) => keyboard ? null : <div data-board-preview="" className="rounded-lg shadow-lg ring ring-record-selection">{children(record)}</div>}>
       {(column, records, active, step, dragged) => (
         <Lane key={column.id} column={column} index={columns.indexOf(column)} move={column.fixed ? undefined : move}
           isDropTarget={active} width={columnWidth}>

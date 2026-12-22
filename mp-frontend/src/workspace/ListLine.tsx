@@ -32,20 +32,17 @@ type Props = Pick<ComponentProps<typeof RecordLine>, 'layout' | 'title' | 'onOpe
   onTagsSaved?: () => void
 }
 
-function ListTags({ schema, name, row, dark, access, csrfToken, onTagsSaved }: Pick<Props, 'row' | 'dark' | 'csrfToken' | 'access' | 'onTagsSaved'> & {
+export function CompactTags({ schema, name, row, dark, access, csrfToken }: Pick<Props, 'row' | 'dark' | 'csrfToken' | 'access'> & {
   schema: Schema
   name: string
 }) {
-  const { t, i18n } = useLabels(dark)
+  const { i18n } = useLabels(dark)
   const checking = access === 'checking'
   const editable = useCardDisplay([schema.object, schema.revision, row.id], checking ? undefined : access === 'granted', checking)
   return <div data-list-tags="" inert={checking} className="w-full min-w-0 [&_[data-field-type]]:flex [&_[data-field-type]]:items-center [&_[data-field-controls]]:min-w-0">
     <FieldSet locale={i18n.locale} usage="card" layout="tile">
-      <RecordFields object={schema.object} csrfToken={csrfToken} snapshot={row} access={access}
-        error={t('error')} conflict={t('conflict')} onSaved={onTagsSaved}>
-        {current => <RecordInput row={{ ...current, object: schema.object }} field={schema.fields[name]} name={name}
-          dark={dark} csrfToken={csrfToken} mode="saved" cardTags="compact" hideLabel allowAdd={!!editable} />}
-      </RecordFields>
+      <RecordInput row={{ ...row, object: schema.object }} field={schema.fields[name]} name={name}
+        dark={dark} csrfToken={csrfToken} mode="saved" cardTags="compact" hideLabel allowAdd={!!editable} />
     </FieldSet>
   </div>
 }
@@ -90,7 +87,7 @@ export function useListGrouping(dark: boolean, schema: Schema | undefined,
 }
 
 export function ListLine({ row, dark, schema, fields, image, csrfToken, access, onTagsSaved, ...line }: Props) {
-  const { i18n } = useLabels(dark)
+  const { i18n, t } = useLabels(dark)
   const display = useFieldDisplay()
   const { timeZone } = useContext(PreferencesContext)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
@@ -134,14 +131,18 @@ export function ListLine({ row, dark, schema, fields, image, csrfToken, access, 
       </span>
     } />
   }
-  const showTags = line.layout === 'twoLines' && model.detail === model.tags
+  const tags = model.tags
+  const showTags = line.layout === 'twoLines' && model.detail === tags
   const thumbnail = image && fields?.image && fields.image !== 'none' && visible(image.field)
     ? recordAvatar(line.title, row[image.mode]) : undefined
   return <RecordLine {...line} workspace status={content(model.status, true)} endBadge={model.endBadge && content(model.endBadge, true)}
     icon={thumbnail && <ControlAvatar avatar={thumbnail}
       className={`size-[36px] text-(color:--shell-avatar) ${fields?.image === 'cover' ? 'rounded-md!' : ''}`} />}
     detail={!showTags && line.layout === 'twoLines' && content(model.detail)}
-    tags={showTags && schema && model.tags && visible(model.tags) && Object.hasOwn(row.values, model.tags) &&
-      <ListTags schema={schema} row={row} name={model.tags} dark={dark} csrfToken={csrfToken} access={access} onTagsSaved={onTagsSaved} />}
+    tags={showTags && schema && tags && visible(tags) && Object.hasOwn(row.values, tags) &&
+      <RecordFields object={schema.object} csrfToken={csrfToken} snapshot={row} access={access}
+        error={t('error')} conflict={t('conflict')} onSaved={onTagsSaved}>
+        {current => <CompactTags schema={schema} row={current} name={tags} dark={dark} csrfToken={csrfToken} access={access} />}
+      </RecordFields>}
     topRight={model.top.map(key => content(key))} bottomRight={line.layout === 'twoLines' ? model.bottom.map(key => content(key)) : undefined} />
 }

@@ -63,7 +63,13 @@ var structuredSettings = func() map[string]SettingShape {
 	translation := objectShape(members{"label": caption, "pluralLabel": caption, "fields": {Kind: "map", Values: &caption}})
 	minID, maxID := int64(1), MaxIndexGroupID
 	return map[string]SettingShape{
-		"pipeline":     pipelineShape(),
+		"pipeline": pipelineShape(),
+		"kanbanColumns": arrayShape(objectShape(members{
+			"required": arrayShape(nonempty, 1, 200), "exitRequired": arrayShape(nonempty, 1, 200),
+			"disabledTargets":  arrayShape(nonempty, 1, 1000),
+			"entryAutomations": columnAutomations(), "exitAutomations": columnAutomations(),
+			"field": nonempty, "key": nonempty, "entry": arrayShape(condition, 1, 100), "exit": arrayShape(condition, 1, 100),
+		}, "field", "key"), 0, 10000),
 		"translations": objectShape(members{"ru": translation, "en": translation}),
 		"indexes": objectShape(members{
 			"fields": keyedArrayShape(objectShape(members{"field": nonempty, "unique": boolean, "dedup": boolean}, "field"), 0, 0, "field"),

@@ -55,14 +55,25 @@ test('loads the visible month, uses a source continuation and starts a fresh ran
   await page.goto('/crm/Task')
   await page.getByRole('tab', { name: 'Calendar', exact: true }).click({ timeout: 8000 })
   await expect(page.getByText('Session', { exact: true })).toBeVisible()
-  const bar = page.locator('[data-shell=views]')
+  const bar = page.locator('[data-shell=filters]')
   await expect(bar.getByRole('heading', { level: 2 })).not.toBeEmpty()
   await expect(bar.getByRole('combobox', { name: 'Calendar range' })).toHaveText('Month', { useInnerText: true })
   await expect(bar.getByRole('combobox', { name: 'Calendar view' })).toHaveText('By day', { useInnerText: true })
   await expect(bar.getByRole('button', { name: 'Today', exact: true })).toHaveCount(1)
   await page.getByRole('button', { name: 'Load more events' }).click()
   await expect(page.getByText('Continuation', { exact: true })).toBeVisible()
-  await bar.getByRole('button', { name: 'Next month' }).click()
+  const filters = bar.getByRole('group', { name: 'Filters and search' })
+  const next = bar.getByRole('button', { name: 'Next month' })
+  const tools = (await filters.boundingBox())!
+  const control = (await next.boundingBox())!
+  expect(tools.y + tools.height / 2).toBeCloseTo(control.y + control.height / 2, 0)
+  await page.setViewportSize({ width: 360, height: 780 })
+  await filters.getByRole('button', { name: 'Search' }).press('Enter')
+  await expect(filters.getByRole('textbox')).toBeFocused()
+  await expect(filters).toBeInViewport({ ratio: 1 })
+  await expect(next).toBeInViewport({ ratio: 1 })
+  expect(await bar.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+  await next.press('Enter')
   await expect.poll(() => calls.at(-1)?.from).not.toBe(calls[0].from)
   await expect(page.getByText('Continuation', { exact: true })).toHaveCount(0)
 })
@@ -289,7 +300,7 @@ test('a saved calendar keeps its filter, point mapping, period and option colors
   await expect(page.getByRole('button', { name: 'Planning', exact: true })).toHaveCount(0)
   await expect(tab).toHaveAttribute('aria-selected', 'true')
   await menu.click()
-  await page.getByRole('menuitem', { name: 'View settings' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
   const form = page.getByRole('dialog', { name: 'Calendar settings' })
   for (const [label, value] of [['Default view', 'Week'], ['End field', 'No end'], ['Event color field', 'Stage']]) {
     await form.getByRole('combobox', { name: label }).click()
@@ -351,7 +362,7 @@ test('an object calendar keeps its month through a side card and a cancelled cre
   const next = page.waitForResponse('**/api/web/presentation/calendar')
   await page.getByRole('button', { name: 'Next month' }).click()
   await next
-  const heading = page.locator('[data-shell=views]').getByRole('heading', { level: 2 })
+  const heading = page.locator('[data-shell=filters]').getByRole('heading', { level: 2 })
   const month = await heading.innerText()
   for (const draft of [false, true]) {
     await (draft ? page.getByRole('button', { name: 'New record', exact: true }) : event).click()
@@ -975,4 +986,41 @@ test('a calendar click in a named list sets its placement, duration and all-day 
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page).toHaveURL(path)
   await expect(page.getByRole('tab', { name: 'Calendar', exact: true })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('calendar settings keep the record filter across a reload and a temporary search', async ({ page }) => {
+  const filter = { field: 'name', op: 'eq', value: 'Studio' }
+  let saved: object | undefined
+  let selection: object | undefined
+  await page.route('**/api/web/records/Task/views', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      items: saved ? [saved] : [], preferences: { version: 1, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
+    } })
+    expect(route.request().postDataJSON()).toEqual({ builtin: 'calendar', name: 'Calendar', scope: 'personal', filter })
+    saved = { ...route.request().postDataJSON(), id, version: 1, editable: true }
+    return route.fulfill({ status: 201, json: saved })
+  })
+  await page.route('**/api/web/presentation/calendar', route => {
+    selection = route.request().postDataJSON().sources[0].query
+    return route.fulfill({ json: { scope, items: [], sources: [{}] } })
+  })
+  await page.goto('/crm/Task')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Calendar settings' })
+  await settings.getByRole('button', { name: 'View filter' }).click()
+  const dialog = page.getByRole('dialog', { name: 'View filter' })
+  await dialog.getByRole('combobox', { name: 'Value', exact: true }).fill(filter.value)
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await settings.getByRole('button', { name: 'Cancel' }).click()
+  const tools = page.locator('[data-shell=filters]')
+  await tools.getByRole('button', { name: 'Search' }).click()
+  await tools.getByRole('textbox').fill('Stu')
+  await expect.poll(() => selection).toMatchObject({ filter, search: 'Stu' })
+  await tools.getByRole('textbox').fill('')
+  selection = undefined
+  await page.reload()
+  await expect.poll(() => selection).toMatchObject({ filter })
+  expect(selection).not.toHaveProperty('search')
 })

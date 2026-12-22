@@ -28,6 +28,8 @@ Both `POST /kanban` and `POST /kanban/move` require a filterable single-select `
 {"object":"Deal","groupBy":"phase","columns":[{"value":"new"},{"value":"done"},{"value":null}],"query":{"fields":["name","rank"],"sort":[{"field":"rank"}],"limit":10}}
 ```
 
+The [board reader](../../mp-backend/internal/postgres/presentation.go) evaluates live field rules on every page. The response supplies `ruleStates` for the projected fields so [cards](RECORD_VIEWS.md#kanban) can honor visibility and editability. Rule inputs remain internal unless independently selected. Writes still undergo the regular record permission and rule checks.
+
 Automatic order uses the ordinary query sort and ID tie-breaker. For an ordinary group use `POST /kanban/move` with the object, record ID, record version, grouping field and destination value. The optional pair `orderField` and `order` updates a business attribute with the move. For a pipeline stage use the card's [transition preview and transition](GO_PIPELINES.md#read-and-transition-a-card). The record writer rejects ordinary changes to a pipeline stage.
 
 For manual order send `manual: true` to `POST /kanban` and omit `query.sort`. The response adds a positive `boardVersion`. The [board store](../../mp-backend/internal/postgres/board_order.go) shares a revision and record positions across views of one object grouped by the same field. A position applies only in its recorded column. Unpositioned records follow positioned records, with UUIDs breaking ties. The cursor includes the order mode and revision in its fingerprint and carries only the last readable card ID as its position. On continuation the server looks up that card's rank under the same query and current authorization. This extra lookup keeps private positions off the wire and prevents a skipped card if a preceding row leaves the selection. If the boundary card disappears, restart from the first page.
@@ -44,11 +46,74 @@ Send a manual drop to `POST /kanban/move` with `position` and without `orderFiel
 
 Specify at most one readable neighbor in the destination using `before` or `after`. The absence of a neighbor appends at the end. A drop after the last loaded card uses `after` even if further pages exist. The server verifies the record and board versions and update access to the grouping field. It computes the order over the complete active destination column, retaining the relative order of hidden and unloaded cards. This costs a column scan and sort on a drop. Only changed position rows are written. A same-column move advances the board revision without editing any business fields or creating a new stage visit.
 
-On a manual `Task` board grouped by `status`, [preview the task change](GO_TASKS.md#preview-and-commit) before moving between columns. To save a completion result with the drop, include the same nonblank text as top-level `taskOutcome` in `POST /kanban/move` with `value` set to `completed` and the original `position`. This optional field is invalid on pure reorders, pipeline moves and all other destinations. The task writer rechecks field access and the task graph in the transaction that places the card.
+On a manual `Task` board grouped by `status`, [preview the task change](GO_TASKS.md#preview-and-commit) before moving between columns. To save a completion result with the drop, include the same nonblank text as top-level `taskOutcome` in `POST /kanban/move` with `value` set to `completed` and the original `position`. This optional field is invalid on pure reorders, pipeline moves and all other destinations. If a reservation conflict requires confirmation, carry the previewed `bookingBacklog: true` or `rebook` decision at the top level of that manual status move. The two are mutually exclusive and rebooking requires `values.assigneeId`. The task writer rechecks field access and the task graph in the transaction that places the card.
 
 A cross-column move and its positions share a serializable transaction and an idempotency receipt. For a stage change preview the ordinary transition first, then include its `modelRevision` and `values` together inside `position`. The destination stage comes from `value`. The same transition writer rechecks permissions, required fields and capacity. A stale board, failed record command or invalid neighbor rolls back both the move and its effects. The [React board](RECORD_VIEWS.md) refreshes after a successful move. An independent open board observes a pure reorder on its periodic refresh.
 
 A board can add one field reduction per column to the server's row counts. The client resolves the logical field against the reader's schema and requests one grouped analytics dataset for the same search and filter. This avoids separate requests per lane and keeps totals independent of pagination. The two requests share journal subscriptions but can observe different commits. A mismatched access revision or failed reduction suppresses the totals and offers a retry. An empty column has zero sum and count. A missing result for a populated column stays blank.
+
+### Column conditions
+
+A browser `required` issue with `params.canSupply: true` confirms that the column writer checked input access in the proposed state. Use that state for the indicated field of the matching record in the transition dialog, even if the field is hidden on the original card. Keep the schema and action restrictions. A plain required issue grants no override. Every submission rechecks access.
+
+The [record writer](../../mp-backend/internal/postgres/kanban_conditions.go) owns entry, exit and direction checks. A view can display a value, hide it or change its order. The checks belong to the underlying state and run once per changed field regardless of open tabs. The [shared editor](../../mp-frontend/src/workspace/ColumnRules.tsx) uses the existing [dynamic conditions](FIELD_VALUES_GO.md#dynamic-rules) for three kinds of source.
+
+| Source | Owner and identity | Editing contract |
+| --- | --- | --- |
+| Single-select field | `settings.kanbanColumns` on the object, unique by `field` and option `key` | After preview the administrator [publishes](../../mp-frontend/src/workspace/column-publication.ts) the complete authored object or the factory object’s editable override at the observed revision. Option edits require separate catalog rights and can accompany that publication. Other fields using the catalog keep their own conditions. |
+| [Pipeline](GO_PIPELINES.md) | The selected graph’s stage | Use the existing `entry` and `exit` properties. The pipeline owns its stage field exclusively. |
+| [Named task column](GO_TASKS.md#task-board-columns) | A TaskStage record, keyed by its ID | Administrator-only `columnRules` on browser create, versioned update and single-record read. Conditions bind to Task fields. The [store](../../mp-backend/internal/postgres/task_column_rules.go) shares the stage transaction and permanent deletion. It belongs to full installation backups. Configuration-only exchanges exclude system records. |
+
+For installations that predate the task column rule store, the [read-only catalog check](GO_METADATA.md#physical-storage-and-publication) reports a pending migration even when the catalog digest is unchanged. The migration adds an empty store and preserves existing columns and versions. A missing or replaced store after registration requires recovery.
+
+A field example checks for partial payment before leaving a column.
+
+```json
+{"kanbanColumns":[{"field":"status","key":"waiting","exit":[{"field":"balance","op":"lt","value":{"field":"amount"}}]}]}
+```
+
+The [compiler](../../mp-backend/internal/core/expressions/columns.go) binds enabled conditions to the same candidate and permissions as dynamic field rules. A newly created record enters its initial column. On change, the writer checks exit from the previous value, any [pipeline transition rules](GO_PIPELINES.md#transition-rules) and entry to the proposed value. Returning to a column checks entry again. A rank change, an unrelated edit or assigning an unchanged value performs neither check. Independent field rules, pipeline routes, required fields, task constraints and capacity still apply. Draft and command previews use the proposed graph. The write repeats the checks in the transaction, including for batch commands, API keys, imports and workflows. A failed check leaves both the record and its position unchanged. An unreadable input denies the operation without disclosing the value.
+
+The browser reads `kanban.entryConditions`, `kanban.exitConditions`, `kanban.transitions` and `kanban.manage` from the editor schema. The [installation switches](../../mp-backend/README.md#environment-variables) are independent and participate in the editor cache tag. A disabled direction has no editor and no runtime predicate. Task reads fetch only enabled properties, and stage updates omit untouched properties. An empty array clears a submitted direction. Metadata publication still validates the complete authored document, including saved conditions for a later restart. Preserve those properties when changing unrelated settings. New rule types should extend the same source, capabilities and change detection so previews and writes stay aligned.
+
+### Required fields
+
+Each [column source](#column-conditions) can store `required` for entry and `exitRequired` for exit. Each list accepts up to 200 distinct field keys. The editor exposes the respective controls through `kanban.entryRequired` and `kanban.exitRequired`. The [installation switches](../../mp-backend/README.md#environment-variables) enable entry by default and leave exit disabled. Turning off either switch preserves its settings, removes that control and excludes that list from the runtime checks. The requirements of a pipeline edge, independent field rules and task completion still apply.
+
+The [writer](../../mp-backend/internal/postgres/kanban_conditions.go) checks entry on creation and return, and exit when the actual column changes. A reorder within a column skips both. Preview and commit evaluate the candidate after defaults, placement, transition effects and [before-save processes](GO_WORKFLOWS.md#column-automations). An allowed zero or false counts as present. Missing relations use the proposed membership. A missing field that the caller cannot fill leads to a permission refusal without returning its value.
+
+The browser first previews the proposed change through `POST /api/web/records/{object}/{id}/validate`, [transition preview](GO_PIPELINES.md#read-and-transition-a-card) or the [task plan](GO_TASKS.md#preview-and-commit). It combines missing fields and any missing task outcome in one [dialog](../../mp-frontend/src/workspace/TransitionDialog.tsx). Cancel leaves the card in place. Correctable errors retain the edits. A retry previews the amended command and the writer rechecks access, versions and values in the transaction that moves the card.
+
+On an ordinary board, pass those edits as optional top-level `values` in `POST /api/web/presentation/kanban/move`. Use normal record inputs. Keep the grouping key, any explicit order field and any separately supplied `taskOutcome` outside `values`. Pure reorders and pipeline moves reject top-level edits. A manual pipeline move uses `position.values` with its model revision.
+
+### Related task conditions
+
+For a Task column, **Check task** in the [condition editor](../../mp-frontend/src/workspace/Filter.tsx) applies a group to the current task, its parent or one direct subtask. Choose **Any matching subtask** to require a match or **No matching subtask** to block it. Put all tests for one subtask in the same group. Two separate groups can match different subtasks. In a named list board, the board picker searches the list. In an AND group with a specific board the column picker searches that board.
+
+For example, the following entry condition blocks a parent while a direct subtask is in a particular column of another board in the same list. With no subtasks it passes.
+
+```json
+{"entry":[{"op":"not","args":[{"op":"exists","field":"subtasks","args":[
+  {"op":"and","args":[
+    {"field":"board","op":"has","value":"c306392d-e333-43df-80b9-8dfc6efc76c1"},
+    {"field":"stage","op":"has","value":"b4887e3a-5502-47bf-bf64-939a8d6f697d"}
+  ]}
+]}]}]}
+```
+
+The `exists` operator takes `parentTask` or `subtasks` and exactly one ordinary Task filter. It is available in Task column and pipeline transition conditions. It shares the outer filter's depth and size limits. A parent test requires a parent. Wrapping it in `not` also accepts an absent parent. The [evaluator](../../mp-backend/internal/postgres/task_column_relations.go) checks each member against the whole filter, including its own [effective column](#allowed-transitions). The independent `status` field keeps its actual value. The inferred column stays local to the condition.
+
+The evaluator checks both endpoints of the hierarchy link, every member and all input fields using the caller's access. An incomplete selection or a protected input prevents the move even under negation. The ordinary rule limit of 500 direct links applies. The card preview overlays changes to linked tasks and the writer checks the final graph again within the save transaction. A successful preview cannot authorize a later move after a related task changes. The [task hierarchy and completion checks](GO_TASKS.md#task-relationships) always apply.
+
+### Allowed transitions
+
+The [column menu](../../mp-frontend/src/workspace/ColumnTransitions.tsx) shows a check mark beside each permitted destination. For field and task columns this submenu requires administrator access, an editable source and `MP_KANBAN_TRANS=true`. The setting defaults to `false`. Turning it off keeps the configuration, hides this menu and skips the additional route checks. [Pipeline transitions](GO_PIPELINES.md#capacity-history-and-workflow-requests) use their own graph and remain available independently.
+
+A field column’s `disabledTargets` lists option keys on that field. For example, `{"field":"status","key":"waiting","disabledTargets":["paid"]}` blocks the move from waiting to paid. Omit the list to allow every direction subject to all other constraints. Each direction is independent. The writer rejects a prohibited change with `kanban_transition`. The rule applies equally to a card edit, a board move and an API write. The metadata publisher validates the source and destinations, including while enforcement is suspended. The factory Task object accepts the administrator’s local override for `kanbanColumns` while protecting its status definitions.
+
+For a named task column, `columnRules.disabledTargets` lists distinct UUIDs of other active stages of the same board. A versioned patch can change only this property. [Placement resolution](../../mp-backend/internal/postgres/task_column_changes.go) checks both the old and the proposed column. It uses the explicit stage, or the first stage by source position and ID matching the task outcome when the reference is empty. Open and in-progress tasks use the open outcome. This fallback preserves the stored empty reference and ignores personal column order and visibility. A task without a board has no named column. A status change can therefore cross a named column boundary even when a card or integration supplies only a status. An explicit destination distinguishes stages with the same outcome. Task completion, booking and capacity checks remain in force.
+
+The same three sources accept `entryAutomations` and `exitAutomations`. The [workflow phase contract](GO_WORKFLOWS.md#column-automations) defines their values and execution. The editor reads `kanban.entryAutomations` and `kanban.exitAutomations` independently of the condition switches. Disabled properties stay in the authored settings and the task column store. They do not cause a runtime workflow lookup.
 
 ## Object and global calendars
 
@@ -109,7 +174,7 @@ The React analytics view shows a count for the selection or a bar for each group
 ```
 
 * `metric` returns one group without keys. A table can request totals separately from its row page.
-* `chart` groups by one to four direct scalar attributes. Each group contains `keys` and `values` in request order and a `drilldown` query. Set the desired `fields` and submit that query to the object's table endpoint. It retains the original search and predicate together with the group's exact values, including nulls. More than 200 groups returns 413 to avoid displaying partial totals.
+* `chart` groups by one to four direct scalar attributes. Each group contains `keys` and `values` in request order. Charts scoped by `recordId` or [`membersOf`](#totals-for-a-relation-table) omit the `drilldown` query. When present, set the desired `fields` and submit that query to the object's table endpoint. It retains the original search and predicate together with the group's exact values, including nulls. More than 200 groups returns 413 to avoid displaying partial totals.
 * `records` returns a `records` page, using an explicit field list and the usual row cursor.
 * `activity` returns `activity.items` with time and minimal change events for currently matching active rows. Both `read` and `read_feed` must cover each card. Send the returned `nextBefore` as top-level `before` to continue backwards. Use [card history](GO_HISTORY.md) for authorized values and actor details.
 
@@ -123,7 +188,7 @@ PostgreSQL can inline a projected value at each use. When a virtual input feeds 
 
 For a table inside a saved card, send `membersOf` with both the `records` page and its `metric`. Identify the source card by its object, ID and current version and supply its logical relation field. The dataset's `object` selects one declared target type. When a polymorphic table switches types, restart the selection with the new type's columns and measures.
 
-For an expanded [related-records widget](LAYOUTS.md), `POST /api/web/presentation/kanban` accepts this same `membersOf` on the board. `POST /api/web/presentation/calendar` accepts it on each source independently. The server verifies the source once per board or calendar source and restricts every lane or date range before counting and paging. The cursor includes the membership and, for manual boards, the shared order version. Reordering still affects the target’s shared board. A related board shows the matching counts returned with its lanes. It omits custom grouped totals because that dataset aggregates across the object.
+For an expanded [related-records widget](LAYOUTS.md), `POST /api/web/presentation/kanban` accepts this same `membersOf` on the board. `POST /api/web/presentation/calendar` accepts it on each source independently. The server verifies the source once per board or calendar source and restricts every lane or date range before counting and paging. The cursor includes the membership and, for manual boards, the shared order version. Reordering still affects the target’s shared board. A related board uses the counts returned with its lanes. For a column total send a `chart` dataset with the same `membersOf`, search, filter and grouping field. Each group covers the complete matching membership and omits the ordinary table drilldown. Pipeline history metrics remain outside this contract.
 
 The related calendar uses the ordinary chronological cursor and orders loaded events for display. It cannot switch into the global planning view. Both modes listen for changes while expanded and avoid periodic background reads. A failing membership check never retries with a wider selection.
 

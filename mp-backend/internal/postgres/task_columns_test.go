@@ -1,9 +1,12 @@
 package postgres
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 )
@@ -58,9 +61,32 @@ func TestTaskBoardColumnPages(t *testing.T) {
 			t.Fatal(group, column, page, err)
 		}
 	}
+	// Measuring start must not switch the weekday grouping from the
+	// requested deadline-only projection to the unrequested start date.
+	grouped, err := r.TaskWorkspace(ctx, p, tasks.Query{
+		Scope: "crm", Object: "Deal", BoardID: board.ID, GroupBy: "start", Limit: 1,
+		Fields: []string{"deadline"}, Measure: &presentation.Measure{Op: "min", Field: "start"},
+	})
+	if err != nil || len(grouped.Columns) != 1 || grouped.Columns[0].ID != "undated" ||
+		grouped.Columns[0].Aggregate != "2026-03-09T00:30:00Z" || len(grouped.Items) != 1 || grouped.Items[0].Values["start"] != nil {
+		t.Fatal("the measure must preserve projection and membership", grouped, err)
+	}
 	check("stage", first, 0, 2, draft.ID)
 	check("stage", first, 1, 2, last.ID)
 	check("stage", second, 0, 1, review.ID)
+	// Changing the display order affects the entire column, including
+	// continuations, without overwriting anyone's manual task positions.
+	for offset, want := range []string{last.ID, draft.ID} {
+		page, err := r.TaskWorkspace(ctx, p, tasks.Query{
+			Scope: "crm", Object: "Deal", BoardID: board.ID, GroupBy: "stage", Column: first,
+			Sort: []records.QuerySort{{Field: "name", Desc: true}}, Limit: 1, Offset: offset,
+			Fields: []string{"stage", "status"},
+		})
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != want || page.Items[0].Values["name"] != nil {
+			t.Fatal("sorted stage page", offset, page, err)
+		}
+	}
+	check("stage", first, 0, 2, draft.ID)
 	check("assignee", p.SubjectID, 2, 3, last.ID)
 	check("start", "7", 1, 3, review.ID)
 	check("priority", "option:medium", 1, 3, review.ID)
@@ -72,6 +98,64 @@ func TestTaskBoardColumnPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("stage", first, 1, 3, review.ID)
+}
+
+func TestTaskBoardMeasureVisibility(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Task.json": {Data: []byte(`{"fields":{
+			"cost":{"type":"decimal","settings":{"rules":{"visible":[{"field":"name","op":"eq","value":"Hidden"}]}}}
+		}}`)},
+	})
+	for name, cost := range map[string]string{"A": "1.1", "B": "3", "Hidden": "90"} {
+		fCreate(t, r, p, "Task", map[string]any{"name": name, "cost": cost})
+	}
+	for op, want := range map[string]any{"sum": "4.1", "avg": "2.05", "count": int64(2), "min": "1.1", "max": "3"} {
+		page, err := r.TaskWorkspace(ctx, p, tasks.Query{
+			Scope: "all", GroupBy: "status", Fields: []string{"status"}, Limit: 1,
+			Measure: &presentation.Measure{Op: op, Field: "cost"},
+		})
+		if err != nil || len(page.Columns) != 1 || page.Columns[0].Total != 3 || page.Columns[0].Aggregate != want ||
+			len(page.Items) != 1 || len(page.Items[0].Values) != 1 {
+			t.Fatal("hidden values and rule inputs must stay private", op, page, err)
+		}
+	}
+}
+
+func TestTaskBoardViewFilterTotals(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Task.json": {Data: []byte(`{"fields":{"cost":{"type":"decimal"}}}`)},
+	})
+	for name, cost := range map[string]string{
+		"Release mobile draft": "1", "Release mobile signed": "2", "Release web draft": "4", "Review mobile draft": "8",
+	} {
+		fCreate(t, r, p, "Task", map[string]any{"name": name, "cost": cost})
+	}
+	tab, err := r.CreateView(ctx, p, "Task", records.ViewSpec{
+		Name: "Release", Scope: records.PersonalView, TaskBoard: "task:boards:all", Display: json.RawMessage(`{"mode":"board"}`),
+		Filter: json.RawMessage(`{"field":"name","op":"startsWith","value":"Release"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only one card is loaded. The counter and sum cover every match.
+	check := func(filter json.RawMessage, search string, total int, sum string) {
+		t.Helper()
+		page, err := r.TaskWorkspace(ctx, p, tasks.Query{
+			Scope: "all", GroupBy: "status", Fields: []string{"name", "status"}, Limit: 1,
+			Filter: filter, Search: search, Measure: &presentation.Measure{Op: "sum", Field: "cost"},
+		})
+		if err != nil || len(page.Columns) != 1 || page.Columns[0].Total != total || page.Columns[0].Aggregate != sum ||
+			len(page.Items) != 1 || total == 1 && page.Items[0].Values["name"] != "Release mobile draft" {
+			t.Fatal("task cards, totals and sums must share the selection", page, err)
+		}
+	}
+	combined := json.RawMessage(`{"op":"and","args":[` + string(tab.Filter) + `,{"field":"name","op":"contains","value":"mobile"}]}`)
+	check(tab.Filter, "", 3, "7")
+	check(combined, "", 2, "3")
+	check(combined, "draft", 1, "1")
+	check(tab.Filter, "", 3, "7")
 }
 
 func TestTaskBoardLongColumns(t *testing.T) {

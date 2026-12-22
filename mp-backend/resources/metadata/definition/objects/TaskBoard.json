@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 3,
+  "RevisionVersion": 4,
   "settings": {
     "titleField": "name"
   },
@@ -24,6 +24,13 @@
       }
     },
     "wipLimit": {
+      "type": "integer",
+      "settings": {
+        "min": 1,
+        "max": 2147483647
+      }
+    },
+    "wipLimitPerAssignee": {
       "type": "integer",
       "settings": {
         "min": 1,

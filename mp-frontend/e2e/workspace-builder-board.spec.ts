@@ -20,6 +20,14 @@ async function savedTab(page: Page, name: string) {
   } }))
 }
 
+async function readOnlyPipeline(page: Page) {
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision: candidate, fieldTypes: [], relationTargets: [], objects: [
+      { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true, properties: [] },
+    ],
+  } }))
+}
+
 const object = { object: 'Deal', navigation: true, label: 'Deals', actions: ['read', 'create', 'update'] }
 const fields = Object.fromEntries(['name', 'phase'].map(key => [key, {
   type: key === 'name' ? 'short_text' : 'enum', multiple: false, create: true, update: key === 'name',
@@ -72,6 +80,12 @@ test('smart filters can be saved, starred and sent without replacing the active 
       items, preferences, canCreatePersonal: true, canCreateShared: false,
     } })
     expect(request.method()).toBe('POST')
+    if (request.postDataJSON().builtin) {
+      expect(request.postDataJSON()).toEqual({ name: 'Table', builtin: 'table', scope: 'personal', filter: team.filter })
+      const saved = { ...request.postDataJSON(), id, version: 1, editable: true }
+      items.push(saved)
+      return route.fulfill({ status: 201, json: saved })
+    }
     expect(request.postDataJSON()).toEqual({
       name: 'My favorite', scope: 'personal', smartFilter: true, filter: mine,
     })
@@ -95,7 +109,8 @@ test('smart filters can be saved, starred and sent without replacing the active 
   })
 
   await page.goto('/crm/Deal')
-  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  const filters = page.getByRole('button', { name: 'Filters', exact: true })
+  await filters.click()
   const dialog = (name: string) => page.getByRole('dialog', { name, exact: true })
   const form = dialog('Filter')
   const manager = form.getByRole('region', { name: 'Smart filters' })
@@ -126,7 +141,18 @@ test('smart filters can be saved, starred and sent without replacing the active 
   await expect(form.getByRole('button', { name: 'Cancel' })).toHaveCount(0)
   await form.getByRole('button', { name: 'Close', exact: true }).click()
   const tags = page.getByRole('group', { name: 'Quick filters' })
-  await tags.getByRole('button', { name: 'My favorite', exact: true }).click()
+  const favorite = tags.getByRole('button', { name: 'My favorite', exact: true })
+  await expect(favorite).toHaveAttribute('aria-pressed', 'false')
+  const badge = favorite.locator('..')
+  const size = (await badge.boundingBox())!
+  const trigger = (await filters.boundingBox())!
+  expect(size.y + size.height / 2).toBeCloseTo(trigger.y + trigger.height / 2, 0)
+  expect(await badge.evaluate(node => parseFloat(getComputedStyle(node).borderRadius))).toBeLessThan(size.height / 2)
+  const idle = await badge.evaluate(node => getComputedStyle(node).backgroundColor)
+  await favorite.press('Space')
+  await expect(favorite).toHaveAttribute('aria-pressed', 'true')
+  await expect(badge).not.toHaveCSS('background-color', idle)
+  await expect(badge.locator('svg')).toHaveCount(0)
   await expect.poll(() => filter).toEqual(mine)
   await tags.getByRole('button', { name: 'Team', exact: true }).click()
   await expect.poll(() => filter).toEqual({ op: 'and', args: [mine, team.filter] })
@@ -137,27 +163,36 @@ test('smart filters can be saved, starred and sent without replacing the active 
   await expect(page.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
 
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'View filter' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = dialog('Configure')
+  await settings.getByRole('button', { name: 'View filter' }).click()
   const base = dialog('View filter')
-  const baseFilters = base.getByRole('region', { name: 'Smart filters' })
-  await expect(baseFilters).toHaveCSS('width', '320px')
-  await baseFilters.getByRole('button', { name: 'Team', exact: true }).click()
-  await expect(base.getByRole('combobox', { name: 'Value', exact: true })).toHaveValue('Studio')
-  const written = page.waitForRequest('**/api/web/workspace/preferences')
+  await expect(base.getByRole('region', { name: 'Smart filters' })).toHaveCount(0)
+  await base.getByRole('combobox', { name: 'Value', exact: true }).fill('Studio')
   await base.getByRole('button', { name: 'Apply' }).click()
-  expect((await written).postDataJSON().values['recordViews.Deal']).toEqual({ tabs: { table: { filterId: savedId } } })
+  await expect(settings.getByRole('button', { name: 'View filter' })).toHaveAttribute('aria-pressed', 'true')
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(tags.getByRole('button', { name: 'Team', pressed: true })).toBeVisible()
+  await tags.getByRole('button', { name: 'Team' }).click()
   await tags.getByRole('button', { name: 'My favorite', exact: true }).click()
   await expect.poll(() => filter).toEqual(team.filter)
   await expect(tags.getByRole('button', { name: 'My favorite', pressed: true })).toHaveCount(0)
   await expect(tags.getByRole('button', { name: 'View filter' })).toBeVisible()
+  items.shift()
   filter = undefined
   await page.reload()
   await expect(tags.getByRole('button', { name: 'View filter' })).toBeVisible()
   await expect.poll(() => filter).toEqual(team.filter)
   await tags.getByRole('button', { name: 'View filter' }).click()
   await expect(base.getByRole('combobox', { name: 'Value', exact: true })).toHaveValue('Studio')
-  await baseFilters.getByRole('button', { name: 'No filter', exact: true }).click()
-  await base.getByRole('button', { name: 'Apply' }).click()
+  await page.route('**/api/web/records/Deal/views/' + id, route => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ name: 'Table', scope: 'personal', builtin: 'table', version: 1 })
+    const saved = { ...body, id, version: 2, editable: true }
+    items[1] = saved
+    return route.fulfill({ json: saved })
+  })
+  await base.getByRole('button', { name: 'Clear', exact: true }).click()
   await expect.poll(() => filter).toBeUndefined()
   await expect(tags.getByRole('button', { name: 'View filter' })).toHaveCount(0)
 })
@@ -905,6 +940,7 @@ test('Kanban defaults to a dialog and restores the last loaded card and column',
 test('drags a pipeline card through preview and opens the corresponding analytics group', async ({ page }) => {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   let preview: string | null = null
+  let blocked = true
   await savedTab(page, 'Analytics')
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
@@ -923,6 +959,8 @@ test('drags a pipeline card through preview and opens the corresponding analytic
     if (req.url().endsWith('/transition-preview')) {
       preview = req.postData()
       expect(req.postDataJSON()).toEqual({ modelRevision: candidate, version: 1, to: 'won', values: {} })
+      if (blocked) return route.fulfill({ status: 400, json: { error: 'INVALID_RECORD',
+        issues: [{ object: 'Deal', id, field: 'phase', code: 'pipeline_transition' }] } })
       return route.fulfill({ json: { id, version: 2, values: { ...row.values, phase: 'won' } } })
     }
     expect(req.url()).toMatch(/\/transition$/)
@@ -951,7 +989,27 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await page.goto('/crm/Deal')
   await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
   const won = page.getByRole('region', { name: 'Won', exact: true })
-  await page.getByRole('button', { name: 'Acme' }).dragTo(won.locator('[data-items]'), { steps: 12 })
+  const title = page.getByRole('button', { name: 'Acme' })
+  const body = page.locator('body')
+  await title.hover()
+  await page.mouse.down()
+  await expect(body).not.toHaveCSS('cursor', 'grabbing')
+  const area = (await won.locator('[data-items]').boundingBox())!
+  await page.mouse.move(area.x + 40, area.y + 48, { steps: 12 })
+  await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
+  await expect(body).toHaveCSS('cursor', 'grabbing')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(body).not.toHaveCSS('cursor', 'grabbing')
+  await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
+  expect(preview).toBeNull()
+  await title.dragTo(won.locator('[data-items]'), { steps: 12 })
+  await expect(page.getByText('The transition conditions are not met.')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
+  expect(row.version).toBe(1)
+  blocked = false
+  await title.dragTo(won.locator('[data-items]'), { steps: 12 })
+  await expect(body).not.toHaveCSS('cursor', 'grabbing')
   await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
   await expect.poll(() => row.version).toBe(2)
   await page.getByRole('tab', { name: 'Analytics', exact: true }).click()
@@ -960,6 +1018,7 @@ test('drags a pipeline card through preview and opens the corresponding analytic
 })
 
 test('the pipeline tab menu saves Schedule and related fields independently of Kanban settings', async ({ page }) => {
+  await readOnlyPipeline(page)
   const parent = { type: 'relation', relation: 'one', multiple: false, create: true, update: true,
     targets: ['Deal'], settings: { label: 'Parent' }, attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: false }] }
   const date = (key: string) => ({ type: 'date', multiple: false, create: true, update: true, componentOnly: true,
@@ -979,6 +1038,9 @@ test('the pipeline tab menu saves Schedule and related fields independently of K
     object: 'Deal', titleField: 'name', revision: candidate, maxHops: 2,
     pipelines: [{ ...stages[0], key: 'main', label: 'Sales' }], schedule: { start: 'starts', end: 'ends' },
     fields: { ...fields, parent, starts: date('starts'), ends: date('ends') },
+  } }))
+  await page.route('**/api/web/records/Deal/capabilities', route => route.fulfill({ json: {
+    revision: candidate, items: [{ id, version: 1, actions: ['read', 'update'] }],
   } }))
   await page.route('**/api/web/presentation/kanban', route => {
     const { groupBy, query, columns } = route.request().postDataJSON()
@@ -1016,15 +1078,201 @@ test('the pipeline tab menu saves Schedule and related fields independently of K
   await expect(dates).toBeVisible()
   await expect(lane.getByText('Parent deal')).toBeVisible()
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'View settings' }).click()
-  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
   await expect(settings.getByRole('checkbox', { name: 'Lost' })).not.toBeChecked()
   await settings.getByRole('button', { name: 'Visible fields' }).click()
   await expect(picker.getByRole('button', { name: 'Parent.Name', pressed: true })).toBeVisible()
   await expect(picker.getByRole('button', { name: 'Schedule', pressed: true })).toBeVisible()
 })
 
+test('ordinary column changes are shared across boards and respect revision conflicts and personal order', async ({ page }) => {
+  await savedTab(page, 'My board')
+  const tabs = { board: { mode: 'board', groupBy: 'phase', hidden: ['lost'], laneOrder: ['won', 'new', 'lost', null],
+    boardColors: { mode: 'field', field: 'phase' } },
+    [savedId]: { mode: 'board', groupBy: 'phase' } }
+  const state = { workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: true,
+    personal: { revision: 1, values: { 'recordViews.Deal': { tabs } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: state }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    state.personal = { revision: state.personal.revision + 1, values: route.request().postDataJSON().values }
+    return route.fulfill({ json: state })
+  })
+  let model = revision
+  const source = { key: 'phases', name: 'Phases', options: choices.map(choice =>
+    choice.key === 'won' ? { ...choice, icon: 'star', color: 'lime', labels: { en: 'Won', ru: 'Успех' } } : choice) }
+  let reject = 0
+  await page.route('**/api/web/admin/metadata/catalogs', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      revision: model, objects: [], relationTargets: [], fieldTypes: [], optionCatalogs: { [id]: { ...source, multiUse: true } },
+    } })
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ id, revision: model, name: 'Phases', key: 'phases' })
+    if (reject) return route.fulfill({ status: reject, json: { error: reject === 409 ? 'metadata_revision_conflict' : 'metadata_forbidden' } })
+    source.options = body.options
+    model = model === revision ? candidate : 'c'.repeat(64)
+    return route.fulfill({ json: { revision: model } })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: model, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', titleField: 'name', revision: model, maxHops: 2, fields: { ...fields, phase: { ...fields.phase, update: true,
+      settings: { label: 'Stage', optionSource: { kind: 'catalog', catalogId: id }, options: source.options } } },
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
+    scope: { ...scope, revision: model }, columns: route.request().postDataJSON().columns.map(({ value }: { value: string }) =>
+      value === 'won' ? { items: [{ id, version: 1, values: { name: 'Acme', phase: 'won' } }], total: 1 } : { items: [], total: 0 }),
+  } }))
+  await page.goto('/crm/Deal')
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true })
+  await tab('Kanban').click()
+  const lanes = page.locator('[data-column]')
+  const menu = async (name: string, action: string) => {
+    await page.getByRole('button', { name: 'Column settings · ' + name }).click()
+    await expect(page.getByRole('menuitem', { name: 'Configure stage' })).toHaveCount(0)
+    await page.getByRole('menuitem', { name: action }).click()
+  }
+  await expect(lanes.first().getByRole('article')).toHaveAttribute('style', /--color-lime-500/)
+  await menu('Won', 'Add column to the right')
+  const name = page.getByRole('textbox', { name: 'Column name' })
+  const apply = page.getByRole('button', { name: 'Apply', exact: true })
+  await name.fill('Review')
+  await page.getByRole('textbox', { name: 'Option key' }).fill('review')
+  await apply.click()
+  await expect(lanes.nth(1)).toHaveAttribute('aria-label', 'Review')
+  expect(source.options.map(item => item.key)).toEqual(['new', 'won', 'review', 'lost'])
+  await tab('My board').click()
+  await expect(lanes.nth(2)).toHaveAttribute('aria-label', 'Review')
+  await menu('Won', 'Column settings')
+  await name.fill('Signed')
+  await page.getByRole('button', { name: 'Choose color' }).click()
+  await page.getByRole('button', { name: 'rose', exact: true }).click()
+  await apply.click()
+  await expect(lanes.nth(1)).toHaveAttribute('aria-label', 'Signed')
+  expect(source.options[1]).toMatchObject({ icon: 'star', labels: { en: 'Signed', ru: 'Успех' } })
+  await page.reload()
+  await tab('Kanban').click()
+  await expect(lanes.first()).toHaveAttribute('aria-label', 'Signed')
+  await expect(lanes.first().getByRole('article')).toHaveAttribute('style', /--color-rose-500/)
+  await expect(lanes.first().locator('[data-lane-color]')).toHaveAttribute('style', /--color-rose-500/)
+  await expect(lanes.nth(1)).toHaveAttribute('aria-label', 'Review')
+  await expect(page.getByRole('region', { name: 'Lost' })).toHaveCount(0)
+  for (reject of [403, 409]) {
+    await menu('Review', 'Column settings')
+    await name.fill('Blocked')
+    await apply.click()
+    await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+    await expect(name).toHaveValue('Blocked')
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(lanes.nth(1)).toHaveAttribute('aria-label', 'Review')
+  }
+})
+
+test('an ordinary column publishes entry on the field and keeps the disabled exit for another tab', async ({ page }) => {
+  await savedTab(page, 'My board')
+  const board = { mode: 'board', groupBy: 'phase' }
+  const tabs = { board, [savedId]: board }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: true,
+    personal: { revision: 1, values: { 'recordViews.Deal': { tabs } } },
+  } }))
+  const exit = [{ field: 'name', op: 'eq', value: 'Past' }]
+  const exitAutomations = [{ key: 'notify', phase: 'after' }]
+  await page.route('**/api/web/admin/workflows?limit=200', route => route.fulfill({ json: { items: [
+    { key: 'prepare', object: 'Deal', label: 'Draft', revision: 1, published: 1, pipeline: true, publishedObject: 'Deal', publishedLabel: 'Prepare', beforeSave: true },
+    { key: 'notify', object: 'Deal', label: 'Draft', revision: 1, published: 1, pipeline: true, publishedObject: 'Deal', publishedLabel: 'Notify' },
+  ] } }))
+  const optionSource = { kind: 'catalog', catalogId: id }
+  let definition: Definition = { fields: { phase: { type: 'enum', settings: { optionSource } } },
+    settings: { kanbanColumns: [{ field: 'phase', key: 'new', exit, exitAutomations }] } }
+  let model = revision
+  let preview = ''
+  const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    properties: [{ path: '/settings/kanbanColumns', editable: true }] }
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    version: 1, format: 'mpcrm.configuration', objects: { Deal: definition }, records: [],
+  } }))
+  await page.route('**/api/web/admin/metadata**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: {
+      revision: model, objects: [item], relationTargets: [], fieldTypes: [],
+      optionCatalogs: { [id]: { key: 'phases', name: 'Phases', options: choices } },
+    } })
+    if (req.url().endsWith('/preview')) {
+      preview = req.postData()!
+      expect(req.postDataJSON()).toEqual({ revision: model, objects: { Deal: { ...definition, settings: {
+        kanbanColumns: [{ field: 'phase', key: 'new', exit, exitAutomations, required: ['name'], entryAutomations: [{ key: 'prepare', phase: 'before' }], entry: [{ field: 'name', op: 'eq', value: 'Ready' }],
+          ...model === candidate && { disabledTargets: ['won'] } }],
+      } } } })
+      return route.fulfill({ json: { revision: model, candidate: model === revision ? candidate : 'c'.repeat(64), objects: [item] } })
+    }
+    expect(req.postData()).toBe(preview)
+    definition = req.postDataJSON().objects.Deal
+    model = model === revision ? candidate : 'c'.repeat(64)
+    return route.fulfill({ json: { revision: model } })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: model, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', titleField: 'name', revision: model, maxHops: 2,
+    kanban: { entryRequired: true, exitRequired: model !== revision, entryConditions: true, exitConditions: model !== revision, entryAutomations: true, exitAutomations: model !== revision, transitions: model !== revision, manage: true },
+    fields: { ...fields, phase: { ...fields.phase, update: true, settings: { label: 'Stage', optionSource, options: choices } } },
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
+    scope: { ...scope, revision: model }, columns: route.request().postDataJSON().columns.map(() => ({ items: [], total: 0 })),
+  } }))
+  const open = async (tab: string) => {
+    await page.getByRole('tab', { name: tab, exact: true }).click()
+    await page.getByRole('button', { name: 'Column settings · New' }).click()
+    if (model === revision) await expect(page.getByRole('menuitem', { name: 'Allowed transitions' })).toHaveCount(0)
+    await page.getByRole('menuitem', { name: 'Column settings' }).click()
+    await expect(page.getByText('Entry conditions')).toBeVisible()
+  }
+  await page.goto('/crm/Deal')
+  await open('Kanban')
+  await expect(page.getByText('Required on exit')).toHaveCount(0)
+  await page.getByRole('combobox', { name: 'Required on entry' }).click()
+  await page.getByRole('option', { name: 'Name' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('Exit conditions')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /On exit/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'On entry before saving' }).click()
+  await expect(page.getByRole('option', { name: /Notify/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /Prepare/ }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Add condition' }).click()
+  const filter = page.getByRole('dialog', { name: 'Filter', exact: true })
+  await filter.getByRole('combobox', { name: 'Value', exact: true }).fill('Ready')
+  await filter.getByRole('button', { name: 'Apply', exact: true }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.reload()
+  await open('My board')
+  await expect(page.getByRole('combobox', { name: 'Required on exit' })).toBeVisible()
+  await expect(page.getByText('Exit conditions')).toBeVisible()
+  await expect(page.getByText('Prepare · prepare', { exact: true })).toBeVisible()
+  await expect(page.getByText('Notify · notify', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Edit condition' })).toHaveCount(2)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  const directions = async () => {
+    await page.getByRole('button', { name: 'Column settings · New' }).click()
+    await page.getByRole('menuitem', { name: 'Allowed transitions' }).hover()
+  }
+  await directions()
+  const won = page.getByRole('menuitemcheckbox', { name: 'Won' })
+  await expect(won).toBeChecked()
+  await won.click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.reload()
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  await directions()
+  await expect(won).not.toBeChecked()
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Lost' })).toBeChecked()
+})
+
 test('ordinary Kanban tabs remember their own single-select grouping beside a fixed pipeline', async ({ page }) => {
+  await readOnlyPipeline(page)
   await savedTab(page, 'My board')
   const channel = { ...fields.phase, settings: { label: 'Channel', options: [
     { key: 'email', label: 'Email' }, { key: 'phone', label: 'Phone' },
@@ -1053,12 +1301,12 @@ test('ordinary Kanban tabs remember their own single-select grouping beside a fi
   })
   const tab = (name: string) => page.getByRole('tab', { name, exact: true })
   const lane = (name: string) => page.getByRole('region', { name, exact: true })
-  const dialog = page.getByRole('dialog', { name: 'View settings' })
+  const dialog = page.getByRole('dialog', { name: 'Configure' })
   const picker = dialog.getByRole('combobox', { name: 'Group by' })
   async function settings(name: string) {
     await tab(name).click()
     await page.getByRole('button', { name: 'View options' }).click()
-    await page.getByRole('menuitem', { name: 'View settings' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
     await expect(dialog).toBeVisible()
   }
   async function groupBy(name: string) {
@@ -1092,17 +1340,168 @@ test('ordinary Kanban tabs remember their own single-select grouping beside a fi
   await expect(dialog.getByRole('checkbox', { name: 'New' })).toBeChecked()
 })
 
+test('Kanban edits tags and the schedule in place and keeps the changes after reload', async ({ page }) => {
+  const date = (key: string) => ({ ...fields.name, type: 'date', componentOnly: true,
+    attributes: [{ key, role: 'value', kind: 'date', sortable: true }] })
+  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', extra: ['schedule'] } } } }
+  const workspace = {
+    workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false,
+  }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: workspace }))
+  await page.route('**/api/web/workspace/preferences', route => {
+    workspace.personal = { revision: 2, values: route.request().postDataJSON().values }
+    return route.fulfill({ json: workspace })
+  })
+  const tags = { ...fields.name, type: 'multi_enum', multiple: true, settings: { label: 'Tags' },
+    attributes: [{ key: 'tags', role: 'value', kind: 'text', sortable: false }] }
+  const model = { object: 'Deal', revision: candidate, titleField: 'name', maxHops: 2, tagField: 'tags',
+    fields: { ...fields, tags, departure: date('departure'), arrival: date('arrival') },
+    schedule: { start: 'departure', end: 'arrival' } }
+  const row = { id, version: 2, values: { name: 'Acme', phase: 'new', tags: [] as string[],
+    departure: '2026-03-08', arrival: '2026-03-09' } }
+  const locked = { id: savedId, version: 1, values: { name: 'Read only', phase: 'won', tags: ['red'], departure: null, arrival: null } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: model }))
+  await page.route('**/api/web/records/Deal/capabilities', route => route.fulfill({ json: { revision: candidate,
+    items: [{ id, version: row.version, actions: ['read', 'update'] }, { id: savedId, version: 1, actions: ['read'] }] } }))
+  await page.route('**/api/web/tags', route => route.fulfill({ json: {
+    version: 1, items: [{ key: 'red', label: 'Red', color: 'red', active: true }],
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => {
+    const { query } = route.request().postDataJSON()
+    const columns = [row, locked].map(item => ({ total: 1, items: [{ ...item,
+      values: Object.fromEntries(Object.entries(item.values).filter(([key]) => query.fields.includes(key))) }] }))
+    return route.fulfill({ json: { scope, columns: [...columns, { total: 0, items: [] }, { total: 0, items: [] }] } })
+  })
+  await page.route('**/api/web/records/Deal/' + id, route => {
+    expect(route.request().method()).toBe('PATCH')
+    const changes = row.version === 2 ? { tags: ['red'] } : { arrival: '2026-03-10' }
+    expect(route.request().postDataJSON()).toEqual({ version: row.version, values: changes })
+    Object.assign(row.values, changes)
+    row.version++
+    return route.fulfill({ json: row })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  const card = page.getByRole('article').filter({ hasText: 'Acme' })
+  const reader = page.getByRole('article').filter({ hasText: 'Read only' })
+  await card.getByRole('button', { name: 'Add tag' }).click()
+  await page.keyboard.type('Red')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => row.version).toBe(3)
+  await page.keyboard.press('Escape')
+  const dates = card.locator('footer [data-card-schedule]')
+  await expect(dates).toHaveText('03/08/2026 – 03/09/2026')
+  await dates.click()
+  const days = page.getByRole('dialog', { name: 'Dates and reminders' }).getByRole('textbox', { name: 'Duration in days' })
+  await days.fill('3')
+  await days.press('Enter')
+  await expect.poll(() => row.version).toBe(4)
+  await expect(page).toHaveURL(/\/crm\/Deal$/)
+  await expect(page.locator('[data-board-preview]')).toHaveCount(0)
+  await page.reload()
+  await expect(card.getByRole('button', { name: 'Remove tag Red' })).toBeVisible()
+  await expect(card.locator('dt')).toHaveCount(0)
+  await expect(card.locator('footer')).toHaveText('03/08/2026 – 03/10/2026')
+  await expect(reader.getByText('Red')).toBeVisible()
+  await expect(reader.getByRole('button', { name: /Add tag|Remove tag/ })).toHaveCount(0)
+  await expect(reader.locator('[data-card-schedule]')).toBeDisabled()
+  await expect(reader.locator('footer')).not.toContainText(/\d/)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Visible fields' }).hover()
+  const picker = page.locator('[data-visible-fields]')
+  await expect(picker.getByRole('button', { name: 'Tags' })).toHaveCount(0)
+  await picker.getByRole('button', { name: 'Schedule', pressed: true }).click()
+  await expect(card.locator('footer')).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Remove tag Red' })).toBeVisible()
+})
+
+test('Kanban keeps each cover ratio and centers avatars only on cards with a visible image', async ({ page }) => {
+  let mode: 'cover' | 'avatar' = 'cover'
+  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase' } } } }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false,
+  } }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  const model = () => ({ object: 'Deal', revision: candidate, titleField: 'name', maxHops: 2,
+    fields: { ...fields, photo: { ...fields.name, type: 'image', settings: { mode }, attributes: [] } } })
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: model() }))
+  await page.route('**/api/web/records/Deal/layouts/compact', route => route.fulfill({ json: {
+    schema: model(), layout: { revision: candidate, version: 1, fields: ['photo'], content: [{ title: '', groups: [
+      { title: '', widget: 'fields', style: 'tile', labelWidth: 160, width: 'full', rows: [['photo']] },
+    ] }] },
+  } }))
+  await page.route('**/api/web/attachments/*', route => route.fulfill({ contentType: 'image/png',
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') }))
+  await page.route('**/api/web/presentation/kanban', route => {
+    const { query, columns } = route.request().postDataJSON()
+    const show = query.fields.includes('photo') && (mode === 'cover' ? query.includeCover : query.includeAvatar)
+    const names = ['Square', 'Portrait', 'Hidden', 'Missing', ...Array.from({ length: 20 }, (_, i) => 'Cover ' + (i + 1))]
+    const items = names.map((name, i) => ({
+      id: String(i).padStart(2, '0') + id.slice(2), version: 1, values: { name, phase: choices[i >= 4 ? 1 : Math.min(i, 2)].key },
+      ruleStates: i === 2 ? { photo: { visible: false } } : undefined,
+      [mode]: show && i !== 3 ? { id: i === 1 ? savedId : id, width: i % 2 ? 300 : 400, height: 400 } : undefined,
+    }))
+    return route.fulfill({ json: { scope, columns: columns.map(({ value }: { value: string }) => {
+      const matching = items.filter(row => row.values.phase === value)
+      return { items: matching, total: matching.length }
+    }) } })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  const card = (name: string) => page.getByRole('article').filter({ has: page.getByRole('button', { name, exact: true }) })
+  for (const [name, ratio] of [['Square', 1], ['Portrait', 0.75]] as const) {
+    const image = card(name).locator('img')
+    await expect(image).toBeVisible()
+    const box = (await image.boundingBox())!
+    expect(box.width / box.height).toBeCloseTo(ratio, 2)
+    expect(box.width).toBeGreaterThan((await card(name).boundingBox())!.width * 0.95)
+  }
+  for (const name of ['Hidden', 'Missing']) {
+    await expect(card(name)).toBeVisible()
+    await expect(card(name).locator('img, [data-image-mode]')).toHaveCount(0)
+  }
+  const portrait = card('Portrait')
+  await portrait.hover()
+  await page.mouse.wheel(0, 10000)
+  await expect(card('Cover 20')).toBeAttached()
+  const last = card('Cover 20').getByRole('button', { name: 'Cover 20' })
+  await last.scrollIntoViewIfNeeded()
+  await expect(last).toBeInViewport()
+  await page.setViewportSize({ width: 1140, height: 460 })
+  await expect(last).toBeInViewport()
+  await expect(card('Square')).toBeInViewport()
+  mode = 'avatar'
+  await page.reload()
+  const first = card('Square')
+  await expect(first.locator('img')).toBeVisible()
+  const avatar = (await first.locator('img').boundingBox())!
+  const surface = (await first.boundingBox())!
+  expect(avatar.height).toBe(avatar.width)
+  expect(avatar.width / surface.width).toBeCloseTo(0.5, 1)
+  expect(avatar.x + avatar.width / 2).toBeCloseTo(surface.x + surface.width / 2, 1)
+})
+
 test('the board field picker shows related fields in a submenu and persists their values on cards', async ({ page, iam }) => {
+  await readOnlyPipeline(page)
   const parent = { type: 'relation', relation: 'one', multiple: false, create: true, update: true,
     targets: ['Deal'], settings: { label: 'Parent' }, attributes: [{ key: 'parentId', role: 'id', kind: 'uuid', sortable: false }] }
+  const detail = (key: string, label: string, type = 'short_text') => ({
+    ...fields.name, type, settings: { label }, attributes: [{ key, role: 'value', kind: type, sortable: true }],
+  })
+  const details = { paid: detail('paid', 'Paid', 'boolean'), quantity: detail('quantity', 'Quantity', 'integer'),
+    empty: detail('empty', 'Empty'), hidden: detail('hidden', 'Hidden'), withheld: detail('withheld', 'Withheld'), note: detail('note', 'Note') }
+  const note = 'LongValue'.repeat(18)
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
-    object: 'Deal', fields: { ...fields, parent }, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+    object: 'Deal', fields: { ...fields, parent, ...details }, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
   } }))
   await page.route('**/api/web/presentation/kanban', route => {
     const { query, columns } = route.request().postDataJSON()
     expect(query.fields).not.toContain('parent.name')
-    const row = { id, version: 1, values: { name: 'Acme', phase: 'new' },
+    const values = { name: 'Acme', phase: 'new', paid: false, quantity: 0, empty: null, hidden: 'Secret', note }
+    const row = { id, version: 1, values: Object.fromEntries(Object.entries(values).filter(([key]) => query.fields.includes(key))),
+      ruleStates: { hidden: { visible: false } },
       relatedValues: query.relatedFields?.includes('parent.name') ? { 'parent.name': 'Parent deal' } : undefined }
     return route.fulfill({ json: { scope, columns: columns.map(({ value }: { value: string | null }) =>
       value === 'new' ? { items: [row], total: 1 } : { items: [], total: 0 }) } })
@@ -1113,25 +1512,36 @@ test('the board field picker shows related fields in a submenu and persists thei
   await expect(lane.getByText('Acme')).toBeVisible()
   await expect(lane.getByText('Parent deal')).toHaveCount(0)
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'View settings' }).click()
-  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
   await settings.getByRole('button', { name: 'Visible fields' }).click()
   const picker = page.locator('[data-visible-fields]')
+  await picker.getByRole('button', { name: 'Quantity', pressed: false }).click()
   await picker.locator('button[data-field-group=parent]').click()
   const submenu = page.getByRole('menu', { name: 'Parent' })
   await submenu.getByRole('button', { name: 'Name', pressed: false }).click()
   await expect(submenu.getByRole('button', { name: 'Name', pressed: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(picker.getByRole('button', { name: 'Parent.Name', pressed: true })).toBeVisible()
+  for (const name of ['Paid', 'Hidden', 'Withheld', 'Empty', 'Note']) await picker.getByRole('button', { name, pressed: false }).click()
+  await picker.getByRole('button', { name: 'Quantity', pressed: true }).click()
+  await picker.getByRole('button', { name: 'Quantity', pressed: false }).click()
   await page.keyboard.press('Escape')
   await settings.getByRole('button', { name: 'Close', exact: true }).last().click()
   await expect(lane.getByText('Parent deal')).toBeVisible()
-  await expect.poll(() => iam.requests.find(req => req.url().endsWith('/workspace/preferences'))?.postDataJSON())
-    .toMatchObject({ values: { 'recordViews.Deal': { tabs: { 'pipeline:': { extra: ['parent.name'] } } } } })
+  const card = lane.getByRole('article')
+  await expect(card.locator('dt')).toHaveText(['Parent.Name', 'Paid', 'Empty', 'Note', 'Quantity'])
+  await expect(card.locator('dd')).toHaveText(['Parent deal', 'No', '', note, '0'])
+  await expect(card).not.toContainText(/New|Secret/)
+  await expect(card.locator('footer')).toHaveCount(0)
+  expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await expect.poll(() => iam.requests.filter(req => req.url().endsWith('/workspace/preferences')).at(-1)?.postDataJSON())
+    .toMatchObject({ values: { 'recordViews.Deal': { tabs: { 'pipeline:': { extra: ['parent.name', 'paid', 'hidden', 'withheld', 'empty', 'note', 'quantity'] } } } } })
 })
 
 test('Kanban fills the tab and scrolls a long column independently through a manual move on its second page', async ({ page }) => {
-  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', boardOrder: 'manual' } } } }
+  const values = { kanbanColumnWidth: 320,
+    'recordViews.Deal': { tabs: { board: { groupBy: 'phase', boardOrder: 'manual', colorColumns: false } } } }
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false,
   } }))
@@ -1175,6 +1585,19 @@ test('Kanban fills the tab and scrolls a long column independently through a man
   await expect(closed).toBeInViewport()
   await expect(panel.getByRole('region', { name: 'Lost', exact: true })).toBeVisible()
   await expectBoardFit(panel)
+  const header = lane.getByRole('group', { name: 'New', exact: true })
+  const dot = header.locator('[data-lane-color]')
+  await expect(dot).toBeVisible()
+  await expect(lane).toHaveCSS('width', '320px')
+  await expect(header).not.toHaveCSS('box-shadow', 'none')
+  await expect(header.locator('[data-heading-fill]')).toHaveCSS('opacity', '0.13')
+  const light = await lane.evaluate(element => getComputedStyle(element).backgroundColor)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(lane).not.toHaveCSS('background-color', light)
+  await page.setViewportSize({ width: 530, height: 460 })
+  await expect(lane).toHaveCSS('width', '320px')
+  await expect(dot).toBeInViewport()
+  await expect(panel.getByRole('region', { name: 'Lost', exact: true })).not.toBeInViewport()
   await page.setViewportSize({ width: 1140, height: 460 })
   await expectBoardFit(panel)
   const before = await closed.boundingBox()
@@ -1184,6 +1607,7 @@ test('Kanban fills the tab and scrolls a long column independently through a man
   await expect(last).not.toBeAttached()
   await lane.getByRole('article').first().hover()
   await page.mouse.wheel(0, 4000)
+  await expect(lane.getByRole('button', { name: /Refresh/ })).toBeVisible()
   await expect(lane.getByRole('button', { name: 'Deal 30' })).toBeInViewport()
   await expect(count).toBeVisible()
   await lane.getByRole('button', { name: /Refresh/ }).click()
@@ -1193,11 +1617,31 @@ test('Kanban fills the tab and scrolls a long column independently through a man
   await expect(last).toBeInViewport()
   expect(await closed.boundingBox()).toEqual(before)
   await expectBoardFit(panel)
-  await last.dragTo(lane.getByRole('button', { name: 'Deal 30' }), { steps: 12, targetPosition: { x: 8, y: 1 } })
+  const pair = lane.getByRole('article').filter({ hasText: /^Deal 3[01]/ })
+  const active = lane.getByRole('group', { name: /Move · Deal 31/ })
+  await active.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect(pair).toContainText(['Deal 31', 'Deal 30'])
+  await page.keyboard.press('Escape')
+  await expect(pair).toContainText(['Deal 30', 'Deal 31'])
+  await expect(active).toBeFocused()
+  expect(boardVersion).toBe(1)
+
+  await last.hover()
+  const target = (await lane.getByRole('button', { name: 'Deal 30' }).boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(target.x + 8, target.y + 1, { steps: 12 })
+  await expect(pair).toContainText(['Deal 31', 'Deal 30'])
+  // A late measurement pushes the displayed slot down without a pointer move.
+  const y = (await active.boundingBox())!.y
+  await lane.getByRole('article').filter({ hasText: 'Deal 29' }).evaluate(card => { card.style.paddingBottom = '96px' })
+  await expect.poll(async () => (await active.boundingBox())!.y).toBeGreaterThan(y + 65)
+  await expect(pair).toContainText(['Deal 31', 'Deal 30'])
+  await page.mouse.up()
   await expect.poll(() => boardVersion).toBe(2)
   await expect.poll(() => attempts).toBe(3)
   await expect(last).toBeInViewport()
-  await expect(lane.getByRole('article').filter({ hasText: /^Deal 3[01]/ })).toContainText(['Deal 31', 'Deal 30'])
+  await expect(pair).toContainText(['Deal 31', 'Deal 30'])
   await expect(count).toBeVisible()
   expect(await closed.boundingBox()).toEqual(before)
 })
@@ -1316,7 +1760,71 @@ test('a short first page continues when its column enters the horizontal viewpor
   expect(reads).toEqual(['new', 'lost'])
 })
 
-test('an automatic board places a drop by its decimal sort before the server replies', async ({ page }) => {
+test('an ordinary drop asks once, keeps rejected edits and commits the corrected value with the move', async ({ page }) => {
+  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase' } } } }
+  const workspace = { workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false }
+  const moving = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
+  const reason = { ...fields.name, settings: { label: 'Reason' }, attributes: [{ ...fields.name.attributes[0], key: 'reason' }] }
+  let writes = 0
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: workspace }))
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields: { ...fields, reason, phase: { ...fields.phase, update: true } }, titleField: 'name', revision: candidate, maxHops: 2,
+    kanban: { entryRequired: true, exitRequired: true, entryConditions: true, exitConditions: false, manage: false },
+  } }))
+  await page.route('**/api/web/records/Deal/' + id + '?**', route => route.fulfill({ json: moving }))
+  await page.route('**/api/web/presentation/kanban', route => {
+    const columns = route.request().postDataJSON().columns.map(({ value }: { value: string | null }) => {
+      const items = value === moving.values.phase ? [moving] : []
+      return { items, total: items.length }
+    })
+    return route.fulfill({ json: { scope, columns } })
+  })
+  await page.route('**/api/web/records/Deal/' + id + '/validate', route => {
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ version: 1, values: { phase: 'won' } })
+    const issue = { object: 'Deal', id, field: 'reason', code: 'required' }
+    if (!body.values.reason) return route.fulfill({ status: 400, json: { error: 'INVALID_RECORD', issues: [issue, issue] } })
+    if (body.values.reason === 'Denied') return route.fulfill({ status: 400, json: {
+      error: 'INVALID_RECORD', issues: [{ ...issue, code: 'invalid_value' }],
+    } })
+    return route.fulfill({ json: { version: 1, schemaRevision: candidate } })
+  })
+  await page.route('**/api/web/presentation/kanban/move', route => {
+    expect(route.request().postDataJSON()).toEqual({ object: 'Deal', id, version: 1, groupBy: 'phase', value: 'won', values: { reason: 'Final' } })
+    writes++
+    Object.assign(moving.values, { phase: 'won', reason: 'Final' })
+    moving.version++
+    return route.fulfill({ json: moving })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
+  const card = page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })
+  const won = page.getByRole('region', { name: 'Won', exact: true })
+  const prompt = page.getByRole('dialog', { name: 'Won' })
+  const input = prompt.locator('[data-field-usage=admin] input')
+  const confirm = prompt.getByRole('button', { name: 'Move' })
+  const drop = () => card.dragTo(won.locator('[data-items]'), { steps: 12 })
+  await drop()
+  await expect(input).toHaveCount(1)
+  await expect(confirm).toBeDisabled()
+  await prompt.getByRole('button', { name: 'Cancel' }).click()
+  await expect(card).toBeVisible()
+  await drop()
+  await input.fill('Denied')
+  await confirm.click()
+  await expect(prompt.getByRole('alert').filter({ hasText: 'Could not complete' })).toBeVisible()
+  await expect(input).toHaveValue('Denied')
+  await expect(page.locator('[aria-label=New] [data-items]')).toContainText('Acme')
+  expect(writes).toBe(0)
+  await input.fill('Final')
+  await confirm.click()
+  await expect(prompt).toHaveCount(0)
+  await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
+  expect(writes).toBe(1)
+})
+
+for (const pipeline of [false, true]) test(`an automatic board places a drop by its decimal sort before the server replies (${pipeline ? 'transition preview' : 'ordinary'})`, async ({ page }) => {
   const sort = [{ field: 'fee', desc: true }]
   const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', sort } } } }
   const workspace = { workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false }
@@ -1334,7 +1842,7 @@ test('an automatic board places a drop by its decimal sort before the server rep
   await page.route('**/api/web/workspace', route => route.fulfill({ json: workspace }))
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
-    object: 'Deal', fields: { ...fields, fee, phase: { ...fields.phase, update: true } }, titleField: 'name', revision: candidate, maxHops: 2,
+    object: 'Deal', fields: { ...fields, fee, phase: { ...fields.phase, update: !pipeline } }, titleField: 'name', revision: candidate, maxHops: 2,
   } }))
   await page.route('**/api/web/presentation/kanban', route => {
     const body = route.request().postDataJSON()
@@ -1347,13 +1855,24 @@ test('an automatic board places a drop by its decimal sort before the server rep
     if (moving.version === 2) refreshed = true
     return route.fulfill({ json: { scope, columns } })
   })
-  await page.route('**/api/web/presentation/kanban/move', async route => {
-    expect(route.request().postDataJSON()).toEqual({ object: 'Deal', id, version: 1, groupBy: 'phase', value: 'won' })
+  const path = '**/api/web/records/Deal/' + id
+  const expected = pipeline ? ['Middle', 'Top', 'Low', 'Empty'] : ['Top', 'Middle', 'Low', 'Empty']
+  const prepared = { ...moving.values, phase: 'won', fee: pipeline ? '120' : moving.values.fee }
+  if (pipeline) {
+    await page.route(path + '/pipeline', route => route.fulfill({ json: {
+      modelRevision: candidate, version: 1, field: 'phase', stage: 'new', kind: 'start',
+      transitions: [{ from: 'new', to: 'won', kind: 'complete' }], history: [],
+    } }))
+    await page.route(path + '/transition-preview', route => route.fulfill({ json: { ...moving, values: prepared } }))
+  }
+  await page.route(pipeline ? path + '/transition' : '**/api/web/presentation/kanban/move', async route => {
+    expect(route.request().postDataJSON()).toEqual(pipeline ? { modelRevision: candidate, version: 1, to: 'won', values: {} } :
+      { object: 'Deal', id, version: 1, groupBy: 'phase', value: 'won' })
     writing = true
     await wait
-    moving.values.phase = 'won'
+    moving.values = prepared
     moving.version++
-    destination.splice(1, 0, moving)
+    destination.splice(pipeline ? 0 : 1, 0, moving)
     return route.fulfill({ json: moving })
   })
   await page.goto('/crm/Deal')
@@ -1363,14 +1882,15 @@ test('an automatic board places a drop by its decimal sort before the server rep
     { steps: 12, targetPosition: { x: 8, y: 1 } })
   await expect.poll(() => writing).toBe(true)
   const cards = won.getByRole('article')
-  await expect(cards).toContainText(['Top', 'Middle', 'Low', 'Empty'])
+  await expect(cards).toContainText(expected)
   expect(refreshed).toBe(false)
   release()
   await expect.poll(() => refreshed).toBe(true)
-  await expect(cards).toContainText(['Top', 'Middle', 'Low', 'Empty'])
+  await expect(cards).toContainText(expected)
 })
 
 test('a manual board rolls back a rejected reorder and collects required transition fields before saving', async ({ page }) => {
+  await readOnlyPipeline(page)
   const first = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   const second = { id: '98f585b1-f172-4d4a-8678-5aae34108f96', version: 1, values: { name: 'Other', phase: 'new' } }
   let rows = [first, second]
@@ -1378,7 +1898,8 @@ test('a manual board rolls back a rejected reorder and collects required transit
   let attempts = 0
   let previewed = false
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
-    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+    object: 'Deal', fields: { ...fields, reason: { ...fields.name, settings: { label: 'Reason' },
+      attributes: [{ key: 'reason', role: 'value', kind: 'text', sortable: true }] } }, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
   } }))
   let reject!: () => void
   const wait = new Promise<void>(resolve => { reject = resolve })
@@ -1394,12 +1915,15 @@ test('a manual board rolls back a rejected reorder and collects required transit
   await page.route('**/api/web/records/Deal/' + id + '?**', route => route.fulfill({ json: first }))
   await page.route('**/api/web/records/Deal/' + id + '/pipeline', route => route.fulfill({ json: {
     modelRevision: candidate, version: 1, field: 'phase', stage: 'new', kind: 'start',
-    history: [], transitions: [{ from: 'new', to: 'won', kind: 'complete', required: ['name'] }],
+    history: [], transitions: [{ from: 'new', to: 'won', kind: 'complete', required: ['name', 'reason'] }],
   } }))
   await page.route('**/api/web/records/Deal/' + id + '/transition-preview', route => {
-    expect(route.request().postDataJSON()).toEqual({ modelRevision: candidate, version: 1, to: 'won', values: { name: 'Final' } })
+    if (!route.request().postDataJSON().values.reason) return route.fulfill({ status: 400, json: {
+      error: 'INVALID_RECORD', issues: [{ object: 'Deal', id, field: 'reason', code: 'required' }],
+    } })
+    expect(route.request().postDataJSON()).toEqual({ modelRevision: candidate, version: 1, to: 'won', values: { reason: 'Final' } })
     previewed = true
-    return route.fulfill({ json: { id, version: 2, values: { name: 'Final', phase: 'won' } } })
+    return route.fulfill({ json: { id, version: 2, values: { name: 'Acme', phase: 'won', reason: 'Final' } } })
   })
   await page.route('**/api/web/presentation/kanban', route => {
     const body = route.request().postDataJSON()
@@ -1425,8 +1949,8 @@ test('a manual board rolls back a rejected reorder and collects required transit
     }
     expect(previewed).toBe(true)
     expect(body).toEqual({ object: 'Deal', groupBy: 'phase', id, version: 1, value: 'won',
-      position: { boardVersion: 2, modelRevision: candidate, values: { name: 'Final' } } })
-    first.values = { name: 'Final', phase: 'won' }
+      position: { boardVersion: 2, modelRevision: candidate, values: { reason: 'Final' } } })
+    Object.assign(first.values, { phase: 'won', reason: 'Final' })
     first.version++
     version++
     return route.fulfill({ json: first })
@@ -1436,8 +1960,8 @@ test('a manual board rolls back a rejected reorder and collects required transit
   await board.click()
   await expect(board).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'View settings' }).click()
-  const settings = page.getByRole('dialog', { name: 'View settings' })
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
   await expect(settings.getByRole('combobox', { name: 'Group by' })).toHaveCount(0)
   await settings.getByRole('combobox', { name: 'Card order' }).click()
   await page.getByRole('option', { name: /Manual/ }).click()
@@ -1459,10 +1983,12 @@ test('a manual board rolls back a rejected reorder and collects required transit
   await acme.dragTo(won.locator('[data-items]'), { steps: 12 })
   const prompt = page.getByRole('dialog', { name: 'Won' })
   const input = prompt.locator('[data-field-usage=admin] input')
-  await expect(input).toHaveValue('Acme')
+  await expect(input).toHaveCount(1)
+  await expect(input).toHaveValue('')
+  await expect(prompt).toContainText('Reason')
   await input.fill('Final')
   await prompt.getByRole('button', { name: 'Move' }).click()
-  await expect(won.getByRole('button', { name: 'Final' })).toBeVisible()
+  await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
   await expect.poll(() => version).toBe(3)
 })
 
@@ -1506,6 +2032,8 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
   const editor = page.getByRole('dialog', { name: 'Table colors' })
   await editor.getByRole('combobox', { name: 'Row color' }).click()
   await page.getByRole('option', { name: 'By option color' }).click()
+  await page.keyboard.press('Escape')
+  await expect(editor).toBeVisible()
   await editor.getByRole('button', { name: 'Apply' }).click()
   await page.mouse.move(0, 0)
   await expect(cell).not.toHaveCSS('background-color', original)
@@ -1517,7 +2045,8 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
 })
 
-async function openColorBoard(page: Page, initial: 'imported' | 'published') {
+type Route = { from: string; to: string; hooks?: string[] }
+async function openColorBoard(page: Page, initial: 'imported' | 'published', reopen?: Route, edited?: Route) {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   let modelRevision = initial === 'published' ? revision : candidate
   const colors = ['#FBEAAC', '#19355A', '#C17C52']
@@ -1532,15 +2061,20 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
       { key: 'archive', label: 'Archive', active: false, description: 'Retired stage' },
     ],
   }
+  await page.route('**/api/web/admin/workflows?limit=200', route => route.fulfill({ json: { items: [
+    { key: 'prepare', object: 'Deal', label: 'Draft', revision: 1, published: 1, pipeline: true, publishedObject: 'Deal', publishedLabel: 'Prepare', beforeSave: true },
+    { key: 'onExit', object: 'Deal', label: 'Draft', revision: 2, published: 1, pipeline: true, publishedObject: 'Deal', publishedLabel: 'Moved' },
+  ] } }))
   const primary = { ...stages[0], key: 'main', label: initial === 'published' ? 'Sales' : '' }
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: modelRevision, maxHops: 2, pipelines: [primary],
+    kanban: { entryRequired: true, exitRequired: false, entryConditions: true, exitConditions: false, manage: true, exitAutomations: true },
   } }))
   const preset = { id, scope: 'shared', name: 'Current deals', version: 1, editable: false,
     filter: { field: 'name', op: 'eq', value: 'Acme' } }
   const imported = { groupBy: 'phase', colorColumns: false }
   const sharedTabs = { board: imported, 'pipeline:main': {
-    groupBy: 'phase', boardPipeline: 'main', colorColumns: true,
+    groupBy: 'phase', boardPipeline: 'main', colorColumns: false,
     boardColors: { mode: 'rules', rules: [{ view: id, tone: { palette: 'blue', shade: '700' } }] },
   } }
   const state = { canManage: true, workspace: { revision: initial === 'published' ? 2 : 1, formatVersion: 1,
@@ -1568,9 +2102,12 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
       value === row.values.phase ? { items: [row], total: 1 } : { items: [], total: 0 }),
   } }))
   const graph = { field: 'phase', wip: 8,
-    stages: [{ key: 'new', kind: 'start' }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
-    transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }] }
-  const source = { settings: { label: 'Deals', pipeline: graph }, fields: { phase: { type: 'enum', settings: { options: choices } } } }
+    stages: [{ key: 'new', kind: 'start', exitAutomations: [{ key: 'onExit', phase: 'after' }], exit: [{ field: 'name', op: 'eq', value: 'Legacy exit' }] }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
+    transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }, ...reopen ? [reopen] : []] }
+  const source = { settings: { label: 'Deals', pipeline: graph }, fields: {
+    name: { type: 'short_text', settings: { label: 'Name' } },
+    phase: { type: 'enum', settings: { optionSource: phase.settings.optionSource } },
+  } }
   const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
     properties: [{ path: '/settings/pipeline', editable: true }] }
   await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
@@ -1597,12 +2134,48 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
     }
     if (req.url().endsWith('/preview')) {
       reviewed = req.postData()
+      if (reopen) {
+        expect(req.postDataJSON()).toEqual({ revision: modelRevision, objects: { Deal: { ...source, settings: { ...source.settings,
+          pipeline: { ...graph, transitions: [...graph.transitions.slice(0, 2), edited ?? { ...reopen, ...modelRevision === revision && { disabled: true } }] } } } } })
+        return route.fulfill({ json: { revision: modelRevision, candidate: modelRevision === revision ? candidate : revision, objects: [item] } })
+      }
+      if (req.postDataJSON().catalogOptions) {
+        const added = req.postDataJSON().catalogOptions[savedId].find((item: { key: string }) => item.key === 'review')
+        if (added) {
+          expect(req.postDataJSON()).toEqual({ revision, objects: { Deal: { ...source, settings: { ...source.settings,
+            pipeline: { ...graph, stages: [graph.stages[0], { key: 'review', kind: 'normal' }, ...graph.stages.slice(1)],
+              transitions: [...graph.transitions, { from: 'new', to: 'review' }] } } } },
+            catalogOptions: { [savedId]: [...catalog.options, { key: 'review', label: 'Review' }] } })
+          return route.fulfill({ json: { revision, candidate, objects: [item] } })
+        }
+        expect(req.postDataJSON()).toEqual({ revision, objects: { Deal: { ...source, settings: { ...source.settings,
+          pipeline: { ...graph, stages: [{ ...graph.stages[0], wip: 2, required: ['name'] }, ...graph.stages.slice(1)] } } } },
+          catalogOptions: { [savedId]: [{ ...catalog.options[0], color: 'lime' }, ...catalog.options.slice(1)] } })
+        return route.fulfill({ json: { revision, candidate, objects: [item] } })
+      }
       expect(req.postDataJSON()).toEqual({ revision: candidate, objects: { Deal: { ...source, settings: { ...source.settings,
-        pipeline: { ...graph, stages: [{ ...graph.stages[0], wip: 4 }, ...graph.stages.slice(1)] } } } } })
+        pipeline: req.postDataJSON().objects.Deal.settings.pipeline.wip === 11 ? { ...graph, wip: 11 } :
+          { ...graph, stages: [{ ...graph.stages[0], wip: 4 }, ...graph.stages.slice(1)] } } } } })
       return route.fulfill({ json: { revision: candidate, candidate: revision, objects: [item] } })
     }
     expect(req.postData()).toBe(reviewed)
     published = true
+    if (reopen) {
+      graph.transitions = req.postDataJSON().objects.Deal.settings.pipeline.transitions
+      modelRevision = modelRevision === revision ? candidate : revision
+      return route.fulfill({ json: { revision: modelRevision } })
+    }
+    if (req.postDataJSON().catalogOptions) {
+      catalog.options = req.postDataJSON().catalogOptions[savedId]
+      graph.stages = req.postDataJSON().objects.Deal.settings.pipeline.stages
+      graph.transitions = req.postDataJSON().objects.Deal.settings.pipeline.transitions
+      primary.stages = graph.stages.map(stage => stage.key)
+      if (primary.stages.includes('review')) phase.settings.options.push({ key: 'review', label: 'Review', color: '' })
+      phase.settings.options[0].color = req.postDataJSON().catalogOptions[savedId][0].color
+      modelRevision = candidate
+      return route.fulfill({ json: { revision: candidate } })
+    }
+    graph.wip = req.postDataJSON().objects.Deal.settings.pipeline.wip
     modelRevision = revision
     return route.fulfill({ json: { revision } })
   })
@@ -1616,7 +2189,215 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
   return { state, primary, board, lane, first, marker, isPublished: () => published }
 }
 
-test('colors the board, shares only display keys, and previews a column WIP change before publishing', async ({ page }) => {
+test('pipeline directions restore the full reopening route and keep the last arrival path', async ({ page }) => {
+  const reopen = { from: 'won', to: 'new', required: ['name'], roles: [savedId], hooks: ['restart'],
+    effects: [{ field: 'name', kind: 'set', value: 'Reopened' }] }
+  const { lane, board, state } = await openColorBoard(page, 'published', reopen)
+  const menu = async (name: string) => {
+    await lane(name).getByRole('button', { name: 'Column settings · ' + name }).click()
+    await page.getByRole('menuitem', { name: 'Allowed transitions' }).hover()
+  }
+  const item = (name: string) => page.getByRole('menuitemcheckbox', { name, exact: true })
+  for (const enabled of [true, false]) {
+    await menu('Won')
+    await expect(item('New')).toHaveAttribute('aria-checked', String(enabled))
+    await expect(item('Lost')).toHaveCount(0)
+    await expect(item('Won')).toHaveCount(0)
+    await item('New').click()
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
+    await page.getByRole('button', { name: 'Publish', exact: true }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.reload()
+    await board.click()
+  }
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  await expect(page.getByRole('button', { name: 'Won → New', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New → Lost', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add transition' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await menu('New')
+  await item('Lost').click()
+  await expect(page.getByText('Every stage must be reachable from the start without reopening a card.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Preview', exact: true })).toBeDisabled()
+  expect(state.personal.revision).toBe(5)
+})
+
+test('the full pipeline editor publishes route conditions and phases over an existing hook', async ({ page }) => {
+  const original = { from: 'won', to: 'new', required: ['name'], roles: [savedId],
+    effects: [{ field: 'name', kind: 'set', value: 'Reopened' }] }
+  const authored = { ...original, conditions: [{ field: 'name', op: 'eq', value: 'Reopened' }],
+    automations: [{ key: 'prepare', phase: 'before' }, { key: 'onExit', phase: 'after' }] }
+  await page.route('**/api/web/records/Role/query', route => route.fulfill({ json: { items: [
+    { id: savedId, version: 1, values: { name: 'Sales team' } },
+  ] } }))
+  const { board } = await openColorBoard(page, 'published', { ...original, hooks: ['onExit'] }, authored)
+  const editor = page.getByRole('dialog', { name: 'Edit transition' })
+  const open = async () => {
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
+    await page.getByRole('button', { name: 'Won → New', exact: true }).click()
+    await expect(editor.getByText('Sales team', { exact: true })).toBeVisible()
+    await expect(editor.getByText('Moved · onExit', { exact: true })).toBeVisible()
+    await expect(editor.getByRole('heading', { name: 'Transition conditions' })).toBeVisible()
+  }
+  await open()
+  await editor.getByRole('button', { name: 'Before saving' }).click()
+  await expect(page.getByRole('option', { name: /Moved/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /Prepare/ }).click()
+  await page.keyboard.press('Escape')
+  await editor.getByRole('button', { name: 'Add condition' }).click()
+  const filter = page.getByRole('dialog', { name: 'Filter', exact: true })
+  await filter.getByRole('combobox', { name: 'Value', exact: true }).fill('Reopened')
+  await filter.getByRole('button', { name: 'Apply', exact: true }).click()
+  await editor.getByRole('button', { name: 'Apply' }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.reload()
+  await board.click()
+  await open()
+  await expect(editor.getByText('Prepare · prepare', { exact: true })).toBeVisible()
+  await expect(editor.getByRole('button', { name: 'Edit condition' })).toBeVisible()
+})
+
+test('a reviewed board limit follows its source across reopening and reload without writing the view', async ({ page }) => {
+  const { state, board, isPublished } = await openColorBoard(page, 'imported')
+  const dialog = page.getByRole('dialog', { name: 'Configure' })
+  const open = async () => {
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toHaveCount(1)
+  }
+  await open()
+  const color = dialog.getByRole('combobox', { name: 'Card color' })
+  const field = dialog.getByRole('combobox', { name: 'Field', exact: true })
+  await expect(field).toBeDisabled()
+  const top = (control: Locator) => control.evaluate(element => element.getBoundingClientRect().top)
+  expect(await top(color)).toBe(await top(field))
+  const total = dialog.getByRole('textbox', { name: 'Board limit' })
+  await expect(total).toHaveValue('8')
+  await total.fill('11')
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+  const publish = dialog.getByRole('button', { name: 'Publish', exact: true })
+  await expect(publish).toBeVisible()
+  expect(isPublished()).toBe(false)
+  await publish.click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(isPublished).toBe(true)
+  await open()
+  await expect(total).toHaveValue('11')
+  await page.reload()
+  await board.click()
+  await open()
+  await expect(total).toHaveValue('11')
+  expect(state.personal.revision).toBe(2)
+  expect(state.workspace.revision).toBe(1)
+})
+
+test('a failed pipeline limit preview leaves autosaved display options and the metadata revision independent', async ({ page }) => {
+  const { state, board, isPublished } = await openColorBoard(page, 'published')
+  const dialog = page.getByRole('dialog', { name: 'Configure' })
+  const settings = async () => {
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
+  }
+  let preview = false
+  await page.route('**/api/web/admin/metadata/preview', route => {
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(revision)
+    expect(body.objects.Deal.settings.pipeline).not.toHaveProperty('wip')
+    preview = true
+    return route.fulfill({ status: 409, json: { code: 'CONFLICT' } })
+  })
+  await settings()
+  const total = dialog.getByRole('textbox', { name: 'Board limit' })
+  await expect(total).toHaveValue('8')
+  await expect(dialog.getByRole('textbox', { name: 'Limit per assignee' })).toBeDisabled()
+  await dialog.getByRole('checkbox', { name: 'Won' }).click()
+  await expect.poll(() => state.personal.revision).toBe(6)
+  await total.fill('1000000001')
+  const check = dialog.getByRole('button', { name: 'Preview', exact: true })
+  await expect(check).toBeDisabled()
+  await total.fill('')
+  await check.click()
+  await expect(dialog.getByRole('button', { name: 'Refresh' })).toBeVisible()
+  expect(preview).toBe(true)
+  expect(isPublished()).toBe(false)
+  await page.reload()
+  await board.click()
+  await settings()
+  await expect(total).toHaveValue('8')
+  await expect(dialog.getByRole('checkbox', { name: 'Won' })).not.toBeChecked()
+})
+
+test('the pipeline column menu opens its stage directly and publishes its catalog color with the selected stage', async ({ page }) => {
+  const { first, marker } = await openColorBoard(page, 'published')
+  const open = async () => {
+    await first.getByRole('button', { name: 'Column settings · New' }).click()
+    await expect(page.getByRole('menuitem', { name: /Move left|Move right/ })).toHaveCount(0)
+    const command = page.getByRole('menuitem', { name: 'Configure stage' })
+    await expect(command.locator('svg')).toHaveCount(1)
+    await command.click()
+    await expect(page.getByRole('textbox', { name: 'Stage name' })).toHaveValue('New')
+    await expect(page.getByText('Entry conditions')).toBeVisible()
+    await expect(page.getByText('Required on exit')).toHaveCount(0)
+    await expect(page.getByText('Exit conditions')).toHaveCount(0)
+    await expect(page.getByText('Legacy exit')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /On entry/ })).toHaveCount(0)
+    await expect(page.getByText('Moved · onExit', { exact: true })).toBeVisible()
+  }
+  await open()
+  await page.getByRole('combobox', { name: 'Required on entry' }).click()
+  await page.getByRole('option', { name: 'Name', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Choose color' }).click()
+  const lime = page.getByRole('group', { name: 'Colors' }).getByRole('button', { name: 'lime', exact: true })
+  await lime.click()
+  await page.getByRole('textbox', { name: 'Work in progress limit' }).fill('2')
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect(marker('New')).toHaveAttribute('style', /--color-lime-500/)
+  await page.reload()
+  await expect(first.locator('[data-heading-fill]')).toHaveAttribute('style', /--color-lime-500/)
+  await open()
+  await expect(page.getByRole('dialog', { name: 'Edit stage' }).getByText('Name', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Choose color' }).click()
+  await expect(lime).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('insert a pipeline column on the selected side and require a route before publication', async ({ page }) => {
+  const { lane } = await openColorBoard(page, 'published')
+  await page.route('**/api/web/records/Role/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/admin/workflows?limit=200', route => route.fulfill({ json: { items: [] } }))
+  await lane('New').getByRole('button', { name: 'Column settings · New' }).click()
+  await page.getByRole('menuitem', { name: 'Add column to the right' }).click()
+  await expect(page.getByRole('combobox', { name: 'Position' })).toHaveText('2')
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await lane('Won').getByRole('button', { name: 'Column settings · Won' }).click()
+  await page.getByRole('menuitem', { name: 'Add column to the left' }).click()
+  await expect(page.getByRole('combobox', { name: 'Position' })).toHaveText('2')
+  await page.getByRole('textbox', { name: 'Stage name' }).fill('Review')
+  await page.getByRole('textbox', { name: 'Stage key' }).fill('review')
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  const preview = page.getByRole('button', { name: 'Preview', exact: true })
+  await expect(preview).toBeDisabled()
+  await page.getByRole('button', { name: 'Add transition' }).click()
+  await expect(page.getByRole('combobox', { name: 'From', exact: true })).toHaveText('New')
+  await expect(page.getByRole('combobox', { name: 'To', exact: true })).toHaveText('Review')
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await preview.click()
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  const lanes = page.locator('[data-column]')
+  await expect(lanes.nth(1)).toHaveAttribute('aria-label', 'Review')
+  await page.reload()
+  await expect(lanes.nth(1)).toHaveAttribute('aria-label', 'Review')
+  await expect(lanes.nth(2)).toHaveAttribute('aria-label', 'Won')
+})
+
+test('colors the permanent pipeline board, keeps its scope fixed and previews a column WIP change before publishing', async ({ page }) => {
   const { state, primary, board, lane, first, marker, isPublished } = await openColorBoard(page, 'imported')
   const status = first.getByRole('article').locator('.tag-frame')
   // CSS color-mix may serialize as OKLab. Compare rendered sRGB colors and opacity.
@@ -1639,45 +2420,39 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   async function editColors() {
     await expect(board).toHaveAttribute('aria-selected', 'true')
     await menu.click()
-    await page.getByRole('menuitem', { name: 'Kanban colors' }).click()
+    await expect(page.getByRole('menuitem', { name: /Kanban colors|Board WIP limits/ })).toHaveCount(0)
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
   }
   await editColors()
-  const editor = page.getByRole('dialog', { name: 'Kanban colors' })
-  const headers = editor.getByRole('switch', { name: 'Color column headers' })
-  await expect(headers).not.toBeChecked()
-  await headers.click()
-  await editor.getByRole('button', { name: 'Apply' }).click()
-  await expect.poll(() => state.personal.revision).toBe(3)
-  expect((await renderedColors(marker('New')))[0]).toEqual(original[0])
-  await editColors()
-  await expect(headers).toBeChecked()
+  const editor = page.getByRole('dialog', { name: 'Configure' })
+  await expect(editor.getByRole('switch', { name: 'Color column headers' })).toHaveCount(0)
   await editor.getByRole('combobox', { name: 'Card color' }).click()
   await page.getByRole('option', { name: 'By rules' }).click()
   await editor.getByRole('button', { name: 'Add color rule' }).click()
   await editor.getByRole('button', { name: 'Current deals · blue-700' }).click()
-  await editor.getByRole('button', { name: 'Apply' }).click()
+  await expect.poll(() => state.personal.revision).toBe(4)
+  await editor.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
-  await expect(first).toHaveCSS('border-top-color', 'rgb(251, 234, 172)')
+  await expect(first.locator('[data-heading-fill]')).toHaveCSS('background-color', 'rgb(251, 234, 172)')
   await expect(marker('New')).toHaveCSS('background-color', 'rgb(251, 234, 172)')
   await expect(status).toHaveCount(0)
   await menu.click()
-  await page.getByRole('menuitem', { name: 'Set for everyone' }).click()
-  expect(state.workspace.revision).toBe(1)
-  await page.getByRole('button', { name: 'Set for everyone' }).click()
-  await expect.poll(() => state.workspace.revision).toBe(2)
-  await menu.click()
-  await expect(page.getByRole('menuitem', { name: 'Reset', exact: true })).toBeVisible()
-  await expect(page.getByRole('menuitem', { name: 'Remove shared display settings' })).toHaveCount(0)
-  await page.getByRole('menuitem', { name: 'Reset', exact: true }).click()
-  await expect.poll(() => state.personal.revision).toBe(5)
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Shared' })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: /Set for everyone|Delete view|Reset|Hide view/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect.poll(() => state.personal.revision).toBe(4)
   await page.reload()
   await board.click()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
   await first.getByRole('button', { name: 'Column settings · New' }).click()
-  await expect(page.getByRole('menuitem', { name: /Hide column|View settings|Column WIP limits/ })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: /Hide column|^Configure$|Column WIP limits/ })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Configure stage', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Allowed transitions', exact: true })).toBeVisible()
   await page.getByRole('menuitem', { name: 'Column settings' }).click()
   await expect(page.getByRole('heading', { name: 'Column WIP limits' })).toBeVisible()
   await page.getByRole('textbox', { name: 'Work in progress limit' }).fill('4')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('textbox', { name: 'Work in progress limit' })).toHaveValue('4')
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   const publish = page.getByRole('button', { name: 'Publish', exact: true })
   await expect(publish).toBeVisible()
@@ -1688,8 +2463,8 @@ test('colors the board, shares only display keys, and previews a column WIP chan
   await page.reload()
   await expect(page.getByRole('tab', { name: 'Sales', exact: true, selected: true })).toBeVisible()
   await expect(first.getByRole('article')).toHaveAttribute('style', /--color-blue-700/)
-  expect(state.personal.revision).toBe(5)
-  expect(state.workspace.revision).toBe(2)
+  expect(state.personal.revision).toBe(4)
+  expect(state.workspace.revision).toBe(1)
 })
 
 test('keeps column order personal and updates the catalog color on a published board', async ({ page }) => {
@@ -1708,7 +2483,7 @@ test('keeps column order personal and updates the catalog color on a published b
   await expect.poll(() => state.personal.revision).toBe(6)
   await page.reload()
   await expect(columns.first()).toHaveAttribute('aria-label', 'Won')
-  await expect(first.getByRole('article')).toHaveText('AcmeNew')
+  await expect(first.getByRole('article')).toHaveText('Acme')
   await expect(marker('New')).toHaveCSS('background-color', 'rgb(251, 234, 172)')
 
   const color = first.getByRole('button', { name: 'Column color · New' })
@@ -1718,7 +2493,7 @@ test('keeps column order personal and updates the catalog color on a published b
   const lime = palette.getByRole('button', { name: 'lime', exact: true })
   await lime.click()
   await expect(marker('New')).toHaveAttribute('style', /--color-lime-500/)
-  await expect(first).toHaveAttribute('style', /--color-lime-500/)
+  await expect(first.locator('[data-heading-fill]')).toHaveAttribute('style', /--color-lime-500/)
   await page.reload()
   await expect(marker('New')).toHaveAttribute('style', /--color-lime-500/)
   await expect(marker('Won')).toHaveCSS('background-color', 'rgb(25, 53, 90)')
@@ -2189,42 +2964,61 @@ test('keeps board order, lane totals and a multi-measure summary across reloads'
   const board = page.getByRole('tab', { name: 'Kanban', exact: true })
   const analytics = page.getByRole('tab', { name: 'Analytics', exact: true })
   const lanes = page.locator('[data-column]')
-  const settings = page.getByRole('dialog', { name: 'View settings' })
+  const settings = page.getByRole('dialog', { name: 'Configure' })
   const edit = async (tab: typeof board) => {
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('button', { name: 'View options' }).click()
-    await page.getByRole('menuitem', { name: 'View settings' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
   }
   await page.goto('/crm/Deal')
   await board.click()
   await expect(lanes.first()).toHaveAttribute('aria-label', 'Won')
   await edit(board)
-  await settings.getByRole('button', { name: 'Move up · New' }).click()
+  await expect(settings.getByRole('button', { name: 'Close', exact: true })).toHaveCount(1)
+  await expect(settings.getByRole('button', { name: /Move up|Move down/ })).toHaveCount(0)
+  const move = settings.getByRole('listitem', { name: 'Move · New' })
+  await move.press('Space')
+  await page.keyboard.press('ArrowUp')
+  await expect(settings.getByRole('listitem').first()).toHaveAccessibleName('Move · New')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => state.personal.revision).toBe(3)
   await settings.getByRole('combobox', { name: 'Column total' }).click()
   await page.getByRole('option', { name: 'Price', exact: true }).click()
-  await settings.getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' }).click()
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(lanes.first()).toHaveAttribute('aria-label', 'New')
-  await expect(lanes.first()).toContainText('Price · Sum · 7,823.04')
-  await expect.poll(() => state.personal.revision).toBe(3)
+  const header = lanes.first().locator('header')
+  const caption = header.getByText('Price · Sum', { exact: true })
+  const result = header.getByText('7,823.04', { exact: true })
+  await expect(caption).toBeVisible()
+  await expect(result).toBeVisible()
+  const top = (await header.getByRole('heading').boundingBox())!
+  const left = (await caption.boundingBox())!
+  const right = (await result.boundingBox())!
+  expect(left.y).toBeGreaterThanOrEqual(top.y + top.height)
+  expect(left.y).toBeCloseTo(right.y, 0)
+  expect(right.x).toBeGreaterThan(left.x + left.width)
+  await expect(lanes.nth(1).locator('header').getByText('0', { exact: true })).toHaveCount(2)
+  await expect.poll(() => state.personal.revision).toBe(4)
   await analytics.click()
   await edit(analytics)
   await settings.getByRole('switch', { name: 'Summary table' }).click()
   await settings.getByRole('button', { name: 'Add metric' }).click()
-  await settings.getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' }).click()
-  await expect.poll(() => state.personal.revision).toBe(4)
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect.poll(() => state.personal.revision).toBe(5)
   await page.reload()
   await board.click()
   await expect(lanes).toHaveCount(3)
   await expect(lanes.first()).toHaveAttribute('aria-label', 'New')
-  await expect(lanes.first()).toContainText('Price · Sum · 7,823.04')
+  await expect(caption).toBeVisible()
+  await expect(result).toBeVisible()
   await analytics.click()
   await expect(page.getByRole('cell', { name: '7,823.04' })).toBeVisible()
   await expect(page.getByRole('cell', { name: '42' })).toBeVisible()
   await edit(analytics)
   await settings.getByRole('textbox', { name: 'Unit' }).first().fill('X'.repeat(81))
-  await settings.getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' }).click()
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page.getByRole('cell', { name: '42' })).toBeVisible()
-  expect(state.personal.revision).toBe(4)
+  expect(state.personal.revision).toBe(5)
 })
 
 test('object settings preserve calendar bindings and tie booking sources to enabled tasks', async ({ page }) => {
@@ -2454,4 +3248,70 @@ test('adding Kanban without metadata access explains the requirement without ope
   await expect(dialog.getByRole('textbox')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   expect(writes).toEqual([])
+})
+
+test('pipeline record filter survives quick filters, search and a reload without affecting another tab', async ({ page }) => {
+  await readOnlyPipeline(page)
+  const base = { field: 'name', op: 'eq', value: 'Studio' }
+  const quick = { field: 'phase', op: 'eq', value: 'new' }
+  const preset = { id: savedId, scope: 'shared', name: 'Open deals', version: 1, editable: false, smartFilter: true, filter: quick }
+  let saved: object | undefined
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2,
+    pipelines: [{ ...stages[0], key: 'main', label: 'Sales' }],
+  } }))
+  await page.route('**/api/web/records/Deal/views', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      items: saved ? [preset, saved] : [preset], preferences: { version: 1, favorites: [savedId] },
+      canCreatePersonal: true, canCreateShared: false,
+    } })
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ name: 'Sales', scope: 'personal', builtin: 'pipeline:main', filter: base })
+    saved = { ...body, id, version: 1, editable: true }
+    return route.fulfill({ status: 201, json: saved })
+  })
+  let selection: { filter?: object; search?: string } = {}
+  await page.route('**/api/web/presentation/kanban', route => {
+    const { query, columns } = route.request().postDataJSON()
+    selection = query
+    return route.fulfill({ json: { scope, columns: columns.map(() => ({ items: [], total: 0 })) } })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Sales', exact: true }).click()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
+  const control = settings.getByRole('button', { name: 'View filter' })
+  await control.click()
+  const dialog = page.getByRole('dialog', { name: 'View filter' })
+  await expect(dialog.getByRole('region', { name: 'Smart filters' })).toHaveCount(0)
+  await expect(dialog.getByRole('combobox', { name: 'Smart filters' })).toHaveCount(0)
+  const input = dialog.getByRole('combobox', { name: 'Value', exact: true })
+  await input.fill('Cancelled')
+  await page.keyboard.press('Escape')
+  await expect(input).toHaveValue('Cancelled')
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(control).toHaveAttribute('aria-pressed', 'false')
+  expect(saved).toBeUndefined()
+  await control.click()
+  await input.fill(base.value)
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await expect(control).toHaveAttribute('aria-pressed', 'true')
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect.poll(() => selection.filter).toEqual(base)
+  const tools = page.locator('[data-shell=filters]')
+  await tools.getByRole('button', { name: 'Open deals' }).click()
+  await tools.getByRole('button', { name: 'Search' }).click()
+  await tools.getByRole('textbox').fill('Stu')
+  await expect.poll(() => selection).toMatchObject({ search: 'Stu', filter: { op: 'and', args: [base, quick] } })
+  await tools.getByRole('textbox').fill('')
+  await tools.getByRole('button', { name: 'Open deals' }).click()
+  await expect.poll(() => selection.filter).toEqual(base)
+  await page.getByRole('tab', { name: 'Table', exact: true }).click()
+  await expect(tools.getByRole('button', { name: 'View filter' })).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Sales', exact: true }).click()
+  selection = {}
+  await page.reload()
+  await expect.poll(() => selection.filter).toEqual(base)
 })

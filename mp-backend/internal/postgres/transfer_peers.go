@@ -41,7 +41,7 @@ func (r *RecordRepository) ImportPeers(ctx context.Context, p access.Principal, 
 			return nil
 		}
 		if candidate.Digest() != base {
-			t = newRecordTx(ctx, t.Tx, newRecordModel(candidate), p, t.rules)
+			t = newRecordTx(ctx, t.Tx, recordModelFor(candidate, t.kanban), p, t.rules)
 		}
 		model, err := schema.Project(candidate)
 		if err != nil {

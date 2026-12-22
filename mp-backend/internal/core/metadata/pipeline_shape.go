@@ -1,5 +1,11 @@
 package metadata
 
+func columnAutomations() SettingShape {
+	return keyedArrayShape(objectShape(members{
+		"key": {Kind: "text", MinLength: 1, MaxLength: 63}, "phase": choiceShape("before", "after"),
+	}, "key", "phase"), 1, 30, "key")
+}
+
 // The manager validates the wire shape. Binding stages, conditions, permissions
 // and effect operands against the complete catalog belongs to core/pipelines.
 func pipelineShape() SettingShape {
@@ -10,13 +16,15 @@ func pipelineShape() SettingShape {
 	predicate := arrayShape(SettingShape{Kind: "document"}, 1, 100)
 	stage := objectShape(members{
 		"key": key, "kind": choiceShape("start", "normal", "success", "failure"),
-		"entry": predicate, "exit": predicate, "required": fields, "wip": limit, "perAssignee": limit,
+		"entryAutomations": columnAutomations(), "exitAutomations": columnAutomations(),
+		"entry": predicate, "exit": predicate, "required": fields, "exitRequired": fields, "wip": limit, "perAssignee": limit,
 	}, "key", "kind")
 	effect := objectShape(members{
 		"field": key, "kind": choiceShape("set", "clear", "now", "actor"), "value": {Kind: "value"},
 	}, "field", "kind")
 	transition := objectShape(members{
-		"from": key, "to": key, "roles": arrayShape(key, 1, 100), "required": fields,
+		"from": key, "to": key, "disabled": {Kind: "boolean"}, "roles": arrayShape(key, 1, 100), "required": fields,
+		"conditions": predicate, "automations": columnAutomations(),
 		"effects": keyedArrayShape(effect, 1, 30, "field"), "hooks": arrayShape(key, 1, 30),
 	}, "from", "to")
 	label := SettingShape{Kind: "text", MinLength: 1, MaxLength: 120}

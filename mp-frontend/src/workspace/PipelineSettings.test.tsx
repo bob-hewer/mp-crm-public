@@ -8,19 +8,36 @@ import { createI18n } from '../i18n'
 import { Builder } from './Builder'
 import type { Definition } from './builder-model'
 import { readGraph, stageOptions } from './pipeline-editor'
+import { ColumnConditions } from './ColumnRules'
 import { PipelineSettings } from './PipelineSettings'
 
 afterEach(() => vi.unstubAllGlobals())
 
-function start() {
+it('shows only enabled field lists and preserves hidden requirements on a column patch', async () => {
+  const change = vi.fn()
+  const name = { type: 'short_text', multiple: false, create: true, update: true,
+    attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true }], settings: { label: 'Name' } }
+  const model = { object: 'Order', revision: 'one', maxHops: 2, fields: { name },
+    kanban: { entryRequired: false, exitRequired: true, entryConditions: false, exitConditions: false, manage: true } }
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <ColumnConditions dark={false} csrfToken="token" schema={model} value={{ required: ['name'] }} change={change} />
+  </QueryClientProvider></I18nProvider>)
+  expect(screen.queryByText('Required on entry')).toBeNull()
+  await userEvent.click(screen.getByRole('combobox', { name: 'Required on exit' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'Name' }))
+  expect(change).toHaveBeenCalledWith({ required: ['name'], exitRequired: ['name'] })
+})
+
+function start(automations = false) {
   const change = vi.fn<(next: Definition) => void>()
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url.endsWith('/schema')) return Response.json({ object: 'Order', revision: 'one', maxHops: 2, fields: {} })
+    if (url.endsWith('/schema')) return Response.json({ object: 'Order', revision: 'one', maxHops: 2, fields: {},
+      kanban: automations ? { entryConditions: false, exitConditions: false, manage: true, entryAutomations: true, exitAutomations: false } : undefined })
     if (!url.includes('/admin/workflows')) return Response.json({ items: [] })
     const process = { label: 'New draft', object: 'Quote', publishedObject: 'Order', pipeline: true, revision: 3, published: 2 }
     if (url.includes('cursor=')) return Response.json({ items: [{ ...process, key: 'notify', publishedLabel: 'Notify' }] })
     return Response.json({ items: [
-      { ...process, key: 'afterMove', publishedLabel: 'Moved' },
+      { ...process, key: 'afterMove', publishedLabel: 'Moved', beforeSave: true },
       { ...process, key: 'wrong', publishedObject: 'Quote' },
       { ...process, key: 'manual', pipeline: false },
       { ...process, key: 'draft', published: 0 },
@@ -121,14 +138,42 @@ it('validates limits and binds only the published processes enabled for this obj
   expect(create).toHaveClass('h-control-md')
   const user = userEvent.setup()
   await user.click(await editor.findByRole('button', { name: 'Load more processes' }))
-  await user.click(editor.getByRole('button', { name: 'Processes to run' }))
+  expect(editor.getByRole('heading', { name: 'Transition conditions' })).toBeVisible()
+  await user.click(editor.getByRole('button', { name: 'Before saving' }))
+  expect(screen.queryByRole('option', { name: /Notify|wrong|manual|draft/ })).toBeNull()
   await user.click(await screen.findByRole('option', { name: /Moved/ }))
-  expect(screen.queryByRole('option', { name: /wrong|manual|draft/ })).toBeNull()
+  await user.keyboard('{Escape}')
+  await user.click(editor.getByRole('button', { name: 'After saving' }))
+  expect(screen.queryByRole('option', { name: /Moved|wrong|manual|draft/ })).toBeNull()
   await user.click(screen.getByRole('option', { name: /Notify/ }))
   await user.keyboard('{Escape}')
   fireEvent.click(editor.getByRole('button', { name: 'Apply' }))
   expect(readGraph(current())).toMatchObject({ wip: 8 })
-  expect(readGraph(current())!.transitions[0]).toEqual({ from: 'new', to: 'work', hooks: ['afterMove', 'notify'] })
+  expect(readGraph(current())!.transitions[0]).toEqual({ from: 'new', to: 'work', automations: [
+    { key: 'afterMove', phase: 'before' }, { key: 'notify', phase: 'after' },
+  ] })
+})
+
+it('binds only safe published updates before entry and preserves a separate process after saving', async () => {
+  const current = start(true)
+  fireEvent.click(screen.getByRole('tab', { name: 'Stages' }))
+  fireEvent.click(screen.getByRole('button', { name: 'New' }))
+  const editor = within(screen.getByRole('dialog'))
+  const user = userEvent.setup()
+  await user.click(await editor.findByRole('button', { name: 'Load more processes' }))
+  expect(editor.queryByRole('button', { name: /On exit/ })).toBeNull()
+  await user.click(editor.getByRole('button', { name: 'On entry before saving' }))
+  expect(screen.queryByRole('option', { name: /Notify|wrong|manual|draft/ })).toBeNull()
+  await user.click(await screen.findByRole('option', { name: /Moved/ }))
+  await user.keyboard('{Escape}')
+  await user.click(editor.getByRole('button', { name: 'On entry after saving' }))
+  expect(screen.queryByRole('option', { name: /Moved/ })).toBeNull()
+  await user.click(await screen.findByRole('option', { name: /Notify/ }))
+  await user.keyboard('{Escape}')
+  fireEvent.click(editor.getByRole('button', { name: 'Apply' }))
+  expect(readGraph(current())!.stages[0].entryAutomations).toEqual([
+    { key: 'afterMove', phase: 'before' }, { key: 'notify', phase: 'after' },
+  ])
 })
 
 it('creates an editable stage, identifies an unconnected graph and keeps the original enum', () => {

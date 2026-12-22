@@ -43,7 +43,17 @@ func TestTaskBoardOwnerUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defs := next.Definitions()
-	for _, field := range []string{"list", "crmObject"} {
+	color, protected := defs.Protection["objects/TaskStage"].Fields["color"]
+	if !protected || !color.Visible || color.Open {
+		t.Fatal("task stage color must be visible and protected in the factory catalog")
+	}
+	delete(defs.Objects["TaskStage"].Fields, "color")
+	delete(defs.Protection["objects/TaskStage"].Fields, "color")
+	limit, protected := defs.Protection["objects/TaskBoard"].Fields["wipLimitPerAssignee"]
+	if !protected || !limit.Visible || limit.Open {
+		t.Fatal("board assignee limits must be visible and protected in the factory catalog")
+	}
+	for _, field := range []string{"list", "crmObject", "wipLimitPerAssignee"} {
 		delete(defs.Objects["TaskBoard"].Fields, field)
 		delete(defs.Objects["TaskBoard"].Relations, field)
 		delete(defs.Protection["objects/TaskBoard"].Fields, field)
@@ -66,7 +76,8 @@ func TestTaskBoardOwnerUpgrade(t *testing.T) {
 	actor := iam.Principal{SubjectID: user}
 	prior := newACLFixture(db, old, nil).RecordRepository
 	type values = map[string]any
-	legacy := fCreate(t, prior, actor, "TaskBoard", values{"name": "Shared"})
+	legacy := fCreate(t, prior, actor, "TaskBoard", values{"name": "Shared", "wipLimit": 3})
+	stage := fCreate(t, prior, actor, "TaskStage", values{"name": "Queued", "boardId": legacy.ID, "position": 2})
 	pinned := fCreate(t, prior, actor, "TaskList", values{"name": "Release", "boardId": legacy.ID})
 	active := fCreate(t, prior, actor, "TaskList", values{"name": "Design", "private": true})
 	archived := fCreate(t, prior, actor, "TaskList", values{"name": "Archived"})
@@ -116,7 +127,21 @@ func TestTaskBoardOwnerUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkSeededTaskStages(t, stages, listBoard.ID, crmBoard.ID)
+	checkSeededTaskStages(t, slices.DeleteFunc(stages, func(row records.Row) bool { return row.ID == stage.ID }), listBoard.ID, crmBoard.ID)
+	got, err := repo.Get(ctx, actor, "TaskStage", stage.ID)
+	if err != nil || got.Version != stage.Version || got.Values["name"] != "Queued" || got.Values["color"] != nil {
+		t.Fatal("legacy stage was changed", got, err)
+	}
+	got, err = repo.Update(ctx, actor, "TaskStage", stage.ID, records.Change{Version: got.Version, Values: values{"color": "lime"}})
+	if err != nil || got.Values["color"] != "lime" || got.Values["boardId"] != legacy.ID {
+		t.Fatal("legacy stage color cannot be saved", got, err)
+	}
+	limited, err := repo.Update(ctx, actor, "TaskBoard", legacy.ID, records.Change{
+		Version: legacy.Version, Values: values{"wipLimitPerAssignee": 2},
+	})
+	if err != nil || limited.Values["wipLimit"] != int64(3) || limited.Values["wipLimitPerAssignee"] != int64(2) {
+		t.Fatal("adding the assignee limit changed the existing board limit", limited, err)
+	}
 	updated, err := repo.Get(ctx, actor, "TaskBoard", crmBoard.ID)
 	if err != nil || updated.Values["name"] != "Studio" {
 		t.Fatal(updated, err)

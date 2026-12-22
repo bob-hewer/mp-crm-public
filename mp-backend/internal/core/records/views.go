@@ -31,6 +31,9 @@ type ViewSpec struct {
 	ReplaceFilter bool            `json:"replaceFilter,omitempty"`
 	Filter        json.RawMessage `json:"filter,omitempty"`
 	Sort          []QuerySort     `json:"sort,omitempty"`
+	Builtin       string          `json:"builtin,omitempty"`
+	TaskBoard     string          `json:"taskBoard,omitempty"`
+	Display       json.RawMessage `json:"display,omitempty"`
 	Columns       []ViewColumn    `json:"columns,omitempty"`
 }
 
@@ -50,6 +53,7 @@ type ViewPreferences struct {
 }
 
 type ViewList struct {
+	Unavailable       []string        `json:"unavailable,omitempty"`
 	Items             []SavedView     `json:"items"`
 	Preferences       ViewPreferences `json:"preferences"`
 	CanCreatePersonal bool            `json:"canCreatePersonal"`
@@ -68,10 +72,16 @@ type ViewRepository interface {
 // Delegation also covers existing filter-only definitions created before
 // the browser could distinguish a smart filter from a view tab.
 func (v ViewSpec) FilterOnly() bool {
-	return len(v.Filter) > 0 && len(v.Sort) == 0 && len(v.Columns) == 0
+	return v.Builtin == "" && len(v.Filter) > 0 && len(v.Sort) == 0 && len(v.Columns) == 0 && len(v.Display) == 0
 }
 
 func (v ViewSpec) Validate() error {
+	if v.Builtin != "" && (v.Scope != PersonalView || v.TaskBoard != "" || v.SmartFilter || len(v.Display) != 0 || len(v.Columns) != 0 || len(v.Sort) != 0) {
+		return ErrInvalid
+	}
+	if v.TaskBoard != "" && (len(v.Display) == 0 || v.SmartFilter || len(v.Columns) != 0) {
+		return ErrInvalid
+	}
 	if v.SmartFilter && !v.FilterOnly() || v.ReplaceFilter && !v.SmartFilter {
 		return ErrInvalid
 	}

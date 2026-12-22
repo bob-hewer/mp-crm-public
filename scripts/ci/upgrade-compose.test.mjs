@@ -91,7 +91,13 @@ const migratedSchema = `CREATE TABLE mpcrm_records.transfer_history (
 CREATE TABLE mpcrm_iam.registration (
     card_opening_migrated boolean DEFAULT true NOT NULL,
     workflow_action_store oid NOT NULL,
-    outgoing_action_store oid NOT NULL
+    outgoing_action_store oid NOT NULL,
+    task_column_rules_store regclass NOT NULL
+);
+CREATE TABLE mpcrm_records.task_column_rules (
+    stage_id uuid NOT NULL,
+    property text NOT NULL,
+    value jsonb NOT NULL
 );
 CREATE TABLE mpcrm_records.comments (
     version bigint NOT NULL,
@@ -297,6 +303,10 @@ test('alpha.5 rejects incomplete migrations even when the installer reports succ
   for (const column of [
     'workflow_action_store oid',
     'outgoing_action_store oid',
+    'task_column_rules_store regclass',
+    'stage_id uuid',
+    'property text',
+    'value jsonb',
     'outgoing_id uuid',
     'action_settings jsonb',
     'additional_since bigint',

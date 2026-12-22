@@ -196,14 +196,15 @@ export function useCardActions({ dark, csrfToken, schema, id }: Props, enabled: 
   }
 }
 
-export function useListActions({ dark, csrfToken, schema, checked, matching, ready }: Screen & {
+export function useListActions({ dark, csrfToken, schema, checked, matching, ready }: Omit<Screen, 'schema'> & {
+  schema?: Screen['schema']
   checked?: ReadonlyMap<string, number>; matching?: boolean; ready: boolean
 }) {
   const { i18n, input } = useLabels(dark)
   const direct = useRecordAction(dark, csrfToken)
-  const actions = usePublishedActions(true)
+  const actions = usePublishedActions(!!schema)
   const [picked, pick] = useState<{ action: z.infer<typeof actionSchema>; title: string; ids?: string[] }>()
-  const available = actions.isError ? [] : actions.data?.filter(item => item.object === schema.object) ?? []
+  const available = actions.isError || !schema ? [] : actions.data?.filter(item => item.object === schema.object) ?? []
   const recordActions = available.filter(item => item.scope === 'record')
   const visible = available.filter(item => {
     // Workflow launches require explicit IDs, never a filter or a selection token.

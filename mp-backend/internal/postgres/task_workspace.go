@@ -14,7 +14,7 @@ import (
 var _ tasks.Repository = (*RecordRepository)(nil)
 
 func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal, q tasks.Query) (tasks.Page, error) {
-	if !q.Valid() {
+	if !q.Valid() || q.Search != "" && !validSearch(q.Search) {
 		return tasks.Page{}, records.ErrInvalid
 	}
 	if q.Limit == 0 {
@@ -26,6 +26,7 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 			return err
 		}
 		query := records.Query{
+			Filter: q.Filter, Search: q.Search,
 			Fields: q.Fields, RelatedFields: q.RelatedFields,
 			IncludeAvatar: q.IncludeAvatar, IncludeCover: q.IncludeCover,
 			Limit: q.Limit, LiveOffset: q.Offset, IncludeTotal: q.IncludeTotal,
@@ -172,7 +173,11 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		}
 		// Keep the workspace's offset contract while sharing the record
 		// reader's related field permissions and page byte budget.
-		if t.decisions["Task"].PermitsValue("read", metadata.ScopeAll, "position", "position") {
+		// Omitted order keeps the shared task positions. An explicitly
+		// empty automatic order uses the ordinary ascending ID tie breaker.
+		if q.Sort != nil {
+			query.Sort = q.Sort
+		} else if t.decisions["Task"].PermitsValue("read", metadata.ScopeAll, "position", "position") {
 			query.Sort = []records.QuerySort{{Field: "position"}}
 		}
 		if q.GroupBy != "" {
@@ -217,6 +222,24 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 		return tasks.Page{}, err
 	}
 	return page, nil
+}
+
+// Preview rolls back before the journal checks task constraints. Validate
+// the same pending task graph for direct edits and mirrored pipeline changes.
+func (t *recordTx) previewTaskChanges() error {
+	if err := t.syncBookingAssignees(); err != nil {
+		return err
+	}
+	if err := t.autoBookTasks(); err != nil {
+		return err
+	}
+	if err := t.validateTaskChanges(); err != nil {
+		return err
+	}
+	if err := t.scheduleTasks(true); err != nil {
+		return err
+	}
+	return t.validateResourceTasks(false)
 }
 
 var errTaskPreview = errors.New("discard task preview")
@@ -268,19 +291,7 @@ func (r *RecordRepository) TaskPlan(ctx context.Context, p access.Principal, edi
 			}
 		}
 		if preview {
-			if err := t.syncBookingAssignees(); err != nil {
-				return err
-			}
-			if err := t.autoBookTasks(); err != nil {
-				return err
-			}
-			if err := t.validateTaskChanges(); err != nil {
-				return err
-			}
-			if err := t.scheduleTasks(true); err != nil {
-				return err
-			}
-			if err := t.validateResourceTasks(false); err != nil {
+			if err := t.previewTaskChanges(); err != nil {
 				return err
 			}
 		}

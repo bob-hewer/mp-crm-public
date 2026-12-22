@@ -26,14 +26,29 @@ func (r *RecordRepository) CanOpenDraft(ctx context.Context, p iam.Principal, ob
 // Rule states and query substitutions evaluate a detached copy. As in a
 // single-field preview, unrelated invalid edits must not block evaluation.
 // Field diagnostics belong to preview and save, after authorization.
-func (t *recordTx) normalizedDraftGraph(root records.Node, related []records.Node) (*records.Graph, map[records.Ref][]string, error) {
+func (t *recordTx) normalizedDraftGraph(root records.Node, related []records.Node, projection *recordGraph) (*records.Graph, map[records.Ref][]string, error) {
 	g, err := records.CommandGraph(t.cat, root, related)
 	if err != nil {
 		return nil, nil, err
 	}
+	if projection != nil {
+		g, err = t.taskPlacements(g)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	generated, err := t.applyDefaults(g)
 	if err != nil {
 		return nil, nil, err
+	}
+	// A draft read (including the post-reservation PATCH projection) uses
+	// the pure preparation on a private graph. It never schedules hooks or
+	// replaces the editable values used as query source bindings.
+	if projection != nil {
+		g, err = projection.prepareColumns(g)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, rec := range g.Records() {
 		_, err := t.decoder.NormalizeDraftRecord(t.actor, rec)
@@ -79,19 +94,29 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		if err != nil {
 			return err
 		}
-		if _, err := t.applyDefaults(g); err != nil {
-			return err
-		}
+		issues, err = t.newGraph(g.Root().Ref()).previewDraft(g, selected, relatedFields)
+		return err
+	})
+	return issues, err
+}
+
+func (plan *recordGraph) previewDraft(g *records.Graph, selected map[records.Ref]map[string]any, relatedFields []string) ([]records.FieldError, error) {
+	t := plan.t
+	var issues []records.FieldError
+	err := func() error {
 		if err := t.authorizePreviewRows(g); err != nil {
 			return err
 		}
-		if _, err := t.displayPlan(root.Object, relatedFields); err != nil {
+		g, err := t.taskPlacements(g)
+		if err != nil {
 			return err
 		}
-		decoded := map[records.Ref]records.Input{}
-		chosen := map[records.Ref]map[string]bool{}
-		proposed := map[records.Ref]metadata.RowScopes{}
-		var tags tagEdits
+		if plan.generated, err = t.applyDefaults(g); err != nil {
+			return err
+		}
+		if _, err := t.displayPlan(plan.root.Object, relatedFields); err != nil {
+			return err
+		}
 		for _, rec := range g.Records() {
 			if err := t.authorizeGraphAccess(rec); err != nil {
 				return err
@@ -106,6 +131,19 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 					return records.ErrVersionConflict
 				}
 			}
+		}
+		g, err = plan.prepareColumns(g)
+		if err != nil {
+			return err
+		}
+		plan.preview = g
+		decoded := map[records.Ref]records.Input{}
+		chosen := map[records.Ref]map[string]bool{}
+		proposed := map[records.Ref]metadata.RowScopes{}
+		var tags tagEdits
+		for _, rec := range g.Records() {
+			ref := rec.Ref()
+			fieldsToCheck := plan.previewSelection(ref, selected[ref])
 			action := "update"
 			if rec.IsDraft() {
 				action = "create"
@@ -117,11 +155,11 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			}
 			proposed[rec.Ref()] = mask
 			if field := t.cat.TagField(ref.Object); field != "" {
-				if _, ok := selected[ref][field]; ok {
+				if _, ok := fieldsToCheck[field]; ok {
 					tags.add(rec, field)
 				}
 			}
-			in, fields, invalid, err := t.previewDraftNode(rec, selected[rec.Ref()], mask)
+			in, fields, invalid, err := t.previewDraftNode(rec, fieldsToCheck, mask)
 			if err != nil {
 				return err
 			}
@@ -130,7 +168,6 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			issues = append(issues, invalid...)
 		}
 		total := 0
-		plan := t.newGraph(g.Root().Ref())
 		for _, rec := range g.Records() {
 			ref := rec.Ref()
 			if err := t.checkDraftRelations(g, rec, decoded[ref], proposed[ref], &total); err != nil {
@@ -150,12 +187,20 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			return err
 		}
 		issues = append(issues, details...)
+		inputs := t.ruleInputs(g)
+		var rulesErr error
 		if len(issues) == 0 && len(t.dynamic) > 0 {
 			prior, err := plan.captureRules()
 			if err != nil {
 				return err
 			}
-			err = t.ruleInputs(g).validateRules(prior, chosen)
+			rulesErr = inputs.validateRules(prior, chosen)
+			if rulesErr != nil && len(records.ValidationIssues(rulesErr)) == 0 {
+				return rulesErr
+			}
+		}
+		if len(issues) == 0 {
+			err = combineRequirements(rulesErr, inputs.checkColumns(plan.columns, chosen))
 			details := records.ValidationIssues(err)
 			if err != nil && len(details) == 0 {
 				return err
@@ -163,7 +208,7 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			issues = append(issues, details...)
 		}
 		return nil
-	})
+	}()
 	if err != nil {
 		return nil, err
 	}

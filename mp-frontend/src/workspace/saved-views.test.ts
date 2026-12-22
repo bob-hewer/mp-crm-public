@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { smartPresets, type Saved } from './saved-views'
+import { smartPresets, views, type Saved } from './saved-views'
 
 function field(key: string, relation?: string) {
   const operators = relation ? ['has', 'isNull'] : ['eq', 'oneOf', 'isNull']
@@ -46,4 +46,12 @@ it('rejects the whole rollup preset for a dynamic or unsupported operand at any 
   for (const condition of invalid) {
     expect(smartPresets(schema, [saved({ op: 'and', args: [rule, condition] })], true)).toEqual([])
   }
+})
+
+it('keeps a stale presentation read-only without dropping its predicate or neighbouring views', () => {
+  const valid = saved(rule)
+  const stale = { ...saved(rule), smartFilter: false, taskBoard: 'task:boards:all' }
+  const result = views.parse({ items: [valid, { ...stale, display: { mode: 'board', visibleFields: [] } }],
+    canCreateShared: false, canCreatePersonal: true, preferences: { version: 0, favorites: [] } })
+  expect(result.items).toEqual([valid, { ...stale, editable: false }])
 })

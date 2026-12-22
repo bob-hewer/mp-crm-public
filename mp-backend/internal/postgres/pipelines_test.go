@@ -17,6 +17,7 @@ import (
 	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 	"mpcrm/resources"
@@ -116,6 +117,9 @@ func TestPipelineActivationChecksExistingCards(t *testing.T) {
 func TestPipelineTransitionCandidateAndAtomicGuards(t *testing.T) {
 	ctx := t.Context()
 	r, pool, p := recordFixture(t, pipelineFiles(pipelineDeal))
+	db := &Service{sessionPool: pool}
+	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, ExitConditions: true, EntryRequired: true})
+	r = db.Records(r.snapshot)
 	row := fCreate(t, r, p, "Deal", map[string]any{"name": "visible", "reason": "old"})
 	ref := records.Ref{Object: "Deal", ID: row.ID}
 	state := func(want string, version int64) pipelines.State {
@@ -292,9 +296,10 @@ func TestPipelineAssigneeAndModelLimits(t *testing.T) {
 
 func TestPipelineVisibilityAndRoleFence(t *testing.T) {
 	ctx := t.Context()
-	spec := strings.Replace(pipelineDeal, `"from":"new","to":"lost"`, `"from":"new","to":"lost","roles":["`+metadata.GeneralRoleID+`"]`, 1)
+	const rule = `"from":"new","to":"lost","roles":["` + metadata.GeneralRoleID + `"],"conditions":[{"field":"approved","op":"eq","value":true}]`
+	spec := strings.Replace(pipelineDeal, `"from":"new","to":"lost"`, rule, 1)
 	r, _, admin := aclRecordFixture(t, pipelineFiles(spec))
-	row := fCreate(t, r, admin, "Deal", map[string]any{"name": "a"})
+	row := fCreate(t, r, admin, "Deal", map[string]any{"name": "a", "approved": true})
 	ref := records.Ref{Object: "Deal", ID: row.ID}
 	key, err := r.service.Accounts().IssueRecordKey(ctx, admin, "Pipeline API", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -326,6 +331,21 @@ func TestPipelineVisibilityAndRoleFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	fCreate(t, r, admin, "Group", map[string]any{"name": "Inherited", "users": ids(p.SubjectID), "roles": ids(metadata.GeneralRoleID)})
+	policy.Grants[0].FieldAccess = map[string]metadata.AccessLevel{"approved": metadata.AccessNone}
+	if err := r.publishACL(ctx, admin, "Deal", policy); err != nil {
+		t.Fatal(err)
+	}
+	cmd.ModelRevision = r.snapshot().Digest()
+	for _, preview := range []bool{true, false} {
+		if _, err := r.Transition(ctx, p, ref, cmd, preview); !errors.Is(err, records.ErrForbidden) || len(records.ValidationIssues(err)) > 0 {
+			t.Fatal("route disclosed a private condition", err)
+		}
+	}
+	policy.Grants[0].FieldAccess = nil
+	if err := r.publishACL(ctx, admin, "Deal", policy); err != nil {
+		t.Fatal(err)
+	}
+	cmd.ModelRevision = r.snapshot().Digest()
 	view, err = r.Pipeline(ctx, p, ref, 0)
 	if err != nil || len(view.Transitions) != 1 || view.Transitions[0].To != "lost" {
 		t.Fatal(view, err)
@@ -348,7 +368,10 @@ func TestPipelineVisibilityAndRoleFence(t *testing.T) {
 
 func TestPipelineHTTPWorkflowReplay(t *testing.T) {
 	ctx := t.Context()
-	spec := strings.Replace(pipelineDeal, `"from":"new","to":"lost"`, `"from":"new","to":"lost","hooks":["afterMove"]`, 1)
+	const rule = `"from":"new","to":"lost","hooks":["afterMove"],"roles":["` + metadata.GeneralRoleID + `"],
+		"automations":[{"key":"prepare","phase":"before"}],"conditions":[
+			{"field":"amount","op":"eq","value":10},{"field":"approved","op":"eq","value":true}]`
+	spec := strings.Replace(pipelineDeal, `"from":"new","to":"lost"`, rule, 1)
 	r, pool, p := recordFixture(t, pipelineFiles(spec))
 	service := &Service{sessionPool: pool}
 	queue, err := service.OpenJobs(ctx)
@@ -394,6 +417,8 @@ func TestPipelineHTTPWorkflowReplay(t *testing.T) {
 	call("GET", "/pipeline?before=0", "", "", 400)
 	call("POST", "/transition-preview", body, "preview", 400)
 	call("POST", "/transition", strings.Replace(body, `"values":{}`, `"values":null`, 1), "move", 400)
+	f := workflowFixture{T: t, RecordRepository: r, pool: pool, admin: p}
+	f.publish("prepare", prepareDeal)
 	call("POST", "/transition", body, "move", 409)
 	definition := workflows.Definition{
 		Label: "Moved", Object: "Deal", Scope: "record",
@@ -421,7 +446,15 @@ func TestPipelineHTTPWorkflowReplay(t *testing.T) {
 			t.Fatal(runs, visits, err)
 		}
 	}
-	call("POST", "/transition-preview", body, "", 200)
+	for _, path := range []string{"/transition-preview", "/transition"} {
+		if failure := call("POST", path, body, "", 400); !strings.Contains(failure, "pipeline_transition") {
+			t.Fatal("unexpected API refusal", failure)
+		}
+	}
+	body = strings.Replace(body, `"values":{}`, `"values":{"approved":true}`, 1)
+	if response := call("POST", "/transition-preview", body, "", 200); !strings.Contains(response, `"amount":10`) || !strings.Contains(response, `"reason":"unqualified"`) {
+		t.Fatal("missing preparation or effect", response)
+	}
 	check(0)
 	first := call("POST", "/transition", body, "move", 200)
 	if retry := call("POST", "/transition", body, "move", 200); retry != first {
@@ -439,7 +472,7 @@ func TestPipelineHTTPWorkflowReplay(t *testing.T) {
 		}
 	}
 	saved, err := r.Get(ctx, p, "Deal", row.ID)
-	if err != nil || saved.Values["note"] != "lost" || saved.Version != 3 {
+	if err != nil || saved.Values["note"] != "lost" || saved.Values["amount"] != int64(10) || saved.Version != 3 {
 		t.Fatal(saved, err)
 	}
 	check(1)
@@ -599,5 +632,201 @@ func TestPipelineVisitUpgradePreservesExistingHistory(t *testing.T) {
 	page, err := r.Analytics(ctx, p, presentation.Dataset{Object: "Deal", Kind: "metric", PipelineMetric: &presentation.PipelineMetric{Field: "stage", Operation: "transition_count"}})
 	if err != nil || page.HistoryComplete == nil || *page.HistoryComplete || len(page.Groups) != 1 || page.Groups[0].Values[0] != nil {
 		t.Fatal(page, err)
+	}
+}
+
+func TestPipelineDisableAndRestoreRoute(t *testing.T) {
+	ctx := t.Context()
+	const route = `"from":"new","to":"lost"`
+	r, pool, admin := recordFixture(t, pipelineFiles(pipelineDeal))
+	row := fCreate(t, r, admin, "Deal", map[string]any{"name": "Existing card"})
+	ref := records.Ref{Object: "Deal", ID: row.ID}
+	cmd := pipelines.Command{Version: row.Version, ModelRevision: r.snapshot().Digest(), To: "lost"}
+	if _, err := r.Transition(ctx, admin, ref, cmd, true); err != nil {
+		t.Fatal(err)
+	}
+	db := &Service{sessionPool: pool}
+	publish := func(spec string) *RecordRepository {
+		t.Helper()
+		c, err := metadata.Load(resources.Factory(), pipelineFiles(spec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.PublishCatalog(ctx, c, false); err != nil {
+			t.Fatal(err)
+		}
+		db.PrepareRecordModel(c)
+		return db.Records(func() *metadata.Catalog { return c })
+	}
+	off := publish(strings.Replace(pipelineDeal, route, route+`,"disabled":true`, 1))
+	if _, err := off.Transition(ctx, admin, ref, cmd, false); !errors.Is(err, pipelines.ErrModelRevision) {
+		t.Fatal("preview from the older graph must expire", err)
+	}
+	state, err := off.Pipeline(ctx, admin, ref, 0)
+	if err != nil || len(state.Transitions) != 1 || state.Transitions[0].To != "work" {
+		t.Fatal(state, err)
+	}
+	cmd.ModelRevision = state.ModelRevision
+	for _, preview := range []bool{true, false} {
+		if _, err := off.Transition(ctx, admin, ref, cmd, preview); !errors.Is(err, records.ErrForbidden) {
+			t.Fatal("disabled transition", err)
+		}
+	}
+	saved, err := off.Get(ctx, admin, ref.Object, ref.ID)
+	if err != nil || saved.Version != row.Version || saved.Values["stage"] != "new" || saved.Values["reason"] != nil {
+		t.Fatal(saved, err)
+	}
+	on := publish(pipelineDeal)
+	cmd.ModelRevision = on.snapshot().Digest()
+	moved, err := on.Transition(ctx, admin, ref, cmd, false)
+	if err != nil || moved.Values["stage"] != "lost" || moved.Values["reason"] != "unqualified" {
+		t.Fatal(moved, err)
+	}
+	cmd.Version, cmd.To = moved.Version, "new"
+	if reopened, err := on.Transition(ctx, admin, ref, cmd, false); err != nil || reopened.Values["stage"] != "new" {
+		t.Fatal(reopened, err)
+	}
+}
+
+func TestPipelineTransitionConditions(t *testing.T) {
+	ctx := t.Context()
+	spec := strings.NewReplacer(
+		`"kind":"failure"`, `"kind":"failure","entry":[{"field":"amount","op":"gt","value":5}]`,
+		`"from":"new","to":"lost"`, `"from":"new","to":"lost","conditions":[{"field":"reason","op":"eq","value":"unqualified"}]`,
+		`"from":"work","to":"lost"`, `"from":"work","to":"lost","conditions":[{"field":"reason","op":"eq","value":"refused"}]`,
+	).Replace(pipelineDeal)
+	r, pool, admin := recordFixture(t, pipelineFiles(spec))
+	configure := func(entry, exit bool) *RecordRepository {
+		db := &Service{sessionPool: pool}
+		db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: entry, ExitConditions: exit})
+		return db.Records(r.snapshot)
+	}
+	all := configure(true, true)
+	row := fCreate(t, r, admin, "Deal", map[string]any{"name": "Order", "amount": 1})
+	ref := records.Ref{Object: "Deal", ID: row.ID}
+	cmd := pipelines.Command{Version: 1, ModelRevision: r.snapshot().Digest(), To: "work"}
+	if _, err := all.Transition(ctx, admin, ref, cmd, false); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Version, cmd.To = 2, "lost"
+	check := func(repo *RecordRepository, codes ...string) {
+		t.Helper()
+		for _, preview := range []bool{true, false} {
+			_, err := repo.Transition(ctx, admin, ref, cmd, preview)
+			issues := records.ValidationIssues(err)
+			if len(issues) != len(codes) {
+				t.Fatalf("preview %v: want %v, got %+v, %v", preview, codes, issues, err)
+			}
+			for i, issue := range issues {
+				if issue.Field != "stage" || issue.Code != codes[i] {
+					t.Fatal(issues)
+				}
+			}
+		}
+	}
+	check(all, "pipeline_exit", "pipeline_transition", "pipeline_entry")
+	check(configure(false, true), "pipeline_exit", "pipeline_transition")
+	check(configure(true, false), "pipeline_transition", "pipeline_entry")
+	check(configure(false, false), "pipeline_transition")
+	cmd.Values = map[string]any{"approved": true, "reason": "refused", "amount": 6}
+	if _, err := all.Transition(ctx, admin, ref, cmd, false); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Version, cmd.To, cmd.Values = 3, "new", nil
+	if _, err := all.Transition(ctx, admin, ref, cmd, false); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Version, cmd.To = 4, "lost"
+	got, err := all.Transition(ctx, admin, ref, cmd, false)
+	if err != nil || got.Values["reason"] != "unqualified" || got.Version != 5 {
+		t.Fatal(got, err)
+	}
+}
+
+func TestPipelineTransitionTaskCompletion(t *testing.T) {
+	ctx := t.Context()
+	const rule = `"from":"new","to":"won","conditions":[{"field":"name","op":"eq","value":"Ready"}],"automations":[{"key":"notify","phase":"after"}]`
+	f := columnWorkflowFixture(t, strings.Replace(scheduledDeal, `"from":"new","to":"won"`, rule, 1))
+	f.publish("notify", notifyDeal)
+	actor := f.admin
+	type values = map[string]any
+	source := fCreate(t, f.RecordRepository, actor, "Deal", values{"name": "Ready"})
+	ref := records.Ref{Object: "Deal", ID: source.ID}
+	page, err := f.TaskWorkspace(ctx, actor, tasks.Query{Scope: "root", Object: "Deal", ID: source.ID})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	root := page.Items[0]
+	board := fCreate(t, f.RecordRepository, actor, "TaskBoard", values{"name": "Delivery", "requireOutcome": true})
+	root, err = f.Update(ctx, actor, "Task", root.ID, records.Change{Version: root.Version, Values: values{"boardId": board.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := pipelines.Command{ModelRevision: f.snapshot().Digest(), Version: source.Version, To: "won"}
+	reject := func(preview bool, code string) {
+		t.Helper()
+		_, err := f.Transition(ctx, actor, ref, cmd, preview)
+		if issues := records.ValidationIssues(err); len(issues) != 1 || issues[0].Code != code {
+			t.Fatal(code, issues, err)
+		}
+		if state, err := f.Pipeline(ctx, actor, ref, 0); err != nil || state.Version != source.Version || state.Stage != "new" || len(state.History) != 1 {
+			t.Fatal(state, err)
+		}
+		if runs, err := f.WorkflowRuns(ctx, actor, "notify", "", 10); err != nil || len(runs.Items) != 0 {
+			t.Fatal("premature notification", runs, err)
+		}
+	}
+	reject(true, "task_outcome")
+	reject(false, "task_outcome")
+	if _, err = f.Update(ctx, actor, "Task", root.ID, records.Change{Version: root.Version, Values: values{"outcome": "Ready to deliver"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Transition(ctx, actor, ref, cmd, true); err != nil {
+		t.Fatal(err)
+	}
+	child := fCreate(t, f.RecordRepository, actor, "Task", values{"name": "Check", "parentTaskId": root.ID})
+	reject(false, "task_parent")
+	reject(true, "task_parent")
+	if _, err := f.Update(ctx, actor, "Task", child.ID, records.Change{Version: child.Version, Values: values{"status": "completed"}}); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := f.Transition(ctx, actor, ref, cmd, false); err != nil || saved.Values["stage"] != "won" {
+		t.Fatal(saved, err)
+	}
+	if task, err := f.Get(ctx, actor, "Task", root.ID); err != nil || task.Values["status"] != "completed" || task.Values["outcome"] != "Ready to deliver" {
+		t.Fatal(task, err)
+	}
+	if runs, err := f.WorkflowRuns(ctx, actor, "notify", "", 10); err != nil || len(runs.Items) != 1 {
+		t.Fatal(runs, err)
+	}
+}
+
+func TestPipelineTransitionWorkflowCommand(t *testing.T) {
+	ctx := t.Context()
+	const rule = `"from":"new","to":"work","conditions":[{"field":"approved","op":"eq","value":true}],"automations":[{"key":"prepare","phase":"before"},{"key":"notify","phase":"after"}]`
+	f := columnWorkflowFixture(t, strings.Replace(pipelineDeal, `"from":"new","to":"work"`, rule, 1))
+	f.publish("prepare", prepareDeal)
+	f.publish("notify", notifyDeal)
+	f.publish("accept", `{"label":"Accept","object":"Deal","scope":"record","placements":["button"],"start":"move","nodes":{
+		"move":{"kind":"command","commands":[{"op":"transition","object":"Deal","to":"work","id":{"ref":"context.id"},"version":{"ref":"context.version"}}]}}}`)
+	for _, approved := range []bool{false, true} {
+		row := fCreate(t, f.RecordRepository, f.admin, "Deal", map[string]any{"name": "Pending", "approved": approved})
+		run, err := f.StartWorkflow(ctx, f.admin, "accept", "run", workflows.Input{ID: row.ID}, row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.drain()
+		current, err := f.Get(ctx, f.admin, "Deal", row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status := f.run(run.ID).Status
+		if !approved {
+			if status != "failed" || current.Version != 1 || current.Values["stage"] != "new" || current.Values["amount"] != nil {
+				t.Fatal("action bypassed conditions", status, current)
+			}
+		} else if status != "completed" || current.Version != 3 || current.Values["stage"] != "work" || current.Values["amount"] != int64(10) || current.Values["name"] != "work" {
+			t.Fatal("unexpected preparation or follow-up", status, current)
+		}
 	}
 }

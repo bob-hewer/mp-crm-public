@@ -199,3 +199,44 @@ func taskStageValidationSQL(touched, columns, moved []string) (string, []any) {
  WHERE ` + activeKeyPredicate("Task", "t") + ` (` + strings.Join(scope, " OR ") + `) AND (` + invalid + `))`
 	return sql, args
 }
+
+// An exact unlink of a saved singular relation is a clear only when the
+// requested target is still linked. Resolve it under the version fence so
+// placement, column hooks and the relation writer all see the same change.
+func (g *recordGraph) resolveTaskUnlinks(input *records.Graph) (*records.Graph, error) {
+	edits := input.MembershipEdits()
+	if len(edits) > maxGraphReferences {
+		return nil, records.ErrInvalid
+	}
+	targets := map[records.Ref]bool{}
+	changes := map[endpoint]bool{}
+	for _, e := range edits {
+		if e.Add || e.Anchor.Object != "Task" || e.Field != "stage" && e.Field != "board" {
+			continue
+		}
+		ep := endpoint{e.Anchor, e.Field}
+		current, err := g.baseline(ep)
+		if err != nil {
+			return nil, err
+		}
+		targets[e.Target] = true
+		if len(current) == 1 && current[0] == e.Target {
+			changes[ep] = true
+		}
+	}
+	if len(changes) == 0 {
+		return input, nil
+	}
+	// SetLinks replaces all deltas at that endpoint, including stale targets.
+	// Check their visibility before discarding them.
+	if err := g.checkTargets(targets); err != nil {
+		return nil, err
+	}
+	graph := input.Clone()
+	for ep := range changes {
+		if err := graph.SetLinks(ep.anchor, ep.field); err != nil {
+			return nil, err
+		}
+	}
+	return graph, nil
+}

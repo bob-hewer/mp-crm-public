@@ -109,7 +109,7 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range workflowSchemas(shared.Components["schemas"]) {
 		shared.Components["schemas"][name] = schema
 	}
-	for name, schema := range taskSchemas() {
+	for name, schema := range taskSchemas(shared.Components["schemas"]["RecordQuery"]) {
 		shared.Components["schemas"][name] = schema
 	}
 	for name, schema := range transferSchemas() {
@@ -163,6 +163,9 @@ func generate(origin string, raw []byte) (obj, error) {
 			// Shared handlers own inputs and successful responses. Authentication,
 			// credential scopes and all error envelopes belong to each transport.
 			out := obj{"summary": op["summary"], "operationId": op["operationId"], "parameters": op["parameters"]}
+			if path == "/api/v1/records/{object}/views/{id}" && method == "put" {
+				out["summary"] = "Replace a versioned view, including an authorized scope change"
+			}
 			if path == "/api/v1/attachments/{id}" && method == "get" {
 				out["description"] = op["description"]
 			}
@@ -366,6 +369,13 @@ func browserSchemas() map[string]obj {
 					"allOf": []obj{
 						whenSetting("WORKFLOW_HTTP_ORIGINS", obj{"description": "Comma-separated public HTTPS origins. Empty disables direct workflow requests."}),
 						whenSetting("HTTP_TRUSTED_PROXY", obj{"description": "Immediate login proxy hostname or IP. Send the request through that proxy. Empty selects the direct peer."}),
+						whenSetting("MP_KANBAN_IN_REQUIRED", obj{"enum": []string{"true", "false"}}),
+						whenSetting("MP_KANBAN_OUT_REQUIRED", obj{"enum": []string{"true", "false"}}),
+						whenSetting("MP_KANBAN_IN_AUTO", obj{"enum": []string{"true", "false"}}),
+						whenSetting("MP_KANBAN_OUT_AUTO", obj{"enum": []string{"true", "false"}}),
+						whenSetting("MP_KANBAN_IN_COND", obj{"enum": []string{"true", "false"}}),
+						whenSetting("MP_KANBAN_OUT_COND", obj{"enum": []string{"true", "false"}}),
+						whenSetting("MP_KANBAN_TRANS", obj{"enum": []string{"true", "false"}}),
 						whenSetting("SESSION_SLIDING_EXPIRATION", obj{"enum": []string{"true", "false"}}),
 						whenSetting("SESSION_TTL_MINUTES", obj{"pattern": "^[0-9]+$", "description": "1 to 153722867 minutes for new sessions."}),
 						whenSetting("SESSION_IDLE_MINUTES", obj{"pattern": "^[0-9]+$", "description": "0 to 153722867 minutes. Reserved, no idle lock."}),

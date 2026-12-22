@@ -17,7 +17,7 @@ func taskEndpoints() []endpoint {
 	}
 }
 
-func taskSchemas() map[string]obj {
+func taskSchemas(recordQuery obj) map[string]obj {
 	id := obj{"type": "string", "format": "uuid"}
 	version := obj{"type": "integer", "minimum": 1, "maximum": records.MaxSafeInteger}
 	object := func(props obj, required ...string) obj {
@@ -47,6 +47,10 @@ func taskSchemas() map[string]obj {
 		}, "items"),
 		"TaskContext": object(obj{"id": id, "version": version, "object": text, "recordId": id, "remove": obj{"type": "boolean"}}, "id", "version", "object", "recordId", "remove"),
 		"TaskQuery": object(obj{
+			"sort": obj{"allOf": []any{recordQuery["properties"].(obj)["sort"]},
+				"description": "Card order for boardId with groupBy. Omit for manual positions or pass [] for ascending record ID."},
+			"filter":        ref("QueryFilter"),
+			"search":        obj{"type": "string", "minLength": 1, "maxLength": 256, "description": "Case-insensitive substring of the readable task title. Whitespace alone is invalid."},
 			"fields":        obj{"type": "array", "items": text, "uniqueItems": true, "maxItems": 1000, "description": "Logical Task fields. Omit for all readable values, use [] for no direct values."},
 			"relatedFields": ref("RelatedFields"),
 			"includeAvatar": obj{"type": "boolean", "default": true, "description": "Include authorized avatar thumbnails."},
@@ -56,23 +60,28 @@ func taskSchemas() map[string]obj {
 			"object":        text,
 			"boardId":       obj{"oneOf": []any{id, obj{"const": "none"}}, "description": "Restrict any scope except board to a board or to tasks without a board."},
 			"groupBy":       obj{"type": "string", "minLength": 1, "description": "Return task column counts and up to limit cards per column, at most 200 cards in total. Use status, an enum field, stage with a board ID, board with boardId none, assignee, start (local weekday), or deadline with deadlineWeek. Include the grouping fields in fields."},
-			"column":        obj{"type": "string", "minLength": 1, "maxLength": 256, "description": "Request only this column from the same groupBy selection. Pass its nextOffset as offset."},
-			"timeZone":      obj{"type": "string", "minLength": 1, "maxLength": 128, "description": "IANA time zone for today, week, deadlineWeek and weekday grouping. Defaults to UTC."},
-			"weekStart":     obj{"type": "string", "enum": []string{"monday", "sunday", "today"}, "description": "First day for week and deadlineWeek. Defaults to Monday."},
-			"deadlineWeek":  obj{"type": "boolean", "default": false, "description": "Within the selected scope include only readable deadlines in the local week or explicitly empty deadlines."},
-			"from":          obj{"type": "string", "format": "date-time", "description": "Inclusive schedule range start. Supply with to, except in today and week."},
-			"to":            obj{"type": "string", "format": "date-time", "description": "Exclusive schedule range end."},
-			"limit":         obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize},
-			"offset":        obj{"type": "integer", "minimum": 0, "maximum": 2147483647},
-			"includeTotal":  obj{"type": "boolean", "default": false, "description": "Count visible tasks in this scope before pagination."},
+			"measure": object(obj{
+				"op":    obj{"enum": []string{"sum", "avg", "min", "max", "count"}},
+				"field": obj{"type": "string", "minLength": 1, "description": "Readable scalar Task attribute to reduce across each complete column. Requires groupBy."},
+			}, "op", "field"),
+			"column":       obj{"type": "string", "minLength": 1, "maxLength": 256, "description": "Request only this column from the same groupBy selection. Pass its nextOffset as offset."},
+			"timeZone":     obj{"type": "string", "minLength": 1, "maxLength": 128, "description": "IANA time zone for today, week, deadlineWeek and weekday grouping. Defaults to UTC."},
+			"weekStart":    obj{"type": "string", "enum": []string{"monday", "sunday", "today"}, "description": "First day for week and deadlineWeek. Defaults to Monday."},
+			"deadlineWeek": obj{"type": "boolean", "default": false, "description": "Within the selected scope include only readable deadlines in the local week or explicitly empty deadlines."},
+			"from":         obj{"type": "string", "format": "date-time", "description": "Inclusive schedule range start. Supply with to, except in today and week."},
+			"to":           obj{"type": "string", "format": "date-time", "description": "Exclusive schedule range end."},
+			"limit":        obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize},
+			"offset":       obj{"type": "integer", "minimum": 0, "maximum": 2147483647},
+			"includeTotal": obj{"type": "boolean", "default": false, "description": "Count visible tasks in this scope before pagination."},
 		}, "scope"),
 		"TaskPlan": object(obj{"changes": obj{"type": "array", "minItems": 1, "maxItems": records.MaxRequestRecords, "items": object(obj{"id": id, "version": version, "rebook": ref("TaskRebooking"), "bookingBacklog": obj{"type": "boolean", "description": "Keep this task’s desired interval without creating an automatic booking."}, "values": obj{"type": "object", "minProperties": 1}}, "id", "version", "values")}}, "changes"),
 		"TaskPage": object(obj{
 			"acl": obj{"type": "integer", "minimum": 1, "description": "Current access revision for a grouped query."},
 			"columns": obj{"type": "array", "description": "Nonempty columns, or the requested column even if empty. Items are in workspace order. A continuation is valid only with the same access and column revisions.", "items": object(obj{
 				"id": text, "label": text, "total": obj{"type": "integer", "minimum": 0},
-				"occupied": obj{"type": "boolean", "description": "At least one visible task has an explicit link to this stage."},
-				"revision": text, "nextOffset": obj{"type": "integer", "minimum": 0},
+				"aggregate": obj{"type": []string{"string", "integer"}, "description": "The requested column measure. Counts are integers. Numbers and dates use exact strings. Omitted for null results."},
+				"occupied":  obj{"type": "boolean", "description": "At least one visible task has an explicit link to this stage."},
+				"revision":  text, "nextOffset": obj{"type": "integer", "minimum": 0},
 			}, "id", "total", "revision")},
 			"items":      obj{"type": "array", "items": ref("Record")},
 			"unseen":     obj{"type": "array", "items": id},

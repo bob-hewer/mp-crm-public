@@ -32,8 +32,9 @@ func (r *RecordRepository) InspectImport(ctx context.Context, p access.Principal
 			}
 		}
 		if candidate.Digest() != base {
-			t.recordModel = newRecordModel(candidate)
+			t.recordModel = recordModelFor(candidate, t.kanban)
 		}
+		t.suppressWorkflows = true
 		for _, page := range pages {
 			var ids []string
 			for _, row := range page {
@@ -50,7 +51,7 @@ func (r *RecordRepository) InspectImport(ctx context.Context, p access.Principal
 			if err != nil {
 				return err
 			}
-			if err := t.newGraph(graph.Root().Ref()).planGraphNodes(graph); err != nil {
+			if err := t.newGraph(graph.Root().Ref()).previewImport(graph); err != nil {
 				return err
 			}
 		}
@@ -106,7 +107,7 @@ func (s *Service) PublishImport(ctx context.Context, c *metadata.Catalog, base s
 				return err
 			}
 		}
-		t := newRecordTx(ctx, tx, newRecordModel(c), p, records.GraphRules{})
+		t := newRecordTx(ctx, tx, s.buildRecordModel(c), p, records.GraphRules{})
 		if err := t.importArchive(pages); err != nil {
 			return err
 		}

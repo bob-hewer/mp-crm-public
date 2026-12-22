@@ -1,7 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { z } from 'zod'
 import { request } from '../records'
 import { attributes, filterPresets, list, type Preset } from './filter-model'
+import { viewDisplay } from './record-view-settings'
 import { quiet, useSubject } from './runtime'
 import type { Schema } from './schema'
 
@@ -11,11 +12,18 @@ export const view = z.object({
     pinned: z.enum(['left', 'right']).optional() })).optional(),
   sort: z.array(z.object({ field: z.string(), desc: z.boolean().optional() })).optional(),
   filter: z.record(z.string(), z.json()).optional(),
+  taskBoard: z.string().optional(),
+  builtin: z.string().optional(),
+  display: viewDisplay.optional(),
   smartFilter: z.boolean().optional(),
   replaceFilter: z.boolean().optional(),
 })
-const views = z.object({
-  items: view.array(), canCreatePersonal: z.boolean(), canCreateShared: z.boolean(),
+// A stale display must not hide neighbouring tabs or broaden its own
+// predicate. Keep the query intact and prevent a lossy replacement.
+const readableView = view.or(view.omit({ display: true }).transform((item): Saved => ({ ...item, editable: false })))
+export const views = z.object({
+  unavailable: z.string().array().optional(),
+  items: readableView.array(), canCreatePersonal: z.boolean(), canCreateShared: z.boolean(),
   preferences: z.object({ version: z.int(), favorites: z.guid().array(), defaultId: z.guid().optional() }),
 })
 export type Saved = z.infer<typeof view>
@@ -27,6 +35,28 @@ export function useSavedViews(object: string, enabled = true) {
     ...quiet, enabled, queryKey: ['crm', 'views', subject, object],
     queryFn: async ({ signal }) => views.parse(await request('records/' + object + '/views', { method: 'GET' }, signal)),
   })
+}
+
+export type ViewTarget = Pick<Saved, 'name' | 'scope' | 'sort' | 'columns' | 'display' | 'taskBoard' | 'builtin' | 'filter'> &
+  ({ id: string; version: number } | { id?: undefined; version?: undefined })
+
+// A display edit and a filter edit replace the same version. Keep the full
+// definition together and accept only the newest acknowledged value.
+export function useViewWrite(object: string, csrfToken: string) {
+  const client = useQueryClient()
+  const subject = useSubject()
+  const queryKey = ['crm', 'views', subject, object]
+  async function write({ id, version, name, scope, columns, sort, display, taskBoard, builtin, filter }:
+    Omit<ViewTarget, 'filter'> & { filter?: object }) {
+    const result = view.parse(await request('records/' + object + '/views' + (id ? '/' + id : ''), {
+      method: id ? 'PUT' : 'POST', csrfToken, body: { name, scope, version, columns, sort, display, taskBoard, builtin, filter },
+    }))
+    client.setQueryData<Views>(queryKey, data => data && { ...data, items: !id && !data.items.some(item => item.id === result.id)
+      ? [...data.items, result]
+      : data.items.map(item => item.id === result.id && item.version <= result.version ? result : item) })
+    return result
+  }
+  return { write, reload: () => client.invalidateQueries({ queryKey }) }
 }
 
 // Saved predicates have already passed the reader's query checks. A rollup

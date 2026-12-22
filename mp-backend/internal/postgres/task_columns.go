@@ -6,23 +6,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 )
 
 type taskColumn struct {
 	tasks.Column
-	digest hash.Hash
-	ids    []string
-	loaded int
+	measure expressions.ScalarReduction
+	digest  hash.Hash
+	ids     []string
+	loaded  int
 }
 
-// Only inspect the grouping fields to establish membership. Hydrate the
+// Only inspect the grouping fields and optional measure before paging. Hydrate the
 // requested cards once, with the ordinary related-field and byte limits.
 func (t *recordTx) taskBoardPage(q tasks.Query, query records.Query, plan selection, page *tasks.Page) error {
 	acl, err := recordACLRevision(t.ctx, t.Tx)
@@ -30,19 +33,41 @@ func (t *recordTx) taskBoardPage(q tasks.Query, query records.Query, plan select
 		return err
 	}
 	page.ACL = acl
+	var field string
+	var measure expressions.ScalarReduction
+	if m := q.Measure; m != nil {
+		path, err := expressions.ResolvePath(t.cat, "Task", m.Field)
+		if err != nil || len(path.Steps) > 0 || path.Attribute.Role != "value" {
+			return records.ErrInvalid
+		}
+		field = path.Attribute.Field
+		if m.Op != "count" && t.defs.Objects["Task"].Fields[field].Type == "currency" && t.cat.FixedCurrency(path) == "" {
+			return records.ErrInvalid
+		}
+		// Require a queryable attribute. The ordinary row projection below
+		// applies its read mask separately to each card in the selection.
+		permitted, err := t.queryPermits("Task", path.Attribute)
+		if err != nil || len(readableMasks("Task", permitted)) == 0 {
+			return records.ErrInvalid
+		}
+		measure, err = expressions.NewScalarReduction(strings.ToUpper(m.Op), path.Kind)
+		if err != nil {
+			return err
+		}
+	}
 	columns := map[string]*taskColumn{}
 	column := func(id string) *taskColumn {
 		if columns[id] == nil {
-			columns[id] = &taskColumn{Column: tasks.Column{ID: id}, digest: sha256.New()}
+			columns[id] = &taskColumn{Column: tasks.Column{ID: id}, measure: measure, digest: sha256.New()}
 		}
 		return columns[id]
 	}
 	if q.Column != "" {
 		column(q.Column)
 	}
-	visit := func(row records.Row, id string) {
+	visit := func(row records.Row, id string) error {
 		if id == "" || q.Column != "" && id != q.Column {
-			return
+			return nil
 		}
 		c := column(id)
 		if q.GroupBy == "stage" && row.Values["stageId"] == id {
@@ -58,8 +83,14 @@ func (t *recordTx) taskBoardPage(q tasks.Query, query records.Query, plan select
 			c.ids = append(c.ids, row.ID)
 		}
 		c.Total++
+		if q.Measure != nil {
+			if visible := row.RuleStates[field].Visible; visible == nil || *visible {
+				return c.measure.Add(row.Values[q.Measure.Field])
+			}
+		}
+		return nil
 	}
-	if err := t.visitTaskGroups(q, query, plan, visit); err != nil {
+	if err := t.visitTaskGroups(q, query, plan, field, visit); err != nil {
 		return err
 	}
 	keys := sortedKeys(columns)
@@ -98,6 +129,12 @@ func (t *recordTx) taskBoardPage(q tasks.Query, query records.Query, plan select
 		if next := q.Offset + c.loaded; next < c.Total {
 			c.NextOffset = &next
 		}
+		if q.Measure != nil {
+			c.Aggregate, err = c.measure.Result()
+			if err != nil {
+				return err
+			}
+		}
 		c.Revision = hex.EncodeToString(c.digest.Sum(nil))
 		page.Columns = append(page.Columns, c.Column)
 	}
@@ -107,7 +144,7 @@ func (t *recordTx) taskBoardPage(q tasks.Query, query records.Query, plan select
 	return nil
 }
 
-func (t *recordTx) visitTaskGroups(q tasks.Query, query records.Query, plan selection, visit func(records.Row, string)) error {
+func (t *recordTx) visitTaskGroups(q tasks.Query, query records.Query, plan selection, measureField string, visit func(records.Row, string) error) error {
 	fields := map[string]bool{}
 	include := func(field string) {
 		if plan.fields == nil || plan.fields[field] {
@@ -152,6 +189,13 @@ func (t *recordTx) visitTaskGroups(q tasks.Query, query records.Query, plan sele
 	if err != nil {
 		return err
 	}
+	// A measure may load a candidate grouping input (e.g. start or status)
+	// that the caller omitted from the grouping projection.
+	groupFields := fields
+	if measureField != "" && !fields[measureField] {
+		fields = maps.Clone(fields)
+		fields[measureField] = true
+	}
 	t.narrowTaskColumn(q, &plan, fallback)
 	plan.fields = fields
 	plan.liveRules, plan.taskOutcome, plan.includeAvatar, plan.includeCover = nil, false, new(false), false
@@ -170,7 +214,9 @@ func (t *recordTx) visitTaskGroups(q tasks.Query, query records.Query, plan sele
 			return err
 		}
 		for _, row := range rows {
-			visit(row, taskColumnID(q.GroupBy, row, zone, fallback))
+			if err := visit(row, taskColumnID(q.GroupBy, row, groupFields, zone, fallback)); err != nil {
+				return err
+			}
 		}
 		if len(rows) < records.MaxRequestRecords {
 			return nil
@@ -225,10 +271,10 @@ func (t *recordTx) narrowTaskColumn(q tasks.Query, plan *selection, fallback map
 	plan.from += " AND o." + attr(key) + "=" + addArg(&plan.args, value)
 }
 
-func taskColumnID(group string, row records.Row, zone *time.Location, fallback map[string]string) string {
+func taskColumnID(group string, row records.Row, fields map[string]bool, zone *time.Location, fallback map[string]string) string {
 	visible := func(key string) bool {
 		show := row.RuleStates[key].Visible
-		return show == nil || *show
+		return fields[key] && (show == nil || *show)
 	}
 	switch group {
 	case "board":

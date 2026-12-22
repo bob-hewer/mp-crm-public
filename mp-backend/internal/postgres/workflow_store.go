@@ -215,14 +215,26 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 			coalesce(jsonb_array_length(d.draft->'placements'),0)>0 AND coalesce(d.draft->'trigger','{}'::jsonb)<>'{}'::jsonb,
 			coalesce(previous.version,0),coalesce(previous.webhook,'')<>'',
 			coalesce(v.definition->'parameters','{}'::jsonb)<>'{}'::jsonb,
-			coalesce(d.draft->>'actionKey',''),coalesce(v.definition->>'actionKey','')<>'',coalesce(previous.action_key,'')<>''`+workflowDraftSource+`
+			coalesce(d.draft->>'actionKey',''),coalesce(v.definition->>'actionKey','')<>'',coalesce(previous.action_key,'')<>'',
+ CASE WHEN $3 AND (v.definition->'trigger'->>'pipeline')::boolean THEN v.definition END`+workflowDraftSource+`
 			WHERE d.deleted_at IS NULL AND d.key>$1 AND ($3::boolean OR (d.draft->>'object'=ANY($4::text[])
 			 AND jsonb_array_length(d.draft->'placements')>0 AND coalesce(d.draft->'trigger','{}'::jsonb)='{}'::jsonb))
 			ORDER BY d.key LIMIT $2`, cursor, limit+1, editor != actionEditor, objects)
 		if err != nil {
 			return err
 		}
-		out.Items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[workflows.DraftSummary])
+		out.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.DraftSummary, error) {
+			var item workflows.DraftSummary
+			var active *workflows.Definition
+			err := row.Scan(&item.Key, &item.Label, &item.Object, &item.Revision, &item.Published,
+				&item.PublishedLabel, &item.PublishedObject, &item.Pipeline, &item.Scope, &item.Placements, &item.Button,
+				&item.PublishedScope, &item.Webhook, &item.PublishedWebhook, &item.Combined, &item.PreviousVersion, &item.PreviousWebhook,
+				&item.HasPublishedInputs, &item.ActionKey, &item.PublishedAction, &item.PreviousAction, &active)
+			if active != nil {
+				item.BeforeSave = t.canPrepare(*active)
+			}
+			return item, err
+		})
 		if editor == actionEditor {
 			for i := range out.Items {
 				item := &out.Items[i]

@@ -17,7 +17,6 @@ import (
 	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
-	"mpcrm/internal/core/workflows"
 )
 
 type Limits struct {
@@ -40,17 +39,22 @@ type Model struct {
 
 type Stage struct {
 	Limits
-	Kind        string
-	Required    []string
-	Entry, Exit *expressions.Predicate
+	Kind string
+	expressions.ColumnConditions
 }
 
 func (s Stage) Final() bool { return s.Kind == "success" || s.Kind == "failure" }
 
 type Transition struct {
 	Action
-	Roles, Hooks []string
-	Effects      []effect
+	// Action.Required is the enabled union advertised to clients. Keep
+	// the authored route requirements independent of stage policy.
+	RouteRequired []string
+	Conditions    *expressions.Predicate
+	Disabled      bool
+	Roles         []string
+	Automations   []records.WorkflowBinding
+	Effects       []effect
 }
 
 type effect struct {
@@ -104,13 +108,15 @@ type definition struct {
 	Field, Assignee string
 	Stages          []struct {
 		Limits
-		Key, Kind   string
-		Required    []string
-		Entry, Exit []json.RawMessage
+		Key, Kind string
+		records.ColumnRules
 	}
 	Transitions []struct {
 		From, To               string
+		Disabled               bool
 		Required, Roles, Hooks []string
+		Conditions             json.RawMessage
+		Automations            []records.WorkflowBinding
 		Effects                []struct {
 			Field, Kind string
 			Value       json.RawMessage
@@ -121,13 +127,19 @@ type definition struct {
 // Compile runs before schema publication and again when preparing a record
 // model. The same catalog and settings supply both the graph and its guards.
 func Compile(c *metadata.Catalog, defs metadata.Definitions) (map[string]*Model, error) {
+	return CompileFor(c, defs, records.KanbanCapabilities{EntryConditions: true, ExitConditions: true, EntryAutomations: true, EntryRequired: true, ExitRequired: true, ExitAutomations: true})
+}
+
+// CompileFor binds only enabled predicates in the runtime model. The
+// publication boundary validates authored metadata before it becomes active.
+func CompileFor(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (map[string]*Model, error) {
 	models := map[string]*Model{}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		raw := defs.Objects[object].Settings["pipeline"]
 		if raw == nil || defs.Objects[object].Inactive() {
 			continue
 		}
-		m, err := compileModel(c, object, raw)
+		m, err := compileModel(c, object, raw, policy)
 		if err != nil {
 			issue := metadata.InvalidSetting("invalid_pipeline", nil, err)
 			return nil, metadata.AtObjectSource(object, metadata.AtSourcePath("/settings/pipeline", issue))
@@ -137,12 +149,12 @@ func Compile(c *metadata.Catalog, defs metadata.Definitions) (map[string]*Model,
 	return models, nil
 }
 
-func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Model, error) {
+func compileModel(c *metadata.Catalog, object string, raw json.RawMessage, policy records.KanbanCapabilities) (*Model, error) {
 	var def definition
 	if err := json.Unmarshal(raw, &def); err != nil {
 		return nil, err
 	}
-	m, err := compileGraph(c, object, def, true)
+	m, err := compileGraph(c, object, def, true, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +185,7 @@ func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Mod
 	}
 	for _, alt := range def.Alternatives {
 		alt.Field, alt.Selector = m.Field, m.Selector
-		other, err := compileGraph(c, object, alt, false)
+		other, err := compileGraph(c, object, alt, false, policy)
 		if err != nil {
 			return nil, err
 		}
@@ -193,7 +205,7 @@ func compileModel(c *metadata.Catalog, object string, raw json.RawMessage) (*Mod
 	return m, nil
 }
 
-func compileGraph(c *metadata.Catalog, object string, def definition, primary bool) (*Model, error) {
+func compileGraph(c *metadata.Catalog, object string, def definition, primary bool, policy records.KanbanCapabilities) (*Model, error) {
 	f, _, ok := c.RecordField(object, def.Field)
 	if !ok || !c.HasRecordObject(object) || object == "User" || object == "Role" || object == "Group" || f.Type != "enum" || !records.WritableField(c, access.Principal{}, object, def.Field, false) || string(f.Settings["allowCustomOptions"]) == "true" {
 		return nil, errors.New("pipeline requires a writable enum with fixed options")
@@ -217,15 +229,9 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 		if _, err := records.DecodeValues(c, access.Principal{}, object, map[string]any{m.Field: s.Key}, false); err != nil {
 			return nil, fmt.Errorf("unknown or inactive stage option %q", s.Key)
 		}
-		if err := validateRequired(c, object, s.Required); err != nil {
-			return nil, err
-		}
-		stage := Stage{Limits: s.Limits, Kind: s.Kind, Required: s.Required}
+		stage := Stage{Limits: s.Limits, Kind: s.Kind}
 		var err error
-		stage.Entry, err = expressions.BindPredicate(c, object, "", s.Entry)
-		if err == nil {
-			stage.Exit, err = expressions.BindPredicate(c, object, "", s.Exit)
-		}
+		stage.ColumnConditions, err = expressions.BindColumn(c, object, s.ColumnRules, policy)
 		if err != nil {
 			return nil, fmt.Errorf("stage %q: %w", s.Key, err)
 		}
@@ -259,16 +265,28 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 			return nil, fmt.Errorf("invalid or duplicate transition %q to %q", e.From, e.To)
 		}
 		pairs[pair] = true
-		if err := validateRequired(c, object, e.Required); err != nil {
+		if err := expressions.ValidateRequired(c, object, e.Required); err != nil {
 			return nil, err
 		}
-		edge := Transition{Action: Action{From: e.From, To: e.To, Kind: transitionKind(from, to), Required: slices.Clone(to.Required)}, Roles: e.Roles, Hooks: e.Hooks}
-		for _, field := range e.Required {
+		conditions, err := expressions.BindColumnPredicate(c, object, e.Conditions)
+		if err != nil {
+			return nil, fmt.Errorf("transition %q to %q: %w", e.From, e.To, err)
+		}
+		edge := Transition{
+			Action:        Action{From: e.From, To: e.To, Kind: transitionKind(from, to)},
+			RouteRequired: e.Required, Conditions: conditions, Roles: e.Roles, Disabled: e.Disabled,
+			Automations: e.Automations,
+		}
+		// Older graphs always scheduled hooks after a successful transition.
+		for _, key := range e.Hooks {
+			edge.Automations = append(edge.Automations, records.WorkflowBinding{Key: key, Phase: "after"})
+		}
+		for _, field := range slices.Concat(from.ExitRequired, edge.RouteRequired, to.Required) {
 			if !slices.Contains(edge.Required, field) {
 				edge.Required = append(edge.Required, field)
 			}
 		}
-		if !uniqueKeys(e.Roles, records.ValidID) || !uniqueKeys(e.Hooks, workflows.ValidName) {
+		if !uniqueKeys(e.Roles, records.ValidID) || !records.ValidWorkflowBindings(edge.Automations) {
 			return nil, errors.New("expected unique role UUIDs and process keys")
 		}
 		used := map[string]bool{m.Field: true, m.Selector: true}
@@ -290,7 +308,7 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 	for n := 0; n < len(seen); {
 		n = len(seen)
 		for _, e := range m.Transitions {
-			if seen[e.From] && !m.Stages[e.From].Final() {
+			if !e.Disabled && seen[e.From] && !m.Stages[e.From].Final() {
 				seen[e.To] = true
 			}
 		}
@@ -323,16 +341,6 @@ func uniqueKeys(keys []string, valid func(string) bool) bool {
 		seen[key] = true
 	}
 	return true
-}
-
-func validateRequired(c *metadata.Catalog, object string, fields []string) error {
-	if !uniqueKeys(fields, func(key string) bool {
-		_, ft, ok := c.RecordField(object, key)
-		return ok && records.ReadableField(c, access.Principal{}, object, key) && !slices.ContainsFunc(ft.Attributes, func(a metadata.AttributeTemplate) bool { return a.Kind == "result" })
-	}) {
-		return errors.New("unknown or duplicate required field")
-	}
-	return nil
 }
 
 func userField(c *metadata.Catalog, object, key string) bool {
@@ -397,7 +405,7 @@ func compileEffect(c *metadata.Catalog, object, field, kind string, raw json.Raw
 }
 
 func (e Transition) Allows(m *access.Membership) bool {
-	if m == nil {
+	if e.Disabled || m == nil {
 		return false
 	}
 	return m.Administrator || len(e.Roles) == 0 || slices.ContainsFunc(e.Roles, func(id string) bool { return m.Roles[id] })

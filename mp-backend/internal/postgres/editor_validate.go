@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -15,11 +14,13 @@ func (r *RecordRepository) ValidateEdits(ctx context.Context, p iam.Principal, r
 		if err := t.allow(root.Object, "read"); err != nil {
 			return err
 		}
-		pinned := *r
-		pinned.transaction = t
-		pinned.snapshot = func() *metadata.Catalog { return t.cat }
+		graph, err := records.CommandGraph(t.cat, root, related)
+		if err != nil {
+			return err
+		}
+		plan := t.newGraph(graph.Root().Ref())
 		if selected != nil {
-			issues, err := pinned.PreviewDraft(ctx, p, root, related, selected)
+			issues, err := plan.previewDraft(graph, selected, nil)
 			if err != nil {
 				return err
 			}
@@ -30,17 +31,14 @@ func (r *RecordRepository) ValidateEdits(ctx context.Context, p iam.Principal, r
 			if len(problems) > 0 {
 				return errors.Join(problems...)
 			}
-		} else {
-			graph, err := records.CommandGraph(t.cat, root, related)
-			if err != nil {
-				return err
-			}
-			if err = t.newGraph(graph.Root().Ref()).checkProposedGraph(graph); err != nil {
-				return err
-			}
+			selected = plan.preparedSelection(graph, selected)
+		} else if err = plan.checkProposedGraph(graph); err != nil {
+			return err
 		}
-		projection, err := pinned.ProjectDraft(ctx, p, root, related, selected)
-		if err != nil {
+		// Use the exact normalized graph that passed validation. Rebuilding
+		// from wire values would discard the preparation and its effects on rules.
+		var projection records.DraftProjection
+		if err := t.projectDraft(plan.preview, plan.generated, selected, nil, &projection); err != nil {
 			return err
 		}
 		var failures []error
@@ -66,13 +64,11 @@ func (r *RecordRepository) ValidateEdits(ctx context.Context, p iam.Principal, r
 // them back. A successful preview cannot reserve a unique value.
 func (plan *recordGraph) checkProposedGraph(graph *records.Graph) error {
 	t := plan.t
-	if _, err := t.applyDefaults(graph); err != nil {
-		return err
-	}
 	if err := t.authorizePreviewRows(graph); err != nil {
 		return err
 	}
-	if err := plan.planGraphNodes(graph); err != nil {
+	graph, err := plan.planGraphNodes(graph)
+	if err != nil {
 		return err
 	}
 	chosen := map[records.Ref]map[string]bool{}
@@ -114,7 +110,13 @@ func (plan *recordGraph) checkProposedGraph(graph *records.Graph) error {
 	if err != nil {
 		return err
 	}
-	return t.ruleInputs(graph).validateRules(prior, nil)
+	plan.preview = graph
+	in := t.ruleInputs(graph)
+	rulesErr := in.validateRules(prior, nil)
+	if rulesErr != nil && len(records.ValidationIssues(rulesErr)) == 0 {
+		return rulesErr
+	}
+	return combineRequirements(rulesErr, plan.previewColumns(in))
 }
 
 // Only an explicit membership delta on a saved task may edit this inverse.
@@ -196,7 +198,7 @@ func (r *RecordRepository) CheckMembership(ctx context.Context, p iam.Principal,
 		}
 		result.Version = version
 		result.SchemaRevision = t.cat.Digest()
-		in := t.ruleInputs(graph)
+		in := t.ruleInputs(plan.preview)
 		if err = in.load([]records.Ref{ref}); err != nil {
 			return err
 		}

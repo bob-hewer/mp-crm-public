@@ -59,6 +59,9 @@ func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (r
 	view := records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: expressions.MaxHops, Fields: map[string]records.FieldDescription{}}
 	if t.actor.KeyID == "" {
 		view.Validation = records.EditorValidation()
+		policy := t.kanban
+		policy.Manage = t.decisions[object].Admin
+		view.Kanban = &policy
 	}
 	partial := keys != nil
 	if !partial {

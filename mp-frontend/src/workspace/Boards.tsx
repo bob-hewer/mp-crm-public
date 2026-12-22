@@ -1,34 +1,37 @@
 import { Button } from '@base-ui/react/button'
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
-import { IconArrowDown, IconArrowUp, IconPlus } from '@tabler/icons-react'
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { IconColumnInsertLeft, IconColumnInsertRight, IconGitBranch, IconPlus, IconSettings } from '@tabler/icons-react'
+import { lazy, Suspense, useContext, useState, type ComponentProps, type ReactNode } from 'react'
+import type { z } from 'zod'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
-import { ActionMenu, type Command } from '../ui/ActionMenu'
+import { ActionMenu, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { Alert } from '../ui/feedback/Feedback'
+import { isColumnIssue } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
-import { MultiChoiceControl } from '../ui/MultiChoiceControl'
-import { CrmField } from '../ui/CrmField'
-import { CheckboxControl } from '../ui/ValueControls'
 import { RecordBoard } from '../ui/records/RecordBoard'
-import { RecordList } from '../ui/records/RecordList'
-import { RecordCard } from '../ui/records/RecordCard'
+import { BoardCard } from './BoardCard'
+import { useFieldTransitions } from './ColumnTransitions'
 import { RecordTable, RecordTitleLink } from '../ui/records/RecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
+import { SettingsDialog } from '../ui/SettingsDialog'
+import { BoardSettings, boardTotal, hiddenLanes, reorderedLanes } from './BoardSettings'
 import { Choice, Toggle } from './BuilderFields'
 import { SummarySettings, SummaryTable } from './DashboardSummary'
 import { summaryRequest, validSummary, type Summary } from './dashboard-model'
 import {
-  automaticSlot, boardFields, boardLanes, boardPreset, boardSelection, boardTerms, chart, columnTotal, dataset, details, dimensions, dropPosition, formatMeasure,
-  measuresFor, moveCard, titleKey, type BoardRequest, type Criteria, type Group, type Lane, type Position,
+  automaticSlot, boardCardFields, boardFields, boardLanes, boardPreset, boardSelection, boardTerms, chart, dataset, details, dimensions, dropPosition, formatMeasure,
+  insertedLane, measuresFor, moveCard, scopedGroups, titleKey, type BoardRequest, type ColumnSide, type Criteria, type Group, type Lane, type Position,
 } from './board-model'
+import { PreferencesContext } from './preferences'
 import { useBoardPages } from './useBoardPages'
+import { useBoardRights } from './page-rights'
 import { laneAppearance, useColumnColors, type ColumnColorEditor } from './RecordColors'
-import { VisibleColumns } from './RecordListDialogs'
-import type { Edge } from './pipeline'
+import { BoardVisibleFields, VisibleColumns } from './RecordListDialogs'
+import { canSupplyFields, missingFields, targetInputs, targetRow } from './pipeline'
 import { TransitionDialog } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
@@ -36,10 +39,22 @@ import { quiet, type Screen, useLabels } from './runtime'
 import { useFieldDisplay } from './field-display'
 import { displayProjection, displayValues } from './display-path'
 import { useRelatedFields } from './useRelationColumns'
-import { displayKeys, label, listFields, valueFields, type CatalogItem, type Schema } from './schema'
-import { tableMeasures, type ViewSettings } from './record-view-settings'
+import { displayKeys, label, listFields, options, type CatalogItem, type Schema } from './schema'
+import { tableMeasures, useRecordImage, type galleryImage, type ViewSettings } from './record-view-settings'
 import { TaskStatusBoard } from './TaskStatusBoard'
-import type { ColorPlan } from './record-colors'
+import type { ColorPlan, ColorView } from './record-colors'
+
+export { BoardVisibleFields } from './RecordListDialogs'
+
+const PipelineTransitions = lazy(async () => ({ default: (await import('./BoardWip')).PipelineTransitions }))
+
+export type PipelineColumn = {
+  route?: { to: string; allowed: boolean }
+  stage: string
+  editStage?: boolean
+  side?: ColumnSide
+  inserted?: (key: string) => void
+}
 
 type Props = Screen & {
   open: (id: string) => void
@@ -48,6 +63,7 @@ type Props = Screen & {
   criteria: Criteria
   membersOf?: BoardRequest['membersOf']
   settingsOpen?: boolean
+  viewFilter?: ReactNode
   onCloseSettings?: () => void
   kanbanWidth?: number
   item?: CatalogItem
@@ -57,7 +73,11 @@ type Props = Screen & {
   fixedPipeline?: boolean
   editCatalog?: boolean
   updateSettings?: (patch: ViewSettings) => void
-  openLimit?: (stage?: string, editStage?: boolean) => void
+  openLimit?: (column?: PipelineColumn) => void
+  colorViews?: ColorView[]
+  displayError?: unknown
+  boardSource?: ReactNode
+  groupingControl?: ReactNode
   decoration?: ColorPlan
 }
 
@@ -69,7 +89,7 @@ export function useBoardLabels(dark: boolean) {
   }
 }
 
-export function CreateInColumn({ dark, label, preset, create }: {
+function CreateInColumn({ dark, label, preset, create }: {
   dark: boolean; label: string; preset?: RecordValues; create: (values: RecordValues) => void
 }) {
   const { t, action } = useBoardLabels(dark)
@@ -78,18 +98,21 @@ export function CreateInColumn({ dark, label, preset, create }: {
     onClick={() => { if (preset) create(preset) }} />
 }
 
-export function ColumnMenu({ dark, label, commands, index, length, move }: {
-  dark: boolean; label: string; commands: Command[]; index: number; length: number; move?: (from: number, to: number) => void
+export function insertColumnCommands(b: (key: string) => string, add: (side: ColumnSide) => void,
+  allowed: (side: ColumnSide) => boolean = () => true): Command[] {
+  return (['left', 'right'] as const).filter(allowed).map((side, i) => ({
+    id: side, label: b(side === 'left' ? 'addLeft' : 'addRight'), separatorBefore: i === 0,
+    icon: side === 'left' ? <IconColumnInsertLeft size={16} /> : <IconColumnInsertRight size={16} />, onClick: () => add(side),
+  }))
+}
+
+export function ColumnMenu({ dark, label, commands }: {
+  dark: boolean; label: string; commands: ActionMenuEntry[]
 }) {
   const { action, b } = useBoardLabels(dark)
   const title = b('columnSettings') + ' · ' + label
-  const items = [...commands]
-  if (move && length > 1) items.push(
-    { id: 'left', label: b('left'), disabled: !index, onClick: () => move(index, index - 1) },
-    { id: 'right', label: b('right'), disabled: index === length - 1, onClick: () => move(index, index + 1) },
-  )
-  return items.length ? <ActionMenu label={title} trigger={<MoreButton aria-label={title} />}
-    appearance={{ ...action, size: 'xs' }} items={items} /> : null
+  return commands.length ? <ActionMenu label={title} trigger={<MoreButton aria-label={title} />}
+    appearance={{ ...action, size: 'xs' }} items={commands} /> : null
 }
 
 function creationColumns(schema: Schema, groupBy: string, settings?: ViewSettings) {
@@ -97,164 +120,51 @@ function creationColumns(schema: Schema, groupBy: string, settings?: ViewSetting
   return selected ?? (groupBy === schema.views?.kanbanField ? schema.views.kanbanCreateInOptions : undefined)
 }
 
-function cardFields(schema: Schema, groupBy: string, extra: string[] = ['createdBy', 'updatedAt']) {
-  const title = titleKey(schema)
-  const available = listFields(schema).filter(key => key !== groupBy && key !== title)
-  const allowed = new Set(available)
-  const selected = displayKeys(schema, extra)
-  return { available, selected, shown: selected.filter(key => allowed.has(key)) }
-}
-
-export function BoardVisibleFields({ schema, dark, groupBy, extra, change, inMenu = true }: {
-  schema: Schema; dark: boolean; groupBy: string; extra?: string[]; change: (fields: string[]) => void; inMenu?: boolean
-}) {
-  const { available, selected } = cardFields(schema, groupBy, extra)
-  return <VisibleColumns inMenu={inMenu} keepOne={false} dark={dark} schema={schema}
-    available={available} fields={selected} change={next => {
-      // Temporarily grouping by a previously selected field hides its value
-      // on cards. Restore its slot when the user changes grouping again.
-      const position = selected.indexOf(groupBy)
-      change(position < 0 ? next : [...next.slice(0, position), groupBy, ...next.slice(position)])
-    }} />
-}
-
-function BoardSettings({ schema, displaySchema, dark, options, fixedPipeline = false, fixedGroup, updateSettings, onCloseSettings, initialGroup }:
-  Props & { initialGroup: string; displaySchema: Schema }) {
-  const { i18n, b, t, input, action } = useBoardLabels(dark)
-  const [draft, setDraft] = useState<ViewSettings>({})
-  const settings = { ...options, ...draft }
-  const pipelines = schema.pipelines?.filter(graph => graph.selector && graph.key) ?? []
-  const groupBy = draft.groupBy ?? initialGroup
-  const groups = boardLanes(schema, groupBy, settings, fixedPipeline, b).filter(group => !fixedGroup || group.value !== null)
-  const hidden = hiddenLanes(groups, groupBy, settings)
-  const selected = creationColumns(schema, groupBy, settings) ?? []
-  const creation = groups.flatMap(group => group.value !== null && boardPreset(schema, groupBy, group, settings.boardPipeline) ? [group.value] : [])
-  const totals = valueFields(schema).filter(key => columnTotal(schema.fields[key]))
-  const total = settings.boardTotal
-  const operations = total && totals.includes(total.field) && columnTotal(schema.fields[total.field])?.operations
-  const active = operations && operations.includes(total.op) ? total : undefined
-  function move(group: Lane, to: number) {
-    const next = groups.map(item => item.value)
-    next.splice(to, 0, ...next.splice(groups.indexOf(group), 1))
-    setDraft({ ...draft, laneOrder: next })
-  }
-  function close() {
-    if (Object.keys(draft).length) {
-      const lanesChanged = draft.groupBy !== undefined || draft.hidden !== undefined || draft.laneOrder !== undefined
-      updateSettings?.(lanesChanged ? { ...draft, groupBy, hidden: [...hidden] } : draft)
-    }
-    onCloseSettings?.()
-  }
-  return <Modal open onClose={close} title={t('viewSettings')}>
-    <div className="grid max-h-[80dvh] w-[30rem] max-w-full grid-cols-1 gap-3 overflow-auto p-3">
-      {!fixedPipeline && !fixedGroup && <Choice dark={dark} label={b('group')} items={boardFields(schema)} display={key => label(key, schema.fields[key])}
-        value={groupBy} change={value => setDraft({ ...draft, groupBy: value, hidden: [], laneOrder: [],
-          createInOptions: [], ...(settings.boardPipeline && { boardPipeline: '' }) })} />}
-      <Choice dark={dark} label={b('order')} items={['automatic', 'manual']} display={b}
-        value={settings.boardOrder ?? 'automatic'} change={value => setDraft({ ...draft, boardOrder: value === 'manual' ? 'manual' : 'automatic' })} />
-      {!fixedPipeline && !!settings.boardPipeline && <Choice dark={dark} label={b('pipeline')}
-        items={['$all', ...pipelines.map(graph => graph.key)]} value={settings.boardPipeline || '$all'}
-        display={key => key === '$all' ? b('allPipelines') : pipelines.find(graph => graph.key === key)?.label ?? key}
-        change={value => setDraft({ ...draft, boardPipeline: value === '$all' ? '' : value })} />}
-      {creation.length > 0 && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum"
-        label={i18n._('builder.kanbanCreateInOptions')}>
-        {control => <MultiChoiceControl {...control} items={creation}
-          itemLabels={Object.fromEntries(groups.flatMap(group => group.value === null ? [] : [[group.value, group.label]]))}
-          value={selected} placeholder={selected.length ? undefined : i18n._('builder.allColumns')}
-          emptyLabel={t('empty')} removeLabel={t('remove')}
-          onValueChange={createInOptions => setDraft({ ...draft, groupBy, createInOptions })} />}
-      </CrmField>}
-      <BoardVisibleFields inMenu={false} dark={dark} schema={displaySchema} groupBy={groupBy}
-        extra={settings.extra} change={extra => setDraft({ ...draft, extra })} />
-      {!!totals.length && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <Choice dark={dark} label={t('columnTotal')} items={['$none', ...totals]} value={active?.field ?? '$none'}
-          display={key => key === '$none' ? t('total.none') : label(key, schema.fields[key])}
-          change={field => {
-            const source = columnTotal(schema.fields[field])
-            setDraft({ ...draft, boardTotal: source ? { field, op: source.operations[0] } : null })
-          }} />
-        {active && operations && <Choice dark={dark} label={b('measure')} items={operations} value={active.op}
-          display={op => t('total.' + op)} change={value => {
-            const op = operations.find(item => item === value)
-            if (op) setDraft({ ...draft, boardTotal: { ...active, op } })
-          }} />}
-      </div>}
-      <h2 className="font-semibold">{t('visibleLanes')}</h2>
-      <div className="max-h-[35dvh] overflow-auto">
-        <RecordList label={t('visibleLanes')} emptyLabel={t('empty')} data={groups} rowId={group => JSON.stringify(group.value)}
-          moveLabel={group => t('move') + ' · ' + group.label} onReorder={(group, _, to) => move(group, to)}>
-          {group => {
-            const index = groups.indexOf(group)
-            const visible = !hidden.has(group.value)
-            return <div className="flex min-w-0 flex-1 items-center gap-1">
-              <CheckboxControl appearance={{ ...input, variant: 'none' }} label={group.label} checked={visible}
-                disabled={visible && hidden.size + 1 === groups.length} onCheckedChange={checked => {
-                  const next = new Set(hidden)
-                  if (checked) next.delete(group.value)
-                  else next.add(group.value)
-                  setDraft({ ...draft, hidden: [...next] })
-                }} />
-              <span className="ms-auto" />
-              <ButtonControl label={i18n._('builder.moveUp') + ' · ' + group.label} appearance={action} iconOnly leading={<IconArrowUp />}
-                disabled={!index} onClick={() => move(group, index - 1)} />
-              <ButtonControl label={i18n._('builder.moveDown') + ' · ' + group.label} appearance={action} iconOnly leading={<IconArrowDown />}
-                disabled={index === groups.length - 1} onClick={() => move(group, index + 1)} />
-            </div>
-          }}
-        </RecordList>
-      </div>
-      <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
-    </div>
-  </Modal>
-}
-
-function hiddenLanes(groups: Lane[], groupBy: string, settings?: ViewSettings) {
-  const omitted = settings?.groupBy && settings.groupBy !== groupBy ? [] : settings?.hidden
-  const hidden = new Set(groups.filter(group => omitted?.includes(group.value)).map(group => group.value))
-  if (hidden.size === groups.length) hidden.clear()
-  return hidden
-}
-
 export function Board(input: Props) {
   const { dark, schema } = input
-  const defaults = schema.views
-  const options = {
-    boardTotal: defaults?.kanbanTotalField && defaults.kanbanTotalOperation ?
-      { field: defaults.kanbanTotalField, op: defaults.kanbanTotalOperation } : undefined,
-    ...input.options,
-    colorColumns: input.options?.colorColumns ?? defaults?.kanbanColorColumns,
-  }
+  const options = { ...input.options, boardTotal: boardTotal(schema, input.options?.boardTotal) }
   const props = { ...input, options }
   const { i18n, b, t } = useBoardLabels(dark)
   const fields = boardFields(schema)
   const groupBy = input.fixedGroup ?? (options?.groupBy && fields.includes(options.groupBy) ? options.groupBy : fields[0])
-  const colors = useColumnColors(input, input.editCatalog && groupBy ? schema.fields[groupBy] : undefined)
+  const colors = useColumnColors(input, input.editCatalog ? groupBy : undefined)
   const related = useRelatedFields(schema, options.extra ?? [])
+  const image = useRecordImage(schema, true)
   if (!groupBy) return <p className="m-auto">{t('noFields')}</p>
   const criteria = boardSelection(schema, props.criteria, options?.boardPipeline)
   const all = boardLanes(schema, groupBy, options, !!input.fixedPipeline, b).filter(group => !input.fixedGroup || group.value !== null)
   const hidden = hiddenLanes(all, groupBy, options)
   const groups = all.filter(group => !hidden.has(group.value))
-  const moveColumn = input.updateSettings && ((from: number, to: number) => {
-    const visible = groups.map(group => group.value)
-    visible.splice(to, 0, ...visible.splice(from, 1))
-    let index = 0
-    // Keep hidden stages in their saved slots when reordering the visible subset.
-    const laneOrder = all.map(group => hidden.has(group.value) ? group.value : visible[index++])
-    input.updateSettings?.({ groupBy, laneOrder })
-  })
-  const { shown: extra } = cardFields(related.schema, groupBy, options.extra)
+  const moveColumn = input.updateSettings && ((from: number, to: number) =>
+    input.updateSettings?.({ groupBy, laneOrder: reorderedLanes(all, hidden, from, to) }))
+  const pipelines = schema.pipelines?.filter(graph => graph.selector && graph.key) ?? []
+  const grouping = !input.fixedPipeline && !input.fixedGroup && <>
+    <Choice dark={dark} label={b('group')} items={fields} display={key => label(key, schema.fields[key])}
+      value={groupBy} change={value => input.updateSettings?.({ groupBy: value, hidden: [], laneOrder: [],
+        createInOptions: [], ...(options.boardPipeline && { boardPipeline: '' }) })} />
+    {!!options.boardPipeline && <Choice dark={dark} label={b('pipeline')}
+      items={['$all', ...pipelines.map(graph => graph.key)]} value={options.boardPipeline}
+      display={key => key === '$all' ? b('allPipelines') : pipelines.find(graph => graph.key === key)?.label ?? key}
+      change={value => input.updateSettings?.({ boardPipeline: value === '$all' ? '' : value })} />}
+  </>
+  const { shown: extra, projection } = boardCardFields(related.schema, groupBy, options.extra)
   const identity = [schema.object, schema.revision, groupBy, props.membersOf, criteria, options?.boardOrder, props.order, groups.map(g => g.value), extra, props.decoration?.fields]
   return <FieldSet usage="admin" locale={i18n.locale}>
     {colors.error && <LoadError dark={dark} error={colors.error} reload={colors.reload} />}
+    {colors.dialog}
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
-    {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} {...props}
-      displaySchema={related.schema} initialGroup={groupBy} />}
+    {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} viewFilter={props.viewFilter} dark={dark} schema={schema}
+      groupBy={groupBy} groups={all} grouping={input.groupingControl ?? grouping} order source={input.boardSource} colorViews={input.colorViews} displayError={input.displayError}
+      options={{ ...options, createInOptions: creationColumns(schema, groupBy, options) }}
+      creation={all.flatMap(group => group.value !== null && boardPreset(schema, groupBy, group, options.boardPipeline) ? [group.value] : [])}
+      close={props.onCloseSettings} updateSettings={patch => input.updateSettings?.(patch)}
+      fields={<BoardVisibleFields inMenu={false} dark={dark} schema={related.schema} groupBy={groupBy}
+        extra={options.extra} change={extra => input.updateSettings?.({ extra })} />} />}
     {!criteria || !groups.length ? <Alert dark={dark} tone="error" title={b('pipelineMissing')} /> :
-      related.loading ? <ShellLoading>{t('loading')}</ShellLoading> :
+      related.loading || image.pending ? <ShellLoading>{t('loading')}</ShellLoading> :
       <DatasetSubscriptions csrfToken={props.csrfToken} mode={props.membersOf ? 'changes' : 'periodic'}>
-        <Columns {...props} displaySchema={related.schema} colorEditor={colors.editor} moveColumn={moveColumn} criteria={criteria}
-          key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} />
+        <Columns {...props} all={all} image={image.available} displaySchema={related.schema} colorEditor={colors.editor} moveColumn={moveColumn} criteria={criteria}
+          key={JSON.stringify(identity)} groupBy={groupBy} groups={groups} extra={extra} projection={projection} />
       </DatasetSubscriptions>}
   </FieldSet>
 }
@@ -267,58 +177,102 @@ export function LoadError({ error, dark, reload, inline }: { error: unknown; dar
 
 type Drop = { row: RecordRow; index: number; slot: number; acl: number; position?: Position; values?: RecordValues }
 
+export function useBoardTotal(schema: Schema, selected: ViewSettings['boardTotal'], dark: boolean) {
+  const { t, i18n } = useLabels(dark)
+  const display = useFieldDisplay()
+  const setting = boardTotal(schema, selected)
+  const total = setting && tableMeasures(schema, [setting.field], { [setting.field]: setting.op })[0]
+  if (!total) return
+  const { field, op, unit, column } = total
+  const model = schema.fields[column]
+  const title = label(column, model)
+  const operation = t('total.' + op)
+  return {
+    measure: { field, op },
+    format(count: number, value?: Group['values'][number]) {
+      // An empty lane can have no group. Do not turn an unavailable measure
+      // on a populated lane into a zero.
+      const empty = !count && (op === 'sum' || op === 'count') ? 0 : null
+      return {
+        label: title === operation ? title : title + ' · ' + operation,
+        value: formatMeasure(value ?? empty, unit, i18n.locale, op === 'count' ? undefined : model, field, display),
+      }
+    },
+  }
+}
+
 function Columns(props: Props & {
-  groupBy: string; groups: Lane[]; extra: string[]; moveColumn?: (from: number, to: number) => void
+  groupBy: string; groups: Lane[]; all: Lane[]; extra: string[]; moveColumn?: (from: number, to: number) => void
   displaySchema: Schema
+  projection: string[]
+  image?: ReturnType<typeof galleryImage>
   colorEditor?: ColumnColorEditor
 }) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
-  const { b, t, i18n } = useBoardLabels(dark)
+  const { b, t, problem } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const { groups } = props
-  // Grouped dashboard measures have no membership constraint. The scoped
-  // board already returns an exact count for every related lane.
-  const setting = props.membersOf ? undefined : props.options?.boardTotal
-  const total = setting && tableMeasures(schema, [setting.field], { [setting.field]: setting.op })[0]
+  const total = useBoardTotal(schema, props.options?.boardTotal, dark)
+  const routes = useFieldTransitions(props, groupBy)
   // One grouped request covers the complete selection, including unloaded cards.
-  const totals = useGroups(props, criteria, groupBy, total ? [{ op: total.op, field: total.field }] : [])
-  const width = Math.min(480, Math.max(240, Math.round((props.kanbanWidth ?? 300) / 20) * 20))
+  const totals = useGroupDataset(props, criteria, groupBy, total ? [total.measure] : [],
+    props.membersOf ? scopedGroups : chart, props.membersOf)
+  const { kanbanColumnWidth } = useContext(PreferencesContext)
+  const width = props.kanbanWidth ?? kanbanColumnWidth
   const canMove = !!props.item?.actions.includes('update')
   const title = titleKey(schema)
   const manual = props.options?.boardOrder === 'manual'
   const terms = manual || !canMove ? [] : boardTerms(schema, props.order)
-  const included = [title, groupBy, ...props.extra, ...terms.map(term => term.key)].filter((key): key is string => !!key && !!props.displaySchema.fields[key])
+  const included = [title, groupBy, props.image?.field, ...props.projection, ...terms.map(term => term.key)]
+    .filter((key): key is string => !!key && !!props.displaySchema.fields[key])
   const projection = displayProjection([...new Set([...included, ...(props.decoration?.fields ?? [])])], props.displaySchema)
   const fits = projection.fields.length + (projection.relatedFields?.length ?? 0) <= 1000
   const base: BoardRequest = {
     object: schema.object, groupBy, manual: manual || undefined, membersOf: props.membersOf,
     query: { ...criteria, sort: manual ? undefined : props.order, ...(fits ? projection : displayProjection([...new Set(included)], props.displaySchema)),
-      includeAvatar: false, limit: Math.max(1, Math.min(30, Math.floor(200 / groups.length))) },
+      includeAvatar: props.image?.mode === 'avatar', includeCover: props.image?.mode === 'cover',
+      limit: Math.max(1, Math.min(30, Math.floor(200 / groups.length))) },
   }
   const { result, pages } = useBoardPages(props, base, groups)
   const current = result.data
+  const taskStatus = schema.object === 'Task' && groupBy === 'status'
+  const tagEdit = schema.tagField && props.extra.includes(schema.tagField) && schema.fields[schema.tagField].update
+  const dates = props.extra.some(key => schema.fields[key]?.schedule)
+  const { grants, rights, access } = useBoardRights(canMove && (taskStatus || tagEdit || dates) ? schema : undefined,
+    current?.columns.flatMap(column => column.items) ?? [], csrfToken)
+  const denied = rights.find(page => page.isError)
   const reload = () => void result.refetch()
   const refreshTotals = () => { if (total) void totals.refetch() }
   useDatasetUpdates(current?.scope, csrfToken, reload)
   useDatasetUpdates(totals.data?.scope, csrfToken, refreshTotals)
-  const [prompt, ask] = useState<{ edge: Edge; detail: RecordProjection; drop: Drop }>()
+  const [prompt, ask] = useState<{ required: string[]; detail: RecordProjection; drop: Drop }>()
+  const [validated, setValidated] = useState<Drop>()
   const move = useMutation({
     ...quiet,
-    mutationFn: ({ row, index, position, values }: Drop) => {
+    mutationFn: (drop: Drop) => {
+      const { row, index, position, values } = drop
       if (!canMove || !groups[index].active) throw new RecordRequestError(403)
-      return moveCard(props, row, groupBy, groups[index].value, position, values)
+      return moveCard(props, row, groupBy, groups[index].value, position, values, preview =>
+        setValidated(preview && !position ? { ...drop, row: preview, values: undefined } : drop))
     },
+    onSettled() { setValidated(undefined) },
     async onSuccess(resultRow, drop) {
-      if ('edge' in resultRow) { ask({ ...resultRow, drop }); return }
+      if ('required' in resultRow) { ask({ ...resultRow, drop }); return }
       ask(undefined)
       refreshTotals()
       await result.refetch()
     },
     onError(reason) {
-      if (reason instanceof RecordRequestError && reason.status === 409 && reason.code !== 'PIPELINE_CAPACITY') {
+      if (reason instanceof RecordRequestError && [403, 404, 409].includes(reason.status) && reason.code !== 'PIPELINE_CAPACITY') {
         ask(undefined)
         void result.refetch()
         refreshTotals()
+      } else if (prompt) {
+        const additional = missingFields(reason, schema.object, prompt.detail.id)
+        if (additional.length) {
+          const detail = targetRow(prompt.detail, targetInputs(reason, schema.object, prompt.detail.id))
+          if (canSupplyFields(schema, detail, additional)) ask({ ...prompt, detail, required: [...new Set([...prompt.required, ...additional])] })
+        }
       }
     },
   })
@@ -329,14 +283,16 @@ function Columns(props: Props & {
   const byLane = new Map(totals.data?.groups.map(group => [group.keys[0], group.values[0]]))
   const previewCard = (row: RecordRow, group: Lane, values?: RecordValues) =>
     ({ ...row, values: { ...row.values, ...values, [groupBy]: group.value } })
-  const taskStatus = schema.object === 'Task' && groupBy === 'status'
-  const pipelineStages = new Set(schema.pipelines?.flatMap(graph => graph.field === groupBy ? graph.stages : []))
+  const pipeline = props.fixedPipeline || props.options?.boardPipeline ? schema.pipelines?.find(graph =>
+    graph.field === groupBy && graph.key === (props.options?.boardPipeline ?? '')) : undefined
+  const available = pipeline && pipeline.stages.length < 200 && (props.colorEditor?.canAppend ||
+    options(schema.fields[groupBy]).some(item => item.active && !pipeline.stages.includes(item.key)))
   const columns = groups.map((group, index) => {
     const first = current.columns[index]
     const records = [...first.items]
     const page = pages.get(index)
     // Keep the cache authoritative. A failed operation simply drops this overlay.
-    const optimistic = !taskStatus && move.isPending && move.variables
+    const optimistic = !taskStatus && move.isPending && validated
     if (optimistic && current.boardVersion === optimistic.position?.boardVersion && current.scope.acl === optimistic.acl) {
       const source = records.findIndex(item => item.id === optimistic.row.id)
       if (source !== -1) records.splice(source, 1)
@@ -348,29 +304,40 @@ function Columns(props: Props & {
     const stage = group.value
     const preset = (props.createInLane || props.quickEntry) && props.item?.actions.includes('create') &&
       boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
-    const pipeline = stage !== null && pipelineStages.has(stage)
-    const appearance = laneAppearance(group, pipeline || props.options?.colorColumns !== false, props.colorEditor)
-    // SQL emits no group for an empty lane. Keep null distinct from zero
-    // for a nonempty selection whose measured values are unavailable.
-    const emptyTotal = first.total === 0 && (total?.op === 'sum' || total?.op === 'count') ? 0 : null
-    const value = byLane.get(stage) ?? emptyTotal
-    const caption = total && !totalError && totals.data &&
-      formatMeasure(value, total.unit, i18n.locale, total.op === 'count' ? undefined : schema.fields[total.column], total.field, display)
-    const commands: Command[] = []
-    if (props.openLimit && typeof stage === 'string' && group.active && pipeline) {
-      commands.push({ id: 'settings', label: b('columnSettings'), onClick: () => props.openLimit?.(stage) })
-      commands.push({ id: 'stage', label: b('stageSettings'), onClick: () => props.openLimit?.(stage, true) })
+    const appearance = laneAppearance(group, props.colorEditor)
+    const commands: ActionMenuEntry[] = []
+    function inserted(side: ColumnSide, key: string) {
+      if (!props.options?.laneOrder?.length || stage === null) return
+      const laneOrder = insertedLane(props.all.map(item => item.value), stage, side, key)
+      props.updateSettings?.({ groupBy, laneOrder })
     }
+    if (props.openLimit && typeof stage === 'string' && group.active && pipeline?.stages.includes(stage)) {
+      commands.push({ id: 'settings', label: b('columnSettings'), icon: <IconSettings size={16} />, onClick: () => props.openLimit?.({ stage }) })
+      commands.push({ id: 'stage', label: b('stageSettings'), icon: <IconGitBranch size={16} />, onClick: () => props.openLimit?.({ stage, editStage: true }) })
+      if (available) commands.push(...insertColumnCommands(b, side =>
+        props.openLimit?.({ stage, editStage: true, side, inserted: key => inserted(side, key) })))
+      commands.push({ id: 'transitions', content: <Suspense fallback={null}>
+        <PipelineTransitions dark={dark} schema={schema} csrfToken={props.csrfToken} pipeline={pipeline.key}
+          field={groupBy} stage={stage} change={route => props.openLimit?.({ stage, route })} />
+      </Suspense> })
+    } else if (stage !== null && !pipeline && props.colorEditor?.keys.has(stage)) {
+      const editor = props.colorEditor
+      const option = { key: stage, name: group.label, color: group.color }
+      commands.push({ id: 'settings', label: b('columnSettings'), icon: <IconSettings size={16} />,
+        disabled: editor.pending, onClick: () => editor.open(option) })
+      if (editor.canAppend && !editor.pipelineBound && !editor.pending) commands.push(...insertColumnCommands(b, side =>
+        editor.open({ ...option, side, inserted: key => inserted(side, key) })))
+    }
+    if (!pipeline && stage !== null && group.active) commands.push(...routes.menu(stage, props.colorEditor?.keys.has(stage)))
     return {
       id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,
       quickEntry: preset && props.quickEntry?.(preset),
-      summary: <span className="inline-flex max-w-full items-center gap-1">
+      aggregate: !totalError && totals.data ? total?.format(first.total, byLane.get(stage)) : undefined,
+      actions: <>
         {props.createInLane && props.item?.actions.includes('create') &&
           <CreateInColumn dark={dark} label={group.label} preset={preset || undefined} create={props.createInLane} />}
-        {total && caption && <span className="wrap-anywhere">{label(total.column, schema.fields[total.column])} · {t('total.' + total.op)} · {caption}</span>}
-        <ColumnMenu dark={dark} label={group.label} commands={commands} index={index} length={groups.length}
-          move={move.isPending ? undefined : props.moveColumn} />
-      </span>,
+        <ColumnMenu dark={dark} label={group.label} commands={commands} />
+      </>,
       onEndReached: page && !page.pending && !page.error && !move.isPending ? page.load : undefined,
       footer: page?.error && !page.pending && <LoadError inline error={page.error} dark={dark} reload={page.load} />,
     }
@@ -393,22 +360,24 @@ function Columns(props: Props & {
       const position = current.boardVersion ? dropPosition(current.boardVersion, row, column.records, slot) : undefined
       move.mutate({ row, index: columns.findIndex(item => item.id === column.id), slot, position, acl: current.scope.acl })
     },
-    children: row => <RecordCard title={name(row)} color={fits ? props.decoration?.color(row) : undefined} onOpen={() => open(row.id)}
-      subtitle={props.extra[0] && value(row, props.extra[0])}
-      summary={value(row, groupBy)}
-      footer={props.extra.slice(1).map(key => value(row, key)).filter(Boolean).join(' · ')} />,
+    children: row => <BoardCard title={name(row)} color={fits ? props.decoration?.color(row) : undefined} onOpen={() => open(row.id)}
+      row={row} schema={props.displaySchema} fields={props.extra} image={props.image} dark={dark} csrfToken={csrfToken}
+      access={access(row)} saved={() => { reload(); refreshTotals() }} />,
   }
   return <>
-    {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} edge={prompt.edge} title={groups[prompt.drop.index].label}
-      pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
+    {routes.dialog}
+    {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} required={prompt.required} title={groups[prompt.drop.index].label}
+      denied={!canSupplyFields(schema, prompt.detail, prompt.required)} pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
       submit={values => move.mutate({ ...prompt.drop, values })} />}
     {totalError && <LoadError error={totals.error ?? new RecordRequestError(409)} dark={dark}
       reload={() => { reload(); refreshTotals() }} />}
+    {denied && <LoadError error={denied.error} dark={dark} reload={() => void denied.refetch()} />}
     {move.isError && !prompt && <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
-        ? t('capacity') : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
+        ? t('capacity') : move.error instanceof RecordRequestError && move.error.issues.some(isColumnIssue)
+          ? problem(move.error) : move.error instanceof RecordRequestError && move.error.status === 403 ? t('denied') : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
       {taskStatus ? <TaskStatusBoard schema={schema} csrfToken={csrfToken} dark={dark} open={open}
-        board={board} groups={groups} acl={current.scope.acl} boardVersion={current.boardVersion}
+        board={board} grants={grants} groups={groups} acl={current.scope.acl} boardVersion={current.boardVersion}
         saved={refreshTotals} /> : <RecordBoard {...board} />}
     </div>
   </>
@@ -433,8 +402,9 @@ export function Analytics(props: Props) {
   }
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className="min-h-0 flex-1 overflow-auto">
-      {props.settingsOpen && props.onCloseSettings && <Modal open onClose={close} title={t('viewSettings')}>
-        <div className="grid max-h-[80dvh] w-96 max-w-full grid-cols-1 gap-3 overflow-auto p-3">
+      {props.settingsOpen && props.onCloseSettings && <SettingsDialog dark={dark} onClose={close} title={t('viewSettings')}>
+        <div className="grid min-w-0 grid-cols-1 gap-2.5">
+          {props.viewFilter}
           <Toggle dark={dark} label={i18n._('dashboard.summary')} checked={!!summary} change={checked =>
             setDraft({ ...draft, summary: checked ? {
               groupBy: by === '$all' ? [] : [by], measures: [{ op: 'count' }, ...measure !== '$count' ?
@@ -448,9 +418,8 @@ export function Analytics(props: Props) {
               change={measure => setDraft({ ...draft, measure })} />
           </>}
           {!valid && <Alert dark={dark} tone="warning" title={b('invalidSource')} />}
-          <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={close} />
         </div>
-      </Modal>}
+      </SettingsDialog>}
       {!valid ? <Alert dark={dark} tone="warning" title={b('invalidSource')} /> :
         <Chart {...props} key={JSON.stringify([schema.object, schema.revision, props.criteria, by, measure, summary])}
           summary={summary ?? undefined} by={by === '$all' ? undefined : by} measure={measure === '$count' ? undefined : measure} />}
@@ -459,12 +428,17 @@ export function Analytics(props: Props) {
 }
 
 export function useGroups(screen: Screen, criteria: Criteria, by: string | string[] | undefined, measures: { op: string; field?: string }[]) {
+  return useGroupDataset(screen, criteria, by, measures, chart)
+}
+
+function useGroupDataset<T extends z.infer<typeof scopedGroups>>(screen: Screen, criteria: Criteria,
+  by: string | string[] | undefined, measures: { op: string; field?: string }[], parser: z.ZodType<T>, membersOf?: Props['membersOf']) {
   const body = {
-    query: criteria, kind: by?.length ? 'chart' : 'metric', groupBy: by?.length ? (typeof by === 'string' ? [by] : by) : undefined, measures,
+    query: criteria, membersOf, kind: by?.length ? 'chart' : 'metric', groupBy: by?.length ? (typeof by === 'string' ? [by] : by) : undefined, measures,
   }
   return useQuery({
     ...quiet, enabled: measures.length > 0, queryKey: ['crm', 'analytics', screen.schema.object, screen.schema.revision, body],
-    queryFn: ({ signal }) => dataset(screen, chart, body, signal),
+    queryFn: ({ signal }) => dataset(screen, parser, body, signal),
   })
 }
 

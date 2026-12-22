@@ -19,6 +19,38 @@ import (
 	"mpcrm/internal/iam"
 )
 
+func TestKanbanCardFieldRules(t *testing.T) {
+	ctx := t.Context()
+	repo, _, user := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
+		"fields":{
+			"phase":{"type":"enum","settings":{"options":["new","done"]}},
+			"closed":{"type":"boolean"},
+			"note":{"type":"short_text","settings":{"rules":{"visible":[{"field":"closed","op":"eq","value":true}]}}},
+			"due":{"type":"date","settings":{"rules":{"editable":[{"field":"closed","op":"eq","value":true}]}}}
+		}}`)}})
+	for _, name := range []string{"One", "Two"} {
+		fCreate(t, repo, user, "Deal", map[string]any{"name": name, "phase": "new", "closed": true})
+	}
+	board := presentation.Board{Object: "Deal", GroupBy: "phase", Columns: []presentation.Column{{Value: "new"}},
+		Query: records.Query{Fields: []string{"note", "due"}, Limit: 1}}
+	for i := 0; i < 2; i++ {
+		response, err := repo.Kanban(ctx, user, board)
+		if err != nil || len(response.Columns) != 1 || len(response.Columns[0].Items) != 1 {
+			t.Fatal(response, err)
+		}
+		column := response.Columns[0]
+		row := column.Items[0]
+		hidden, locked := row.RuleStates["note"].Visible, row.RuleStates["due"].Editable
+		if hidden == nil || *hidden || locked == nil || *locked || len(row.Values) != 2 {
+			t.Fatal("expected card rules without the unrequested predicate field", row)
+		}
+		if (i == 0) != (column.NextCursor != "") {
+			t.Fatal("unexpected continuation", column.NextCursor)
+		}
+		board.Columns[0].Cursor = column.NextCursor
+	}
+}
+
 func TestPresentationBoardAndAnalytics(t *testing.T) {
 	ctx := t.Context()
 	r, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{
@@ -339,6 +371,16 @@ func TestPresentationRelationTotals(t *testing.T) {
 		}
 	}
 	request(body, nil, int64(1), "0.001", int64(1))
+	lanesQuery := strings.Replace(body, `"kind":"metric"`, `"kind":"chart","groupBy":["phase"]`, 1)
+	totals := run(lanesQuery, nil)
+	if len(totals.Groups) != 1 || !reflect.DeepEqual(totals.Groups[0].Keys, []any{"new"}) ||
+		!reflect.DeepEqual(totals.Groups[0].Values, []any{int64(1), "0.001", int64(1)}) || totals.Groups[0].Drilldown != nil {
+		t.Fatal("board totals must exclude hidden and unrelated members", totals)
+	}
+	run(strings.Replace(lanesQuery, `"version":1`, `"version":2`, 1), records.ErrVersionConflict)
+	if len(run(strings.Replace(lanesQuery, `"kind":"chart"`, `"kind":"chart","query":{"search":"Unmatched"}`, 1), nil).Groups) != 0 {
+		t.Fatal("search must narrow the board aggregate")
+	}
 	rows := run(page, nil).Records
 	if rows == nil || rows.Total == nil || *rows.Total != 1 || rows.NextCursor != "" || len(rows.Items) != 1 ||
 		rows.Items[0].ID != open.ID || rows.Items[0].Version != open.Version || rows.Items[0].Values == nil || len(rows.Items[0].Values) != 0 {

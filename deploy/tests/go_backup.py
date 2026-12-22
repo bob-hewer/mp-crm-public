@@ -116,6 +116,17 @@ class BackupTest(unittest.TestCase):
         return dict(development=False, images=dict.fromkeys(("server", "db", "redis"), "sha256:" + "a"*64),
                     revision="f"*64, settings=dict(DB_USER="u", DB_NAME="db", DB_PASSWORD="p", REDIS_PASSWORD="r"))
 
+    def test_kanban_switches_reach_the_recovered_server(self):
+        config = self.snapshot_parts()
+        switches = dict(MP_KANBAN_IN_COND="false", MP_KANBAN_OUT_COND="true", MP_KANBAN_TRANS="true",
+                        MP_KANBAN_IN_AUTO="false", MP_KANBAN_OUT_AUTO="true",
+                        MP_KANBAN_IN_REQUIRED="false", MP_KANBAN_OUT_REQUIRED="true")
+        config["settings"] = self.cli.settings_for({**config["settings"], **switches}, False)
+        self.cli.seal(self.directory, config)
+        spec = self.cli.compose_spec("mpcrm-recovery-abc", self.cli.verify(self.directory))
+        recovered = spec["services"]["server"]["environment"]
+        self.assertEqual({name: recovered.get(name) for name in switches}, switches)
+
     def test_process_secrets_need_a_separate_private_directory(self):
         config = self.snapshot_parts()
         config["settings"].update(GOOGLE_OAUTH_CLIENT_SECRET="synthetic$secret", DB_PASSWORD="synthetic-db")

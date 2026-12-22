@@ -223,6 +223,23 @@ test('keyboard sorting continues across a page boundary and Escape restores the 
   await expect(names).toContainText([/^Open 1$/, /^Open 2$/, /^Open 3$/])
 })
 
+// The column stays mounted, but a virtualized title can cross the viewport
+// between Playwright retries. Check the visible fraction on animation frames.
+async function waitForScrollingCard(column: Locator, name: string) {
+  await column.page().waitForFunction(({ lane, name }) => {
+    const title = [...lane.querySelectorAll('button')].find(button => button.textContent === name)
+    if (!title) return false
+    return new Promise<boolean>(resolve => {
+      const observer = new IntersectionObserver(([entry]) => {
+        if (entry.intersectionRatio !== 1) return
+        observer.disconnect()
+        resolve(true)
+      }, { threshold: 1 })
+      observer.observe(title)
+    })
+  }, { lane: await column.elementHandle(), name }, { timeout: 5000 })
+}
+
 test('holding a drag at the bottom continues into the next page of the target column', async ({ page }) => {
   const { open, review } = await setup(page, true)
   const source = open.getByRole('button', { name: 'Open 1', exact: true })
@@ -231,7 +248,7 @@ test('holding a drag at the bottom continues into the next page of the target co
   const x = footer.x + footer.width / 2
   await page.mouse.down()
   await page.mouse.move(x, footer.y - 6, { steps: 18 })
-  await expect(review.getByRole('button', { name: 'Review 36' })).toBeInViewport()
+  await waitForScrollingCard(review, 'Review 36')
   await page.mouse.move(x, footer.y - 160)
   await expect(review.getByRole('button', { name: 'Open 1', exact: true })).toBeInViewport()
   await page.mouse.up()

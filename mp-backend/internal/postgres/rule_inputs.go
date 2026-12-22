@@ -189,37 +189,68 @@ func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error
 	if members, ok := in.members[ep]; ok {
 		return members, nil
 	}
-	// A new node has no stored baseline. Even a colliding UUID cannot
-	// inherit links from an existing row during a private preview.
-	var refs []records.Ref
-	var err error
-	var fresh bool
-	if in.draft != nil {
-		rec, tracked := in.draft.Lookup(ref)
-		fresh = tracked && rec.IsDraft()
-	}
-	if !fresh {
-		refs, err = in.t.members(ref, field)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if in.draft != nil {
-		refs, err = in.draft.LinksFrom(ref, field, refs)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if len(refs) > maxRuleLinks {
-		return nil, errRuleLinkLimit
-	}
-	// Never accept the ACL-trimmed display list as evidence that all members
-	// satisfy a rule. The physical membership and visible rows must agree.
-	if err := in.load(refs); err != nil {
+	if err := in.loadLinks([]records.Ref{ref}, field); err != nil {
 		return nil, err
 	}
-	in.members[ep] = refs
-	return refs, nil
+	return in.members[ep], nil
+}
+
+// Load the same authorized hop for a set of anchors of one type. A member
+// condition can inspect hundreds of tasks on different boards in one pass.
+func (in *ruleInputs) loadLinks(anchors []records.Ref, field string) error {
+	var ids []string
+	var pending []records.Ref
+	for _, ref := range anchors {
+		if !in.linkAllowed(ref, field) {
+			return records.ErrForbidden
+		}
+		if _, ok := in.members[endpoint{ref, field}]; ok {
+			continue
+		}
+		pending = append(pending, ref)
+		// A new node cannot inherit stored links from a colliding UUID.
+		if in.draft != nil {
+			if rec, tracked := in.draft.Lookup(ref); tracked && rec.IsDraft() {
+				continue
+			}
+		}
+		ids = append(ids, ref.ID)
+	}
+	stored := map[string][]records.Ref{}
+	var err error
+	if len(ids) > 0 {
+		binding, ok := in.t.cat.RelationBinding(anchors[0].Object, field)
+		if !ok {
+			return records.ErrInvalid
+		}
+		stored, err = in.t.membersByAnchor(ids, binding)
+		if err != nil {
+			return err
+		}
+	}
+	var targets []records.Ref
+	for _, ref := range pending {
+		refs := stored[ref.ID]
+		if in.draft != nil {
+			refs, err = in.draft.LinksFrom(ref, field, refs)
+			if err != nil {
+				return err
+			}
+		}
+		if len(refs) > maxRuleLinks {
+			return errRuleLinkLimit
+		}
+		targets = append(targets, refs...)
+		stored[ref.ID] = refs
+	}
+	// Never accept an ACL-trimmed display list as a complete membership.
+	if err := in.load(targets); err != nil {
+		return err
+	}
+	for _, ref := range pending {
+		in.members[endpoint{ref, field}] = stored[ref.ID]
+	}
+	return nil
 }
 
 // A type-qualified single link with a different concrete target is
@@ -340,7 +371,14 @@ func (in *ruleInputs) evaluateInputs(ref, owner records.Ref, p *expressions.Pred
 	if p == nil {
 		return expressions.True, nil
 	}
-	inputs := make(map[string]expressions.Value, len(p.Inputs))
+	inputs := make(map[string]expressions.Value, len(p.Inputs)+len(p.Related))
+	for _, key := range sortedKeys(p.Related) {
+		match, err := in.relatedMatch(ref, p.Related[key])
+		if err != nil {
+			return expressions.Unknown, err
+		}
+		inputs[key] = expressions.Value{Kind: "boolean", Data: match}
+	}
 	for _, name := range slices.Sorted(maps.Keys(p.Inputs)) {
 		path := p.Inputs[name]
 		subject := ref

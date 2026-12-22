@@ -17,13 +17,20 @@ const limits = {
   min_length: 'minLength', max_length: 'maxLength', min_items: 'minItems', max_items: 'maxItems',
   min: 'min', max: 'max', precision: 'precision', currency: 'currency',
 } as const
+const columnCodes = [
+  'kanban_entry', 'kanban_exit', 'kanban_transition', 'pipeline_entry', 'pipeline_exit', 'pipeline_transition', 'invalid_condition',
+] as const
+export function isColumnIssue(issue: RecordRequestError['issues'][number]) {
+  return columnCodes.some(code => code === issue.code)
+}
+
 const codes = [
   'required', 'not_nullable', 'invalid_value', 'invalid_integer', 'integer_range', 'invalid_decimal',
   'incomplete_value', 'invalid_currency', 'duration_range', 'invalid_email', 'invalid_phone', 'invalid_url',
   'invalid_boolean', 'invalid_text', 'expected_array', 'missing_attribute', 'unknown_option', 'option_unavailable',
   'duplicate_option', 'duplicate_attachment',
   'not_editable', 'relation_filtered', 'resource_category_wip', 'resource_category_kind', 'task_performer_wip',
-  'task_pipeline_reopen',
+  'task_pipeline_reopen', ...columnCodes,
 ] as const
 
 // Display only the specific parameter authorized by the diagnostic code. Never

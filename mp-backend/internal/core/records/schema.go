@@ -3,12 +3,70 @@ package records
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/metadata"
 )
+
+var workflowName = regexp.MustCompile("^[a-z][A-Za-z0-9]{0,62}$")
+
+func ValidWorkflowName(key string) bool { return workflowName.MatchString(key) }
+
+type WorkflowBinding struct {
+	Key   string `json:"key"`
+	Phase string `json:"phase"`
+}
+
+// Each binding list represents one direction or one pipeline transition.
+func ValidWorkflowBindings(bindings []WorkflowBinding) bool {
+	if len(bindings) > 30 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, binding := range bindings {
+		if !ValidWorkflowName(binding.Key) || seen[binding.Key] || binding.Phase != "before" && binding.Phase != "after" {
+			return false
+		}
+		seen[binding.Key] = true
+	}
+	return true
+}
+
+// ColumnRules stores each direction independently. The editor can omit
+// disabled properties on a patch without removing their saved definitions.
+type ColumnRules struct {
+	Required         json.RawMessage `json:"required,omitempty"`
+	ExitRequired     json.RawMessage `json:"exitRequired,omitempty"`
+	DisabledTargets  json.RawMessage `json:"disabledTargets,omitempty"`
+	EntryAutomations json.RawMessage `json:"entryAutomations,omitempty"`
+	ExitAutomations  json.RawMessage `json:"exitAutomations,omitempty"`
+	Entry            json.RawMessage `json:"entry,omitempty"`
+	Exit             json.RawMessage `json:"exit,omitempty"`
+}
+
+// KanbanCapabilities is the effective policy of the running installation.
+// Manage is projected per browser session and never accepted in a command.
+type KanbanCapabilities struct {
+	EntryRequired    bool `json:"entryRequired"`
+	ExitRequired     bool `json:"exitRequired"`
+	Transitions      bool `json:"transitions"`
+	EntryAutomations bool `json:"entryAutomations"`
+	ExitAutomations  bool `json:"exitAutomations"`
+	EntryConditions  bool `json:"entryConditions"`
+	ExitConditions   bool `json:"exitConditions"`
+	Manage           bool `json:"manage"`
+}
+
+func (p KanbanCapabilities) AnyEnabled() bool {
+	return p.EntryRequired || p.ExitRequired || p.EntryConditions || p.ExitConditions || p.EntryAutomations || p.ExitAutomations || p.Transitions
+}
+
+func DefaultKanban() KanbanCapabilities {
+	return KanbanCapabilities{EntryConditions: true, EntryRequired: true, EntryAutomations: true}
+}
 
 // WorkflowFields supplements the card schema only in a graph editor.
 type WorkflowFields struct {
@@ -21,6 +79,7 @@ type WorkflowFields struct {
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
+	Kanban           *KanbanCapabilities         `json:"kanban,omitempty"`
 	TaskFieldScopes  map[string]string           `json:"taskFieldScopes,omitempty"`
 	Schedule         map[string]string           `json:"schedule,omitempty"`
 	Pipelines        []PipelineDescription       `json:"pipelines,omitempty"`

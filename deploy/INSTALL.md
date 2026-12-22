@@ -58,6 +58,10 @@ You can upgrade directly from alpha.3 or alpha.4. **The database and metadata mi
 
 Use a new, private `--secrets` directory outside the installation and the backup. This is **required** if the server receives an OAuth secret or settings have ever been saved in CRM, even after a reset. Keep this directory separately and supply the matching one to `verify` and `restore`. It holds `environment.json` with service credentials and, for saved settings, the original `settings-key/key`. The backup includes the encrypted `settings/accepted` when present and excludes `settings/trial`. Older installations need no settings file or key to upgrade.
 
+### Preserve pipeline exit conditions
+
+**Alpha.5 skips saved stage exit conditions by default.** If you rely on them, set `MP_KANBAN_OUT_COND=true` once in the existing private `.env` before the first start. The bundled Compose project passes this file to `server`. For a custom deployment, pass the setting to the server process. A later change cannot prevent moves made in the meantime. Rules on [individual transitions](../docs/architecture/GO_PIPELINES.md#transition-rules) continue to apply independently of the stage settings.
+
 ### Select the image
 
 If the original alpha.3 archive pins a digest in `x-crm-image`, remove that anchor line from `compose.yaml`. Replace each `image: *crm-image` under `server`, `install` and `proxy` with the following line, keeping its indentation.
@@ -66,7 +70,7 @@ If the original alpha.3 archive pins a digest in `x-crm-image`, remove that anch
 image: ${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}
 ```
 
-Alpha.4 and installations already using those two variables need no Compose edits. Set the following values once in the existing `.env`. If the repository is already configured for this image, change only the tag.
+Alpha.4 and installations already using those two variables need no Compose edits. Set the following values once in the existing `.env`. Keep the existing repository value if it already matches.
 
 ```dotenv
 MP_CRM_IMAGE_REPOSITORY=ghcr.io/bob-hewer/mp-crm-public
@@ -88,6 +92,8 @@ docker compose exec -T server mpcrm storage status
 ```
 
 Expect `install` to exit with code 0, version `0.1.0-alpha.5`, migration status `current` and application state `ready`. Verify storage health, sign-in, records, attachments, task lists and API access before reopening traffic. Confirm that existing workflow buttons and API actions still use their original keys. Check signed subscriptions, storage assignments and **System → Environment variables**. Review **Unassigned** and the resource calendar. When an assignee loses access, the system clears the assignment and releases any synchronized performer allocation.
+
+Check the effective [Kanban settings](../docs/OPERATIONS.md#kanban-and-saved-views) in **System → Environment variables**. If you enforce stage exits, [preview a transition](../docs/architecture/GO_PIPELINES.md#read-and-transition-a-card) that fails a saved exit condition. Confirm that CRM refuses the move because of the stage exit (`pipeline_exit` in the API response) before reopening traffic.
 
 ### Interrupted update and recovery
 

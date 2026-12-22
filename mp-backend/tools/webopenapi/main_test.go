@@ -83,10 +83,25 @@ func TestWebContract(t *testing.T) {
 		changes := schemas["InstallationChanges"]["properties"].(obj)["changes"].(obj)
 		names := changes["items"].(obj)["properties"].(obj)["name"].(obj)["enum"].([]string)
 		for _, name := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "HTTP_TRUSTED_ORIGIN",
-			"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES", "SESSION_SLIDING_EXPIRATION",
+			"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES", "SESSION_SLIDING_EXPIRATION", "MP_KANBAN_IN_REQUIRED", "MP_KANBAN_OUT_REQUIRED", "MP_KANBAN_IN_COND", "MP_KANBAN_OUT_COND", "MP_KANBAN_IN_AUTO", "MP_KANBAN_OUT_AUTO", "MP_KANBAN_TRANS",
 			"LOGIN_ACCOUNT_ATTEMPTS", "LOGIN_IP_INITIAL_ATTEMPTS", "LOGIN_IP_AFTER_HOUR_ATTEMPTS", "LOGIN_IP_AFTER_DAY_ATTEMPTS"} {
 			if !slices.Contains(names, name) || changes["maxItems"] != len(names) {
 				t.Fatalf("incomplete batch contract for %s", name)
+			}
+		}
+		item := changes["items"].(obj)
+		for _, name := range names {
+			if !strings.HasPrefix(name, "MP_KANBAN_") {
+				continue
+			}
+			matched := false
+			for _, rule := range item["allOf"].([]obj) {
+				if rule["if"].(obj)["properties"].(obj)["name"].(obj)["const"] == name {
+					matched = dump(rule["then"].(obj)["properties"].(obj)["value"].(obj)["enum"]) == `["true","false"]`
+				}
+			}
+			if !matched || item["properties"].(obj)["value"].(obj)["type"] != "string" {
+				t.Errorf("%s must accept only boolean strings", name)
 			}
 		}
 		save := op("/admin/environment", "put")
@@ -246,6 +261,9 @@ func TestWebContract(t *testing.T) {
 		}
 	})
 	t.Run("share a personal view", func(t *testing.T) {
+		if !strings.Contains(dump(op("/records/{object}/views/{id}", "put")["summary"]), "authorized scope change") {
+			t.Fatal("browser view replacement must document authorized scope changes")
+		}
 		const path = "/records/{object}/views/{id}/share"
 		if paths["/api/web"+path] == nil || paths["/api/v1"+path] != nil {
 			t.Fatal("expected browser-only view sharing")
@@ -365,8 +383,8 @@ func TestWebContract(t *testing.T) {
 		source, ok := props["membersOf"].(obj)
 		kind := props["kind"].(obj)["const"]
 		checkProjection(props["query"], kind == "records")
-		if ok != (kind == "metric" || kind == "records") {
-			t.Fatal("only metric and records accept membersOf", props)
+		if ok != (kind == "metric" || kind == "chart" || kind == "records") {
+			t.Fatal("only ordinary charts, metrics and records accept membersOf", props)
 		}
 		if ok {
 			for _, name := range []string{"object", "id", "version", "field"} {
@@ -396,13 +414,10 @@ func TestWebContract(t *testing.T) {
 			}
 			continue
 		}
-		if groups["minItems"] != 1 || groups["maxItems"] != 1 {
-			t.Fatal("nonempty card and membership totals have just one group", groups)
-		}
 		switch {
-		case keys["maxItems"] == 0:
+		case keys["maxItems"] == 0 && groups["minItems"] == 1 && groups["maxItems"] == 1:
 			foundTotal = true
-		case keys["minItems"] == 1 && keys["maxItems"] == 4:
+		case keys["minItems"] == 1 && keys["maxItems"] == 4 && groups["minItems"] == 1 && groups["maxItems"] == 200:
 			foundChart = true
 		default:
 			t.Fatal("invalid scoped group", group)
@@ -607,8 +622,32 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing %s on attachment download", name)
 		}
 	}
-	for _, name := range []string{"CreateRecord", "UpdateRecord", "TaskRebooking", "ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "SavedView", "ViewPreferences"} {
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "Record"} {
+		properties := schemas[name]["properties"].(obj)
+		if dump(properties["columnRules"]) != dump(ref("TaskColumnRules")) || public.Components.Schemas[name]["properties"].(obj)["columnRules"] != nil {
+			t.Fatalf("expected browser-only column rules in %s", name)
+		}
+		delete(properties, "columnRules")
+	}
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "TaskRebooking", "ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
+			t.Fatalf("browser and public schemas diverge for %s", name)
+		}
+	}
+	for _, name := range []string{"ViewSpec", "ReplaceView", "SavedView", "ViewList"} {
+		props := schemas[name]["properties"].(obj)
+		publicProps := public.Components.Schemas[name]["properties"].(obj)
+		onlyBrowser := []string{"display", "taskBoard", "builtin"}
+		if name == "ViewList" {
+			onlyBrowser = []string{"unavailable"}
+		}
+		for _, field := range onlyBrowser {
+			if props[field] == nil || publicProps[field] != nil {
+				t.Fatalf("expected browser-only view property %s.%s", name, field)
+			}
+			delete(props, field)
+		}
+		if dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
 	}
@@ -684,6 +723,26 @@ func TestWebContract(t *testing.T) {
 	if !strings.Contains(dump(editor), "maxItems") || !strings.Contains(dump(schemas["Draft"]), "relatedRuleStates") || !strings.Contains(dump(op(layoutPath, "get")), "304") || !strings.Contains(dump(op("/records/{object}/schema", "get")), "fields") || !strings.Contains(dump(op(relationEditPath+"/validate", "post")), "MembershipDelta") {
 		t.Fatal("missing editor contract")
 	}
+	policy := editor["properties"].(obj)["kanban"].(obj)["properties"].(obj)
+	if policy["exitConditions"] == nil || policy["transitions"] == nil {
+		t.Fatal("missing kanban capabilities")
+	}
+	for _, side := range []string{"entry", "exit"} {
+		conditions := schemas["TaskColumnRules"]["properties"].(obj)[side].(obj)
+		if dump(conditions["items"]) != dump(ref("TaskColumnCondition")) {
+			t.Fatal("missing task column conditions", side)
+		}
+	}
+	for _, term := range []string{"parentTask", "subtasks", "exists", "QueryFilter", "TaskColumnCondition"} {
+		if !strings.Contains(dump(schemas["TaskColumnCondition"]), term) || strings.Contains(dump(schemas["QueryFilter"]), "exists") {
+			t.Fatal("relation predicates must be confined to the task column editor", term)
+		}
+	}
+	destinations := schemas["TaskColumnRules"]["properties"].(obj)["disabledTargets"].(obj)
+	if destinations["uniqueItems"] != true || destinations["items"].(obj)["format"] != "uuid" {
+		t.Fatal("expected unique destination column ids")
+	}
+	delete(editor["properties"].(obj), "kanban")
 	delete(editor["properties"].(obj), "validation")
 	if field, ok := editor["properties"].(obj)["descriptionField"].(obj); !ok || field["const"] != "description" {
 		t.Fatal("missing browser description field")

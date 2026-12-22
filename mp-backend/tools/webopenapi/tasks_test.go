@@ -59,7 +59,7 @@ func TestTaskQueryWebContract(t *testing.T) {
 			t.Error("task query flag must be opt-in", flag, query)
 		}
 	}
-	for _, key := range []string{"groupBy", "column"} {
+	for _, key := range []string{"groupBy", "column", "filter", "search", "sort"} {
 		if query["properties"].(obj)[key] == nil || slices.Contains(query["required"].([]string), key) {
 			t.Errorf("missing optional task board selector %s", key)
 		}

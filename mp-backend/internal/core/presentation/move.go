@@ -97,12 +97,15 @@ func calendarSeconds(start, end time.Time, zone string) (int64, bool) {
 
 type BoardMove struct {
 	Target
-	Position    *BoardPosition `json:"position,omitempty"`
-	TaskOutcome string         `json:"taskOutcome,omitempty"`
-	GroupBy     string         `json:"groupBy"`
-	Value       any            `json:"value"`
-	OrderField  string         `json:"orderField,omitempty"`
-	Order       any            `json:"order,omitempty"`
+	Position       *BoardPosition     `json:"position,omitempty"`
+	Values         map[string]any     `json:"values,omitempty"`
+	BookingBacklog bool               `json:"bookingBacklog,omitempty"`
+	Rebook         *records.Rebooking `json:"rebook,omitempty"`
+	TaskOutcome    string             `json:"taskOutcome,omitempty"`
+	GroupBy        string             `json:"groupBy"`
+	Value          any                `json:"value"`
+	OrderField     string             `json:"orderField,omitempty"`
+	Order          any                `json:"order,omitempty"`
 }
 
 // A manual move uses an authorized neighbor, never an offset into a page.
@@ -147,6 +150,15 @@ func (m BoardMove) Change(cat *metadata.Catalog) (records.Change, error) {
 		return records.Change{}, records.ErrInvalid
 	}
 	values := map[string]any{m.GroupBy: value}
+	if m.Values != nil && m.Position != nil && m.Position.ModelRevision != "" {
+		return records.Change{}, records.ErrInvalid
+	}
+	for key, v := range m.Values {
+		if key == m.GroupBy || key == m.OrderField || key == "outcome" && m.TaskOutcome != "" {
+			return records.Change{}, records.ErrInvalid
+		}
+		values[key] = v
+	}
 	if m.TaskOutcome != "" {
 		if m.Object != "Task" || m.GroupBy != "status" || value != "completed" || m.Position == nil ||
 			m.Position.ModelRevision != "" || strings.TrimSpace(m.TaskOutcome) == "" {
@@ -162,5 +174,11 @@ func (m BoardMove) Change(cat *metadata.Catalog) (records.Change, error) {
 		}
 		values[m.OrderField] = m.Order
 	}
-	return records.Change{Version: m.Version, Values: values}, nil
+	if m.BookingBacklog || m.Rebook != nil {
+		if m.Object != "Task" || m.GroupBy != "status" || m.Position == nil || m.Position.ModelRevision != "" ||
+			m.Rebook != nil && (m.BookingBacklog || values["assigneeId"] == nil) {
+			return records.Change{}, records.ErrInvalid
+		}
+	}
+	return records.Change{Version: m.Version, Values: values, BookingBacklog: m.BookingBacklog, Rebook: m.Rebook}, nil
 }

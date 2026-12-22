@@ -34,9 +34,30 @@ Set `settings.pipeline` in the [object definition](GO_METADATA.md). This example
 
 [Compilation](../../mp-backend/internal/core/pipelines/model.go) binds the graph before publication. User, Role and Group cannot be pipeline objects. Each stage key must identify a distinct active option. The graph has exactly one start, one success and one failure stage and can include normal stages. The default, if configured, must match the start. Each directed pair appears once. Self-transitions and moves between terminal stages are invalid. Every stage must be reachable from the start without reopening a card.
 
+An edge with `disabled: true` retains its place, roles, conditions, required fields, effects and process bindings. Its endpoints and references must remain valid. It reserves the pair but cannot make a stage reachable. The diagram and the available actions omit it. Even an administrator cannot follow it. Existing graphs omit this property and keep every configured edge enabled.
+
 Moving into success completes a card. Moving into failure cancels it. Only an explicit edge from a terminal stage into an active stage reopens a card. An optional `roles` list restricts an edge to members of at least one listed role UUID or administrators. Ordinary record, field, relation and credential checks still apply.
 
-The target stage and the chosen edge can each require fields. The writer checks their union on arrival. It evaluates the source's `exit` and target's `entry` predicates against the same proposed record, including edits, effects, links and calculations. Predicates use the [field rule language](FIELD_VALUES_GO.md#dynamic-rules). Use ordinary field rules for conditions that must hold on subsequent edits within the same stage.
+### Transition rules
+
+Each transition belongs to one ordered pair of stages in one graph. Use a stage rule for every arrival or departure and a transition rule for a specific route. For example, the following rule requires approval on the work to won route even when stage exit conditions are disabled. The example assumes both workflows have been published for the same object.
+
+```json
+{
+  "from": "work", "to": "won",
+  "conditions": [{"field": "approved", "op": "eq", "value": true}],
+  "required": ["amount"],
+  "effects": [{"field": "done", "kind": "now"}],
+  "automations": [
+    {"key": "prepareAmount", "phase": "before"},
+    {"key": "sendReceipt", "phase": "after"}
+  ]
+}
+```
+
+The [record writer](../../mp-backend/internal/postgres/kanban_conditions.go) checks the source stage’s enabled `exit`, the transition’s `conditions` and the target stage’s enabled `entry`. All must hold on the same proposed record, including edits, effects, preparation, links and calculations. Each list accepts up to 100 predicates in the [field rule language](FIELD_VALUES_GO.md#dynamic-rules). Use ordinary field rules for checks that must hold on subsequent edits within the same stage.
+
+The writer combines the source stage’s enabled `exitRequired`, the transition’s `required` and the target stage’s enabled `required`. Preview identifies the [missing inputs](GO_PRESENTATION.md#required-fields) once per field. An enabled pipeline transition’s conditions, required fields, roles, effects and automations remain active independently of the [column switches](../../mp-backend/README.md#environment-variables), including `MP_KANBAN_TRANS`.
 
 Effects target distinct writable fields. A `set` effect supplies a non-null `value` in the [field format](FIELD_VALUES_GO.md), using a map of attribute roles for compound fields. A `clear` resets the field. A `now` writes the transaction's UTC evaluation time into a datetime. An `actor` assigns the caller's subject to a single User relation. Only `set` accepts a value. The graph owns the stage assignment.
 
@@ -85,14 +106,14 @@ The [card strip](../../mp-frontend/src/workspace/PipelineStrip.tsx) appears belo
 
 The [stage field](../../mp-frontend/src/ui/card/CardStages.tsx) takes the earlier nonterminal stages and the current stage in graph order. An allowed return move activates the corresponding earlier arrow. Allowed forward branches share one position, ordered by the graph. Additional moves appear in an overflow menu. The clock opens a paginated log of entry times, exit times and elapsed durations, including repeated visits. Loading older visits and reopening a card leave the graph order unchanged.
 
-The row above the arrows places history on the left and separate success and failure actions on the right. All three use the same control height. A terminal card shows its status across the strip and any permitted reopening choices. Required inputs open in a form before preview. The [board](../../mp-frontend/src/workspace/board-model.ts) and the strip preview the same command they submit.
+The row above the arrows places history on the left and separate success and failure actions on the right. All three use the same control height. A terminal card shows its status across the strip and any permitted reopening choices. Preview identifies missing inputs for a single form. The form skips fields already filled by the record or transition effects. The [board](../../mp-frontend/src/workspace/board-model.ts) and the strip preview the same command they submit.
 
 The strip checks the record version and schema revision before using the offered moves. A conflict requires a reload. Capacity, entry, exit and field errors remain visible in the command dialog so that the user can correct the input.
 
 Append these routes to `/api/web/records/{object}/{id}` for a browser session or `/api/v1/records/{object}/{id}` for a scoped API key.
 
-* `GET /pipeline` returns the catalog digest as `modelRevision`, record `version`, graph key `pipeline`, stage `field`, current `stage` and `kind`, `transitions` and `history`. The [reader](../../mp-backend/internal/postgres/pipelines.go) returns the graph key even for a single pipeline. Match it to the record schema and use the schema’s `selector` to determine whether the user can choose a graph at creation. Each transition reports `from`, `to`, its action kind (`move`, `complete`, `cancel` or `reopen`) and any `required` fields. The list respects current role and row permissions. Input, capacity and version checks still happen on each command.
-* `POST /transition-preview` returns the proposed row with its prospective version and rolls back the transaction. This reserves no capacity. Omit the idempotency header.
+* `GET /pipeline` returns the catalog digest as `modelRevision`, record `version`, graph key `pipeline`, stage `field`, current `stage` and `kind`, `transitions` and `history`. The [reader](../../mp-backend/internal/postgres/pipelines.go) returns the graph key even for a single pipeline. Match it to the record schema and use the schema’s `selector` to determine whether the user can choose a graph at creation. Each transition reports `from`, `to`, its action kind (`move`, `complete`, `cancel` or `reopen`) and the combined `required` keys. Only preview can determine which fields still need values. The list respects current role and row permissions. Input, capacity and version checks still happen on each command.
+* `POST /transition-preview` returns the proposed row with its prospective version and rolls back the transaction. When the stage also changes a [linked root task](GO_TASKS.md#synchronizing-a-crm-record-and-its-root-task), preview runs the task checks, including required outcomes and blocking subtasks. This reserves no capacity. Omit the idempotency header.
 * `POST /transition` repeats the checks and returns the saved row. For safe retries include an `Idempotency-Key` and reuse that key with the identical command after a lost response.
 
 Both POST operations take the same body. Copy both revisions from the GET response, including when committing after a preview.
@@ -101,17 +122,21 @@ Both POST operations take the same body. Copy both revisions from the GET respon
 {"modelRevision":"<catalog digest>","version":1,"to":"work","values":{"amount":10}}
 ```
 
-Send ordinary PATCH inputs in `values`, including a new sort rank when moving a card. Use `{}` when no edits are needed. Supplying the stage or any effect target is invalid, even with a null value. On a stale model or record (409), refresh both the card and the available actions. A full board or stage also returns 409. Correct field issues, including `required`, `pipeline_exit` and `pipeline_entry`, before retrying a rejected proposal.
+Send ordinary PATCH inputs in `values`, including a new sort rank when moving a card. Use `{}` when no edits are needed. Supplying the stage or any effect target is invalid, even with a null value. On a stale model or record (409), refresh both the card and the available actions. A full board or stage also returns 409. Correct field issues, including `required`, `pipeline_exit`, `pipeline_transition` and `pipeline_entry`, before retrying a rejected proposal.
 
-New cards enter the start stage and pass its entry checks. The record writer rejects a different initial value and rejects direct stage edits on existing cards, including nested and batch commands. The record schema excludes the stage from ordinary updates. A reorder within the current stage can update just the sort field.
+New cards enter the start stage and pass its enabled entry checks. The record writer rejects a different initial value and rejects direct stage edits on existing cards, including nested and batch commands. The record schema excludes the stage from ordinary updates. A reorder within the current stage can update just the sort field.
 
 ## Capacity, history and workflow requests
 
 A pipeline-wide `wip` counts all live cards in start and normal stages. A stage's own `wip` counts live cards in that stage. Either level can also set `perAssignee` against the configured single User relation. Unassigned cards count toward totals only. Omit a limit to leave that dimension unrestricted.
 
-Kanban offers [capacity settings](../../mp-frontend/src/workspace/BoardWip.tsx) when the grouping field belongs to a pipeline and the user can read and update metadata. The view tab menu opens the pipeline-wide limits. **Column settings** opens the limits for an active stage. **Stage and transitions** edits the stage and its incoming and outgoing edges. Reordering [board columns](RECORD_VIEWS.md#object-view-defaults) changes a view preference. Changing a stage color updates the option in its shared catalog. Neither action changes transition rules or capacity.
+Kanban offers [capacity settings](../../mp-frontend/src/workspace/BoardWip.tsx) for the selected graph when the user can read and update metadata. **Column settings** opens the limits for an active stage. **Configure stage** opens the [stage editor](../../mp-frontend/src/workspace/PipelineDialog.tsx) on the exact stage, including its type, position and limits. The adjacent insertion commands use the selected stage’s graph position. The editor can reuse an active option outside this graph or create one with catalog access. A new stage needs a reachable route. The transition editor proposes an incoming edge from the start for review and keeps existing routes intact. The editor blocks preview while the graph is invalid.
 
-Opening the command verifies the current model revision, the configuration manager’s grant to edit the instance pipeline, and the precise grouping field and stage in the exported object. Changes go through the [metadata publication flow](GO_METADATA.md). Preview uses the complete authored definition with only the selected limits changed. An explicit confirmation submits that same document and checks the resulting revision. A stale revision requires reloading the object. Filtered lane totals never determine admission.
+**Configure** lists all transitions of the selected graph, including disabled routes. Add a transition or open one to edit its full details in the same dialog as the object builder. **Allowed transitions** at the foot of a column menu lists possible destinations. Choosing a checked destination disables the route. Choosing it again restores the route. An unconfigured direction creates a new edge. Review and publish graph changes explicitly, together with any board limits in the same draft. Removing a transition in its editor deletes its details after confirmation.
+
+The palette and label belong to the stage option shared across consumers. Catalog edits require a separate grant and travel in `catalogOptions` alongside the full object in one reviewed publication. The field retains its catalog binding. Graph edits affect only the selected pipeline. Reordering [board columns](RECORD_VIEWS.md#object-view-defaults) changes a view preference.
+
+Opening the command verifies the current model revision, the configuration manager’s grant to edit the instance pipeline, and the precise grouping field and stage in the exported object. Changes go through the [metadata publication flow](GO_METADATA.md). Preview uses the complete authored definition. An explicit confirmation submits that same document and checks the resulting revision. A stale revision requires reloading the object. Filtered lane totals never determine admission.
 
 [PostgreSQL](../../mp-backend/internal/postgres/pipeline_store.go) checks the final counts in the serializable write transaction, including cards outside the caller's read scope. Concurrent admissions to the last slot cause a serialization retry. The losing command receives a capacity conflict without any private counts. Checks cover creation, transition, reassignment from either side of a relation and restoration. Publication rejects a graph whose limits are already exceeded or whose existing cards, including archived ones, lack a valid stage.
 
@@ -119,7 +144,9 @@ Activation starts visits for existing live cards. A transition closes the curren
 
 History is scoped to the current graph and field. The reader needs access to the stage and, when present, the selector in both the current record and its history. Work limits apply independently to each graph, even if the same stage key occurs in both.
 
-An edge can list unique process keys in `hooks`. Publish each for the same object with the pipeline trigger enabled. A transition enqueues the pinned workflow run and first step with the record ID, source and destination stages inside the same transaction. An unavailable binding or a failed enqueue rolls back the transition. Workers execute the steps after commit, keeping network operations outside the write transaction.
+Stages and transitions use the shared [column automation phases](GO_WORKFLOWS.md#column-automations). The full transition editor offers **Before saving** and **After saving** for the selected pair. A transition can bind up to 30 distinct process keys across both phases. Existing `hooks` still run after saving. The compiler reads them alongside `automations` and rejects duplicate keys on the same transition. Editing the process selection writes both phases in `automations`. Editing another setting preserves the original representation.
+
+An unavailable binding, a failed preparation or a failed enqueue rolls back the transition. Workers execute queued steps after commit. Preview leaves no visit, placement change or queued work.
 
 ## Measure visits across records
 

@@ -73,7 +73,7 @@ type SortableProps<T, Column extends RecordColumn<T>> = {
   rowId: (record: T) => string
   onMove: (record: T, column: Column, index: number) => void
   onMoveColumn?: (from: number, to: number) => void
-  automaticIndex?: (record: T, column: Column) => number
+  automaticIndex?: (record: T, column: Column) => number | undefined
   onPointerDrag?: RecordPointerDrag<T>
   lockColumn?: boolean
   boardSlots?: BoardSlots
@@ -152,7 +152,7 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
   const slot = drag?.slot
   function accepts(column: Column, row: T) {
     if (lockColumn) return column.records.includes(row)
-    return !automaticIndex || !column.records.includes(row)
+    return !column.records.includes(row) || automaticIndex?.(row, column) === undefined
   }
   const previewSlot = dragged !== undefined && slot && columns.some(column => column.id === slot.column && accepts(column, dragged))
     ? slot : undefined
@@ -164,11 +164,11 @@ export function SortableRecords<T, Column extends RecordColumn<T>>({
   function step(direction: Direction) {
     if (!boardSlots) return
     if (direction === 'up' || direction === 'down') {
-      if (automaticIndex || dragged === undefined) return
+      if (dragged === undefined) return
       setDrag(current => {
         if (!current?.slot) return current
         const column = columns.find(item => item.id === current.slot?.column)
-        if (!column) return current
+        if (!column || automaticIndex?.(dragged, column) !== undefined) return current
         const index = current.slot.index + (direction === 'up' ? -1 : 1)
         const length = column.records.length - Number(column.records.includes(dragged))
         if (index < 0 || index > length) return current
