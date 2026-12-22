@@ -49,6 +49,12 @@ func (g *recordGraph) taskColumnEdits() []taskColumnEdit {
 	return result
 }
 
+func taskColumnSQL(stage, board, status string) string {
+	return "coalesce(" + stage + ",(SELECT s.id FROM " + objectTable("TaskStage") + " s WHERE " + activeKeyPredicate("TaskStage", "s") +
+		"s." + attr("boardId") + "=" + board + " AND coalesce(s." + attr("outcome") + ",'open')=CASE " + status +
+		" WHEN 'completed' THEN 'completed' WHEN 'cancelled' THEN 'cancelled' ELSE 'open' END ORDER BY s." + attr("position") + ",s.id LIMIT 1))::text"
+}
+
 // Legacy status edits can clear the explicit stage. Follow the board's first
 // matching outcome on either side, independently of the caller's view order
 // and visibility. Do not write the inferred ID back into the task.
@@ -66,11 +72,6 @@ func (t *recordTx) taskColumnChanges(edits []taskColumnEdit) ([]columnChange, er
 	}
 	// Read all baselines in the same snapshot. An unassigned task has no
 	// board and cannot inherit a named column from another board in the list.
-	resolve := func(stage, board, status string) string {
-		return "coalesce(" + stage + ",(SELECT s.id FROM " + objectTable("TaskStage") + " s WHERE " + activeKeyPredicate("TaskStage", "s") +
-			"s." + attr("boardId") + "=" + board + " AND coalesce(s." + attr("outcome") + ",'open')=CASE " + status +
-			" WHEN 'completed' THEN 'completed' WHEN 'cancelled' THEN 'cancelled' ELSE 'open' END ORDER BY s." + attr("position") + ",s.id LIMIT 1))::text"
-	}
 	query := `WITH placement AS (
 		SELECT e.id, t.` + attr("boardId") + ` AS board,t.` + attr("stageId") + ` AS stage,t.` + attr("status") + ` AS status,
 			CASE WHEN e.board IS NULL THEN t.` + attr("boardId") + ` ELSE nullif(e.board,'')::uuid END AS next_board,
@@ -78,7 +79,7 @@ func (t *recordTx) taskColumnChanges(edits []taskColumnEdit) ([]columnChange, er
 			coalesce(nullif(e.status,''),t.` + attr("status") + `) AS next_status
 		FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[]) e(id,board,stage,status,creating)
 		LEFT JOIN ` + objectTable("Task") + ` t ON NOT e.creating AND t.id=e.id::uuid)
-	SELECT id,coalesce(` + resolve("stage", "board", "status") + `,''),coalesce(` + resolve("next_stage", "next_board", "next_status") + `,'')
+	SELECT id,coalesce(` + taskColumnSQL("stage", "board", "status") + `,''),coalesce(` + taskColumnSQL("next_stage", "next_board", "next_status") + `,'')
 	FROM placement ORDER BY id`
 	rows, err := t.Query(t.ctx, query, ids, boards, stages, statuses, creates)
 	if err != nil {

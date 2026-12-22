@@ -49,7 +49,7 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 		if err := json.Unmarshal(item.raw, &list); err != nil || len(list) > 100 {
 			return ColumnConditions{}, records.ErrInvalid
 		}
-		bound, err := BindPredicate(c, object, "", list)
+		bound, err := bindPredicate(c, object, "", list, object == "Task")
 		if err != nil {
 			return ColumnConditions{}, err
 		}
