@@ -5,6 +5,8 @@ import (
 	"slices"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
 )
 
@@ -40,8 +42,37 @@ func (t *recordTx) cancelWorkflowDates(key string) error {
 }
 
 func (t *recordTx) checkWorkflowReferences(key string) error {
-	for _, model := range t.pipelines {
+	// Deletion checks the authored references, including bindings suspended
+	// on this installation. A restart must be able to restore those bindings.
+	policy := records.KanbanCapabilities{EntryAutomations: true, ExitAutomations: true}
+	referenced := func(column expressions.ColumnConditions) bool {
+		match := func(binding records.WorkflowBinding) bool { return binding.Key == key }
+		return slices.ContainsFunc(column.EntryAutomations, match) || slices.ContainsFunc(column.ExitAutomations, match)
+	}
+	columns, err := expressions.CompileColumns(t.cat, t.defs, policy)
+	if err != nil {
+		return err
+	}
+	for _, fields := range columns {
+		for _, values := range fields {
+			for _, column := range values {
+				if referenced(column) {
+					return records.ErrInUse
+				}
+			}
+		}
+	}
+	models, err := pipelines.CompileFor(t.cat, t.defs, policy)
+	if err != nil {
+		return err
+	}
+	for _, model := range models {
 		for _, graph := range model.Variants() {
+			for _, stage := range graph.Stages {
+				if referenced(stage.ColumnConditions) {
+					return records.ErrInUse
+				}
+			}
 			for _, edge := range graph.Transitions {
 				if slices.Contains(edge.Hooks, key) {
 					return records.ErrInUse
@@ -54,7 +85,7 @@ func (t *recordTx) checkWorkflowReferences(key string) error {
 	// For drafts, descend through nested graphs only: a JSON literal may contain
 	// an unrelated property named "process".
 	var used bool
-	err := t.QueryRow(t.ctx, `WITH RECURSIVE
+	err = t.QueryRow(t.ctx, `WITH RECURSIVE
 		other AS (SELECT key,active,draft FROM `+workflowDrafts+` WHERE key<>$1 AND deleted_at IS NULL),
 		live(key,version) AS (
 			SELECT key,active FROM other WHERE active>0
@@ -71,7 +102,9 @@ func (t *recordTx) checkWorkflowReferences(key string) error {
 				THEN jsonb_build_array(steps.node->'body') ELSE steps.node->'branches' END) subgraph
 			CROSS JOIN LATERAL jsonb_each(subgraph.value->'nodes') n
 		)
-		SELECT EXISTS (SELECT FROM live WHERE key=$1) OR
+		SELECT EXISTS (SELECT FROM `+taskColumnRules+` WHERE property IN ('entryAutomations','exitAutomations')
+ AND value @> jsonb_build_array(jsonb_build_object('key',$1::text))) OR
+ EXISTS (SELECT FROM live WHERE key=$1) OR
 			EXISTS (SELECT FROM other WHERE draft->>'compensation'=$1) OR
 			EXISTS (SELECT FROM steps WHERE node->>'process'=$1)`, key).Scan(&used)
 	if err != nil {

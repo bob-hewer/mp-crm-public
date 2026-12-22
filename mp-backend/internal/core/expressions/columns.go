@@ -15,8 +15,13 @@ import (
 type ColumnPlan map[string]map[string]map[string]ColumnConditions
 
 type ColumnConditions struct {
-	Entry, Exit     *Predicate
-	DisabledTargets map[string]bool
+	DisabledTargets                   map[string]bool
+	EntryAutomations, ExitAutomations []records.WorkflowBinding
+	Entry, Exit                       *Predicate
+}
+
+func (c ColumnConditions) Empty() bool {
+	return len(c.DisabledTargets) == 0 && c.Entry == nil && c.Exit == nil && len(c.EntryAutomations) == 0 && len(c.ExitAutomations) == 0
 }
 
 func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, policy records.KanbanCapabilities) (ColumnConditions, error) {
@@ -32,6 +37,28 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 				return ColumnConditions{}, records.ErrInvalid
 			}
 			result.DisabledTargets[target] = true
+		}
+	}
+	for _, item := range []struct {
+		enabled bool
+		raw     json.RawMessage
+		target  *[]records.WorkflowBinding
+	}{
+		{policy.EntryAutomations, source.EntryAutomations, &result.EntryAutomations},
+		{policy.ExitAutomations, source.ExitAutomations, &result.ExitAutomations},
+	} {
+		if !item.enabled || item.raw == nil {
+			continue
+		}
+		if err := json.Unmarshal(item.raw, item.target); err != nil || len(*item.target) > 30 {
+			return ColumnConditions{}, records.ErrInvalid
+		}
+		seen := map[string]bool{}
+		for _, binding := range *item.target {
+			if !records.ValidWorkflowName(binding.Key) || seen[binding.Key] || binding.Phase != "before" && binding.Phase != "after" {
+				return ColumnConditions{}, records.ErrInvalid
+			}
+			seen[binding.Key] = true
 		}
 	}
 	for _, item := range []struct {
@@ -60,7 +87,7 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 
 func CompileColumns(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (ColumnPlan, error) {
 	result := ColumnPlan{}
-	if !policy.EntryConditions && !policy.ExitConditions && !policy.Transitions {
+	if !policy.EntryConditions && !policy.ExitConditions && !policy.EntryAutomations && !policy.ExitAutomations && !policy.Transitions {
 		return result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
@@ -121,9 +148,7 @@ func compileColumns(c *metadata.Catalog, object string, def metadata.Object, pol
 		fields[col.Field][col.Key] = conditions
 	}
 	for field, options := range fields {
-		maps.DeleteFunc(options, func(_ string, rules ColumnConditions) bool {
-			return rules.Entry == nil && rules.Exit == nil && len(rules.DisabledTargets) == 0
-		})
+		maps.DeleteFunc(options, func(_ string, rules ColumnConditions) bool { return rules.Empty() })
 		if len(options) == 0 {
 			delete(fields, field)
 		}

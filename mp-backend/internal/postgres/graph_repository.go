@@ -176,10 +176,6 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 			}
 		}
 	}
-	changes, err := g.columnChanges()
-	if err != nil {
-		return nil, err
-	}
 	if err := g.writePlanned(edits...); err != nil {
 		return nil, err
 	}
@@ -202,7 +198,7 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 			return nil, err
 		}
 	}
-	if err := inputs.checkColumns(changes); err != nil {
+	if err := inputs.checkColumns(g.columns); err != nil {
 		return nil, err
 	}
 	if err := g.finishPipelines(); err != nil {
@@ -213,6 +209,10 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	}
 	if err := g.syncTaskBoards(); err != nil {
 		return nil, err
+	}
+	for _, hook := range g.columnWorkflows {
+		change := t.trackChange(hook.ref)
+		change.columnWorkflows = append(change.columnWorkflows, hook)
 	}
 	t.notifyGraphCommit(root)
 	for _, id := range g.batchRoots {
@@ -254,6 +254,10 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) (*records.Graph, erro
 			}
 			break
 		}
+	}
+	graph, err = g.prepareColumns(graph)
+	if err != nil {
+		return nil, err
 	}
 	return graph, g.decodeGraphNodes(graph)
 }

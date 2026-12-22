@@ -154,7 +154,7 @@
   "workflows.task_cancelled": "Task canceled",
   "workflows.task_reopened": "Task reopened",
   "workflows.dateField": "Schedule by date field",
-  "workflows.pipeline": "Start on a pipeline transition",
+  "workflows.pipeline": "Start on a column or stage change",
   "workflows.cron": "Cron schedule",
   "workflows.cronHelp": "Use five fields. For example, 0 9 * * 1 runs every Monday at 09:00.",
   "workflows.zone": "Time zone",

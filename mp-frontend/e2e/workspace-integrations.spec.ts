@@ -573,7 +573,7 @@ test('an outgoing rule keeps tracked fields separate from the fields to send acr
   const source = choice('Trigger type')
   await source.click()
   for (const name of ['Create record', 'View record', 'Delete record', 'Restore record', 'Link added', 'Link removed',
-    'Start on a pipeline transition', 'Schedule', 'Schedule by date field', 'Multiple launch methods']) {
+    'Start on a column or stage change', 'Schedule', 'Schedule by date field', 'Multiple launch methods']) {
     await expect(page.getByRole('option', { name, exact: true })).toBeAttached()
   }
   await pick('Update record')

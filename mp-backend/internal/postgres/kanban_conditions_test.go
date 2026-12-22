@@ -251,7 +251,8 @@ func TestKanbanTaskStatusConditions(t *testing.T) {
 
 func TestKanbanBrowserAndIntegration(t *testing.T) {
 	ctx := t.Context()
-	spec := strings.Replace(orderColumns, `"key":"waiting"`, `"key":"waiting","disabledTargets":["paid"]`, 1)
+	columns := strings.Replace(orderColumns, `"kanbanColumns":[`, `"kanbanColumns":[{"field":"status","key":"paid","entryAutomations":[{"key":"prepare","phase":"before"}]},`, 1)
+	spec := strings.Replace(columns, `"key":"waiting"`, `"key":"waiting","disabledTargets":["paid"]`, 1)
 	repo, pool, p := aclRecordFixture(t, pipelineFiles(spec))
 	ordinary := discussionMember(t, repo, p, "kanban-member@example.org")
 	r := repo.RecordRepository
@@ -263,13 +264,16 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 	grant("Deal", "read", "create", "update")
 	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Studio"})
 	stage := fCreate(t, r, p, "TaskStage", map[string]any{"name": "Review", "boardId": board.ID})
+	f := workflowFixture{T: t, RecordRepository: r, pool: pool, admin: p}
+	f.publish("prepare", prepareDeal)
+	f.publish("onTask", `{"label":"Notify","object":"Task","scope":"record","trigger":{"pipeline":true},"start":"done","nodes":{"done":{"kind":"end"}}}`)
 	db := &Service{sessionPool: pool}
-	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, Transitions: true})
+	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, EntryAutomations: true, Transitions: true})
 	writer := db.Records(r.snapshot)
 	h := &recordhttp.Handler{Repository: writer, Snapshot: r.snapshot}
 	path := "/records/TaskStage/" + stage.ID
 	route, _ := recordhttp.Match(path)
-	rules := `{"version":1,"values":{"name":"Review"},"columnRules":{"entry":[{"field":"name","op":"eq","value":"Reviewed"}]}}`
+	rules := `{"version":1,"values":{"name":"Review"},"columnRules":{"entryAutomations":[{"key":"onTask","phase":"after"}],"entry":[{"field":"name","op":"eq","value":"Reviewed"}]}}`
 	save := func(actor iam.Principal, body string) error {
 		req := httptest.NewRequestWithContext(ctx, "PATCH", path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -293,7 +297,7 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 	if err := save(p, direction); err != nil {
 		t.Fatal("browser change", err)
 	}
-	if row, err := writer.Get(ctx, p, "TaskStage", stage.ID); err != nil || row.ColumnRules == nil || row.ColumnRules.Entry == nil || row.ColumnRules.DisabledTargets == nil {
+	if row, err := writer.Get(ctx, p, "TaskStage", stage.ID); err != nil || row.ColumnRules == nil || row.ColumnRules.Entry == nil || row.ColumnRules.EntryAutomations == nil || row.ColumnRules.DisabledTargets == nil {
 		t.Fatal("saving the route must preserve conditions", row, err)
 	}
 	if row, err := writer.Get(ctx, ordinary, "TaskStage", stage.ID); err != nil || row.ColumnRules != nil {
@@ -330,6 +334,13 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 		t.Fatal("exposed editor capabilities via v1")
 	}
 	call("PATCH", path, rules, 400)
+	if strings.Contains(call("GET", path, "", 200), "onTask") {
+		t.Fatal("exposed task automation via v1")
+	}
+	paid := call("POST", "/records/Deal", `{"values":{"name":"Paid","status":"paid"}}`, 201)
+	if !strings.Contains(paid, `"amount":10`) {
+		t.Fatal("v1 skipped entry preparation", paid)
+	}
 	call("PATCH", path, direction, 400)
 	row := fCreate(t, r, p, "Deal", values{"name": "Sale", "status": "waiting", "amount": 10})
 	reply := call("PATCH", "/records/Deal/"+row.ID, `{"version":1,"values":{"status":"paid"}}`, 400)
