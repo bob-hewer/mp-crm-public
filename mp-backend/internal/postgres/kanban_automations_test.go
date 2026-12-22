@@ -45,7 +45,7 @@ const notifyDeal = `{"label":"Moved","object":"Deal","scope":"record","trigger":
 
 func TestKanbanCommittedEntryOnce(t *testing.T) {
 	ctx := t.Context()
-	f := columnWorkflowFixture(t, strings.Replace(orderColumns, `"key":"waiting"`, `"key":"waiting","entryAutomations":[{"key":"prepare","phase":"before"},{"key":"notify","phase":"after"}]`, 1))
+	f := columnWorkflowFixture(t, strings.Replace(orderColumns, `"key":"waiting"`, `"key":"waiting","required":["amount"],"entryAutomations":[{"key":"prepare","phase":"before"},{"key":"notify","phase":"after"}]`, 1))
 	f.publish("prepare", strings.Replace(prepareDeal, `"pipeline":true`, `"pipeline":true,"events":["update"],"fields":["status"]`, 1))
 	f.publish("notify", notifyDeal)
 	var wakes int
@@ -378,6 +378,30 @@ func TestKanbanPreparedValueValidation(t *testing.T) {
 	}
 	if got, err := f.Get(ctx, f.admin, "Deal", row.ID); err != nil || got.Version != 1 || got.Values["code"] != nil {
 		t.Fatal(got, err)
+	}
+}
+
+func TestKanbanRequiredAfterPreparation(t *testing.T) {
+	ctx := t.Context()
+	columns := strings.Replace(requiredColumns, `"key":"paid"`, `"key":"paid","entryAutomations":[{"key":"prepare","phase":"before"}]`, 1)
+	f := columnWorkflowFixture(t, columns)
+	f.publish("prepare", strings.Replace(prepareDeal, `"amount":{"literal":10}`, `"balance":{"literal":null}`, 1))
+	row := fCreate(t, f.RecordRepository, f.admin, "Deal", map[string]any{"name": "Order", "status": "new"})
+	edit := records.Node{Object: "Deal", ID: row.ID, Version: 1, Values: map[string]any{"status": "paid", "balance": 1}}
+	reject := func(err error) {
+		t.Helper()
+		if issues := records.ValidationIssues(err); len(issues) != 1 || issues[0].Field != "balance" || issues[0].Code != "required" {
+			t.Fatal("expected prepared value to be required", issues, err)
+		}
+	}
+	for _, selected := range []map[records.Ref]map[string]any{nil, {records.Ref{Object: "Deal", ID: row.ID}: edit.Values}} {
+		_, err := f.ValidateEdits(ctx, f.admin, edit, nil, selected)
+		reject(err)
+	}
+	_, err := f.Update(ctx, f.admin, "Deal", row.ID, records.Change{Version: 1, Values: edit.Values})
+	reject(err)
+	if got, err := f.Get(ctx, f.admin, "Deal", row.ID); err != nil || got.Version != 1 || got.Values["status"] != "new" || got.Values["balance"] != nil {
+		t.Fatal("invalid preparation moved the card", got, err)
 	}
 }
 

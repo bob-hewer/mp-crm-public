@@ -51,9 +51,10 @@ export async function previewTransition(path: string, csrfToken: string, body: T
 }
 
 export async function transitionRecord(target: { object: string; id: string; field: string },
-  csrfToken: string, body: TransitionRequest, idempotencyKey: string) {
+  csrfToken: string, body: TransitionRequest, idempotencyKey: string, onValidated?: () => void) {
   const path = 'records/' + target.object + '/' + target.id
   const command = await previewTransition(path, csrfToken, body)
+  onValidated?.()
   return trackWrite({ ...target, version: body.version }, [target.field, ...Object.keys(body.values)], async () =>
     recordRow.parse(await request(path + '/transition', { ...command, idempotencyKey })))
 }

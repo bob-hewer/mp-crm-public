@@ -153,6 +153,13 @@ func TestKanbanTaskRequired(t *testing.T) {
 	if restored, err := r.Get(ctx, p, "TaskStage", src.ID); err != nil || restored.ColumnRules == nil || restored.ColumnRules.ExitRequired == nil {
 		t.Fatal(restored, err)
 	}
+	if _, err := r.Create(ctx, p, "Task", records.Change{Values: values{"name": "Skip", "boardId": board.ID, "stageId": dst.ID}}); len(records.ValidationIssues(err)) < 2 {
+		t.Fatal("creation skipped stage requirements", err)
+	}
+	_, err := r.Update(ctx, p, "Task", task.ID, records.Change{Version: 1, Values: values{"status": "completed"}})
+	if issues := records.ValidationIssues(err); len(issues) != 3 || issues[2].Code != "task_outcome" || issues[2].ID != task.ID {
+		t.Fatal("implicit completion stage", issues, err)
+	}
 	edits := []tasks.Edit{{ID: task.ID, Version: 1, Values: values{"stageId": dst.ID}}}
 	for _, preview := range []bool{true, false} {
 		_, err := r.TaskPlan(ctx, p, edits, preview)

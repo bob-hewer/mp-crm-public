@@ -265,13 +265,16 @@ export function commitCard({ object, id, version }: { object: string; id: string
 }
 
 export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, groupBy: string, value: Value,
-  position?: Position, values?: RecordValues) {
+  position?: Position, values?: RecordValues, onValidated?: () => void) {
   const { object } = schema
   const { id, version } = row
   const idempotencyKey = crypto.randomUUID()
   const path = 'records/' + object + '/' + id
   const target = { object, id, version }
-  if (position && row.values[groupBy] === value) return commitCard(target, groupBy, value, csrfToken, idempotencyKey, position)
+  if (position && row.values[groupBy] === value) {
+    onValidated?.()
+    return commitCard(target, groupBy, value, csrfToken, idempotencyKey, position)
+  }
   try {
     if (schema.fields[groupBy].update) {
       if (schema.kanban) {
@@ -279,6 +282,7 @@ export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, gr
         const view = z.object({ version: z.int(), schemaRevision: z.string() }).parse(response)
         if (view.version !== version || view.schemaRevision !== schema.revision) throw new RecordRequestError(409)
       }
+      onValidated?.()
       return await commitCard(target, groupBy, value, csrfToken, idempotencyKey, position, undefined, values)
     }
     if (typeof value !== 'string') throw new RecordRequestError(403)
@@ -287,8 +291,9 @@ export async function moveCard({ schema, csrfToken }: Screen, row: RecordRow, gr
     const edge = state.transitions.find(edge => edge.from === state.stage && edge.to === value)
     if (state.field !== groupBy || !edge) throw new RecordRequestError(403)
     const body = { modelRevision: state.modelRevision, version, to: value, values: values ?? {} }
-    if (!position) return await transitionRecord({ object, id, field: groupBy }, csrfToken, body, idempotencyKey)
+    if (!position) return await transitionRecord({ object, id, field: groupBy }, csrfToken, body, idempotencyKey, onValidated)
     await previewTransition(path, csrfToken, body)
+    onValidated?.()
     return await commitCard(target, groupBy, value, csrfToken, idempotencyKey, { ...position, modelRevision: state.modelRevision, values: body.values })
   } catch (reason) {
     const required = missingFields(reason, object, id)

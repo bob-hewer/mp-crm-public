@@ -30,6 +30,7 @@ import { useBoardPages } from './useBoardPages'
 import { useBoardRights } from './page-rights'
 import { laneAppearance, useColumnColors, type ColumnColorEditor } from './RecordColors'
 import { BoardVisibleFields, VisibleColumns } from './RecordListDialogs'
+import { canSupplyFields, missingFields } from './pipeline'
 import { TransitionDialog } from './TransitionDialog'
 import { usePresentationUpdates } from './presentation'
 import { DatasetSubscriptions, useDatasetPages, useDatasetUpdates } from './DatasetSubscriptions'
@@ -244,12 +245,15 @@ function Columns(props: Props & {
   useDatasetUpdates(current?.scope, csrfToken, reload)
   useDatasetUpdates(totals.data?.scope, csrfToken, refreshTotals)
   const [prompt, ask] = useState<{ required: string[]; detail: RecordProjection; drop: Drop }>()
+  const [validated, setValidated] = useState<Drop>()
   const move = useMutation({
     ...quiet,
-    mutationFn: ({ row, index, position, values }: Drop) => {
+    mutationFn: (drop: Drop) => {
+      const { row, index, position, values } = drop
       if (!canMove || !groups[index].active) throw new RecordRequestError(403)
-      return moveCard(props, row, groupBy, groups[index].value, position, values)
+      return moveCard(props, row, groupBy, groups[index].value, position, values, () => setValidated(drop))
     },
+    onSettled() { setValidated(undefined) },
     async onSuccess(resultRow, drop) {
       if ('required' in resultRow) { ask({ ...resultRow, drop }); return }
       ask(undefined)
@@ -257,10 +261,13 @@ function Columns(props: Props & {
       await result.refetch()
     },
     onError(reason) {
-      if (reason instanceof RecordRequestError && reason.status === 409 && reason.code !== 'PIPELINE_CAPACITY') {
+      if (reason instanceof RecordRequestError && [403, 404, 409].includes(reason.status) && reason.code !== 'PIPELINE_CAPACITY') {
         ask(undefined)
         void result.refetch()
         refreshTotals()
+      } else if (prompt) {
+        const additional = missingFields(reason, schema.object, prompt.detail.id)
+        if (additional.length) ask({ ...prompt, required: [...new Set([...prompt.required, ...additional])] })
       }
     },
   })
@@ -280,7 +287,7 @@ function Columns(props: Props & {
     const records = [...first.items]
     const page = pages.get(index)
     // Keep the cache authoritative. A failed operation simply drops this overlay.
-    const optimistic = !taskStatus && move.isPending && move.variables
+    const optimistic = !taskStatus && move.isPending && validated
     if (optimistic && current.boardVersion === optimistic.position?.boardVersion && current.scope.acl === optimistic.acl) {
       const source = records.findIndex(item => item.id === optimistic.row.id)
       if (source !== -1) records.splice(source, 1)
@@ -355,7 +362,7 @@ function Columns(props: Props & {
   return <>
     {routes.dialog}
     {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} required={prompt.required} title={groups[prompt.drop.index].label}
-      pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
+      denied={!canSupplyFields(schema, prompt.detail, prompt.required)} pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
       submit={values => move.mutate({ ...prompt.drop, values })} />}
     {totalError && <LoadError error={totals.error ?? new RecordRequestError(409)} dark={dark}
       reload={() => { reload(); refreshTotals() }} />}

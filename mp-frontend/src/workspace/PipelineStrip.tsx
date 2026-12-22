@@ -65,8 +65,11 @@ export function PipelineStrip(props: Props) {
     onSuccess() { choose(undefined); props.refresh() },
     onError(reason, { target, values }) {
       const required = missingFields(reason, schema.object, row.id)
-      if (!values && required.length) choose({ ...target, required })
-      if (reason instanceof RecordRequestError && reason.status === 409 && reason.code !== 'PIPELINE_CAPACITY') props.refresh()
+      if (required.length) choose({ ...target, required: [...new Set([...(values && target.required || []), ...required])] })
+      if (reason instanceof RecordRequestError && [403, 404, 409].includes(reason.status) && reason.code !== 'PIPELINE_CAPACITY') {
+        choose(undefined)
+        props.refresh()
+      }
     },
   })
   // Dialogs and retry keys belong to a specific transition source version.

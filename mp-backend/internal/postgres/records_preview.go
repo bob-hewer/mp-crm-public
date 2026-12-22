@@ -163,20 +163,19 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		}
 		issues = append(issues, details...)
 		inputs := t.ruleInputs(g)
+		var rulesErr error
 		if len(issues) == 0 && len(t.dynamic) > 0 {
 			prior, err := plan.captureRules()
 			if err != nil {
 				return err
 			}
-			err = inputs.validateRules(prior, chosen)
-			details := records.ValidationIssues(err)
-			if err != nil && len(details) == 0 {
-				return err
+			rulesErr = inputs.validateRules(prior, chosen)
+			if rulesErr != nil && len(records.ValidationIssues(rulesErr)) == 0 {
+				return rulesErr
 			}
-			issues = append(issues, details...)
 		}
 		if len(issues) == 0 {
-			err = plan.previewColumns(inputs)
+			err = combineRequirements(rulesErr, plan.previewColumns(inputs))
 			details := records.ValidationIssues(err)
 			if err != nil && len(details) == 0 {
 				return err

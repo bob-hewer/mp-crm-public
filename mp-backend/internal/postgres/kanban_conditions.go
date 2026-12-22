@@ -286,18 +286,6 @@ func (in *ruleInputs) checkColumn(change columnChange) error {
 			issues = append(issues, &records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "required", CausedBy: []records.IssueCause{{Object: ref.Object, ID: ref.ID, Field: field, Action: "update"}}})
 		}
 	}
-	// A task plan checks its final graph after the column checks. Include
-	// the authorized outcome hint here if missing fields would stop that
-	// plan early. The final task invariant still runs independently.
-	if len(issues) > 0 && ref.Object == "Task" && in.draft == nil && in.values[ref]["status"] == "completed" && !seen["outcome"] {
-		row, err := in.t.readRecord(ref, true)
-		if err != nil {
-			return err
-		}
-		if row.RuleStates["status"].RequiresOutcome {
-			issues = append(issues, taskInvalid("task_outcome"))
-		}
-	}
 	for _, check := range []struct {
 		predicate *expressions.Predicate
 		code      string
@@ -314,4 +302,34 @@ func (in *ruleInputs) checkColumn(change columnChange) error {
 		}
 	}
 	return errors.Join(issues...)
+}
+
+// The independent task invariant runs after graph validation. If a missing
+// input stops the plan early, include the authorized hint from the proposed
+// row once, even if both the status and named stage need extra fields.
+func (g *recordGraph) withTaskOutcomes(in *ruleInputs, validation error) error {
+	seen := map[records.Ref]bool{}
+	for _, issue := range records.ValidationIssues(validation) {
+		if issue.Object != "Task" || issue.Code != "required" {
+			continue
+		}
+		ref := records.Ref{Object: issue.Object, ID: issue.ID}
+		seen[ref] = seen[ref] || issue.Field == "outcome"
+	}
+	for ref, asked := range seen {
+		if asked || in.values[ref]["status"] != "completed" {
+			continue
+		}
+		row, err := g.t.readRecord(ref, true)
+		if err != nil {
+			return err
+		}
+		if row.RuleStates["status"].RequiresOutcome {
+			if err := in.canSupply(ref, "outcome", g.isNew(ref)); err != nil {
+				return err
+			}
+			validation = errors.Join(validation, records.WithRecord(taskInvalid("task_outcome"), ref))
+		}
+	}
+	return validation
 }
