@@ -49,7 +49,7 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, 
 	return b, nil
 }
 
-func readChange(w http.ResponseWriter, r *http.Request, route Route) (records.Change, error) {
+func readChange(w http.ResponseWriter, r *http.Request, route Route, browser bool) (records.Change, error) {
 	m, e := readCommandObject(w, r)
 	if e != nil {
 		return records.Change{}, e
@@ -70,6 +70,24 @@ func readChange(w http.ResponseWriter, r *http.Request, route Route) (records.Ch
 			return cmd, e
 		}
 	}
+	var columnRules *records.ColumnRules
+	if value, supplied := m["columnRules"]; supplied && browser && route.Object == "TaskStage" && route.Field == "" && (create || r.Method == "PATCH" && route.Action(r.Method) == "update") {
+		raw, _ := value.(map[string]any)
+		if len(raw) == 0 {
+			return cmd, records.ErrInvalid
+		}
+		for key, value := range raw {
+			list, ok := value.([]any)
+			if key != "entry" && key != "exit" || !ok || len(list) > 100 {
+				return cmd, records.ErrInvalid
+			}
+		}
+		encoded, err := json.Marshal(raw)
+		if err != nil || json.Unmarshal(encoded, &columnRules) != nil {
+			return cmd, records.ErrInvalid
+		}
+		delete(m, "columnRules")
+	}
 	listAccess := r.Method == "PATCH" && route.Object == "TaskList" && route.Field == "" && route.Action(r.Method) == "update"
 	for k := range m {
 		if !(k == "values" || k == "related" || create && k == "id" || !create && k == "version" || listAccess && k == "assignmentResolution") {
@@ -80,6 +98,7 @@ func readChange(w http.ResponseWriter, r *http.Request, route Route) (records.Ch
 	if e != nil {
 		return cmd, e
 	}
+	cmd.ColumnRules = columnRules
 	cmd.BookingBacklog = backlog
 	cmd.Rebook = rebook
 	if value, exists := m["assignmentResolution"]; exists {

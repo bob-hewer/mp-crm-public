@@ -273,7 +273,7 @@ Start with the [metadata model](architecture/METADATA.md). A publication produce
 
 ## Business Processes and Automation
 
-[Pipeline rules](architecture/PIPELINES.md) and the [transition API](architecture/GO_PIPELINES.md) constrain changes to a record. [Workflow publication and execution](architecture/GO_WORKFLOWS.md) cover version selection, bindings, triggers, waits, approvals and recovery.
+[Column conditions](architecture/GO_PRESENTATION.md#column-conditions), [pipeline rules](architecture/PIPELINES.md) and the [transition API](architecture/GO_PIPELINES.md) constrain changes to a record. [Workflow publication and execution](architecture/GO_WORKFLOWS.md) cover version selection, bindings, triggers, waits, approvals and recovery.
 
 ## Client Architecture and User Interface
 

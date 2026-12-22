@@ -11,13 +11,14 @@ import { buttonPalettes, type Tone } from '../ui/order-theme'
 import { ToneRow } from '../ui/TonePicker'
 import { Choice } from './BuilderFields'
 import { ColumnOption, type OptionEdit } from './ColumnOption'
+import type { ColumnPublication } from './column-publication'
 import type { Lane } from './board-model'
 import { catalogWrite } from './catalog-updates'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
 import type { ViewSettings } from './record-view-settings'
-import { manager, objectValue, saveOptionCatalog, type Manager } from './builder-model'
+import { manager, objectValue, receipt, saveOptionCatalog, type Manager } from './builder-model'
 import { quiet, useLabels, useSubject, type Screen } from './runtime'
-import { catalogOf, label, type FieldInfo, type Schema } from './schema'
+import { catalogOf, label, type Schema } from './schema'
 
 type Props = Screen & {
   views: ColorView[]
@@ -56,7 +57,8 @@ export function withOptionColor(list: Catalog, key: string, color: CatalogColor)
   return { key: list.key, name: list.name, names: list.names, options }
 }
 
-export function useColumnColors({ dark, csrfToken, schema }: Screen, field?: FieldInfo) {
+export function useColumnColors({ dark, csrfToken, schema }: Screen, fieldKey?: string) {
+  const field = fieldKey && schema.fields[fieldKey]
   const client = useQueryClient()
   const subject = useSubject()
   const { i18n } = useLabels(dark)
@@ -75,8 +77,15 @@ export function useColumnColors({ dark, csrfToken, schema }: Screen, field?: Fie
   const current = edit && edit.id === id && edit.revision === revision ? edit : undefined
   const save = useMutation({
     ...quiet, mutationKey: catalogWrite('options'), scope: id ? { id } : undefined,
-    mutationFn: async (change: { key: string; color: CatalogColor } | { options: Catalog['options']; inserted?: () => void }) => {
+    mutationFn: async (change: { key: string; color: CatalogColor } | { options: Catalog['options']; inserted?: () => void; publication?: ColumnPublication }) => {
       if (!id || !list || list.readOnly) throw new RecordRequestError(403)
+      if ('options' in change && change.publication) {
+        const { body, candidate } = change.publication
+        if (body.revision !== revision) throw new RecordRequestError(409)
+        const result = receipt.parse(await request('admin/metadata', { method: 'POST', csrfToken, body }))
+        if (result.revision !== candidate) throw new RecordRequestError(409)
+        return result
+      }
       const catalog = 'options' in change ? { key: list.key, name: list.name, names: list.names, options: change.options }
         : withOptionColor(list, change.key, change.color)
       return saveOptionCatalog(csrfToken, { id, revision, ...catalog })
@@ -105,8 +114,9 @@ export function useColumnColors({ dark, csrfToken, schema }: Screen, field?: Fie
     save.reset()
     void client.invalidateQueries({ queryKey: ['crm'] })
   }
-  const dialog = current && editor && list && <ColumnOption dark={dark} list={list} edit={current} pending={save.isPending} error={save.error}
-    save={(options, inserted) => save.mutate({ options, inserted })} close={() => { save.reset(); setEdit(undefined) }}
+  const dialog = current && editor && fieldKey && list && <ColumnOption dark={dark}
+    schema={schema} csrfToken={csrfToken} field={fieldKey} catalogId={current.id} list={list} edit={current} pending={save.isPending} error={save.error}
+    save={(options, inserted, publication) => save.mutate({ options, inserted, publication })} close={() => { save.reset(); setEdit(undefined) }}
     reload={() => { setEdit(undefined); reload() }} />
   return { editor, dialog, error: id && !dialog ? save.error ?? source.error : null, reload }
 }

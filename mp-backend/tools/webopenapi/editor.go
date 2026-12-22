@@ -105,6 +105,15 @@ func extendEditorSchemas(s map[string]obj) {
 	}, "revision", "object", "translations")
 	s["PreviewDefinitions"] = object(obj{"catalogOptions": ref("CatalogOptionEdits"), "revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
 	boolean := obj{"type": "boolean"}
+	s["RecordSchema"]["properties"].(obj)["kanban"] = object(obj{
+		"entryConditions": boolean, "exitConditions": boolean, "manage": boolean,
+	}, "entryConditions", "exitConditions", "manage")
+	conditions := obj{"type": "array", "items": ref("QueryFilter"), "maxItems": 100}
+	s["TaskColumnRules"] = obj{"type": "object", "properties": obj{"entry": conditions, "exit": conditions}, "additionalProperties": false,
+		"description": "TaskStage administrator settings for enabled conditions on Task. Omit unchanged properties. An empty list clears one property."}
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "Record"} {
+		s[name]["properties"].(obj)["columnRules"] = ref("TaskColumnRules")
+	}
 	array := func(items obj) obj { return obj{"type": "array", "items": items} }
 	properties := array(object(obj{
 		"path": text, "kind": text, "editable": boolean, "value": obj{}, "declaration": obj{"type": "object"},

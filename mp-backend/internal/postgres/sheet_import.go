@@ -34,7 +34,7 @@ func (r *RecordRepository) PrepareSheetImport(ctx context.Context, p access.Prin
 		}
 		model = t.recordModel
 		if candidate.Digest() != base {
-			model = newRecordModel(candidate)
+			model = recordModelFor(candidate, t.kanban)
 			t.recordModel = model
 		}
 		var err error
@@ -64,7 +64,7 @@ func (r *RecordRepository) PrepareSheetImport(ctx context.Context, p access.Prin
 				root := records.Node{Object: object, ID: records.NewID(), Values: values}
 				graph, err := records.CommandGraph(t.cat, root, nil)
 				if err == nil {
-					err = t.newGraph(graph.Root().Ref()).planGraphNodes(graph)
+					err = t.newGraph(graph.Root().Ref()).previewImport(graph)
 				}
 				if err != nil && !errors.Is(err, records.ErrInvalid) {
 					return err
@@ -141,7 +141,7 @@ func (t *recordTx) checkSheetImport(object string, raw []byte) error {
 func (s *Service) PublishSheetImport(ctx context.Context, c *metadata.Catalog, base string, p access.Principal, sheet bulk.SheetJob) (jobs.Job, error) {
 	var accepted jobs.Job
 	err := s.publishObjects(ctx, c, base, p, catalogOperation{importRows: func(tx pgx.Tx) error {
-		t := newRecordTx(ctx, tx, newRecordModel(c), p, records.GraphRules{})
+		t := newRecordTx(ctx, tx, s.buildRecordModel(c), p, records.GraphRules{})
 		scoped := &RecordRepository{transaction: t}
 		var err error
 		accepted, err = scoped.StageBulkImport(ctx, p, sheet.Object, sheet.Request, sheet.PageCount, sheet.Next)

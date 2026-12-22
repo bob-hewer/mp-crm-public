@@ -83,7 +83,7 @@ func TestWebContract(t *testing.T) {
 		changes := schemas["InstallationChanges"]["properties"].(obj)["changes"].(obj)
 		names := changes["items"].(obj)["properties"].(obj)["name"].(obj)["enum"].([]string)
 		for _, name := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "HTTP_TRUSTED_ORIGIN",
-			"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES", "SESSION_SLIDING_EXPIRATION",
+			"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES", "SESSION_SLIDING_EXPIRATION", "MP_KANBAN_IN_COND", "MP_KANBAN_OUT_COND",
 			"LOGIN_ACCOUNT_ATTEMPTS", "LOGIN_IP_INITIAL_ATTEMPTS", "LOGIN_IP_AFTER_HOUR_ATTEMPTS", "LOGIN_IP_AFTER_DAY_ATTEMPTS"} {
 			if !slices.Contains(names, name) || changes["maxItems"] != len(names) {
 				t.Fatalf("incomplete batch contract for %s", name)
@@ -607,6 +607,13 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing %s on attachment download", name)
 		}
 	}
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "Record"} {
+		properties := schemas[name]["properties"].(obj)
+		if dump(properties["columnRules"]) != dump(ref("TaskColumnRules")) || public.Components.Schemas[name]["properties"].(obj)["columnRules"] != nil {
+			t.Fatalf("expected browser-only column rules in %s", name)
+		}
+		delete(properties, "columnRules")
+	}
 	for _, name := range []string{"CreateRecord", "UpdateRecord", "TaskRebooking", "ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
@@ -623,11 +630,10 @@ func TestWebContract(t *testing.T) {
 			if props[field] == nil || publicProps[field] != nil {
 				t.Fatalf("expected browser-only view property %s.%s", name, field)
 			}
+			delete(props, field)
 		}
-		for key, prop := range publicProps {
-			if dump(props[key]) != dump(prop) {
-				t.Fatalf("lost shared saved view property %s.%s", name, key)
-			}
+		if dump(schemas[name]) != dump(public.Components.Schemas[name]) {
+			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
 	}
 	t.Run("browser search pagination", func(t *testing.T) {
@@ -702,6 +708,10 @@ func TestWebContract(t *testing.T) {
 	if !strings.Contains(dump(editor), "maxItems") || !strings.Contains(dump(schemas["Draft"]), "relatedRuleStates") || !strings.Contains(dump(op(layoutPath, "get")), "304") || !strings.Contains(dump(op("/records/{object}/schema", "get")), "fields") || !strings.Contains(dump(op(relationEditPath+"/validate", "post")), "MembershipDelta") {
 		t.Fatal("missing editor contract")
 	}
+	if editor["properties"].(obj)["kanban"].(obj)["properties"].(obj)["exitConditions"] == nil {
+		t.Fatal("missing kanban capabilities")
+	}
+	delete(editor["properties"].(obj), "kanban")
 	delete(editor["properties"].(obj), "validation")
 	if field, ok := editor["properties"].(obj)["descriptionField"].(obj); !ok || field["const"] != "description" {
 		t.Fatal("missing browser description field")

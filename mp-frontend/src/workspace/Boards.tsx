@@ -84,7 +84,7 @@ export function useBoardLabels(dark: boolean) {
   }
 }
 
-export function CreateInColumn({ dark, label, preset, create }: {
+function CreateInColumn({ dark, label, preset, create }: {
   dark: boolean; label: string; preset?: RecordValues; create: (values: RecordValues) => void
 }) {
   const { t, action } = useBoardLabels(dark)
@@ -122,7 +122,7 @@ export function Board(input: Props) {
   const { i18n, b, t } = useBoardLabels(dark)
   const fields = boardFields(schema)
   const groupBy = input.fixedGroup ?? (options?.groupBy && fields.includes(options.groupBy) ? options.groupBy : fields[0])
-  const colors = useColumnColors(input, input.editCatalog && groupBy ? schema.fields[groupBy] : undefined)
+  const colors = useColumnColors(input, input.editCatalog ? groupBy : undefined)
   const related = useRelatedFields(schema, options.extra ?? [])
   const image = useRecordImage(schema, true)
   if (!groupBy) return <p className="m-auto">{t('noFields')}</p>
