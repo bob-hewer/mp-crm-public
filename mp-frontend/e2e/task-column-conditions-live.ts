@@ -16,6 +16,14 @@ export async function checkTaskColumnConditions(page: Page, { listId, id, title,
   } } })
   expect(child.status()).toBe(201)
   const proof = await child.json()
+  // The two API writes can refresh the board picker and detach an open column menu.
+  await page.reload()
+  const boards = page.getByRole('group', { name: /^(Board|Доска)$/ })
+  await boards.getByRole('button', { name: boardName, exact: true }).click()
+  await expect(destination.getByRole('button', { name: 'Proof ' + title, exact: true })).toBeVisible()
+  await boards.getByRole('button', { name: 'Основная', exact: true }).click()
+  const source = page.getByRole('region', { name: 'В работе', exact: true })
+  await expect(source.getByRole('button', { name: title, exact: true })).toBeVisible()
   const edit = async () => {
     await destination.getByRole('button', { name: /^(Column settings|Настройки колонки) · Новый$/ }).click()
     await page.getByRole('menuitem', { name: /^(Column settings|Настройки колонки)$/ }).click()

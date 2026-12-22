@@ -186,6 +186,73 @@ export async function checkKanban(page: Page, peer: Page, marker: string, csrfTo
   await checkTaskColumnConditions(page, { listId, id: task.id, title, headers })
 }
 
+async function publishBidRoute(page: Page, metadata: string, headers: Record<string, string>) {
+  const workflow = '/api/web/admin/workflows/closeBalance'
+  const definition = {
+    label: 'Close balance', object: 'Bid', scope: 'record', trigger: { pipeline: true }, start: 'prepare',
+    nodes: { prepare: { kind: 'command', commands: [{
+      op: 'update', object: 'Bid', id: { ref: 'context.id' }, version: { ref: 'context.version' },
+      values: { balance: { literal: 0 } },
+    }] } },
+  }
+  const draft = await page.request.put(workflow, { headers, data: { revision: 0, definition } })
+  expect(draft.status()).toBe(200)
+  const active = await page.request.post(workflow + '/publish', { headers, data: { revision: (await draft.json()).revision, active: true } })
+  expect(active.status()).toBe(200)
+
+  const settings = page.getByRole('dialog', { name: configure })
+  const route = page.getByRole('dialog', { name: /^(Edit transition|Изменить переход)$/ })
+  const open = async () => {
+    await page.getByRole('button', { name: options }).click()
+    await expect(page.getByRole('menuitemcheckbox', { name: /^(Shared|Общий)$/ })).toHaveCount(0)
+    await page.getByRole('menuitem', { name: configure }).click()
+    await settings.getByRole('button', { name: 'draft → lost', exact: true }).click()
+  }
+  await open()
+  await route.getByRole('button', { name: /^(Add condition|Добавить условие)$/ }).click()
+  const filter = page.getByRole('dialog', { name: /^(Filter|Фильтр)$/ })
+  const value = filter.getByRole('combobox', { name: /^(Value|Значение)$/ })
+  await filter.getByRole('combobox', { name: /^(Field|Поле)$/ }).click()
+  await page.getByRole('option', { name: 'Decision', exact: true }).click()
+  await filter.getByRole('combobox', { name: /^(Condition|Условие)$/ }).click()
+  await page.getByRole('option', { name: /^(Equals|Равно)$/ }).click()
+  await value.fill('Declined')
+  const apply = /^(Apply|Применить)$/
+  await filter.getByRole('button', { name: apply }).click()
+  await route.getByRole('combobox', { name: /^(Before saving|До сохранения)$/ }).click()
+  const process = 'Close balance · closeBalance'
+  await page.getByRole('option', { name: process, exact: true }).click()
+  await page.keyboard.press('Escape')
+  await route.getByRole('button', { name: apply }).click()
+
+  const preview = page.waitForResponse('**' + metadata + '/preview')
+  await settings.getByRole('button', { name: /^(Preview|Предпросмотр)$/ }).click()
+  const checked = await preview
+  expect(checked.status()).toBe(200)
+  const proposed = checked.request().postDataJSON()
+  expect(proposed.objects.Bid.settings.pipeline.transitions).toMatchObject([
+    { from: 'draft', to: 'won' },
+    { from: 'draft', to: 'lost', required: ['reason', 'decision'],
+      conditions: [{ field: 'decision', op: 'eq', value: 'Declined' }],
+      automations: [{ key: 'closeBalance', phase: 'before' }] },
+  ])
+  expect((await (await page.request.get(metadata)).json()).revision).toBe(proposed.revision)
+  const publish = page.waitForResponse(r => r.url().endsWith(metadata) && r.request().method() === 'POST')
+  await settings.getByRole('button', { name: /^(Publish|Опубликовать)$/ }).click()
+  const saved = await publish
+  expect(saved.status()).toBe(200)
+  expect(saved.request().postDataJSON()).toEqual(proposed)
+  expect((await saved.json()).revision).toBe((await checked.json()).candidate)
+  await expect(settings).toHaveCount(0)
+
+  await page.reload()
+  await open()
+  await expect(route.getByText(process, { exact: true })).toBeVisible()
+  await route.getByRole('button', { name: /^(Edit condition|Изменить условие)$/ }).click()
+  await expect(value).toHaveValue('Declined')
+  for (const dialog of [filter, route, settings]) await dialog.getByRole('button', { name: close }).click()
+}
+
 // The route and the destination can both require the same field.
 export async function checkPipelineBoard(page: Page, marker: string) {
   const auth = await page.request.get('/api/web/iam/auth')
@@ -198,10 +265,12 @@ export async function checkPipelineBoard(page: Page, marker: string) {
       phase: { type: 'enum', settings: { options: ['draft', 'won', 'lost'] } },
       reason: { type: 'short_text', settings: { label: 'Reason' } },
       decision: { type: 'short_text', settings: { label: 'Decision' } },
+      balance: { type: 'integer', settings: { label: 'Balance' } },
     },
     settings: { pipeline: {
       label: 'Bids', field: 'phase',
-      stages: [{ key: 'draft', kind: 'start' }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure', required: ['reason'] }],
+      stages: [{ key: 'draft', kind: 'start' }, { key: 'won', kind: 'success' },
+        { key: 'lost', kind: 'failure', required: ['reason', 'balance'], entry: [{ field: 'balance', op: 'eq', value: 0 }] }],
       transitions: [{ from: 'draft', to: 'won' }, { from: 'draft', to: 'lost', required: ['reason', 'decision'] }],
     } },
   } } } })
@@ -213,10 +282,7 @@ export async function checkPipelineBoard(page: Page, marker: string) {
   const { id, version } = await create.json()
   await page.goto('/crm/Bid')
   await page.getByRole('tab', { name: 'Bids', exact: true }).click()
-  await page.getByRole('button', { name: options }).click()
-  await expect(page.getByRole('menuitem', { name: configure })).toBeVisible()
-  await expect(page.getByRole('menuitemcheckbox', { name: /^(Shared|Общий)$/ })).toHaveCount(0)
-  await page.keyboard.press('Escape')
+  await publishBidRoute(page, metadata, headers)
 
   const origin = page.getByRole('region', { name: 'draft', exact: true })
   const lost = page.getByRole('region', { name: 'lost', exact: true })
@@ -225,18 +291,36 @@ export async function checkPipelineBoard(page: Page, marker: string) {
   const dialog = page.getByRole('dialog', { name: /^lost$/i })
   await drag()
   await expect(dialog.getByRole('textbox')).toHaveCount(2)
+  await expect(dialog.getByText('Balance', { exact: true })).toHaveCount(0)
   await dialog.getByRole('textbox', { name: /Reason/ }).fill('Discarded')
   await dialog.getByRole('button', { name: /^(Cancel|Отмена)$/ }).click()
   await expect(card).toBeVisible()
-  const result = await page.request.get(path + '/' + id + '/pipeline')
-  expect(await result.json()).toMatchObject({ version, stage: 'draft' })
+  const unchanged = async () => {
+    const result = await page.request.get(path + '/' + id + '/pipeline')
+    expect(await result.json()).toMatchObject({ version, stage: 'draft', history: [{ stage: 'draft' }] })
+  }
+  await unchanged()
 
   await drag()
-  await dialog.getByRole('textbox', { name: /Reason/ }).fill('No stock')
-  await dialog.getByRole('textbox', { name: /Decision/ }).fill('Declined')
-  const preview = page.waitForResponse('**/records/Bid/' + id + '/transition-preview')
+  const reason = dialog.getByRole('textbox', { name: /Reason/ })
+  const decision = dialog.getByRole('textbox', { name: /Decision/ })
+  const move = dialog.getByRole('button', { name: /^(Move|Перевести)$/ })
+  const check = () => page.waitForResponse('**/records/Bid/' + id + '/transition-preview')
+  await expect(reason).toHaveValue('')
+  await reason.fill('No stock')
+  await decision.fill('Pending')
+  const invalid = check()
+  await move.click()
+  const refused = await invalid
+  expect(refused.status()).toBe(400)
+  expect(await refused.json()).toMatchObject({ issues: [{ code: 'pipeline_transition', field: 'phase' }] })
+  await expect(page.getByRole('alert')).toContainText(/The transition conditions are not met|Условия перехода не выполнены/)
+  await unchanged()
+  await expect(reason).toHaveValue('No stock')
+  await decision.fill('Declined')
+  const preview = check()
   const saved = page.waitForResponse('**/records/Bid/' + id + '/transition')
-  await dialog.getByRole('button', { name: /^(Move|Перевести)$/ }).click()
+  await move.click()
   const before = await preview
   const after = await saved
   expect(before.status()).toBe(200)
@@ -244,7 +328,9 @@ export async function checkPipelineBoard(page: Page, marker: string) {
   const values = { reason: 'No stock', decision: 'Declined' }
   expect(after.request().postDataJSON()).toMatchObject({ version, to: 'lost', values })
   expect(after.request().postDataJSON()).toEqual(before.request().postDataJSON())
-  expect(await after.json()).toMatchObject({ id, version: version + 1, values: { ...values, phase: 'lost' } })
+  const outcome = { id, version: version + 1, values: { ...values, phase: 'lost', balance: 0 } }
+  expect(await before.json()).toMatchObject(outcome)
+  expect(await after.json()).toMatchObject(outcome)
   await expect(lost.getByRole('button', { name, exact: true })).toBeVisible()
   await page.reload()
   await expect(lost.getByRole('button', { name, exact: true })).toBeVisible()
