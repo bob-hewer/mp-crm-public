@@ -2045,7 +2045,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published', reo
   const primary = { ...stages[0], key: 'main', label: initial === 'published' ? 'Sales' : '' }
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: modelRevision, maxHops: 2, pipelines: [primary],
-    kanban: { entryConditions: true, exitConditions: false, manage: true, exitAutomations: true },
+    kanban: { entryRequired: true, exitRequired: false, entryConditions: true, exitConditions: false, manage: true, exitAutomations: true },
   } }))
   const preset = { id, scope: 'shared', name: 'Current deals', version: 1, editable: false,
     filter: { field: 'name', op: 'eq', value: 'Acme' } }
@@ -2081,8 +2081,10 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published', reo
   const graph = { field: 'phase', wip: 8,
     stages: [{ key: 'new', kind: 'start', exitAutomations: [{ key: 'onExit', phase: 'after' }], exit: [{ field: 'name', op: 'eq', value: 'Legacy exit' }] }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
     transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }, ...reopen ? [reopen] : []] }
-  const source = { settings: { label: 'Deals', pipeline: graph }, fields: { phase: { type: 'enum',
-    settings: { optionSource: phase.settings.optionSource } } } }
+  const source = { settings: { label: 'Deals', pipeline: graph }, fields: {
+    name: { type: 'short_text', settings: { label: 'Name' } },
+    phase: { type: 'enum', settings: { optionSource: phase.settings.optionSource } },
+  } }
   const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
     properties: [{ path: '/settings/pipeline', editable: true }] }
   await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
@@ -2124,7 +2126,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published', reo
           return route.fulfill({ json: { revision, candidate, objects: [item] } })
         }
         expect(req.postDataJSON()).toEqual({ revision, objects: { Deal: { ...source, settings: { ...source.settings,
-          pipeline: { ...graph, stages: [{ ...graph.stages[0], wip: 2 }, ...graph.stages.slice(1)] } } } },
+          pipeline: { ...graph, stages: [{ ...graph.stages[0], wip: 2, required: ['name'] }, ...graph.stages.slice(1)] } } } },
           catalogOptions: { [savedId]: [{ ...catalog.options[0], color: 'lime' }, ...catalog.options.slice(1)] } })
         return route.fulfill({ json: { revision, candidate, objects: [item] } })
       }
@@ -2279,16 +2281,16 @@ test('the pipeline column menu opens its stage directly and publishes its catalo
     await expect(page.getByRole('textbox', { name: 'Stage name' })).toHaveValue('New')
     await expect(page.getByText('Entry conditions')).toBeVisible()
     await expect(page.getByText('Required on exit')).toHaveCount(0)
-  await page.getByRole('combobox', { name: 'Required on entry' }).click()
-  await page.getByRole('option', { name: 'Name' }).click()
-  await page.keyboard.press('Escape')
-  await expect(page.getByText('Exit conditions')).toHaveCount(0)
+    await expect(page.getByText('Exit conditions')).toHaveCount(0)
     await expect(page.getByText('Legacy exit')).toHaveCount(0)
     await expect(page.getByRole('button', { name: /On entry/ })).toHaveCount(0)
     await expect(page.getByText('Moved · onExit', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Choose color' }).click()
   }
   await open()
+  await page.getByRole('combobox', { name: 'Required on entry' }).click()
+  await page.getByRole('option', { name: 'Name', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Choose color' }).click()
   const lime = page.getByRole('group', { name: 'Colors' }).getByRole('button', { name: 'lime', exact: true })
   await lime.click()
   await page.getByRole('textbox', { name: 'Work in progress limit' }).fill('2')
@@ -2299,6 +2301,8 @@ test('the pipeline column menu opens its stage directly and publishes its catalo
   await page.reload()
   await expect(first.locator('[data-heading-fill]')).toHaveAttribute('style', /--color-lime-500/)
   await open()
+  await expect(page.getByRole('dialog', { name: 'Edit stage' }).getByText('Name', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Choose color' }).click()
   await expect(lime).toHaveAttribute('aria-pressed', 'true')
 })
 
