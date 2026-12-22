@@ -1,3 +1,4 @@
+import { IconPlus } from '@tabler/icons-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { RecordRequestError, request } from '../records'
@@ -10,9 +11,10 @@ import { useBoardSourceGuard } from './BoardSettings'
 import { useBuilderLabels } from './BuilderFields'
 import type { PipelineColumn } from './Boards'
 import { manager, objectValue, receipt, review, setting, sourceFor, type Definition, type Publication } from './builder-model'
+import { ColumnTransitions } from './ColumnTransitions'
 import { catalogWrite } from './catalog-updates'
 import { PipelineDialog, useLimits, type Selection } from './PipelineDialog'
-import { defaultAssignee, graphIssue, readGraph, stageOptions, terminal, writeGraph, type Catalogs, type Graph } from './pipeline-editor'
+import { canLink, defaultAssignee, graphIssue, readGraph, stageOptions, terminal, writeGraph, type Catalogs, type Graph } from './pipeline-editor'
 import { usePipelineLabels } from './pipeline-labels'
 import { quiet, type Screen, useSubject } from './runtime'
 import { label, options } from './schema'
@@ -22,13 +24,13 @@ type Props = Screen & Partial<PipelineColumn> & {
 }
 const path = 'admin/metadata'
 
-export function BoardWip(props: Props) {
-  const { dark, schema, field, stage, csrfToken, close, refresh } = props
+type Source = Pick<Props, 'dark' | 'schema' | 'field' | 'pipeline' | 'csrfToken'>
+
+function useBoardPipeline({ schema, field, pipeline, csrfToken }: Source) {
   const { object, revision } = schema
-  const { t, i18n, problem } = useBuilderLabels(dark)
   const subject = useSubject()
-  const source = useQuery({
-    ...quiet, staleTime: Infinity, queryKey: ['crm', 'board-limits', subject, object, field, props.pipeline, stage, revision],
+  return useQuery({
+    ...quiet, staleTime: Infinity, queryKey: ['crm', 'builder', 'board-pipeline', subject, object, field, pipeline, revision],
     queryFn: async ({ signal }) => {
       const current = manager.parse(await request(path, { method: 'GET' }, signal))
       if (current.revision !== revision) throw new RecordRequestError(409)
@@ -37,20 +39,50 @@ export function BoardWip(props: Props) {
       // Only a full authored definition can safely replace the object. The
       // manager's public properties can omit settings or nested conditions.
       const definition = await sourceFor(object, csrfToken, signal)
-      const graph = readGraph(definition, props.pipeline)
-      if (!graph || graph.field !== field || stage !== undefined && !graph.stages.some(item => item.key === stage)) {
+      const graph = readGraph(definition, pipeline)
+      if (!graph || graph.field !== field) {
         throw new RecordRequestError(400, 'no_pipeline')
       }
       return { graph, definition, catalogs: current.optionCatalogs }
     },
   })
-  if (source.data && !source.isError) return <LimitEditor {...props} {...source.data} />
+}
+
+export function PipelineTransitions(props: Source & { stage: string; change: (route: NonNullable<PipelineColumn['route']>) => void }) {
+  const source = useBoardPipeline(props)
+  const graph = source.data?.graph
+  if (!graph || source.isError) return null
+  const names = new Map(options(props.schema.fields[graph.field]).map(item => [item.key, item.label]))
+  const destinations = graph.stages.flatMap(({ key }) => {
+    const edge = graph.transitions.find(item => item.from === props.stage && item.to === key)
+    if (!edge && (graph.transitions.length >= 2000 || !canLink(graph, props.stage, key))) return []
+    return [{ key, label: names.get(key) ?? key, allowed: !!edge && !edge.disabled }]
+  })
+  return <ColumnTransitions dark={props.dark} destinations={destinations} change={(to, allowed) => props.change({ to, allowed })} />
+}
+
+function changeRoute(definition: Definition, graph: Graph, from: string, route: NonNullable<PipelineColumn['route']>) {
+  const { to, allowed } = route
+  const transitions = [...graph.transitions]
+  const index = transitions.findIndex(item => item.from === from && item.to === to)
+  if (index >= 0) transitions[index] = { ...transitions[index], disabled: !allowed || undefined }
+  else if (allowed && transitions.length < 2000 && canLink(graph, from, to)) transitions.push({ from, to })
+  else return definition
+  return writeGraph(definition, { ...graph, transitions })
+}
+
+export function BoardWip(props: Props) {
+  const { dark, stage, close, refresh } = props
+  const { t, i18n, problem } = useBuilderLabels(dark)
+  const source = useBoardPipeline(props)
+  const wrongStage = source.data && stage !== undefined && !source.data.graph.stages.some(item => item.key === stage)
+  if (source.data && !wrongStage && !source.isError) return <LimitEditor {...props} {...source.data} />
   if (!stage && source.error instanceof RecordRequestError && source.error.status === 403) return null
-  const missing = source.error instanceof RecordRequestError && source.error.code === 'no_pipeline'
+  const missing = wrongStage || source.error instanceof RecordRequestError && source.error.code === 'no_pipeline'
   const feedback = <>
     <FieldSet usage="admin" locale={i18n.locale}>
       <div className="grid w-96 max-w-full gap-3 p-3">
-        {source.isError ? <>
+        {source.isError || missing ? <>
           <Alert tone="error" dark={dark} title={missing ? t('missingPipeline') : problem(source.error)} />
           <ButtonControl label={t('reload')} appearance={dialogSecondary(dark)} onClick={() => { close(); refresh() }} />
         </> : <ShellLoading>{t('loading')}</ShellLoading>}
@@ -61,7 +93,7 @@ export function BoardWip(props: Props) {
   return stage ? <Modal open onClose={close} title={i18n._('board.columnSettings')}>{feedback}</Modal> : feedback
 }
 
-function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, stage, side, inserted, editStage, editCatalog = false, close, refresh }: Props & {
+function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, stage, side, route, inserted, editStage, editCatalog = false, close, refresh }: Props & {
   graph: Graph; definition: Definition; catalogs?: Catalogs
 }) {
   const { object, revision } = schema
@@ -72,22 +104,22 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
   const target = active ?? graph
   const assignee = graph.assignee ?? defaultAssignee(definition)
   const { controls, values, valid, dirty } = useLimits(dark, target, assignee, !stage ? t('boardWip') : undefined)
-  const [draft, change] = useState(definition)
+  const [draft, change] = useState(() => route && stage ? changeRoute(definition, graph, stage, route) : definition)
   const [editing, edit] = useState<Selection | undefined>(editStage ? { type: 'stage', editCatalog,
     ...side && active ? { position: graph.stages.indexOf(active) + Number(side === 'right'), cancel: close } : { key: stage },
   } : undefined)
   const amended = readGraph(draft, graph.key) ?? graph
   const current = side ? amended.stages.find(item => !graph.stages.some(before => before.key === item.key)) :
     amended.stages.find(item => item.key === stage)
-  const issue = editStage && graphIssue(amended)
-  const changed = editStage ? draft !== definition : values.wip !== target.wip || values.perAssignee !== target.perAssignee
+  const issue = graphIssue(amended)
+  const changed = draft !== definition || values.wip !== target.wip || values.perAssignee !== target.perAssignee
   const preview = useMutation({
     ...quiet,
     mutationFn: async () => {
       const next = active ? { ...graph, stages: graph.stages.map(item => item === active ? { ...item, ...values } : item) }
-        : { ...graph, ...values }
+        : { ...amended, ...values }
       const body: Publication = { revision, objects: {
-        [object]: editStage ? draft : writeGraph(definition, values.perAssignee ? { ...next, assignee } : next),
+        [object]: editStage || route ? draft : writeGraph(draft, values.perAssignee ? { ...next, assignee } : next),
       } }
       // Keep the field bound to the same list. Publish option metadata and
       // graph edits in one revision, never as two independent writes.
@@ -116,11 +148,11 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
     },
   })
   const busy = preview.isPending || publish.isPending
-  useBoardSourceGuard(dirty, busy)
+  useBoardSourceGuard(dirty || draft !== definition, busy)
   const error = publish.error ?? preview.error
   const stale = error instanceof RecordRequestError && error.status === 409
   const selected = schema.pipelines?.find(item => item.key === (graph.key ?? 'main'))
-  const heading = editStage ? i18n._('board.stageSettings') : active ? i18n._('board.columnSettings') : t('boardLimit')
+  const heading = route ? b('editMoves') : editStage ? i18n._('board.stageSettings') : active ? i18n._('board.columnSettings') : t('boardLimit')
   const names = new Map(stageOptions(draft, amended.field, catalogs, pipe.locale).map(item => [item.key, item.label]))
   const name = (key: string) => names.get(key) ?? option(key)
   const title = [heading, selected && (selected.label || pipe.t('primary')), current && name(current.key)].filter(Boolean).join(' · ')
@@ -129,26 +161,13 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
   const unlimited = t('noLimit')
   const editor = <>
     <h2 className="font-semibold">{title}</h2>
-    {editStage ? <>
+    {route ? preview.data && <h3 className="font-semibold">{b('review')}</h3> : editStage ? <>
       {preview.data && <h3 className="font-semibold">{b('review')}</h3>}
       {current ? <>
         <p>{name(current.key)} · {pipe.t(current.kind)} · {pipe.t('wip')} {current.wip ?? unlimited}</p>
         {!preview.data && <ButtonControl label={pipe.t('editStage')} appearance={pipe.action} disabled={busy}
           onClick={() => edit({ type: 'stage', key: current.key, editCatalog })} />}
       </> : <p>{pipe.t('keepOption')}</p>}
-      <h3 className="font-semibold">{pipe.t('transitions')}</h3>
-      {amended.transitions.map(({ from, to }, index) => {
-        if (from !== current?.key && to !== current?.key) return null
-        const caption = name(from) + ' → ' + name(to)
-        return preview.data ? <p key={index}>{caption}</p> : <ButtonControl key={index} label={caption}
-          appearance={pipe.action} disabled={busy} onClick={() => edit({ type: 'edge', index })} />
-      })}
-      {!preview.data && <ButtonControl label={pipe.t('addEdge')} appearance={pipe.action}
-        disabled={busy || amended.transitions.length >= 2000} onClick={() => edit(needsRoute ?
-          { type: 'edge', from: start, to: current.key } : { type: 'edge', from: current?.key })} />}
-      {issue && <Alert tone="warning" dark={dark} title={pipe.t(issue)} />}
-      {editing && <PipelineDialog dark={dark} object={object} csrfToken={csrfToken} definition={draft} graph={amended}
-        catalogs={catalogs} editing={editing} close={() => edit(undefined)} onChange={change} />}
     </> : <>
       {active && <h3 className="font-semibold">{t('laneLimit')}</h3>}
       <p className="text-sm text-muted">{t('limitScope')}</p>
@@ -159,6 +178,23 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
         <p>{pipe.t('wip')} · {target.wip ?? unlimited} → {values.wip ?? unlimited}</p>
         <p>{pipe.t('perAssignee')} · {target.perAssignee ?? unlimited} → {values.perAssignee ?? unlimited}</p>
       </> : <fieldset disabled={busy}>{controls}</fieldset>}
+    </>}
+    {(!stage || editStage || route) && <>
+      <h3 className="font-semibold">{pipe.t('transitions')}</h3>
+      <div className="grid min-w-0 grid-cols-1 gap-1 @lg:grid-cols-2">
+        {amended.transitions.map(({ from, to, disabled }, index) => {
+          if (stage && !route && from !== current?.key && to !== current?.key) return null
+          const caption = name(from) + ' → ' + name(to) + (disabled ? ' · ' + pipe.t('disabledEdge') : '')
+          return preview.data ? <p key={index}>{caption}</p> : <ButtonControl key={index} label={caption}
+            appearance={pipe.action} disabled={busy} onClick={() => edit({ type: 'edge', index })} />
+        })}
+        {!preview.data && <ButtonControl label={pipe.t('addEdge')} leading={<IconPlus />} appearance={pipe.action}
+          disabled={busy || amended.transitions.length >= 2000} onClick={() => edit(needsRoute ?
+            { type: 'edge', from: start, to: current.key } : { type: 'edge', from: current?.key })} />}
+      </div>
+      {issue && <Alert tone="warning" dark={dark} title={pipe.t(issue)} />}
+      {editing && <PipelineDialog dark={dark} object={object} csrfToken={csrfToken} definition={draft} graph={amended}
+        catalogs={catalogs} editing={editing} close={() => edit(undefined)} onChange={change} />}
     </>}
     {error && <Alert dark={dark} tone="error"
       title={error instanceof RecordRequestError && error.code === 'PIPELINE_CAPACITY' ? t('capacity') : problem(error)} />}

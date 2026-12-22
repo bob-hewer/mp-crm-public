@@ -49,6 +49,7 @@ func (s Stage) Final() bool { return s.Kind == "success" || s.Kind == "failure" 
 
 type Transition struct {
 	Action
+	Disabled     bool
 	Roles, Hooks []string
 	Effects      []effect
 }
@@ -110,6 +111,7 @@ type definition struct {
 	}
 	Transitions []struct {
 		From, To               string
+		Disabled               bool
 		Required, Roles, Hooks []string
 		Effects                []struct {
 			Field, Kind string
@@ -262,7 +264,7 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 		if err := validateRequired(c, object, e.Required); err != nil {
 			return nil, err
 		}
-		edge := Transition{Action: Action{From: e.From, To: e.To, Kind: transitionKind(from, to), Required: slices.Clone(to.Required)}, Roles: e.Roles, Hooks: e.Hooks}
+		edge := Transition{Action: Action{From: e.From, To: e.To, Kind: transitionKind(from, to), Required: slices.Clone(to.Required)}, Roles: e.Roles, Hooks: e.Hooks, Disabled: e.Disabled}
 		for _, field := range e.Required {
 			if !slices.Contains(edge.Required, field) {
 				edge.Required = append(edge.Required, field)
@@ -290,7 +292,7 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 	for n := 0; n < len(seen); {
 		n = len(seen)
 		for _, e := range m.Transitions {
-			if seen[e.From] && !m.Stages[e.From].Final() {
+			if !e.Disabled && seen[e.From] && !m.Stages[e.From].Final() {
 				seen[e.To] = true
 			}
 		}
@@ -397,7 +399,7 @@ func compileEffect(c *metadata.Catalog, object, field, kind string, raw json.Raw
 }
 
 func (e Transition) Allows(m *access.Membership) bool {
-	if m == nil {
+	if e.Disabled || m == nil {
 		return false
 	}
 	return m.Administrator || len(e.Roles) == 0 || slices.ContainsFunc(e.Roles, func(id string) bool { return m.Roles[id] })

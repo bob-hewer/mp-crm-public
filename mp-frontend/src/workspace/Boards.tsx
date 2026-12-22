@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button'
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { IconColumnInsertLeft, IconColumnInsertRight, IconGitBranch, IconPlus, IconSettings } from '@tabler/icons-react'
-import { useContext, useState, type ComponentProps, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useState, type ComponentProps, type ReactNode } from 'react'
 import type { z } from 'zod'
 import type { LiveQuery } from '../record-live'
 import { RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
@@ -44,7 +44,10 @@ import type { ColorPlan, ColorView } from './record-colors'
 
 export { BoardVisibleFields } from './RecordListDialogs'
 
+const PipelineTransitions = lazy(async () => ({ default: (await import('./BoardWip')).PipelineTransitions }))
+
 export type PipelineColumn = {
+  route?: { to: string; allowed: boolean }
   stage: string
   editStage?: boolean
   side?: ColumnSide
@@ -288,7 +291,7 @@ function Columns(props: Props & {
     const preset = (props.createInLane || props.quickEntry) && props.item?.actions.includes('create') &&
       boardPreset(schema, groupBy, group, props.options?.boardPipeline, creationColumns(schema, groupBy, props.options))
     const appearance = laneAppearance(group, props.colorEditor)
-    const commands: Command[] = []
+    const commands: ActionMenuEntry[] = []
     function inserted(side: ColumnSide, key: string) {
       if (!props.options?.laneOrder?.length || stage === null) return
       const laneOrder = insertedLane(props.all.map(item => item.value), stage, side, key)
@@ -299,6 +302,10 @@ function Columns(props: Props & {
       commands.push({ id: 'stage', label: b('stageSettings'), icon: <IconGitBranch size={16} />, onClick: () => props.openLimit?.({ stage, editStage: true }) })
       if (available) commands.push(...insertColumnCommands(b, side =>
         props.openLimit?.({ stage, editStage: true, side, inserted: key => inserted(side, key) })))
+      commands.push({ id: 'transitions', content: <Suspense fallback={null}>
+        <PipelineTransitions dark={dark} schema={schema} csrfToken={props.csrfToken} pipeline={pipeline.key}
+          field={groupBy} stage={stage} change={route => props.openLimit?.({ stage, route })} />
+      </Suspense> })
     } else if (stage !== null && !pipeline && props.colorEditor?.keys.has(stage)) {
       const editor = props.colorEditor
       const option = { key: stage, name: group.label, color: group.color }

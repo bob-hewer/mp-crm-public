@@ -10,7 +10,9 @@ const candidate = 'b'.repeat(64)
 const pipeline = {
   field: 'stage', assignee: 'owner', wip: 8, perAssignee: 3,
   stages: [{ key: 'todo', kind: 'start' }, { key: 'done', kind: 'success' }, { key: 'lost', kind: 'failure' }],
-  transitions: [{ from: 'todo', to: 'done', hooks: ['complete'] }, { from: 'todo', to: 'lost' }],
+  transitions: [{ from: 'todo', to: 'done', hooks: ['complete'] }, { from: 'todo', to: 'lost' },
+    { from: 'done', to: 'todo', hooks: ['restart'], roles: ['ee792e65-bf2d-4a50-961d-4f1261c92c21'],
+      required: ['note'], effects: [{ field: 'note', kind: 'set', value: 'again' }] }],
 }
 const definition = { settings: { label: 'Order', pipeline }, fields: { note: { type: 'short_text' } } }
 const item = { key: 'Order', open: true, instance: true, addFields: true, addRelations: true,
@@ -84,4 +86,21 @@ it.each([[candidate, true], [revision, false]] as const)('refuses stale or read-
   else await waitFor(() => expect(container).toBeEmptyDOMElement())
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
   expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it('edits routes across the graph and the board limit as one reviewed definition', async () => {
+  const { fetcher } = open()
+  const limit = await screen.findByRole('textbox', { name: 'Board limit' })
+  fireEvent.change(limit, { target: { value: '9' } })
+  expect(screen.getByRole('button', { name: 'todo → done' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'todo → lost' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Add transition' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: 'done → todo' }))
+  fireEvent.click(await screen.findByRole('switch', { name: 'Allow transition' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  await screen.findByRole('button', { name: 'Publish' })
+  const preview = fetcher.mock.calls.find(([url]) => url.endsWith('/preview'))!
+  expect(JSON.parse(String(preview[1].body)).objects.Order.settings.pipeline).toEqual({ ...pipeline, wip: 9,
+    transitions: [...pipeline.transitions.slice(0, 2), { ...pipeline.transitions[2], disabled: true }] })
 })

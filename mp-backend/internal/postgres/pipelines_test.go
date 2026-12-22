@@ -601,3 +601,56 @@ func TestPipelineVisitUpgradePreservesExistingHistory(t *testing.T) {
 		t.Fatal(page, err)
 	}
 }
+
+func TestPipelineDisableAndRestoreRoute(t *testing.T) {
+	ctx := t.Context()
+	const route = `"from":"new","to":"lost"`
+	r, pool, admin := recordFixture(t, pipelineFiles(pipelineDeal))
+	row := fCreate(t, r, admin, "Deal", map[string]any{"name": "Existing card"})
+	ref := records.Ref{Object: "Deal", ID: row.ID}
+	cmd := pipelines.Command{Version: row.Version, ModelRevision: r.snapshot().Digest(), To: "lost"}
+	if _, err := r.Transition(ctx, admin, ref, cmd, true); err != nil {
+		t.Fatal(err)
+	}
+	db := &Service{sessionPool: pool}
+	publish := func(spec string) *RecordRepository {
+		t.Helper()
+		c, err := metadata.Load(resources.Factory(), pipelineFiles(spec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.PublishCatalog(ctx, c, false); err != nil {
+			t.Fatal(err)
+		}
+		db.PrepareRecordModel(c)
+		return db.Records(func() *metadata.Catalog { return c })
+	}
+	off := publish(strings.Replace(pipelineDeal, route, route+`,"disabled":true`, 1))
+	if _, err := off.Transition(ctx, admin, ref, cmd, false); !errors.Is(err, pipelines.ErrModelRevision) {
+		t.Fatal("preview from the older graph must expire", err)
+	}
+	state, err := off.Pipeline(ctx, admin, ref, 0)
+	if err != nil || len(state.Transitions) != 1 || state.Transitions[0].To != "work" {
+		t.Fatal(state, err)
+	}
+	cmd.ModelRevision = state.ModelRevision
+	for _, preview := range []bool{true, false} {
+		if _, err := off.Transition(ctx, admin, ref, cmd, preview); !errors.Is(err, records.ErrForbidden) {
+			t.Fatal("disabled transition", err)
+		}
+	}
+	saved, err := off.Get(ctx, admin, ref.Object, ref.ID)
+	if err != nil || saved.Version != row.Version || saved.Values["stage"] != "new" || saved.Values["reason"] != nil {
+		t.Fatal(saved, err)
+	}
+	on := publish(pipelineDeal)
+	cmd.ModelRevision = on.snapshot().Digest()
+	moved, err := on.Transition(ctx, admin, ref, cmd, false)
+	if err != nil || moved.Values["stage"] != "lost" || moved.Values["reason"] != "unqualified" {
+		t.Fatal(moved, err)
+	}
+	cmd.Version, cmd.To = moved.Version, "new"
+	if reopened, err := on.Transition(ctx, admin, ref, cmd, false); err != nil || reopened.Values["stage"] != "new" {
+		t.Fatal(reopened, err)
+	}
+}
