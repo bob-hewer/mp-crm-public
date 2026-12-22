@@ -78,6 +78,9 @@ func readChange(w http.ResponseWriter, r *http.Request, route Route, browser boo
 		}
 		for key, value := range raw {
 			list, ok := value.([]any)
+			if (key == "required" || key == "exitRequired") && ok && len(list) <= 200 {
+				continue
+			}
 			if key == "disabledTargets" && ok && len(list) <= 1000 {
 				continue
 			}

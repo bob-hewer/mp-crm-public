@@ -10,7 +10,7 @@ func pipelineShape() SettingShape {
 	predicate := arrayShape(SettingShape{Kind: "document"}, 1, 100)
 	stage := objectShape(members{
 		"key": key, "kind": choiceShape("start", "normal", "success", "failure"),
-		"entry": predicate, "exit": predicate, "required": fields, "wip": limit, "perAssignee": limit,
+		"entry": predicate, "exit": predicate, "required": fields, "exitRequired": fields, "wip": limit, "perAssignee": limit,
 	}, "key", "kind")
 	effect := objectShape(members{
 		"field": key, "kind": choiceShape("set", "clear", "now", "actor"), "value": {Kind: "value"},

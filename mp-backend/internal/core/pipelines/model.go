@@ -40,8 +40,7 @@ type Model struct {
 
 type Stage struct {
 	Limits
-	Kind     string
-	Required []string
+	Kind string
 	expressions.ColumnConditions
 }
 
@@ -49,9 +48,12 @@ func (s Stage) Final() bool { return s.Kind == "success" || s.Kind == "failure" 
 
 type Transition struct {
 	Action
-	Disabled     bool
-	Roles, Hooks []string
-	Effects      []effect
+	// Action.Required is the enabled union advertised to clients. Keep
+	// the authored route requirements independent of stage policy.
+	RouteRequired []string
+	Disabled      bool
+	Roles, Hooks  []string
+	Effects       []effect
 }
 
 type effect struct {
@@ -106,7 +108,6 @@ type definition struct {
 	Stages          []struct {
 		Limits
 		Key, Kind string
-		Required  []string
 		records.ColumnRules
 	}
 	Transitions []struct {
@@ -123,7 +124,7 @@ type definition struct {
 // Compile runs before schema publication and again when preparing a record
 // model. The same catalog and settings supply both the graph and its guards.
 func Compile(c *metadata.Catalog, defs metadata.Definitions) (map[string]*Model, error) {
-	return CompileFor(c, defs, records.KanbanCapabilities{EntryConditions: true, ExitConditions: true})
+	return CompileFor(c, defs, records.KanbanCapabilities{EntryConditions: true, ExitConditions: true, EntryRequired: true, ExitRequired: true})
 }
 
 // CompileFor binds only enabled predicates in the runtime model. The
@@ -225,10 +226,7 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 		if _, err := records.DecodeValues(c, access.Principal{}, object, map[string]any{m.Field: s.Key}, false); err != nil {
 			return nil, fmt.Errorf("unknown or inactive stage option %q", s.Key)
 		}
-		if err := validateRequired(c, object, s.Required); err != nil {
-			return nil, err
-		}
-		stage := Stage{Limits: s.Limits, Kind: s.Kind, Required: s.Required}
+		stage := Stage{Limits: s.Limits, Kind: s.Kind}
 		var err error
 		stage.ColumnConditions, err = expressions.BindColumn(c, object, s.ColumnRules, policy)
 		if err != nil {
@@ -264,11 +262,11 @@ func compileGraph(c *metadata.Catalog, object string, def definition, primary bo
 			return nil, fmt.Errorf("invalid or duplicate transition %q to %q", e.From, e.To)
 		}
 		pairs[pair] = true
-		if err := validateRequired(c, object, e.Required); err != nil {
+		if err := expressions.ValidateRequired(c, object, e.Required); err != nil {
 			return nil, err
 		}
-		edge := Transition{Action: Action{From: e.From, To: e.To, Kind: transitionKind(from, to), Required: slices.Clone(to.Required)}, Roles: e.Roles, Hooks: e.Hooks, Disabled: e.Disabled}
-		for _, field := range e.Required {
+		edge := Transition{Action: Action{From: e.From, To: e.To, Kind: transitionKind(from, to)}, RouteRequired: e.Required, Roles: e.Roles, Hooks: e.Hooks, Disabled: e.Disabled}
+		for _, field := range slices.Concat(from.ExitRequired, edge.RouteRequired, to.Required) {
 			if !slices.Contains(edge.Required, field) {
 				edge.Required = append(edge.Required, field)
 			}
@@ -328,16 +326,6 @@ func uniqueKeys(keys []string, valid func(string) bool) bool {
 		seen[key] = true
 	}
 	return true
-}
-
-func validateRequired(c *metadata.Catalog, object string, fields []string) error {
-	if !uniqueKeys(fields, func(key string) bool {
-		_, ft, ok := c.RecordField(object, key)
-		return ok && records.ReadableField(c, access.Principal{}, object, key) && !slices.ContainsFunc(ft.Attributes, func(a metadata.AttributeTemplate) bool { return a.Kind == "result" })
-	}) {
-		return errors.New("unknown or duplicate required field")
-	}
-	return nil
 }
 
 func userField(c *metadata.Catalog, object, key string) bool {

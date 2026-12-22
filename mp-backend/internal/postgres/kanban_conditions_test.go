@@ -219,7 +219,7 @@ func TestKanbanTaskStageRules(t *testing.T) {
 
 func TestKanbanBrowserAndIntegration(t *testing.T) {
 	ctx := t.Context()
-	spec := strings.Replace(orderColumns, `"key":"waiting"`, `"key":"waiting","disabledTargets":["paid"]`, 1)
+	spec := strings.Replace(orderColumns, `"key":"waiting"`, `"key":"waiting","disabledTargets":["paid"],"required":["balance"]`, 1)
 	repo, pool, p := aclRecordFixture(t, pipelineFiles(spec))
 	ordinary := discussionMember(t, repo, p, "kanban-member@example.org")
 	r := repo.RecordRepository
@@ -232,12 +232,12 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 	board := fCreate(t, r, p, "TaskBoard", map[string]any{"name": "Studio"})
 	stage := fCreate(t, r, p, "TaskStage", map[string]any{"name": "Review", "boardId": board.ID})
 	db := &Service{sessionPool: pool}
-	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, Transitions: true})
+	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, Transitions: true, EntryRequired: true})
 	writer := db.Records(r.snapshot)
 	h := &recordhttp.Handler{Repository: writer, Snapshot: r.snapshot}
 	path := "/records/TaskStage/" + stage.ID
 	route, _ := recordhttp.Match(path)
-	rules := `{"version":1,"values":{"name":"Review"},"columnRules":{"entry":[{"field":"name","op":"eq","value":"Reviewed"}]}}`
+	rules := `{"version":1,"values":{"name":"Review"},"columnRules":{"required":["deadline"],"entry":[{"field":"name","op":"eq","value":"Reviewed"}]}}`
 	save := func(actor iam.Principal, body string) error {
 		req := httptest.NewRequestWithContext(ctx, "PATCH", path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -261,7 +261,7 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 	if err := save(p, direction); err != nil {
 		t.Fatal("browser change", err)
 	}
-	if row, err := writer.Get(ctx, p, "TaskStage", stage.ID); err != nil || row.ColumnRules == nil || row.ColumnRules.Entry == nil || row.ColumnRules.DisabledTargets == nil {
+	if row, err := writer.Get(ctx, p, "TaskStage", stage.ID); err != nil || row.ColumnRules == nil || row.ColumnRules.Entry == nil || row.ColumnRules.Required == nil || row.ColumnRules.DisabledTargets == nil {
 		t.Fatal("saving the route must preserve conditions", row, err)
 	}
 	if row, err := writer.Get(ctx, ordinary, "TaskStage", stage.ID); err != nil || row.ColumnRules != nil {
@@ -299,7 +299,7 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 	}
 	call("PATCH", path, rules, 400)
 	call("PATCH", path, direction, 400)
-	row := fCreate(t, r, p, "Deal", values{"name": "Sale", "status": "waiting", "amount": 10})
+	row := fCreate(t, r, p, "Deal", values{"name": "Sale", "status": "waiting", "amount": 10, "balance": 0})
 	reply := call("PATCH", "/records/Deal/"+row.ID, `{"version":1,"values":{"status":"paid"}}`, 400)
 	if !strings.Contains(reply, "kanban_transition") {
 		t.Fatal("unexpected reason for rejection", reply)
@@ -308,7 +308,8 @@ func TestKanbanBrowserAndIntegration(t *testing.T) {
 		t.Fatal("a rejected API change must leave the row untouched", current, err)
 	}
 	call("POST", "/records/Deal", `{"values":{"name":"Pending","status":"waiting","amount":0}}`, 400)
-	call("POST", "/records/Deal", `{"values":{"name":"Pending","status":"waiting","amount":10}}`, 201)
+	call("POST", "/records/Deal", `{"values":{"name":"Pending","status":"waiting","amount":10}}`, 400)
+	call("POST", "/records/Deal", `{"values":{"name":"Pending","status":"waiting","amount":10,"balance":0}}`, 201)
 }
 
 func TestKanbanWorkflow(t *testing.T) {
@@ -410,16 +411,17 @@ func TestKanbanDisabledQueries(t *testing.T) {
 	}
 	defer traced.Close()
 	for _, step := range []struct {
-		entry, exit, routes bool
-		stage               string
-		reads               int64
+		entry, exit, routes, required, requiredExit bool
+		stage                                       string
+		reads                                       int64
 	}{
-		{true, true, true, src.ID, 0}, {false, false, false, dst.ID, 0}, {true, false, false, src.ID, 1},
-		{false, true, false, dst.ID, 1}, {true, true, false, src.ID, 2}, {false, false, true, dst.ID, 1},
-		{true, true, true, src.ID, 3},
+		{true, true, true, true, true, src.ID, 0}, {false, false, false, false, false, dst.ID, 0}, {true, false, false, false, false, src.ID, 1},
+		{false, true, false, false, false, dst.ID, 1}, {true, true, false, false, false, src.ID, 2}, {false, false, true, false, false, dst.ID, 1},
+		{true, true, true, false, false, src.ID, 3}, {false, false, false, true, false, dst.ID, 1}, {false, false, false, false, true, src.ID, 1},
+		{true, true, true, true, true, dst.ID, 5},
 	} {
 		db := &Service{sessionPool: traced}
-		db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: step.entry, ExitConditions: step.exit, Transitions: step.routes})
+		db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: step.entry, ExitConditions: step.exit, Transitions: step.routes, EntryRequired: step.required, ExitRequired: step.requiredExit})
 		r := db.Records(base.snapshot)
 		counter.n.Store(0)
 		row, err = r.Update(ctx, actor, "Task", row.ID, records.Change{Version: row.Version, Values: values{"stageId": step.stage}})

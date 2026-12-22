@@ -143,6 +143,8 @@ func validate(path string, loaded startup) (Config, error) {
 		name    string
 		enabled *bool
 	}{
+		{"MP_KANBAN_IN_REQUIRED", &cfg.Kanban.EntryRequired},
+		{"MP_KANBAN_OUT_REQUIRED", &cfg.Kanban.ExitRequired},
 		{"MP_KANBAN_IN_COND", &cfg.Kanban.EntryConditions},
 		{"MP_KANBAN_OUT_COND", &cfg.Kanban.ExitConditions},
 		{"MP_KANBAN_TRANS", &cfg.Kanban.Transitions},

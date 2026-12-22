@@ -15,6 +15,7 @@ type columnChange struct {
 	from, to string
 	pipeline *pipelines.Model
 	required []string
+	creating bool
 	expressions.ColumnConditions
 }
 
@@ -86,12 +87,15 @@ func (g *recordGraph) columnChanges() ([]columnChange, error) {
 			result = append(result, change)
 		}
 	}
-	if t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.Transitions {
+	if t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.Transitions || t.kanban.EntryRequired || t.kanban.ExitRequired {
 		tasks, err := t.taskColumnChanges(g.taskColumnEdits())
 		if err != nil {
 			return nil, err
 		}
 		result = append(result, tasks...)
+	}
+	for i, change := range result {
+		result[i].creating = g.isNew(change.anchor)
 	}
 	return result, nil
 }
@@ -204,6 +208,38 @@ func (g *recordGraph) previewColumns(in *ruleInputs) error {
 	return in.checkColumns(changes)
 }
 
+// A diagnostic that invites the user to supply a value must not expose a
+// hidden field or promise a write that the current principal cannot make.
+func (in *ruleInputs) canSupply(ref records.Ref, key string, create bool) error {
+	t := in.t
+	if !records.WritableField(t.cat, t.actor, ref.Object, key, create) {
+		return records.ErrForbidden
+	}
+	if !create {
+		if err := t.checkAccess(ref, "update", []string{key}); err != nil {
+			return err
+		}
+		if _, link := t.cat.RelationBinding(ref.Object, key); link {
+			if err := t.checkRelationMutation(endpoint{ref, key}); err != nil {
+				return err
+			}
+		}
+	} else if err := t.checkFields(ref.Object, t.decisions[ref.Object], "create", in.masks[ref], []string{key}); err != nil {
+		return err
+	}
+	rule := t.editorRules[ref.Object][key]
+	if rule.Visible != nil || rule.Editable != nil {
+		state, err := in.state(ref, rule)
+		if err != nil {
+			return err
+		}
+		if state.Visible != nil && !*state.Visible || state.Editable != nil && !*state.Editable {
+			return records.ErrForbidden
+		}
+	}
+	return nil
+}
+
 func (in *ruleInputs) checkColumn(change columnChange) error {
 	ref, field := change.anchor, change.field
 	prefix := "kanban_"
@@ -228,17 +264,32 @@ func (in *ruleInputs) checkColumn(change columnChange) error {
 			}
 			present = len(links) != 0
 		} else {
-			value, readable, err := records.ReadFieldValue(in.t.cat, ref.Object, key, in.values[ref])
-			if err != nil {
-				return err
+			f, ft, _ := in.t.cat.RecordField(ref.Object, key)
+			present = true
+			for attr := range ft.RecordInputKeys(key) {
+				if records.MissingRequiredInput(f.Type, in.values[ref][attr]) {
+					present = false
+					break
+				}
 			}
-			if !readable {
-				return records.ErrForbidden
-			}
-			present = !value.Empty()
 		}
 		if !present {
+			if err := in.canSupply(ref, key, change.creating); err != nil {
+				return err
+			}
 			issues = append(issues, &records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "required", CausedBy: []records.IssueCause{{Object: ref.Object, ID: ref.ID, Field: field, Action: "update"}}})
+		}
+	}
+	// A task plan checks its final graph after the column checks. Include
+	// the authorized outcome hint here if missing fields would stop that
+	// plan early. The final task invariant still runs independently.
+	if len(issues) > 0 && ref.Object == "Task" && in.draft == nil && in.values[ref]["status"] == "completed" && !seen["outcome"] {
+		row, err := in.t.readRecord(ref, true)
+		if err != nil {
+			return err
+		}
+		if row.RuleStates["status"].RequiresOutcome {
+			issues = append(issues, taskInvalid("task_outcome"))
 		}
 	}
 	for _, check := range []struct {

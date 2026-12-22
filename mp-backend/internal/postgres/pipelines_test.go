@@ -117,7 +117,7 @@ func TestPipelineTransitionCandidateAndAtomicGuards(t *testing.T) {
 	ctx := t.Context()
 	r, pool, p := recordFixture(t, pipelineFiles(pipelineDeal))
 	db := &Service{sessionPool: pool}
-	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, ExitConditions: true})
+	db.ConfigureKanban(records.KanbanCapabilities{EntryConditions: true, ExitConditions: true, EntryRequired: true})
 	r = db.Records(r.snapshot)
 	row := fCreate(t, r, p, "Deal", map[string]any{"name": "visible", "reason": "old"})
 	ref := records.Ref{Object: "Deal", ID: row.ID}

@@ -121,6 +121,8 @@ Rows marked **Installation operator only** are read-only. Select the environment
 | `SESSION_TTL_MINUTES` | Whole minutes (1–153722867), default `1440`. Determines the lifetime of newly issued sessions. |
 | `SESSION_IDLE_MINUTES` | Whole minutes (0–153722867), default `60`. Reserved for future use. It does not expire or lock sessions today. |
 | `SESSION_SLIDING_EXPIRATION` | `true` (default) or `false`. A sliding session renews from its latest activity. A fixed session expires relative to issuance. |
+| `MP_KANBAN_IN_REQUIRED` | Optional boolean, `true` by default. Checks [required fields](../docs/architecture/GO_PRESENTATION.md#required-fields) on creation and entry, including existing pipeline stage requirements. Set `false` to hide and suspend this group. |
+| `MP_KANBAN_OUT_REQUIRED` | Optional boolean, `false` by default. Set `true` to edit and check required fields when leaving a column or stage. Both switches retain saved lists. Route requirements, task outcomes and field rules remain active. |
 | `MP_KANBAN_IN_COND` | Optional boolean, `true` by default. Checks [entry conditions](../docs/architecture/GO_PRESENTATION.md#column-conditions) on creation and every arrival at a value or stage. Set `false` to hide and suspend them. |
 | `MP_KANBAN_OUT_COND` | Optional boolean, `false` by default. Set `true` to show and check exit conditions on leaving a value or stage, including existing pipeline rules. |
 | `MP_KANBAN_TRANS` | Optional boolean, `false` by default. Set `true` to edit and enforce [allowed transitions](../docs/architecture/GO_PRESENTATION.md#allowed-transitions) on single-select and task boards. Set `false` to suspend these restrictions while keeping the configuration. Pipeline transitions and task constraints always apply. |

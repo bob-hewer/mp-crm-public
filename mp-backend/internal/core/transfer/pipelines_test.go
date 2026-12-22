@@ -151,6 +151,10 @@ func TestLegacyPipelineRebindsGraphAndOwnedCatalog(t *testing.T) {
 	if m == nil || m.Start != "new" || len(m.Stages) != 3 || len(m.Transitions) != 4 || m.Transitions[0].Required[0] != "name" || m.Transitions[0].Hooks[0] != workflowKey("11111111-1234-4123-a123-123456789020") {
 		t.Fatalf("invalid model: %+v", m)
 	}
+	runtime, err := pipelines.CompileFor(c, c.Definitions(), records.DefaultKanban())
+	if err != nil || len(runtime["Deal"].Transitions[0].Required) != 0 {
+		t.Fatal("legacy exit became a permanent route requirement", err)
+	}
 	if m.Key != "sale" || m.Label != "Sale" || m.Selector != "" || m.Select("") != m || m.VisitKey(m.Key) != "" {
 		t.Fatal("single pipeline identity or historical visit binding changed")
 	}

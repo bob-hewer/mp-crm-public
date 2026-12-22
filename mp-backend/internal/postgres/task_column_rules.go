@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -44,13 +45,14 @@ func reconcileTaskColumnRules(ctx context.Context, tx pgx.Tx) error {
 // Patches replace only the submitted property. An explicitly empty list
 // clears that property. Disabled directions cannot be erased by a stale UI.
 func (t *recordTx) saveTaskColumnRules(ref records.Ref, patch *records.ColumnRules) error {
-	if ref.Object != "TaskStage" || patch.Entry == nil && patch.Exit == nil && patch.DisabledTargets == nil {
+	if ref.Object != "TaskStage" || patch.Entry == nil && patch.Exit == nil && patch.DisabledTargets == nil && patch.Required == nil && patch.ExitRequired == nil {
 		return records.ErrInvalid
 	}
 	if err := lockAdministrator(t.ctx, t.Tx, t.actor, records.ErrForbidden); err != nil {
 		return err
 	}
-	if !t.kanban.EntryConditions && patch.Entry != nil || !t.kanban.ExitConditions && patch.Exit != nil || !t.kanban.Transitions && patch.DisabledTargets != nil {
+	if !t.kanban.EntryConditions && patch.Entry != nil || !t.kanban.ExitConditions && patch.Exit != nil || !t.kanban.Transitions && patch.DisabledTargets != nil ||
+		!t.kanban.EntryRequired && patch.Required != nil || !t.kanban.ExitRequired && patch.ExitRequired != nil {
 		return records.ErrConflict
 	}
 	rules, err := expressions.BindColumn(t.cat, "Task", *patch, t.kanban)
@@ -79,6 +81,8 @@ func (t *recordTx) saveTaskColumnRules(ref records.Ref, patch *records.ColumnRul
 		raw      json.RawMessage
 		clear    bool
 	}{
+		{"required", patch.Required, len(rules.Required) == 0},
+		{"exitRequired", patch.ExitRequired, len(rules.ExitRequired) == 0},
 		{"entry", patch.Entry, rules.Entry == nil},
 		{"exit", patch.Exit, rules.Exit == nil},
 		{"disabledTargets", patch.DisabledTargets, len(rules.DisabledTargets) == 0},
@@ -107,6 +111,8 @@ func (t *recordTx) readTaskColumnRules(entries, exits []string) (map[string]reco
 		property string
 		ids      []string
 	}{
+		{t.kanban.EntryRequired, "required", entries},
+		{t.kanban.ExitRequired, "exitRequired", exits},
 		{t.kanban.EntryConditions, "entry", entries},
 		{t.kanban.ExitConditions, "exit", exits},
 		{t.kanban.Transitions, "disabledTargets", exits},
@@ -123,6 +129,10 @@ func (t *recordTx) readTaskColumnRules(entries, exits []string) (map[string]reco
 		_, err = pgx.ForEachRow(rows, []any{&id, &value}, func() error {
 			rules := result[id]
 			switch side.property {
+			case "required":
+				rules.Required = value
+			case "exitRequired":
+				rules.ExitRequired = value
 			case "entry":
 				rules.Entry = value
 			case "exit":
@@ -167,7 +177,8 @@ func (t *recordTx) bindTaskColumns(changes []columnChange) ([]columnChange, erro
 		change.Entry = bound[change.to].Entry
 		change.Exit = bound[change.from].Exit
 		change.DisabledTargets = bound[change.from].DisabledTargets
-		if change.DisabledTargets[change.to] || change.Entry != nil || change.Exit != nil {
+		change.required = slices.Concat(bound[change.from].ExitRequired, bound[change.to].Required)
+		if len(change.required) > 0 || change.DisabledTargets[change.to] || change.Entry != nil || change.Exit != nil {
 			result = append(result, change)
 		}
 	}
