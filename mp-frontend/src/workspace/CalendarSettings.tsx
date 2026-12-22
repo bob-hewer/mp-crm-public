@@ -1,5 +1,5 @@
 import { replaceEqualDeep } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { CrmField } from '../ui/CrmField'
 import { FieldSet } from '../ui/field-presentation'
@@ -28,11 +28,12 @@ type Props = {
   preferences?: WorkspacePreferences
   initial: GlobalCalendar
   global?: boolean
+  viewFilter?: ReactNode
   close: () => void
   apply: (next: GlobalCalendar) => void
 }
 
-export function CalendarSettings({ dark, sources, initial, global, preferences, close, apply }: Props) {
+export function CalendarSettings({ dark, sources, initial, global, preferences, viewFilter, close, apply }: Props) {
   const { i18n } = useBuilderLabels(dark)
   const { t, primary, context } = usePlanningLabels(dark)
   const [edit, setEdit] = useState<{ original: CalendarTiming; value: CalendarTiming }>()
@@ -130,6 +131,7 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
                 setDisplay(next)
               }} />}
           </CrmField>
+          {viewFilter}
           {global && <>
             <Toggle dark={dark} label={t('colorByObject')} checked={colorByObject} change={setColor} />
             {!!source && <Choice dark={dark} label={t('source')} items={[...names.keys()]} value={object}

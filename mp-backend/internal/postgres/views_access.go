@@ -49,6 +49,30 @@ func (v *viewValidator) taskBoard(key string) ([]records.Ref, error) {
 	return []records.Ref{{Object: target, ID: id}}, nil
 }
 
+// The binding is personal and immutable. Reuse the board scope checks
+// for the fixed task tabs so a hidden list cannot leak through its key.
+func (v *viewValidator) builtin(key string) ([]records.Ref, error) {
+	if v.tx.actor.KeyID != "" {
+		return nil, records.ErrInvalid
+	}
+	switch key {
+	case "table", "calendar", "board":
+		return nil, nil
+	}
+	if name, ok := strings.CutPrefix(key, "pipeline:"); ok {
+		m := v.tx.pipelines[v.object]
+		if m != nil && name != "" && m.Select(name) != nil {
+			return nil, nil
+		}
+	}
+	for _, prefix := range []string{"task:assignee:", "task:week:", "task:calendar:"} {
+		if scope, ok := strings.CutPrefix(key, prefix); ok {
+			return v.taskBoard("task:boards:" + scope)
+		}
+	}
+	return nil, records.ErrInvalid
+}
+
 func (v *viewValidator) check(spec records.ViewSpec) ([]records.Ref, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
@@ -83,12 +107,14 @@ func (v *viewValidator) check(spec records.ViewSpec) ([]records.Ref, error) {
 		}
 	}
 	var refs []records.Ref
-	if spec.TaskBoard != "" {
-		var err error
+	var err error
+	if spec.Builtin != "" {
+		refs, err = v.builtin(spec.Builtin)
+	} else if spec.TaskBoard != "" {
 		refs, err = v.taskBoard(spec.TaskBoard)
-		if err != nil {
-			return nil, err
-		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	if len(spec.Filter) == 0 {
 		return refs, nil
@@ -304,7 +330,7 @@ func (t *recordTx) checkViewDisplay(object string, spec records.ViewSpec) error 
 	if len(ids) == 0 {
 		return nil
 	}
-	items, err := t.listViews(object, false, ids)
+	items, err := t.listViews(object, false, ids, nil)
 	if err != nil {
 		return err
 	}

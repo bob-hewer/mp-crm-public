@@ -5424,3 +5424,72 @@ test('task limits use the board version, survive a rejected edit and disappear a
   await expect(total).toHaveCount(0)
   await expect(personal).toHaveCount(0)
 })
+
+test('an editable shared task board keeps the server filter after a concurrent edit and on the next visit', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const base = { field: 'name', op: 'eq', value: 'First' }
+  const updated = { ...base, value: 'Second' }
+  const tab = { id: previous, name: 'Boards', scope: 'shared', editable: true, version: 1, taskBoard: 'task:boards:inbox',
+    display: { mode: 'board', boardTotal: { field: 'name', op: 'count' } }, filter: base }
+  let writes = 0
+  const reads: object[] = []
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, fields: {
+    ...schema.fields, name: { ...schema.fields.name, attributes: [{ ...schema.fields.name.attributes[0], operators: ['eq'] }] },
+  } } }))
+  await page.route('**/api/web/records/Task/views', route => route.fulfill({ json: {
+    items: [tab], preferences: { version: 0, favorites: [] }, canCreatePersonal: true, canCreateShared: true,
+  } }))
+  await page.route('**/api/web/records/Task/views/' + previous, route => {
+    const body = route.request().postDataJSON()
+    expect(route.request().method()).toBe('PUT')
+    expect(body).toEqual({ name: tab.name, scope: tab.scope, taskBoard: tab.taskBoard, display: tab.display,
+      version: tab.version, filter: { ...base, value: writes ? 'Final' : 'Stale' } })
+    tab.version++
+    if (++writes === 1) {
+      tab.filter = updated
+      return route.fulfill({ status: 409, json: { error: 'record_version_conflict' } })
+    }
+    tab.filter = body.filter
+    return route.fulfill({ json: tab })
+  })
+  await page.route('**/api/web/tasks/query', route => {
+    const { groupBy, filter, measure } = route.request().postDataJSON()
+    if (groupBy) {
+      expect(measure).toEqual(tab.display.boardTotal)
+      reads.push(filter)
+    }
+    return route.fulfill({ json: { items: [], columns: [] } })
+  })
+  await page.goto('/crm/tasks/inbox')
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  await expect.poll(() => reads.at(-1)).toEqual(base)
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
+  const dialog = page.getByRole('dialog', { name: 'View filter' })
+  const input = dialog.getByRole('combobox', { name: 'Value', exact: true })
+  const apply = dialog.getByRole('button', { name: 'Apply' })
+  await settings.getByRole('button', { name: 'View filter' }).click()
+  await expect(input).toHaveValue(base.value)
+  await input.fill('Stale')
+  await apply.click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(apply).toBeDisabled()
+  await expect.poll(() => reads.at(-1)).toEqual(updated)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await settings.getByRole('button', { name: 'View filter' }).click()
+  await expect(input).toHaveValue(updated.value)
+  await input.fill('Final')
+  await apply.click()
+  await expect(dialog).toHaveCount(0)
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect.poll(() => reads.at(-1)).toEqual({ ...base, value: 'Final' })
+  reads.length = 0
+  await page.reload()
+  await expect.poll(() => reads.at(-1)).toEqual({ ...base, value: 'Final' })
+  expect(reads).not.toContain(undefined)
+  expect(writes).toBe(2)
+})

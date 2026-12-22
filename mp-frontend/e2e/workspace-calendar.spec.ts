@@ -987,3 +987,40 @@ test('a calendar click in a named list sets its placement, duration and all-day 
   await expect(page).toHaveURL(path)
   await expect(page.getByRole('tab', { name: 'Calendar', exact: true })).toHaveAttribute('aria-selected', 'true')
 })
+
+test('calendar settings keep the record filter across a reload and a temporary search', async ({ page }) => {
+  const filter = { field: 'name', op: 'eq', value: 'Studio' }
+  let saved: object | undefined
+  let selection: object | undefined
+  await page.route('**/api/web/records/Task/views', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      items: saved ? [saved] : [], preferences: { version: 1, favorites: [] }, canCreatePersonal: true, canCreateShared: false,
+    } })
+    expect(route.request().postDataJSON()).toEqual({ builtin: 'calendar', name: 'Calendar', scope: 'personal', filter })
+    saved = { ...route.request().postDataJSON(), id, version: 1, editable: true }
+    return route.fulfill({ status: 201, json: saved })
+  })
+  await page.route('**/api/web/presentation/calendar', route => {
+    selection = route.request().postDataJSON().sources[0].query
+    return route.fulfill({ json: { scope, items: [], sources: [{}] } })
+  })
+  await page.goto('/crm/Task')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Calendar settings' })
+  await settings.getByRole('button', { name: 'View filter' }).click()
+  const dialog = page.getByRole('dialog', { name: 'View filter' })
+  await dialog.getByRole('combobox', { name: 'Value', exact: true }).fill(filter.value)
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await settings.getByRole('button', { name: 'Cancel' }).click()
+  const tools = page.locator('[data-shell=filters]')
+  await tools.getByRole('button', { name: 'Search' }).click()
+  await tools.getByRole('textbox').fill('Stu')
+  await expect.poll(() => selection).toMatchObject({ filter, search: 'Stu' })
+  await tools.getByRole('textbox').fill('')
+  selection = undefined
+  await page.reload()
+  await expect.poll(() => selection).toMatchObject({ filter })
+  expect(selection).not.toHaveProperty('search')
+})

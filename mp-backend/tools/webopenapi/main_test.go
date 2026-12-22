@@ -607,16 +607,22 @@ func TestWebContract(t *testing.T) {
 			t.Errorf("missing %s on attachment download", name)
 		}
 	}
-	for _, name := range []string{"CreateRecord", "UpdateRecord", "TaskRebooking", "ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewList", "ViewPreferences"} {
+	for _, name := range []string{"CreateRecord", "UpdateRecord", "TaskRebooking", "ImageVariant", "RecordSearch", "Record", "RelatedFields", "RelatedFieldPath", "RelatedValues", "RecordQuery", "TrashedRow", "RelationAccess", "FieldIssue", "VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
 	}
-	for _, name := range []string{"ViewSpec", "ReplaceView", "SavedView"} {
+	for _, name := range []string{"ViewSpec", "ReplaceView", "SavedView", "ViewList"} {
 		props := schemas[name]["properties"].(obj)
 		publicProps := public.Components.Schemas[name]["properties"].(obj)
-		if props["display"] == nil || props["taskBoard"] == nil || publicProps["display"] != nil || publicProps["taskBoard"] != nil {
-			t.Fatalf("expected browser-only view presentation in %s", name)
+		onlyBrowser := []string{"display", "taskBoard", "builtin"}
+		if name == "ViewList" {
+			onlyBrowser = []string{"unavailable"}
+		}
+		for _, field := range onlyBrowser {
+			if props[field] == nil || publicProps[field] != nil {
+				t.Fatalf("expected browser-only view property %s.%s", name, field)
+			}
 		}
 		for key, prop := range publicProps {
 			if dump(props[key]) != dump(prop) {

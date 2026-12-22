@@ -1,7 +1,7 @@
 import type { PluginInput } from '@fullcalendar/react'
 import { IconSettings } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQueries } from '@tanstack/react-query'
-import { useContext, useState } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { useFieldDisplay } from './field-display'
 import { displayProjection, displayValues } from './display-path'
@@ -39,6 +39,7 @@ type Props = Screen & {
   order?: RelationTable['sort']
   preferences?: WorkspacePreferences
   settingsOpen?: boolean
+  viewFilter?: ReactNode
   onCloseSettings?: () => void
   options?: ViewSettings
   updateSettings?: (patch: ViewSettings) => void
@@ -234,7 +235,7 @@ export function Calendar(props: Props) {
     !mapping || schema.object === 'PlanningResource' && !props.options?.calendar)
   return <FieldSet usage="admin" stretch>
     <div className={`flex min-h-0 flex-1 flex-col gap-2 overflow-auto ${props.membersOf ? 'bg-surface p-3' : ''}`}>
-      {props.settingsOpen && props.onCloseSettings && mapping && <CalendarSettings dark={dark} preferences={props.preferences}
+      {props.settingsOpen && props.onCloseSettings && mapping && <CalendarSettings dark={dark} preferences={props.preferences} viewFilter={props.viewFilter}
         sources={[{ schema, label: schema.object }]} initial={{ display: props.options?.display, objects: { [schema.object]: mapping } }}
         close={props.onCloseSettings} apply={next => {
           setPlanning(false)

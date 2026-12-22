@@ -88,7 +88,12 @@ func extendEditorSchemas(s map[string]obj) {
 	for _, schema := range []string{"ViewSpec", "ReplaceView", "SavedView"} {
 		properties := s[schema]["properties"].(obj)
 		properties["display"] = obj{"type": "object", "description": "Browser tab display settings. Excludes smart filters, personal references and temporary criteria."}
+		properties["builtin"] = obj{"type": "string", "description": "Immutable personal filter for an automatic tab. Omit sort, columns, display, taskBoard and smartFilter."}
 		properties["taskBoard"] = obj{"type": "string", "description": "Immutable Task board display binding. A board UUID or task:boards: followed by a task scope."}
+	}
+	s["ViewList"]["properties"].(obj)["unavailable"] = obj{
+		"type": "array", "items": obj{"type": "string"},
+		"description": "Readable automatic tab or task board keys whose saved definition cannot be used. Do not load these tabs without criteria.",
 	}
 	s["ShareView"] = object(obj{"version": ref("RecordVersion"), "recipientId": ref("RecordId")}, "version", "recipientId")
 	text := obj{"type": "string"}
