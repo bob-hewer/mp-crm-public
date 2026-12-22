@@ -138,14 +138,20 @@ it('validates limits and binds only the published processes enabled for this obj
   expect(create).toHaveClass('h-control-md')
   const user = userEvent.setup()
   await user.click(await editor.findByRole('button', { name: 'Load more processes' }))
-  await user.click(editor.getByRole('button', { name: 'Processes to run' }))
+  expect(editor.getByRole('heading', { name: 'Transition conditions' })).toBeVisible()
+  await user.click(editor.getByRole('button', { name: 'Before saving' }))
+  expect(screen.queryByRole('option', { name: /Notify|wrong|manual|draft/ })).toBeNull()
   await user.click(await screen.findByRole('option', { name: /Moved/ }))
-  expect(screen.queryByRole('option', { name: /wrong|manual|draft/ })).toBeNull()
+  await user.keyboard('{Escape}')
+  await user.click(editor.getByRole('button', { name: 'After saving' }))
+  expect(screen.queryByRole('option', { name: /Moved|wrong|manual|draft/ })).toBeNull()
   await user.click(screen.getByRole('option', { name: /Notify/ }))
   await user.keyboard('{Escape}')
   fireEvent.click(editor.getByRole('button', { name: 'Apply' }))
   expect(readGraph(current())).toMatchObject({ wip: 8 })
-  expect(readGraph(current())!.transitions[0]).toEqual({ from: 'new', to: 'work', hooks: ['afterMove', 'notify'] })
+  expect(readGraph(current())!.transitions[0]).toEqual({ from: 'new', to: 'work', automations: [
+    { key: 'afterMove', phase: 'before' }, { key: 'notify', phase: 'after' },
+  ] })
 })
 
 it('binds only safe published updates before entry and preserves a separate process after saving', async () => {

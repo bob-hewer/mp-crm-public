@@ -20,6 +20,21 @@ type WorkflowBinding struct {
 	Phase string `json:"phase"`
 }
 
+// Each binding list represents one direction or one pipeline transition.
+func ValidWorkflowBindings(bindings []WorkflowBinding) bool {
+	if len(bindings) > 30 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, binding := range bindings {
+		if !ValidWorkflowName(binding.Key) || seen[binding.Key] || binding.Phase != "before" && binding.Phase != "after" {
+			return false
+		}
+		seen[binding.Key] = true
+	}
+	return true
+}
+
 // ColumnRules stores each direction independently. The editor can omit
 // disabled properties on a patch without removing their saved definitions.
 type ColumnRules struct {

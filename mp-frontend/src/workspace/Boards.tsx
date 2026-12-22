@@ -8,6 +8,7 @@ import { RecordRequestError, type RecordProjection, type RecordRow, type RecordV
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ActionMenu, type ActionMenuEntry, type Command } from '../ui/ActionMenu'
 import { Alert } from '../ui/feedback/Feedback'
+import { isColumnIssue } from '../ui/feedback/messages'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
@@ -368,7 +369,7 @@ function Columns(props: Props & {
       reload={() => { reload(); refreshTotals() }} />}
     {denied && <LoadError error={denied.error} dark={dark} reload={() => void denied.refetch()} />}
     {move.isError && !prompt && <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
-        ? t('capacity') : move.error instanceof RecordRequestError && move.error.issues.some(issue => issue.code === 'kanban_transition')
+        ? t('capacity') : move.error instanceof RecordRequestError && move.error.issues.some(isColumnIssue)
           ? problem(move.error) : move.error instanceof RecordRequestError && move.error.status === 403 ? t('denied') : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
       {taskStatus ? <TaskStatusBoard schema={schema} csrfToken={csrfToken} dark={dark} open={open}

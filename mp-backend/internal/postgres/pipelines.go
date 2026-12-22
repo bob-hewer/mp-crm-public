@@ -201,6 +201,11 @@ func (r *RecordRepository) Transition(ctx context.Context, p access.Principal, r
 			if _, err = g.persistGraph(input); err != nil {
 				return err
 			}
+			if preview {
+				if err := t.previewTaskChanges(); err != nil {
+					return err
+				}
+			}
 			row, err = t.readRecord(ref, true)
 			if err != nil {
 				return err

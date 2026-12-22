@@ -16,6 +16,7 @@ type columnChange struct {
 	from, to         string
 	pipeline         *pipelines.Model
 	required         []string
+	routeConditions  *expressions.Predicate
 	routeAutomations []records.WorkflowBinding
 	expressions.ColumnConditions
 }
@@ -45,7 +46,10 @@ func (g *recordGraph) columnChanges(graph *records.Graph) ([]columnChange, error
 				}
 				changes = append(changes, columnChange{endpoint: endpoint{ref, m.Field}, pipeline: m, to: m.Start, required: m.Stages[m.Start].Required})
 			} else if e := g.transition; e != nil && ref == g.root {
-				changes = append(changes, columnChange{endpoint: endpoint{ref, m.Field}, pipeline: g.transitionGraph, from: e.From, to: e.To, required: e.Required})
+				changes = append(changes, columnChange{
+					endpoint: endpoint{ref, m.Field}, pipeline: g.transitionGraph, from: e.From, to: e.To,
+					required: e.Required, routeConditions: e.Conditions, routeAutomations: e.Automations,
+				})
 			}
 		}
 		for _, field := range sortedKeys(t.columns[ref.Object]) {
@@ -84,12 +88,7 @@ func (g *recordGraph) columnChanges(graph *records.Graph) ([]columnChange, error
 			options := t.columns[change.anchor.Object][change.field]
 			change.bind(options[change.from], options[change.to])
 		}
-		if change.pipeline != nil && g.transition != nil && change.anchor == g.root {
-			for _, key := range g.transition.Hooks {
-				change.routeAutomations = append(change.routeAutomations, records.WorkflowBinding{Key: key, Phase: "after"})
-			}
-		}
-		if !change.Empty() || len(change.required) > 0 || len(change.routeAutomations) > 0 {
+		if !change.Empty() || len(change.required) > 0 || change.routeConditions != nil || len(change.routeAutomations) > 0 {
 			result = append(result, change)
 		}
 	}
@@ -289,7 +288,7 @@ func (in *ruleInputs) checkColumn(change columnChange) error {
 	for _, check := range []struct {
 		predicate *expressions.Predicate
 		code      string
-	}{{change.Exit, prefix + "exit"}, {change.Entry, prefix + "entry"}} {
+	}{{change.Exit, prefix + "exit"}, {change.routeConditions, "pipeline_transition"}, {change.Entry, prefix + "entry"}} {
 		if check.predicate == nil {
 			continue
 		}

@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import { z } from 'zod'
 import { IAMError, readProfile, signOut, type BrowserSession } from '../iam'
 import { RecordRequestError, request } from '../records'
-import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
+import { describeIssue, feedbackLabels, isColumnIssue } from '../ui/feedback/messages'
 import { defaultAppearance } from '../ui/control-appearance'
 import { catalog, recordSchema, translateCatalog, translateSchema, type Schema } from './schema'
 
@@ -82,7 +82,7 @@ export function useLabels(dark: boolean) {
       if (reason.code === 'http_record_too_large') return i18n._('workflows.httpRecordTooLarge')
       if (reason.status === 409) return t('conflict')
       if ([401, 403, 404].includes(reason.status)) return t('denied')
-      const column = reason.issues.find(issue => ['kanban_entry', 'kanban_exit', 'kanban_transition', 'pipeline_entry', 'pipeline_exit', 'invalid_condition'].includes(issue.code))
+      const column = reason.issues.find(isColumnIssue)
       if (column) return describeIssue(column, feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en'))
     }
     return t('error')

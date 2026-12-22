@@ -224,6 +224,24 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 	return page, nil
 }
 
+// Preview rolls back before the journal checks task constraints. Validate
+// the same pending task graph for direct edits and mirrored pipeline changes.
+func (t *recordTx) previewTaskChanges() error {
+	if err := t.syncBookingAssignees(); err != nil {
+		return err
+	}
+	if err := t.autoBookTasks(); err != nil {
+		return err
+	}
+	if err := t.validateTaskChanges(); err != nil {
+		return err
+	}
+	if err := t.scheduleTasks(true); err != nil {
+		return err
+	}
+	return t.validateResourceTasks(false)
+}
+
 var errTaskPreview = errors.New("discard task preview")
 
 // Apply the complete user-selected resolution in one transaction. Each
@@ -273,19 +291,7 @@ func (r *RecordRepository) TaskPlan(ctx context.Context, p access.Principal, edi
 			}
 		}
 		if preview {
-			if err := t.syncBookingAssignees(); err != nil {
-				return err
-			}
-			if err := t.autoBookTasks(); err != nil {
-				return err
-			}
-			if err := t.validateTaskChanges(); err != nil {
-				return err
-			}
-			if err := t.scheduleTasks(true); err != nil {
-				return err
-			}
-			if err := t.validateResourceTasks(false); err != nil {
+			if err := t.previewTaskChanges(); err != nil {
 				return err
 			}
 		}

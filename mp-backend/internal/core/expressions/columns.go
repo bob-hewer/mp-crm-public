@@ -78,15 +78,8 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 		if !item.enabled || item.raw == nil {
 			continue
 		}
-		if err := json.Unmarshal(item.raw, item.target); err != nil || len(*item.target) > 30 {
+		if err := json.Unmarshal(item.raw, item.target); err != nil || !records.ValidWorkflowBindings(*item.target) {
 			return ColumnConditions{}, records.ErrInvalid
-		}
-		seen := map[string]bool{}
-		for _, binding := range *item.target {
-			if !records.ValidWorkflowName(binding.Key) || seen[binding.Key] || binding.Phase != "before" && binding.Phase != "after" {
-				return ColumnConditions{}, records.ErrInvalid
-			}
-			seen[binding.Key] = true
 		}
 	}
 	for _, item := range []struct {
@@ -100,17 +93,26 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 		if !item.enabled || item.raw == nil {
 			continue
 		}
-		var list []json.RawMessage
-		if err := json.Unmarshal(item.raw, &list); err != nil || len(list) > 100 {
-			return ColumnConditions{}, records.ErrInvalid
-		}
-		bound, err := bindPredicate(c, object, "", list, object == "Task")
+		bound, err := BindColumnPredicate(c, object, item.raw)
 		if err != nil {
 			return ColumnConditions{}, err
 		}
 		*item.target = bound
 	}
 	return result, nil
+}
+
+// BindColumnPredicate shares task relation support and input limits across
+// entry, exit and pipeline transition conditions.
+func BindColumnPredicate(c *metadata.Catalog, object string, raw json.RawMessage) (*Predicate, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil || len(list) > 100 {
+		return nil, records.ErrInvalid
+	}
+	return bindPredicate(c, object, "", list, object == "Task")
 }
 
 func CompileColumns(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (ColumnPlan, error) {

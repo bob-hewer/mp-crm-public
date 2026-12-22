@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -203,12 +204,23 @@ func TestPresentationManualBoardRights(t *testing.T) {
 
 func TestPresentationManualBoardPipeline(t *testing.T) {
 	ctx := t.Context()
-	r, _, p := recordFixture(t, pipelineFiles(pipelineDeal))
+	const rule = `"from":"new","to":"work","conditions":[{"field":"amount","op":"gt","value":5}],"automations":[{"key":"notify","phase":"after"}]`
+	f := columnWorkflowFixture(t, strings.Replace(pipelineDeal, `"from":"new","to":"work"`, rule, 1))
+	f.publish("notify", notifyDeal)
+	r, p := f.RecordRepository, f.admin
+	checkRuns := func(count int) {
+		t.Helper()
+		if runs, err := r.WorkflowRuns(ctx, p, "notify", "", 10); err != nil || len(runs.Items) != count {
+			t.Fatal(runs, err)
+		}
+	}
 	first := fCreate(t, r, p, "Deal", map[string]any{"name": "First"})
 	second := fCreate(t, r, p, "Deal", map[string]any{"name": "Second"})
 	ref := records.Ref{Object: "Deal", ID: first.ID}
 	body := `{"object":"Deal","groupBy":"stage","id":"` + first.ID + `","version":1,"value":"work","position":{"boardVersion":1,"modelRevision":"` + r.snapshot().Digest() + `","values":{"amount":10}`
+	viewMove(t, r, p, "kanban", strings.Replace(body, `"amount":10`, `"amount":5`, 1)+`}}`, "blocked", records.ErrInvalid)
 	viewMove(t, r, p, "kanban", body+`,"before":"`+second.ID+`"}}`, "outside", records.ErrVersionConflict)
+	checkRuns(0)
 	history, err := r.Pipeline(ctx, p, ref, 0)
 	if err != nil || history.Stage != "new" || len(history.History) != 1 {
 		t.Fatal("failed position must roll back entry, effects and visits", history, err)
@@ -225,6 +237,7 @@ func TestPresentationManualBoardPipeline(t *testing.T) {
 	if err != nil || history.Stage != "work" || len(history.History) != 2 || history.Version != 2 {
 		t.Fatal("reorder must not apply the transition twice", history, err)
 	}
+	checkRuns(1)
 }
 
 func TestPresentationManualTaskCompletion(t *testing.T) {

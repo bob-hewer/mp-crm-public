@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -456,4 +457,73 @@ func TestKanbanTaskOutcomeAutomations(t *testing.T) {
 	}
 	check(2)
 	f.drain()
+}
+
+func TestPipelineTransitionProcesses(t *testing.T) {
+	ctx := t.Context()
+	spec := strings.NewReplacer(
+		`"kind":"normal"`, `"kind":"normal","exitAutomations":[{"key":"notify","phase":"after"}]`,
+		`"kind":"failure"`, `"kind":"failure","entryAutomations":[{"key":"notify","phase":"after"}]`,
+		`"from":"work","to":"lost"`, `"from":"work","to":"lost","conditions":[{"field":"amount","op":"eq","value":10}],"automations":[{"key":"prepare","phase":"before"},{"key":"notify","phase":"after"}]`,
+		`"from":"new","to":"lost"`, `"from":"new","to":"lost","hooks":["legacy"]`,
+	).Replace(pipelineDeal)
+	f := columnWorkflowFixture(t, spec)
+	prepare := f.publish("prepare", prepareDeal)
+	if err := f.DeleteWorkflow(ctx, f.admin, "prepare", prepare.Revision, prepare.Published); !errors.Is(err, records.ErrInUse) {
+		t.Fatal("removed process bound to a transition", err)
+	}
+	f.publish("notify", notifyDeal)
+	f.publish("legacy", notifyDeal)
+	check := func(want ...string) {
+		t.Helper()
+		runs, err := f.WorkflowRuns(ctx, f.admin, "", "", 10)
+		if err != nil || len(runs.Items) != len(want) {
+			t.Fatal(want, runs, err)
+		}
+		var got []string
+		for _, run := range runs.Items {
+			got = append(got, run.Process)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatal(want, got)
+		}
+	}
+	for i, policy := range []records.KanbanCapabilities{{}, {EntryAutomations: true, ExitAutomations: true}} {
+		db := &Service{sessionPool: f.pool}
+		db.ConfigureKanban(policy)
+		r := db.Records(f.snapshot)
+		row := fCreate(t, r, f.admin, "Deal", map[string]any{"name": "Order"})
+		ref := records.Ref{Object: "Deal", ID: row.ID}
+		cmd := pipelines.Command{Version: 1, ModelRevision: f.snapshot().Digest(), To: "work", Values: map[string]any{"amount": 1}}
+		if _, err := r.Transition(ctx, f.admin, ref, cmd, false); err != nil {
+			t.Fatal(err)
+		}
+		cmd.Version, cmd.To, cmd.Values = 2, "lost", map[string]any{"reason": "refused"}
+		if preview, err := r.Transition(ctx, f.admin, ref, cmd, true); err != nil || preview.Values["amount"] != int64(10) {
+			t.Fatal(preview, err)
+		}
+		if _, err := r.Update(ctx, f.admin, "Deal", row.ID, records.Change{Version: 2, Values: map[string]any{"amount": 2}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Transition(ctx, f.admin, ref, cmd, false); !errors.Is(err, records.ErrVersionConflict) {
+			t.Fatal("stale transition", err)
+		}
+		if i == 0 {
+			check()
+		} else {
+			check("notify")
+		}
+		cmd.Version = 3
+		if saved, err := r.Transition(ctx, f.admin, ref, cmd, false); err != nil || saved.Values["amount"] != int64(10) || saved.Version != 4 {
+			t.Fatal(saved, err)
+		}
+	}
+	check("notify", "notify")
+	last := fCreate(t, f.RecordRepository, f.admin, "Deal", map[string]any{"name": "Direct"})
+	cmd := pipelines.Command{Version: 1, ModelRevision: f.snapshot().Digest(), To: "lost"}
+	if saved, err := f.Transition(ctx, f.admin, records.Ref{Object: "Deal", ID: last.ID}, cmd, false); err != nil || saved.Values["amount"] != nil || saved.Values["reason"] != "unqualified" {
+		t.Fatal(saved, err)
+	}
+	check("legacy", "notify", "notify", "notify")
 }
