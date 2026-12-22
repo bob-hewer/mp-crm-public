@@ -5,12 +5,14 @@ import { RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { useBoardSourceGuard } from './BoardSettings'
 import { useBuilderLabels } from './BuilderFields'
 import type { PipelineColumn } from './Boards'
-import { manager, objectValue, receipt, review, setting, sourceFor, type Definition, type Publication } from './builder-model'
+import { manager, objectValue, setting, sourceFor, type Definition, type Publication } from './builder-model'
+import { previewColumn, publishColumn, type ColumnPublication } from './column-publication'
 import { ColumnTransitions } from './ColumnTransitions'
 import { catalogWrite } from './catalog-updates'
 import { PipelineDialog, useLimits, type Selection } from './PipelineDialog'
@@ -130,17 +132,12 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
         body.catalogOptions = { [catalogId]: options }
         body.objects[object] = { ...draft, fields: { ...draft.fields, [graph.field]: { ...field, settings } } }
       }
-      const result = review.parse(await request(path + '/preview', { method: 'POST', csrfToken, body }))
-      if (result.revision !== revision || !result.objects.some(item => item.key === object)) throw new RecordRequestError(409)
-      return { body, candidate: result.candidate }
+      return previewColumn(csrfToken, object, body)
     },
   })
   const publish = useMutation({
     ...quiet, mutationKey: catalogWrite('options'),
-    mutationFn: async (reviewed: NonNullable<typeof preview.data>) => {
-      const result = receipt.parse(await request(path, { method: 'POST', csrfToken, body: reviewed.body }))
-      if (result.revision !== reviewed.candidate) throw new RecordRequestError(409)
-    },
+    mutationFn: (reviewed: ColumnPublication) => publishColumn(csrfToken, revision, reviewed),
     onSuccess: () => {
       if (side && current) inserted?.(current.key)
       close()
@@ -160,8 +157,18 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
   const needsRoute = side && current && current.key !== start && !amended.transitions.some(edge => edge.to === current.key)
   const selectedEdge = route && amended.transitions.find(edge => edge.from === stage && edge.to === route.to)
   const unlimited = t('noLimit')
+  const actions = <>
+    {stage && <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />}
+    {stale || publish.isError ? <ButtonControl label={t('reload')} appearance={primary}
+      onClick={() => { close(); refresh() }} /> : preview.data ? <>
+      <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={busy} onClick={() => preview.reset()} />
+      <ButtonControl label={b('publish')} appearance={primary} disabled={busy}
+        onClick={() => { if (preview.data) publish.mutate(preview.data) }} />
+    </> : <ButtonControl label={b('preview')} appearance={primary} disabled={busy || !valid || !!issue || !changed}
+      onClick={() => preview.mutate()} />}
+  </>
   const editor = <>
-    <h2 className="font-semibold">{title}</h2>
+    {!stage && <h2 className="font-semibold">{title}</h2>}
     {route ? <>
       {preview.data && <h3 className="font-semibold">{b('review')}</h3>}
       {selectedEdge && <p>{name(selectedEdge.from)} → {name(selectedEdge.to)} · {i18n._(
@@ -203,21 +210,9 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
     </>}
     {error && <Alert dark={dark} tone="error"
       title={error instanceof RecordRequestError && error.code === 'PIPELINE_CAPACITY' ? t('capacity') : problem(error)} />}
-    <footer className="flex flex-wrap justify-end gap-2">
-      {stage && <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={busy} onClick={close} />}
-      {stale || publish.isError ? <ButtonControl label={t('reload')} appearance={primary}
-        onClick={() => { close(); refresh() }} /> : preview.data ? <>
-        <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={busy} onClick={() => preview.reset()} />
-        <ButtonControl label={b('publish')} appearance={primary} disabled={busy}
-          onClick={() => { if (preview.data) publish.mutate(preview.data) }} />
-      </> : <ButtonControl label={b('preview')} appearance={primary} disabled={busy || !valid || !!issue || !changed}
-        onClick={() => preview.mutate()} />}
-    </footer>
+    {!stage && <footer className="flex flex-wrap justify-end gap-2">{actions}</footer>}
   </>
   if (!stage) return <section className="grid min-w-0 grid-cols-1 gap-2.5">{editor}</section>
-  return <Modal open onClose={() => { if (!busy) close() }} title={title}>
-    <FieldSet usage="admin" locale={i18n.locale}>
-      <div className="grid max-h-[85dvh] w-[30rem] max-w-full grid-cols-1 gap-3 overflow-auto p-3">{editor}</div>
-    </FieldSet>
-  </Modal>
+  return <SettingsDialog dark={dark} title={title} onClose={close} dirty={dirty || draft !== definition} busy={busy}
+    actions={actions}>{editor}</SettingsDialog>
 }

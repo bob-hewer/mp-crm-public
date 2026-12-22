@@ -60,7 +60,7 @@ The [record writer](../../mp-backend/internal/postgres/kanban_conditions.go) own
 
 | Source | Owner and identity | Editing contract |
 | --- | --- | --- |
-| Single-select field | `settings.kanbanColumns` on the object, unique by `field` and option `key` | The administrator publishes the [complete object](../../mp-frontend/src/workspace/column-publication.ts) at the observed metadata revision after preview. Edits to an option can accompany that publication. Other fields using the catalog keep their own conditions. |
+| Single-select field | `settings.kanbanColumns` on the object, unique by `field` and option `key` | After preview the administrator [publishes](../../mp-frontend/src/workspace/column-publication.ts) the complete authored object or the factory object’s editable override at the observed revision. Option edits require separate catalog rights and can accompany that publication. Other fields using the catalog keep their own conditions. |
 | [Pipeline](GO_PIPELINES.md) | The selected graph’s stage | Use the existing `entry` and `exit` properties. The pipeline owns its stage field exclusively. |
 | [Named task column](GO_TASKS.md#task-board-columns) | A TaskStage record, keyed by its ID | Administrator-only `columnRules` on browser create, versioned update and single-record read. Conditions bind to Task fields. The [store](../../mp-backend/internal/postgres/task_column_rules.go) shares the stage transaction and permanent deletion. It belongs to full installation backups. Configuration-only exchanges exclude system records. |
 

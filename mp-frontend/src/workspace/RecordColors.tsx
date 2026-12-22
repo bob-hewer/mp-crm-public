@@ -5,13 +5,12 @@ import { RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ColorPicker, type CatalogColor } from '../ui/ColorIconField'
 import { colorAccent } from '../ui/catalog-colors'
-import { FieldSet } from '../ui/field-presentation'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { buttonPalettes, type Tone } from '../ui/order-theme'
 import { ToneRow } from '../ui/TonePicker'
 import { Choice } from './BuilderFields'
 import { ColumnOption, type OptionEdit } from './ColumnOption'
-import { publishColumn, type ColumnPublication } from './column-publication'
+import { invalidateColumnQueries, publishColumn, type ColumnPublication } from './column-publication'
 import type { Lane } from './board-model'
 import { catalogWrite } from './catalog-updates'
 import { colorPlan, enumColors, type ColorSettings, type ColorView } from './record-colors'
@@ -93,11 +92,7 @@ export function useColumnColors({ dark, csrfToken, schema }: Screen, fieldKey?: 
         change.inserted?.()
         setEdit(undefined)
       }
-      return Promise.all([
-        client.invalidateQueries({ queryKey: ['crm', 'builder'], refetchType: 'none' }),
-        client.invalidateQueries({ queryKey: ['crm', 'schema', subject] }),
-        client.invalidateQueries({ queryKey: ['crm', 'catalog', subject] }),
-      ])
+      return invalidateColumnQueries(client, subject)
     },
   })
   const keys = useMemo(() => new Set(list?.options.map(item => typeof item === 'string' ? item : objectValue(item).key)), [list])
@@ -144,6 +139,7 @@ export function ColorControls({ dark, schema, views, initial, stage, change, clo
   if (stage) enums.unshift('stage')
   const [field, chooseField] = useState(initial?.mode === 'field' ? initial.field : enums[0])
   const [rules, chooseRules] = useState(initial?.mode === 'rules' ? initial.rules : [])
+  const dirty = useDialogChanges(mode, field, rules)
   const available = useMemo(() => views.filter(view => view.filter && !colorPlan(schema, [view],
     { mode: 'rules', rules: [{ view: view.id, tone: defaultTone }] }).invalid), [schema, views])
   const choices = available.map(view => view.id)
@@ -180,7 +176,7 @@ export function ColorControls({ dark, schema, views, initial, stage, change, clo
   const modes = ['none']
   if (enums.length || mode === 'field') modes.push('field')
   if (choices.length || mode === 'rules') modes.push('rules')
-  return <>
+  const controls = <>
     <div className="grid min-w-0 grid-cols-1 items-start gap-2.5 @lg:grid-cols-2">
       <Choice dark={dark} label={t(close ? 'rowColor' : 'cardColor')} items={modes}
         value={mode} display={key => t('color.' + key)}
@@ -214,22 +210,16 @@ export function ColorControls({ dark, schema, views, initial, stage, change, clo
       <ButtonControl label={t('addRule')} appearance={dialogSecondary(dark)} disabled={!first || rules.length >= 16}
         onClick={() => { if (first) setRules([...rules, { view: first, tone: defaultTone }]) }} />
     </>}
-    {close && <footer className="flex flex-wrap justify-end gap-2">
+  </>
+  if (!close) return controls
+  return <SettingsDialog title={t('tableColors')} dark={dark} dirty={dirty} onClose={close} onSave={save}
+    saveDisabled={missing} actions={<>
       <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} onClick={close} />
       <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={missing} onClick={save} />
-    </footer>}
-  </>
+    </>}>{controls}</SettingsDialog>
 }
 
 export function RecordColors({ dark, schema, views, settings, close, apply }: Props) {
-  const { t } = useLabels(dark)
-  return <Modal open onClose={close} title={t('tableColors')}>
-    <FieldSet usage="admin">
-      <div className="grid max-h-[90dvh] w-[min(34rem,94vw)] max-w-full grid-cols-1 gap-3 overflow-auto p-3">
-        <h2 className="font-semibold">{t('tableColors')}</h2>
-        <ColorControls dark={dark} schema={schema} views={views} initial={settings.tableColors}
-          close={close} change={tableColors => apply({ tableColors })} />
-      </div>
-    </FieldSet>
-  </Modal>
+  return <ColorControls dark={dark} schema={schema} views={views} initial={settings.tableColors}
+    close={close} change={tableColors => apply({ tableColors })} />
 }

@@ -291,7 +291,7 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   const related = useRelatedFields(schema, selected)
   const image = useRecordImage(schema, true)
   const groupBy = grouping ?? (setup?.custom ? 'stage' : 'status')
-  const routes = useFieldTransitions(props, groupBy === 'status' && !setup?.loading ? groupBy : '')
+  const routes = useFieldTransitions(props, setup?.loading ? '' : groupBy)
   const { shown: extra, projection: cardFields } = boardCardFields(related.schema, groupBy, selected)
   // The backlog belongs to the list, but its records have no board.
   const freeSchema = taskFieldSchema(related.schema, taskFieldContext(scope))
@@ -461,6 +461,7 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
     if (hidden.has(lane.id)) return
     columns.push({
       id: lane.id, label: lane.label, heading: lane.label, ...laneAppearance(lane), records: lane.records,
+      actions: lane.value !== null && lane.active && !busy && <ColumnMenu dark={dark} label={lane.label} commands={routes.menu(lane.value)} />,
       quickEntry: entry(lane.id, lane.initial),
     })
   })

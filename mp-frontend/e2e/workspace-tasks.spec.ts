@@ -678,24 +678,37 @@ test('status transitions use only the factory Task override and preserve unrelat
     revision, items: [{ object: 'Task', navigation: true, actions }],
   } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: { ...schema, revision,
-    kanban: { manage: true, transitions: true, entryConditions: false, exitConditions: false } } }))
+    kanban: { manage: true, transitions: true, entryRequired: true, entryConditions: false, exitConditions: false } } }))
   await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/admin/metadata', route => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { revision, objects: [item], relationTargets: [], fieldTypes: [] } })
   })
+  let rules = true
   await page.route('**/api/web/admin/metadata/preview', route => {
     expect(route.request().postDataJSON()).toEqual({ revision, objects: {
-      Task: { fields, settings: { ...settings, kanbanColumns: [{ field: 'status', key: 'open', disabledTargets: ['completed'] }] } },
+      Task: { fields, settings: { ...settings, kanbanColumns: [{ field: 'status', key: 'open', ...rules ? { required: ['name'] } : { disabledTargets: ['completed'] } }] } },
     } })
     return route.fulfill({ json: { revision, candidate, objects: [item] } })
   })
   await page.goto('/crm/tasks/inbox')
   await page.getByRole('tab', { name: 'Boards', exact: true }).click()
   await page.getByRole('button', { name: /Column settings · open/i }).click()
+  await page.getByRole('menuitem', { name: 'Column settings' }).click()
+  const settingsDialog = page.getByRole('dialog', { name: 'Column settings' })
+  await expect(settingsDialog.getByRole('textbox', { name: 'Column name' })).toHaveCount(0)
+  await settingsDialog.getByRole('combobox', { name: 'Required on entry' }).click()
+  await page.getByRole('option', { name: /^name$/i }).click()
+  await page.keyboard.press('Escape')
+  await settingsDialog.getByRole('button', { name: 'Preview' }).click()
+  await expect(settingsDialog.getByRole('button', { name: 'Publish' })).toBeVisible()
+  await settingsDialog.getByRole('button', { name: 'Cancel' }).click()
+  rules = false
+  await page.getByRole('button', { name: /Column settings · open/i }).click()
   await page.getByRole('menuitem', { name: 'Allowed transitions' }).hover()
   await page.getByRole('menuitemcheckbox', { name: /completed/i }).click()
   const dialog = page.getByRole('dialog', { name: 'Allowed transitions' })
+  await page.keyboard.press('Escape')
   await dialog.getByRole('button', { name: 'Preview' }).click()
   await expect(dialog.getByRole('button', { name: 'Publish' })).toBeVisible()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -5713,12 +5726,14 @@ test('a named task board remembers card order, creation, hidden columns and disp
 test('task limits use the board version, survive a rejected edit and disappear after access loss', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const { board, open, close, dialog, revoke } = await configureTaskBoard(page)
-  let attempts = 0
+  const attempts: string[] = []
   await page.route('**/api/web/records/TaskBoard/' + board.id, route => {
     const request = route.request()
     expect(request.method()).toBe('PATCH')
     expect(request.postDataJSON()).toEqual({ version: 3, values: { wipLimit: null, wipLimitPerAssignee: 2 } })
-    if (!attempts++) return route.fulfill({ status: 409, json: { error: 'CONFLICT' } })
+    attempts.push(request.headers()['idempotency-key'])
+    if (attempts.length === 1) return route.abort('failed')
+    if (attempts.length === 2) return route.fulfill({ status: 409, json: { error: 'CONFLICT' } })
     board.version++
     Object.assign(board.values, request.postDataJSON().values)
     return route.fulfill({ json: board })
@@ -5731,13 +5746,23 @@ test('task limits use the board version, survive a rejected edit and disappear a
     await expect(total).toHaveValue('8')
     await expect(personal).toHaveValue('4')
     await total.fill('0')
-    await expect(apply).toBeDisabled()
+    await expect(total).toHaveAttribute('inputmode', 'numeric')
+    const error = dialog.getByText(/Enter a whole number/)
+    await expect(error).toHaveCount(0)
+    await apply.click()
+    await expect(error).toBeVisible()
     await total.fill('')
     await personal.fill('2')
     await apply.click()
     await page.getByRole('button', { name: 'Confirm', exact: true }).click()
   }
   await change()
+  await expect.poll(() => attempts.length).toBe(1)
+  await apply.click()
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect.poll(() => attempts.length).toBe(2)
+  expect(attempts[0]).toBeTruthy()
+  expect(attempts[1]).toBe(attempts[0])
   await expect(dialog.getByText(/The data has changed/)).toBeVisible()
   expect(board.version).toBe(3)
   await page.reload()
@@ -5812,6 +5837,7 @@ test('an editable shared task board keeps the server filter after a concurrent e
   await expect(apply).toBeDisabled()
   await expect.poll(() => reads.at(-1)).toEqual(updated)
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Yes' }).click()
   await settings.getByRole('button', { name: 'View filter' }).click()
   await expect(input).toHaveValue(updated.value)
   await input.fill('Final')
@@ -5841,13 +5867,15 @@ test('task column conditions reopen a parent and a single subtask on another boa
     attributes: [{ key: name + (multiple ? 'Ids' : 'Id'), role: 'id', kind: multiple ? 'json' : 'uuid', sortable: false,
       operators: ['has', 'isNull'] }],
   })
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
   let manager = true
-  let rules: object = {}
+  let rules: object = { required: ['name'] }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
     items: ['Task', 'TaskBoard', 'TaskList', 'TaskStage'].map(object => ({ object, serviceOnly: true, navigation: false, actions: object === 'TaskList' ? ['read'] : actions })),
   } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
-    ...schema, kanban: { manage: manager, entryConditions: true, exitConditions: false }, fields: {
+    ...schema, kanban: { manage: manager, entryRequired: true, entryConditions: true, exitConditions: false }, fields: {
       ...schema.fields, name: { ...schema.fields.name, attributes: [{ ...schema.fields.name.attributes[0], operators: ['eq'] }] },
       board: link('board', 'TaskBoard'), stage: link('stage', 'TaskStage'),
       parentTask: link('parentTask', 'Task'), subtasks: link('subtasks', 'Task', true),
@@ -5873,11 +5901,13 @@ test('task column conditions reopen a parent and a single subtask on another boa
       return route.fulfill({ json: { items } })
     })
   }
-  await page.route('**/api/web/records/TaskStage/' + previous, route => {
+  await page.route('**/api/web/records/TaskStage/' + previous, async route => {
     expect(manager).toBe(true)
     if (route.request().method() === 'PATCH') {
       const body = route.request().postDataJSON()
       expect(body.version).toBe(stages[0].version)
+      expect(body.columnRules).not.toHaveProperty('required')
+      await pending
       rules = body.columnRules
       stages[0].version++
     }
@@ -5901,6 +5931,9 @@ test('task column conditions reopen a parent and a single subtask on another boa
   await choose('Check task', 'Parent task')
   await filter.getByRole('combobox', { name: 'Value', exact: true }).fill('Release')
   await apply.click()
+  await expect(filter).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Column settings' })).toBeVisible()
   await add.click()
   await choose('Check task', 'No matching subtask')
   await choose('Field', 'Board')
@@ -5910,6 +5943,10 @@ test('task column conditions reopen a parent and a single subtask on another boa
   await choose('Value', 'Proof')
   await apply.click()
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(add).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Column settings' })).toBeVisible()
+  release()
   await expect.poll(() => rules).toEqual({ entry: [
     { op: 'exists', field: 'parentTask', args: [{ field: 'name', op: 'eq', value: 'Release' }] },
     { op: 'not', args: [{ op: 'exists', field: 'subtasks', args: [{ op: 'and', args: [

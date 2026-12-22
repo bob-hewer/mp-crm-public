@@ -64,18 +64,22 @@ export function ViewFilter({ source, busy, required, close, ...screen }: Props &
   const { dark, csrfToken, schema } = screen
   const { t, primary, problem } = useLabels(dark)
   const [opened] = useState(source)
+  const [draft, edit] = useState<{ filter?: object }>()
   const stale = source.id !== opened.id || source.version !== opened.version || source.builtin !== opened.builtin || source.taskBoard !== opened.taskBoard
   const save = useFilterWrite(schema.object, csrfToken)
   const disabled = busy || stale || save.isPending
   function apply(filter?: object) {
     if (!disabled && (filter || !required)) save.mutate({ source: opened, filter }, { onSuccess: close })
   }
-  return <SettingsDialog wide dark={dark} title={t('viewFilter')} onClose={close} busy={save.isPending}>
+  return <SettingsDialog wide dark={dark} title={t('viewFilter')} onClose={close} busy={save.isPending} dirty={!!draft}
+    onSave={stale ? undefined : () => apply(draft?.filter)} saveDisabled={disabled || !draft?.filter}>
     <p className="text-sm text-muted">{t('viewFilterHint')}</p>
     {stale ? <Alert tone="warning" dark={dark} title={t('conflict')} /> :
       save.isError && <Alert tone="error" dark={dark} title={problem(save.error)} />}
-    <FilterPanel {...screen} value={opened.filter} onApply={apply} onClose={close}
+    <FilterPanel {...screen} value={opened.filter} onApply={apply} onClose={close} readOnly={save.isPending || stale}
+      onEdit={(_, filter) => edit({ filter })}
       actions={filter => <SettingsDialogActions>
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={save.isPending} onClick={close} />
         {!required && <ButtonControl label={t('clear')} appearance={dialogSecondary(dark)} disabled={disabled}
           onClick={() => apply()} />}
         <ButtonControl label={t('apply')} appearance={{ ...primary, size: 'md' }} disabled={disabled || !filter}

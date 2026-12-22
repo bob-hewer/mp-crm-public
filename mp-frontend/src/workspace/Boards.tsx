@@ -327,7 +327,7 @@ function Columns(props: Props & {
       if (editor.canAppend && !editor.pipelineBound && !editor.pending) commands.push(...insertColumnCommands(b, side =>
         editor.open({ ...option, side, inserted: key => inserted(side, key) })))
     }
-    if (!pipeline && stage !== null && group.active) commands.push(...routes.menu(stage))
+    if (!pipeline && stage !== null && group.active) commands.push(...routes.menu(stage, props.colorEditor?.keys.has(stage)))
     return {
       id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,
       quickEntry: preset && props.quickEntry?.(preset),

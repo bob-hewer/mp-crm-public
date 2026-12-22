@@ -6,15 +6,15 @@ import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import type { ActionMenuEntry } from '../ui/ActionMenu'
 import { ColorIconField } from '../ui/ColorIconField'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
-import { Modal } from '../ui/Modal'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { insertColumnCommands, useBoardLabels } from './Boards'
 import type { ColumnSide } from './board-model'
-import { canConfigureColumns, ColumnConditions, columnRules, type ColumnRules } from './ColumnRules'
+import { canEditColumnRules, ColumnConditions, columnRules, type ColumnRules } from './ColumnRules'
 import { ColumnTransitions, toggleTarget } from './ColumnTransitions'
 import { Choice, TextEntry } from './BuilderFields'
 import { quiet, schemaQuery, useSubject, type Screen } from './runtime'
 import { options, type CatalogItem } from './schema'
-import { editableTaskField, type TaskChange } from './task-model'
+import { editableTaskField, useTaskCommandKey, type TaskChange } from './task-model'
 import { insertionRanks, taskOrder } from './task-order'
 import { usePageRights } from './page-rights'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
@@ -91,8 +91,8 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, scope, w
       row.ruleStates?.outcome?.visible !== false ? statuses.find(status => status.key === row.values.outcome)?.color : undefined,
   }]))
   const context = taskFieldContext(scope, id)
-  const configure = canConfigureColumns(schema) && !!(schema.kanban?.entryRequired || schema.kanban?.exitRequired ||
-    schema.kanban?.entryConditions || schema.kanban?.exitConditions || schema.kanban?.entryAutomations || schema.kanban?.exitAutomations)
+  const configure = canEditColumnRules(schema)
+  const keyFor = useTaskCommandKey()
   const stage = draft?.row
   const rules = useTaskColumnRules(schema, current, configure ? stage : undefined)
   const ready = !configure || !stage || rules.isSuccess
@@ -104,20 +104,22 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, scope, w
         await request(path + '/' + id + '?version=' + version, { method: 'DELETE', csrfToken })
       } else if ('disabledTargets' in operation) {
         const { row, disabledTargets } = operation
+        const body = { version: row.version, values: {}, columnRules: { disabledTargets } }
         const saved = recordRow.parse(await request(path + '/' + row.id, {
-          method: 'PATCH', csrfToken, idempotencyKey: crypto.randomUUID(),
-          body: { version: row.version, values: {}, columnRules: { disabledTargets } },
+          method: 'PATCH', csrfToken, idempotencyKey: keyFor({ id: row.id, body }), body,
         }))
         if (saved.id !== row.id || saved.version <= row.version) throw new RecordRequestError(409)
       } else if ('edit' in operation) {
-        const { row, name, outcome, color, key, insertion, rules } = operation.edit
-        const columnRules = configure && rules ? {
-          ...schema.kanban?.entryRequired && { required: rules.required ?? [] },
-          ...schema.kanban?.exitRequired && { exitRequired: rules.exitRequired ?? [] },
-          ...schema.kanban?.entryConditions && { entry: rules.entry ?? [] },
-          ...schema.kanban?.exitConditions && { exit: rules.exit ?? [] },
-          ...schema.kanban?.entryAutomations && { entryAutomations: rules.entryAutomations ?? [] },
-          ...schema.kanban?.exitAutomations && { exitAutomations: rules.exitAutomations ?? [] },
+        const { row, name, outcome, color, key, insertion, rules: edited } = operation.edit
+        // Omission preserves inaccessible rules. An explicit empty list clears a rule.
+        const changed = (field: keyof ColumnRules) => JSON.stringify(edited?.[field] ?? []) !== JSON.stringify(rules.data?.[field] ?? [])
+        const columnRules = configure && edited ? {
+          ...schema.kanban?.entryRequired && changed('required') && { required: edited.required ?? [] },
+          ...schema.kanban?.exitRequired && changed('exitRequired') && { exitRequired: edited.exitRequired ?? [] },
+          ...schema.kanban?.entryConditions && changed('entry') && { entry: edited.entry ?? [] },
+          ...schema.kanban?.exitConditions && changed('exit') && { exit: edited.exit ?? [] },
+          ...schema.kanban?.entryAutomations && changed('entryAutomations') && { entryAutomations: edited.entryAutomations ?? [] },
+          ...schema.kanban?.exitAutomations && changed('exitAutomations') && { exitAutomations: edited.exitAutomations ?? [] },
         } : undefined
         const values = { name: name.trim(), ...(!row || stageOutcome(row) !== outcome) && { outcome },
           ...color && color !== row?.values.color && { color } }
@@ -217,15 +219,20 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, scope, w
     draft?.row?.ruleStates?.color?.visible !== false && draft?.row?.ruleStates?.color?.editable !== false
   const message = error && <Alert dark={dark} tone="error" title={error instanceof RecordRequestError &&
     error.issues.some(issue => issue.code === 'task_stage') ? b('columnInUse') : problem(error)} />
+  const dirty = !!draft && (draft.name !== (stage?.values.name ?? '') || draft.outcome !== (stage ? stageOutcome(stage) : 'open') ||
+    !!draft.rules || !!draft.color)
+  const disabled = !ready || busy || !draft?.name.trim()
+  function save() {
+    if (draft && !disabled) change.mutate({ edit: draft })
+  }
   const controls = <>
     {append && <ButtonControl label={createLabel} appearance={action} leading={<IconPlus />} disabled={busy} onClick={() => start(append)} />}
     {!draft && message}
-    {draft && <Modal title={title} open onClose={() => { if (!busy) setDraft(undefined) }}>
-      <form className="grid max-h-[90dvh] w-96 max-w-full gap-3 overflow-y-auto p-3" onSubmit={event => {
-        event.preventDefault()
-        if (event.currentTarget === event.target && ready && !busy && draft.name.trim()) change.mutate({ edit: draft })
-      }}>
-        <h2 className="font-semibold">{title}</h2>
+    {draft && <SettingsDialog title={title} dark={dark} onClose={() => setDraft(undefined)} dirty={dirty} busy={busy}
+      onSubmit={save} onSave={save} saveDisabled={disabled} actions={<>
+        <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={busy} onClick={() => setDraft(undefined)} />
+        <ButtonControl label={t('apply')} appearance={primary} type="submit" disabled={disabled} />
+      </>}>
         {!custom && <p className="text-sm text-muted">{b('firstColumn')}</p>}
         <div className="flex items-end gap-2">
           {colorAllowed && <ColorIconField only="color" marker="dot" label={b('columnColor')} dark={dark} disabled={busy}
@@ -240,14 +247,9 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, scope, w
         {draft.occupied && <p className="text-sm text-muted">{b('columnInUse')}</p>}
         {configure && ready && <ColumnConditions schema={taskFieldSchema(schema, context)} taskList={context.listId}
           dark={dark} csrfToken={csrfToken} value={draft.rules ?? rules.data ?? {}}
-          change={rules => setDraft({ ...draft, rules, key: crypto.randomUUID() })} />}
+          change={rules => { if (!busy) setDraft({ ...draft, rules, key: crypto.randomUUID() }) }} />}
         {message}
-        <footer className="flex justify-end gap-2">
-          <ButtonControl label={t('cancel')} appearance={dialogSecondary(dark)} disabled={busy} onClick={() => setDraft(undefined)} />
-          <ButtonControl label={t('apply')} appearance={primary} type="submit" disabled={!ready || busy || !draft.name.trim()} />
-        </footer>
-      </form>
-    </Modal>}
+    </SettingsDialog>}
     {removing && <MessageDialog open dark={dark} tone="error" title={b('confirmDeleteColumn')}
       description={rows.length === 1 ? b('lastColumn') : choices.get(removing.id)?.label}
       onClose={() => { if (!busy) ask(undefined) }} cancelLabel={t('cancel')}

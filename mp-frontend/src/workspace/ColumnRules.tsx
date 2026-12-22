@@ -14,9 +14,13 @@ export const columnRules = z.object({
 export type ColumnRules = z.infer<typeof columnRules>
 
 export function canConfigureColumns(schema: Schema) {
+  return canEditColumnRules(schema) || !!(schema.kanban?.manage && schema.kanban.transitions)
+}
+
+export function canEditColumnRules(schema: Schema) {
   const policy = schema.kanban
   return !!policy?.manage && !!(policy.entryRequired || policy.exitRequired ||
-    policy.entryConditions || policy.exitConditions || policy.entryAutomations || policy.exitAutomations || policy.transitions)
+    policy.entryConditions || policy.exitConditions || policy.entryAutomations || policy.exitAutomations)
 }
 
 export function ColumnConditions({ dark, csrfToken, schema, taskList, value, change, names }: {

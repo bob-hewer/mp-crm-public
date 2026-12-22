@@ -454,6 +454,12 @@ it.each(['Apply', 'Clear'])('updates the base filter separately from the active 
   if (filter) {
     await userEvent.clear(input)
     await userEvent.type(input, filter.value)
+    await userEvent.keyboard('{Escape}{Escape}')
+    expect(input).toBeVisible()
+    await userEvent.click(form.getByRole('button', { name: /^Close$/ }))
+    expect(await screen.findByRole('dialog', { name: 'Save changes?' })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    expect(input).toHaveValue(filter.value)
   }
   const updated = { ...named, version: 2, filter }
   calls.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json({ ...data, items: [updated, smart] }))

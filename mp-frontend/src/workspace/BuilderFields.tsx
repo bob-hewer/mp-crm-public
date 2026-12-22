@@ -30,11 +30,11 @@ export function useBuilderLabels(dark: boolean) {
 
 type Entry = { dark: boolean; label: string; value: string; change: (value: string) => void; disabled?: boolean }
 
-export function TextEntry({ value, change, required = true, ...props }: Entry & {
-  issue?: string; description?: string; required?: boolean
+export function TextEntry({ value, change, required = true, inputMode, ...props }: Entry & {
+  issue?: string; description?: string; required?: boolean; inputMode?: 'numeric'
 }) {
   return <CrmField {...props} standalone widthUnits="full" fieldType="text" required={required}>
-    {control => <InputControl {...control} value={value} onValueChange={change} />}
+    {control => <InputControl {...control} inputMode={inputMode} value={value} onValueChange={change} />}
   </CrmField>
 }
 

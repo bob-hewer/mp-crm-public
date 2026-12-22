@@ -284,8 +284,7 @@ func (t *recordTx) visibleViews(object string, items []records.SavedView) ([]rec
 
 // The browser owns the display format. Keep view references out of opaque
 // preference documents when crossing scopes. Only color rules may refer to
-// other definitions. Private task boards cannot be copied to another owner
-// and may keep personal predicates until publication.
+// other definitions. Publishing and delivering a copy both require shared predicates.
 func (t *recordTx) checkViewDisplay(object string, spec records.ViewSpec) error {
 	if len(spec.Display) == 0 {
 		return nil

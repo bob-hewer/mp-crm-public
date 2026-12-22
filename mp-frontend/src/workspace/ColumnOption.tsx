@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { RecordRequestError } from '../records'
-import { ButtonControl } from '../ui/ActionControls'
+import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { ColorIconField } from '../ui/ColorIconField'
 import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
 import { optionKey } from '../ui/catalog-model'
@@ -71,7 +71,7 @@ export function ColumnOption({ dark, schema, csrfToken, field, catalogId, list, 
     cancelLabel={t('cancel')} onSubmit={preview.data ? undefined : submit} onSave={rules ? undefined : submit} saveDisabled={disabled}
     actions={stale ? <ButtonControl label={t('reload')} appearance={primary} onClick={reload} /> :
       preview.data ? <>
-        <ButtonControl label={t('back')} appearance={{ ...primary, variant: 'ghost' }} disabled={busy} onClick={() => preview.reset()} />
+        <ButtonControl label={t('back')} appearance={dialogSecondary(dark)} disabled={busy} onClick={() => preview.reset()} />
         <ButtonControl label={i18n._('builder.publish')} appearance={primary} disabled={disabled} onClick={submit} />
       </> : <ButtonControl type="submit" label={rules ? i18n._('builder.preview') : t('apply')} appearance={primary} disabled={disabled} />}>
     {preview.data && <h3 className="font-semibold">{i18n._('builder.review')}</h3>}

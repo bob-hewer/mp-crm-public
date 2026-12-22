@@ -935,6 +935,7 @@ test('row views open their own record filter in Configure and cancel without cha
     const value = editor.getByRole('combobox', { name: 'Value', exact: true })
     await value.fill('Unsaved')
     await editor.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Save changes?' }).getByRole('button', { name: 'No' }).click()
     await expect(open).toHaveAttribute('aria-pressed', 'false')
     await open.click()
     await expect(value).toHaveValue('')

@@ -24,7 +24,7 @@ import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen
 import type { FieldInfo, Schema } from './schema'
 import {
   busyBookingTask, canPlanTaskField, compatibleStage, editableTaskField, keepTaskInBacklog, listAssignees,
-  planTaskChange, taskBranch, TaskBranchLimit, taskDraft, taskName, refreshTaskViews, taskPlan, taskSections,
+  planTaskChange, taskBranch, TaskBranchLimit, taskDraft, taskName, refreshTaskViews, taskPlan, taskSections, useTaskCommandKey,
   type TaskChange, type TaskDraft, type TaskEdit, type TaskObject,
 } from './task-model'
 
@@ -286,12 +286,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   if (visible && list.data && edit.initial?.listId === listId) visible.values.listName = list.data.values.name
   if (visible && board.data && board.data.id === destination) visible.values.boardName = board.data.values.name
   const root = 'records/' + edit.object
-  const requestKey = useRef<{ body: string; key: string }>(undefined)
-  function key(body: object) {
-    const encoded = JSON.stringify(body)
-    if (requestKey.current?.body !== encoded) requestKey.current = { body: encoded, key: crypto.randomUUID() }
-    return requestKey.current.key
-  }
+  const key = useTaskCommandKey()
   // Focusing the row is local. The first edit and any controls that need
   // candidate permissions share one server draft, including a fast cancel.
   const opening = useRef<Promise<TaskDraft> | undefined>(undefined)

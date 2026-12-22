@@ -125,7 +125,7 @@ type FilterProps = Screen & {
 
 type PanelProps = FilterProps & {
   footer?: HTMLElement | null; active?: Preset[]; readOnly?: boolean
-  initialDraft?: ReturnType<typeof group>; onEdit?: (draft: ReturnType<typeof group>) => void
+  initialDraft?: ReturnType<typeof group>; onEdit?: (draft: ReturnType<typeof group>, ready?: object) => void
   tools?: (filter?: object) => ReactNode
   actions?: (filter?: object) => ReactNode
 }
@@ -197,19 +197,21 @@ function FilterEditor({ dark, csrfToken, taskColumn, value, active = [], onApply
   const quick = active.filter(item => !excluded.includes(item.id))
   // The editor always has one group at its root. A standalone predicate
   // keeps its compact wire format until a connective is needed.
-  const standalone = !root.taskMatch && root.op === 'and' && root.args.length === 1 && root.args[0].kind !== 'group' &&
-    !(value && 'op' in value && value.op === 'and')
-  const result = encode(standalone ? root.args[0] : root)
+  function prepare(draft: typeof root) {
+    const standalone = !draft.taskMatch && draft.op === 'and' && draft.args.length === 1 && draft.args[0].kind !== 'group' &&
+      !(value && 'op' in value && value.op === 'and')
+    const result = encode(standalone ? draft.args[0] : draft)
+    const incomplete = !!draft.args.length && !result
+    const query = combineFilter(result, quick, baseFilter)
+    const overLimit = query && !fits(query)
+    const ready = !overLimit && !incomplete ? combineFilter(result, quick) : undefined
+    return { result, overLimit, ready }
+  }
+  const { result, overLimit, ready } = prepare(root)
   function editRoot(next: typeof root) {
-    onEdit?.(next)
+    onEdit?.(next, prepare(next).ready)
     setRoot(next)
   }
-  const emptyGroup = !root.args.length
-  const incomplete = !emptyGroup && !result
-  const combined = combineFilter(result, quick)
-  const query = combineFilter(result, quick, baseFilter)
-  const overLimit = query && !fits(query)
-  const ready = !overLimit && !incomplete ? combined : undefined
   const { t: fieldText } = useInputLabels(locale)
   const { timeZone } = useContext(PreferencesContext)
   const catalog = useExpressionCatalog(hasFormula(root), 'sql')
@@ -414,7 +416,7 @@ function FilterEditor({ dark, csrfToken, taskColumn, value, active = [], onApply
           if (next.kind === 'group') editRoot(next)
         })}
       </ControlDisabledContext.Provider>
-      {!first && emptyGroup && t('noFields')}
+      {!first && !root.args.length && t('noFields')}
     </div>
     {overLimit && <Alert tone="error" dark={dark} title={f('limit')} />}
     {footer ? createPortal(buttons, footer) : buttons}

@@ -1,10 +1,21 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { z } from 'zod'
 import { beginWrite } from '../record-writes'
 import {
   getRecordFields, issue, queryCardTasks, RecordRequestError, recordRow, request, taskPage, type RecordRow, type RecordValues, type Rebooking,
 } from '../records'
 import { fieldVisible, type Schema } from './schema'
+
+// Keep the same receipt key when retrying a command after a lost response.
+export function useTaskCommandKey() {
+  const previous = useRef<{ body: string; key: string }>(undefined)
+  return (body: object) => {
+    const encoded = JSON.stringify(body)
+    if (previous.current?.body !== encoded) previous.current = { body: encoded, key: crypto.randomUUID() }
+    return previous.current.key
+  }
+}
 
 export const taskObjects = ['TaskFolder', 'TaskList', 'TaskBoard', 'TaskType'] as const
 export const taskModuleObjects = new Set<string>(['Task', ...taskObjects, 'TaskStage',

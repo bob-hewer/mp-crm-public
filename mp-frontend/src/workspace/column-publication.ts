@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, type QueryClient } from '@tanstack/react-query'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { manager, objectValue, receipt, review, setting, sourceFor, withSetting, type Definition, type Publication } from './builder-model'
@@ -24,6 +24,21 @@ function withRules(definition: Definition, field: string, key: string, rules: Co
   if (Object.keys(column).length > 2) columns[index < 0 ? columns.length : index] = column
   else if (index >= 0) columns.splice(index, 1)
   return { ...definition, settings: withSetting(definition.settings ?? {}, 'kanbanColumns', columns.length ? columns : undefined) }
+}
+
+export function invalidateColumnQueries(client: QueryClient, subject?: string) {
+  // Avoid fetching the old revision while refreshing model consumers.
+  return Promise.all([
+    client.invalidateQueries({ queryKey: ['crm', 'builder'], refetchType: 'none' }),
+    client.invalidateQueries({ queryKey: ['crm', 'schema', subject] }),
+    client.invalidateQueries({ queryKey: ['crm', 'catalog', subject] }),
+  ])
+}
+
+export async function previewColumn(csrfToken: string, object: string, body: Publication) {
+  const result = review.parse(await request('admin/metadata/preview', { method: 'POST', csrfToken, body }))
+  if (result.revision !== body.revision || !result.objects.some(item => item.key === object)) throw new RecordRequestError(409)
+  return { body, candidate: result.candidate }
 }
 
 export async function publishColumn(csrfToken: string, revision: string, { body, candidate }: ColumnPublication) {
@@ -62,9 +77,7 @@ export function useColumnPublication({ schema, csrfToken, field, catalogId, enab
       const body: Publication = { revision, objects: {
         [object]: withRules(source.data.definition, field, key, rules),
       }, catalogOptions }
-      const result = review.parse(await request('admin/metadata/preview', { method: 'POST', csrfToken, body }))
-      if (result.revision !== revision || !result.objects.some(item => item.key === object)) throw new RecordRequestError(409)
-      return { body, candidate: result.candidate }
+      return previewColumn(csrfToken, object, body)
     },
   })
   function configured(key: string) {
