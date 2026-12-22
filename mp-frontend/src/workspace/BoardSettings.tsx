@@ -25,6 +25,7 @@ type Props = {
   grouping?: ReactNode
   fields: ReactNode
   source?: ReactNode
+  viewFilter?: ReactNode
   creation: string[]
   order: boolean
   colorViews?: ColorView[]
@@ -153,6 +154,7 @@ export function BoardSettings(props: Props) {
       initial={options.boardColors} change={boardColors => updateSettings({ boardColors })} />
     {!!props.displayError && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(props.displayError)} />}
     <SourceGuard value={report}>{props.source}</SourceGuard>
+    {props.viewFilter}
     {!props.grouping && fields}
     {!!groups.length && <VisibleLanes {...props} />}
   </SettingsDialog>

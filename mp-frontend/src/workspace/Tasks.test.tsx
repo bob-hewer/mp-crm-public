@@ -1361,3 +1361,33 @@ it('offers only eligible roles and checks the chosen booking before confirming t
     booking: { id: booking, version: 2 }, performer: { id: second, version: 7 },
   } }] }]))
 })
+
+it('uses the shared task board filter on its first read and blocks an unavailable weekly filter', async () => {
+  const { wrapper, fetch } = setup()
+  const filter = { field: 'name', op: 'eq', value: 'Prepare notes' }
+  const reads: { groupBy?: string; filter?: unknown }[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('records/Task/views')) return Response.json({ ...emptyViews,
+      unavailable: ['task:week:mine'],
+      items: [{ id: first, name: 'Board', version: 2, editable: false, scope: 'shared',
+        taskBoard: 'task:boards:mine', display: { mode: 'board' }, filter }] })
+    if (url.endsWith('actions')) return Response.json({ items: [] })
+    if (url.endsWith('records/Task/schema')) return Response.json({ ...descriptor, fields: {
+      ...descriptor.fields, deadline: field('deadline', 'datetime'),
+    } })
+    if (url.endsWith('tasks/query')) {
+      reads.push(JSON.parse(String(init.body)))
+      return Response.json({ items: [task] })
+    }
+    throw Error(url)
+  })
+  const catalog = [{ object: 'Task', navigation: false, actions: ['read'] }]
+  render(<Tasks {...props} catalog={catalog} scope="mine" open={vi.fn()} />, { wrapper })
+  await screen.findByText('Prepare notes')
+  await click('Boards', 'tab')
+  await waitFor(() => expect(reads.at(-1)).toMatchObject({ scope: 'mine', groupBy: 'status', filter }))
+  await click('Week', 'tab')
+  await screen.findByText(/The view filter is unavailable/)
+  expect(reads.filter(read => read.groupBy).map(read => read.filter)).toEqual([filter])
+  expect(reads[0].filter).toBeUndefined()
+})
