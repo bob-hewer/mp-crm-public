@@ -79,10 +79,14 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		if err != nil {
 			return err
 		}
-		if _, err := t.applyDefaults(g); err != nil {
+		if err := t.authorizePreviewRows(g); err != nil {
 			return err
 		}
-		if err := t.authorizePreviewRows(g); err != nil {
+		g, err = t.taskPlacements(g)
+		if err != nil {
+			return err
+		}
+		if _, err := t.applyDefaults(g); err != nil {
 			return err
 		}
 		if _, err := t.displayPlan(root.Object, relatedFields); err != nil {
@@ -150,12 +154,21 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			return err
 		}
 		issues = append(issues, details...)
+		inputs := t.ruleInputs(g)
 		if len(issues) == 0 && len(t.dynamic) > 0 {
 			prior, err := plan.captureRules()
 			if err != nil {
 				return err
 			}
-			err = t.ruleInputs(g).validateRules(prior, chosen)
+			err = inputs.validateRules(prior, chosen)
+			details := records.ValidationIssues(err)
+			if err != nil && len(details) == 0 {
+				return err
+			}
+			issues = append(issues, details...)
+		}
+		if len(issues) == 0 {
+			err = plan.previewColumns(inputs)
 			details := records.ValidationIssues(err)
 			if err != nil && len(details) == 0 {
 				return err

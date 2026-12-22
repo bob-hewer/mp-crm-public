@@ -66,13 +66,11 @@ func (r *RecordRepository) ValidateEdits(ctx context.Context, p iam.Principal, r
 // them back. A successful preview cannot reserve a unique value.
 func (plan *recordGraph) checkProposedGraph(graph *records.Graph) error {
 	t := plan.t
-	if _, err := t.applyDefaults(graph); err != nil {
-		return err
-	}
 	if err := t.authorizePreviewRows(graph); err != nil {
 		return err
 	}
-	if err := plan.planGraphNodes(graph); err != nil {
+	graph, err := plan.planGraphNodes(graph)
+	if err != nil {
 		return err
 	}
 	chosen := map[records.Ref]map[string]bool{}
@@ -114,7 +112,11 @@ func (plan *recordGraph) checkProposedGraph(graph *records.Graph) error {
 	if err != nil {
 		return err
 	}
-	return t.ruleInputs(graph).validateRules(prior, nil)
+	in := t.ruleInputs(graph)
+	if err := in.validateRules(prior, nil); err != nil {
+		return err
+	}
+	return plan.previewColumns(in)
 }
 
 // Only an explicit membership delta on a saved task may edit this inverse.

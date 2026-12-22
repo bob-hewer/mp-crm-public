@@ -1144,6 +1144,74 @@ test('ordinary column changes are shared across boards and respect revision conf
   }
 })
 
+test('an ordinary column publishes entry on the field and keeps the disabled exit for another tab', async ({ page }) => {
+  await savedTab(page, 'My board')
+  const board = { mode: 'board', groupBy: 'phase' }
+  const tabs = { board, [savedId]: board }
+  await page.route('**/api/web/workspace', route => route.fulfill({ json: {
+    workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: true,
+    personal: { revision: 1, values: { 'recordViews.Deal': { tabs } } },
+  } }))
+  const exit = [{ field: 'name', op: 'eq', value: 'Past' }]
+  const optionSource = { kind: 'catalog', catalogId: id }
+  let definition: Definition = { fields: { phase: { type: 'enum', settings: { optionSource } } },
+    settings: { kanbanColumns: [{ field: 'phase', key: 'new', exit }] } }
+  let model = revision
+  let preview = ''
+  const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
+    properties: [{ path: '/settings/kanbanColumns', editable: true }] }
+  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
+    version: 1, format: 'mpcrm.configuration', objects: { Deal: definition }, records: [],
+  } }))
+  await page.route('**/api/web/admin/metadata**', route => {
+    const req = route.request()
+    if (req.method() === 'GET') return route.fulfill({ json: {
+      revision: model, objects: [item], relationTargets: [], fieldTypes: [],
+      optionCatalogs: { [id]: { key: 'phases', name: 'Phases', options: choices } },
+    } })
+    if (req.url().endsWith('/preview')) {
+      preview = req.postData()!
+      expect(req.postDataJSON()).toEqual({ revision, objects: { Deal: { ...definition, settings: {
+        kanbanColumns: [{ field: 'phase', key: 'new', exit, entry: [{ field: 'name', op: 'eq', value: 'Ready' }] }],
+      } } } })
+      return route.fulfill({ json: { revision, candidate, objects: [item] } })
+    }
+    expect(req.postData()).toBe(preview)
+    definition = req.postDataJSON().objects.Deal
+    model = candidate
+    return route.fulfill({ json: { revision: model } })
+  })
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: model, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', titleField: 'name', revision: model, maxHops: 2,
+    kanban: { entryConditions: true, exitConditions: model === candidate, manage: true },
+    fields: { ...fields, phase: { ...fields.phase, update: true, settings: { label: 'Stage', optionSource, options: choices } } },
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
+    scope: { ...scope, revision: model }, columns: route.request().postDataJSON().columns.map(() => ({ items: [], total: 0 })),
+  } }))
+  const open = async (tab: string) => {
+    await page.getByRole('tab', { name: tab, exact: true }).click()
+    await page.getByRole('button', { name: 'Column settings · New' }).click()
+    await page.getByRole('menuitem', { name: 'Column settings' }).click()
+    await expect(page.getByText('Entry conditions')).toBeVisible()
+  }
+  await page.goto('/crm/Deal')
+  await open('Kanban')
+  await expect(page.getByText('Exit conditions')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Add condition' }).click()
+  const filter = page.getByRole('dialog', { name: 'Filter', exact: true })
+  await filter.getByRole('combobox', { name: 'Value', exact: true }).fill('Ready')
+  await filter.getByRole('button', { name: 'Apply', exact: true }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.reload()
+  await open('My board')
+  await expect(page.getByText('Exit conditions')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Edit condition' })).toHaveCount(2)
+})
+
 test('ordinary Kanban tabs remember their own single-select grouping beside a fixed pipeline', async ({ page }) => {
   await readOnlyPipeline(page)
   await savedTab(page, 'My board')
@@ -1853,6 +1921,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
   const primary = { ...stages[0], key: 'main', label: initial === 'published' ? 'Sales' : '' }
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: modelRevision, maxHops: 2, pipelines: [primary],
+    kanban: { entryConditions: true, exitConditions: false, manage: true },
   } }))
   const preset = { id, scope: 'shared', name: 'Current deals', version: 1, editable: false,
     filter: { field: 'name', op: 'eq', value: 'Acme' } }
@@ -1886,7 +1955,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published') {
       value === row.values.phase ? { items: [row], total: 1 } : { items: [], total: 0 }),
   } }))
   const graph = { field: 'phase', wip: 8,
-    stages: [{ key: 'new', kind: 'start' }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
+    stages: [{ key: 'new', kind: 'start', exit: [{ field: 'name', op: 'eq', value: 'Legacy exit' }] }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
     transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }] }
   const source = { settings: { label: 'Deals', pipeline: graph }, fields: { phase: { type: 'enum',
     settings: { optionSource: phase.settings.optionSource } } } }
@@ -2040,6 +2109,9 @@ test('the pipeline column menu opens its stage directly and publishes its catalo
     await expect(command.locator('svg')).toHaveCount(1)
     await command.click()
     await expect(page.getByRole('textbox', { name: 'Stage name' })).toHaveValue('New')
+    await expect(page.getByText('Entry conditions')).toBeVisible()
+    await expect(page.getByText('Exit conditions')).toHaveCount(0)
+    await expect(page.getByText('Legacy exit')).toHaveCount(0)
     await page.getByRole('button', { name: 'Choose color' }).click()
   }
   await open()

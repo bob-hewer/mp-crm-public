@@ -32,6 +32,7 @@ type RelationAccess struct {
 }
 
 type Row struct {
+	ColumnRules       *ColumnRules              `json:"columnRules,omitempty"`
 	BookingRestricted bool                      `json:"bookingRestricted,omitempty"`
 	RelatedValues     map[string]any            `json:"relatedValues,omitempty"`
 	Avatar            *fieldtypes.ImageVariant  `json:"avatar,omitempty"`
@@ -65,6 +66,7 @@ type Rebooking struct {
 }
 
 type Change struct {
+	ColumnRules          *ColumnRules          `json:",omitempty"`
 	Rebook               *Rebooking            `json:",omitempty"`
 	BookingBacklog       bool                  `json:",omitempty"`
 	AssignmentResolution *AssignmentResolution `json:",omitempty"`

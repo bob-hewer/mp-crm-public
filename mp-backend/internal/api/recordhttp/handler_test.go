@@ -119,7 +119,7 @@ func TestRecordRoutesAndStrictCommands(t *testing.T) {
 	for _, body := range []string{`{"values":{},"id":null}`, `{"values":{},"version":1}`, `{"values":{"name":"x","name":"y"}}`, `{"values":{},"related":[{"object":"Thing","id":4,"values":{}}]}`} {
 		req := httptest.NewRequest("POST", "/records/Invoice", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		if _, err := readChange(httptest.NewRecorder(), req, Route{Object: "Invoice"}); !errors.Is(err, records.ErrInvalid) {
+		if _, err := readChange(httptest.NewRecorder(), req, Route{Object: "Invoice"}, false); !errors.Is(err, records.ErrInvalid) {
 			t.Errorf("accepted %s: %v", body, err)
 		}
 	}
@@ -135,7 +135,7 @@ func TestRecordRoutesAndStrictCommands(t *testing.T) {
 		body := `{"version":1,"values":{},"assignmentResolution":` + tc.resolution + `}`
 		req := httptest.NewRequest("PATCH", "/records/"+tc.object+"/"+records.NewID(), strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		if _, err := readChange(httptest.NewRecorder(), req, Route{Object: tc.object}); !errors.Is(err, records.ErrInvalid) {
+		if _, err := readChange(httptest.NewRecorder(), req, Route{Object: tc.object}, false); !errors.Is(err, records.ErrInvalid) {
 			t.Errorf("accepted %s on %s: %v", body, tc.object, err)
 		}
 	}
