@@ -1,0 +1,249 @@
+import { expect, type Page } from '@playwright/test'
+
+const options = /^(View options|Настройки представления)$/
+const configure = /^(Configure|Настроить)$/
+const viewFilter = /^(View filter|Фильтр записей)$/
+const close = /^(Close|Закрыть)$/
+const searchBar = (tab: Page) => tab.getByRole('group', { name: /^(Filters and search|Фильтры и поиск)$/ })
+
+export async function checkRecordBoard(page: Page, marker: string) {
+  const auth = await page.request.get('/api/web/iam/auth')
+  expect(auth.status()).toBe(200)
+  const headers = { origin: new URL(page.url()).origin, 'x-csrf-token': (await auth.json()).csrfToken }
+  const metadata = '/api/web/admin/metadata'
+  const { revision } = await (await page.request.get(metadata)).json()
+  const published = await page.request.post(metadata, { headers, data: { revision, objects: { Estimate: {
+    fields: {
+      name: { type: 'short_text', settings: { label: 'Estimate name' } },
+      phase: { type: 'enum', settings: { label: 'Phase', options: ['draft', 'ready'] } },
+      points: { type: 'integer', settings: { label: 'Points' } },
+    },
+  } } } })
+  expect(published.status()).toBe(200)
+  const path = '/api/web/records/Estimate'
+  async function createEstimate(caption: string, points: number) {
+    const row = await page.request.post(path, { headers, data: { values: { name: caption + ' ' + marker, points, phase: 'draft' } } })
+    expect(row.status()).toBe(201)
+  }
+  await createEstimate('Team Copy', 7)
+  await createEstimate('Team Design', 11)
+  await createEstimate('Other Copy', 19)
+  // The filtered lane still spans two pages. The client cannot sum the loaded prefix.
+  for (let i = 0; i < 30; i++) await createEstimate('Team sample ' + i, 1)
+  await page.goto('/crm/Estimate')
+  await page.getByRole('button', { name: options }).click()
+  const add = /^(Add|Добавить)$/
+  await page.getByRole('menuitem', { name: add }).hover()
+  await page.getByRole('menuitem', { name: /^(Kanban|Канбан)$/ }).click()
+  const create = page.getByRole('dialog', { name: /^(Create a Kanban board|Создать канбан)$/ })
+  await create.getByRole('textbox', { name: /^(View name|Название представления)$/ }).fill('Estimates')
+  await create.getByRole('combobox', { name: /^(Group by|Группировка)$/ }).click()
+  await page.getByRole('option', { name: 'Phase', exact: true }).click()
+  const newBoard = page.waitForResponse(r => r.url().endsWith(path + '/views') && r.request().method() === 'POST')
+  await create.getByRole('button', { name: add }).click()
+  const board = await newBoard
+  expect(board.status()).toBe(201)
+  const viewPath = path + '/views/' + (await board.json()).id
+  const draft = page.getByRole('region', { name: 'draft', exact: true })
+  const header = draft.locator('header')
+  await expect(header.getByText('33', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: options }).click()
+  await page.getByRole('menuitem', { name: configure }).click()
+  const settings = page.getByRole('dialog', { name: configure })
+  await settings.getByRole('combobox', { name: /^(Column total|Итог по столбцу)$/ }).click()
+  await page.getByRole('option', { name: 'Points', exact: true }).click()
+  await settings.getByRole('button', { name: close }).click()
+  await expect(header.getByText('67', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: options }).click()
+  await page.getByRole('menuitem', { name: configure }).click()
+  await settings.getByRole('button', { name: viewFilter }).click()
+  const dialog = page.getByRole('dialog', { name: viewFilter })
+  await dialog.getByRole('combobox', { name: /^(Field|Поле)$/ }).click()
+  await page.getByRole('option', { name: 'Estimate name', exact: true }).click()
+  await dialog.getByRole('combobox', { name: /^(Condition|Условие)$/ }).click()
+  await page.getByRole('option', { name: /^(Contains|Содержит)$/ }).click()
+  await dialog.getByRole('combobox', { name: /^(Value|Значение)$/ }).fill('Team')
+  const save = page.waitForResponse(r => r.url().endsWith(viewPath) && r.request().method() === 'PUT')
+  await dialog.getByRole('button', { name: /^(Apply|Применить)$/ }).click()
+  const view = await save
+  expect(view.status()).toBe(200)
+  expect((await view.json()).filter).toMatchObject({ field: 'name', op: 'contains', value: 'Team' })
+  await settings.getByRole('button', { name: close }).click()
+  const selection = async (count: number, sum: number) => {
+    await expect(header.getByText(String(count), { exact: true })).toBeVisible()
+    await expect(header.getByText(String(sum), { exact: true })).toBeVisible()
+    await expect(draft).not.toContainText('Other Copy')
+  }
+  await selection(32, 48)
+  const bar = searchBar(page)
+  await bar.getByRole('button', { name: /^(Search|Поиск)$/ }).click()
+  const search = bar.getByRole('textbox')
+  await search.fill('Copy')
+  await selection(1, 7)
+  await search.fill('')
+  await selection(32, 48)
+  await page.reload()
+  await selection(32, 48)
+  const next = page.waitForResponse(r => r.url().endsWith('/api/web/presentation/kanban') &&
+    r.request().postDataJSON().columns.some((column: { cursor?: string }) => !!column.cursor))
+  await draft.getByRole('article').first().hover()
+  await page.mouse.wheel(0, 8000)
+  const response = await next
+  expect(response.status()).toBe(200)
+  const [column] = (await response.json()).columns
+  expect(column.total).toBe(32)
+  expect(column.items).toHaveLength(2)
+  await expect(draft.getByRole('button', { name: column.items[0].values.name, exact: true })).toBeVisible()
+  await selection(32, 48)
+}
+
+// Both sessions belong to the disposable installation.
+export async function checkKanban(page: Page, peer: Page, marker: string, csrfToken: string) {
+  const headers = { origin: new URL(page.url()).origin, 'x-csrf-token': csrfToken }
+  const list = await page.request.post('/api/web/records/TaskList', {
+    headers, data: { values: { name: 'board-' + marker, private: false } },
+  })
+  expect(list.status()).toBe(201)
+  const listId: string = (await list.json()).id
+  const lane = (tab: Page, name: string) => tab.getByRole('region', { name, exact: true })
+  const users = [page, peer]
+  await Promise.all(users.map(async tab => {
+    await tab.goto('/crm/tasks/' + listId)
+    await tab.getByRole('tab', { name: /^(Boards|Доски)$/ }).click()
+    await expect(lane(tab, 'В работе'), tab === page ? 'Owner board' : 'Reader board').toBeVisible()
+  }))
+  const title = 'Review ' + marker
+  const entry = lane(page, 'Новый').getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })
+  await expect(lane(peer, 'Новый').getByRole('textbox', { name: /^(Add task|Добавить задачу)$/ })).toHaveCount(0)
+  await entry.fill(title)
+  await lane(page, 'Новый').getByRole('button', { name: /^(Tomorrow|Завтра)$/ }).click()
+  const quick = page.waitForResponse('**/records/Task/drafts/*/save')
+  await entry.press('Enter')
+  const response = await quick
+  expect(response.status()).toBe(201)
+  const task = await response.json()
+  const current = await lane(page, 'Новый').getAttribute('data-column')
+  expect(task.values).toMatchObject({ name: title, listId, stageId: current, status: 'open', allDay: true })
+  await expect(entry).toHaveValue('')
+  const card = (tab: Page, name: string) => lane(tab, name).getByRole('button', { name: title, exact: true })
+  for (const tab of users) await expect(card(tab, 'Новый')).toBeVisible()
+  const next = await lane(page, 'В работе').getAttribute('data-column')
+  const apply = page.waitForResponse('**/api/web/tasks/apply')
+  await card(page, 'Новый').dragTo(lane(page, 'В работе').locator('[data-items]'), { steps: 20 })
+  const moved = await apply
+  expect(moved.status()).toBe(200)
+  expect((await moved.json()).items).toMatchObject([{ id: task.id, values: { stageId: next, status: 'open' } }])
+  for (const tab of users) {
+    await expect(card(tab, 'В работе')).toBeVisible()
+    await expect(card(tab, 'Новый')).toHaveCount(0)
+    await tab.reload()
+    await expect(card(tab, 'В работе')).toBeVisible()
+  }
+  const hidden = (tab: Page) => lane(tab, 'Отменен')
+  const menu = page.getByRole('button', { name: options })
+  await menu.click()
+  await page.getByRole('menuitem', { name: configure }).click()
+  const settings = page.getByRole('dialog', { name: configure })
+  const saved = page.waitForResponse('**/api/web/workspace/preferences')
+  await settings.getByRole('checkbox', { name: 'Отменен', exact: true }).click()
+  expect((await saved).status()).toBe(200)
+  await settings.getByRole('button', { name: close }).click()
+  await expect(hidden(page)).toHaveCount(0)
+  await expect(hidden(peer)).toBeVisible()
+  await menu.click()
+  const shared = page.getByRole('menuitemcheckbox', { name: /^(Shared|Общая)$/ })
+  await expect(shared).toHaveAttribute('aria-checked', 'false')
+  const publish = page.waitForResponse(r => r.url().endsWith('/api/web/records/Task/views') && r.request().method() === 'POST')
+  await shared.click()
+  const view = await publish
+  expect(view.status()).toBe(201)
+  const board = await view.json()
+  expect(board).toMatchObject({ scope: 'shared', taskBoard: task.values.boardId, display: { mode: 'board' } })
+  await expect(hidden(peer)).toHaveCount(0)
+  await peer.reload()
+  await expect(card(peer, 'В работе')).toBeVisible()
+  await expect(hidden(peer)).toHaveCount(0)
+  const bar = searchBar(page)
+  await bar.getByRole('button', { name: /^(Search|Поиск)$/ }).click()
+  const input = bar.getByRole('textbox')
+  await input.fill('Missing')
+  await expect(card(page, 'В работе')).toHaveCount(0)
+  await expect(card(peer, 'В работе')).toBeVisible()
+  await input.fill('')
+  await expect(card(page, 'В работе')).toBeVisible()
+  await menu.click()
+  await expect(shared).toHaveAttribute('aria-checked', 'true')
+  const personal = page.waitForResponse(r => r.url().endsWith('/api/web/records/Task/views/' + board.id) && r.request().method() === 'PUT')
+  await shared.click()
+  const changed = await personal
+  expect(changed.status()).toBe(200)
+  expect(await changed.json()).toMatchObject({ id: board.id, scope: 'personal', display: board.display })
+  await expect(hidden(peer)).toBeVisible()
+  await page.reload()
+  await expect(card(page, 'В работе')).toBeVisible()
+  await expect(hidden(page)).toHaveCount(0)
+}
+
+// The route and the destination can both require the same field.
+export async function checkPipelineBoard(page: Page, marker: string) {
+  const auth = await page.request.get('/api/web/iam/auth')
+  expect(auth.status()).toBe(200)
+  const headers = { origin: new URL(page.url()).origin, 'x-csrf-token': (await auth.json()).csrfToken }
+  const metadata = '/api/web/admin/metadata'
+  const { revision } = await (await page.request.get(metadata)).json()
+  const published = await page.request.post(metadata, { headers, data: { revision, objects: { Bid: {
+    fields: {
+      phase: { type: 'enum', settings: { options: ['draft', 'won', 'lost'] } },
+      reason: { type: 'short_text', settings: { label: 'Reason' } },
+      decision: { type: 'short_text', settings: { label: 'Decision' } },
+    },
+    settings: { pipeline: {
+      label: 'Bids', field: 'phase',
+      stages: [{ key: 'draft', kind: 'start' }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure', required: ['reason'] }],
+      transitions: [{ from: 'draft', to: 'won' }, { from: 'draft', to: 'lost', required: ['reason', 'decision'] }],
+    } },
+  } } } })
+  expect(published.status()).toBe(200)
+  const path = '/api/web/records/Bid'
+  const name = 'Bid ' + marker
+  const create = await page.request.post(path, { headers, data: { values: { name } } })
+  expect(create.status()).toBe(201)
+  const { id, version } = await create.json()
+  await page.goto('/crm/Bid')
+  await page.getByRole('tab', { name: 'Bids', exact: true }).click()
+  await page.getByRole('button', { name: options }).click()
+  await expect(page.getByRole('menuitem', { name: configure })).toBeVisible()
+  await expect(page.getByRole('menuitemcheckbox', { name: /^(Shared|Общий)$/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  const origin = page.getByRole('region', { name: 'draft', exact: true })
+  const lost = page.getByRole('region', { name: 'lost', exact: true })
+  const card = origin.getByRole('button', { name, exact: true })
+  const drag = () => card.dragTo(lost.locator('[data-items]'), { steps: 20 })
+  const dialog = page.getByRole('dialog', { name: /^lost$/i })
+  await drag()
+  await expect(dialog.getByRole('textbox')).toHaveCount(2)
+  await dialog.getByRole('textbox', { name: /Reason/ }).fill('Discarded')
+  await dialog.getByRole('button', { name: /^(Cancel|Отмена)$/ }).click()
+  await expect(card).toBeVisible()
+  const result = await page.request.get(path + '/' + id + '/pipeline')
+  expect(await result.json()).toMatchObject({ version, stage: 'draft' })
+
+  await drag()
+  await dialog.getByRole('textbox', { name: /Reason/ }).fill('No stock')
+  await dialog.getByRole('textbox', { name: /Decision/ }).fill('Declined')
+  const preview = page.waitForResponse('**/records/Bid/' + id + '/transition-preview')
+  const saved = page.waitForResponse('**/records/Bid/' + id + '/transition')
+  await dialog.getByRole('button', { name: /^(Move|Перевести)$/ }).click()
+  const before = await preview
+  const after = await saved
+  expect(before.status()).toBe(200)
+  expect(after.status()).toBe(200)
+  const values = { reason: 'No stock', decision: 'Declined' }
+  expect(after.request().postDataJSON()).toMatchObject({ version, to: 'lost', values })
+  expect(after.request().postDataJSON()).toEqual(before.request().postDataJSON())
+  expect(await after.json()).toMatchObject({ id, version: version + 1, values: { ...values, phase: 'lost' } })
+  await expect(lost.getByRole('button', { name, exact: true })).toBeVisible()
+  await page.reload()
+  await expect(lost.getByRole('button', { name, exact: true })).toBeVisible()
+}
