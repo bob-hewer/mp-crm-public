@@ -520,3 +520,25 @@ func TestKanbanTaskUnlink(t *testing.T) {
 		t.Fatal("leaving the board must clear its explicit stage", got, err)
 	}
 }
+
+func TestKanbanImportPreviewSkipsPreparation(t *testing.T) {
+	ctx := t.Context()
+	f := columnWorkflowFixture(t, strings.Replace(orderColumns, `"key":"waiting"`, `"key":"waiting","entryAutomations":[{"key":"prepare","phase":"before"}]`, 1))
+	f.publish("prepare", prepareDeal)
+	cat := f.snapshot()
+	rows := []map[string]any{{"name": "Unpaid", "status": "waiting", "amount": 0}}
+	for _, skip := range []bool{false, true} {
+		_, preview, err := f.PrepareSheetImport(ctx, f.admin, "Deal", cat.Digest(), cat, skip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		issues, err := preview(ctx, rows)
+		if err != nil || len(issues) != 1 || errors.Is(issues[0], records.ErrInvalid) != skip {
+			t.Error("sheet preview", skip, issues, err)
+		}
+	}
+	page := [][]records.Node{{{Object: "Deal", ID: records.NewID(), Values: rows[0]}}}
+	if err := f.InspectImport(ctx, f.admin, cat.Digest(), cat, page, nil); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("configuration preview must skip preparation", err)
+	}
+}

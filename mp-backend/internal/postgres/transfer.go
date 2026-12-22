@@ -34,6 +34,7 @@ func (r *RecordRepository) InspectImport(ctx context.Context, p access.Principal
 		if candidate.Digest() != base {
 			t.recordModel = recordModelFor(candidate, t.kanban)
 		}
+		t.suppressWorkflows = true
 		for _, page := range pages {
 			var ids []string
 			for _, row := range page {

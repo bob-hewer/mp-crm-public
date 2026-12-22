@@ -548,3 +548,24 @@ func TestPipelineTransitionProcesses(t *testing.T) {
 	}
 	check("legacy", "notify", "notify", "notify")
 }
+func TestKanbanPreparedProjection(t *testing.T) {
+	ctx := t.Context()
+	columns := strings.NewReplacer(
+		`"fields":{`, `"fields":{"total":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"{amount} * 2"}}},"note":{"type":"short_text","settings":{"rules":{"visible":[{"field":"amount","op":"gt","value":5}]}}},`,
+		`"key":"waiting"`, `"key":"waiting","entryAutomations":[{"key":"prepare","phase":"before"}]`,
+	).Replace(orderColumns)
+	f := columnWorkflowFixture(t, columns)
+	f.publish("prepare", prepareDeal)
+	row := fCreate(t, f.RecordRepository, f.admin, "Deal", map[string]any{"name": "Order", "status": "new", "amount": 5})
+	edit := records.Node{Object: "Deal", ID: row.ID, Version: 1, Values: map[string]any{"status": "waiting"}}
+	for _, selected := range []map[records.Ref]map[string]any{nil, {records.Ref{Object: "Deal", ID: row.ID}: edit.Values}} {
+		check, err := f.ValidateEdits(ctx, f.admin, edit, nil, selected)
+		visible := check.RuleStates["note"].Visible
+		if err != nil || len(check.Preview) != 1 || check.Preview[0].Values["total"] != int64(20) || visible == nil || *visible {
+			t.Fatal("expected prepared amount in calculations and rules", check, err)
+		}
+	}
+	if got, err := f.Update(ctx, f.admin, "Deal", row.ID, records.Change{Version: 1, Values: edit.Values}); err != nil || got.Values["total"] != int64(20) {
+		t.Fatal("save", got, err)
+	}
+}

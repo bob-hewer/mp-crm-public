@@ -253,7 +253,7 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) (*records.Graph, erro
 	for _, node := range graph.Records() {
 		if node.IsDraft() && len(t.defaults[node.Ref().Object]) != 0 {
 			graph = graph.Clone()
-			if _, err := t.applyDefaults(graph); err != nil {
+			if g.generated, err = t.applyDefaults(graph); err != nil {
 				return nil, err
 			}
 			break

@@ -79,17 +79,27 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		if err != nil {
 			return err
 		}
+		issues, err = t.newGraph(g.Root().Ref()).previewDraft(g, selected, relatedFields)
+		return err
+	})
+	return issues, err
+}
+
+func (plan *recordGraph) previewDraft(g *records.Graph, selected map[records.Ref]map[string]any, relatedFields []string) ([]records.FieldError, error) {
+	t := plan.t
+	var issues []records.FieldError
+	err := func() error {
 		if err := t.authorizePreviewRows(g); err != nil {
 			return err
 		}
-		g, err = t.taskPlacements(g)
+		g, err := t.taskPlacements(g)
 		if err != nil {
 			return err
 		}
-		if _, err := t.applyDefaults(g); err != nil {
+		if plan.generated, err = t.applyDefaults(g); err != nil {
 			return err
 		}
-		if _, err := t.displayPlan(root.Object, relatedFields); err != nil {
+		if _, err := t.displayPlan(plan.root.Object, relatedFields); err != nil {
 			return err
 		}
 		for _, rec := range g.Records() {
@@ -107,11 +117,11 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 				}
 			}
 		}
-		plan := t.newGraph(g.Root().Ref())
 		g, err = plan.prepareColumns(g)
 		if err != nil {
 			return err
 		}
+		plan.preview = g
 		decoded := map[records.Ref]records.Input{}
 		chosen := map[records.Ref]map[string]bool{}
 		proposed := map[records.Ref]metadata.RowScopes{}
@@ -183,7 +193,7 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			issues = append(issues, details...)
 		}
 		return nil
-	})
+	}()
 	if err != nil {
 		return nil, err
 	}

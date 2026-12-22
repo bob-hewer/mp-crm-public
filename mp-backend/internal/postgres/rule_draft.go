@@ -60,86 +60,91 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 		if err != nil {
 			return err
 		}
-		in := t.ruleInputs(g)
-		var refs []records.Ref
-		for _, node := range g.Records() {
-			ref := node.Ref()
-			if len(generated[ref]) != 0 || len(t.previewFields[ref.Object]) != 0 || len(t.dynamic[ref.Object]) != 0 {
-				refs = append(refs, ref)
-			}
-		}
-		if err := in.load(refs); err != nil {
-			return err
-		}
-		out.RuleStates, err = in.states(g.Root().Ref())
-		if err != nil {
-			return err
-		}
-		for _, ref := range refs {
-			if ref != g.Root().Ref() && len(t.dynamic[ref.Object]) > 0 {
-				states, err := in.states(ref)
-				if err != nil {
-					return err
-				}
-				if len(states) > 0 {
-					out.RelatedRuleStates = append(out.RelatedRuleStates, records.NodeRuleStates{Object: ref.Object, ID: ref.ID, RuleStates: states})
-				}
-			}
-			result := records.DraftResult{Object: ref.Object, ID: ref.ID, Values: map[string]any{}}
-			for _, attr := range generated[ref] {
-				result.Values[attr] = in.values[ref][attr]
-			}
-			for _, key := range t.previewFields[ref.Object] {
-				if !t.cat.HasComputation(ref.Object, key) {
-					if v, ok := in.values[ref][key]; ok && in.available(ref, key, key) {
-						result.Values[key] = v
-					}
-					continue
-				}
-				value, err := in.draftComputed(ref, key)
-				switch {
-				case errors.Is(err, records.ErrForbidden), errors.Is(err, records.ErrNotFound):
-					continue
-				case errors.Is(err, records.ErrInvalid):
-					problem := records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "calculation_failed"}
-					if errors.Is(err, expressions.ErrDivisionByZero) {
-						problem.Code = "calculation_division_by_zero"
-					}
-					if errors.Is(err, expressions.ErrCalculationOverflow) {
-						problem.Code = "calculation_overflow"
-					}
-					if problem.Code != "calculation_failed" {
-						if rec, ok := g.Lookup(ref); ok {
-							var submitted []string
-							inputs := selected[ref]
-							if selected == nil {
-								inputs = rec.Assignments()
-							}
-							for attr := range inputs {
-								if input, ok := t.cat.RecordInputField(ref.Object, attr); ok {
-									submitted = append(submitted, input)
-								}
-							}
-							problem.CausedBy = t.calculationCauses(ref, key, in.masks[ref], rec.IsDraft(), submitted)
-						}
-					}
-					out.Issues = append(out.Issues, problem)
-				case err != nil:
-					return err
-				default:
-					maps.Copy(result.Values, value)
-				}
-			}
-			if len(result.Values) != 0 {
-				out.Preview = append(out.Preview, result)
-			}
-		}
-		return in.projectRelatedDraft(&out, relatedFields)
+		return t.projectDraft(g, generated, selected, relatedFields, &out)
 	})
 	if err != nil {
 		return records.DraftProjection{}, err
 	}
 	return out, nil
+}
+
+func (t *recordTx) projectDraft(g *records.Graph, generated map[records.Ref][]string, selected map[records.Ref]map[string]any, relatedFields []string, out *records.DraftProjection) error {
+	var err error
+	in := t.ruleInputs(g)
+	var refs []records.Ref
+	for _, node := range g.Records() {
+		ref := node.Ref()
+		if len(generated[ref]) != 0 || len(t.previewFields[ref.Object]) != 0 || len(t.dynamic[ref.Object]) != 0 {
+			refs = append(refs, ref)
+		}
+	}
+	if err := in.load(refs); err != nil {
+		return err
+	}
+	out.RuleStates, err = in.states(g.Root().Ref())
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if ref != g.Root().Ref() && len(t.dynamic[ref.Object]) > 0 {
+			states, err := in.states(ref)
+			if err != nil {
+				return err
+			}
+			if len(states) > 0 {
+				out.RelatedRuleStates = append(out.RelatedRuleStates, records.NodeRuleStates{Object: ref.Object, ID: ref.ID, RuleStates: states})
+			}
+		}
+		result := records.DraftResult{Object: ref.Object, ID: ref.ID, Values: map[string]any{}}
+		for _, attr := range generated[ref] {
+			result.Values[attr] = in.values[ref][attr]
+		}
+		for _, key := range t.previewFields[ref.Object] {
+			if !t.cat.HasComputation(ref.Object, key) {
+				if v, ok := in.values[ref][key]; ok && in.available(ref, key, key) {
+					result.Values[key] = v
+				}
+				continue
+			}
+			value, err := in.draftComputed(ref, key)
+			switch {
+			case errors.Is(err, records.ErrForbidden), errors.Is(err, records.ErrNotFound):
+				continue
+			case errors.Is(err, records.ErrInvalid):
+				problem := records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "calculation_failed"}
+				if errors.Is(err, expressions.ErrDivisionByZero) {
+					problem.Code = "calculation_division_by_zero"
+				}
+				if errors.Is(err, expressions.ErrCalculationOverflow) {
+					problem.Code = "calculation_overflow"
+				}
+				if problem.Code != "calculation_failed" {
+					if rec, ok := g.Lookup(ref); ok {
+						var submitted []string
+						inputs := selected[ref]
+						if selected == nil {
+							inputs = rec.Assignments()
+						}
+						for attr := range inputs {
+							if input, ok := t.cat.RecordInputField(ref.Object, attr); ok {
+								submitted = append(submitted, input)
+							}
+						}
+						problem.CausedBy = t.calculationCauses(ref, key, in.masks[ref], rec.IsDraft(), submitted)
+					}
+				}
+				out.Issues = append(out.Issues, problem)
+			case err != nil:
+				return err
+			default:
+				maps.Copy(result.Values, value)
+			}
+		}
+		if len(result.Values) != 0 {
+			out.Preview = append(out.Preview, result)
+		}
+	}
+	return in.projectRelatedDraft(out, relatedFields)
 }
 
 // Graph consumers address individual attributes. A saved node outside the

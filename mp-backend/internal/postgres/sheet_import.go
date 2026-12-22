@@ -57,6 +57,7 @@ func (r *RecordRepository) PrepareSheetImport(ctx context.Context, p access.Prin
 				return err
 			}
 			t.recordModel = model
+			t.suppressWorkflows = skip
 			for i, values := range rows {
 				if values == nil {
 					continue
