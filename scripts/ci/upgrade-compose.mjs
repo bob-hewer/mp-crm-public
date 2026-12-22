@@ -132,6 +132,12 @@ function checkMigratedSchema(schema) {
       'card_opening_migrated boolean',
       'workflow_action_store oid',
       'outgoing_action_store oid',
+      'task_column_rules_store regclass',
+    ],
+    'mpcrm_records.task_column_rules': [
+      'stage_id uuid',
+      'property text',
+      'value jsonb',
     ],
     'mpcrm_records.transfer_history': ['id uuid'],
     'mpcrm_records.comments': ['version bigint', 'status text'],

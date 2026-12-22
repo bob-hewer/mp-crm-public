@@ -52,7 +52,7 @@ The Go backend exposes the following capabilities through its APIs. The links de
 | [Queries](docs/architecture/QUERY_API_GO.md) | Select fields, filter, sort and page through records. Read related values, calculations, lookups and rollups. |
 | [Live records](docs/architecture/LIVE_UPDATES.md#live-pages) | Receive a saved card or a window of table rows over WebSocket. Change visible fields and rows on the same connection. |
 | [Access control](docs/architecture/ACL.md) | Assign roles, restrict rows and individual fields, and control access to protected values for users and integrations. |
-| [Views](docs/architecture/GO_PRESENTATION.md) | Request the data behind lists, boards and calendars, including grouped results and totals. |
+| [Views](docs/architecture/GO_PRESENTATION.md) | Request the data behind lists, boards and calendars, including grouped results and totals. Set [Kanban rules](docs/architecture/GO_PRESENTATION.md#column-conditions) for field values, pipeline stages and task columns. |
 | [Tasks](docs/architecture/GO_TASKS.md) and [planning](docs/architecture/GO_RESOURCES.md) | Organize work in lists and boards, assign tasks, define resource availability and schedule bookings. |
 | [Pipelines](docs/architecture/GO_PIPELINES.md) and [workflows](docs/architecture/GO_WORKFLOWS.md) | Define permitted stage transitions, publish a process and run it from an action or a trigger. |
 | [Collaboration](docs/architecture/GO_COLLABORATION.md) | Read and post comments, track updates and access [record history](docs/architecture/GO_HISTORY.md). |
@@ -71,9 +71,9 @@ The [workspace](docs/architecture/NAVIGATION.md) connects tables, cards, drafts,
 
 The [component catalog](mp-frontend/README.md#component-previews) provides interactive examples with local data. The object and policy editors cover a subset of the administration API.
 
-Use the [browser API](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) for client work and the [integration API](docs/architecture/GO_OPENAPI.md) for external systems. Check the [integration changes](CHANGELOG.md#breaking-changes-and-upgrade-notes) before updating clients that use tags, task descriptions or pipelines.
+Use the [browser API](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) for client work and the [integration API](docs/architecture/GO_OPENAPI.md) for external systems. Check the [alpha.3 integration changes](CHANGELOG.md#breaking-changes-and-upgrade-notes) before updating older clients that use tags, task descriptions or pipelines.
 
-The branch builds a full application image and a separate Linux backend preview. Use an isolated installation with test data. For [updates from alpha.3 or alpha.4](deploy/INSTALL.md#update-to-alpha5), back up the installation and file stores before the one-way migration. See the [roadmap](docs/ROADMAP.md) for planned capabilities.
+The branch builds a full application image and a separate Linux backend preview. Use an isolated installation with test data. For [updates from alpha.3 or alpha.4](deploy/INSTALL.md#update-to-alpha5), review the [alpha.5 release notes](CHANGELOG.md#010-alpha5) and back up the installation and file stores before the one-way migration. If you rely on [pipeline stage exit conditions](docs/OPERATIONS.md#kanban-and-saved-views), enable them before the first alpha.5 start. See the [roadmap](docs/ROADMAP.md) for planned capabilities.
 
 ## Quick start
 
