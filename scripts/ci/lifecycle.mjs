@@ -16,6 +16,8 @@ import { stageDeployment } from './deployment-files.mjs';
 import { root, run } from './check-environment.mjs';
 
 export function installation(directory, imageSettings) {
+  const data = join(directory, 'data');
+  assert.ok(!existsSync(data), 'Lifecycle tests require an empty installation');
   const project = 'mpcrm-ci-' + randomUUID();
   const probe = join(root, 'scripts/dev/go_install_probe.py');
   const port = execFileSync('python3', ['-I', probe, 'port'], {
@@ -101,6 +103,31 @@ export function installation(directory, imageSettings) {
     verifyData,
     start,
     stop,
+    cleanup(imageId) {
+      stop('--volumes');
+      // These private test directories belong to the database and daemon UIDs.
+      // Return them to the test runner before it removes its temporary project.
+      if (existsSync(data))
+        exec(
+          'run',
+          '--rm',
+          '--pull',
+          'never',
+          '--network',
+          'none',
+          '--read-only',
+          '--user',
+          '0:0',
+          '--mount',
+          'type=bind,source=' + data + ',target=/fixture',
+          '--entrypoint',
+          'chown',
+          imageId,
+          '-Rh',
+          process.getuid() + ':' + process.getgid(),
+          '/fixture',
+        );
+    },
     origin,
     address,
   };
@@ -126,14 +153,13 @@ export async function verifyInstallation(directory, image, liveSpecs) {
     verifyData,
     start,
     stop,
+    cleanup,
     origin,
     address,
   } = installation(directory, {
     MP_CRM_IMAGE_REPOSITORY: repository,
     MP_CRM_IMAGE_TAG: tag,
   });
-  const data = join(directory, 'data');
-  assert.ok(!existsSync(data), 'Lifecycle tests require an empty installation');
   const config = JSON.parse(compose('config', '--format', 'json'));
   assert.equal(config.name, project);
   for (const name of ['proxy', 'server', 'install', 'prepare'])
@@ -223,29 +249,7 @@ export async function verifyInstallation(directory, image, liveSpecs) {
     );
   } finally {
     try {
-      stop('--volumes');
-      // These private test directories belong to the database and daemon UIDs.
-      // Return them to the test runner before it removes its temporary project.
-      if (existsSync(data))
-        exec(
-          'run',
-          '--rm',
-          '--pull',
-          'never',
-          '--network',
-          'none',
-          '--read-only',
-          '--user',
-          '0:0',
-          '--mount',
-          'type=bind,source=' + data + ',target=/fixture',
-          '--entrypoint',
-          'chown',
-          imageId,
-          '-Rh',
-          process.getuid() + ':' + process.getgid(),
-          '/fixture',
-        );
+      cleanup(imageId);
     } finally {
       if (pinned) exec('image', 'rm', selected);
     }

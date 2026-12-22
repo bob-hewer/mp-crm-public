@@ -14,12 +14,12 @@ To retry after an interrupted start, run the wizard again and select the same di
 
 ## Install the application archive
 
-For a script-free installation, download the deployment archive and its checksum from the same GitHub release. In the download directory, verify and extract the package into a new directory. This example installs alpha.5.
+For a script-free installation, download the deployment archive and its checksum from the same GitHub release. In the download directory, verify and extract the package into a new directory. This example installs alpha.6.
 
 ```sh
-sha256sum -c mp-crm-0.1.0-alpha.5-deployment.tar.gz.sha256
+sha256sum -c mp-crm-0.1.0-alpha.6-deployment.tar.gz.sha256
 mkdir mp-crm
-tar -xzf mp-crm-0.1.0-alpha.5-deployment.tar.gz -C mp-crm
+tar -xzf mp-crm-0.1.0-alpha.6-deployment.tar.gz -C mp-crm
 cd mp-crm
 cp .env.example .env
 ```
@@ -39,18 +39,20 @@ The current template runs `prepare` to set up the data directories. The one-shot
 
 Use `docker compose down` to stop without removing data. Restart in the same directory. Keep `.env` and the installation's data together. The current production template stores PostgreSQL in `data/postgres`, Redis in `data/redis`, private keys and installation state in `data/state` and local file contents in `data/storage` beside `compose.yaml`. The control socket in `data/control` is temporary. Preserve Linux permissions, numeric owners and hidden files. Use the [backup procedure](../docs/OPERATIONS.md#backup-and-recovery) and back up file storage separately.
 
-## Update to alpha.5
+## Update to alpha.6
 
-If you are reading the extracted archive, open the [online alpha.5 installation guide](https://github.com/bob-hewer/mp-crm-public/blob/v0.1.0-alpha.5/deploy/INSTALL.md#update-to-alpha5) to follow links to the release notes and supporting documents.
+If you are reading the extracted archive, open the [online alpha.6 installation guide](https://github.com/bob-hewer/mp-crm-public/blob/v0.1.0-alpha.6/deploy/INSTALL.md#update-to-alpha6) to follow links to the release notes and supporting documents.
 
-You can upgrade directly from alpha.3 or alpha.4. **The database and metadata migration is one-way.** Keep the same installation directory, Compose project name, credentials and mounts. If you also want to [move Docker volumes into `data/`](#move-existing-docker-volumes-into-data), do that separately while keeping the application version fixed.
+You can upgrade directly from alpha.3, alpha.4 or alpha.5. Alpha.5 requires no new database migration. Earlier versions apply the one-way database and metadata migration introduced in alpha.5. **Back up every source installation.** Older clients cannot read the new quick entry settings. Returning to a previous version requires recovery from the backup.
+
+Keep the same installation directory, Compose project name, credentials and mounts. If you also want to [move Docker volumes into `data/`](#move-existing-docker-volumes-into-data), do that separately while keeping the application version fixed.
 
 ### Before the update
 
-1. Review [task list membership](../docs/architecture/GO_TASKS.md#visibility-and-assignments) with list owners. Invite administrators and API Users who need continued access to personal lists. An empty member list on a shared list admits everyone with the required permissions. Selecting members restricts access to those users, even for administrators.
-2. Review [role changes](../CHANGELOG.md#010-alpha5) and record any custom restrictions on General before its object permissions reset. Check delegated permissions for jobs, API keys, automations, manual actions and outgoing webhooks. Check which assignees need CRM access to keep their tasks and reservations.
+1. **From alpha.3 or alpha.4**, review [task list membership](../docs/architecture/GO_TASKS.md#visibility-and-assignments) with list owners. Invite administrators and API Users who need continued access to personal lists. An empty member list on a shared list admits everyone with the required permissions. Selecting members restricts access to those users, even for administrators.
+2. **From alpha.3 or alpha.4**, review [role changes](../CHANGELOG.md#010-alpha5) and record any custom restrictions on General before its object permissions reset. Check delegated permissions for jobs, API keys, automations, manual actions and outgoing webhooks. Check which assignees need CRM access to keep their tasks and reservations.
 3. Schedule downtime and block incoming traffic outside the application. Save `.env`, `compose.yaml` and any overrides privately. Keep the existing application, PostgreSQL and Redis images available.
-4. Enter maintenance with `docker compose exec -T server mpcrm maintenance enter` in the original installation. **Use `deploy/go-backup.py` from the verified alpha.5 archive** in a separate directory for this upgrade and subsequent backups. Follow the [alpha.5 operations guide](https://github.com/bob-hewer/mp-crm-public/blob/v0.1.0-alpha.5/docs/OPERATIONS.md#backup-and-recovery) to back up and verify the original project's PostgreSQL, Redis and private state. The tool refuses external PostgreSQL or Redis connections. In that case, arrange independent, consistent backups of the selected services and private state before proceeding.
+4. Enter maintenance with `docker compose exec -T server mpcrm maintenance enter` in the original installation. **Use `deploy/go-backup.py` from the verified alpha.6 archive** in a separate directory for this upgrade and subsequent backups. Follow the [alpha.6 operations guide](https://github.com/bob-hewer/mp-crm-public/blob/v0.1.0-alpha.6/docs/OPERATIONS.md#backup-and-recovery) to back up and verify the original project's PostgreSQL, Redis and private state. The tool refuses external PostgreSQL or Redis connections. In that case, arrange independent, consistent backups of the selected services and private state before proceeding.
 5. **Copy file stores separately** during the same maintenance window. Include local and remote content, replicas, hidden volume markers and earlier destinations that still hold files. The backup tool excludes file contents.
 6. Confirm that the backups are recoverable. Run `docker compose exec -T server mpcrm maintenance leave` in the original installation and confirm `ready` with `docker compose exec -T server mpcrm status` before replacing the image. The installer respects a manual pause. Keep incoming traffic blocked.
 
@@ -60,7 +62,7 @@ Use a new, private `--secrets` directory outside the installation and the backup
 
 ### Preserve pipeline exit conditions
 
-**Alpha.5 skips saved stage exit conditions by default.** If you rely on them, set `MP_KANBAN_OUT_COND=true` once in the existing private `.env` before the first start. The bundled Compose project passes this file to `server`. For a custom deployment, pass the setting to the server process. A later change cannot prevent moves made in the meantime. Rules on [individual transitions](../docs/architecture/GO_PIPELINES.md#transition-rules) continue to apply independently of the stage settings.
+**Starting with alpha.5, saved stage exit conditions are disabled by default.** If you rely on them, set `MP_KANBAN_OUT_COND=true` once in the existing private `.env` before the first start. The bundled Compose project passes this file to `server`. For a custom deployment, pass the setting to the server process. A later change cannot prevent moves made in the meantime. Rules on [individual transitions](../docs/architecture/GO_PIPELINES.md#transition-rules) continue to apply independently of the stage settings.
 
 ### Select the image
 
@@ -70,11 +72,11 @@ If the original alpha.3 archive pins a digest in `x-crm-image`, remove that anch
 image: ${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}
 ```
 
-Alpha.4 and installations already using those two variables need no Compose edits. Set the following values once in the existing `.env`. Keep the existing repository value if it already matches.
+Alpha.4, alpha.5 and installations already using those two variables need no Compose edits. Set the following values once in the existing `.env`. Keep the existing repository value if it already matches.
 
 ```dotenv
 MP_CRM_IMAGE_REPOSITORY=ghcr.io/bob-hewer/mp-crm-public
-MP_CRM_IMAGE_TAG=0.1.0-alpha.5
+MP_CRM_IMAGE_TAG=0.1.0-alpha.6
 ```
 
 ### Apply and verify
@@ -91,19 +93,23 @@ docker compose exec -T server mpcrm status
 docker compose exec -T server mpcrm storage status
 ```
 
-Expect `install` to exit with code 0, version `0.1.0-alpha.5`, migration status `current` and application state `ready`. Verify storage health, sign-in, records, attachments, task lists and API access before reopening traffic. Confirm that existing workflow buttons and API actions still use their original keys. Check signed subscriptions, storage assignments and **System → Environment variables**. Review **Unassigned** and the resource calendar. When an assignee loses access, the system clears the assignment and releases any synchronized performer allocation.
+Expect `install` to exit with code 0, version `0.1.0-alpha.6`, migration status `current` and application state `ready`. Verify storage health, sign-in, records, attachments, task lists and API access before reopening traffic. Confirm that existing workflow buttons and API actions still use their original keys. Check signed subscriptions, storage assignments and **System → Environment variables**. Review **Unassigned** and the resource calendar. When an assignee loses access, the system clears the assignment and releases any synchronized performer allocation.
 
 Check the effective [Kanban settings](../docs/OPERATIONS.md#kanban-and-saved-views) in **System → Environment variables**. If you enforce stage exits, [preview a transition](../docs/architecture/GO_PIPELINES.md#read-and-transition-a-card) that fails a saved exit condition. Confirm that CRM refuses the move because of the stage exit (`pipeline_exit` in the API response) before reopening traffic.
 
 ### Interrupted update and recovery
 
-Keep traffic paused. Inspect `docker compose ps -a`, `docker compose logs install server` and the [application state](../docs/architecture/GO_CLI.md#application-states). If replacement stopped before the installer ran, repeat the update in the same project with the alpha.5 tag. Resolve any reported migration or activation failure before retrying.
+Keep traffic paused. Inspect `docker compose ps -a`, `docker compose logs install server` and the [application state](../docs/architecture/GO_CLI.md#application-states). If replacement stopped before the installer ran, repeat the update in the same project with the alpha.6 tag. Resolve any reported migration or activation failure before retrying.
 
-Do not start alpha.3 or alpha.4 against migrated data. To recover the previous version, [restore the verified pre-upgrade backup into a separate installation](../docs/OPERATIONS.md#recover-to-a-new-installation) with its original images and matching file stores. Reconcile changes made since the backup before switching traffic. Keep the two installations from writing to the same storage.
+Keep the previous application offline after the upgrade. To recover the previous version, [restore the verified pre-upgrade backup into a separate installation](../docs/OPERATIONS.md#recover-to-a-new-installation) with its original images and matching file stores. Reconcile changes made since the backup before switching traffic. Keep the two installations from writing to the same storage.
+
+## Update to alpha.5
+
+For that release only, follow the [archived alpha.5 instructions](https://github.com/bob-hewer/mp-crm-public/blob/v0.1.0-alpha.5/deploy/INSTALL.md#update-to-alpha5). For the current version use [Update to alpha.6](#update-to-alpha6).
 
 ## Move existing Docker volumes into data
 
-Changing the image tag alone keeps the existing mounts. **Do not replace an installed Compose file with the new template over empty directories.** Use the current source checkout or a deployment package containing `deploy/migrate-data.py` in a separate directory. Keep the original installation running and use the same release throughout the move. For a digest-only alpha.3 installation, complete the [update to alpha.5](#update-to-alpha5) or the [update to alpha.4](#update-from-alpha3) first.
+Changing the image tag alone keeps the existing mounts. **Do not replace an installed Compose file with the new template over empty directories.** Use the current source checkout or a deployment package containing `deploy/migrate-data.py` in a separate directory. Keep the original installation running and use the same release throughout the move. For a digest-only alpha.3 installation, complete the [update to alpha.6](#update-to-alpha6) or the [update to alpha.4](#update-from-alpha3) first.
 
 Make a verified backup, including independent copies of file stores and `.env`. Allow space for a second copy of the local data. Run these commands from the directory containing the current tools, substituting the original installation path.
 
@@ -119,7 +125,7 @@ The original volumes remain on the host. A failed transfer attempts to restart t
 
 ## Update from alpha.3
 
-This procedure covers only the reversible transition between alpha.3 and alpha.4. For the current release, follow [Update to alpha.5](#update-to-alpha5).
+This procedure covers only the reversible transition between alpha.3 and alpha.4. For the current release, follow [Update to alpha.6](#update-to-alpha6).
 
 Back up the installation and file storage first. In the existing alpha.3 directory keep the project name, credentials, mounts and other settings. If the original archive uses `x-crm-image`, remove that line and replace each `image: *crm-image` under `server`, `install` and `proxy` with the following line at the same indentation.
 

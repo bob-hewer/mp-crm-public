@@ -73,7 +73,7 @@ The [component catalog](mp-frontend/README.md#component-previews) provides inter
 
 Use the [browser API](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) for client work and the [integration API](docs/architecture/GO_OPENAPI.md) for external systems. Check the [alpha.3 integration changes](CHANGELOG.md#breaking-changes-and-upgrade-notes) before updating older clients that use tags, task descriptions or pipelines.
 
-The branch builds a full application image and a separate Linux backend preview. Use an isolated installation with test data. For [updates from alpha.3 or alpha.4](deploy/INSTALL.md#update-to-alpha5), review the [alpha.5 release notes](CHANGELOG.md#010-alpha5) and back up the installation and file stores before the one-way migration. If you rely on [pipeline stage exit conditions](docs/OPERATIONS.md#kanban-and-saved-views), enable them before the first alpha.5 start. See the [roadmap](docs/ROADMAP.md) for planned capabilities.
+The branch builds a full application image and a separate Linux backend preview. Use an isolated installation with test data. Before [updating from alpha.3, alpha.4 or alpha.5](deploy/INSTALL.md#update-to-alpha6), review the [alpha.6 release notes](CHANGELOG.md#010-alpha6) and back up the installation and file stores. Upgrades from alpha.3 and alpha.4 also run the alpha.5 migration. If you rely on [pipeline stage exit conditions](docs/OPERATIONS.md#kanban-and-saved-views), check them before starting the new version. See the [roadmap](docs/ROADMAP.md) for planned capabilities.
 
 ## Quick start
 

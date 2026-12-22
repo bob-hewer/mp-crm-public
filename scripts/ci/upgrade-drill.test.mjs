@@ -11,6 +11,7 @@ import {
 const v3 = '0.1.0-alpha.3';
 const v4 = '0.1.0-alpha.4';
 const v5 = '0.1.0-alpha.5';
+const v6 = '0.1.0-alpha.6';
 const catalog = (transitions, floor = v3) => ({
   format: 1,
   rollback_floor: floor,
@@ -70,7 +71,7 @@ test('the tag-only drill requires the exact two-way route and explicit empty mig
 });
 
 test('alpha.5 qualifies both source archives and publishes a forward-only recovery plan', () => {
-  const current = releaseCatalog();
+  const current = catalog(releaseCatalog().transitions.slice(0, 2));
   assert.deepEqual(composeTransitions(v5, current), [
     { source: v3, forward: v4, rollback: v3 },
     { source: v3, forward: v5, rollback: null },
@@ -88,10 +89,47 @@ test('alpha.5 qualifies both source archives and publishes a forward-only recove
     { backupRequired: false },
     { recovery: 'change-image' },
   ]) {
-    const invalid = releaseCatalog();
+    const invalid = structuredClone(current);
     Object.assign(invalid.transitions[1].forward, change);
     assert.throws(() => composeTransitions(v5, invalid), /Unexpected forward/);
   }
+});
+
+test('alpha.6 qualifies all sources and requires recovery even without a new schema migration', () => {
+  const current = releaseCatalog();
+  assert.deepEqual(composeTransitions(v6, current), [
+    { source: v3, forward: v4, rollback: v3 },
+    { source: v3, forward: v5, rollback: null },
+    { source: v4, forward: v5, rollback: null },
+    { source: v3, forward: v6, rollback: null },
+    { source: v4, forward: v6, rollback: null },
+    { source: v5, forward: v6, rollback: null },
+  ]);
+  const { transitions } = releaseCompatibility(v6, JSON.stringify(current));
+  assert.deepEqual(transitions[2], {
+    from: v5,
+    to: v6,
+    rollback: false,
+    forward: {
+      migrations: [],
+      backupRequired: true,
+      recovery: 'restore-backup-and-file-stores',
+    },
+  });
+  for (const change of [
+    { migrations: ['alpha5-access-and-records'] },
+    { backupRequired: false },
+    { recovery: 'change-image' },
+  ]) {
+    const invalid = structuredClone(current);
+    Object.assign(invalid.transitions[2].forward, change);
+    assert.throws(() => composeTransitions(v6, invalid), /Unexpected forward/);
+  }
+  current.transitions[2].reverse = { migrations: [] };
+  assert.throws(
+    () => composeTransitions(v6, current),
+    /Unsupported Compose transition/,
+  );
 });
 
 test('qualification covers every forward and reverse pair, including a skipped intermediate', () => {

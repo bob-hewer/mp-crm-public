@@ -12,7 +12,12 @@ const source = {
   id: 'old',
 };
 const candidate = { version: '0.1.0-alpha.4', id: 'new' };
-const alpha5 = { version: '0.1.0-alpha.5', id: 'latest' };
+const alpha5 = { version: '0.1.0-alpha.5', id: 'access' };
+const alpha6 = { version: '0.1.0-alpha.6', id: 'latest' };
+const directoryCompose = readFileSync(
+  new URL('../../deploy/go-production/compose.yaml', import.meta.url),
+  'utf8',
+);
 const local = '127.0.0.1:5001/mp-crm';
 const compose = `name: crm
 x-crm-image: &crm-image ${source.image}
@@ -39,7 +44,7 @@ const taggedEnv =
   '\n';
 
 test('replacing the published image anchor preserves proxy settings and appends two settings', () => {
-  const files = upgradeFiles(compose, env, source.image);
+  const files = upgradeFiles(compose, env, source);
   assert.equal(
     files.compose,
     compose
@@ -60,15 +65,17 @@ test('replacing the published image anchor preserves proxy settings and appends 
       .env(candidate.version, local)
       .replace(candidate.version, source.version),
   );
-  assert.throws(() => upgradeFiles(compose, env, 'another-image'));
-  assert.throws(() => upgradeFiles(compose + compose, env, source.image));
   assert.throws(() =>
-    upgradeFiles(compose, env + 'MP_CRM_IMAGE_TAG=existing\n', source.image),
+    upgradeFiles(compose, env, { ...source, image: 'another-image' }),
+  );
+  assert.throws(() => upgradeFiles(compose + compose, env, source));
+  assert.throws(() =>
+    upgradeFiles(compose, env + 'MP_CRM_IMAGE_TAG=existing\n', source),
   );
 });
 
 test('the alpha.4 archive keeps its existing image anchor, mounts and settings', () => {
-  const files = upgradeFiles(taggedCompose, taggedEnv, source.image, true);
+  const files = upgradeFiles(taggedCompose, taggedEnv, candidate);
   assert.equal(files.compose, taggedCompose);
   assert.equal(
     files.env(alpha5.version, local),
@@ -78,11 +85,29 @@ test('the alpha.4 archive keeps its existing image anchor, mounts and settings',
     upgradeFiles(
       taggedCompose,
       taggedEnv + 'MP_CRM_IMAGE_TAG=second\n',
-      source.image,
-      true,
+      candidate,
     ),
   );
-  assert.throws(() => upgradeFiles(taggedCompose, env, source.image, true));
+  assert.throws(() => upgradeFiles(taggedCompose, env, candidate));
+});
+
+test('alpha.5 retains the directory mounts and updates all four application services together', () => {
+  const initial = taggedEnv.replace(candidate.version, alpha5.version);
+  const files = upgradeFiles(directoryCompose, initial, alpha5);
+  assert.equal(files.compose, directoryCompose);
+  assert.equal(
+    files.env(alpha6.version, local),
+    initial.replace(alpha5.version, alpha6.version),
+  );
+  assert.throws(() => upgradeFiles(taggedCompose, initial, alpha5));
+  assert.throws(() =>
+    upgradeFiles(
+      directoryCompose.replace(/    image: .+/, '    image: stale'),
+      initial,
+      alpha5,
+    ),
+  );
+  assert.throws(() => upgradeFiles(directoryCompose, env, alpha5));
 });
 
 const migratedSchema = `CREATE TABLE mpcrm_records.transfer_history (
@@ -143,20 +168,24 @@ function fixture(
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'mp-crm-transition-test-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
-  const tagged = previous === candidate;
+  const tagged = previous !== source;
   writeFileSync(
     join(directory, 'compose.yaml'),
-    tagged ? taggedCompose : compose,
+    previous === alpha5 ? directoryCompose : tagged ? taggedCompose : compose,
   );
-  writeFileSync(join(directory, '.env'), tagged ? taggedEnv : env);
+  writeFileSync(
+    join(directory, '.env'),
+    tagged ? taggedEnv.replace(candidate.version, previous.version) : env,
+  );
   const names = ['server', 'proxy', 'install'];
+  if (previous === alpha5) names.push('prepare');
   const services = {};
   const actions = [];
   let active;
   let pulled;
   let initial = true;
   let dumps = 0;
-  let migrated = false;
+  let migrated = previous === alpha5;
   let applied = false;
   function selected() {
     const settings = readFileSync(join(directory, '.env'), 'utf8');
@@ -170,7 +199,8 @@ function fixture(
       services[name] = {
         Image: release.id,
         State: {
-          Status: name === 'install' ? 'exited' : 'running',
+          Status:
+            name === 'install' || name === 'prepare' ? 'exited' : 'running',
           ExitCode: 0,
           Health: { Status: 'healthy' },
         },
@@ -186,7 +216,11 @@ function fixture(
     },
     cli(command) {
       if (command === 'version') return 'mpcrm version ' + active.version;
-      if (command === 'migrate' && active === alpha5 && !migrated)
+      if (
+        command === 'migrate' &&
+        [alpha5, alpha6].includes(active) &&
+        !migrated
+      )
         return 'required';
       if (command === 'migrate') return 'current';
       return 'metadata';
@@ -211,8 +245,8 @@ function fixture(
           return args.at(-1);
         case 'logs':
           return initial || applied
-            ? 'Applying installation migrations through mpcrm migrate --start.'
-            : '';
+            ? 'Applying installation migrations through mpcrm migrate --start.\nMetadata revision: metadata'
+            : 'Metadata revision: metadata';
         case 'exec':
           if (args[1] === 'db' && migrated) return schema;
           return args[1] === 'db'
@@ -226,7 +260,7 @@ function fixture(
           return;
         case 'up':
           initial = false;
-          if (pulled === alpha5 && !args.includes('server')) {
+          if ([alpha5, alpha6].includes(pulled) && !args.includes('server')) {
             applied = !migrated;
             migrated = true;
           }
@@ -261,43 +295,104 @@ function fixture(
       exerciseTransition(directory, instance, previous, next, local, {
         source: previous.version,
         forward: next.version,
-        rollback: next === alpha5 ? null : previous.version,
+        rollback: next === candidate ? previous.version : null,
       }),
   };
 }
 
-for (const previous of [source, candidate]) {
+for (const [previous, next] of [
+  [source, alpha5],
+  [candidate, alpha5],
+  [source, alpha6],
+  [candidate, alpha6],
+  [alpha5, alpha6],
+]) {
   test(
-    'alpha.5 recovers an interrupted migration from ' +
+    next.version +
+      ' recovers an interrupted update from ' +
       previous.version +
-      ' and starts again without repeating it',
+      ' and restarts without another migration',
     async (t) => {
-      const { run, actions } = fixture(t, previous, alpha5);
+      const { run, actions } = fixture(t, previous, next);
       const result = await run();
       assert.equal(result.verification.backupRecovery, 'passed');
-      assert.notEqual(
-        result.verification.sourceSchemaDigest,
-        result.verification.schemaDigest,
-      );
+      assert.deepEqual(result.interruptedTransition, {
+        source: previous.version,
+        forward: next.version,
+        after: 'server',
+        signal: 'SIGKILL',
+        status: 'passed',
+      });
+      const { sourceSchemaDigest, schemaDigest } = result.verification;
+      assert.match(sourceSchemaDigest, /^sha256:[a-f0-9]{64}$/);
+      if (previous === alpha5) assert.equal(sourceSchemaDigest, schemaDigest);
+      else assert.notEqual(sourceSchemaDigest, schemaDigest);
       assert.deepEqual(actions, [
         ['setup', previous.id],
         ['write', previous.id],
         ['backup', previous.id],
-        ['pull', alpha5.id],
-        ['up', alpha5.id],
+        ['pull', next.id],
+        ['up', next.id],
         ['kill', 'server'],
-        ['pull', alpha5.id],
-        ['up', alpha5.id],
-        ['restart', alpha5.id],
-        ['write', alpha5.id],
-        ['recreate', alpha5.id],
-        ['up', alpha5.id],
-        ['restart', alpha5.id],
-        ['write', alpha5.id],
+        ['pull', next.id],
+        ['up', next.id],
+        ['restart', next.id],
+        ['write', next.id],
+        ['recreate', next.id],
+        ['up', next.id],
+        ['restart', next.id],
+        ['write', next.id],
       ]);
     },
   );
 }
+
+test('alpha.6 rejects an unsafe update from alpha.5 even without a schema migration', async (t) => {
+  const failure = fixture(t, alpha5, alpha6);
+  failure.instance.backup = () => assert.fail('restore failed');
+  await assert.rejects(failure.run, /restore failed/);
+  assert.ok(!failure.actions.some(([action]) => action === 'pull'));
+  for (const drift of ['prepare', 'migration', 'metadata']) {
+    const { instance, services, run } = fixture(t, alpha5, alpha6);
+    const original = instance.compose;
+    instance.compose = (command, ...args) => {
+      const result = original(command, ...args);
+      if (drift === 'prepare' && command === 'up')
+        services.prepare.Image = alpha5.id;
+      if (
+        drift === 'migration' &&
+        command === 'logs' &&
+        services.server.Image === alpha6.id
+      )
+        return 'Applying installation migrations through mpcrm migrate --start.';
+      return result;
+    };
+    const cli = instance.cli;
+    if (drift === 'metadata')
+      instance.cli = (command, ...args) =>
+        command === 'metadata' && services.server.Image === alpha6.id
+          ? 'changed'
+          : cli(command, ...args);
+    await assert.rejects(
+      run,
+      drift === 'metadata'
+        ? /Schema, metadata/
+        : drift === 'migration'
+          ? /1 !== 0/
+          : /access.*latest/s,
+    );
+  }
+});
+
+test('an empty installer log does not prove a migration-free alpha.6 upgrade', async (t) => {
+  const { instance, services, run } = fixture(t, alpha5, alpha6);
+  const original = instance.compose;
+  instance.compose = (command, ...args) =>
+    command === 'logs' && services.server.Image === alpha6.id
+      ? ''
+      : original(command, ...args);
+  await assert.rejects(run, /Missing installer completion/);
+});
 
 test('alpha.5 rejects incomplete migrations even when the installer reports success', async (t) => {
   for (const column of [
