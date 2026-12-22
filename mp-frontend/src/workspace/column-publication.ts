@@ -17,7 +17,7 @@ function withRules(definition: Definition, field: string, key: string, rules: Co
   const columns = readColumns(definition)
   const index = columns.findIndex(item => item.field === field && item.key === key)
   let column = columns[index] ?? { field, key }
-  for (const side of ['entry', 'exit', 'disabledTargets'] as const) {
+  for (const side of ['entry', 'exit', 'required', 'exitRequired', 'disabledTargets'] as const) {
     if (!Object.hasOwn(rules, side)) continue
     column = withSetting(column, side, rules[side])
   }

@@ -9,7 +9,7 @@ const limits = { wip: z.int().optional(), perAssignee: z.int().optional() }
 const fields = z.string().array().optional()
 const predicates = z.record(z.string(), z.json()).array().optional()
 const stage = z.strictObject({
-  key: z.string(), kind: z.enum(kinds), ...limits, required: fields, entry: predicates, exit: predicates,
+  key: z.string(), kind: z.enum(kinds), ...limits, required: fields, exitRequired: fields, entry: predicates, exit: predicates,
 })
 const effect = z.strictObject({
   field: z.string(), kind: z.enum(['actor', 'now', 'clear', 'set']), value: z.json().optional(),

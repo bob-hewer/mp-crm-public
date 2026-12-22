@@ -89,7 +89,8 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
     color: row.ruleStates?.color?.visible !== false && typeof row.values.color === 'string' ? row.values.color :
       row.ruleStates?.outcome?.visible !== false ? statuses.find(status => status.key === row.values.outcome)?.color : undefined,
   }]))
-  const configure = canConfigureColumns(schema) && !!(schema.kanban?.entryConditions || schema.kanban?.exitConditions)
+  const configure = canConfigureColumns(schema) && !!(schema.kanban?.entryConditions || schema.kanban?.exitConditions ||
+    schema.kanban?.entryRequired || schema.kanban?.exitRequired)
   const stage = draft?.row
   const rules = useTaskColumnRules(schema, current, configure ? stage : undefined)
   const ready = !configure || !stage || rules.isSuccess
@@ -109,6 +110,8 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, writable
       } else if ('edit' in operation) {
         const { row, name, outcome, color, key, insertion, rules } = operation.edit
         const columnRules = configure && rules ? {
+          ...schema.kanban?.entryRequired && { required: rules.required ?? [] },
+          ...schema.kanban?.exitRequired && { exitRequired: rules.exitRequired ?? [] },
           ...schema.kanban?.entryConditions && { entry: rules.entry ?? [] },
           ...schema.kanban?.exitConditions && { exit: rules.exit ?? [] },
         } : undefined

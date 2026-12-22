@@ -5,7 +5,7 @@ import { ButtonControl } from '../ui/ActionControls'
 import { CardStages, stageStripClass } from '../ui/card/CardStages'
 import { Alert } from '../ui/feedback/Feedback'
 import { options, type Schema } from './schema'
-import { pipeline, transitionRecord, type Edge } from './pipeline'
+import { canSupplyFields, missingFields, pipeline, transitionRecord, type Edge } from './pipeline'
 import { usePipelineLabels } from './pipeline-labels'
 import { PreferencesContext } from './preferences'
 import { quiet, type Screen, useLabels } from './runtime'
@@ -63,7 +63,9 @@ export function PipelineStrip(props: Props) {
       return transitionRecord({ object: schema.object, id: row.id, field: state.field }, csrfToken, body, previous.current.key)
     },
     onSuccess() { choose(undefined); props.refresh() },
-    onError(reason) {
+    onError(reason, { target, values }) {
+      const required = missingFields(reason, schema.object, row.id)
+      if (!values && required.length) choose({ ...target, required })
       if (reason instanceof RecordRequestError && reason.status === 409 && reason.code !== 'PIPELINE_CAPACITY') props.refresh()
     },
   })
@@ -90,8 +92,7 @@ export function PipelineStrip(props: Props) {
   function select(target: Edge) {
     if (locked || stages.isPending) return
     send.reset()
-    if (!target.required?.length) { send.mutate({ target }); return }
-    choose(target)
+    send.mutate({ target })
   }
   return <section aria-label={t('stages')} className={stageStripClass} inert={stages.isPending}>
     {stale && <div className="flex items-center gap-2"><Alert dark={dark} tone="warning" title={p('stale')} />{reload}</div>}
@@ -103,7 +104,8 @@ export function PipelineStrip(props: Props) {
           onClick={() => void stages.fetchNextPage()} />}
       </> }} />
     {!edge && <TransitionFailure dark={dark} error={send.error} />}
-    {edge && <TransitionDialog {...props} edge={edge} title={name(edge.to)} pending={send.isPending} locked={locked}
-      error={send.error} clear={send.reset} close={() => choose(undefined)} submit={values => send.mutate({ target: edge, values })} />}
+    {edge?.required && (canSupplyFields(schema, row, edge.required) ? <TransitionDialog {...props} required={edge.required} title={name(edge.to)} pending={send.isPending} locked={locked}
+      error={send.variables?.values && send.error} clear={send.reset} close={() => { choose(undefined); send.reset() }}
+      submit={values => send.mutate({ target: edge, values })} /> : <Alert dark={dark} tone="error" title={t('denied')} />)}
   </section>
 }

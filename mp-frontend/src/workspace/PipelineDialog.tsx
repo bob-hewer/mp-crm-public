@@ -6,15 +6,13 @@ import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { ColorIconField } from '../ui/ColorIconField'
-import { CrmField } from '../ui/CrmField'
 import { optionKey } from '../ui/catalog-model'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
-import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { useRoleOptions } from './builder-access'
 import { Choice, TextEntry, Toggle } from './BuilderFields'
 import { definitionFieldCaption } from './builder-model'
-import { ColumnConditions } from './ColumnRules'
+import { ColumnConditions, Multiple } from './ColumnRules'
 import { PipelineEffects, type DraftEffect } from './PipelineEffects'
 import type { PipelineProps } from './PipelineSettings'
 import {
@@ -123,19 +121,6 @@ function Settings(props: Props) {
   </Editor>
 }
 
-function Multiple({ dark, label, value = [], names, change, limit, placeholder }: {
-  dark: boolean; label: string; value?: string[]; names: Record<string, string>; change: (next?: string[]) => void
-  limit: number; placeholder?: string
-}) {
-  const { t } = usePipelineLabels(dark)
-  const keys = new Set([...Object.keys(names), ...value])
-  return <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum" label={label}>
-    {control => <MultiChoiceControl {...control} items={[...keys]} itemLabels={names} value={value}
-      width="full" placeholder={placeholder} removeLabel={t('remove')} emptyLabel={t('none')}
-      onValueChange={items => { if (items.length <= limit) change(items.length ? items : undefined) }} />}
-  </CrmField>
-}
-
 type FormProps = Props & { schema?: Schema; error: ReactNode }
 
 function StageDialog({ editing, ...props }: FormProps & { editing: Extract<Selection, { type: 'stage' }> }) {
@@ -200,10 +185,8 @@ function StageDialog({ editing, ...props }: FormProps & { editing: Extract<Selec
     </div>}
     {editCatalog && !fixed && <p className="text-sm text-muted">{t('sharedStages')}</p>}
     {controls}
-    <Multiple dark={dark} label={t('required')} names={fieldNames(props, locale)} limit={200}
-      value={stage.required} change={required => update({ ...stage, required })} />
     {props.error}
-    <ColumnConditions {...props} value={stage} change={rules => update({ ...stage, ...rules })} />
+    <ColumnConditions {...props} names={fieldNames(props, locale)} value={stage} change={rules => update({ ...stage, ...rules })} />
   </Editor>
 }
 

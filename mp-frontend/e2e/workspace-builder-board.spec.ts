@@ -1798,7 +1798,8 @@ test('a manual board rolls back a rejected reorder and collects required transit
   let attempts = 0
   let previewed = false
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
-    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+    object: 'Deal', fields: { ...fields, reason: { ...fields.name, settings: { label: 'Reason' },
+      attributes: [{ key: 'reason', role: 'value', kind: 'text', sortable: true }] } }, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
   } }))
   let reject!: () => void
   const wait = new Promise<void>(resolve => { reject = resolve })
@@ -1814,12 +1815,15 @@ test('a manual board rolls back a rejected reorder and collects required transit
   await page.route('**/api/web/records/Deal/' + id + '?**', route => route.fulfill({ json: first }))
   await page.route('**/api/web/records/Deal/' + id + '/pipeline', route => route.fulfill({ json: {
     modelRevision: candidate, version: 1, field: 'phase', stage: 'new', kind: 'start',
-    history: [], transitions: [{ from: 'new', to: 'won', kind: 'complete', required: ['name'] }],
+    history: [], transitions: [{ from: 'new', to: 'won', kind: 'complete', required: ['name', 'reason'] }],
   } }))
   await page.route('**/api/web/records/Deal/' + id + '/transition-preview', route => {
-    expect(route.request().postDataJSON()).toEqual({ modelRevision: candidate, version: 1, to: 'won', values: { name: 'Final' } })
+    if (!route.request().postDataJSON().values.reason) return route.fulfill({ status: 400, json: {
+      error: 'INVALID_RECORD', issues: [{ object: 'Deal', id, field: 'reason', code: 'required' }],
+    } })
+    expect(route.request().postDataJSON()).toEqual({ modelRevision: candidate, version: 1, to: 'won', values: { reason: 'Final' } })
     previewed = true
-    return route.fulfill({ json: { id, version: 2, values: { name: 'Final', phase: 'won' } } })
+    return route.fulfill({ json: { id, version: 2, values: { name: 'Acme', phase: 'won', reason: 'Final' } } })
   })
   await page.route('**/api/web/presentation/kanban', route => {
     const body = route.request().postDataJSON()
@@ -1845,8 +1849,8 @@ test('a manual board rolls back a rejected reorder and collects required transit
     }
     expect(previewed).toBe(true)
     expect(body).toEqual({ object: 'Deal', groupBy: 'phase', id, version: 1, value: 'won',
-      position: { boardVersion: 2, modelRevision: candidate, values: { name: 'Final' } } })
-    first.values = { name: 'Final', phase: 'won' }
+      position: { boardVersion: 2, modelRevision: candidate, values: { reason: 'Final' } } })
+    Object.assign(first.values, { phase: 'won', reason: 'Final' })
     first.version++
     version++
     return route.fulfill({ json: first })
@@ -1879,10 +1883,12 @@ test('a manual board rolls back a rejected reorder and collects required transit
   await acme.dragTo(won.locator('[data-items]'), { steps: 12 })
   const prompt = page.getByRole('dialog', { name: 'Won' })
   const input = prompt.locator('[data-field-usage=admin] input')
-  await expect(input).toHaveValue('Acme')
+  await expect(input).toHaveCount(1)
+  await expect(input).toHaveValue('')
+  await expect(prompt).toContainText('Reason')
   await input.fill('Final')
   await prompt.getByRole('button', { name: 'Move' }).click()
-  await expect(won.getByRole('button', { name: 'Final' })).toBeVisible()
+  await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
   await expect.poll(() => version).toBe(3)
 })
 
