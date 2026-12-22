@@ -13,6 +13,7 @@ import (
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/api/v1"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
@@ -122,6 +123,38 @@ func TestKanbanPrepaymentExit(t *testing.T) {
 	move.Version = 2
 	if _, err := r.MoveBoard(ctx, p, move); err != nil {
 		t.Fatal("failed move changed position or version", err)
+	}
+}
+
+func TestKanbanTaskColumnRulesUpgrade(t *testing.T) {
+	ctx := t.Context()
+	r, pool, actor := recordFixture(t, nil)
+	db := &Service{sessionPool: pool}
+	board := fCreate(t, r, actor, "TaskBoard", map[string]any{"name": "Existing board"})
+	stage := fCreate(t, r, actor, "TaskStage", map[string]any{"name": "Review", "boardId": board.ID})
+	// Simulate an accepted catalog from before named columns had a rule store.
+	if _, err := pool.Exec(ctx, "ALTER TABLE "+accountRegistration+" DROP COLUMN task_column_rules_store; DROP TABLE "+taskColumnRules); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.VerifyCatalog(ctx, r.snapshot()); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("expected a pending upgrade for the existing catalog", err)
+	}
+	if err := db.PublishCatalog(ctx, r.snapshot(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.VerifyCatalog(ctx, r.snapshot()); err != nil {
+		t.Fatal(err)
+	}
+	row, err := r.Get(ctx, actor, "TaskStage", stage.ID)
+	if err != nil || row.Version != stage.Version || row.Values["name"] != "Review" || row.ColumnRules == nil || row.ColumnRules.Entry != nil {
+		t.Fatal("upgrade changed the existing column", row, err)
+	}
+	// Losing an already registered store requires recovery, not an upgrade.
+	if _, err := pool.Exec(ctx, "DROP TABLE "+taskColumnRules); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.VerifyCatalog(ctx, r.snapshot()); err == nil || errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("misclassified a lost rule store", err)
 	}
 }
 

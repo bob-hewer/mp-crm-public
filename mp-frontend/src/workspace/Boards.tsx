@@ -62,6 +62,7 @@ type Props = Screen & {
   criteria: Criteria
   membersOf?: BoardRequest['membersOf']
   settingsOpen?: boolean
+  viewFilter?: ReactNode
   onCloseSettings?: () => void
   kanbanWidth?: number
   item?: CatalogItem
@@ -151,7 +152,7 @@ export function Board(input: Props) {
     {colors.error && <LoadError dark={dark} error={colors.error} reload={colors.reload} />}
     {colors.dialog}
     {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
-    {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} dark={dark} schema={schema}
+    {props.settingsOpen && props.onCloseSettings && <BoardSettings key={schema.revision} viewFilter={props.viewFilter} dark={dark} schema={schema}
       groupBy={groupBy} groups={all} grouping={input.groupingControl ?? grouping} order source={input.boardSource} colorViews={input.colorViews} displayError={input.displayError}
       options={{ ...options, createInOptions: creationColumns(schema, groupBy, options) }}
       creation={all.flatMap(group => group.value !== null && boardPreset(schema, groupBy, group, options.boardPipeline) ? [group.value] : [])}

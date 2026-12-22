@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -119,6 +120,42 @@ func TestTaskBoardMeasureVisibility(t *testing.T) {
 			t.Fatal("hidden values and rule inputs must stay private", op, page, err)
 		}
 	}
+}
+
+func TestTaskBoardViewFilterTotals(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Task.json": {Data: []byte(`{"fields":{"cost":{"type":"decimal"}}}`)},
+	})
+	for name, cost := range map[string]string{
+		"Release mobile draft": "1", "Release mobile signed": "2", "Release web draft": "4", "Review mobile draft": "8",
+	} {
+		fCreate(t, r, p, "Task", map[string]any{"name": name, "cost": cost})
+	}
+	tab, err := r.CreateView(ctx, p, "Task", records.ViewSpec{
+		Name: "Release", Scope: records.PersonalView, TaskBoard: "task:boards:all", Display: json.RawMessage(`{"mode":"board"}`),
+		Filter: json.RawMessage(`{"field":"name","op":"startsWith","value":"Release"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only one card is loaded. The counter and sum cover every match.
+	check := func(filter json.RawMessage, search string, total int, sum string) {
+		t.Helper()
+		page, err := r.TaskWorkspace(ctx, p, tasks.Query{
+			Scope: "all", GroupBy: "status", Fields: []string{"name", "status"}, Limit: 1,
+			Filter: filter, Search: search, Measure: &presentation.Measure{Op: "sum", Field: "cost"},
+		})
+		if err != nil || len(page.Columns) != 1 || page.Columns[0].Total != total || page.Columns[0].Aggregate != sum ||
+			len(page.Items) != 1 || total == 1 && page.Items[0].Values["name"] != "Release mobile draft" {
+			t.Fatal("task cards, totals and sums must share the selection", page, err)
+		}
+	}
+	combined := json.RawMessage(`{"op":"and","args":[` + string(tab.Filter) + `,{"field":"name","op":"contains","value":"mobile"}]}`)
+	check(tab.Filter, "", 3, "7")
+	check(combined, "", 2, "3")
+	check(combined, "draft", 1, "1")
+	check(tab.Filter, "", 3, "7")
 }
 
 func TestTaskBoardLongColumns(t *testing.T) {

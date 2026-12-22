@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
@@ -13,6 +13,7 @@ type Props = {
   dark: boolean
   schema: Schema
   settings: ViewSettings
+  viewFilter?: ReactNode
   hierarchy?: boolean
   grouping?: boolean
   imageAvailable?: boolean
@@ -20,7 +21,7 @@ type Props = {
   apply: (patch: ViewSettings) => void
 }
 
-export function ListSettings({ dark, schema, settings, hierarchy, grouping, imageAvailable, close, apply }: Props) {
+export function ListSettings({ dark, schema, settings, viewFilter, hierarchy, grouping, imageAvailable, close, apply }: Props) {
   const { t, primary, i18n } = useLabels(dark)
   const [draft, setFields] = useState<ListFields>()
   const model = listModel(schema, draft ?? settings.listFields)
@@ -66,6 +67,7 @@ export function ListSettings({ dark, schema, settings, hierarchy, grouping, imag
   return <Modal open onClose={close} title={t('viewSettings')}>
     <FieldSet usage="admin">
       <div className="grid w-[min(26rem,90vw)] max-w-full gap-3 p-3">
+        {viewFilter}
         {settings.layout !== 'singleLine' && row('detail')}
         <div className="grid grid-cols-2 gap-3">
           {row('top')}

@@ -23,7 +23,7 @@ func (r *RecordRepository) Views(ctx context.Context, p iam.Principal, object st
 		}
 		list.CanCreatePersonal = write
 		list.CanCreateShared = write && t.decisions[object].Admin
-		list.Items, err = t.listViews(object, write, nil)
+		list.Items, err = t.listViews(object, write, nil, &list.Unavailable)
 		if err != nil {
 			return err
 		}
@@ -50,11 +50,14 @@ func (r *RecordRepository) Views(ctx context.Context, p iam.Principal, object st
 	return list, nil
 }
 
-// Every visible definition is eligible for favorites. Only tabs can be a default.
+// Generated tabs already have a key. Their filter definitions are never
+// standalone favorites or defaults. A smart filter can only be a favorite.
 func viewChoices(items []records.SavedView) map[string]bool {
 	ids := make(map[string]bool, len(items))
 	for _, item := range items {
-		ids[item.ID] = !item.SmartFilter
+		if item.Builtin == "" {
+			ids[item.ID] = !item.SmartFilter
+		}
 	}
 	return ids
 }
@@ -72,7 +75,7 @@ func (t *recordTx) canEditSharedView(object string, spec records.ViewSpec) bool 
 	return human && t.cat.AllowsResource("admin", "sharedFilters", "update", *t.membership)
 }
 
-func (t *recordTx) listViews(object string, write bool, ids []string) ([]records.SavedView, error) {
+func (t *recordTx) listViews(object string, write bool, ids []string, unavailable *[]string) ([]records.SavedView, error) {
 	stmt := "SELECT id::text,version,owner_id IS NULL,spec FROM " + savedViews + " WHERE object_key=$1 AND (owner_id=$2 OR owner_id IS NULL)"
 	args := []any{object, t.actor.SubjectID}
 	if ids != nil {
@@ -93,7 +96,7 @@ func (t *recordTx) listViews(object string, write bool, ids []string) ([]records
 		if err := json.Unmarshal(raw, &view.ViewSpec); err != nil || shared != (view.Scope == records.SharedView) {
 			return records.ErrUnavailable
 		}
-		if view.TaskBoard != "" && t.actor.KeyID != "" {
+		if (view.TaskBoard != "" || view.Builtin != "") && t.actor.KeyID != "" {
 			return nil
 		}
 		view.Editable = write && (!shared || t.canEditSharedView(object, view.ViewSpec))
@@ -103,7 +106,30 @@ func (t *recordTx) listViews(object string, write bool, ids []string) ([]records
 	if err != nil {
 		return nil, err
 	}
+	original := items
 	items, err = t.visibleViews(object, items)
+	if err == nil && unavailable != nil && t.actor.KeyID == "" && len(items) < len(original) {
+		visible := make(map[string]bool)
+		for _, item := range items {
+			visible[item.ID] = true
+		}
+		// A generated tab would otherwise open without its filter. Return
+		// only the binding and only when the source itself is readable.
+		var sources []records.SavedView
+		for _, item := range original {
+			if !visible[item.ID] && (item.Builtin != "" || item.TaskBoard != "") {
+				item.Filter, item.Sort = nil, nil
+				sources = append(sources, item)
+			}
+		}
+		allowed, err := t.visibleViews(object, sources)
+		if err != nil {
+			return nil, err
+		}
+		for _, source := range allowed {
+			*unavailable = append(*unavailable, source.Builtin+source.TaskBoard)
+		}
+	}
 	if err != nil || t.actor.KeyID == "" {
 		return items, err
 	}
@@ -171,7 +197,7 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 			// The lock admits only the current owner or a shared definition.
 			// Neither a delegated predicate nor an integration can change scope.
 			_, human := humanPrincipal(p)
-			if kind.taskBoard != spec.TaskBoard || kind.smartFilter != spec.SmartFilter || moving && (kind.smartFilter || !human || !t.decisions[object].Admin) {
+			if kind.builtin != spec.Builtin || kind.taskBoard != spec.TaskBoard || kind.smartFilter != spec.SmartFilter || moving && (kind.smartFilter || !human || !t.decisions[object].Admin) {
 				return records.ErrInvalid
 			}
 		}
@@ -185,13 +211,13 @@ func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object
 		if len(valid) == 0 {
 			return records.ErrInvalid
 		}
-		// Each task board already has a stable source. Its presentation
-		// must remain unique within the target scope, including concurrent adds.
-		if spec.TaskBoard != "" && (id == "" || moving) {
+		// Built-in tabs and task boards must remain unique within the
+		// target scope even when the first edits arrive concurrently.
+		if (spec.TaskBoard != "" || spec.Builtin != "") && (id == "" || moving) {
 			var exists bool
 			err := t.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+savedViews+`
- WHERE object_key=$1 AND spec->>'taskBoard'=$2 AND (owner_id=$3 OR owner_id IS NULL)
- AND id IS DISTINCT FROM nullif($4,'')::uuid)`, object, spec.TaskBoard, p.SubjectID, id).Scan(&exists)
+ WHERE object_key=$1 AND (spec->>'taskBoard'=nullif($2,'') OR spec->>'builtin'=nullif($5,'')) AND (owner_id=$3 OR owner_id IS NULL)
+ AND id IS DISTINCT FROM nullif($4,'')::uuid)`, object, spec.TaskBoard, p.SubjectID, id, spec.Builtin).Scan(&exists)
 			if err != nil {
 				return err
 			}
@@ -298,10 +324,10 @@ func (r *RecordRepository) ShareView(ctx context.Context, p iam.Principal, objec
 		if err != nil {
 			return err
 		}
-		if kind.shared || kind.taskBoard != "" {
+		if kind.shared || kind.taskBoard != "" || kind.builtin != "" {
 			return records.ErrForbidden
 		}
-		source, err := t.listViews(object, true, []string{id})
+		source, err := t.listViews(object, true, []string{id}, nil)
 		if err != nil {
 			return err
 		}
@@ -334,23 +360,26 @@ func (r *RecordRepository) ShareView(ctx context.Context, p iam.Principal, objec
 
 type viewKind struct {
 	shared, smartFilter bool
-	taskBoard           string
+	taskBoard, builtin  string
 	display             json.RawMessage
 }
 
 func (t *recordTx) lockView(object, id string, version int64) (viewKind, error) {
 	var kind viewKind
 	var current int64
-	err := t.QueryRow(t.ctx, `SELECT owner_id IS NULL, version, coalesce((spec->>'smartFilter')::boolean,false), coalesce(spec->>'taskBoard',''), spec->'display'
+	err := t.QueryRow(t.ctx, `SELECT owner_id IS NULL, version, coalesce((spec->>'smartFilter')::boolean,false), coalesce(spec->>'taskBoard',''), coalesce(spec->>'builtin',''), spec->'display'
  FROM `+savedViews+` WHERE object_key=$1 AND id=$2 AND (owner_id=$3 OR owner_id IS NULL) FOR UPDATE`,
-		object, id, t.actor.SubjectID).Scan(&kind.shared, &current, &kind.smartFilter, &kind.taskBoard, &kind.display)
+		object, id, t.actor.SubjectID).Scan(&kind.shared, &current, &kind.smartFilter, &kind.taskBoard, &kind.builtin, &kind.display)
 	if err != nil {
 		return viewKind{}, err
+	}
+	if (kind.builtin != "" || kind.taskBoard != "") && t.actor.KeyID != "" {
+		return viewKind{}, records.ErrNotFound
 	}
 	if kind.shared && !t.decisions[object].Admin {
 		// Check the locked definition too. A replacement could otherwise
 		// remove columns or overwrite a filter hidden by field or row ACLs.
-		items, err := t.listViews(object, true, []string{id})
+		items, err := t.listViews(object, true, []string{id}, nil)
 		if err != nil {
 			return viewKind{}, err
 		}
@@ -412,7 +441,7 @@ func (r *RecordRepository) SetViewPreferences(ctx context.Context, p iam.Princip
 			if prefs.DefaultID != "" {
 				ids = append(slices.Clone(ids), prefs.DefaultID)
 			}
-			items, err := t.listViews(object, write, ids)
+			items, err := t.listViews(object, write, ids, nil)
 			if err != nil {
 				return err
 			}

@@ -112,6 +112,11 @@ func decodeView(body map[string]any, browser bool) (records.ViewSpec, error) {
 			}
 		case "filter", "sort":
 			query[key] = value
+		case "builtin":
+			v.Builtin, _ = value.(string)
+			if !browser || v.Builtin == "" {
+				return v, records.ErrInvalid
+			}
 		case "taskBoard":
 			v.TaskBoard, _ = value.(string)
 			if !browser || v.TaskBoard == "" {

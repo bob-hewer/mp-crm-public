@@ -80,6 +80,12 @@ test('smart filters can be saved, starred and sent without replacing the active 
       items, preferences, canCreatePersonal: true, canCreateShared: false,
     } })
     expect(request.method()).toBe('POST')
+    if (request.postDataJSON().builtin) {
+      expect(request.postDataJSON()).toEqual({ name: 'Table', builtin: 'table', scope: 'personal', filter: team.filter })
+      const saved = { ...request.postDataJSON(), id, version: 1, editable: true }
+      items.push(saved)
+      return route.fulfill({ status: 201, json: saved })
+    }
     expect(request.postDataJSON()).toEqual({
       name: 'My favorite', scope: 'personal', smartFilter: true, filter: mine,
     })
@@ -157,27 +163,36 @@ test('smart filters can be saved, starred and sent without replacing the active 
   await expect(page.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true')
 
   await page.getByRole('button', { name: 'View options' }).click()
-  await page.getByRole('menuitem', { name: 'View filter' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = dialog('Configure')
+  await settings.getByRole('button', { name: 'View filter' }).click()
   const base = dialog('View filter')
-  const baseFilters = base.getByRole('region', { name: 'Smart filters' })
-  await expect(baseFilters).toHaveCSS('width', '320px')
-  await baseFilters.getByRole('button', { name: 'Team', exact: true }).click()
-  await expect(base.getByRole('combobox', { name: 'Value', exact: true })).toHaveValue('Studio')
-  const written = page.waitForRequest('**/api/web/workspace/preferences')
+  await expect(base.getByRole('region', { name: 'Smart filters' })).toHaveCount(0)
+  await base.getByRole('combobox', { name: 'Value', exact: true }).fill('Studio')
   await base.getByRole('button', { name: 'Apply' }).click()
-  expect((await written).postDataJSON().values['recordViews.Deal']).toEqual({ tabs: { table: { filterId: savedId } } })
+  await expect(settings.getByRole('button', { name: 'View filter' })).toHaveAttribute('aria-pressed', 'true')
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(tags.getByRole('button', { name: 'Team', pressed: true })).toBeVisible()
+  await tags.getByRole('button', { name: 'Team' }).click()
   await tags.getByRole('button', { name: 'My favorite', exact: true }).click()
   await expect.poll(() => filter).toEqual(team.filter)
   await expect(tags.getByRole('button', { name: 'My favorite', pressed: true })).toHaveCount(0)
   await expect(tags.getByRole('button', { name: 'View filter' })).toBeVisible()
+  items.shift()
   filter = undefined
   await page.reload()
   await expect(tags.getByRole('button', { name: 'View filter' })).toBeVisible()
   await expect.poll(() => filter).toEqual(team.filter)
   await tags.getByRole('button', { name: 'View filter' }).click()
   await expect(base.getByRole('combobox', { name: 'Value', exact: true })).toHaveValue('Studio')
-  await baseFilters.getByRole('button', { name: 'No filter', exact: true }).click()
-  await base.getByRole('button', { name: 'Apply' }).click()
+  await page.route('**/api/web/records/Deal/views/' + id, route => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ name: 'Table', scope: 'personal', builtin: 'table', version: 1 })
+    const saved = { ...body, id, version: 2, editable: true }
+    items[1] = saved
+    return route.fulfill({ json: saved })
+  })
+  await base.getByRole('button', { name: 'Clear', exact: true }).click()
   await expect.poll(() => filter).toBeUndefined()
   await expect(tags.getByRole('button', { name: 'View filter' })).toHaveCount(0)
 })
@@ -3070,4 +3085,68 @@ test('adding Kanban without metadata access explains the requirement without ope
   await expect(dialog.getByRole('textbox')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   expect(writes).toEqual([])
+})
+
+test('pipeline record filter survives quick filters, search and a reload without affecting another tab', async ({ page }) => {
+  await readOnlyPipeline(page)
+  const base = { field: 'name', op: 'eq', value: 'Studio' }
+  const quick = { field: 'phase', op: 'eq', value: 'new' }
+  const preset = { id: savedId, scope: 'shared', name: 'Open deals', version: 1, editable: false, smartFilter: true, filter: quick }
+  let saved: object | undefined
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2,
+    pipelines: [{ ...stages[0], key: 'main', label: 'Sales' }],
+  } }))
+  await page.route('**/api/web/records/Deal/views', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: {
+      items: saved ? [preset, saved] : [preset], preferences: { version: 1, favorites: [savedId] },
+      canCreatePersonal: true, canCreateShared: false,
+    } })
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({ name: 'Sales', scope: 'personal', builtin: 'pipeline:main', filter: base })
+    saved = { ...body, id, version: 1, editable: true }
+    return route.fulfill({ status: 201, json: saved })
+  })
+  let selection: { filter?: object; search?: string } = {}
+  await page.route('**/api/web/presentation/kanban', route => {
+    const { query, columns } = route.request().postDataJSON()
+    selection = query
+    return route.fulfill({ json: { scope, columns: columns.map(() => ({ items: [], total: 0 })) } })
+  })
+  await page.goto('/crm/Deal')
+  await page.getByRole('tab', { name: 'Sales', exact: true }).click()
+  await page.getByRole('button', { name: 'View options' }).click()
+  await page.getByRole('menuitem', { name: 'Configure' }).click()
+  const settings = page.getByRole('dialog', { name: 'Configure' })
+  const control = settings.getByRole('button', { name: 'View filter' })
+  await control.click()
+  const dialog = page.getByRole('dialog', { name: 'View filter' })
+  await expect(dialog.getByRole('region', { name: 'Smart filters' })).toHaveCount(0)
+  await expect(dialog.getByRole('combobox', { name: 'Smart filters' })).toHaveCount(0)
+  const input = dialog.getByRole('combobox', { name: 'Value', exact: true })
+  await input.fill('Cancelled')
+  await page.keyboard.press('Escape')
+  await expect(control).toHaveAttribute('aria-pressed', 'false')
+  expect(saved).toBeUndefined()
+  await control.click()
+  await input.fill(base.value)
+  await dialog.getByRole('button', { name: 'Apply' }).click()
+  await expect(control).toHaveAttribute('aria-pressed', 'true')
+  await settings.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect.poll(() => selection.filter).toEqual(base)
+  const tools = page.locator('[data-shell=filters]')
+  await tools.getByRole('button', { name: 'Open deals' }).click()
+  await tools.getByRole('button', { name: 'Search' }).click()
+  await tools.getByRole('textbox').fill('Stu')
+  await expect.poll(() => selection).toMatchObject({ search: 'Stu', filter: { op: 'and', args: [base, quick] } })
+  await tools.getByRole('textbox').fill('')
+  await tools.getByRole('button', { name: 'Open deals' }).click()
+  await expect.poll(() => selection.filter).toEqual(base)
+  await page.getByRole('tab', { name: 'Table', exact: true }).click()
+  await expect(tools.getByRole('button', { name: 'View filter' })).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Sales', exact: true }).click()
+  selection = {}
+  await page.reload()
+  await expect.poll(() => selection.filter).toEqual(base)
 })

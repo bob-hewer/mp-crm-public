@@ -24,6 +24,7 @@ import { listProjection, listSlots } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
 import { weekPeriods, type WeekPeriod, type WeekStart } from './task-lists'
 export { useTaskLists } from './task-lists'
+import { ViewFilterButton } from './ViewFilter'
 import { ViewScope } from './ViewScope'
 import { useSavedViews, view as savedView } from './saved-views'
 import { savedDisplay, useViewDisplayWrites } from './useViewDisplayWrites'
@@ -99,7 +100,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const [boardSelection, setBoardSelection] = useState<{ id?: string; aggregate: boolean; custom?: boolean }>()
   const usesPresentation = boardSelection?.aggregate
   const fixedGroup = view === 'assignee' ? 'assignee' : view === 'week' ? 'deadline' : undefined
-  const boardKey = fixedGroup ? 'task:' + view + ':' + scope : taskBoardViewKey(scope, boardSelection?.id)
+  const boardKey = fixedGroup ? 'task:' + view + ':' + scope : taskBoardViewKey(scope, summary ? undefined : boardSelection?.id)
   const catalogViews = useSavedViews('Task', !!scoped)
   const writes = useViewDisplayWrites('Task', csrfToken)
   const definition = view === 'board' ? catalogViews.data?.items.find(item => item.taskBoard === boardKey) : undefined
@@ -157,7 +158,10 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const timeline = selected === 'gantt' || selected === 'planning'
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const calendarBar = selected === 'calendar' || timeline
-  const filters = useTaskFilters({ dark, csrfToken, schema: scoped, catalog: catalogViews, view: scope + '.' + selected,
+  const filterKey = selected === 'calendar' ? 'task:calendar:' + scope : selected === 'board' || fixedGroup ? boardKey : undefined
+  const filterView = selected === 'board' ? definition : filterKey ? catalogViews.data?.items.find(item => item.builtin === filterKey) : undefined
+  const unavailable = !!filterKey && catalogViews.data?.unavailable?.includes(filterKey)
+  const filters = useTaskFilters({ baseFilter: filterView?.filter, dark, csrfToken, schema: scoped, catalog: catalogViews, view: scope + '.' + selected,
     calendarRef: calendarBar ? setToolbar : undefined,
     delegate: preferences?.read.data?.adminActions?.sharedFilters?.includes('update') === true })
   const workflows = useListActions({ dark, csrfToken, schema: scoped, ready: !!scoped })
@@ -168,6 +172,18 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const boardTab = selected === 'board' || !!fixedGroup
   const boardModel = fixedGroup ? scoped : selected === 'board' && descriptor && taskFieldSchema(descriptor, taskFieldContext(scope, boardSelection?.id))
   const boardGroup = fixedGroup ?? (boardSelection?.custom ? 'stage' : summary && boardSettings.groupBy || 'status')
+  const filterSchema = boardModel || scoped
+  const canFilter = filterKey && filterSchema && !unavailable && !catalogViews.isError &&
+    (filterView ? filterView.editable : catalogViews.data?.canCreatePersonal)
+  const viewFilter = canFilter && <ViewFilterButton dark={dark} schema={filterSchema} csrfToken={csrfToken}
+    busy={!!pending || catalogViews.isFetching || scopeChange.isPending || !!preferences && (personal.busy || !!personal.failure)}
+    source={filterView ?? (selected === 'board' ? {
+      name: text('boards'), scope: 'personal', taskBoard: boardKey, sort: boardSettings.sort,
+      display: savedDisplay({ ...boardSettings, mode: 'board' }),
+    } : { name: tabs.find(tab => tab.id === selected)!.label, scope: 'personal', builtin: filterKey })} />
+  const loading = <ShellLoading>{t('loading')}</ShellLoading>
+  const filterBlock = catalogViews.isPending || preferences?.read.isPending ? loading :
+    catalogViews.isError || unavailable ? <Alert dark={dark} tone="warning" title={t('blockedViewFilter')} /> : undefined
   const listSchema = related.schema
   const showImage = selected === 'list' && !!slots?.image && slots.image !== 'none'
   const preview = useRecordImage(descriptor, showImage || listOpen)
@@ -334,16 +350,19 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       { id: 'settings', label: t('viewSettings'), icon: <IconSettings />, disabled: !descriptor || related.loading, onClick: () => showListSettings(true) },
       { id: 'reload', label: t('reload'), icon: <IconRefresh />, disabled: plan.busy, onClick: reload },
     ] : [],
-    boardModel && boardSelection ? [{ id: 'fields', content: <BoardVisibleFields
+    selected === 'calendar' && viewFilter && !filterBlock ? [{
+      id: 'settings', label: t('viewSettings'), icon: <IconSettings />, onClick: () => setConfigure(filterKey),
+    }] : [],
+    boardModel && boardSelection && !filterBlock ? [{ id: 'fields', content: <BoardVisibleFields
       dark={dark} schema={boardModel} groupBy={boardGroup}
       extra={boardSettings.extra ?? (usesPresentation ? undefined : [scheduleKey(boardModel) ?? 'deadline'])}
       change={extra => updateBoard({ extra }, boardKey)} /> }] : [],
-    boardModel && boardSelection ? [
+    boardModel && boardSelection && !filterBlock ? [
       { id: 'settings', label: t('viewSettings'), icon: <IconSettings />, onClick: () => setConfigure(boardKey) },
       ...((usesPresentation || boardSelection.id) && valueFields(boardModel).some(key => boardModel.fields[key].attributes.some(attr => attr.sortable))
         ? [{ id: 'sortOrder', label: t('sortOrder'), onClick: () => setSortBoard(boardKey) }] : []),
     ] : [],
-    selected === 'board' && boardSelection && catalogViews.data?.canCreateShared && catalogViews.data.canCreatePersonal &&
+    selected === 'board' && !filterBlock && boardSelection && catalogViews.data?.canCreateShared && catalogViews.data.canCreatePersonal &&
       (!definition || definition.editable) ? [{ id: 'scope', content: <ViewScope dark={dark} kind="taskBoard"
         shared={definition?.scope === 'shared'} disabled={!!pending || scopeChange.isPending || catalogViews.isFetching ||
           !!preferences && (personal.busy || !!personal.failure)} change={shared => scopeChange.mutate(shared)} /> }] : [],
@@ -418,14 +437,17 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
             scope={scope} criteria={criteria} weekStart={weekStart} open={id => open(id, 'board')} catalog={catalog} initial={canCreate ? initial : undefined}
             onSelection={setBoardSelection} options={stored || summary || fixedGroup ? boardSettings : personal.tabs.board}
             boardSettings={id => stored && taskBoardViewKey(scope, id) === boardKey ? boardSettings : personal.tabs[taskBoardViewKey(scope, id)]}
+            viewFilter={viewFilter} filterBlock={filterBlock} selectedBoard={boardSelection?.id}
             settingsOpen={configure === boardKey} onCloseSettings={() => setConfigure(undefined)}
             displayError={pending?.error ?? personal.failure}
-            colorViews={catalogViews.data?.items.filter(item => !definition?.editable || item.scope === 'shared')}
+            colorViews={catalogViews.data?.items.filter(item => !item.builtin && !item.taskBoard && (!definition?.editable || item.scope === 'shared'))}
             order={sort} updateSettings={updateBoard}
             kanbanWidth={preferences?.values.kanbanColumnWidth} /> :
-            selected === 'calendar' ? preferences?.read.isPending ? <ShellLoading>{t('loading')}</ShellLoading> :
+            selected === 'calendar' ? filterBlock ??
               <Calendar dark={dark} csrfToken={csrfToken} schema={descriptor} open={id => open(id, 'calendar')}
                 createAt={canCreate && createAt ? values => createAt({ ...initial, ...values }) : undefined}
+                settingsOpen={configure === filterKey} onCloseSettings={() => setConfigure(undefined)} viewFilter={viewFilter}
+                updateSettings={patch => personal.update('calendar', patch)}
                 calendarKey={'tasks.' + scope} taskScope={scope} criteria={criteria} options={personal.tabs.calendar} /> :
             loadState ?? <TaskGantt key={scope + selected} scope={scope} dark={dark} csrfToken={csrfToken} schema={descriptor} open={open} combined={selected === 'planning'}
               catalog={catalog} rows={rows} grants={grants} reload={reload} loading={result.isFetching}
