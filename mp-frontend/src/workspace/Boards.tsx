@@ -13,6 +13,7 @@ import { Modal } from '../ui/Modal'
 import { MoreButton } from '../ui/MoreButton'
 import { RecordBoard } from '../ui/records/RecordBoard'
 import { BoardCard } from './BoardCard'
+import { useFieldTransitions } from './ColumnTransitions'
 import { RecordTable, RecordTitleLink } from '../ui/records/RecordTable'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { SettingsDialog } from '../ui/SettingsDialog'
@@ -206,10 +207,11 @@ function Columns(props: Props & {
   colorEditor?: ColumnColorEditor
 }) {
   const { schema, groupBy, open, dark, csrfToken, criteria } = props
-  const { b, t } = useBoardLabels(dark)
+  const { b, t, problem } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const { groups } = props
   const total = useBoardTotal(schema, props.options?.boardTotal, dark)
+  const routes = useFieldTransitions(props, groupBy)
   // One grouped request covers the complete selection, including unloaded cards.
   const totals = useGroupDataset(props, criteria, groupBy, total ? [total.measure] : [],
     props.membersOf ? scopedGroups : chart, props.membersOf)
@@ -314,6 +316,7 @@ function Columns(props: Props & {
       if (editor.canAppend && !editor.pipelineBound && !editor.pending) commands.push(...insertColumnCommands(b, side =>
         editor.open({ ...option, side, inserted: key => inserted(side, key) })))
     }
+    if (!pipeline && stage !== null && group.active) commands.push(...routes.menu(stage))
     return {
       id: 'column-' + index, label: group.label, total: first.total, records, ...appearance, heading: group.label,
       quickEntry: preset && props.quickEntry?.(preset),
@@ -350,6 +353,7 @@ function Columns(props: Props & {
       access={access(row)} saved={() => { reload(); refreshTotals() }} />,
   }
   return <>
+    {routes.dialog}
     {prompt && prompt.drop.acl === current.scope.acl && <TransitionDialog {...props} row={prompt.detail} edge={prompt.edge} title={groups[prompt.drop.index].label}
       pending={move.isPending} error={move.error} clear={move.reset} close={() => { ask(undefined); move.reset() }}
       submit={values => move.mutate({ ...prompt.drop, values })} />}
@@ -357,7 +361,8 @@ function Columns(props: Props & {
       reload={() => { reload(); refreshTotals() }} />}
     {denied && <LoadError error={denied.error} dark={dark} reload={() => void denied.refetch()} />}
     {move.isError && !prompt && <Alert dark={dark} tone="error" title={move.error instanceof RecordRequestError && move.error.code === 'PIPELINE_CAPACITY'
-        ? t('capacity') : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
+        ? t('capacity') : move.error instanceof RecordRequestError && move.error.issues.some(issue => issue.code === 'kanban_transition')
+          ? problem(move.error) : b('moveFailed')} onClick={() => open(move.variables.row.id)} />}
     <div className="min-h-0 flex-1 overflow-auto">
       {taskStatus ? <TaskStatusBoard schema={schema} csrfToken={csrfToken} dark={dark} open={open}
         board={board} grants={grants} groups={groups} acl={current.scope.acl} boardVersion={current.boardVersion}
@@ -426,7 +431,7 @@ function useGroupDataset<T extends z.infer<typeof scopedGroups>>(screen: Screen,
 
 function Chart(props: Props & { by?: string; measure?: string; summary?: Summary }) {
   const { criteria, dark, schema, csrfToken, by, measure, summary } = props
-  const { b, t } = useBoardLabels(dark)
+  const { b, t, problem } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const [detail, show] = useState<{ group: Group; title: string }>()
   const result = useGroups(props, criteria, summary?.groupBy ?? by, summary ? summaryRequest(summary) : [

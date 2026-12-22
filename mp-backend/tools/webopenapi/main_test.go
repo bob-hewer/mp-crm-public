@@ -83,7 +83,7 @@ func TestWebContract(t *testing.T) {
 		changes := schemas["InstallationChanges"]["properties"].(obj)["changes"].(obj)
 		names := changes["items"].(obj)["properties"].(obj)["name"].(obj)["enum"].([]string)
 		for _, name := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "HTTP_TRUSTED_ORIGIN",
-			"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES", "SESSION_SLIDING_EXPIRATION", "MP_KANBAN_IN_COND", "MP_KANBAN_OUT_COND",
+			"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES", "SESSION_SLIDING_EXPIRATION", "MP_KANBAN_IN_COND", "MP_KANBAN_OUT_COND", "MP_KANBAN_TRANS",
 			"LOGIN_ACCOUNT_ATTEMPTS", "LOGIN_IP_INITIAL_ATTEMPTS", "LOGIN_IP_AFTER_HOUR_ATTEMPTS", "LOGIN_IP_AFTER_DAY_ATTEMPTS"} {
 			if !slices.Contains(names, name) || changes["maxItems"] != len(names) {
 				t.Fatalf("incomplete batch contract for %s", name)
@@ -703,8 +703,13 @@ func TestWebContract(t *testing.T) {
 	if !strings.Contains(dump(editor), "maxItems") || !strings.Contains(dump(schemas["Draft"]), "relatedRuleStates") || !strings.Contains(dump(op(layoutPath, "get")), "304") || !strings.Contains(dump(op("/records/{object}/schema", "get")), "fields") || !strings.Contains(dump(op(relationEditPath+"/validate", "post")), "MembershipDelta") {
 		t.Fatal("missing editor contract")
 	}
-	if editor["properties"].(obj)["kanban"].(obj)["properties"].(obj)["exitConditions"] == nil {
+	policy := editor["properties"].(obj)["kanban"].(obj)["properties"].(obj)
+	if policy["exitConditions"] == nil || policy["transitions"] == nil {
 		t.Fatal("missing kanban capabilities")
+	}
+	destinations := schemas["TaskColumnRules"]["properties"].(obj)["disabledTargets"].(obj)
+	if destinations["uniqueItems"] != true || destinations["items"].(obj)["format"] != "uuid" {
+		t.Fatal("expected unique destination column ids")
 	}
 	delete(editor["properties"].(obj), "kanban")
 	delete(editor["properties"].(obj), "validation")

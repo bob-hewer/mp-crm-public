@@ -15,11 +15,25 @@ import (
 type ColumnPlan map[string]map[string]map[string]ColumnConditions
 
 type ColumnConditions struct {
-	Entry, Exit *Predicate
+	Entry, Exit     *Predicate
+	DisabledTargets map[string]bool
 }
 
 func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, policy records.KanbanCapabilities) (ColumnConditions, error) {
 	var result ColumnConditions
+	if policy.Transitions && source.DisabledTargets != nil {
+		var targets []string
+		if err := json.Unmarshal(source.DisabledTargets, &targets); err != nil || targets == nil || len(targets) > 1000 {
+			return ColumnConditions{}, records.ErrInvalid
+		}
+		result.DisabledTargets = make(map[string]bool, len(targets))
+		for _, target := range targets {
+			if target == "" || result.DisabledTargets[target] {
+				return ColumnConditions{}, records.ErrInvalid
+			}
+			result.DisabledTargets[target] = true
+		}
+	}
 	for _, item := range []struct {
 		enabled bool
 		raw     json.RawMessage
@@ -46,7 +60,7 @@ func BindColumn(c *metadata.Catalog, object string, source records.ColumnRules, 
 
 func CompileColumns(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (ColumnPlan, error) {
 	result := ColumnPlan{}
-	if !policy.EntryConditions && !policy.ExitConditions {
+	if !policy.EntryConditions && !policy.ExitConditions && !policy.Transitions {
 		return result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
@@ -96,10 +110,20 @@ func compileColumns(c *metadata.Catalog, object string, def metadata.Object, pol
 		if err != nil {
 			return nil, err
 		}
+		for target := range conditions.DisabledTargets {
+			if target == col.Key {
+				return nil, records.ErrInvalid
+			}
+			if _, err := records.DecodeDraftValues(c, access.Principal{}, records.Ref{Object: object}, map[string]any{col.Field: target}, false); err != nil {
+				return nil, err
+			}
+		}
 		fields[col.Field][col.Key] = conditions
 	}
 	for field, options := range fields {
-		maps.DeleteFunc(options, func(_ string, rules ColumnConditions) bool { return rules == (ColumnConditions{}) })
+		maps.DeleteFunc(options, func(_ string, rules ColumnConditions) bool {
+			return rules.Entry == nil && rules.Exit == nil && len(rules.DisabledTargets) == 0
+		})
 		if len(options) == 0 {
 			delete(fields, field)
 		}

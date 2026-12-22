@@ -103,6 +103,7 @@ func TestExistingObjectSettingsChangeWithoutRewritingValues(t *testing.T) {
 		{"appearance", `{"color":"#12Ab4C","icon":"shopping-cart","label":"Payment","pluralLabel":"Payments",
 			"description":"Customer payments","showNavigation":false,"translations":{"ru":{"label":"Платёж"}}}`},
 		{"priority and history", `{"priorityEnabled":true,"priorityField":"rank","historyEnabled":false}`},
+		{"column directions", `{"kanbanColumns":[{"field":"stage","key":"a","disabledTargets":["b"]}]}`},
 		{"board", `{"kanbanEnabled":true,"kanbanField":"stage","kanbanColorColumns":true,
 			"kanbanCreateInOptions":["a"],"kanbanTotalField":"stage","kanbanTotalOperation":"count"}`},
 		{"calendar and tasks", `{"calendarEnabled":true,"tasksEnabled":true,"bookingEnabled":true,

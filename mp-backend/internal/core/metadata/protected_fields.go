@@ -2,9 +2,10 @@ package metadata
 
 import "maps"
 
-// HasSameAdminSettings compares ownership, deletion, protection and service
-// field policies, including new and removed members. A private service field
-// still requires administrator approval when publishExternal is false.
+// HasSameAdminSettings compares ownership, deletion, Kanban rules,
+// protection and service field policies, including new and removed members.
+// A private service field still requires administrator approval when
+// publishExternal is false.
 func (c *Catalog) HasSameAdminSettings(prior *Catalog) bool {
 	if c == nil || prior == nil {
 		return false
@@ -16,6 +17,9 @@ func (c *Catalog) HasSameAdminSettings(prior *Catalog) bool {
 		return false
 	}
 	for key, object := range c.definitions.Objects {
+		if string(object.Settings["kanbanColumns"]) != string(prior.definitions.Objects[key].Settings["kanbanColumns"]) {
+			return false
+		}
 		for _, r := range ownershipRelations {
 			if string(object.Settings[r.setting]) != string(prior.definitions.Objects[key].Settings[r.setting]) {
 				return false
@@ -54,12 +58,13 @@ func (v *ManagerView) RestrictAdminSettings() {
 		obj.OverrideSource = nil
 		for j := range obj.Properties {
 			property := &obj.Properties[j]
-			if property.Path == "/settings/taskFieldScopes" {
+			if property.Path == "/settings/taskFieldScopes" || obj.Key == "Task" && property.Path == "/settings/kanbanColumns" {
 				property.Value = nil
 				property.Editable = false
 			}
 		}
 		restrict(obj.Properties, "/settings/deleted")
+		restrict(obj.Properties, "/settings/kanbanColumns")
 		for _, r := range ownershipRelations {
 			restrict(obj.Properties, "/settings/"+r.setting)
 		}

@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 15,
+  "RevisionVersion": 16,
   "visible": true,
   "open": true,
   "addFields": true,
@@ -39,6 +39,10 @@
       "editable": true
     },
     "/settings/searchFields": {
+      "visible": true,
+      "editable": true
+    },
+    "/settings/kanbanColumns": {
       "visible": true,
       "editable": true
     },

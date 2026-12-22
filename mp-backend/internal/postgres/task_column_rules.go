@@ -44,18 +44,35 @@ func reconcileTaskColumnRules(ctx context.Context, tx pgx.Tx) error {
 // Patches replace only the submitted property. An explicitly empty list
 // clears that property. Disabled directions cannot be erased by a stale UI.
 func (t *recordTx) saveTaskColumnRules(ref records.Ref, patch *records.ColumnRules) error {
-	if ref.Object != "TaskStage" || patch.Entry == nil && patch.Exit == nil {
+	if ref.Object != "TaskStage" || patch.Entry == nil && patch.Exit == nil && patch.DisabledTargets == nil {
 		return records.ErrInvalid
 	}
 	if err := lockAdministrator(t.ctx, t.Tx, t.actor, records.ErrForbidden); err != nil {
 		return err
 	}
-	if !t.kanban.EntryConditions && patch.Entry != nil || !t.kanban.ExitConditions && patch.Exit != nil {
+	if !t.kanban.EntryConditions && patch.Entry != nil || !t.kanban.ExitConditions && patch.Exit != nil || !t.kanban.Transitions && patch.DisabledTargets != nil {
 		return records.ErrConflict
 	}
 	rules, err := expressions.BindColumn(t.cat, "Task", *patch, t.kanban)
 	if err != nil {
 		return fieldIssue(endpoint{ref, ""}, "invalid_condition")
+	}
+	if len(rules.DisabledTargets) > 0 {
+		targets := sortedKeys(rules.DisabledTargets)
+		for _, target := range targets {
+			if !records.ValidID(target) || target == ref.ID {
+				return records.ErrInvalid
+			}
+		}
+		var valid bool
+		err := t.QueryRow(t.ctx, "SELECT count(*)=$3 FROM "+objectTable("TaskStage")+" s JOIN "+objectTable("TaskStage")+" d ON d."+attr("boardId")+"=s."+attr("boardId")+
+			" WHERE s.id=$1 AND "+activeKeyPredicate("TaskStage", "d")+" d.id=ANY($2::text[]::uuid[])", ref.ID, targets, len(targets)).Scan(&valid)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return records.ErrInvalid
+		}
 	}
 	for _, item := range []struct {
 		property string
@@ -64,6 +81,7 @@ func (t *recordTx) saveTaskColumnRules(ref records.Ref, patch *records.ColumnRul
 	}{
 		{"entry", patch.Entry, rules.Entry == nil},
 		{"exit", patch.Exit, rules.Exit == nil},
+		{"disabledTargets", patch.DisabledTargets, len(rules.DisabledTargets) == 0},
 	} {
 		if item.raw == nil {
 			continue
@@ -91,6 +109,7 @@ func (t *recordTx) readTaskColumnRules(entries, exits []string) (map[string]reco
 	}{
 		{t.kanban.EntryConditions, "entry", entries},
 		{t.kanban.ExitConditions, "exit", exits},
+		{t.kanban.Transitions, "disabledTargets", exits},
 	} {
 		if !side.enabled || len(side.ids) == 0 {
 			continue
@@ -103,10 +122,13 @@ func (t *recordTx) readTaskColumnRules(entries, exits []string) (map[string]reco
 		var value json.RawMessage
 		_, err = pgx.ForEachRow(rows, []any{&id, &value}, func() error {
 			rules := result[id]
-			if side.property == "entry" {
+			switch side.property {
+			case "entry":
 				rules.Entry = value
-			} else {
+			case "exit":
 				rules.Exit = value
+			case "disabledTargets":
+				rules.DisabledTargets = value
 			}
 			result[id] = rules
 			return nil
@@ -144,7 +166,8 @@ func (t *recordTx) bindTaskColumns(changes []columnChange) ([]columnChange, erro
 	for _, change := range changes {
 		change.Entry = bound[change.to].Entry
 		change.Exit = bound[change.from].Exit
-		if change.Entry != nil || change.Exit != nil {
+		change.DisabledTargets = bound[change.from].DisabledTargets
+		if change.DisabledTargets[change.to] || change.Entry != nil || change.Exit != nil {
 			result = append(result, change)
 		}
 	}

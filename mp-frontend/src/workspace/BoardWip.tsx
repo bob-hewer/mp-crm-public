@@ -158,10 +158,15 @@ function LimitEditor({ dark, schema, csrfToken, definition, graph, catalogs, sta
   const title = [heading, selected && (selected.label || pipe.t('primary')), current && name(current.key)].filter(Boolean).join(' · ')
   const start = amended.stages.find(item => item.kind === 'start')?.key
   const needsRoute = side && current && current.key !== start && !amended.transitions.some(edge => edge.to === current.key)
+  const selectedEdge = route && amended.transitions.find(edge => edge.from === stage && edge.to === route.to)
   const unlimited = t('noLimit')
   const editor = <>
     <h2 className="font-semibold">{title}</h2>
-    {route ? preview.data && <h3 className="font-semibold">{b('review')}</h3> : editStage ? <>
+    {route ? <>
+      {preview.data && <h3 className="font-semibold">{b('review')}</h3>}
+      {selectedEdge && <p>{name(selectedEdge.from)} → {name(selectedEdge.to)} · {i18n._(
+        selectedEdge.disabled ? 'board.routeBlocked' : 'board.routeAllowed')}</p>}
+    </> : editStage ? <>
       {preview.data && <h3 className="font-semibold">{b('review')}</h3>}
       {current ? <>
         <p>{name(current.key)} · {pipe.t(current.kind)} · {pipe.t('wip')} {current.wip ?? unlimited}</p>

@@ -76,27 +76,20 @@ func (g *recordGraph) columnChanges() ([]columnChange, error) {
 				continue
 			}
 			options := t.columns[change.anchor.Object][change.field]
+			change.DisabledTargets = options[change.from].DisabledTargets
 			change.Exit = options[change.from].Exit
 			change.Entry = options[change.to].Entry
 		}
-		if change.Exit != nil || change.Entry != nil || len(change.required) > 0 {
+		if change.DisabledTargets[change.to] || change.Exit != nil || change.Entry != nil || len(change.required) > 0 {
 			result = append(result, change)
 		}
 	}
-	if t.kanban.EntryConditions || t.kanban.ExitConditions {
-		for _, ep := range sortedEndpoints(g.single) {
-			if ep.anchor.Object != "Task" || ep.field != "stage" {
-				continue
-			}
-			to := g.single[ep].ID
-			var from string
-			if before := g.baselines[ep]; len(before) > 0 {
-				from = before[0].ID
-			}
-			if from != to {
-				result = append(result, columnChange{endpoint: ep, from: from, to: to})
-			}
+	if t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.Transitions {
+		tasks, err := t.taskColumnChanges(g.taskColumnEdits())
+		if err != nil {
+			return nil, err
 		}
+		result = append(result, tasks...)
 	}
 	return result, nil
 }
@@ -135,6 +128,9 @@ func (in *ruleInputs) checkColumns(changes []columnChange) error {
 	for _, change := range changes {
 		if !in.fieldReadable(change.anchor, change.field) {
 			return records.ErrForbidden
+		}
+		if change.DisabledTargets[change.to] {
+			return fieldIssue(change.endpoint, "kanban_transition")
 		}
 		if err := in.checkColumn(change); err != nil {
 			if len(records.ValidationIssues(err)) == 0 {

@@ -13,13 +13,15 @@ import (
 // ColumnRules stores each direction independently. The editor can omit
 // disabled properties on a patch without removing their saved definitions.
 type ColumnRules struct {
-	Entry json.RawMessage `json:"entry,omitempty"`
-	Exit  json.RawMessage `json:"exit,omitempty"`
+	DisabledTargets json.RawMessage `json:"disabledTargets,omitempty"`
+	Entry           json.RawMessage `json:"entry,omitempty"`
+	Exit            json.RawMessage `json:"exit,omitempty"`
 }
 
 // KanbanCapabilities is the effective policy of the running installation.
 // Manage is projected per browser session and never accepted in a command.
 type KanbanCapabilities struct {
+	Transitions     bool `json:"transitions"`
 	EntryConditions bool `json:"entryConditions"`
 	ExitConditions  bool `json:"exitConditions"`
 	Manage          bool `json:"manage"`
