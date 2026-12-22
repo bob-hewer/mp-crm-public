@@ -1,7 +1,7 @@
 import { timelineSteps } from '@mp-crm/fullcalendar-gantt'
 import { IconRefresh } from '@tabler/icons-react'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useTransition } from 'react'
 import { z } from 'zod'
 import { queryRecords, RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -113,13 +113,15 @@ export function TaskGantt(props: Props) {
     [project, lanes.rows, lanes.entries, text, sections.data, resources.hasNextPage])
   const assigneeName = useCallback((original?: string, proposal?: string) =>
     data.titles.get(proposal ?? '') ?? data.titles.get(original ?? '') ?? '', [data])
+  const [refreshing, startRefresh] = useTransition()
   const { busy, propose, refresh, feedback, failure } = useTaskPlan({
     schema, dark, csrfToken, records: project.records, grants, loading,
     reload() {
       reload()
-      if (resources.isEnabled) void resources.refetch()
-      if (sections.isEnabled) void sections.refetch()
-      if (lanes.readBookings) void bookings.refetch()
+      startRefresh(async () => {
+        await Promise.all([resources.isEnabled && resources.refetch(), sections.isEnabled && sections.refetch(),
+          lanes.readBookings && bookings.refetch()])
+      })
     },
   })
   const resourceError = resources.error ?? bookings.error
@@ -137,7 +139,9 @@ export function TaskGantt(props: Props) {
         disabled={bookings.isFetching} onClick={() => void bookings.fetchNextPage()} />}
       {combined && <span role="status">{text('visibleOccupancy')}</span>}
       {lanes.entries.length > data.reservations.length && <span>{planning('unseen')}</span>}
-      {(busy || bookings.isFetching || resources.isFetching) && <ShellLoading>{t('loading')}</ShellLoading>}
+      {(refreshing || bookings.isLoading || resources.isLoading || sections.isLoading ||
+        bookings.isFetchingNextPage || resources.isFetchingNextPage) &&
+        <ShellLoading foreground>{t('loading')}</ShellLoading>}
       <ButtonControl label={t('reload')} iconOnly leading={<IconRefresh />} appearance={action}
         disabled={busy} onClick={refresh} />
     </div>

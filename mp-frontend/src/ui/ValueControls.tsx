@@ -4,7 +4,7 @@ import { NumberField } from '@base-ui/react/number-field'
 import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '@base-ui/react/radio-group'
 import { Switch } from '@base-ui/react/switch'
-import { IconCheck, IconLoader2, IconMinus, IconPlus, IconX } from '@tabler/icons-react'
+import { IconCheck, IconMinus, IconPlus, IconX } from '@tabler/icons-react'
 import type { ComponentProps, ReactNode } from 'react'
 import { InputFrame, clearAction, type ClearEntry } from './ActionControls'
 import { colorTransition } from './button-preview'
@@ -98,12 +98,11 @@ export function CheckboxControl({ appearance, label, children, checkedTone, indi
   return (
     <Checkbox.Root nativeButton render={<button type="button" />} {...props} disabled={disabled} aria-busy={pending || undefined} aria-label={label} style={frame.style}
       className={`${frame.className} group/choice cursor-pointer`}>
-      {pending ? <IconLoader2 aria-hidden className={`${choiceSize(appearance)} motion-safe:animate-spin`} /> :
-        <span className={`${choiceSize(appearance)} ${mark(checkedTone)} rounded-sm`}>
-          <Checkbox.Indicator className="grid size-full place-items-center text-surface">
-            <Icon aria-hidden stroke={2.5} className="size-full" />
-          </Checkbox.Indicator>
-        </span>}
+      <span className={`${choiceSize(appearance)} ${mark(checkedTone)} rounded-sm`}>
+        <Checkbox.Indicator className="grid size-full place-items-center text-surface">
+          <Icon aria-hidden stroke={2.5} className="size-full" />
+        </Checkbox.Indicator>
+      </span>
       {children ?? label}
     </Checkbox.Root>
   )

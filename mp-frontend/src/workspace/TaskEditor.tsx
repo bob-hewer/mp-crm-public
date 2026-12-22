@@ -16,9 +16,7 @@ import { allowsTaskStatus } from './task-completion'
 import { stageOutcome, useTaskStages } from './task-stages'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskBookingConflict, TaskPlanReview, taskField, taskIssueText, type TaskPreview } from './TaskPlanReview'
-import type { RelationRecord } from '../ui/RelationControl'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
-import { TaskContextField } from './TaskContextField'
 import { QuickTaskForm, TaskEntryFrame } from './TaskQuickForm'
 import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen } from './runtime'
 import type { FieldInfo, Schema } from './schema'
@@ -63,7 +61,6 @@ export function useTaskEditor({ dark, csrfToken, fields }: Base & { fields?: rea
 
 type QuickEntry = {
   initial: RecordValues; compact?: boolean; onCreated?: (row: RecordRow) => void
-  crmObject?: string
   taskContext?: { object: string; id: string }; parentTitle?: string; onClose?: () => void
 }
 type InlineEdit = QuickEntry & { object: 'Task'; mode: 'quick'; row?: never; draft?: never; inline: true }
@@ -81,7 +78,7 @@ export function TaskQuickEntry({ dark, csrfToken, ...entry }: Base & QuickEntry)
       reset(n => n + 1)
       entry.onClose?.()
     }} />
-  return entry.compact ? <TaskEntryFrame>{form}</TaskEntryFrame> : form
+  return <TaskEntryFrame>{form}</TaskEntryFrame>
 }
 
 function editorProjection(schema: Schema, edit: TaskEdit, fields: readonly string[]) {
@@ -177,10 +174,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const [preview, review] = useState<TaskPreview>()
   const [confirm, ask] = useState(false)
   const inline = 'inline' in edit
-  const [owner, selectOwner] = useState<RelationRecord | null>(null)
-  const taskContext = inline ? edit.taskContext ?? (edit.crmObject && owner?.object === edit.crmObject
-    ? { object: edit.crmObject, id: owner.id } : undefined) : undefined
-  const missingOwner = inline && !!edit.crmObject && !taskContext
+  const taskContext = inline ? edit.taskContext : undefined
   const source = draft ?? edit.row
   const rights = useCapabilities(props, edit.row ? [edit.row.id] : [], false, edit.row?.version)
   const grant = rights.data?.find(row => row.id === edit.row?.id && row.version === edit.row?.version)
@@ -236,9 +230,9 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const stageEditable = edit.object === 'Task' && (inline || ['move', 'organize', 'quick'].includes(edit.mode)) &&
     editableTaskField(schema, 'stage', inline || !!draft) && source?.ruleStates?.stage?.visible !== false &&
     source?.ruleStates?.stage?.editable !== false && (inline || !!draft || !!grants?.includes('relate'))
-  // Compact entries in a column already have an explicit destination. Only
-  // entries without one need a picker and a subscription to the board.
-  const stages = useTaskStages(stageEditable && (full || !edit.initial?.stageId) ? destination : undefined, csrfToken)
+  // The board supplies the destination for compact entries. Only the full
+  // editor can change that destination and needs a subscription to its stages.
+  const stages = useTaskStages(stageEditable && full ? destination : undefined, csrfToken)
   const columns = stages.data ?? []
   const inferred = moving && destination !== moving.values.boardId && !input.stageId ? compatibleStage(moving, columns) : undefined
   const stage = inferred ?? columns.find(item => item.id === values.stageId)
@@ -314,7 +308,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
         if (current) await request(root + '/drafts/' + current.id + '?revision=' + current.revision, { method: 'DELETE', csrfToken })
         return
       }
-      if (!authorized || missingOwner) throw new RecordRequestError(403)
+      if (!authorized) throw new RecordRequestError(403)
       if (draft || inline) {
         if (!draft) ensureDraft()
         const current = draft ?? await opening.current!
@@ -401,7 +395,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const problems = error instanceof RecordRequestError ? error.issues : draft?.issues ?? []
   const issueText = taskIssueText(problems, i18n)
   const invalidInput = Object.values(invalid).some(Boolean)
-  const disabled = busy || !!requireOutcome && !String(values.outcome ?? '').trim() || missingOwner || !authorized || invalidInput || list.isFetching || type.isFetching || !!list.error || !!type.error ||
+  const disabled = busy || !!requireOutcome && !String(values.outcome ?? '').trim() || !authorized || invalidInput || list.isFetching || type.isFetching || !!list.error || !!type.error ||
     stages.isLoading || stages.isError || needsStage || board.isFetching || !!board.error || !!invalidDestination ||
     !!transfer && (!branch.isSuccess || branch.isFetching || plan?.choices.some(child =>
       !columns.some(column => column.id === childStages[child.id]))) ||
@@ -461,14 +455,12 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     onClose={() => ask(false)} cancelLabel={text('keep')}
     confirm={{ label: t(draft ? 'discard' : 'leave'), onClick: () => { ask(false); save.mutate('discard') } }} />
   if (inline) {
-    const available = (name: string) => (name !== 'stage' || !!columns.length) && (name !== 'assignee' || !missingOwner) &&
-      !((edit.initial.parentTaskId || edit.taskContext || edit.crmObject) && (name === 'list' || name === 'parentTask')) &&
+    const available = (name: string) => (name !== 'stage' || !!columns.length) &&
+      !((edit.initial.parentTaskId || edit.taskContext) && (name === 'list' || name === 'parentTask')) &&
       editableTaskField(schema, name, true) && source?.ruleStates?.[name]?.visible !== false &&
       source?.ruleStates?.[name]?.editable !== false
     return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
       <QuickTaskForm dark={dark} values={visible?.values ?? values} busy={busy} disabled={disabled}
-        context={edit.crmObject && <TaskContextField required dark={dark} csrfToken={csrfToken}
-          targets={[edit.crmObject]} value={owner} change={selectOwner} disabled={busy} />}
         compact={edit.compact} parentTitle={edit.parentTitle} change={change} prepare={ensureDraft} ready={!!draft} available={available}
         submit={() => writeDraft('submit')} discard={() => {
           if (!draft && !opening.current) close()

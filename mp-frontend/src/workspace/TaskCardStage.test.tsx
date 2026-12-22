@@ -55,7 +55,7 @@ async function choose() {
   return picker
 }
 
-it('previews the exact board column and waits for the saved task without writing a status', async () => {
+it('shows the chosen column immediately without writing a status or declaring success early', async () => {
   const { wrapper, fetch } = setup()
   const saved = vi.fn()
   const changed = { ...row, version: 4, values: { ...row.values, stageId: next, stageName: 'Mix' } }
@@ -69,7 +69,8 @@ it('previews the exact board column and waits for the saved task without writing
   const { rerender } = render(card(row), { wrapper })
   const picker = await choose()
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
-  expect(picker).toHaveTextContent('Recording')
+  expect(picker).toHaveTextContent('Mix')
+  expect(picker).toBeDisabled()
   expect(saved).not.toHaveBeenCalled()
   const [[query, criteria], [preview, plan], [apply, write]] = fetch.mock.calls
   expect(query).toBe('/api/web/records/TaskStage/query')

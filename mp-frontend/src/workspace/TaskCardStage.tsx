@@ -97,12 +97,17 @@ export function TaskCardStage({ schema, row, caption, dark, csrfToken, writable,
     transition.submit({ row: task, status: stageOutcome(target),
       changes: [{ id: task.id, version: task.version, values: { stageId } }] })
   }
-  const locked = transition.pending.has(row.id) || !editable || disabled || editor?.paused || !boardId || !columns.isSuccess || !Object.keys(labels).length
+  // Keep the selection until the live card catches up with the committed version.
+  const change = transition.proposed ?? transition.confirmed
+  const next = change?.row.id === row.id && change.row.version === editor?.snapshot?.version && change.row.values.boardId === boardId
+    ? change.changes.find(item => item.id === row.id)?.values.stageId : undefined
+  const shown = typeof next === 'string' && Object.hasOwn(labels, next) ? next : selected
+  const locked = transition.busy || transition.pending.has(row.id) || !editable || disabled || editor?.paused || !boardId || !columns.isSuccess || !Object.keys(labels).length
   return <>
     <CrmField dark={dark} label={caption ?? i18n._('tasks.cardStage')} fieldType="enum" disabled={locked}
       required={rules?.required} issue={columns.isError ? problem(columns.error) : undefined}>
       {control => {
-        const choice = { control, choose, labels, stageId: selected, empty: t('empty'),
+        const choice = { control, choose, labels, stageId: shown, empty: t('empty'),
           placeholder: boardId ? columnName(row.values.stageName) : undefined }
         return draft ? <DraftStageChoice {...choice} row={row} /> : <StageChoice {...choice} />
       }}

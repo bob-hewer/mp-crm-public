@@ -175,7 +175,10 @@ export function LiveRecordTable({ dark = false, object, csrfToken, onReset, labe
     },
   } : undefined
   const busy = status === 'idle' || status === 'connecting' || status === 'reconnecting' || status === 'ready' && pending
-  return <RecordTable label={label} busy={busy} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
+  // Updating a virtual window or reconnecting leaves the user's selection in place.
+  const foreground = busy && status !== 'reconnecting' && (!live.query || !current ||
+    hashKey([sort]) !== hashKey([live.query.sort]) || pageOnly && offset !== (live.query.offset ?? 0))
+  return <RecordTable label={label} busy={busy} foreground={foreground} emptyLabel={live.status === 'ready' ? emptyLabel : ''}
     columns={tableColumns} data={live.rows} rowId={row => row.id} lineCount={lineCount}
     selectRow={selectRow && (row => selectRow(row, pending))}
     selectAll={selectAll && ((rows, total) => selectAll(rows, total, pending))}

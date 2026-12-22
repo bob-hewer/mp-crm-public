@@ -701,13 +701,13 @@ function RecordViews(props: Props & {
     {editor && <ViewFilterButton {...editor} />}
   </div> : blocked ? <Alert tone="warning" dark={dark} title={t('blockedViewFilter')} /> :
     unavailable ? <Alert tone="warning" dark={dark} title={t('missingView')} /> :
-    presentation === 'calendar' ? <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+    presentation === 'calendar' ? <Suspense fallback={<ShellLoading foreground>{t('loading')}</ShellLoading>}>
       <Calendar key={active} calendarKey={'view.' + schema.object + '.' + active} {...input} {...settings} resources={personal.resources?.[active]}
         pickResources={ids => personal.pickResources(active, ids)} />
     </Suspense> :
     presentation === 'board' ? <Board {...input} {...settings} editCatalog={props.admin || canEditMetadata(workspace, 'catalogs')} fixedPipeline={!!pipeline} order={order}
       boardSource={openLimit && group && (pipeline || options.boardPipeline || schema.pipelines?.length === 1) &&
-        <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+        <Suspense fallback={<ShellLoading foreground>{t('loading')}</ShellLoading>}>
           <BoardWip key={options.boardPipeline} {...props} field={group} pipeline={options.boardPipeline || undefined} close={close} />
         </Suspense>}
       colorViews={colorViews}
@@ -722,7 +722,7 @@ function RecordViews(props: Props & {
         <Alert tone="warning" dark={dark} title={t('relationColumnsUnavailable')} />
         <ButtonControl label={t('retry')} appearance={action} onClick={related.retry} />
       </div>}
-      {related.loading && !pageFields.length ? <ShellLoading>{t('loading')}</ShellLoading> :
+      {related.loading && !pageFields.length ? <ShellLoading foreground>{t('loading')}</ShellLoading> :
         !pageFields.length || pageFields.some(name => !Object.hasOwn(displaySchema.fields, name))
         ? <p className="m-auto">{t('noFields')}</p> : rows && <RecordListRows key={key + ':' + generation + ':' + workspace?.aclRevision}
           listPane={props.listPane} listGroupBy={options.listGroupBy} listGroupSum={options.listGroupSum} openRecordId={props.openRecordId}
@@ -781,11 +781,11 @@ function RecordViews(props: Props & {
         title={t('viewSettingsFailed')} description={t('privateDisplay')} confirm={{ label: t('close'), onClick: close }} />}
       {dialog === 'boardUnavailable' && <MessageDialog open dark={dark} tone="warning" size="md" onClose={close}
         title={t('board')} description={i18n._('builder.boardFieldUnavailable')} confirm={{ label: t('close'), onClick: close }} />}
-      {dialog === 'addBoard' && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+      {dialog === 'addBoard' && <Suspense fallback={<ShellLoading foreground>{t('loading')}</ShellLoading>}>
         <AddBoardDialog {...props} allowed={editModel} groups={boardGroups} initialName={nextViewName(t('board'), tabKeys.map(tabName))}
           pending={save.isPending} error={save.error} close={() => { save.reset(); close() }} add={({ name, groupBy }) => createView('board', name, groupBy)} />
       </Suspense>}
-      {limit && openLimit && limit.field === group && <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
+      {limit && openLimit && limit.field === group && <Suspense fallback={<ShellLoading foreground>{t('loading')}</ShellLoading>}>
         <BoardWip {...props} {...limit} editCatalog={props.admin || canEditMetadata(workspace, 'catalogs')}
           pipeline={options.boardPipeline || undefined} close={() => setLimit(undefined)} />
       </Suspense>}

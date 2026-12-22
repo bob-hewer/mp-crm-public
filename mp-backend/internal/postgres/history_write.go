@@ -25,6 +25,7 @@ type historyValues struct {
 type pendingChange struct {
 	dateRow           *records.Row // Loaded only when binding committed date triggers.
 	columnWorkflows   []columnWorkflow
+	closedByPipeline  bool
 	bookingBacklog    bool
 	releasedPerformer bool
 	revokedAssignee   bool

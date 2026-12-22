@@ -27,6 +27,7 @@
   "tasks.expandAll": "Развернуть всё",
   "tasks.collapseAll": "Свернуть всё",
   "tasks.quick": "Добавить задачу",
+  "tasks.quickEntry": "Быстрое добавление",
   "tasks.untitled": "Задача без названия",
   "tasks.quickPrompt": "Что вы хотите сделать?",
   "tasks.quickDates": "Сроки",

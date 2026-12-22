@@ -155,6 +155,38 @@ test('object navigation, live row, expanded workspace, stage action and return',
   await expect(page.getByRole('row', { name: /First/ })).toBeVisible()
 })
 
+test('an order explains open subtasks before completing or cancelling and lets the user retry', async ({ page, iam }) => {
+  iam.preferences = { locale: 'ru' }
+  await page.goto('/crm/Order/record/' + id)
+  const strip = page.getByRole('region', { name: 'Стадии' })
+  await strip.getByRole('button', { name: 'work', exact: true }).click()
+  await expect(strip.locator('[aria-current=step]')).toHaveText('work')
+  const path = '**/api/web/records/Order/' + id
+  const previews: string[] = []
+  const writes: string[] = []
+  await page.route(path + '/transition-preview', route => {
+    previews.push(route.request().postDataJSON().to)
+    return route.fulfill({ status: 400, json: { error: 'invalid_record', issues: [{ object: 'Task', code: 'task_open_subtasks' }] } })
+  }, { times: 2 })
+  await page.route(path + '/transition', route => {
+    writes.push(route.request().postDataJSON().to)
+    return route.fallback()
+  })
+  const alert = page.getByRole('alert')
+  for (const name of ['Завершить', 'Отмена']) {
+    await strip.getByRole('button', { name, exact: true }).click()
+    await expect(alert).toHaveText('Есть незакрытые подзадачи.')
+    await expect(strip.locator('[aria-current=step]')).toHaveText('work')
+    await alert.getByRole('button', { name: 'Скрыть сообщение' }).click()
+  }
+  expect(previews).toEqual(['won', 'lost'])
+  expect(writes).toEqual([])
+  await strip.getByRole('button', { name: 'Завершить', exact: true }).click()
+  await expect(strip.getByRole('status')).toHaveText('won')
+  await expect(alert).toHaveCount(0)
+  expect(writes).toEqual(['won'])
+})
+
 test('moving commands into the card menu leaves the list menu and existing widget independent', async ({ page }) => {
   const group = { title: '', style: 'linear', labelWidth: 160, width: 'full' }
   await page.route('**/api/web/records/Order/layouts/compact', route => route.fulfill({ json: {

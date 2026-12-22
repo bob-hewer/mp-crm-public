@@ -2,7 +2,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { Popover } from '@base-ui/react/popover'
 import { Toast } from '@base-ui/react/toast'
 import { IconAlertCircle, IconAlertTriangle, IconCircleCheck, IconInfoCircle, IconX } from '@tabler/icons-react'
-import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { FeedbackContext, SaveFeedbackContext } from './FeedbackLayer'
 import { ButtonControl, dialogSecondary } from '../ActionControls'
@@ -22,6 +22,30 @@ export type MessageTone = keyof typeof themes
 type ToneProps = { tone: MessageTone; dark: boolean }
 type Message<Description = string> = { title: string; description?: Description }
 const { border, radius } = defaultAppearance
+const timeouts = { success: 1000, warning: 2000, error: 3000, info: undefined }
+
+// Expiry only removes the popup. A caller's dismiss action may discard an edit.
+function FloatingMessage({ timeout, ...props }: ComponentProps<'div'> & { timeout?: number }) {
+  const [expired, expire] = useState(false)
+  const [hovered, hover] = useState(false)
+  const [focused, focus] = useState(false)
+  const remaining = useRef(timeout)
+  const paused = hovered || focused
+  useEffect(() => {
+    if (!timeout || paused) return
+    const delay = remaining.current ?? timeout
+    const start = Date.now()
+    const timer = setTimeout(() => expire(true), delay)
+    return () => {
+      clearTimeout(timer)
+      remaining.current = Math.max(0, delay - (Date.now() - start))
+    }
+  }, [timeout, paused])
+  if (!timeout) return <div {...props} />
+  if (expired) return null
+  return <div {...props} onPointerEnter={event => hover(event.pointerType !== 'touch')} onPointerLeave={() => hover(false)}
+    onFocus={() => focus(true)} onBlur={() => focus(false)} />
+}
 
 function MessageIcon({ tone, dark }: ToneProps) {
   const theme = themes[tone]
@@ -50,29 +74,24 @@ export function Alert({ tone, dark, title, description, dismiss, onClick, inline
         {description && <p className="mt-0.5 text-sm text-muted">{description}</p>}
       </div>
       {close && <ButtonControl {...close} iconOnly leading={<IconX />}
-        appearance={{ dark, border, radius, tone: 'content', variant: 'ghost' }} />}
+        appearance={{ dark, border, radius, tone: 'content', variant: 'link' }} />}
     </div>
   )
-  return layer?.host ? createPortal(<div className="w-fit max-w-2xl shrink-0 rounded-lg bg-surface text-content shadow-md"
-    onClick={event => event.stopPropagation()}>{content}</div>, layer.host) : content
+  return layer?.host ? createPortal(<FloatingMessage key={message} timeout={dismiss === false ? undefined : timeouts[tone]}
+    className="w-fit max-w-2xl shrink-0 rounded-lg bg-surface text-content shadow-md"
+    onClick={event => event.stopPropagation()}>{content}</FloatingMessage>, layer.host) : content
 }
 
 export function SaveFeedback({ tone, dark, title, description, children }: Message<ReactNode> & {
   tone: 'success' | 'error'; dark: boolean; children?: ReactNode
 }) {
   const host = useContext(SaveFeedbackContext)
-  const [expired, setExpired] = useState(false)
-  useEffect(() => {
-    if (tone === 'error') return
-    setExpired(false)
-    const timer = setTimeout(() => setExpired(true), 4000)
-    return () => clearTimeout(timer)
-  }, [tone, title])
-  if (host === null || tone === 'success' && expired) return null
+  if (host === null) return null
   const color = tone === 'success'
     ? dark ? 'bg-emerald-950 text-emerald-100' : 'bg-emerald-100 text-emerald-950'
     : dark ? 'bg-red-950 text-red-100' : 'bg-red-100 text-red-950'
-  const content = <div role={tone === 'error' ? 'alert' : 'status'}
+  const content = <FloatingMessage key={tone + title} timeout={children ? undefined : timeouts[tone]}
+    role={tone === 'error' ? 'alert' : 'status'}
     className={`flex max-w-2xl items-start gap-2 rounded-lg p-3 shadow-md ${color}`}>
     <MessageIcon tone={tone} dark={dark} />
     <div className="min-w-0 wrap-anywhere">
@@ -80,7 +99,7 @@ export function SaveFeedback({ tone, dark, title, description, children }: Messa
       {description && <div className="mt-1 text-sm">{description}</div>}
       {children && <div className="mt-2 flex flex-wrap gap-2">{children}</div>}
     </div>
-  </div>
+  </FloatingMessage>
   return host ? createPortal(content, host) : content
 }
 
@@ -89,7 +108,7 @@ type Notification = Message & { tone: MessageTone; persistent?: boolean }
 export function useNotification() {
   const manager = Toast.useToastManager<{ tone: MessageTone }>()
   return ({ title, description, tone, persistent }: Notification) => manager.add({
-    title, description, data: { tone }, timeout: persistent ? 0 : undefined,
+    title, description, data: { tone }, timeout: persistent ? 0 : timeouts[tone],
     priority: tone === 'error' ? 'high' : 'low',
   })
 }
@@ -124,7 +143,7 @@ function NotificationStack({ dark, label, closeLabel, position = 'topCenter' }: 
             </Toast.Content>
             {/* All four notifications stay expanded, so their close actions are always visible. */}
             <Toast.Close aria-hidden={false} render={<ButtonControl label={closeLabel} iconOnly leading={<IconX />}
-              appearance={{ dark, border, radius, variant: 'ghost', tone: 'content' }} />} />
+              appearance={{ dark, border, radius, variant: 'link', tone: 'content' }} />} />
           </Toast.Root>
         ))}
       </Toast.Viewport>

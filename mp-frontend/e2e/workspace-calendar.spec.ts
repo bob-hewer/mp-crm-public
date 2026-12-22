@@ -78,6 +78,51 @@ test('loads the visible month, uses a source continuation and starts a fresh ran
   await expect(page.getByText('Continuation', { exact: true })).toHaveCount(0)
 })
 
+test('workspace progress follows the requested calendar range and ignores periodic refreshes', async ({ page }) => {
+  await page.clock.install()
+  const releases: (() => void)[] = []
+  const ranges: string[] = []
+  await page.route('**/api/web/presentation/calendar', async route => {
+    ranges.push(route.request().postDataJSON().from)
+    await new Promise<void>(resolve => releases.push(resolve))
+    await route.fulfill({ json: { scope, items: [], sources: [{}] } })
+  })
+  await page.goto('/crm/Task')
+  const progress = page.locator('.workspace-progress')
+  await page.getByRole('tab', { name: 'Calendar', exact: true }).click()
+  await expect.poll(() => ranges.length).toBe(1)
+  await expect(progress).toBeVisible()
+  // Compare both edges at fixed phases without depending on machine speed.
+  const edges = await progress.evaluate(track => {
+    const strip = track.firstElementChild!
+    const animation = strip.getAnimations()[0]
+    animation.pause()
+    const duration = Number(animation.effect!.getTiming().duration)
+    const { x, width } = track.getBoundingClientRect()
+    return [0.25, 0.5, 0.75, 1.25].map(phase => {
+      animation.currentTime = duration * phase
+      const { left, right } = strip.getBoundingClientRect()
+      return [Math.round(Math.max(0, left - x) / width * 100), Math.round(Math.min(width, right - x) / width * 100)]
+    })
+  })
+  expect(edges).toEqual([[0, 50], [0, 100], [50, 100], [0, 50]])
+  releases[0]()
+  await expect(progress).toBeHidden()
+  const next = page.getByRole('button', { name: 'Next month' })
+  await expect(next).toBeVisible()
+  await page.clock.fastForward(16000)
+  await expect.poll(() => ranges.length).toBe(2)
+  expect(ranges[1]).toBe(ranges[0])
+  await expect(progress).toBeHidden()
+  await next.click()
+  await expect.poll(() => ranges.length).toBe(3)
+  expect(ranges[2]).not.toBe(ranges[0])
+  await expect(progress).toBeVisible()
+  releases[2]()
+  await expect(progress).toBeHidden()
+  releases[1]()
+})
+
 test('calendar without booking permission keeps tasks and hides resource planning', async ({ page }) => {
   let categories = 0
   await page.route('**/api/web/records/ResourceSection/query', route => {

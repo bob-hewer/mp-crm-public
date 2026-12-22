@@ -2,8 +2,10 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { RecordRequestError, type RecordRow, type RecordValues } from '../records'
 import { Alert } from '../ui/feedback/Feedback'
+import { ShellLoading } from '../ui/shell/ShellLoading'
 import { canSupplyFields, missingFields, targetInputs, targetRow } from './pipeline'
 import { commitCard, type Position } from './board-model'
+import type { BoardMove } from './board-move'
 import { TransitionDialog } from './TransitionDialog'
 import { quiet, useLabels, type Screen } from './runtime'
 import { useTaskLock } from './task-completion'
@@ -12,9 +14,10 @@ import { TaskBookingConflict, taskField } from './TaskPlanReview'
 import { useTaskRebooking } from './TaskRebooking'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
 
-type Transition = {
+export type Transition = {
   row: RecordRow; status?: string; changes: TaskChange[]; sourceGrant?: TaskGrant
   inputs?: string[]
+  placement?: BoardMove
   board?: { acl: number; position?: Position }
 }
 type Props = Screen & {
@@ -42,6 +45,7 @@ export function useTaskTransition(props: Props) {
   const rebooking = useTaskRebooking(dark, csrfToken)
   const [prompt, ask] = useState<{ target: Transition; required: string[] }>()
   const [failure, report] = useState<{ target: Transition; error: unknown }>()
+  const [proposed, propose] = useState<Transition>()
   function allowed(target: Transition, current = props) {
     return target.changes.every(item => current.allowed(item, target))
   }
@@ -60,6 +64,7 @@ export function useTaskTransition(props: Props) {
         return
       }
     }
+    propose(undefined)
     report({ target, error })
   }
   const command = useMutation({
@@ -68,7 +73,7 @@ export function useTaskTransition(props: Props) {
       const release = props.track?.()
       try {
         const plan = await rebooking.preview(target.changes)
-        if (!plan) return
+        if (!plan) { propose(undefined); return }
         if (!allowed(target, latest.current)) throw new RecordRequestError(409)
         const { row, board } = target
         // A manual board owns a separate order and revision. Its writer
@@ -85,6 +90,8 @@ export function useTaskTransition(props: Props) {
         if (saved) props.saved?.(saved)
         ask(undefined)
         await refreshTaskViews(client)
+        propose(undefined)
+        return saved
       } finally { release?.() }
     },
     onError: (error, { target }) => reject(target, error),
@@ -95,6 +102,7 @@ export function useTaskTransition(props: Props) {
     report(undefined)
     if (changes.length > 200) return reject(target, new RecordRequestError(400, 'planLimit'))
     if (!allowed(target)) return reject(target, new RecordRequestError(403))
+    propose(target)
     if (!schema.kanban && status === 'completed' && row.ruleStates?.status?.requiresOutcome &&
       !changes.some(item => item.id === row.id && ('outcome' in item.values || 'boardId' in item.values))) {
       ask({ target, required: ['outcome'] })
@@ -104,6 +112,7 @@ export function useTaskTransition(props: Props) {
   }
   function close() {
     if (command.isPending) return
+    propose(undefined)
     ask(undefined)
     report(undefined)
   }
@@ -119,12 +128,13 @@ export function useTaskTransition(props: Props) {
         inline={!!prompt} open={prompt ? undefined : open} error={failure.error} />)
   const feedback = <>
     {rebooking.dialog}
-    {command.isPending && <span role="status">{t('loading')}</span>}
+    {command.isPending && <ShellLoading>{t('loading')}</ShellLoading>}
     {prompt && row ? <TransitionDialog {...props} row={row} required={prompt.required}
       title={prompt.target.status === 'completed' ? i18n._('tasks.complete') : t('move')} confirmLabel={i18n._('tasks.confirm')}
       pending={command.isPending} denied={!editable} error={failure?.error} notice={notice} close={close}
       fieldFor={key => taskField(key, schema.fields[key], label => i18n._('tasks.' + label))}
       clear={() => report(undefined)} submit={values => submit(withFields(prompt.target, values))} /> : notice}
   </>
-  return { submit, reject, feedback, pending, busy: command.isPending || !!prompt }
+  const confirmed = command.isSuccess && command.data ? command.variables.target : undefined
+  return { submit, reject, feedback, pending, busy: command.isPending || !!prompt, proposed, confirmed }
 }

@@ -785,8 +785,8 @@ func TestPipelineTransitionTaskCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := fCreate(t, f.RecordRepository, actor, "Task", values{"name": "Check", "parentTaskId": root.ID})
-	reject(false, "task_parent")
-	reject(true, "task_parent")
+	reject(false, "task_open_subtasks")
+	reject(true, "task_open_subtasks")
 	if _, err := f.Update(ctx, actor, "Task", child.ID, records.Change{Version: child.Version, Values: values{"status": "completed"}}); err != nil {
 		t.Fatal(err)
 	}

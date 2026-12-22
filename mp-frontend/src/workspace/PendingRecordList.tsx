@@ -80,7 +80,7 @@ export function PendingRecordList({ createAction, item, schema, admin, dark }: {
     <div className="shell-inset shell-inset-top flex min-h-0 flex-1 flex-col">
       <TableSurface>
         <div aria-hidden className="box-content h-control-sm rounded-t-lg border-x border-b border-record-divider bg-record-header py-1" />
-        <ShellLoading>{t('loading')}</ShellLoading>
+        <ShellLoading foreground>{t('loading')}</ShellLoading>
       </TableSurface>
     </div>
   </>

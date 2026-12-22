@@ -941,6 +941,9 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   let preview: string | null = null
   let blocked = true
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let attempts = 0
   await savedTab(page, 'Analytics')
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
@@ -949,8 +952,8 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
   } }))
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [object] } }))
-  await page.route('**/api/web/records/Deal/' + id + '/*', route => {
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: candidate, items: [{ ...object, tasksEnabled: true }] } }))
+  await page.route('**/api/web/records/Deal/' + id + '/*', async route => {
     const req = route.request()
     if (req.url().endsWith('/pipeline')) return route.fulfill({ json: {
       modelRevision: candidate, version: row.version, field: 'phase', stage: 'new', kind: 'start',
@@ -966,6 +969,11 @@ test('drags a pipeline card through preview and opens the corresponding analytic
     expect(req.url()).toMatch(/\/transition$/)
     expect(req.postData()).toBe(preview)
     expect(req.headers()['idempotency-key']).toBeTruthy()
+    if (++attempts === 1) {
+      await pending
+      return route.fulfill({ status: 400, json: { error: 'INVALID_RECORD',
+        issues: [{ object: 'Task', code: 'task_open_subtasks' }] } })
+    }
     row.values.phase = 'won'
     row.version++
     return route.fulfill({ json: row })
@@ -1008,6 +1016,15 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
   expect(row.version).toBe(1)
   blocked = false
+  try {
+    await title.dragTo(won.locator('[data-items]'), { steps: 12 })
+    await expect.poll(() => attempts).toBe(1)
+    await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
+    await expect(won.locator('header')).toContainText('Won1')
+  } finally { release() }
+  await expect(page.getByRole('alert')).toHaveText('There are open subtasks.')
+  await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
+  await expect(won.locator('header')).toContainText('Won0')
   await title.dragTo(won.locator('[data-items]'), { steps: 12 })
   await expect(body).not.toHaveCSS('cursor', 'grabbing')
   await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
@@ -1818,6 +1835,7 @@ test('an ordinary drop asks once, keeps rejected edits and commits the corrected
   await expect(page.locator('[aria-label=New] [data-items]')).toContainText('Acme')
   expect(writes).toBe(0)
   await input.fill('Final')
+  await expect(page.locator('[aria-label=New] [data-items]')).toContainText('Acme')
   await confirm.click()
   await expect(prompt).toHaveCount(0)
   await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
@@ -1826,7 +1844,8 @@ test('an ordinary drop asks once, keeps rejected edits and commits the corrected
 
 for (const pipeline of [false, true]) test(`an automatic board places a drop by its decimal sort before the server replies (${pipeline ? 'transition preview' : 'ordinary'})`, async ({ page }) => {
   const sort = [{ field: 'fee', desc: true }]
-  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', sort } } } }
+  const boardTotal = { field: 'fee', op: 'sum' }
+  const values = { 'recordViews.Deal': { tabs: { board: { groupBy: 'phase', sort, boardTotal } } } }
   const workspace = { workspace: { revision: 1, formatVersion: 1, values }, personal: { revision: 1, values: {} }, canManage: false }
   const fee = { type: 'decimal', multiple: false, create: true, update: true,
     attributes: [{ key: 'fee', role: 'value', kind: 'decimal', sortable: true, operators: ['eq', 'isNull'] }] }
@@ -1858,6 +1877,14 @@ for (const pipeline of [false, true]) test(`an automatic board places a drop by 
   const path = '**/api/web/records/Deal/' + id
   const expected = pipeline ? ['Middle', 'Top', 'Low', 'Empty'] : ['Top', 'Middle', 'Low', 'Empty']
   const prepared = { ...moving.values, phase: 'won', fee: pipeline ? '120' : moving.values.fee }
+  const sum = pipeline ? '310' : '280.1'
+  await page.route('**/api/web/presentation/analytics', route => {
+    expect(route.request().postDataJSON().measures).toEqual([boardTotal])
+    return route.fulfill({ json: { scope, groups: [
+      { keys: ['new'], values: [moving.version === 1 ? '90.1' : '0'], drilldown: {} },
+      { keys: ['won'], values: [moving.version === 1 ? '190' : sum], drilldown: {} },
+    ] } })
+  })
   if (pipeline) {
     await page.route(path + '/pipeline', route => route.fulfill({ json: {
       modelRevision: candidate, version: 1, field: 'phase', stage: 'new', kind: 'start',
@@ -1878,15 +1905,22 @@ for (const pipeline of [false, true]) test(`an automatic board places a drop by 
   await page.goto('/crm/Deal')
   await page.getByRole('tab', { name: 'Kanban', exact: true }).click()
   const won = page.getByRole('region', { name: 'Won', exact: true })
+  const sourceTotal = page.getByRole('region', { name: 'New', exact: true }).locator('header')
+  const targetTotal = won.locator('header')
+  await expect(sourceTotal).toContainText('90.1')
+  await expect(targetTotal).toContainText('190')
   await page.getByRole('button', { name: 'Middle' }).dragTo(won.getByRole('button', { name: 'Top' }),
     { steps: 12, targetPosition: { x: 8, y: 1 } })
   await expect.poll(() => writing).toBe(true)
   const cards = won.getByRole('article')
   await expect(cards).toContainText(expected)
+  await expect(sourceTotal.getByText('0', { exact: true })).toHaveCount(2)
+  await expect(targetTotal).toContainText(sum)
   expect(refreshed).toBe(false)
   release()
   await expect.poll(() => refreshed).toBe(true)
   await expect(cards).toContainText(expected)
+  await expect(targetTotal).toContainText(sum)
 })
 
 test('a manual board rolls back a rejected reorder and collects required transition fields before saving', async ({ page }) => {

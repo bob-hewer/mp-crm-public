@@ -197,7 +197,8 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
         completed: task => task.complete,
         toggleLabel: (task, expanded) => i18n._(expanded ? 'tasks.collapse' : 'tasks.expand') + ' ' + task.title,
       }}
-      tasks={[...rows.values()].map(task => {
+      tasks={[...rows.values()].map(source => {
+        const task = toggle.project(source)
         const { id, values, ruleStates, relationAccess } = task
         const visible = (field: string) => ruleStates?.[field]?.visible !== false
         const parent = visible('parentTask') && relationAccess?.parentTask?.canOpen !== false && values.parentTaskId
@@ -208,7 +209,7 @@ function Tasks({ schema, id, row, canRelate, disabled, csrfToken, dark, onOpen }
         const title = visible('name') && typeof values.name === 'string' ? values.name :
           visible('title') && typeof values.title === 'string' ? values.title : i18n._('tasks.untitled')
         const completion = status && model ? taskCompletion(model, task) : undefined
-        const writable = editable && model && canPlanTaskField(model, task, grants.get(id), 'status')
+        const writable = editable && model && canPlanTaskField(model, source, grants.get(id), 'status')
         const menu = i18n._('tasks.actions') + ' · ' + title
         return {
           id, parentId: typeof parent === 'string' ? parent : undefined, title,

@@ -1,5 +1,93 @@
-import { expect, it } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { Alert, NotificationProvider, SaveFeedback, useNotification } from './Feedback'
+import { FeedbackLayer, SaveFeedbackLayer } from './FeedbackLayer'
 import { describeIssue, feedbackLabels } from './messages'
+
+afterEach(() => { vi.useRealTimers() })
+
+function advance(ms: number) {
+  act(() => { vi.advanceTimersByTime(ms) })
+}
+
+it('expires floating alerts by severity without invoking edit or navigation actions', () => {
+  vi.useFakeTimers()
+  const action = vi.fn()
+  render(<FeedbackLayer>
+    <Alert dark={false} tone="success" title="Saved" />
+    <Alert dark={false} tone="warning" title="Check" />
+    <Alert dark={false} tone="error" title="Failed" onClick={action} dismiss={{ label: 'Cancel edit', onClick: action }} />
+  </FeedbackLayer>)
+  expect(screen.getByRole('button', { name: 'Cancel edit' })).toHaveClass('crm-link!')
+  for (const title of ['Saved', 'Check', 'Failed']) {
+    advance(999)
+    expect(screen.getByText(title)).toBeVisible()
+    advance(1)
+    expect(screen.queryByText(title)).toBeNull()
+  }
+  expect(action).not.toHaveBeenCalled()
+})
+
+it('pauses while the pointer or focus is inside and gives a replacement alert its own timeout', () => {
+  vi.useFakeTimers()
+  const message = (title: string) => <FeedbackLayer><Alert dark tone="warning" title={title} /></FeedbackLayer>
+  const view = render(message('First'))
+  advance(1500)
+  view.rerender(message('Second'))
+  advance(1200)
+  const close = screen.getByRole('button', { name: 'Dismiss message' })
+  fireEvent.pointerOver(close, { pointerType: 'mouse' })
+  advance(2000)
+  expect(close).toBeVisible()
+  act(() => close.focus())
+  fireEvent.pointerOut(close, { pointerType: 'mouse' })
+  advance(2000)
+  expect(close).toBeVisible()
+  act(() => close.blur())
+  advance(799)
+  expect(close).toBeVisible()
+  advance(1)
+  expect(screen.queryByText('Second')).toBeNull()
+})
+
+it('leaves inline messages and mandatory recovery actions available after save feedback expires', () => {
+  vi.useFakeTimers()
+  render(<FeedbackLayer><SaveFeedbackLayer>
+    <Alert inline dark={false} tone="error" title="Invalid" />
+    <Alert dismiss={false} dark={false} tone="error" title="Blocked" />
+    <SaveFeedback dark={false} tone="success" title="Updated" />
+    <SaveFeedback dark={false} tone="error" title="Failed"><button>Retry</button></SaveFeedback>
+  </SaveFeedbackLayer></FeedbackLayer>)
+  advance(999)
+  expect(screen.getByText('Updated')).toBeVisible()
+  advance(1)
+  expect(screen.queryByText('Updated')).toBeNull()
+  advance(4000)
+  expect(screen.getByText('Invalid')).toBeVisible()
+  expect(screen.getByText('Blocked')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+})
+
+it('times out transient notifications and leaves persistent notifications dismissible', async () => {
+  vi.useFakeTimers()
+  function Commands() {
+    const notify = useNotification()
+    return <button onClick={() => {
+      notify({ title: 'Saved', tone: 'success' })
+      notify({ title: 'Review', tone: 'warning', persistent: true })
+    }}>Show</button>
+  }
+  render(<NotificationProvider label="Messages" closeLabel="Dismiss" dark={false}><Commands /></NotificationProvider>)
+  fireEvent.click(screen.getByText('Show'))
+  advance(999)
+  expect(screen.getByText('Saved')).toBeVisible()
+  advance(1)
+  await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+  expect(screen.queryByText('Saved')).toBeNull()
+  advance(5000)
+  expect(screen.getByText('Review')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Dismiss' })).toHaveClass('crm-link!')
+})
 
 it('only formats the parameters declared for the error code', () => {
   const en = feedbackLabels('en')

@@ -672,10 +672,15 @@ async function checkTaskCompletion(page: Page, marker: string) {
   await toggle(name).click()
   await expect(page.getByRole('alert').getByRole('link', { name: child })).toHaveAttribute('href', /^\/crm\/Task\/record\/[0-9a-f-]+$/)
   await expect(toggle(name)).not.toBeChecked()
-  await toggle(child).click()
-  await expect(toggle(child)).toBeChecked()
-  await toggle(name).click()
-  await expect(toggle(name)).toBeChecked()
+  // The checkmark is optimistic. The parent depends on the child's commit,
+  // and reloading the page must not abort the parent's request.
+  for (const title of [child, name]) {
+    const saved = page.waitForResponse('**/api/web/tasks/apply')
+    await toggle(title).click()
+    await expect(toggle(title)).toBeChecked()
+    expect((await saved).status()).toBe(200)
+    await expect(toggle(title)).toBeEnabled()
+  }
   await page.reload()
   await expect(toggle(name)).toBeChecked()
   await expect(toggle(child)).toBeChecked()
