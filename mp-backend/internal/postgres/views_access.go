@@ -315,7 +315,7 @@ func (t *recordTx) checkViewDisplay(object string, spec records.ViewSpec) error 
 	}
 	visible := make(map[string]bool)
 	for _, item := range items {
-		visible[item.ID] = (item.Scope == records.SharedView || spec.Scope == records.PersonalView && spec.TaskBoard != "") && len(item.Filter) != 0
+		visible[item.ID] = (item.Scope == records.SharedView || spec.Scope == records.PersonalView) && len(item.Filter) != 0
 	}
 	for _, id := range ids {
 		if !visible[id] {

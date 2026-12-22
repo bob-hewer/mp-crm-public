@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { useMutation } from '@tanstack/react-query'
 import {
-  IconCalendarMonth, IconChartBar, IconChecks, IconFilter, IconLayoutKanban, IconList, IconPhoto,
+  IconCalendarMonth, IconChartBar, IconChecks, IconLayoutKanban, IconList, IconPhoto,
   IconPencil, IconPlus, IconSortAscending, IconTable, IconX,
 } from '@tabler/icons-react'
 import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
@@ -127,6 +127,11 @@ export function RecordList({ catalogRevision, ...props }: Omit<Props, 'schema'> 
   const identity = useIdentityActions(props, directory ? {
     admin: !!props.admin, canReadRoles: props.preferences?.read.data?.adminActions?.roles?.includes('read'),
   } : undefined)
+  const workspace = props.preferences?.read
+  if (workspace?.isError && !workspace.data) return <>
+    <Alert tone="error" dark={dark} title={problem(workspace.error)} />
+    <ButtonControl label={t('retry')} appearance={action} disabled={workspace.isFetching} onClick={() => void workspace.refetch()} />
+  </>
   if (result.isError) return <><Alert tone="error" dark={dark} title={problem(result.error)} />
     <ButtonControl label={t('retry')} appearance={action} onClick={() => void result.refetch()} /></>
   if (!schema || result.isPending || props.preferences?.read.isPending) return <PendingRecordList item={item} schema={schema} admin={props.admin} createAction={props.createAction} dark={dark} />
@@ -613,8 +618,6 @@ function RecordViews(props: Props & {
   if (canQuery) {
     if (sortable) displayCommands.push({ id: 'sortOrder', label: t('sortOrder'), icon: <IconSortAscending />,
       onClick: () => show('sort') })
-    if (canEditBase && presentation === 'analytics') displayCommands.push({ id: 'viewFilter', label: t('viewFilter'), icon: <IconFilter />,
-      disabled: busy, onClick: editBase })
     if (selected) {
       for (const next of modes) if (next !== presentation) modeCommands.push({
         id: next, label: writeDefinition && !personalView ? t(next) : t(next) + ' · ' + t('localMode'), onClick: () => {
@@ -691,6 +694,7 @@ function RecordViews(props: Props & {
     {props.createAction}
   </>
   const failed = ['revoked', 'invalid', 'resync'].includes(status)
+  const colorViews = writeDefinition && !personalView ? catalog.filter(view => view.scope === 'shared') : catalog
   const settings = { viewFilter: editor && <ViewFilterButton {...editor} />, settingsOpen: dialog === 'settings', onCloseSettings: close, options, updateSettings }
   const content = automaticFilter.missing ? <div className="flex flex-wrap items-center gap-2">
     <Alert dark={dark} tone="warning" title={t('missingViewFilter')} />
@@ -706,7 +710,7 @@ function RecordViews(props: Props & {
         <Suspense fallback={<ShellLoading>{t('loading')}</ShellLoading>}>
           <BoardWip key={options.boardPipeline} {...props} field={group} pipeline={options.boardPipeline || undefined} close={close} />
         </Suspense>}
-      colorViews={writeDefinition ? catalog.filter(view => view.scope === 'shared') : catalog}
+      colorViews={colorViews}
       displayError={write?.error ?? personal.failure} openLimit={openLimit} decoration={decoration} updateSettings={patch => updateSettings(
         active === 'board' && patch.groupBy && patch.groupBy !== group ? { ...patch, standaloneBoard: true } : patch
       )} /> :
@@ -771,7 +775,7 @@ function RecordViews(props: Props & {
     {directory ? <div className={panelStyle}>{panel}</div> :
       <Tabs.Panel key={rows === 'list' || rows === 'gallery' ? 'page' : active} value={active} className={panelStyle}>{panel}</Tabs.Panel>}
     {!unavailable && <>
-      {dialog === 'colors' && presentation === 'table' && <RecordColors {...props} views={catalog}
+      {dialog === 'colors' && presentation === 'table' && <RecordColors {...props} views={colorViews}
         settings={options} close={close} apply={updateSettings} />}
       {dialog === 'privateDisplay' && <MessageDialog open dark={dark} size="md" tone="warning" onClose={close}
         title={t('viewSettingsFailed')} description={t('privateDisplay')} confirm={{ label: t('close'), onClick: close }} />}

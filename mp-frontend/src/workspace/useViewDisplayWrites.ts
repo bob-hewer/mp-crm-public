@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { usePageAutosave } from './AutosaveNavigation'
 import { RecordRequestError } from '../records'
 import { viewDisplay, type ViewSettings } from './record-view-settings'
 import { useViewWrite, type Saved } from './saved-views'
@@ -18,6 +19,7 @@ export function useViewDisplayWrites(object: string, csrfToken: string) {
   const { write } = useViewWrite(object, csrfToken)
   const pending = useRef(new Map<string, Draft>())
   const [drafts, setDrafts] = useState(new Map<string, Draft>())
+  usePageAutosave(drafts.size > 0, [...drafts.values()].some(draft => !!draft.error))
   function refresh() { setDrafts(new Map(pending.current)) }
   function update(stored: Saved, change: Appearance) {
     const prior = pending.current.get(stored.id)

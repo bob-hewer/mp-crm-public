@@ -1428,3 +1428,34 @@ it('keeps a confirmed backlog choice with the manual task position and dates', a
       groupBy: 'status', value: 'open', position, bookingBacklog: true, values: { start: values.start, end: values.end } } },
   ]))
 })
+
+it('applies the list predicate before the first task query and offers it in Configure', async () => {
+  const { wrapper, fetch } = setup()
+  const filter = { field: 'name', op: 'eq', value: 'Prepare notes' }
+  const reads: unknown[] = []
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('/views')) return Response.json({ ...emptyViews, canCreatePersonal: true,
+      unavailable: ['task:list:all'],
+      items: [{ id: first, name: 'List', version: 2, editable: true, scope: 'personal', builtin: 'task:list:mine', filter }] })
+    if (url.endsWith('actions')) return Response.json({ items: [] })
+    if (url.endsWith('records/Task/schema')) return Response.json(descriptor)
+    if (url.endsWith('tasks/query')) {
+      reads.push(JSON.parse(String(init.body)))
+      return Response.json({ items: [task] })
+    }
+    throw Error(url)
+  })
+  const catalog = [{ object: 'Task', navigation: false, actions: ['read'] }]
+  const show = (scope: string) => <Tasks {...props} catalog={catalog} scope={scope} open={vi.fn()} />
+  const view = render(show('mine'), { wrapper })
+  await screen.findByText('Prepare notes')
+  expect(reads).toEqual([expect.objectContaining({ scope: 'mine', filter })])
+  await click('View options')
+  await click('Configure', 'menuitem')
+  const dialog = within(await screen.findByRole('dialog', { name: 'Configure' }))
+  expect(dialog.getByRole('button', { name: 'View filter' })).toHaveAttribute('aria-pressed', 'true')
+  await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+  view.rerender(show('all'))
+  await screen.findByText(/The view filter is unavailable/)
+  expect(reads).toHaveLength(1)
+})

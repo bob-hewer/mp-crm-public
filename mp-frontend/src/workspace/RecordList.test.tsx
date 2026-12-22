@@ -389,6 +389,17 @@ it('keeps the manual condition and active tag when switching tabs with different
   expect(connect().sent[0]).toMatchObject({ query: { filter: selection } })
 })
 
+it.each(['shared', 'personal'])('offers personal color filters only for a personal saved display (%s)', async scope => {
+  live()
+  const tab = { ...personal, scope, display: { mode: 'table' } }
+  const other = { ...shared, scope: 'personal', filter: { field: 'name', op: 'eq', value: 'First' } }
+  await open({ ...data, canCreateShared: true, items: [tab, other] })
+  await option('Table colors')
+  const editor = within(await screen.findByRole('dialog', { name: 'Table colors' }))
+  await userEvent.click(editor.getByRole('combobox', { name: 'Row color' }))
+  expect(!!screen.queryByRole('option', { name: 'By rules' })).toBe(scope === 'personal')
+})
+
 it.each(['Kanban', 'Calendar', 'Analytics'])('sends smart filter tags together with the base filter to %s', async mode => {
   live()
   const filter = { field: 'name', op: 'eq', value: 'First' }
@@ -414,6 +425,11 @@ it.each(['Kanban', 'Calendar', 'Analytics'])('sends smart filter tags together w
   await waitFor(() => expect(queries.at(-1)).toMatchObject({ filter: { op: 'and', args: [filter, smart.filter] } }))
   await userEvent.click(tags.getByRole('button', { name: 'Team' }))
   await waitFor(() => expect(queries.at(-1)).toMatchObject({ filter }))
+  if (mode === 'Analytics') {
+    await option('Configure')
+    const dialog = within(await screen.findByRole('dialog', { name: 'Configure' }))
+    expect(dialog.getByRole('button', { name: 'View filter' })).toBeVisible()
+  }
 })
 
 it.each(['Apply', 'Clear'])('updates the base filter separately from the active quick filters and stored view layout with %s', async action => {
@@ -480,10 +496,14 @@ it('does not follow changes to a legacy preset when the first save fails', async
   expect(screen.queryByRole('table')).toBeNull()
 })
 
-function openWithFilterSettings(views: object, settings: object, failSnapshot = false) {
+function openWithFilterSettings(views: object, settings: object, failSnapshot = false, failRead = false) {
   const workspace = { workspace: { formatVersion: 1, revision: 1, values: {} }, canManage: false,
     personal: { revision: 1, values: { 'recordViews.Order': settings } } }
   const calls = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/workspace') && failRead) {
+      failRead = false
+      return Response.json({ error: 'unavailable' }, { status: 503 })
+    }
     if (url.endsWith('/views') && init.method === 'POST') {
       if (failSnapshot) return Response.json({ error: 'unavailable' }, { status: 503 })
       return Response.json({ ...personal, id: '99873890-ccc6-41c7-b5ec-8979ff3d578b', ...JSON.parse(String(init.body)) })
@@ -2197,4 +2217,32 @@ it.each(['selected', 'default'])('blocks a %s filtered tab after a reload if it 
   await userEvent.click(screen.getByRole('tab', { name: 'Table' }))
   expect(await screen.findByRole('tab', { selected: true, name: 'Table' })).toBeVisible()
   storage.write('records.Order.view', undefined)
+})
+
+it('waits for legacy workspace filter references when the first workspace read fails', async () => {
+  const filter = { field: 'name', op: 'eq', value: 'First' }
+  const smart = { ...shared, smartFilter: true, filter }
+  openWithFilterSettings({ ...data, items: [smart], preferences: { version: 1, favorites: [] } },
+    { tabs: { table: { filterId: second } } }, false, true)
+  await screen.findByRole('alert')
+  expect(screen.queryByRole('table')).toBeNull()
+  await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  await screen.findByRole('button', { name: 'View filter' })
+})
+
+it('guards navigation while a view display is pending and after a failed save', async () => {
+  const team = { ...shared, editable: true, display: { mode: 'table' } }
+  const { calls } = await open({ ...data, canCreateShared: true, items: [team],
+    preferences: { ...data.preferences, favorites: [], defaultId: team.id } })
+  let finish!: (value: Response) => void
+  calls.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+  await option('Sort order')
+  const dialog = within(await screen.findByRole('dialog', { name: 'Sort order' }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Add field' }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
+  const guarded = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  expect(guarded()).toBe(true)
+  finish(Response.json({ error: 'unavailable' }, { status: 503 }))
+  await screen.findByRole('alert')
+  expect(guarded()).toBe(true)
 })

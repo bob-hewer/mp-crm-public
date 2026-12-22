@@ -403,6 +403,7 @@ export function Analytics(props: Props) {
     <section className="min-h-0 flex-1 overflow-auto">
       {props.settingsOpen && props.onCloseSettings && <SettingsDialog dark={dark} onClose={close} title={t('viewSettings')}>
         <div className="grid min-w-0 grid-cols-1 gap-2.5">
+          {props.viewFilter}
           <Toggle dark={dark} label={i18n._('dashboard.summary')} checked={!!summary} change={checked =>
             setDraft({ ...draft, summary: checked ? {
               groupBy: by === '$all' ? [] : [by], measures: [{ op: 'count' }, ...measure !== '$count' ?

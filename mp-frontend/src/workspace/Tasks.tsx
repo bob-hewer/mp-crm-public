@@ -120,6 +120,10 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     mutationFn: async (shared: boolean) => {
       const path = 'records/Task/views'
       const display = savedDisplay({ ...boardSettings, mode: 'board' })
+      if (shared && [display.boardColors, display.tableColors].some(colors => colors?.mode === 'rules' &&
+        colors.rules.some(rule => !catalogViews.data?.items.some(item => item.scope === 'shared' && item.id === rule.view && item.filter)))) {
+        throw new RecordRequestError(400, 'privateDisplay')
+      }
       return savedView.parse(await request(definition ? path + '/' + definition.id : path, {
         method: definition ? 'PUT' : 'POST', csrfToken, body: {
           name: definition?.name ?? text('boards'), scope: shared ? 'shared' : 'personal',
@@ -158,7 +162,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const timeline = selected === 'gantt' || selected === 'planning'
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const calendarBar = selected === 'calendar' || timeline
-  const filterKey = selected === 'calendar' ? 'task:calendar:' + scope : selected === 'board' || fixedGroup ? boardKey : undefined
+  const filterKey = selected === 'calendar' || selected === 'list' ? 'task:' + selected + ':' + scope : selected === 'board' || fixedGroup ? boardKey : undefined
   const filterView = selected === 'board' ? definition : filterKey ? catalogViews.data?.items.find(item => item.builtin === filterKey) : undefined
   const unavailable = !!filterKey && catalogViews.data?.unavailable?.includes(filterKey)
   const filters = useTaskFilters({ baseFilter: filterView?.filter, dark, csrfToken, schema: scoped, catalog: catalogViews, view: scope + '.' + selected,
@@ -180,10 +184,13 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     source={filterView ?? (selected === 'board' ? {
       name: text('boards'), scope: 'personal', taskBoard: boardKey, sort: boardSettings.sort,
       display: savedDisplay({ ...boardSettings, mode: 'board' }),
-    } : { name: tabs.find(tab => tab.id === selected)!.label, scope: 'personal', builtin: filterKey })} />
+    } : { name: selected === 'list' ? text('list') : tabs.find(tab => tab.id === selected)!.label, scope: 'personal', builtin: filterKey })} />
   const loading = <ShellLoading>{t('loading')}</ShellLoading>
   const filterBlock = catalogViews.isPending || preferences?.read.isPending ? loading :
-    catalogViews.isError || unavailable ? <Alert dark={dark} tone="warning" title={t('blockedViewFilter')} /> : undefined
+    catalogViews.isError || unavailable ? <>
+      <Alert dark={dark} tone="warning" title={t('blockedViewFilter')} />
+      <ButtonControl appearance={action} label={t('retry')} disabled={catalogViews.isFetching} onClick={() => void catalogViews.refetch()} />
+    </> : undefined
   const listSchema = related.schema
   const showImage = selected === 'list' && !!slots?.image && slots.image !== 'none'
   const preview = useRecordImage(descriptor, showImage || listOpen)
@@ -201,7 +208,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const editor = useTaskEditor({ dark, csrfToken, fields: projection?.fields })
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'task-workspace', subject, scope, dates, projection, timeline, criteria], initialPageParam: 0,
-    enabled: !filters.blocked && (selected === 'list' || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending && !related.loading &&
+    enabled: !filters.blocked && (selected === 'list' && (!item || !filterBlock) || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending && !related.loading &&
       !(showImage && preview.pending),
     queryFn: async ({ pageParam: offset, signal }) => {
       if (!source && !byList && !scopes.includes(scope)) throw new RecordRequestError(404)
@@ -391,7 +398,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     </ViewTabList>
     {filters.toolbar}
     {workflows.controls}
-    {scopeChange.isError && <Alert dark={dark} tone="error" title={problem(scopeChange.error)} />}
+    {scopeChange.isError && <Alert dark={dark} tone="error" title={scopeChange.error instanceof RecordRequestError && scopeChange.error.code === 'privateDisplay' ? t('privateDisplay') : problem(scopeChange.error)} />}
     {!!pending?.error && <Alert dark={dark} tone="error" title={t('viewSettingsFailed') + ' ' + problem(pending.error)}
       onClick={async () => { await catalogViews.refetch(); writes.discard(pending.value.id) }} />}
     {!!views.failure && <Alert dark={dark} tone="error" title={t('viewSettingsFailed')} onClick={views.reload} />}
@@ -402,7 +409,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     {boardModel && sortBoard === boardKey && <SortDialog schema={boardModel} dark={dark} csrfToken={csrfToken}
       order={sort} available={valueFields(boardModel)} close={() => setSortBoard(undefined)}
       apply={order => { updateBoard({ sort: [...order ?? []], boardOrder: 'automatic' }); setSortBoard(undefined) }} />}
-    {listOpen && listSchema && <ListSettings grouping dark={dark} schema={listSchema} settings={listSettings} imageAvailable={!!availableImage}
+    {listOpen && listSchema && <ListSettings grouping viewFilter={viewFilter} dark={dark} schema={listSchema} settings={listSettings} imageAvailable={!!availableImage}
       close={() => showListSettings(false)} apply={patch => {
         personal.update(listKey, patch)
         showListSettings(false)
@@ -440,7 +447,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
             viewFilter={viewFilter} filterBlock={filterBlock} selectedBoard={boardSelection?.id}
             settingsOpen={configure === boardKey} onCloseSettings={() => setConfigure(undefined)}
             displayError={pending?.error ?? personal.failure}
-            colorViews={catalogViews.data?.items.filter(item => !item.builtin && !item.taskBoard && (!definition?.editable || item.scope === 'shared'))}
+            colorViews={catalogViews.data?.items.filter(item => !item.builtin && !item.taskBoard && (!definition?.editable || definition.scope === 'personal' || item.scope === 'shared'))}
             order={sort} updateSettings={updateBoard}
             kanbanWidth={preferences?.values.kanbanColumnWidth} /> :
             selected === 'calendar' ? filterBlock ??
@@ -463,7 +470,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       {plan.feedback}
       {completion.failure && <TaskTransitionAlert {...completion.failure} dark={dark} csrfToken={csrfToken} open={open} />}
       {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
-      {loadState ?? <ListViewport scroll={memory?.tasks} criteria={hashKey([memory?.entry, scope, descriptor?.revision, dates, projection, criteria])}
+      {item && filterBlock ? filterBlock : loadState ?? <ListViewport scroll={memory?.tasks} criteria={hashKey([memory?.entry, scope, descriptor?.revision, dates, projection, criteria])}
         key={'list:' + scope} dark={dark} pages={pages.length} loading={result.isFetching}
         error={result.isFetchNextPageError ? result.error : undefined} more={result.hasNextPage ? more : undefined}>
         {(!assignments || !!rows.length) && <RecordList {...listProps} grouping={grouping} workspace compactTree onRowOpen={openTask} label={t('tasks')} emptyLabel={text('empty')}

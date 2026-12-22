@@ -356,6 +356,13 @@ func (r *RecordRepository) ShareView(ctx context.Context, p iam.Principal, objec
 		if len(visible) != 1 {
 			return records.ErrNotFound
 		}
+		// A delivered copy must only reference shared predicates the recipient can read.
+		if err := reader.checkViewDisplay(object, records.ViewSpec{Display: source[0].Display, Scope: records.SharedView}); err != nil {
+			if errors.Is(err, records.ErrInvalid) {
+				return records.ErrNotFound
+			}
+			return err
+		}
 		view := records.SavedView{ViewSpec: source[0].ViewSpec}
 		data, err := json.Marshal(view.ViewSpec)
 		if err != nil {

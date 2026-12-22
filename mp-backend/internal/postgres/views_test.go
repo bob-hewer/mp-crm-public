@@ -678,6 +678,12 @@ func TestShareSavedView(t *testing.T) {
 			t.Fatalf("share %q: got %v, want %v", v.Name, err, want)
 		}
 	}
+	colored := create(sender, records.ViewSpec{Name: "Colored", Scope: records.PersonalView,
+		Display: json.RawMessage(`{"mode":"table","tableColors":{"mode":"rules","rules":[{"view":"` + source.ID + `","tone":{"palette":"amber","shade":"400"}}]}}`)})
+	share(sender, colored, recipient.SubjectID, records.ErrNotFound)
+	if err := repo.DeleteView(ctx, sender, "Deal", colored.ID, colored.Version); err != nil {
+		t.Fatal(err)
+	}
 	stale := source
 	stale.Version--
 	share(sender, stale, recipient.SubjectID, records.ErrVersionConflict)
