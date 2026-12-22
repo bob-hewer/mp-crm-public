@@ -918,6 +918,34 @@ async function savedRowViews(page: Page, extra: { id: string; name: string }[] =
   } } })
 }
 
+test('row views open their own record filter in Configure and cancel without changing the tab', async ({ page }) => {
+  await savedRowViews(page)
+  await page.goto('/crm/Order')
+  for (const name of ['Table', 'List', 'Gallery']) {
+    const tab = page.getByRole('tab', { name, exact: true })
+    await tab.click()
+    await page.getByRole('button', { name: 'View options' }).click()
+    await expect(page.getByRole('menuitem', { name: 'View filter' })).toHaveCount(0)
+    await page.getByRole('menuitem', { name: 'Configure', exact: true }).click()
+    const settings = page.getByRole('dialog', { name: 'Configure' })
+    const open = settings.getByRole('button', { name: 'View filter' })
+    await open.click()
+    const editor = page.getByRole('dialog', { name: 'View filter' })
+    await expect(editor.getByRole('region', { name: 'Smart filters' })).toHaveCount(0)
+    const value = editor.getByRole('combobox', { name: 'Value', exact: true })
+    await value.fill('Unsaved')
+    await editor.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(open).toHaveAttribute('aria-pressed', 'false')
+    await open.click()
+    await expect(value).toHaveValue('')
+    await page.keyboard.press('Escape')
+    await expect(open).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(settings).toBeHidden()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+  }
+})
+
 test('Schedule is visible without scrolling past audit fields in a long Russian table picker', async ({ page, iam }) => {
   iam.preferences = { locale: 'ru' }
   await page.setViewportSize({ width: 1292, height: 900 })

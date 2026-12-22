@@ -49,6 +49,9 @@ import { useWorkspaceState } from './workspace-state'
 type Props = Screen & {
   criteria: Criteria
   settingsOpen: boolean
+  viewFilter?: ReactNode
+  filterBlock?: ReactNode
+  selectedBoard?: string
   onCloseSettings: () => void
   colorViews?: ColorView[]
   displayError?: unknown
@@ -97,10 +100,10 @@ function TaskOverview(props: Props) {
     display={key => key === 'start' ? b('weekday') : key === 'status' ? b('taskState') : label(key, schema.fields[key])}
     change={groupBy => updateSettings({ groupBy, laneOrder: [], hidden: [], createInOptions: [] })} />
   return <FieldSet usage="admin" locale={i18n.locale}>
-    {aggregate ? <Board {...props} groupingControl={groupingControl} item={task} options={settings}
+    {props.filterBlock ?? (aggregate ? <Board {...props} groupingControl={groupingControl} item={task} options={settings}
       decoration={colorPlan(schema, props.colorViews ?? [], settings.boardColors)} fixedGroup="status"
       quickEntry={props.initial ? preset => quickEntry(props, preset) : undefined} /> :
-      <TasksByColumn key={group} {...props} groupingControl={groupingControl} options={settings} grouping={group === 'status' ? undefined : group} />}
+      <TasksByColumn key={group} {...props} groupingControl={groupingControl} options={settings} grouping={group === 'status' ? undefined : group} />)}
   </FieldSet>
 }
 
@@ -242,14 +245,16 @@ function ListBoards(props: Props) {
         </footer>
       </div>
     </Modal>}
-    {aggregate ? <Board {...props} schema={schema} item={task} options={options}
+    {/* The board picker updates before its owner receives onSelection.
+        Never read a new board with the previous board's filter. */}
+    {id !== props.selectedBoard ? <ShellLoading>{t('loading')}</ShellLoading> : props.filterBlock ?? (aggregate ? <Board {...props} schema={schema} item={task} options={options}
       decoration={colorPlan(schema, props.colorViews ?? [], options.boardColors)} fixedGroup="status"
       quickEntry={props.initial ? preset => quickEntry(props, preset) : undefined}
       criteria={{ ...props.criteria, filter: combineFilter(props.criteria.filter, [], { field: 'listId', op: 'eq', value: scope }) }} /> :
       <TasksByColumn key={id ?? 'all'} {...props} schema={schema} setup={setup} options={options} id={id}
         boardSource={id && item?.actions.includes('update') && grant?.actions.includes('update') && descriptor.data &&
           <TaskBoardLimits id={id} schema={descriptor.data} dark={dark} csrfToken={csrfToken}
-            grant={grant} close={props.onCloseSettings} />} />}
+            grant={grant} close={props.onCloseSettings} />} />)}
   </FieldSet>
 }
 
@@ -507,7 +512,7 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   })
   const creation = summary ? summary.filter(lane => lane.initial && initial).map(lane => lane.id) :
     [...backlog && stagePreset() ? ['none'] : [], ...stages.flatMap(stage => stage.value && stagePreset(stage) ? [stage.value] : [])]
-  const settings = props.settingsOpen && <BoardSettings dark={dark} schema={schema} options={options ?? {}}
+  const settings = props.settingsOpen && <BoardSettings viewFilter={props.viewFilter} dark={dark} schema={schema} options={options ?? {}}
     source={props.boardSource} groupBy={groupBy} groups={all} fixedOrder={fixedOrder} grouping={props.groupingControl} order={!!id}
     creation={creation.length <= 1000 ? creation : []} stage={setup?.custom ? label('stage', schema.fields.stage) : undefined}
     colorViews={props.colorViews} displayError={props.displayError}

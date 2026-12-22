@@ -14,9 +14,9 @@ import { ViewQueryToolbar } from './ViewQueryToolbar'
 const path = 'records/Task/views'
 type Change = { smart: SmartFilterWrite } | { remove: Saved } | { preferences: Views['preferences'] }
 
-export function useTaskFilters({ dark, csrfToken, schema, catalog, view, calendarRef, delegate }: Omit<Screen, 'schema'> & {
+export function useTaskFilters({ dark, csrfToken, schema, catalog, view, calendarRef, delegate, baseFilter }: Omit<Screen, 'schema'> & {
   schema?: Screen['schema']; catalog: ReturnType<typeof useSavedViews>
-  view: string; calendarRef?: Ref<HTMLDivElement>; delegate: boolean
+  view: string; baseFilter?: object; calendarRef?: Ref<HTMLDivElement>; delegate: boolean
 }) {
   const { t, action, i18n, problem } = useLabels(dark)
   const [text, type] = useLocalSearch('tasks.' + view)
@@ -25,7 +25,7 @@ export function useTaskFilters({ dark, csrfToken, schema, catalog, view, calenda
   const [manual, setManual] = useState<object>()
   const [active, setActive] = useState<Preset[]>([])
   const { data, refetch } = catalog
-  const presets = useMemo(() => schema && data ? filterPresets(schema, data.items) : [], [schema, data])
+  const presets = useMemo(() => schema && data ? filterPresets(schema, data.items.filter(item => !item.builtin && !item.taskBoard)) : [], [schema, data])
   const favorites = data?.preferences.favorites.flatMap(id => presets.filter(item => item.id === id)) ?? []
   const mutation = useMutation({
     mutationFn: async (change: Change) => {
@@ -49,7 +49,7 @@ export function useTaskFilters({ dark, csrfToken, schema, catalog, view, calenda
     <Alert dark={dark} tone="warning" title={t('missingFilter')} />
     <ButtonControl label={t('resetFilters')} appearance={action} onClick={() => setActive([])} />
   </div>
-  const criteria = { filter: combineFilter(manual, active), search: text.trim() || undefined }
+  const criteria = { filter: combineFilter(manual, active, baseFilter), search: text.trim() || undefined }
   const toolbar = schema && <>
     <ViewQueryToolbar dark={dark} calendarRef={calendarRef}
       query={{ key: view, filtered: !!criteria.filter, open: data ? () => show(true) : undefined, search: text,
@@ -58,7 +58,7 @@ export function useTaskFilters({ dark, csrfToken, schema, catalog, view, calenda
           warn(undefined)
           type(value)
         } }}>
-      <FilterTags toolbar dark={dark} schema={schema} value={manual} active={active} favorites={favorites}
+      <FilterTags toolbar dark={dark} schema={schema} value={manual} active={active} baseFilter={baseFilter} favorites={favorites}
         edit={() => show(true)} change={patch => patch.quick ? setActive(patch.quick) : setManual(patch.filter)} />
     </ViewQueryToolbar>
     {invalid === view && <Alert tone="warning" dark={dark} title={searchLabels(i18n.locale === 'ru' ? 'ru' : 'en')('limit')}
@@ -70,7 +70,7 @@ export function useTaskFilters({ dark, csrfToken, schema, catalog, view, calenda
     {open && data && <SmartFilters dark={dark} csrfToken={csrfToken} schema={schema} path={path} reload={refetch}
       items={data.items.filter(item => item.smartFilter)} favorites={data.preferences.favorites}
       personal={data.canCreatePersonal} shared={data.canCreateShared || data.canCreatePersonal && delegate}
-      busy={busy} error={mutation.error} value={manual} active={active}
+      busy={busy} error={mutation.error} value={manual} active={active} baseFilter={baseFilter}
       favorite={id => mutation.mutate({ preferences: toggleFavorite(data.preferences, id) })}
       remove={(remove, done) => mutation.mutate({ remove }, { onSuccess: done })}
       save={(smart, done) => mutation.mutate({ smart }, { onSuccess: saved => { if (saved) done(saved) } })}
