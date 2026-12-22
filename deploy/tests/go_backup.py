@@ -118,7 +118,8 @@ class BackupTest(unittest.TestCase):
 
     def test_kanban_switches_reach_the_recovered_server(self):
         config = self.snapshot_parts()
-        switches = dict(MP_KANBAN_IN_COND="false", MP_KANBAN_OUT_COND="true", MP_KANBAN_TRANS="true")
+        switches = dict(MP_KANBAN_IN_COND="false", MP_KANBAN_OUT_COND="true", MP_KANBAN_TRANS="true",
+                        MP_KANBAN_IN_AUTO="false", MP_KANBAN_OUT_AUTO="true")
         config["settings"] = self.cli.settings_for({**config["settings"], **switches}, False)
         self.cli.seal(self.directory, config)
         spec = self.cli.compose_spec("mpcrm-recovery-abc", self.cli.verify(self.directory))

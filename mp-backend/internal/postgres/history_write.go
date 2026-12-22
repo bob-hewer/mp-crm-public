@@ -24,7 +24,7 @@ type historyValues struct {
 
 type pendingChange struct {
 	dateRow           *records.Row // Loaded only when binding committed date triggers.
-	pipelineStarts    []string
+	columnWorkflows   []columnWorkflow
 	bookingBacklog    bool
 	releasedPerformer bool
 	revokedAssignee   bool
@@ -45,7 +45,7 @@ func (t *recordTx) cloneHistory() map[string]*pendingChange {
 	history := maps.Clone(t.history)
 	for id, change := range history {
 		c := *change
-		c.pipelineStarts = slices.Clone(change.pipelineStarts)
+		c.columnWorkflows = slices.Clone(change.columnWorkflows)
 		c.Before.Columns = maps.Clone(change.Before.Columns)
 		c.Before.Links = maps.Clone(change.Before.Links)
 		c.After.Columns = maps.Clone(change.After.Columns)

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"time"
 
 	"mpcrm/internal/core/access"
@@ -23,9 +22,7 @@ const (
 	MaxBytes      = 1 << 20
 )
 
-var name = regexp.MustCompile("^[a-z][A-Za-z0-9]{0,62}$")
-
-func ValidName(key string) bool { return name.MatchString(key) }
+func ValidName(key string) bool { return records.ValidWorkflowName(key) }
 
 type Parameter struct {
 	Kind      string     `json:"kind"`
@@ -244,6 +241,7 @@ type InboxQuery struct {
 }
 
 type DraftSummary struct {
+	BeforeSave         bool     `json:"beforeSave,omitempty"`
 	Key                string   `json:"key"`
 	Label              string   `json:"label"`
 	Object             string   `json:"object"`

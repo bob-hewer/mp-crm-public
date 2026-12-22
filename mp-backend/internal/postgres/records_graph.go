@@ -38,6 +38,8 @@ func (ep endpoint) symmetricTaskLink() bool {
 // directions to the owning FK or edge table and verify each supplied endpoint
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
+	columnWorkflows []columnWorkflow
+	columns         []columnChange
 	columnRules     *records.ColumnRules
 	listResolution  *records.AssignmentResolution
 	createCRMRoot   bool

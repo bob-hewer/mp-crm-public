@@ -12,15 +12,16 @@ import { PipelineSettings } from './PipelineSettings'
 
 afterEach(() => vi.unstubAllGlobals())
 
-function start() {
+function start(automations = false) {
   const change = vi.fn<(next: Definition) => void>()
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url.endsWith('/schema')) return Response.json({ object: 'Order', revision: 'one', maxHops: 2, fields: {} })
+    if (url.endsWith('/schema')) return Response.json({ object: 'Order', revision: 'one', maxHops: 2, fields: {},
+      kanban: automations ? { entryConditions: false, exitConditions: false, manage: true, entryAutomations: true, exitAutomations: false } : undefined })
     if (!url.includes('/admin/workflows')) return Response.json({ items: [] })
     const process = { label: 'New draft', object: 'Quote', publishedObject: 'Order', pipeline: true, revision: 3, published: 2 }
     if (url.includes('cursor=')) return Response.json({ items: [{ ...process, key: 'notify', publishedLabel: 'Notify' }] })
     return Response.json({ items: [
-      { ...process, key: 'afterMove', publishedLabel: 'Moved' },
+      { ...process, key: 'afterMove', publishedLabel: 'Moved', beforeSave: true },
       { ...process, key: 'wrong', publishedObject: 'Quote' },
       { ...process, key: 'manual', pipeline: false },
       { ...process, key: 'draft', published: 0 },
@@ -129,6 +130,28 @@ it('validates limits and binds only the published processes enabled for this obj
   fireEvent.click(editor.getByRole('button', { name: 'Apply' }))
   expect(readGraph(current())).toMatchObject({ wip: 8 })
   expect(readGraph(current())!.transitions[0]).toEqual({ from: 'new', to: 'work', hooks: ['afterMove', 'notify'] })
+})
+
+it('binds only safe published updates before entry and preserves a separate process after saving', async () => {
+  const current = start(true)
+  fireEvent.click(screen.getByRole('tab', { name: 'Stages' }))
+  fireEvent.click(screen.getByRole('button', { name: 'New' }))
+  const editor = within(screen.getByRole('dialog'))
+  const user = userEvent.setup()
+  await user.click(await editor.findByRole('button', { name: 'Load more processes' }))
+  expect(editor.queryByRole('button', { name: /On exit/ })).toBeNull()
+  await user.click(editor.getByRole('button', { name: 'On entry before saving' }))
+  expect(screen.queryByRole('option', { name: /Notify|wrong|manual|draft/ })).toBeNull()
+  await user.click(await screen.findByRole('option', { name: /Moved/ }))
+  await user.keyboard('{Escape}')
+  await user.click(editor.getByRole('button', { name: 'On entry after saving' }))
+  expect(screen.queryByRole('option', { name: /Moved/ })).toBeNull()
+  await user.click(await screen.findByRole('option', { name: /Notify/ }))
+  await user.keyboard('{Escape}')
+  fireEvent.click(editor.getByRole('button', { name: 'Apply' }))
+  expect(readGraph(current())!.stages[0].entryAutomations).toEqual([
+    { key: 'afterMove', phase: 'before' }, { key: 'notify', phase: 'after' },
+  ])
 })
 
 it('creates an editable stage, identifies an unconnected graph and keeps the original enum', () => {

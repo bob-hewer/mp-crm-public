@@ -172,12 +172,13 @@ export const actionCatalog = z.object({
   items: managedAction.transform(({ settings, ...row }) => ({ ...row, ...settings, scope: settings.scope || undefined })).array(),
   nextCursor: workflowKey.optional(),
 })
+export const columnAutomations = z.strictObject({ key: workflowKey, phase: z.enum(['before', 'after']) }).array().optional()
 export const catalog = z.object({
   items: draftSchema.omit({ definition: true, publishedInputs: true, integrationLabels: true }).extend({
     process: workflowKey.optional(), outgoingId: z.guid().optional(), outgoingLabel: z.string().optional(), hasPublishedInputs: z.boolean().optional(),
     key: workflowKey, object: z.string(), label: z.string(),
     actionKey: workflowKey.optional(), previousAction: z.boolean().optional(),
-    publishedLabel: z.string().optional(), publishedObject: z.string().optional(), pipeline: z.boolean().optional(),
+    publishedLabel: z.string().optional(), publishedObject: z.string().optional(), pipeline: z.boolean().optional(), beforeSave: z.boolean().optional(),
     scope: z.enum(actionScopes).optional(), placements: z.string().array().optional(), button: buttonSchema.optional(),
     publishedScope: z.enum(scopes).optional(), webhook: z.boolean().optional(), combined: z.boolean().optional(),
   }).array(),

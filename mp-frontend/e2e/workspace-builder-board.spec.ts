@@ -1168,9 +1168,14 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
     personal: { revision: 1, values: { 'recordViews.Deal': { tabs } } },
   } }))
   const exit = [{ field: 'name', op: 'eq', value: 'Past' }]
+  const exitAutomations = [{ key: 'notify', phase: 'after' }]
+  await page.route('**/api/web/admin/workflows?limit=200', route => route.fulfill({ json: { items: [
+    { key: 'prepare', object: 'Deal', label: 'Draft', revision: 1, published: 1, pipeline: true, publishedObject: 'Deal', publishedLabel: 'Prepare', beforeSave: true },
+    { key: 'notify', object: 'Deal', label: 'Draft', revision: 1, published: 1, pipeline: true, publishedObject: 'Deal', publishedLabel: 'Notify' },
+  ] } }))
   const optionSource = { kind: 'catalog', catalogId: id }
   let definition: Definition = { fields: { phase: { type: 'enum', settings: { optionSource } } },
-    settings: { kanbanColumns: [{ field: 'phase', key: 'new', exit }] } }
+    settings: { kanbanColumns: [{ field: 'phase', key: 'new', exit, exitAutomations }] } }
   let model = revision
   let preview = ''
   const item = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
@@ -1187,7 +1192,7 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
     if (req.url().endsWith('/preview')) {
       preview = req.postData()!
       expect(req.postDataJSON()).toEqual({ revision: model, objects: { Deal: { ...definition, settings: {
-        kanbanColumns: [{ field: 'phase', key: 'new', exit, entry: [{ field: 'name', op: 'eq', value: 'Ready' }],
+        kanbanColumns: [{ field: 'phase', key: 'new', exit, exitAutomations, entryAutomations: [{ key: 'prepare', phase: 'before' }], entry: [{ field: 'name', op: 'eq', value: 'Ready' }],
           ...model === candidate && { disabledTargets: ['won'] } }],
       } } } })
       return route.fulfill({ json: { revision: model, candidate: model === revision ? candidate : 'c'.repeat(64), objects: [item] } })
@@ -1200,7 +1205,7 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: model, items: [object] } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', titleField: 'name', revision: model, maxHops: 2,
-    kanban: { entryConditions: true, exitConditions: model !== revision, transitions: model !== revision, manage: true },
+    kanban: { entryConditions: true, exitConditions: model !== revision, entryAutomations: true, exitAutomations: model !== revision, transitions: model !== revision, manage: true },
     fields: { ...fields, phase: { ...fields.phase, update: true, settings: { label: 'Stage', optionSource, options: choices } } },
   } }))
   await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
@@ -1216,6 +1221,11 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
   await page.goto('/crm/Deal')
   await open('Kanban')
   await expect(page.getByText('Exit conditions')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /On exit/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'On entry before saving' }).click()
+  await expect(page.getByRole('option', { name: /Notify/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /Prepare/ }).click()
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Add condition' }).click()
   const filter = page.getByRole('dialog', { name: 'Filter', exact: true })
   await filter.getByRole('combobox', { name: 'Value', exact: true }).fill('Ready')
@@ -1226,6 +1236,8 @@ test('an ordinary column publishes entry on the field and keeps the disabled exi
   await page.reload()
   await open('My board')
   await expect(page.getByText('Exit conditions')).toBeVisible()
+  await expect(page.getByText('Prepare · prepare', { exact: true })).toBeVisible()
+  await expect(page.getByText('Notify · notify', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Edit condition' })).toHaveCount(2)
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   const directions = async () => {
@@ -1952,10 +1964,13 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published', reo
       { key: 'archive', label: 'Archive', active: false, description: 'Retired stage' },
     ],
   }
+  await page.route('**/api/web/admin/workflows?limit=200', route => route.fulfill({ json: { items: [
+    { key: 'onExit', object: 'Deal', label: 'Draft', revision: 2, published: 1, pipeline: true, publishedObject: 'Deal', publishedLabel: 'Moved' },
+  ] } }))
   const primary = { ...stages[0], key: 'main', label: initial === 'published' ? 'Sales' : '' }
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields: { ...fields, phase }, titleField: 'name', revision: modelRevision, maxHops: 2, pipelines: [primary],
-    kanban: { entryConditions: true, exitConditions: false, manage: true },
+    kanban: { entryConditions: true, exitConditions: false, manage: true, exitAutomations: true },
   } }))
   const preset = { id, scope: 'shared', name: 'Current deals', version: 1, editable: false,
     filter: { field: 'name', op: 'eq', value: 'Acme' } }
@@ -1989,7 +2004,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published', reo
       value === row.values.phase ? { items: [row], total: 1 } : { items: [], total: 0 }),
   } }))
   const graph = { field: 'phase', wip: 8,
-    stages: [{ key: 'new', kind: 'start', exit: [{ field: 'name', op: 'eq', value: 'Legacy exit' }] }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
+    stages: [{ key: 'new', kind: 'start', exitAutomations: [{ key: 'onExit', phase: 'after' }], exit: [{ field: 'name', op: 'eq', value: 'Legacy exit' }] }, { key: 'won', kind: 'success' }, { key: 'lost', kind: 'failure' }],
     transitions: [{ from: 'new', to: 'won' }, { from: 'new', to: 'lost' }, ...reopen ? [reopen] : []] }
   const source = { settings: { label: 'Deals', pipeline: graph }, fields: { phase: { type: 'enum',
     settings: { optionSource: phase.settings.optionSource } } } }
@@ -2190,6 +2205,8 @@ test('the pipeline column menu opens its stage directly and publishes its catalo
     await expect(page.getByText('Entry conditions')).toBeVisible()
     await expect(page.getByText('Exit conditions')).toHaveCount(0)
     await expect(page.getByText('Legacy exit')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /On entry/ })).toHaveCount(0)
+    await expect(page.getByText('Moved · onExit', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Choose color' }).click()
   }
   await open()

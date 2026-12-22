@@ -11,26 +11,31 @@ import (
 
 type columnChange struct {
 	endpoint
-	from, to string
-	pipeline *pipelines.Model
-	required []string
+	from, to         string
+	pipeline         *pipelines.Model
+	required         []string
+	routeAutomations []records.WorkflowBinding
 	expressions.ColumnConditions
 }
 
 // Capture only the grouping fields this graph writes. A nested graph (e.g.
 // sequential import) needs its own boundary, not the first journal baseline
 // in the surrounding transaction. Draft previews follow the same plan.
-func (g *recordGraph) columnChanges() ([]columnChange, error) {
+func (g *recordGraph) columnChanges(graph *records.Graph) ([]columnChange, error) {
 	t := g.t
 	prior := map[string]*pendingChange{}
 	var changes []columnChange
-	for _, id := range sortedKeys(g.nodes) {
-		node := g.nodes[id]
-		ref := node.ref
+	for _, rec := range graph.Records() {
+		ref := rec.Ref()
+		id := ref.ID
+		if t.pipelines[ref.Object] == nil && len(t.columns[ref.Object]) == 0 {
+			continue
+		}
+		values := rec.Assignments()
 		if m := t.pipelines[ref.Object]; m != nil {
-			if node.create {
+			if rec.IsDraft() {
 				if m.Selector != "" {
-					selected, _ := node.data.Columns[m.Selector].(string)
+					selected, _ := values[m.Selector].(string)
 					m = m.Select(selected)
 					if m == nil {
 						return nil, records.ErrInvalid
@@ -42,13 +47,13 @@ func (g *recordGraph) columnChanges() ([]columnChange, error) {
 			}
 		}
 		for _, field := range sortedKeys(t.columns[ref.Object]) {
-			value, assigned := node.data.Columns[field]
+			value, assigned := values[field]
 			if !assigned {
 				continue
 			}
 			to, _ := value.(string)
 			changes = append(changes, columnChange{endpoint: endpoint{ref, field}, to: to})
-			if !node.create {
+			if !rec.IsDraft() {
 				if prior[id] == nil {
 					prior[id] = &pendingChange{Object: ref.Object, After: historyValues{Columns: map[string]json.RawMessage{}}}
 				}
@@ -62,8 +67,7 @@ func (g *recordGraph) columnChanges() ([]columnChange, error) {
 	result := changes[:0]
 	for _, change := range changes {
 		if m := change.pipeline; m != nil {
-			change.Exit = m.Stages[change.from].Exit
-			change.Entry = m.Stages[change.to].Entry
+			change.bind(m.Stages[change.from].ColumnConditions, m.Stages[change.to].ColumnConditions)
 		} else {
 			if row := prior[change.anchor.ID]; row != nil {
 				if raw := row.After.Columns[change.field]; raw != nil {
@@ -76,46 +80,49 @@ func (g *recordGraph) columnChanges() ([]columnChange, error) {
 				continue
 			}
 			options := t.columns[change.anchor.Object][change.field]
-			change.DisabledTargets = options[change.from].DisabledTargets
-			change.Exit = options[change.from].Exit
-			change.Entry = options[change.to].Entry
+			change.bind(options[change.from], options[change.to])
 		}
-		if change.DisabledTargets[change.to] || change.Exit != nil || change.Entry != nil || len(change.required) > 0 {
+		if change.pipeline != nil && g.transition != nil && change.anchor == g.root {
+			for _, key := range g.transition.Hooks {
+				change.routeAutomations = append(change.routeAutomations, records.WorkflowBinding{Key: key, Phase: "after"})
+			}
+		}
+		if !change.Empty() || len(change.required) > 0 || len(change.routeAutomations) > 0 {
 			result = append(result, change)
 		}
 	}
-	if t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.Transitions {
-		tasks, err := t.taskColumnChanges(g.taskColumnEdits())
+
+	if t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.EntryAutomations || t.kanban.ExitAutomations || t.kanban.Transitions {
+		edits, err := taskColumnEdits(graph)
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, tasks...)
+		stages, err := t.taskColumnChanges(edits)
+		if err != nil {
+			return nil, err
+		}
+		if len(stages) > 0 {
+			bound, err := t.bindTaskColumns(stages)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, bound...)
+		}
 	}
 	return result, nil
+}
+
+func (change *columnChange) bind(from, to expressions.ColumnConditions) {
+	if from.DisabledTargets[change.to] {
+		change.DisabledTargets = from.DisabledTargets
+	}
+	change.Exit, change.Entry = from.Exit, to.Entry
+	change.ExitAutomations, change.EntryAutomations = from.ExitAutomations, to.EntryAutomations
 }
 
 func (in *ruleInputs) checkColumns(changes []columnChange) error {
 	if len(changes) == 0 {
 		return nil
-	}
-	var taskStages []columnChange
-	regular := changes[:0]
-	for _, change := range changes {
-		if change.anchor.Object == "Task" && change.field == "stage" {
-			taskStages = append(taskStages, change)
-		} else {
-			regular = append(regular, change)
-		}
-	}
-	if len(taskStages) > 0 {
-		bound, err := in.t.bindTaskColumns(taskStages)
-		if err != nil {
-			return err
-		}
-		changes = append(regular, bound...)
-		if len(changes) == 0 {
-			return nil
-		}
 	}
 	refs := make([]records.Ref, len(changes))
 	for i, change := range changes {
@@ -163,11 +170,7 @@ func (g *recordGraph) previewImport(graph *records.Graph) error {
 }
 
 func (g *recordGraph) previewColumns(in *ruleInputs) error {
-	changes, err := g.columnChanges()
-	if err != nil {
-		return err
-	}
-	return in.checkColumns(changes)
+	return in.checkColumns(g.columns)
 }
 
 func (in *ruleInputs) checkColumn(change columnChange) error {
