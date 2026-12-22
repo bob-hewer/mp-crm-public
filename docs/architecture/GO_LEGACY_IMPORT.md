@@ -114,9 +114,15 @@ Both whole-system migration and selective import apply these defaults when the Z
 
 Unknown languages, conflicting variants, captions over 512 characters, missing targets and protected or existing captions have distinct warnings. Arbitrary custom messages for the old interface do not replace the client’s own message catalog. An imported caption for a deadline or schedule field does not enable scheduling behaviour for an object.
 
+### Pipeline stages and transitions
+
 For a [pipeline](GO_PIPELINES.md), the status remains a record field and multiple pipelines keep their selector. A single pipeline retains its v1 key and display name independently. A missing or incompatible key defaults to `main`. If the name is missing or incompatible, the interface displays the localized “Main pipeline” until an administrator renames it.
 
-The importer keeps a stage’s `requiredFields` and `exitRequiredFields` in separate [entry and exit lists](GO_PRESENTATION.md#required-fields). Enable `MP_KANBAN_OUT_REQUIRED=true` to enforce imported stage exits. Route requirements remain on each edge. Earlier imports that combined exits with route requirements retain those edge lists because their original sources cannot be inferred.
+New whole-system imports keep a stage’s `requiredFields` and `exitRequiredFields` in separate [entry and exit lists](GO_PRESENTATION.md#required-fields). Entry requirements apply by default. To enforce exit requirements, enable [`MP_KANBAN_OUT_REQUIRED=true`](../../mp-backend/README.md#environment-variables) before allowing changes to imported records.
+
+Earlier imports combined stage exit requirements with each outgoing transition’s own requirements. The upgrade preserves those lists because it cannot distinguish their sources. Transition requirements remain active independently of the stage switches.
+
+The importer combines source exit, route and destination entry workflow keys into [transition hooks](GO_PIPELINES.md#capacity-history-and-workflow-requests). They run after saving, independently of the stage switches. V1 stage conditions become entry conditions. An active ZIP v1 route with a nonempty `conditions` list stops conversion with `legacy_pipeline`. The [native transition editor](GO_PIPELINES.md#transition-rules) supports conditions on individual routes.
 
 The [pipeline adapter](../../mp-backend/internal/core/transfer/pipelines.go) resolves the other generated fields by their configured roles. Stage entry times belong to visits, duration comes from the visit interval and a single pipeline has no separate selector. The saved-card strip presents these values together. The original create form omitted them. Unsupported list placements and custom captions raise `legacy_pipeline_presentation`. Built-in Russian and English captions require no override.
 
