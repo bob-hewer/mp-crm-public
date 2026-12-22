@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 
 	"mpcrm/internal/core/records"
@@ -62,6 +63,12 @@ func TestInstallationKanbanRoutesAcrossRestart(t *testing.T) {
 	var row records.Row
 	f.browser.call("POST", path, f.csrf, []byte(`{"values":{"name":"Existing task"}}`), 201, &row)
 	doc := []byte(fmt.Sprintf(`{"revision":%q,"objects":{"Task":{"settings":{"kanbanColumns":[{"field":"status","key":"open","disabledTargets":["completed"]}]}}}}`, catalog.Revision))
+	// Publication validates a suspended route too. None of these failures
+	// can advance the revision or prevent the following valid publication.
+	for _, targets := range []string{`["open"]`, `["completed","completed"]`, `["unknown"]`} {
+		invalid := strings.Replace(string(doc), `["completed"]`, targets, 1)
+		f.browser.call("POST", manager, f.csrf, []byte(invalid), 400, nil)
+	}
 	f.browser.call("POST", manager+"/preview", f.csrf, doc, 200, nil)
 	f.browser.call("POST", manager, f.csrf, doc, 200, nil)
 	check := func(enabled bool) string {
