@@ -712,6 +712,17 @@ func TestWebContract(t *testing.T) {
 	if policy["exitConditions"] == nil || policy["transitions"] == nil {
 		t.Fatal("missing kanban capabilities")
 	}
+	for _, side := range []string{"entry", "exit"} {
+		conditions := schemas["TaskColumnRules"]["properties"].(obj)[side].(obj)
+		if dump(conditions["items"]) != dump(ref("TaskColumnCondition")) {
+			t.Fatal("missing task column conditions", side)
+		}
+	}
+	for _, term := range []string{"parentTask", "subtasks", "exists", "QueryFilter", "TaskColumnCondition"} {
+		if !strings.Contains(dump(schemas["TaskColumnCondition"]), term) || strings.Contains(dump(schemas["QueryFilter"]), "exists") {
+			t.Fatal("relation predicates must be confined to the task column editor", term)
+		}
+	}
 	destinations := schemas["TaskColumnRules"]["properties"].(obj)["disabledTargets"].(obj)
 	if destinations["uniqueItems"] != true || destinations["items"].(obj)["format"] != "uuid" {
 		t.Fatal("expected unique destination column ids")

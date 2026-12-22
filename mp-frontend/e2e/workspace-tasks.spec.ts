@@ -5813,3 +5813,119 @@ test('an editable shared task board keeps the server filter after a concurrent e
   expect(reads).not.toContain(undefined)
   expect(writes).toBe(2)
 })
+
+test('task column conditions reopen a parent and a single subtask on another board', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const boards = [
+    { id: folder, version: 1, values: { name: 'Editorial' } },
+    { id: member, version: 1, values: { name: 'Production' } },
+  ]
+  const stages = [
+    { id: previous, version: 1, values: { name: 'Publish', boardId: folder, position: 1, outcome: 'open' } },
+    { id: task, version: 1, values: { name: 'Proof', boardId: member, position: 1, outcome: 'open' } },
+  ]
+  const link = (name: string, target: string, multiple = false) => ({
+    ...relation(name, target, multiple),
+    attributes: [{ key: name + (multiple ? 'Ids' : 'Id'), role: 'id', kind: multiple ? 'json' : 'uuid', sortable: false,
+      operators: ['has', 'isNull'] }],
+  })
+  let manager = true
+  let rules: object = {}
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: ['Task', 'TaskBoard', 'TaskList', 'TaskStage'].map(object => ({ object, serviceOnly: true, navigation: false, actions: object === 'TaskList' ? ['read'] : actions })),
+  } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, kanban: { manage: manager, entryConditions: true, exitConditions: false }, fields: {
+      ...schema.fields, name: { ...schema.fields.name, attributes: [{ ...schema.fields.name.attributes[0], operators: ['eq'] }] },
+      board: link('board', 'TaskBoard'), stage: link('stage', 'TaskStage'),
+      parentTask: link('parentTask', 'Task'), subtasks: link('subtasks', 'Task', true),
+    },
+  } }))
+  await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
+    items: [{ id: list, version: 1, values: { name: 'Media', boardId: null } }],
+  } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [], total: 0 } }))
+  for (const object of ['TaskStage', 'TaskBoard']) {
+    const rows = object === 'TaskStage' ? stages : boards
+    await page.route('**/api/web/records/' + object + '/schema', route => route.fulfill({ json: {
+      ...shared, object, fields: { name: field('name'), board: relation('board', 'TaskBoard'),
+        outcome: field('outcome', 'enum'), position: field('position', 'integer') },
+    } }))
+    await page.route('**/api/web/records/' + object + '/capabilities', route => route.fulfill({ json: {
+      revision: 'r', items: rows.map(({ id, version }) => ({ id, version, actions: ['update'] })),
+    } }))
+    await page.route('**/api/web/records/' + object + '/query', route => {
+      const { id, filter } = route.request().postDataJSON()
+      const items = id ? rows.filter(row => row.id === id) :
+        object === 'TaskBoard' ? boards : stages.filter(row => row.values.boardId === filter?.value)
+      return route.fulfill({ json: { items } })
+    })
+  }
+  await page.route('**/api/web/records/TaskStage/' + previous, route => {
+    expect(manager).toBe(true)
+    if (route.request().method() === 'PATCH') {
+      const body = route.request().postDataJSON()
+      expect(body.version).toBe(stages[0].version)
+      rules = body.columnRules
+      stages[0].version++
+    }
+    return route.fulfill({ json: { ...stages[0], columnRules: rules } })
+  })
+  const open = async () => {
+    await page.getByRole('button', { name: 'Column settings · Publish' }).click()
+    await page.getByRole('menuitem', { name: 'Column settings' }).click()
+  }
+  const filter = page.getByRole('dialog', { name: 'Filter', exact: true })
+  const choose = async (field: string, choice: string) => {
+    await filter.getByRole('combobox', { name: field, exact: true }).last().click()
+    await page.getByRole('option', { name: choice, exact: true }).click()
+  }
+  const apply = filter.getByRole('button', { name: 'Apply', exact: true })
+  const add = page.getByRole('button', { name: 'Add condition', exact: true })
+  await page.goto('/crm/tasks/' + list)
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  await open()
+  await add.click()
+  await choose('Check task', 'Parent task')
+  await filter.getByRole('combobox', { name: 'Value', exact: true }).fill('Release')
+  await apply.click()
+  await add.click()
+  await choose('Check task', 'No matching subtask')
+  await choose('Field', 'Board')
+  await choose('Value', 'Production')
+  await filter.getByRole('button', { name: 'Condition', exact: true }).click()
+  await choose('Field', 'Board column')
+  await choose('Value', 'Proof')
+  await apply.click()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect.poll(() => rules).toEqual({ entry: [
+    { op: 'exists', field: 'parentTask', args: [{ field: 'name', op: 'eq', value: 'Release' }] },
+    { op: 'not', args: [{ op: 'exists', field: 'subtasks', args: [{ op: 'and', args: [
+      { field: 'board', op: 'has', value: member }, { field: 'stage', op: 'has', value: task },
+    ] }] }] },
+  ] })
+  await page.reload()
+  await open()
+  const edit = page.getByRole('button', { name: 'Edit condition' })
+  const scope = filter.getByRole('combobox', { name: 'Check task' })
+  await edit.first().click()
+  await expect(scope).toHaveText('Parent task')
+  await expect(filter.getByRole('combobox', { name: 'Value', exact: true })).toHaveValue('Release')
+  await apply.click()
+  await edit.last().click()
+  await expect(scope).toHaveText('No matching subtask')
+  const values = filter.getByRole('combobox', { name: 'Value', exact: true })
+  await expect(values.first()).toHaveValue('Production')
+  await expect(values.last()).toHaveValue('Proof')
+  await choose('Check task', 'Any matching subtask')
+  await apply.click()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect.poll(() => rules).toMatchObject({ entry: [expect.anything(), { field: 'subtasks', op: 'exists' }] })
+  manager = false
+  await page.reload()
+  await open()
+  await expect(page.getByRole('textbox', { name: 'Column name' })).toBeVisible()
+  await expect(add).toHaveCount(0)
+  await expect(edit).toHaveCount(0)
+  await expect(page.getByText('Release')).toHaveCount(0)
+})
