@@ -940,6 +940,7 @@ test('Kanban defaults to a dialog and restores the last loaded card and column',
 test('drags a pipeline card through preview and opens the corresponding analytics group', async ({ page }) => {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   let preview: string | null = null
+  let blocked = true
   await savedTab(page, 'Analytics')
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { revision: 1, formatVersion: 1, values: {} }, canManage: false,
@@ -958,6 +959,8 @@ test('drags a pipeline card through preview and opens the corresponding analytic
     if (req.url().endsWith('/transition-preview')) {
       preview = req.postData()
       expect(req.postDataJSON()).toEqual({ modelRevision: candidate, version: 1, to: 'won', values: {} })
+      if (blocked) return route.fulfill({ status: 400, json: { error: 'INVALID_RECORD',
+        issues: [{ object: 'Deal', id, field: 'phase', code: 'pipeline_transition' }] } })
       return route.fulfill({ json: { id, version: 2, values: { ...row.values, phase: 'won' } } })
     }
     expect(req.url()).toMatch(/\/transition$/)
@@ -1000,6 +1003,11 @@ test('drags a pipeline card through preview and opens the corresponding analytic
   await expect(body).not.toHaveCSS('cursor', 'grabbing')
   await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
   expect(preview).toBeNull()
+  await title.dragTo(won.locator('[data-items]'), { steps: 12 })
+  await expect(page.getByText('The transition conditions are not met.')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'New', exact: true }).getByRole('button', { name: 'Acme' })).toBeVisible()
+  expect(row.version).toBe(1)
+  blocked = false
   await title.dragTo(won.locator('[data-items]'), { steps: 12 })
   await expect(body).not.toHaveCSS('cursor', 'grabbing')
   await expect(won.getByRole('button', { name: 'Acme' })).toBeVisible()
@@ -2024,7 +2032,8 @@ test('colors live table rows and pinned cells from an explicitly projected off-s
   await expect(page.getByRole('columnheader', { name: /Stage/ })).toHaveCount(0)
 })
 
-async function openColorBoard(page: Page, initial: 'imported' | 'published', reopen?: { from: string; to: string }) {
+type Route = { from: string; to: string; hooks?: string[] }
+async function openColorBoard(page: Page, initial: 'imported' | 'published', reopen?: Route, edited?: Route) {
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }
   let modelRevision = initial === 'published' ? revision : candidate
   const colors = ['#FBEAAC', '#19355A', '#C17C52']
@@ -2040,6 +2049,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published', reo
     ],
   }
   await page.route('**/api/web/admin/workflows?limit=200', route => route.fulfill({ json: { items: [
+    { key: 'prepare', object: 'Deal', label: 'Draft', revision: 1, published: 1, pipeline: true, publishedObject: 'Deal', publishedLabel: 'Prepare', beforeSave: true },
     { key: 'onExit', object: 'Deal', label: 'Draft', revision: 2, published: 1, pipeline: true, publishedObject: 'Deal', publishedLabel: 'Moved' },
   ] } }))
   const primary = { ...stages[0], key: 'main', label: initial === 'published' ? 'Sales' : '' }
@@ -2113,7 +2123,7 @@ async function openColorBoard(page: Page, initial: 'imported' | 'published', reo
       reviewed = req.postData()
       if (reopen) {
         expect(req.postDataJSON()).toEqual({ revision: modelRevision, objects: { Deal: { ...source, settings: { ...source.settings,
-          pipeline: { ...graph, transitions: [...graph.transitions.slice(0, 2), { ...reopen, ...modelRevision === revision && { disabled: true } }] } } } } })
+          pipeline: { ...graph, transitions: [...graph.transitions.slice(0, 2), edited ?? { ...reopen, ...modelRevision === revision && { disabled: true } }] } } } } })
         return route.fulfill({ json: { revision: modelRevision, candidate: modelRevision === revision ? candidate : revision, objects: [item] } })
       }
       if (req.postDataJSON().catalogOptions) {
@@ -2198,6 +2208,44 @@ test('pipeline directions restore the full reopening route and keep the last arr
   await expect(page.getByText('Every stage must be reachable from the start without reopening a card.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Preview', exact: true })).toBeDisabled()
   expect(state.personal.revision).toBe(5)
+})
+
+test('the full pipeline editor publishes route conditions and phases over an existing hook', async ({ page }) => {
+  const original = { from: 'won', to: 'new', required: ['name'], roles: [savedId],
+    effects: [{ field: 'name', kind: 'set', value: 'Reopened' }] }
+  const authored = { ...original, conditions: [{ field: 'name', op: 'eq', value: 'Reopened' }],
+    automations: [{ key: 'prepare', phase: 'before' }, { key: 'onExit', phase: 'after' }] }
+  await page.route('**/api/web/records/Role/query', route => route.fulfill({ json: { items: [
+    { id: savedId, version: 1, values: { name: 'Sales team' } },
+  ] } }))
+  const { board } = await openColorBoard(page, 'published', { ...original, hooks: ['onExit'] }, authored)
+  const editor = page.getByRole('dialog', { name: 'Edit transition' })
+  const open = async () => {
+    await page.getByRole('button', { name: 'View options' }).click()
+    await page.getByRole('menuitem', { name: 'Configure' }).click()
+    await page.getByRole('button', { name: 'Won → New', exact: true }).click()
+    await expect(editor.getByText('Sales team', { exact: true })).toBeVisible()
+    await expect(editor.getByText('Moved · onExit', { exact: true })).toBeVisible()
+    await expect(editor.getByRole('heading', { name: 'Transition conditions' })).toBeVisible()
+  }
+  await open()
+  await editor.getByRole('button', { name: 'Before saving' }).click()
+  await expect(page.getByRole('option', { name: /Moved/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /Prepare/ }).click()
+  await page.keyboard.press('Escape')
+  await editor.getByRole('button', { name: 'Add condition' }).click()
+  const filter = page.getByRole('dialog', { name: 'Filter', exact: true })
+  await filter.getByRole('combobox', { name: 'Value', exact: true }).fill('Reopened')
+  await filter.getByRole('button', { name: 'Apply', exact: true }).click()
+  await editor.getByRole('button', { name: 'Apply' }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.reload()
+  await board.click()
+  await open()
+  await expect(editor.getByText('Prepare · prepare', { exact: true })).toBeVisible()
+  await expect(editor.getByRole('button', { name: 'Edit condition' })).toBeVisible()
 })
 
 test('a reviewed board limit follows its source across reopening and reload without writing the view', async ({ page }) => {
