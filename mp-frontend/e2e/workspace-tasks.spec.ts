@@ -1475,10 +1475,14 @@ test('the week tab moves just the deadline across local dates and the backlog an
   expect(writes).toEqual([])
   await page.mouse.up()
   await expect(column('Sun, Mar 8')).toContainText('Proofread')
+  // Placement is immediate. Each subsequent drag requires the new version.
+  await expect.poll(() => work.version).toBe(2)
   await drop('No deadline')
   await expect(column('No deadline')).toContainText('Proofread')
+  await expect.poll(() => work.version).toBe(3)
   await drop('Fri, Mar 6')
   await expect(column('Fri, Mar 6')).toContainText('Proofread')
+  await expect.poll(() => work.version).toBe(4)
   await drop('No deadline')
   await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
   await expect(column('Fri, Mar 6')).toContainText('Proofread')
@@ -3405,7 +3409,7 @@ test('completed tasks show their state above the title and the list only deletes
   await expect(button(root.values.name)).toBeVisible()
 })
 
-test('a cancelling column keeps the saved task card and links only authorized blockers', async ({ page, iam }) => {
+test('a cancelling column rolls back the card and links only authorized blockers', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const fields = { ...schema.fields,
     status: { ...schema.fields.status, settings: { options: ['open', 'completed', 'cancelled'] } }, board: relation('board', 'TaskBoard'), stage: relation('stage', 'TaskStage') }
@@ -3452,15 +3456,19 @@ test('a cancelling column keeps the saved task card and links only authorized bl
   await status.click()
   await page.getByRole('option', { name: 'Rejected' }).click()
   await expect.poll(() => commands).toEqual(['preview'])
-  await expect(status).toContainText('Review')
-  await expect(page.getByRole('checkbox', { name: 'Complete task' })).toBeDisabled()
+  await expect(status).toContainText('Rejected')
+  const pending = page.getByRole('checkbox', { name: 'Reopen task' })
+  await expect(pending).toBeChecked()
+  await expect(pending).toBeDisabled()
   resume()
   await expect(page.getByRole('alert').getByRole('link', { name: 'Export proofs' })).toHaveAttribute('href', '/crm/Task/record/' + list)
   await expect(status).toContainText('Review')
+  await expect(page.getByRole('checkbox', { name: 'Complete task' })).not.toBeChecked()
   await status.click()
   await page.getByRole('option', { name: 'Rejected' }).click()
   await expect(status).toContainText('Rejected')
   await expect(page.getByRole('checkbox', { name: 'Reopen task' })).toBeChecked()
+  await expect.poll(() => row.version).toBe(4)
   // Reopening from a different view clears the explicit column. The card
   // must follow the same first matching column as the board.
   Object.assign(row.values, { status: 'open', stageId: null, stageName: null })

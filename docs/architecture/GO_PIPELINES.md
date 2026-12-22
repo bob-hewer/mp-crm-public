@@ -110,6 +110,8 @@ The row above the arrows places history on the left and separate success and fai
 
 The strip checks the record version and schema revision before using the offered moves. A conflict requires a reload. Capacity, entry, exit and field errors remain visible in the command dialog so that the user can correct the input.
 
+The [board](RECORD_VIEWS.md#kanban) shows the destination immediately. When open subtasks block a CRM stage change, the [transition alert](../../mp-frontend/src/workspace/TransitionDialog.tsx) explains `task_open_subtasks` on the board, card and input form. A failed preview stops the write. A refusal at either step restores the card and totals. Close the blocking subtasks and retry to check the current state.
+
 Append these routes to `/api/web/records/{object}/{id}` for a browser session or `/api/v1/records/{object}/{id}` for a scoped API key.
 
 * `GET /pipeline` returns the catalog digest as `modelRevision`, record `version`, graph key `pipeline`, stage `field`, current `stage` and `kind`, `transitions` and `history`. The [reader](../../mp-backend/internal/postgres/pipelines.go) returns the graph key even for a single pipeline. Match it to the record schema and use the schema’s `selector` to determine whether the user can choose a graph at creation. Each transition reports `from`, `to`, its action kind (`move`, `complete`, `cancel` or `reopen`) and the combined `required` keys. Only preview can determine which fields still need values. The list respects current role and row permissions. Input, capacity and version checks still happen on each command.

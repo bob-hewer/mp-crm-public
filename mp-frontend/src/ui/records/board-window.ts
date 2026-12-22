@@ -15,6 +15,9 @@ export function useBoardWindow<T>(
     useAnimationFrameWithResizeObserver: true,
     count: records.length, getScrollElement: () => viewport.current,
     getItemKey: useCallback((index: number) => rowId(records[index]), [records, rowId]),
+    // scrollTop uses whole CSS pixels. Reserve the same whole-pixel slot
+    // in the virtual range and in normal flow, including fractional covers.
+    measureElement: (element, entry) => Math.ceil(entry?.borderBoxSize[0]?.blockSize ?? element.getBoundingClientRect().height),
     // The first gap scrolls away so cards pass directly under the header.
     estimateSize: () => 100, paddingStart: 8, gap: 8, overscan: 3,
     rangeExtractor: range => {

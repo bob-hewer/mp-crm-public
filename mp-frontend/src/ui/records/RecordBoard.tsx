@@ -1,6 +1,6 @@
 import { useDroppable } from '@dnd-kit/react'
 import { useSortable } from '@dnd-kit/react/sortable'
-import { useCallback, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import { SortableRecords, type BoardSlots } from './SortableRecords'
 import { useBoardWindow } from './board-window'
 import type { Direction } from './record-outline'
@@ -42,10 +42,11 @@ type BoardProps<T> = {
   children: (record: T) => ReactNode
 }
 
-function SortableCard({ id, label, index, group, children, readOnly, pending, marginTop, measure, step, active }: {
+function SortableCard({ id, label, index, group, children, readOnly, pending, marginTop, size, measure, step, active }: {
   active: boolean
   step: (direction: Direction) => void
   marginTop: number
+  size: number
   measure: (element: HTMLDivElement | null) => void
   id: string
   label: string
@@ -60,15 +61,12 @@ function SortableCard({ id, label, index, group, children, readOnly, pending, ma
   const drag = useSortable({ id, index, group, type: 'record', accept: 'record', data: { step },
     transition: active ? null : { duration: 150 }, disabled: readOnly || pending })
   const floating = drag.isDragSource && !(drag.sortable.manager?.dragOperation.activatorEvent instanceof KeyboardEvent)
-  const attach = useCallback((element: HTMLDivElement | null) => {
-    drag.ref(element)
-    measure(element)
-  }, [drag.ref, measure])
   return (
-    <div ref={attach} style={{ marginTop }} data-index={index} data-record={id} tabIndex={readOnly ? undefined : 0}
+    <div ref={drag.ref} style={{ marginTop, minHeight: size }} data-record={id} tabIndex={readOnly ? undefined : 0}
       role="group" aria-label={readOnly ? undefined : label}
       className={`relative rounded-lg focus-visible:-outline-offset-2 focus-visible:outline-accent ${floating ? 'opacity-25' : ''}`}>
-      {children}
+      {/* Measure the content independently so it can also shrink below the previous slot. */}
+      <div ref={measure} data-index={index}>{children}</div>
     </div>
   )
 }
@@ -85,11 +83,11 @@ function Cards<T>({ records, column, slots, dragged, step, rowId, moveLabel, chi
     <div ref={drop.ref} data-items className="relative flow-root" style={{ minHeight: `max(100%, ${height}px)` }}>
       {/* Reserve skipped ranges, including gaps around a pinned card. Mounted
           cards stay in flow so a height change moves neighbours before measurement. */}
-      {visible.map(({ index, start }, position) => {
+      {visible.map(({ index, start, size }, position) => {
         const record = records[index]
         const id = rowId(record)
         return <SortableCard key={id} id={id} label={moveLabel(record)} group={column.id} index={index}
-          active={record === dragged} marginTop={start - (visible[position - 1]?.end ?? 0)} measure={measure} step={step}
+          active={record === dragged} marginTop={start - (visible[position - 1]?.end ?? 0)} size={size} measure={measure} step={step}
           readOnly={readOnly || canMove && !canMove(record)} pending={pending}>
           {children(record)}
         </SortableCard>

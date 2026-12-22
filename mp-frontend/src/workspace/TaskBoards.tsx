@@ -577,7 +577,7 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
       <RecordBoard<RecordRow> columns={shown}
         label={b('board')} emptyLabel={t('empty')} readOnly={readOnly}
         columnWidth={props.kanbanWidth ?? 300} pending={busy} rowId={row => row.id} moveLabel={row => t('move') + ' · ' + name(row)}
-        canMove={row => !transfer.pending.has(row.id) && (byDeadline ? canWrite(row, 'deadline') : byAssignee ? canWrite(row, 'assigneeId') :
+        canMove={row => placement?.row.id !== row.id && !transfer.pending.has(row.id) && (byDeadline ? canWrite(row, 'deadline') : byAssignee ? canWrite(row, 'assigneeId') :
           [...(backlog ? ['boardId'] : []), setup?.custom ? 'stageId' : 'status', ...automatic ? [] : ['position']]
             .some(key => canWrite(row, key)))}
         automaticIndex={(row, lane) => {
