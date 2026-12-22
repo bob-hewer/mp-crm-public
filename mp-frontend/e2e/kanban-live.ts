@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test'
+import { checkTaskColumnConditions } from './task-column-conditions-live'
 
 const options = /^(View options|Настройки представления)$/
 const configure = /^(Configure|Настроить)$/
@@ -182,6 +183,7 @@ export async function checkKanban(page: Page, peer: Page, marker: string, csrfTo
   await page.reload()
   await expect(card(page, 'В работе')).toBeVisible()
   await expect(hidden(page)).toHaveCount(0)
+  await checkTaskColumnConditions(page, { listId, id: task.id, title, headers })
 }
 
 // The route and the destination can both require the same field.
