@@ -5807,7 +5807,8 @@ test('an editable shared task board keeps the server filter after a concurrent e
   await expect(input).toHaveValue(base.value)
   await input.fill('Stale')
   await apply.click()
-  await expect(dialog.getByRole('alert')).toBeVisible()
+  // Reloading the newer version replaces the transient save error with a stale-view warning.
+  await expect(dialog.getByRole('status').getByText(/The data has changed/)).toBeVisible()
   await expect(apply).toBeDisabled()
   await expect.poll(() => reads.at(-1)).toEqual(updated)
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
