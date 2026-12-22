@@ -117,7 +117,7 @@ func BindColumnPredicate(c *metadata.Catalog, object string, raw json.RawMessage
 
 func CompileColumns(c *metadata.Catalog, defs metadata.Definitions, policy records.KanbanCapabilities) (ColumnPlan, error) {
 	result := ColumnPlan{}
-	if !policy.EntryRequired && !policy.ExitRequired && !policy.EntryConditions && !policy.ExitConditions && !policy.EntryAutomations && !policy.ExitAutomations && !policy.Transitions {
+	if !policy.AnyEnabled() {
 		return result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {

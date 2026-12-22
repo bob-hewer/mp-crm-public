@@ -93,7 +93,7 @@ func (g *recordGraph) columnChanges(graph *records.Graph) ([]columnChange, error
 		}
 	}
 
-	if t.kanban.EntryRequired || t.kanban.ExitRequired || t.kanban.EntryConditions || t.kanban.ExitConditions || t.kanban.EntryAutomations || t.kanban.ExitAutomations || t.kanban.Transitions {
+	if t.kanban.AnyEnabled() {
 		edits, err := taskColumnEdits(graph)
 		if err != nil {
 			return nil, err
@@ -160,7 +160,7 @@ func combineRequirements(independent, columns error) error {
 	return errors.Join(result...)
 }
 
-func (in *ruleInputs) checkColumns(changes []columnChange) error {
+func (in *ruleInputs) checkColumns(changes []columnChange, selected map[records.Ref]map[string]bool) error {
 	if len(changes) == 0 {
 		return nil
 	}
@@ -179,7 +179,7 @@ func (in *ruleInputs) checkColumns(changes []columnChange) error {
 		if change.DisabledTargets[change.to] {
 			return fieldIssue(change.endpoint, "kanban_transition")
 		}
-		if err := in.checkColumn(change); err != nil {
+		if err := in.checkColumn(change, selected); err != nil {
 			if len(records.ValidationIssues(err)) == 0 {
 				return err
 			}
@@ -210,7 +210,7 @@ func (g *recordGraph) previewImport(graph *records.Graph) error {
 }
 
 func (g *recordGraph) previewColumns(in *ruleInputs) error {
-	return in.checkColumns(g.columns)
+	return in.checkColumns(g.columns, nil)
 }
 
 // A diagnostic that invites the user to supply a value must not expose a
@@ -245,16 +245,19 @@ func (in *ruleInputs) canSupply(ref records.Ref, key string, create bool) error 
 	return nil
 }
 
-func (in *ruleInputs) checkColumn(change columnChange) error {
+func (in *ruleInputs) checkColumn(change columnChange, selected map[records.Ref]map[string]bool) error {
 	ref, field := change.anchor, change.field
 	prefix := "kanban_"
 	if change.pipeline != nil {
 		prefix = "pipeline_"
 	}
 	var issues []error
+	// New drafts can be filled one logical field at a time. Only a
+	// submitted clear is an error until the complete graph is validated.
+	partial := change.creating && selected != nil
 	seen := map[string]bool{}
 	for _, key := range change.required {
-		if seen[key] {
+		if seen[key] || partial && !selected[ref][key] {
 			continue
 		}
 		seen[key] = true
@@ -284,6 +287,9 @@ func (in *ruleInputs) checkColumn(change columnChange) error {
 			}
 			issues = append(issues, &records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "required", CausedBy: []records.IssueCause{{Object: ref.Object, ID: ref.ID, Field: field, Action: "update"}}})
 		}
+	}
+	if partial && !selected[ref][field] {
+		return errors.Join(issues...)
 	}
 	for _, check := range []struct {
 		predicate *expressions.Predicate

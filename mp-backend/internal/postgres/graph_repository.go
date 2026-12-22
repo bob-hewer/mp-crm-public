@@ -198,7 +198,7 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 			return nil, err
 		}
 	}
-	if err := combineRequirements(rulesErr, inputs.checkColumns(g.columns)); err != nil {
+	if err := combineRequirements(rulesErr, inputs.checkColumns(g.columns, nil)); err != nil {
 		return nil, g.withTaskOutcomes(inputs, err)
 	}
 	if err := g.finishPipelines(); err != nil {

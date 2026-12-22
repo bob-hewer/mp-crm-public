@@ -185,7 +185,7 @@ func (plan *recordGraph) previewDraft(g *records.Graph, selected map[records.Ref
 			}
 		}
 		if len(issues) == 0 {
-			err = combineRequirements(rulesErr, plan.previewColumns(inputs))
+			err = combineRequirements(rulesErr, inputs.checkColumns(plan.columns, chosen))
 			details := records.ValidationIssues(err)
 			if err != nil && len(details) == 0 {
 				return err

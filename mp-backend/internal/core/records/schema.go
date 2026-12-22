@@ -60,6 +60,10 @@ type KanbanCapabilities struct {
 	Manage           bool `json:"manage"`
 }
 
+func (p KanbanCapabilities) AnyEnabled() bool {
+	return p.EntryRequired || p.ExitRequired || p.EntryConditions || p.ExitConditions || p.EntryAutomations || p.ExitAutomations || p.Transitions
+}
+
 func DefaultKanban() KanbanCapabilities {
 	return KanbanCapabilities{EntryConditions: true, EntryRequired: true, EntryAutomations: true}
 }

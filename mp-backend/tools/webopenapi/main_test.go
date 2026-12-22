@@ -83,10 +83,25 @@ func TestWebContract(t *testing.T) {
 		changes := schemas["InstallationChanges"]["properties"].(obj)["changes"].(obj)
 		names := changes["items"].(obj)["properties"].(obj)["name"].(obj)["enum"].([]string)
 		for _, name := range []string{"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD", "HTTP_TRUSTED_ORIGIN",
-			"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES", "SESSION_SLIDING_EXPIRATION", "MP_KANBAN_IN_COND", "MP_KANBAN_OUT_COND", "MP_KANBAN_IN_AUTO", "MP_KANBAN_OUT_AUTO", "MP_KANBAN_TRANS",
+			"HTTP_TRUSTED_PROXY", "MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES", "SESSION_SLIDING_EXPIRATION", "MP_KANBAN_IN_REQUIRED", "MP_KANBAN_OUT_REQUIRED", "MP_KANBAN_IN_COND", "MP_KANBAN_OUT_COND", "MP_KANBAN_IN_AUTO", "MP_KANBAN_OUT_AUTO", "MP_KANBAN_TRANS",
 			"LOGIN_ACCOUNT_ATTEMPTS", "LOGIN_IP_INITIAL_ATTEMPTS", "LOGIN_IP_AFTER_HOUR_ATTEMPTS", "LOGIN_IP_AFTER_DAY_ATTEMPTS"} {
 			if !slices.Contains(names, name) || changes["maxItems"] != len(names) {
 				t.Fatalf("incomplete batch contract for %s", name)
+			}
+		}
+		item := changes["items"].(obj)
+		for _, name := range names {
+			if !strings.HasPrefix(name, "MP_KANBAN_") {
+				continue
+			}
+			matched := false
+			for _, rule := range item["allOf"].([]obj) {
+				if rule["if"].(obj)["properties"].(obj)["name"].(obj)["const"] == name {
+					matched = dump(rule["then"].(obj)["properties"].(obj)["value"].(obj)["enum"]) == `["true","false"]`
+				}
+			}
+			if !matched || item["properties"].(obj)["value"].(obj)["type"] != "string" {
+				t.Errorf("%s must accept only boolean strings", name)
 			}
 		}
 		save := op("/admin/environment", "put")

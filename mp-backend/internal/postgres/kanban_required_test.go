@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/presentation"
@@ -254,5 +255,37 @@ func TestKanbanRequiredAccess(t *testing.T) {
 	}
 	if current, err := r.Get(ctx, admin, "Deal", row.ID); err != nil || current.Version != 1 || current.Values["status"] != "new" || current.Values["balance"] != nil {
 		t.Fatal(current, err)
+	}
+}
+
+func TestKanbanPartialDraft(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, pipelineFiles(strings.Replace(requiredColumns, `"required":["balance"]`, `"required":["balance","amount"]`, 1)))
+	type values = map[string]any
+	ref := records.Ref{Object: "Deal", ID: records.NewID()}
+	node := records.Node{Object: ref.Object, ID: ref.ID, Values: values{"name": "New", "status": "paid"}}
+	if issues, err := r.PreviewDraft(ctx, p, node, nil, map[records.Ref]values{ref: node.Values}); err != nil || len(issues) != 0 {
+		t.Fatal("unvisited column fields", issues, err)
+	}
+	node.Values["amount"] = nil
+	if issues, err := r.PreviewDraft(ctx, p, node, nil, map[records.Ref]values{ref: {"amount": nil}}); err != nil || len(issues) != 1 || issues[0].Field != "amount" {
+		t.Fatal("explicit clear must fail", issues, err)
+	}
+	if _, err := r.ValidateEdits(ctx, p, node, nil, nil); len(records.ValidationIssues(err)) != 2 {
+		t.Fatal("final validation must still require both fields", err)
+	}
+}
+
+func TestKanbanAssigneeCandidates(t *testing.T) {
+	ctx := t.Context()
+	r, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Task.json": {Data: []byte(`{"settings":{"kanbanColumns":[{"field":"status","key":"open","required":["assignee"]}]}}`)},
+	})
+	list := fCreate(t, r, p, "TaskList", map[string]any{"name": "Team"})
+	source := &records.QuerySource{Object: "Task", ID: records.NewID(), DraftRevision: 1, TaskPlacement: map[string]any{"listId": list.ID}}
+	source.Draft = &records.DraftView{ID: source.ID, Values: map[string]any{"name": "Entry"}, Revision: 1}
+	page, err := r.Query(ctx, p, "User", records.Query{CandidateField: "assignee", Source: source, ID: p.SubjectID})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != p.SubjectID {
+		t.Fatal("required assignee must remain selectable", page, err)
 	}
 }
