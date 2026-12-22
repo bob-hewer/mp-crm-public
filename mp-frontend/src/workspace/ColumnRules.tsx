@@ -27,7 +27,7 @@ export function ColumnConditions({ dark, csrfToken, schema, taskList, value, cha
   const available = names ?? Object.fromEntries(Object.entries(schema?.fields ?? {}).filter(([, field]) =>
     field.update && field.type !== 'result').map(([key, field]) => [key, label(key, field)]))
   return <>{(['required', 'exitRequired'] as const).map(key =>
-    (key === 'required' ? policy?.entryRequired ?? !!names : policy?.exitRequired) &&
+    (key === 'required' ? policy?.entryRequired ?? (!!schema && !!names) : policy?.exitRequired) &&
     <Multiple key={key} dark={dark} label={t(key === 'required' ? 'entryRequired' : key)} names={available} limit={200}
       value={value[key]} change={items => change({ ...value, [key]: items })} />)}
     {(['entry', 'exit'] as const).map(key =>
