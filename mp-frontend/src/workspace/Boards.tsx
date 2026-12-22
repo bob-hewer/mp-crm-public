@@ -432,7 +432,7 @@ function useGroupDataset<T extends z.infer<typeof scopedGroups>>(screen: Screen,
 
 function Chart(props: Props & { by?: string; measure?: string; summary?: Summary }) {
   const { criteria, dark, schema, csrfToken, by, measure, summary } = props
-  const { b, t, problem } = useBoardLabels(dark)
+  const { b, t } = useBoardLabels(dark)
   const display = useFieldDisplay()
   const [detail, show] = useState<{ group: Group; title: string }>()
   const result = useGroups(props, criteria, summary?.groupBy ?? by, summary ? summaryRequest(summary) : [

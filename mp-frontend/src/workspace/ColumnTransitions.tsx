@@ -38,6 +38,18 @@ export function toggleTarget(blocked: string[] = [], target: string, allowed: bo
   return next
 }
 
+// Build the list only when the menu opens. A board can have a thousand
+// options, so constructing all source/destination pairs on render is costly.
+function FieldTransitions({ dark, from, targets, blocked, change }: {
+  dark: boolean; from: string; targets: ReturnType<typeof options>; blocked: () => string[] | undefined
+  change: (to: string, allowed: boolean) => void
+}) {
+  const excluded = new Set(blocked())
+  const destinations = targets.filter(item => item.key !== from).map(({ key, label }) =>
+    ({ key, label, allowed: !excluded.has(key) }))
+  return <ColumnTransitions dark={dark} destinations={destinations} change={change} />
+}
+
 type Direction = { from: string; to: string; allowed: boolean; revision: string; field: string }
 
 export function useFieldTransitions({ schema, csrfToken, dark }: Screen, field: string) {
@@ -66,12 +78,11 @@ export function useFieldTransitions({ schema, csrfToken, dark }: Screen, field: 
     },
   })
   const targets = enabled && source.data && !source.isError ? options(input).filter(option => option.active) : []
+  const keys = new Set(targets.map(item => item.key))
   function menu(from: string): ActionMenuEntry[] {
-    if (targets.length < 2 || !targets.some(item => item.key === from)) return []
-    const blocked = configured(from).disabledTargets
-    const destinations = targets.filter(item => item.key !== from).map(({ key, label }) =>
-      ({ key, label, allowed: !blocked?.includes(key) }))
-    return [{ id: 'transitions', content: <ColumnTransitions dark={dark} destinations={destinations}
+    if (keys.size < 2 || !keys.has(from)) return []
+    return [{ id: 'transitions', content: <FieldTransitions dark={dark} from={from} targets={targets}
+      blocked={() => configured(from).disabledTargets}
       change={(to, allowed) => {
         preview.reset()
         publish.reset()
