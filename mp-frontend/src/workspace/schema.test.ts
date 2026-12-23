@@ -37,6 +37,17 @@ it('merges personal expanded columns and widths without altering shared criteria
 })
 
 const field = { type: 'short_text', create: true, update: true, multiple: false }
+it('preserves the resolved result type of calculated fields', () => {
+  const result = recordSchema.parse({ revision: 'r', maxHops: 2, object: 'Artist',
+    fields: {
+      earliest: { ...field, type: 'expression', calculated: true,
+        attributes: [{ key: 'earliest', role: 'value', kind: 'datetime', sortable: true }],
+        program: { result: 'datetime' } },
+    },
+  })
+  expect(result.fields.earliest.program?.result).toBe('datetime')
+  expect(result.fields.earliest.attributes[0].kind).toBe('datetime')
+})
 it('derives missing English option names from the key and keeps explicit translations', () => {
   const keys = ['inProgress', 'InProgress', 'IN_PROGRESS', 'in-progress', 'in_progress']
   const options = [

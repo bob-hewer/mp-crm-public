@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { editor as Monaco } from 'monaco-editor/editor/editor.api.js'
+import type { ExpressionItem } from './expression'
 import type { MonacoDraft } from './MonacoEditor'
 import { useEntryClass, InputFrame, type InputFrameProps } from './ActionControls'
 import { editorInset, editorRowVariables } from './control-size'
@@ -21,6 +22,7 @@ type Props = InputFrameProps & {
   draft?: RefObject<MonacoDraft | null>
   onReady?: (editor: Monaco.IStandaloneCodeEditor | null) => void
   projection?: ReactNode
+  expressionItems?: readonly ExpressionItem[]
   singleLine?: boolean
   value?: string
   defaultValue?: string
@@ -29,7 +31,7 @@ type Props = InputFrameProps & {
 }
 
 export function MonacoInput({
-  label, inputId, draft: retained, singleLine, projection, onReady, value, defaultValue = '', placeholder, onValueChange, ...frame
+  label, inputId, draft: retained, singleLine, projection, expressionItems, onReady, value, defaultValue = '', placeholder, onValueChange, ...frame
 }: Props) {
   const [draft, setDraft] = useState(defaultValue)
   const editor = useRef<{ focus(): void }>(null)
@@ -47,7 +49,7 @@ export function MonacoInput({
         <div className={layout}>
           <Suspense fallback={<span className="flex h-full items-center truncate">{text}</span>}>
             <Editor ref={editor} inputId={inputId} draft={retained} onReady={onReady}
-              singleLine={singleLine} label={label} value={text} disabled={disabled}
+              singleLine={singleLine} expressionItems={expressionItems} label={label} value={text} disabled={disabled}
               onChange={next => {
                 if (value === undefined) setDraft(next)
                 onValueChange?.(next)

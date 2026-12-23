@@ -35,8 +35,9 @@ export function ExpressionPopup({ appearance, items, onPick, finalFocus, side, e
               <ExpressionPopup appearance={appearance} items={item.items} emptyLabel={item.emptyLabel} onPick={onPick} />
             </Menu.SubmenuRoot>
           ) : (
-            <Menu.Item key={item.key} className={row} onClick={() => onPick(item)}>
+            <Menu.Item key={item.key} className={`${row} justify-between gap-3`} onClick={() => onPick(item)}>
               <span className="truncate">{item.label}</span>
+              {item.kind === 'function' && item.signature && <span className="shrink-0 text-xs text-muted">{item.signature}</span>}
             </Menu.Item>
           ))}
         </Menu.Popup>

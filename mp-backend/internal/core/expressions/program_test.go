@@ -3,20 +3,65 @@ package expressions
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/records"
 )
 
+func TestDateFormulaFunctions(t *testing.T) {
+	fields := map[string]Value{
+		"day":      {Kind: "date", Data: "2026-03-08"},
+		"endDay":   {Kind: "date", Data: "2026-03-10"},
+		"instant":  {Kind: "datetime", Data: "2026-03-08T10:30:00Z"},
+		"duration": {Kind: "integer", Data: int64(86400)},
+	}
+	now := time.Date(2026, 3, 8, 7, 30, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		source string
+		kind   string
+		want   any
+	}{
+		{"TODAY()", "date", "2026-03-08"},
+		{"NOW()", "datetime", "2026-03-08T07:30:00Z"},
+		{`DURATION(14, "D")`, "integer", int64(1209600)},
+		{"DATE_DIFF({day}, {endDay})", "integer", int64(172800)},
+		{"DATE_ADD({day}, {duration})", "date", "2026-03-09"},
+		{"DATE_SUBTRACT({day}, {duration})", "date", "2026-03-07"},
+		{"DATE_ADD({instant}, DURATION(1, \"H\"))", "datetime", "2026-03-08T11:30:00Z"},
+	} {
+		p, err := formula.Compile(tc.source, func(key string) (string, error) { return fields[key].Kind, nil })
+		if err != nil {
+			t.Fatalf("%s: %v", tc.source, err)
+		}
+		resolve := func(key string) (Value, error) {
+			v, ok := fields[key]
+			if !ok {
+				return Value{}, records.ErrInvalid
+			}
+			return v, nil
+		}
+		got, err := EvaluateProgramAt(p, resolve, now)
+		if err != nil || got.Kind != tc.kind || got.Data != tc.want {
+			t.Errorf("%s: got %+v %v, want %s %v", tc.source, got, err, tc.kind, tc.want)
+		}
+	}
+}
+
 func TestEvaluateProgram(t *testing.T) {
 	fields := map[string]Value{
-		"qty":     {Kind: "integer", Data: int64(3)},
-		"price":   {Kind: "decimal", Data: "0.10"},
-		"paid":    {Kind: "boolean", Data: true},
-		"notes":   {Kind: "text"},
-		"dates":   {Kind: "datetime[]", Data: []any{"2026-03-01T10:01:02.03+03:00", nil}},
-		"instant": {Kind: "datetime", Data: "2026-03-01T10:01:02.03+03:00"},
-		"secret":  {Kind: "text", Inaccessible: true},
+		"names":      {Kind: "text[]", Data: []any{"A", nil, "", "Б"}},
+		"flags":      {Kind: "boolean[]", Data: []any{true, nil, false}},
+		"emptyFlags": {Kind: "boolean[]", Data: []any{}},
+		"nullFlags":  {Kind: "boolean[]", Data: []any{nil}},
+		"qty":        {Kind: "integer", Data: int64(3)},
+		"price":      {Kind: "decimal", Data: "0.10"},
+		"paid":       {Kind: "boolean", Data: true},
+		"unknown":    {Kind: "boolean"},
+		"notes":      {Kind: "text"},
+		"dates":      {Kind: "datetime[]", Data: []any{"2026-03-01T10:01:02.03+03:00", nil}},
+		"instant":    {Kind: "datetime", Data: "2026-03-01T10:01:02.03+03:00"},
+		"secret":     {Kind: "text", Inaccessible: true},
 	}
 	for _, tc := range []struct {
 		source string
@@ -33,10 +78,34 @@ func TestEvaluateProgram(t *testing.T) {
 		{`{{"Visible " + {notes}}}`, nil, false},
 		{`{{"A \\ \" }} {ref}" + IF(COUNT({notes}) > 0, " " + {notes}, "")}}`, `A \ " }} {ref}`, false},
 		{`"quoted plain text"`, `"quoted plain text"`, false},
+		{`{{ JOIN({names}, ", ") }}`, "A, Б", false},
+		{`{{ FIRST({names}) }}`, "A", false},
+		{`{{ LAST({names}) }}`, "Б", false},
+		{`{{ ANY({flags}) }}`, true, false},
+		{`{{ ALL({flags}) }}`, false, false},
+		{`{{ ANY({emptyFlags}) }}`, false, false},
+		{`{{ ALL({emptyFlags}) }}`, true, false},
+		{`{{ ALL({nullFlags}) }}`, true, false},
+		{`{{ ANY({nullFlags}) }}`, false, false},
+		{`{{ POWER(2, 10) }}`, "1024", false},
+		{`{{ MOD(-7, 3) }}`, "-1", false},
+		{`{{ MOD(7, 0) }}`, nil, false},
+		{`{{ AND({paid}, NOT({paid})) }}`, false, false},
+		{`{{ OR({paid}, 1 / 0 > 0) }}`, true, false},
+		{`{{ AND(NOT({paid}), 1 / 0 > 0) }}`, false, false},
+		{`{{ AND({paid}, {unknown}) }}`, nil, false},
+		{`{{ OR({unknown}, {paid}) }}`, true, false},
+		{`{{ LEFT("Привет", 3) }}`, "При", false},
+		{`{{ RIGHT("Привет", 2) }}`, "ет", false},
+		{`{{ SUBSTRING("Привет", 2, 3) }}`, "иве", false},
+		{`{{ SUBSTRING("Привет", 3) }}`, "вет", false},
+		{`{{ LEFT("abc", 100) }}`, "abc", false},
+		{`{{ LEFT("abc", -1) }}`, nil, false},
+		{`{{ CONCAT("P", {qty}, {paid}, {notes}) }}`, "P3true", false},
 	} {
 		p, err := formula.Compile(tc.source, func(key string) (string, error) { return fields[key].Kind, nil })
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", tc.source, err)
 		}
 		result, err := EvaluateProgram(p, fields)
 		if tc.hidden && errors.Is(err, records.ErrForbidden) {

@@ -1,8 +1,11 @@
 package expressions
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 
@@ -18,9 +21,68 @@ func resolveValue(f *Formula, resolve func(string) (Value, error)) (Value, error
 	return resolve(f.Field)
 }
 
+func parseFormulaTime(kind string, data any) (time.Time, error) {
+	text, ok := data.(string)
+	if !ok {
+		return time.Time{}, records.ErrInvalid
+	}
+	layout := time.RFC3339Nano
+	if kind == "date" {
+		layout = time.DateOnly
+	}
+	return time.Parse(layout, text)
+}
+
 func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error) {
 	if err := ValidateCall(f.Name, f.Args); err != nil {
 		return Value{}, err
+	}
+	if f.Name == "TODAY" || f.Name == "NOW" {
+		key := "$clock.now"
+		if f.Name == "TODAY" {
+			key = "$clock.today"
+		}
+		if resolve == nil {
+			return Value{}, records.ErrInvalid
+		}
+		v, err := resolve(key)
+		if err != nil {
+			return Value{}, err
+		}
+		return v, nil
+	}
+	if f.Name == "AND" || f.Name == "OR" {
+		result := Value{Kind: "boolean"}
+		decisive := f.Name == "OR"
+		unknown := false
+		for _, arg := range f.Args {
+			v, err := evaluateFormula(arg, resolve)
+			if err != nil {
+				return Value{}, err
+			}
+			if v.Inaccessible {
+				return Value{Kind: "boolean", Inaccessible: true}, nil
+			}
+			if v.Kind != "boolean" {
+				return Value{}, records.ErrInvalid
+			}
+			if v.Data == nil {
+				unknown = true
+				continue
+			}
+			flag, ok := v.Data.(bool)
+			if !ok {
+				return Value{}, records.ErrInvalid
+			}
+			if flag == decisive {
+				result.Data = decisive
+				return result, nil
+			}
+		}
+		if !unknown {
+			result.Data = !decisive
+		}
+		return result, nil
 	}
 	if f.Name == "IF" {
 		condition, err := evaluateFormula(f.Args[0], resolve)
@@ -85,6 +147,294 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 	}
 	result.Kind = kind
 	if result.Inaccessible {
+		return result, nil
+	}
+	switch f.Name {
+	case "DURATION":
+		n, err := numberValue(args[0])
+		if err != nil {
+			return Value{}, err
+		}
+		if n.null || args[1].Data == nil {
+			return result, nil
+		}
+		unit, ok := args[1].Data.(string)
+		if !ok {
+			return Value{}, records.ErrInvalid
+		}
+		unit = strings.Trim(unit, `"`)
+		factor := map[string]int64{"s": 1, "m": 60, "H": 3600, "D": 86400, "W": 604800}[unit]
+		seconds := n.number.Mul(decimal.NewFromInt(factor))
+		if factor == 0 || seconds.IsNegative() || seconds.GreaterThan(decimal.NewFromInt(315576000)) || !seconds.Equal(seconds.Truncate(0)) {
+			return result, nil
+		}
+		result.Data = seconds.IntPart()
+		return result, nil
+	case "DATE_DIFF":
+		if args[0].Data == nil || args[1].Data == nil {
+			return result, nil
+		}
+		startKind, endKind := kinds[0], kinds[1]
+		start, err := parseFormulaTime(startKind, args[0].Data)
+		if err != nil {
+			return Value{}, err
+		}
+		end, err := parseFormulaTime(endKind, args[1].Data)
+		if err != nil {
+			return Value{}, err
+		}
+		if startKind == "date" && endKind == "date" {
+			result.Data = end.Unix() - start.Unix()
+		} else {
+			result.Data = int64(end.Sub(start) / time.Second)
+		}
+		return result, nil
+	case "DATE_ADD", "DATE_SUBTRACT":
+		if args[0].Data == nil || args[1].Data == nil {
+			return result, nil
+		}
+		duration, err := numberValue(args[1])
+		if err != nil || duration.null {
+			return result, err
+		}
+		if !duration.number.Equal(duration.number.Truncate(0)) {
+			return result, nil
+		}
+		seconds := duration.number.IntPart()
+		if f.Name == "DATE_SUBTRACT" {
+			seconds = -seconds
+		}
+		value, err := parseFormulaTime(kinds[0], args[0].Data)
+		if err != nil {
+			return Value{}, err
+		}
+		if kinds[0] == "date" {
+			if seconds%86400 != 0 {
+				return result, nil
+			}
+			value = value.AddDate(0, 0, int(seconds/86400))
+			result.Data = value.Format(time.DateOnly)
+		} else {
+			value = value.Add(time.Duration(seconds) * time.Second)
+			result.Data = value.UTC().Format(time.RFC3339Nano)
+		}
+		return result, nil
+	case "JOIN", "FIRST", "LAST":
+		var items []any
+		if args[0].Data != nil {
+			var ok bool
+			items, ok = args[0].Data.([]any)
+			if !ok {
+				return Value{}, records.ErrInvalid
+			}
+		}
+		if f.Name != "JOIN" {
+			if len(items) != 0 {
+				index := 0
+				if f.Name == "LAST" {
+					index = len(items) - 1
+				}
+				result.Data = items[index]
+			}
+			return result, nil
+		}
+		if args[1].Data == nil {
+			return result, nil
+		}
+		sep, ok := args[1].Data.(string)
+		if !ok {
+			return Value{}, records.ErrInvalid
+		}
+		parts := make([]string, 0, len(items))
+		for _, item := range items {
+			if item == nil {
+				continue
+			}
+			k := strings.TrimSuffix(kinds[0], "[]")
+			var text string
+			if formula.NumericKind(k) {
+				n, err := numberValue(Value{Kind: k, Data: item})
+				if err != nil {
+					return Value{}, err
+				}
+				text = n.number.String()
+			} else {
+				v, ok := records.QueryScalar(k, item)
+				if !ok {
+					return Value{}, records.ErrInvalid
+				}
+				text = fmt.Sprint(v)
+			}
+			if text != "" {
+				parts = append(parts, text)
+			}
+		}
+		result.Data = strings.Join(parts, sep)
+		return result, nil
+	case "ANY", "ALL":
+		decisive := f.Name == "ANY"
+		result.Data = !decisive
+		if args[0].Data == nil {
+			return result, nil
+		}
+		items, ok := args[0].Data.([]any)
+		if !ok {
+			return Value{}, records.ErrInvalid
+		}
+		for _, item := range items {
+			if item == nil {
+				continue
+			}
+			flag, ok := item.(bool)
+			if !ok {
+				return Value{}, records.ErrInvalid
+			}
+			if flag == decisive {
+				result.Data = decisive
+				return result, nil
+			}
+		}
+		return result, nil
+	case "POWER", "MOD":
+		a, err := numberValue(args[0])
+		if err != nil {
+			return Value{}, err
+		}
+		b, err := numberValue(args[1])
+		if err != nil {
+			return Value{}, err
+		}
+		if a.null || b.null {
+			return result, nil
+		}
+		if f.Name == "MOD" {
+			if b.number.IsZero() {
+				return result, nil
+			}
+			result.Data = a.number.Mod(b.number)
+		} else {
+			// Bound exact integer powers to prevent unbounded intermediate values.
+			if b.number.IsNegative() || b.number.GreaterThan(decimal.NewFromInt(100)) || !b.number.Equal(b.number.Truncate(0)) {
+				return result, nil
+			}
+			power := decimal.NewFromInt(1)
+			for i := int64(0); i < b.number.IntPart(); i++ {
+				power = power.Mul(a.number)
+			}
+			result.Data = power
+		}
+		return result, nil
+	case "CONCAT":
+		var text strings.Builder
+		for _, arg := range args {
+			if arg.Data == nil {
+				continue
+			}
+			if formula.NumericKind(arg.Kind) {
+				n, err := numberValue(arg)
+				if err != nil {
+					return Value{}, err
+				}
+				text.WriteString(n.number.String())
+				continue
+			}
+			v, ok := records.QueryScalar(arg.Kind, arg.Data)
+			if !ok {
+				return Value{}, records.ErrInvalid
+			}
+			text.WriteString(fmt.Sprint(v))
+		}
+		result.Data = text.String()
+		return result, nil
+	case "LEFT", "RIGHT", "SUBSTRING":
+		if args[0].Data == nil {
+			return result, nil
+		}
+		text, ok := args[0].Data.(string)
+		if !ok {
+			return Value{}, records.ErrInvalid
+		}
+		chars := []rune(text)
+		counts := make([]int, len(args)-1)
+		for i, arg := range args[1:] {
+			n, err := numberValue(arg)
+			if err != nil {
+				return Value{}, err
+			}
+			if n.null || n.number.IsNegative() || !n.number.Equal(n.number.Truncate(0)) {
+				return result, nil
+			}
+			if n.number.GreaterThan(decimal.NewFromInt(int64(len(chars)))) {
+				counts[i] = len(chars)
+			} else {
+				counts[i] = int(n.number.IntPart())
+			}
+		}
+		switch f.Name {
+		case "LEFT":
+			result.Data = string(chars[:counts[0]])
+		case "RIGHT":
+			result.Data = string(chars[len(chars)-counts[0]:])
+		case "SUBSTRING":
+			end := len(chars)
+			if len(counts) == 2 {
+				end = counts[0] + min(counts[1], len(chars)-counts[0])
+			}
+			result.Data = string(chars[counts[0]:end])
+		}
+		return result, nil
+	case "IS_EMPTY":
+		result.Data = args[0].Data == nil || (args[0].Kind == "text" && args[0].Data == "")
+		return result, nil
+	case "CONTAINS", "REPLACE", "TRIM", "LENGTH":
+		texts := make([]string, len(args))
+		for i, arg := range args {
+			if arg.Data == nil {
+				return result, nil
+			}
+			v, ok := arg.Data.(string)
+			if !ok {
+				return Value{}, records.ErrInvalid
+			}
+			texts[i] = v
+		}
+		switch f.Name {
+		case "CONTAINS":
+			result.Data = strings.Contains(texts[0], texts[1])
+		case "REPLACE":
+			result.Data = texts[0]
+			if texts[1] != "" {
+				result.Data = strings.ReplaceAll(texts[0], texts[1], texts[2])
+			}
+		case "TRIM":
+			result.Data = strings.Trim(texts[0], " \t\n\r\v\f")
+		case "LENGTH":
+			result.Data = int64(utf8.RuneCountInString(texts[0]))
+		}
+		return result, nil
+	case "IS_NULL":
+		result.Data = args[0].Data == nil
+		return result, nil
+	case "NOT":
+		if args[0].Data == nil {
+			return result, nil
+		}
+		b, ok := args[0].Data.(bool)
+		if !ok {
+			return Value{}, records.ErrInvalid
+		}
+		result.Data = !b
+		return result, nil
+	case "CEIL", "FLOOR":
+		n, err := numberValue(args[0])
+		if err != nil || n.null {
+			return result, err
+		}
+		if f.Name == "CEIL" {
+			result.Data = n.number.Ceil()
+		} else {
+			result.Data = n.number.Floor()
+		}
 		return result, nil
 	}
 	if f.Name == "SAME_CURRENCY" {

@@ -53,6 +53,7 @@ const field = z.object({
   componentOnly: z.boolean().optional(), schedule: scheduleParts.optional(),
   type: z.string(), component: z.string().optional(), create: z.boolean(), update: z.boolean(), multiple: z.boolean(),
   calculated: z.boolean().optional(),
+  program: z.object({ result: z.string() }).optional(),
   settings: z.record(z.string(), z.json()).optional(), targets: z.string().array().optional(), relation: z.string().optional(),
   inverseField: z.string().optional(), createTargets: z.string().array().optional(), allowCreateEditable: z.boolean().optional(),
   attributes: z.array(z.object({

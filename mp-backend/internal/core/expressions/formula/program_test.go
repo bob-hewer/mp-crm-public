@@ -6,6 +6,31 @@ import (
 	"testing"
 )
 
+func TestClockDependency(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		clock  bool
+	}{
+		{"TODAY()", true},
+		{"NOW()", true},
+		{"DATE_ADD({day}, DURATION(1, \"D\"))", false},
+		{"DATE_SUBTRACT(TODAY(), DURATION(1, \"D\"))", true},
+	} {
+		p, err := Compile(tc.source, func(key string) (string, error) {
+			if key == "unit" {
+				return "text", nil
+			}
+			return "date", nil
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.source, err)
+		}
+		if p.UsesClock() != tc.clock {
+			t.Errorf("%s: clock=%v", tc.source, p.UsesClock())
+		}
+	}
+}
+
 func TestCompileEditorSource(t *testing.T) {
 	kinds := map[string]string{"qty": "integer", "price": "decimal", "name": "text", "deals.price": "decimal[]", "$source.limit": "decimal"}
 	for _, tc := range []struct{ source, op, result, paths string }{

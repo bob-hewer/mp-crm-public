@@ -56,7 +56,7 @@ function ExpressionControl({
   const combo = useRef<HTMLInputElement>(null)
   const draft = useMonacoDraft()
   const fx = filter?.fx ?? true
-  const items = formulas.kind === 'group' && !formulas.items.length ? fields : [formulas, ...fields]
+  const items = [formulas, ...fields]
   const activeTone = buttonTone(appearance.dark, 'teal')
 
   // Wait for the active input, including a lazy or Strict Mode remount.
@@ -124,7 +124,7 @@ function ExpressionControl({
         if (control) applyExpressionEdit(control, { start: 0, end: value.length, text: '', caret: 0 })
         else onValueChange('')
       } }, value)}
-      draft={filter ? draft : undefined} onReady={setControl} projection={projection} onValueChange={onValueChange} />,
+      expressionItems={template ? undefined : items} draft={filter ? draft : undefined} onReady={setControl} projection={projection} onValueChange={onValueChange} />,
     <ExpressionMenu label={insertLabel} appearance={appearance} items={items} disabled={!control} onPick={insert} />,
   )
 }

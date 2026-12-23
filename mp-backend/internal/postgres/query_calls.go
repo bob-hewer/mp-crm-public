@@ -20,7 +20,7 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 	kinds := make([]string, len(f.Args))
 	values := make([]string, len(f.Args))
 	for i, arg := range f.Args {
-		if len(f.Args) == 1 && (arg.Op == "field" || arg.Op == "source") {
+		if (len(f.Args) == 1 || f.Name == "JOIN" && i == 0) && (arg.Op == "field" || arg.Op == "source") {
 			key := arg.Field
 			if arg.Op == "source" {
 				key = arg.Source
@@ -31,7 +31,7 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 			}
 			if input != "" {
 				rows, kinds[i], guard = input, kind, access
-				break
+				continue
 			}
 		}
 		v, err := c.formulaOperand(arg, false)
@@ -67,6 +67,52 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 		} else {
 			out.guard = guarded(choiceGuards[0], chooseSQL(values[0], choiceGuards[1], choiceGuards[2]))
 		}
+	case "JOIN", "FIRST", "LAST":
+		if rows == "" {
+			return operand{}, records.ErrInvalid
+		}
+		out.sql = orderedArraySQL(f.Name, rows, kinds[0], values)
+	case "AND", "OR":
+		out.sql = logicalCallSQL(f.Name, values)
+	case "DURATION":
+		out.sql = durationCallSQL(values)
+	case "TODAY":
+		out.sql = "CURRENT_DATE::text"
+	case "NOW":
+		out.sql = "(to_char(transaction_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') || 'Z')"
+	case "DATE_DIFF":
+		out.sql = dateDiffCallSQL(values, kinds)
+	case "DATE_ADD", "DATE_SUBTRACT":
+		out.sql = dateArithmeticCallSQL(f.Name, values, kinds[0])
+	case "POWER", "MOD":
+		out.sql = numericCallSQL(f.Name, values)
+	case "CONCAT":
+		parts := make([]string, len(values))
+		for i, v := range values {
+			parts[i] = templateText(fieldTerm{sql: v, kind: kinds[i]})
+		}
+		out.sql = "(" + strings.Join(parts, " || ") + ")"
+	case "LEFT", "RIGHT", "SUBSTRING":
+		out.sql = sliceTextSQL(f.Name, values)
+	case "IS_EMPTY":
+		out.sql = "((" + values[0] + ") IS NULL)"
+		if kinds[0] == "text" {
+			out.sql = "(" + out.sql + " OR (" + values[0] + ") = '')"
+		}
+	case "CONTAINS":
+		out.sql = "(strpos(" + values[0] + "," + values[1] + ") > 0)"
+	case "REPLACE":
+		out.sql = "replace(" + strings.Join(values, ",") + ")"
+	case "TRIM":
+		out.sql = "btrim(" + values[0] + ", chr(32)||chr(9)||chr(10)||chr(13)||chr(11)||chr(12))"
+	case "LENGTH":
+		out.sql = "char_length(" + values[0] + ")"
+	case "IS_NULL":
+		out.sql = "((" + values[0] + ") IS NULL)"
+	case "NOT":
+		out.sql = "(NOT (" + values[0] + "))"
+	case "CEIL", "FLOOR":
+		out.sql = strings.ToLower(f.Name) + "(" + values[0] + ")"
 	case "SAME_CURRENCY":
 		out.sql = sameCurrencySQL(values[0], values[1])
 	case "ABS":
@@ -100,6 +146,10 @@ func reductionColumnSQL(name, kind, column string) (string, error) {
 		return name + "(" + column + ")", nil
 	}
 	switch name {
+	case "ANY":
+		return "COALESCE(bool_or(" + column + "),FALSE)", nil
+	case "ALL":
+		return "COALESCE(bool_and(" + column + "),TRUE)", nil
 	case "COUNT":
 		return "count(" + column + ")::numeric", nil
 	case "COUNTBLANK":
@@ -123,4 +173,89 @@ func reductionColumnSQL(name, kind, column string) (string, error) {
 	default:
 		return "", records.ErrInvalid
 	}
+}
+
+// Clamp before casting to integer to avoid overflow for large counts.
+func sliceTextSQL(name string, values []string) string {
+	text := values[0]
+	length := "char_length(" + text + ")"
+	invalid := []string{text + " IS NULL"}
+	counts := make([]string, len(values)-1)
+	for i, v := range values[1:] {
+		invalid = append(invalid, v+" IS NULL", v+" < 0", v+" <> trunc("+v+")")
+		counts[i] = "(least(greatest(" + v + ",0)," + length + "))::integer"
+	}
+	var expr string
+	switch name {
+	case "LEFT", "RIGHT":
+		expr = strings.ToLower(name) + "(" + text + "," + counts[0] + ")"
+	case "SUBSTRING":
+		// Use a bigint intermediate to avoid overflow at the last position.
+		start := "least((" + counts[0] + ")::bigint+1,2147483647)::integer"
+		expr = "substring(" + text + "," + start
+		if len(counts) == 2 {
+			expr += "," + counts[1]
+		}
+		expr += ")"
+	}
+	return "(CASE WHEN " + strings.Join(invalid, " OR ") + " THEN NULL ELSE " + expr + " END)"
+}
+
+// CASE preserves left-to-right short circuit and SQL three-valued logic.
+func logicalCallSQL(name string, values []string) string {
+	decisive := "FALSE"
+	if name == "OR" {
+		decisive = "TRUE"
+	}
+	result := values[len(values)-1]
+	for i := len(values) - 2; i >= 0; i-- {
+		v := values[i]
+		result = "(CASE WHEN (" + v + ") IS " + decisive + " THEN " + decisive + " ELSE (" + v + " " + name + " " + result + ") END)"
+	}
+	return result
+}
+
+func logicalFailureSQL(name string, values, failures []string) string {
+	if anyFailure(failures) == "" {
+		return ""
+	}
+	decisive := "FALSE"
+	if name == "OR" {
+		decisive = "TRUE"
+	}
+	result := "FALSE"
+	for i := len(values) - 1; i >= 0; i-- {
+		failure := failures[i]
+		if failure == "" {
+			failure = "FALSE"
+		}
+		result = "(CASE WHEN " + failure + " THEN TRUE WHEN (" + values[i] + ") IS " + decisive + " THEN FALSE ELSE " + result + " END)"
+	}
+	return result
+}
+
+func numericCallSQL(name string, values []string) string {
+	a, b := values[0], values[1]
+	if name == "MOD" {
+		return "mod(" + a + ",NULLIF(" + b + ",0))"
+	}
+	// Clamp before evaluation even when the planner folds constant expressions.
+	exponent := "least(greatest(trunc(" + b + "),0),100)"
+	return "(CASE WHEN " + a + " IS NULL OR " + b + " IS NULL OR " + b + " < 0 OR " + b + " > 100 OR " + b + " <> trunc(" + b + ") THEN NULL ELSE power(" + a + "," + exponent + ") END)"
+}
+
+// Collection producers expose one value column; FIRST/LAST/JOIN derive an ordinal
+// only in the ordered aggregate, outside ordinary scalar subqueries.
+func orderedArraySQL(name, rows, kind string, values []string) string {
+	source := " FROM (" + rows + ") WITH ORDINALITY AS inputs(value, ordinal)"
+	if name == "FIRST" || name == "LAST" {
+		order := "ASC"
+		if name == "LAST" {
+			order = "DESC"
+		}
+		return "(SELECT value" + source + " ORDER BY ordinal " + order + " LIMIT 1)"
+	}
+	text := templateText(fieldTerm{sql: "value", kind: strings.TrimSuffix(kind, "[]")})
+	sep := values[1]
+	return "(CASE WHEN " + sep + " IS NULL THEN NULL ELSE COALESCE((SELECT string_agg(NULLIF(" + text + ",'')," + sep + " ORDER BY ordinal)" + source + "),'') END)"
 }

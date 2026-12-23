@@ -3915,7 +3915,7 @@ test('filter switches between the literal, a compatible field and two independen
   await page.route('**/api/web/expressions/functions', route => {
     catalogs++
     return route.fulfill({ json: { functions: [
-      { name: 'ABS', result: 'decimal', arguments: [{ kinds: ['integer', 'decimal'], required: true }], executors: ['sql'] },
+      { name: 'ABS', result: 'decimal', arguments: [{ name: 'value', kinds: ['integer', 'decimal'], required: true, variadic: false }], executors: ['sql'] },
       { name: 'Unavailable', result: 'decimal', arguments: [], executors: ['go'] },
     ] } })
   })
@@ -3950,6 +3950,7 @@ test('filter switches between the literal, a compatible field and two independen
   const insert = rhs.getByRole('button', { name: 'Insert field or function' })
   await insert.click()
   await page.getByRole('menuitem', { name: 'Formula' }).hover()
+  await page.getByRole('menuitem', { name: 'Math' }).hover()
   await expect(page.getByRole('menuitem', { name: 'Subject', exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitem', { name: 'ABS' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Unavailable' })).toHaveCount(0)

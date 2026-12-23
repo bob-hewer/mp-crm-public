@@ -25,6 +25,27 @@ type Instruction struct {
 	location span
 }
 
+// UsesClock reports whether direct evaluation depends on TODAY or NOW.
+func (n *Instruction) UsesClock() bool {
+	if n == nil {
+		return false
+	}
+	if n.Op == "call" && (n.Name == "TODAY" || n.Name == "NOW") {
+		return true
+	}
+	for _, arg := range n.Args {
+		if arg.UsesClock() {
+			return true
+		}
+	}
+	return false
+}
+
+// UsesClock reports transitive formula-time dependency, including nested calls.
+func (p *Program) UsesClock() bool {
+	return p != nil && p.Root.UsesClock()
+}
+
 func instruction(f *Formula) *Instruction {
 	n := &Instruction{location: f.location, Op: f.Op, Name: f.Name, Value: f.Number, Path: f.Field}
 	if f.Op == "text" {

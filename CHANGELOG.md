@@ -2,6 +2,23 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
+## Unreleased
+
+### Added
+
+- The formula engine includes 39 server and editor functions: arrays and collections (`JOIN`, `FIRST`, `LAST`, `ANY`, `ALL`, `COUNT`, `COUNT_DISTINCT`, `COUNTBLANK`, `SUM`, `AVG`, `MIN`, `MAX`), text (`CONCAT`, `CONTAINS`, `REPLACE`, `TRIM`, `LEFT`, `RIGHT`, `SUBSTRING`, `LENGTH`), logic and conditions (`IF`, `AND`, `OR`, `NOT`, `IS_NULL`, `IS_EMPTY`), numeric operations (`ABS`, `CEIL`, `FLOOR`, `ROUND`, `POWER`, `MOD`), the currency compatibility check (`SAME_CURRENCY`) and date/time operations (`TODAY`, `NOW`, `DURATION`, `DATE_DIFF`, `DATE_ADD`, `DATE_SUBTRACT`).
+- Formula expressions are available consistently through the function registry and API discovery, Go and PostgreSQL executors, static result-type compilation, metadata dependencies and React/Monaco editors. Formula and field insertion share one menu and autocomplete projection.
+- Duration fields use whole seconds and the existing Duration model. `DURATION` accepts seconds (`s`), minutes (`m`), hours (`H`), days (`D`) and weeks (`W`) without changing the stored field representation.
+- Date arithmetic preserves the first Date or DateTime argument and uses the existing Duration seconds contract for `DATE_ADD` and `DATE_SUBTRACT`; `DATE_DIFF` returns a Duration, while mixed Date/DateTime operands remain statically typed.
+- `TODAY` and `NOW` have a single clock reference within an evaluation. Virtual computed fields can use changing time normally; stored fields reject direct and transitive dependencies on the changing current time.
+- Computed fields expose their resolved result type consistently in metadata and record schemas, including all scalar result kinds and collection-derived results such as `MIN`, `MAX`, `FIRST` and `LAST`. This makes computed fields available for card layouts, table columns, filters, sorting and formula editors.
+
+### Fixed
+
+- The expression parser preserves standalone and template text literals, nested calls and zero-argument calls such as `TODAY()` and `NOW()`. SQL collection producers no longer expose extra ordinal columns in scalar subqueries.
+- Read-only and read/write expression paths keep field names, hints and signatures synchronized, and unresolved or inaccessible formula values remain distinct from explicit null or zero values.
+- Formula catalog results are cached once for the expression editor and compatible signatures are validated without hiding the function menu.
+
 ## 0.1.0-alpha.6
 
 ### Upgrade requirements

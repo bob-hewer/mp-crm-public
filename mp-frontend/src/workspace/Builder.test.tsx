@@ -11,9 +11,26 @@ import { preparationAvailable } from './BuilderPlan'
 import { changeDecision, parsePackage } from './builder-transfer'
 import { aggregateChoices, calculationPaths } from './builder-calculation'
 import { catalog, layoutFields, recordSchema, translateCatalog, translateSchema, type Layout } from './schema'
+import { groupFunctions } from './expression-catalog'
 import {
   catalogLabels, compileFields, fieldProblem, ImpreciseSource, newField, policy, sourceFor, taskScopeProblem, withTaskFieldScope,
 } from './builder-model'
+
+it('includes compatible formula functions in the expression menu', () => {
+  const functions = [
+    { name: 'ABS', result: 'decimal', resultByKind: undefined,
+      arguments: [{ name: 'value', kinds: ['integer', 'decimal'], required: true, variadic: false }],
+      executors: ['sql', 'go'] },
+  ]
+  const menu = groupFunctions(functions, 'Formula', key => key, 'decimal')
+  if (menu.kind !== 'group') throw new Error('expected formula menu')
+  expect(menu.items).toEqual([expect.objectContaining({
+    kind: 'group', key: 'formulaMath',
+  })])
+  const math = menu.items[0]
+  if (math.kind !== 'group') throw new Error('expected formula category')
+  expect(math.items).toEqual([expect.objectContaining({ key: 'ABS', kind: 'function' })])
+})
 
 it('rejects unknown access levels before displaying a role or object policy', () => {
   const id = 'aa5372ce-facc-4257-a5c2-4702b0ad002e'
