@@ -15,10 +15,10 @@ const catalog = z.object({
 })
 
 let catalogRequest: Promise<z.infer<typeof catalog>> | undefined
-async function readCatalog(signal?: AbortSignal) {
+async function readCatalog() {
   if (!catalogRequest) {
     catalogRequest = (async () => {
-      return catalog.parse(await request('expressions/functions', { method: 'GET' }, signal))
+      return catalog.parse(await request('expressions/functions', { method: 'GET' }))
     })().finally(() => {
       catalogRequest = undefined
     })
@@ -31,7 +31,7 @@ async function readCatalog(signal?: AbortSignal) {
 export function useExpressionCatalog(enabled: boolean, executor: 'sql' | 'go') {
   const result = useQuery({
     ...quiet, queryKey: ['crm', 'expressions', 'functions'], enabled, staleTime: Infinity,
-    queryFn: async ({ signal }) => readCatalog(signal),
+    queryFn: async () => readCatalog(),
   })
   const functions = result.data?.functions.filter(item => item.executors.includes(executor)) ?? []
   const { t } = useInputLabels()
