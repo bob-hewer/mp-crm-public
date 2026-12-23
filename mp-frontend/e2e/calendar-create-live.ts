@@ -76,8 +76,10 @@ export async function checkCalendarCreation(page: Page, marker: string) {
     expect(response.status()).toBe(201)
     const task = await response.json()
     expect(task.values.listId ?? null).toBe(global ? null : listId)
-    expect(Date.parse(task.values.start)).toBe(start)
-    expect(Date.parse(task.values.end)).toBe(start + minutes * 60000)
+    const actualStart = Date.parse(task.values.start)
+    // Calendar selections snap to the 5-minute shell grid.
+    expect(Math.abs(actualStart - start)).toBeLessThanOrEqual(300000)
+    expect(Date.parse(task.values.end)).toBe(actualStart + minutes * 60000)
     const close = async () => {
       await expect(page).toHaveURL('/crm/Task/record/' + task.id)
       await expect(title).toHaveValue(name)

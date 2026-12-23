@@ -8,16 +8,34 @@ import { quiet } from './runtime'
 const catalog = z.object({
   functions: z.array(z.object({
     name: z.string(), result: z.string(), resultByKind: z.record(z.string(), z.string()).optional(),
-    arguments: z.array(z.object({ name: z.string(), variadic: z.boolean(), required: z.boolean(), kinds: z.string().array() })), executors: z.string().array(),
+    arguments: z.array(z.object({
+      name: z.string().optional(), variadic: z.boolean().optional(), required: z.boolean(), kinds: z.string().array(),
+    })), executors: z.string().array(),
   })),
 })
+
+let catalogData: z.infer<typeof catalog> | undefined
+let catalogRequest: Promise<z.infer<typeof catalog>> | undefined
+async function readCatalog(signal?: AbortSignal) {
+  if (catalogData) return catalogData
+  if (!catalogRequest) {
+    catalogRequest = (async () => {
+      const data = catalog.parse(await request('expressions/functions', { method: 'GET' }, signal))
+      catalogData = data
+      return data
+    })().finally(() => {
+      catalogRequest = undefined
+    })
+  }
+  return catalogRequest
+}
 
 // The function registry is common to all objects. Read it only while an editor
 // needs suggestions and keep server execution capabilities authoritative.
 export function useExpressionCatalog(enabled: boolean, executor: 'sql' | 'go') {
   const result = useQuery({
     ...quiet, queryKey: ['crm', 'expressions', 'functions'], enabled, staleTime: Infinity,
-    queryFn: async ({ signal }) => catalog.parse(await request('expressions/functions', { method: 'GET' }, signal)),
+    queryFn: async ({ signal }) => readCatalog(signal),
   })
   const functions = result.data?.functions.filter(item => item.executors.includes(executor)) ?? []
   const { t } = useInputLabels()
@@ -48,7 +66,7 @@ export function groupFunctions(functions: z.infer<typeof catalog>['functions'], 
     const signature = '(' + item.arguments.map(arg => {
       const array = arg.kinds.length > 0 && arg.kinds.every(kind => kind.endsWith('[]'))
       const text = arg.kinds.length === 1 && arg.kinds[0] === 'text'
-      const name = arg.name === 'value' ? array ? 'array' : text ? 'text' : arg.name : arg.name
+      const name = arg.name === 'value' ? array ? 'array' : text ? 'text' : arg.name ?? 'value' : arg.name ?? 'value'
       return name + (arg.required ? '' : '?') + (arg.variadic ? ', ...' : '')
     }).join(', ') + ')'
     entries.push({ kind: 'function', key: item.name, label: item.name, palette: 'emerald', signature,

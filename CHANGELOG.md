@@ -2,6 +2,18 @@
 
 Published sections describe their respective releases. For current installation and recovery procedures see [Operations](docs/OPERATIONS.md).
 
+## Unreleased
+
+### Added
+
+- Formula expressions support `TODAY`, `NOW`, durations and date arithmetic, including `DURATION`, `DATE_DIFF`, `DATE_ADD` and `DATE_SUBTRACT`. Date and time functions are available in the expression menu and preserve Date, DateTime and Duration contracts across the server and React editor.
+- Computed fields expose their resolved result type consistently in metadata and record schemas, so `MIN` and `MAX` collections and `FIRST` and `LAST` element results remain available in cards, tables and formula editors.
+
+### Fixed
+
+- Stored calculated fields reject direct and transitive dependencies on the changing current time; virtual fields continue to evaluate `TODAY` and `NOW` dynamically.
+- Formula catalog results are cached once for the expression editor and tolerate abbreviated test or compatibility signatures without hiding the function menu.
+
 ## 0.1.0-alpha.6
 
 ### Upgrade requirements
