@@ -14,15 +14,11 @@ const catalog = z.object({
   })),
 })
 
-let catalogData: z.infer<typeof catalog> | undefined
 let catalogRequest: Promise<z.infer<typeof catalog>> | undefined
 async function readCatalog(signal?: AbortSignal) {
-  if (catalogData) return catalogData
   if (!catalogRequest) {
     catalogRequest = (async () => {
-      const data = catalog.parse(await request('expressions/functions', { method: 'GET' }, signal))
-      catalogData = data
-      return data
+      return catalog.parse(await request('expressions/functions', { method: 'GET' }, signal))
     })().finally(() => {
       catalogRequest = undefined
     })
