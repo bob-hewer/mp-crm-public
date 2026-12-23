@@ -56,7 +56,7 @@ function ExpressionControl({
   const combo = useRef<HTMLInputElement>(null)
   const draft = useMonacoDraft()
   const fx = filter?.fx ?? true
-  const items = formulas.kind === 'group' && !formulas.items.length ? fields : [formulas, ...fields]
+  const items = [formulas, ...fields]
   const activeTone = buttonTone(appearance.dark, 'teal')
 
   // Wait for the active input, including a lazy or Strict Mode remount.
