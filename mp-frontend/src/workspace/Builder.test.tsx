@@ -23,6 +23,7 @@ it('includes compatible formula functions in the expression menu', () => {
       executors: ['sql', 'go'] },
   ]
   const menu = groupFunctions(functions, 'Formula', key => key, 'decimal')
+  if (menu.kind !== 'group') throw new Error('expected formula menu')
   expect(menu.items).toEqual([expect.objectContaining({
     kind: 'group', key: 'formulaMath',
   })])
