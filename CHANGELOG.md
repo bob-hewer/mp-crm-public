@@ -17,7 +17,7 @@ Published sections describe their respective releases. For current installation 
 
 - The expression parser preserves standalone and template text literals, nested calls and zero-argument calls such as `TODAY()` and `NOW()`. SQL collection producers no longer expose extra ordinal columns in scalar subqueries.
 - Read-only and read/write expression paths keep field names, hints and signatures synchronized, and unresolved or inaccessible formula values remain distinct from explicit null or zero values.
-- Formula catalog results are cached once for the expression editor and tolerate abbreviated compatibility signatures without hiding the function menu. The test-facing 5-minute calendar grid is also checked relative to the snapping grid instead of one unsnapped timestamp.
+- Formula catalog results are cached once for the expression editor and compatible signatures are validated without hiding the function menu.
 
 ## 0.1.0-alpha.6
 

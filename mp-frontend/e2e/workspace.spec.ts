@@ -3915,7 +3915,7 @@ test('filter switches between the literal, a compatible field and two independen
   await page.route('**/api/web/expressions/functions', route => {
     catalogs++
     return route.fulfill({ json: { functions: [
-      { name: 'ABS', result: 'decimal', arguments: [{ kinds: ['integer', 'decimal'], required: true }], executors: ['sql'] },
+      { name: 'ABS', result: 'decimal', arguments: [{ name: 'value', kinds: ['integer', 'decimal'], required: true, variadic: false }], executors: ['sql'] },
       { name: 'Unavailable', result: 'decimal', arguments: [], executors: ['go'] },
     ] } })
   })

@@ -1219,7 +1219,7 @@ test('workflow bindings keep separate literal, substitution and expression draft
   await page.route('**/api/web/expressions/functions', route => {
     catalogs++
     return route.fulfill({ json: { functions: [
-      { name: 'ABS', arguments: [{ required: true, kinds: ['decimal'] }], result: 'decimal', executors: ['go'] },
+      { name: 'ABS', arguments: [{ name: 'value', required: true, variadic: false, kinds: ['decimal'] }], result: 'decimal', executors: ['go'] },
     ] } })
   })
   await page.route('**/api/web/admin/workflows/ship', route => {

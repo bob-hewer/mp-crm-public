@@ -377,7 +377,7 @@ test('resumes a background publication after reload and opens the object only af
   let submitted: Definition | undefined
   let complete = false
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: complete ? candidate : revision, items: [object] } }))
-  const signature = { result: 'decimal', arguments: [{ kinds: ['decimal'], required: true }] }
+  const signature = { result: 'decimal', arguments: [{ name: 'value', kinds: ['decimal'], required: true, variadic: false }] }
   await page.route('**/api/web/expressions/functions', route => route.fulfill({ json: { functions: [
     { ...signature, name: 'ABS', executors: ['sql', 'go'] }, { ...signature, name: 'Unavailable', executors: ['go'] },
   ] } }))
