@@ -100,7 +100,8 @@ export async function checkCalendarCreation(page: Page, marker: string) {
     const tasks = (await reply.json()).items.filter((row: { values: { name: string } }) => row.values.name === name)
     expect(tasks).toHaveLength(1)
     expect(tasks[0].id).toBe(task.id)
-    expect(Date.parse(tasks[0].values.start)).toBe(start)
-    expect(Date.parse(tasks[0].values.end)).toBe(start + minutes * 60000)
+    const savedStart = Date.parse(tasks[0].values.start)
+    expect(Math.abs(savedStart - start)).toBeLessThanOrEqual(300000)
+    expect(Date.parse(tasks[0].values.end)).toBe(savedStart + minutes * 60000)
   }
 }

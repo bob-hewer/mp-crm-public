@@ -413,6 +413,7 @@ test('resumes a background publication after reload and opens the object only af
   const insert = editor.getByRole('button', { name: 'Insert field or function' })
   await insert.click()
   await page.getByRole('menuitem', { name: 'Formula' }).hover()
+  await page.getByRole('menuitem', { name: 'Math' }).hover()
   await expect(page.getByRole('menuitem', { name: 'ABS' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Unavailable' })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'ABS' }).click()

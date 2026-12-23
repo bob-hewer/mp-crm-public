@@ -3950,6 +3950,7 @@ test('filter switches between the literal, a compatible field and two independen
   const insert = rhs.getByRole('button', { name: 'Insert field or function' })
   await insert.click()
   await page.getByRole('menuitem', { name: 'Formula' }).hover()
+  await page.getByRole('menuitem', { name: 'Math' }).hover()
   await expect(page.getByRole('menuitem', { name: 'Subject', exact: true })).toHaveCount(0)
   await expect(page.getByRole('menuitem', { name: 'ABS' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Unavailable' })).toHaveCount(0)
