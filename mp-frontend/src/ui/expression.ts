@@ -6,7 +6,7 @@ type Entry = {
   palette: Tone['palette']
 }
 
-type ExpressionFunction = Entry & { kind: 'function'; arity: number }
+type ExpressionFunction = Entry & { kind: 'function'; arity: number; signature?: string }
 type ExpressionReference = Entry & { kind: 'field'; qualifiedLabel?: string }
 export type ExpressionLeaf = ExpressionFunction | ExpressionReference
 

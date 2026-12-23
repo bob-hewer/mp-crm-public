@@ -10,13 +10,18 @@ import (
 
 func TestEvaluateProgram(t *testing.T) {
 	fields := map[string]Value{
-		"qty":     {Kind: "integer", Data: int64(3)},
-		"price":   {Kind: "decimal", Data: "0.10"},
-		"paid":    {Kind: "boolean", Data: true},
-		"notes":   {Kind: "text"},
-		"dates":   {Kind: "datetime[]", Data: []any{"2026-03-01T10:01:02.03+03:00", nil}},
-		"instant": {Kind: "datetime", Data: "2026-03-01T10:01:02.03+03:00"},
-		"secret":  {Kind: "text", Inaccessible: true},
+		"names":      {Kind: "text[]", Data: []any{"A", nil, "", "Б"}},
+		"flags":      {Kind: "boolean[]", Data: []any{true, nil, false}},
+		"emptyFlags": {Kind: "boolean[]", Data: []any{}},
+		"nullFlags":  {Kind: "boolean[]", Data: []any{nil}},
+		"qty":        {Kind: "integer", Data: int64(3)},
+		"price":      {Kind: "decimal", Data: "0.10"},
+		"paid":       {Kind: "boolean", Data: true},
+		"unknown":    {Kind: "boolean"},
+		"notes":      {Kind: "text"},
+		"dates":      {Kind: "datetime[]", Data: []any{"2026-03-01T10:01:02.03+03:00", nil}},
+		"instant":    {Kind: "datetime", Data: "2026-03-01T10:01:02.03+03:00"},
+		"secret":     {Kind: "text", Inaccessible: true},
 	}
 	for _, tc := range []struct {
 		source string
@@ -33,10 +38,34 @@ func TestEvaluateProgram(t *testing.T) {
 		{`{{"Visible " + {notes}}}`, nil, false},
 		{`{{"A \\ \" }} {ref}" + IF(COUNT({notes}) > 0, " " + {notes}, "")}}`, `A \ " }} {ref}`, false},
 		{`"quoted plain text"`, `"quoted plain text"`, false},
+		{`{{ JOIN({names}, ", ") }}`, "A, Б", false},
+		{`{{ FIRST({names}) }}`, "A", false},
+		{`{{ LAST({names}) }}`, "Б", false},
+		{`{{ ANY({flags}) }}`, true, false},
+		{`{{ ALL({flags}) }}`, false, false},
+		{`{{ ANY({emptyFlags}) }}`, false, false},
+		{`{{ ALL({emptyFlags}) }}`, true, false},
+		{`{{ ALL({nullFlags}) }}`, true, false},
+		{`{{ ANY({nullFlags}) }}`, false, false},
+		{`{{ POWER(2, 10) }}`, "1024", false},
+		{`{{ MOD(-7, 3) }}`, "-1", false},
+		{`{{ MOD(7, 0) }}`, nil, false},
+		{`{{ AND({paid}, NOT({paid})) }}`, false, false},
+		{`{{ OR({paid}, 1 / 0 > 0) }}`, true, false},
+		{`{{ AND(NOT({paid}), 1 / 0 > 0) }}`, false, false},
+		{`{{ AND({paid}, {unknown}) }}`, nil, false},
+		{`{{ OR({unknown}, {paid}) }}`, true, false},
+		{`{{ LEFT("Привет", 3) }}`, "При", false},
+		{`{{ RIGHT("Привет", 2) }}`, "ет", false},
+		{`{{ SUBSTRING("Привет", 2, 3) }}`, "иве", false},
+		{`{{ SUBSTRING("Привет", 3) }}`, "вет", false},
+		{`{{ LEFT("abc", 100) }}`, "abc", false},
+		{`{{ LEFT("abc", -1) }}`, nil, false},
+		{`{{ CONCAT("P", {qty}, {paid}, {notes}) }}`, "P3true", false},
 	} {
 		p, err := formula.Compile(tc.source, func(key string) (string, error) { return fields[key].Kind, nil })
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", tc.source, err)
 		}
 		result, err := EvaluateProgram(p, fields)
 		if tc.hidden && errors.Is(err, records.ErrForbidden) {

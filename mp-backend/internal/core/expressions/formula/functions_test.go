@@ -24,6 +24,10 @@ func TestFunctionHintsMatchValidation(t *testing.T) {
 		kinds []string
 		ok    bool
 	}{
+		{"ANY", []string{"boolean[]"}, true},
+		{"ALL", []string{"boolean[]"}, true},
+		{"ANY", []string{"boolean"}, false},
+		{"ALL", []string{"text[]"}, false},
 		{"SUM", []string{"integer", "decimal"}, true},
 		{"SUM", []string{"decimal[]", "decimal"}, false},
 		{"SUM", []string{"text"}, false},
@@ -36,6 +40,27 @@ func TestFunctionHintsMatchValidation(t *testing.T) {
 		{"MAX", []string{"date", "datetime"}, false},
 		{"MIN", []string{"date", "date"}, true},
 		{"SUM", []string{"date"}, false},
+		{"IS_NULL", []string{"text"}, true},
+		{"IS_EMPTY", []string{"text"}, true},
+		{"CONTAINS", []string{"text", "text"}, true},
+		{"REPLACE", []string{"text", "text", "text"}, true},
+		{"TRIM", []string{"text"}, true},
+		{"LENGTH", []string{"text"}, true},
+		{"POWER", []string{"decimal", "integer"}, true},
+		{"MOD", []string{"decimal", "decimal"}, true},
+		{"AND", []string{"boolean", "boolean"}, true},
+		{"OR", []string{"boolean", "boolean", "boolean"}, true},
+		{"AND", []string{"boolean", "text"}, false},
+		{"LEFT", []string{"text", "decimal"}, true},
+		{"RIGHT", []string{"text", "integer"}, true},
+		{"SUBSTRING", []string{"text", "decimal"}, true},
+		{"SUBSTRING", []string{"text", "integer", "decimal"}, true},
+		{"CONCAT", []string{"text", "integer", "boolean"}, true},
+		{"LENGTH", []string{"text[]"}, false},
+		{"NOT", []string{"boolean"}, true},
+		{"NOT", []string{"text"}, false},
+		{"CEIL", []string{"decimal"}, true},
+		{"FLOOR", []string{"integer"}, true},
 	} {
 		if (ValidateArguments(tc.name, tc.kinds) == nil) != tc.ok {
 			t.Error(tc)

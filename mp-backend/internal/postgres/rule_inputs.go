@@ -305,6 +305,8 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 			}
 			return ids, nil
 		}
+		refs = slices.Clone(refs)
+		slices.SortFunc(refs, func(a, b records.Ref) int { return strings.Compare(a.ID, b.ID) })
 		list := make([]any, 0, len(refs))
 		for _, r := range refs {
 			if path.Target != "" && r.Object != path.Target {

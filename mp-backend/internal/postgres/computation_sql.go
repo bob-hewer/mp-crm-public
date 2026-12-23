@@ -202,6 +202,42 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *e
 				}
 				failures = []string{failures[0], chooseSQL(values[0], failures[1], failures[2])}
 			}
+		case "JOIN", "FIRST", "LAST":
+			sql = orderedArraySQL(n.Name, values[0], kinds[0], values)
+		case "AND", "OR":
+			sql = logicalCallSQL(n.Name, values)
+			failures = []string{logicalFailureSQL(n.Name, values, failures)}
+		case "DURATION":
+			sql = durationCallSQL(values)
+		case "POWER", "MOD":
+			sql = numericCallSQL(n.Name, values)
+		case "CONCAT":
+			parts := make([]string, len(values))
+			for i, v := range values {
+				parts[i] = templateText(fieldTerm{sql: v, kind: kinds[i]})
+			}
+			sql = "(" + strings.Join(parts, " || ") + ")"
+		case "LEFT", "RIGHT", "SUBSTRING":
+			sql = sliceTextSQL(n.Name, values)
+		case "IS_EMPTY":
+			sql = "((" + values[0] + ") IS NULL)"
+			if kinds[0] == "text" {
+				sql = "(" + sql + " OR (" + values[0] + ") = '')"
+			}
+		case "CONTAINS":
+			sql = "(strpos(" + values[0] + "," + values[1] + ") > 0)"
+		case "REPLACE":
+			sql = "replace(" + strings.Join(values, ",") + ")"
+		case "TRIM":
+			sql = "btrim(" + values[0] + ", chr(32)||chr(9)||chr(10)||chr(13)||chr(11)||chr(12))"
+		case "LENGTH":
+			sql = "char_length(" + values[0] + ")"
+		case "IS_NULL":
+			sql = "((" + values[0] + ") IS NULL)"
+		case "NOT":
+			sql = "(NOT (" + values[0] + "))"
+		case "CEIL", "FLOOR":
+			sql = strings.ToLower(n.Name) + "(" + values[0] + ")"
 		case "SAME_CURRENCY":
 			sql = sameCurrencySQL(values[0], values[1])
 		case "ABS":
@@ -368,7 +404,7 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expre
 	if filterFailure != "" {
 		value.failure = anyFailure([]string{value.failure, filterFailure})
 	}
-	value.sql = "SELECT " + value.sql + tail
+	value.sql = "SELECT " + value.sql + ", " + member + ".id AS ordinal" + tail
 	value.kind = path.Kind
 	return value, nil
 }

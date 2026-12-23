@@ -1,5 +1,8 @@
 import { useImperativeHandle, useLayoutEffect, useRef, type Ref, type RefObject } from 'react'
-import { editor } from 'monaco-editor/editor/editor.api.js'
+import { editor, languages }  from 'monaco-editor/editor/editor.api.js'
+import { expressionInsertion, type ExpressionItem } from './expression'
+import 'monaco-editor/editor/contrib/suggest/browser/suggestController.js'
+import 'monaco-editor/editor/contrib/snippet/browser/snippetController2.js'
 import 'monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js'
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker'
 
@@ -18,6 +21,7 @@ type Props = {
   label: string
   value: string
   singleLine?: boolean
+  expressionItems?: readonly ExpressionItem[]
   disabled?: boolean
   onChange: (value: string) => void
 }
@@ -37,7 +41,7 @@ function flatten(text: string) {
   return text.replace(/\r\n|[\r\n\u2028\u2029]/g, ' ')
 }
 
-export default function MonacoEditor({ ref, inputId, draft, onReady, label, value, singleLine, disabled, onChange }: Props) {
+export default function MonacoEditor({ ref, inputId, draft, onReady, label, value, singleLine, expressionItems, disabled, onChange }: Props) {
   const text = singleLine ? flatten(value) : value
   const wordWrap = singleLine ? 'off' : 'on'
   const ruler = useRef<HTMLDivElement>(null)
@@ -45,6 +49,8 @@ export default function MonacoEditor({ ref, inputId, draft, onReady, label, valu
   const instance = useRef<editor.IStandaloneCodeEditor | null>(null)
   const change = useRef(onChange)
   const syncing = useRef(false)
+  const suggestions = useRef(expressionItems)
+  suggestions.current = expressionItems
   useImperativeHandle(ref, () => ({ focus: () => instance.current?.focus() }), [])
 
   useLayoutEffect(() => {
@@ -67,12 +73,49 @@ export default function MonacoEditor({ ref, inputId, draft, onReady, label, valu
       disableLayerHinting: true, wordWrap, wordWrapIndicator: false, wrappingStrategy: 'advanced', wrappingIndent: 'none',
       scrollBeyondLastLine: false, scrollBeyondLastColumn: 0,
       guides: { indentation: false }, renderWhitespace: 'none', contextmenu: false,
-      quickSuggestions: false, wordBasedSuggestions: 'off', occurrencesHighlight: 'off',
+      ...(expressionItems && { fixedOverflowWidgets: true, overflowWidgetsDomNode: document.body }),
+      quickSuggestions: expressionItems ? { other: true, comments: false, strings: false } : false, wordBasedSuggestions: 'off', occurrencesHighlight: 'off',
       selectionHighlight: false, links: false, dragAndDrop: false, multiCursorLimit: 1,
       ...metrics(measure),
     })
     if (retained?.view) control.restoreViewState(retained.view)
     instance.current = control
+    const completion = expressionItems && languages.registerCompletionItemProvider('plaintext', {
+      triggerCharacters: ['{', '.'],
+      provideCompletionItems(model, position) {
+        if (model !== control.getModel() || !suggestions.current || control.getRawOptions().readOnly) return { suggestions: [] }
+        const source = model.getValue()
+        const offset = model.getOffsetAt(position)
+        const before = source.slice(0, offset)
+        // Ignore quoted literals and completed field references.
+        const tail = before.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '')
+        if (/['"]/.test(tail)) return { suggestions: [] }
+        const field = /\{([a-zA-Z0-9_.]*)$/.exec(before)
+        const word = /[a-zA-Z_][a-zA-Z0-9_]*$/.exec(before)
+        const start = offset - (field?.[0].length ?? word?.[0].length ?? 0)
+        const after = source.slice(offset)
+        const end = offset + (field ? (/^[a-zA-Z0-9_.]*\}?/.exec(after)?.[0].length ?? 0) : (/^[a-zA-Z0-9_]*/.exec(after)?.[0].length ?? 0))
+        const from = model.getPositionAt(start), to = model.getPositionAt(end)
+        const range = { startLineNumber: from.lineNumber, startColumn: from.column, endLineNumber: to.lineNumber, endColumn: to.column }
+        const entries: languages.CompletionItem[] = []
+        function visit(items: readonly ExpressionItem[]) {
+          for (const item of items) {
+            if (item.kind === 'group') { visit(item.items); continue }
+            if (field ? item.kind !== 'field' : item.kind !== 'function') continue
+            const edit = expressionInsertion(source, start, end, item)
+            const insertText = item.kind === 'function'
+              ? edit.text.slice(0, edit.caret - start) + '$0' + edit.text.slice(edit.caret - start)
+              : edit.text
+            entries.push({ label: item.key, detail: item.kind === 'function' ? item.signature : item.qualifiedLabel ?? item.label,
+              kind: item.kind === 'function' ? languages.CompletionItemKind.Function : languages.CompletionItemKind.Field,
+              filterText: field ? '{' + item.key : item.key, range, insertText,
+              ...(item.kind === 'function' && { insertTextRules: languages.CompletionItemInsertTextRule.InsertAsSnippet }) })
+          }
+        }
+        visit(suggestions.current)
+        return { suggestions: entries }
+      },
+    })
     // Monaco reports visual lines, including soft wraps. Measure one line
     // separately so resizing the editor never changes its own font metrics.
     const fit = () => element.style.setProperty('--editor-height', `${control.getContentHeight()}px`)
@@ -101,6 +144,7 @@ export default function MonacoEditor({ ref, inputId, draft, onReady, label, valu
     return () => {
       resize.disconnect()
       if (layoutFrame !== undefined) cancelAnimationFrame(layoutFrame)
+      completion?.dispose()
       content.dispose()
       listener.dispose()
       if (retained) {

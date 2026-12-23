@@ -124,7 +124,7 @@ function ExpressionControl({
         if (control) applyExpressionEdit(control, { start: 0, end: value.length, text: '', caret: 0 })
         else onValueChange('')
       } }, value)}
-      draft={filter ? draft : undefined} onReady={setControl} projection={projection} onValueChange={onValueChange} />,
+      expressionItems={template ? undefined : items} draft={filter ? draft : undefined} onReady={setControl} projection={projection} onValueChange={onValueChange} />,
     <ExpressionMenu label={insertLabel} appearance={appearance} items={items} disabled={!control} onPick={insert} />,
   )
 }
