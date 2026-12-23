@@ -34,6 +34,40 @@ type fieldProgram struct {
 	Computation
 }
 
+func computationUsesClock(c *Catalog, object string, program *formula.Program, seen map[relationKey]bool) bool {
+	if program == nil {
+		return false
+	}
+	if program.UsesClock() {
+		return true
+	}
+	for _, dep := range program.Dependencies {
+		attr, err := c.calculationPath(object, dep, func(depObject, depKey string) (string, error) {
+			entry, ok := c.programs[relationKey{depObject, depKey}]
+			if !ok {
+				return "", formula.ErrInvalid
+			}
+			return entry.Program.Result, nil
+		})
+		if err != nil || attr.Attribute.Storage != "derived" {
+			continue
+		}
+		key := relationKey{attr.Object, attr.Attribute.Field}
+		if seen[key] {
+			continue
+		}
+		entry, ok := c.programs[key]
+		if !ok {
+			continue
+		}
+		seen[key] = true
+		if computationUsesClock(c, key.object, entry.Program, seen) {
+			return true
+		}
+	}
+	return false
+}
+
 func expandedNodes(n *formula.Instruction, costs map[string]int) int {
 	count := 1 + costs[n.Path]
 	for _, arg := range n.Args {
@@ -260,7 +294,12 @@ func (c *Catalog) compileExpressions() error {
 				return attr.Kind, err
 			}, result.Numerator)
 			if err == nil {
-				currency, err = result.Program.Root.FixedCurrency(func(path string) string { return units[path] })
+				if result.Stored && computationUsesClock(c, object, result.Program, map[relationKey]bool{}) {
+					err = fmt.Errorf("stored calculation cannot depend on the current time")
+				}
+				if err == nil {
+					currency, err = result.Program.Root.FixedCurrency(func(path string) string { return units[path] })
+				}
 				if err == nil && result.SettingKind == FieldFormula {
 					err = checkFormulaTarget(f, c.definitions.FieldTypes[f.Type], result.Program.Result, currency)
 				}

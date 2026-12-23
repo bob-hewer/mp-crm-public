@@ -66,7 +66,20 @@ func TestExpressionFunctionsRequireReadScope(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &catalog) != nil {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	expected := map[string]bool{"SUM": true, "AVG": true, "MIN": true, "MAX": true, "COUNT": true, "COUNT_DISTINCT": true, "COUNTBLANK": true, "ABS": true, "ROUND": true, "IF": true, "SAME_CURRENCY": true}
+	expected := map[string]bool{
+		"DURATION": true, "JOIN": true, "FIRST": true, "LAST": true,
+		"TODAY": true, "NOW": true, "DATE_DIFF": true,
+		"DATE_ADD": true, "DATE_SUBTRACT": true,
+		"ANY": true, "ALL": true, "POWER": true, "MOD": true,
+		"AND": true, "OR": true, "LEFT": true, "RIGHT": true,
+		"SUBSTRING": true, "CONCAT": true, "CONTAINS": true,
+		"REPLACE": true, "TRIM": true, "LENGTH": true,
+		"IS_EMPTY": true, "IS_NULL": true, "NOT": true,
+		"CEIL": true, "FLOOR": true, "ABS": true, "AVG": true,
+		"COUNT": true, "COUNT_DISTINCT": true, "COUNTBLANK": true,
+		"IF": true, "MAX": true, "MIN": true, "ROUND": true,
+		"SAME_CURRENCY": true, "SUM": true,
+	}
 	for _, fn := range catalog.Functions {
 		name, _ := fn["name"].(string)
 		args, _ := fn["arguments"].([]any)
@@ -81,6 +94,20 @@ func TestExpressionFunctionsRequireReadScope(t *testing.T) {
 		if name == "SAME_CURRENCY" && (len(args) != 2 || fn["result"] != "boolean") {
 			t.Fatal(fn)
 		}
+		if name == "FIRST" || name == "LAST" {
+			size++
+			kinds, ok := fn["resultByKind"].(map[string]any)
+			if !ok || len(kinds) != 7 {
+				t.Fatal(fn)
+			}
+		}
+		if name == "DATE_ADD" || name == "DATE_SUBTRACT" {
+			size++
+			kinds, ok := fn["resultByKind"].(map[string]any)
+			if !ok || len(kinds) != 2 || kinds["date"] != "date" || kinds["datetime"] != "datetime" {
+				t.Fatal(fn)
+			}
+		}
 		if name == "MIN" || name == "MAX" {
 			size++
 			kinds, ok := fn["resultByKind"].(map[string]any)
@@ -88,7 +115,7 @@ func TestExpressionFunctionsRequireReadScope(t *testing.T) {
 				t.Fatal(fn)
 			}
 		}
-		if !expected[name] || len(fn) != size || len(args) == 0 || fn["result"] == nil || fn["example"] == nil || fn["empty"] == nil || fn["executors"] == nil {
+		if !expected[name] || len(fn) != size || fn["result"] == nil || fn["example"] == nil || fn["empty"] == nil || fn["executors"] == nil {
 			t.Fatal(fn)
 		}
 		for _, item := range args {

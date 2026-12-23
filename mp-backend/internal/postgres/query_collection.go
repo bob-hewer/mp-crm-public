@@ -279,9 +279,9 @@ func jsonListRows(list queryList) (string, error) {
 		return "", records.ErrInvalid
 	}
 	if list.role != "" {
-		return "SELECT (element->>" + list.role + ")::" + cast + " AS value, ordinal FROM jsonb_array_elements(" + list.sql + ") WITH ORDINALITY AS valueset(element, ordinal)", nil
+		return "SELECT (element->>" + list.role + ")::" + cast + " AS value FROM jsonb_array_elements(" + list.sql + ") AS valueset(element)", nil
 	}
-	return "SELECT element::" + cast + " AS value, ordinal FROM jsonb_array_elements_text(" + list.sql + ") WITH ORDINALITY AS valueset(element, ordinal)", nil
+	return "SELECT element::" + cast + " AS value FROM jsonb_array_elements_text(" + list.sql + ") AS valueset(element)", nil
 }
 
 // A scalar argument belongs to the caller's ordinary expression path.
@@ -377,6 +377,6 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 	}
 	visible := "SELECT o.id," + member + " AS member" + tables + " WHERE " + activeClause(target) + " AND " + scope
 	from, key, value := t.projectedRelationStorage(b, c.args)
-	return "SELECT v.member AS value, v.id AS ordinal FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
+	return "SELECT v.member AS value FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
 		" WHERE e." + key + "=" + list.alias + ".id", nil
 }

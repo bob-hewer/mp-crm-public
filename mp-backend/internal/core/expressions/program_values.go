@@ -3,6 +3,7 @@ package expressions
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -24,12 +25,32 @@ func EvaluateProgram(p *formula.Program, inputs map[string]Value) (Value, error)
 		}
 		return v, nil
 	}
-	return EvaluateProgramWithResolver(p, resolve)
+	return EvaluateProgramAt(p, resolve, time.Now())
 }
 
 // EvaluateProgramWithResolver reads only the inputs the program consumes.
 // The caller must still check access to all dependencies before evaluation.
 func EvaluateProgramWithResolver(p *formula.Program, resolve func(string) (Value, error)) (Value, error) {
+	return EvaluateProgramAt(p, resolve, time.Now())
+}
+
+// EvaluateProgramAt freezes the clock once for TODAY and NOW in this program.
+func EvaluateProgramAt(p *formula.Program, resolve func(string) (Value, error), now time.Time) (Value, error) {
+	now = now.UTC()
+	baseResolve := resolve
+	resolve = func(path string) (Value, error) {
+		switch path {
+		case "$clock.now":
+			return Value{Kind: "datetime", Data: now.Format(time.RFC3339Nano)}, nil
+		case "$clock.today":
+			return Value{Kind: "date", Data: now.Format(time.DateOnly)}, nil
+		default:
+			if baseResolve == nil {
+				return Value{}, records.ErrInvalid
+			}
+			return baseResolve(path)
+		}
+	}
 	scalar := func(n *formula.Instruction) (Value, error) {
 		v, err := evaluateFormula(instructionFormula(n), resolve)
 		if err != nil {

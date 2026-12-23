@@ -209,6 +209,14 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *e
 			failures = []string{logicalFailureSQL(n.Name, values, failures)}
 		case "DURATION":
 			sql = durationCallSQL(values)
+		case "TODAY":
+			sql = "CURRENT_DATE"
+		case "NOW":
+			sql = "(to_char(transaction_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') || 'Z')"
+		case "DATE_DIFF":
+			sql = dateDiffCallSQL(values, kinds)
+		case "DATE_ADD", "DATE_SUBTRACT":
+			sql = dateArithmeticCallSQL(n.Name, values, kinds[0])
 		case "POWER", "MOD":
 			sql = numericCallSQL(n.Name, values)
 		case "CONCAT":
@@ -404,7 +412,7 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expre
 	if filterFailure != "" {
 		value.failure = anyFailure([]string{value.failure, filterFailure})
 	}
-	value.sql = "SELECT " + value.sql + ", " + member + ".id AS ordinal" + tail
+	value.sql = "SELECT " + value.sql + tail
 	value.kind = path.Kind
 	return value, nil
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
@@ -20,9 +21,35 @@ func resolveValue(f *Formula, resolve func(string) (Value, error)) (Value, error
 	return resolve(f.Field)
 }
 
+func parseFormulaTime(kind string, data any) (time.Time, error) {
+	text, ok := data.(string)
+	if !ok {
+		return time.Time{}, records.ErrInvalid
+	}
+	layout := time.RFC3339Nano
+	if kind == "date" {
+		layout = time.DateOnly
+	}
+	return time.Parse(layout, text)
+}
+
 func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error) {
 	if err := ValidateCall(f.Name, f.Args); err != nil {
 		return Value{}, err
+	}
+	if f.Name == "TODAY" || f.Name == "NOW" {
+		key := "$clock.now"
+		if f.Name == "TODAY" {
+			key = "$clock.today"
+		}
+		if resolve == nil {
+			return Value{}, records.ErrInvalid
+		}
+		v, err := resolve(key)
+		if err != nil {
+			return Value{}, err
+		}
+		return v, nil
 	}
 	if f.Name == "AND" || f.Name == "OR" {
 		result := Value{Kind: "boolean"}
@@ -135,12 +162,62 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 		if !ok {
 			return Value{}, records.ErrInvalid
 		}
+		unit = strings.Trim(unit, `"`)
 		factor := map[string]int64{"s": 1, "m": 60, "H": 3600, "D": 86400, "W": 604800}[unit]
 		seconds := n.number.Mul(decimal.NewFromInt(factor))
 		if factor == 0 || seconds.IsNegative() || seconds.GreaterThan(decimal.NewFromInt(315576000)) || !seconds.Equal(seconds.Truncate(0)) {
 			return result, nil
 		}
 		result.Data = seconds.IntPart()
+		return result, nil
+	case "DATE_DIFF":
+		if args[0].Data == nil || args[1].Data == nil {
+			return result, nil
+		}
+		startKind, endKind := kinds[0], kinds[1]
+		start, err := parseFormulaTime(startKind, args[0].Data)
+		if err != nil {
+			return Value{}, err
+		}
+		end, err := parseFormulaTime(endKind, args[1].Data)
+		if err != nil {
+			return Value{}, err
+		}
+		if startKind == "date" && endKind == "date" {
+			result.Data = end.Unix() - start.Unix()
+		} else {
+			result.Data = int64(end.Sub(start) / time.Second)
+		}
+		return result, nil
+	case "DATE_ADD", "DATE_SUBTRACT":
+		if args[0].Data == nil || args[1].Data == nil {
+			return result, nil
+		}
+		duration, err := numberValue(args[1])
+		if err != nil || duration.null {
+			return result, err
+		}
+		if !duration.number.Equal(duration.number.Truncate(0)) {
+			return result, nil
+		}
+		seconds := duration.number.IntPart()
+		if f.Name == "DATE_SUBTRACT" {
+			seconds = -seconds
+		}
+		value, err := parseFormulaTime(kinds[0], args[0].Data)
+		if err != nil {
+			return Value{}, err
+		}
+		if kinds[0] == "date" {
+			if seconds%86400 != 0 {
+				return result, nil
+			}
+			value = value.AddDate(0, 0, int(seconds/86400))
+			result.Data = value.Format(time.DateOnly)
+		} else {
+			value = value.Add(time.Duration(seconds) * time.Second)
+			result.Data = value.UTC().Format(time.RFC3339Nano)
+		}
 		return result, nil
 	case "JOIN", "FIRST", "LAST":
 		var items []any

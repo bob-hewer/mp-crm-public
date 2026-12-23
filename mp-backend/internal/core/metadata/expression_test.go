@@ -83,6 +83,25 @@ func TestExpressionProgramsPublishedWithMetadata(t *testing.T) {
 	}
 }
 
+func TestStoredCurrentTimeDependencies(t *testing.T) {
+	load := func(source string) (*Catalog, error) {
+		return Load(resources.Factory(), sourceFiles(map[string]string{
+			"definition/objects/Item.json": source,
+		}))
+	}
+	for _, source := range []string{
+		`{"fields":{"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"NOW()"}}}}}`,
+		`{"fields":{"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{today}"}}}}}`,
+	} {
+		if _, err := load(source); err == nil {
+			t.Errorf("stored clock dependency accepted: %s", source)
+		}
+	}
+	if c, err := load(`{"fields":{"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"live":{"type":"expression","settings":{"expressionTemplate":{"source":"{today}"}}}}}`); err != nil || c == nil {
+		t.Errorf("virtual clock dependency rejected: %v", err)
+	}
+}
+
 func TestComputedFieldBindings(t *testing.T) {
 	const doc = `{"fields":{
 	  "qty":{"type":"integer"},

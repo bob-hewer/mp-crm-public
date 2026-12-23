@@ -91,7 +91,7 @@ func formulaDepth(f *Formula) int {
 
 func (p *formulaParser) advance() {
 	p.rest = strings.TrimLeft(p.rest, " \r\n\t")
-	if p.textBlock && strings.HasPrefix(p.rest, `"`) {
+	if (p.textBlock || p.editor) && strings.HasPrefix(p.rest, `"`) {
 		p.token = p.rest[:quotedEnd(p.rest)]
 	} else {
 		p.token = formulaToken.FindString(p.rest)
@@ -182,6 +182,13 @@ func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 	if p.token == "(" {
 		call := &Formula{Op: "call", location: loc, Name: strings.ToUpper(token)}
 		p.advance()
+		if p.token == ")" {
+			p.advance()
+			if err := ValidateCall(call.Name, call.Args); err != nil {
+				return nil, loc.issue("call", err)
+			}
+			return call, nil
+		}
 		for {
 			arg, err := p.parse(0, depth+1)
 			if err != nil {
@@ -207,10 +214,12 @@ func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 		return nil, ErrInvalid
 	}
 	// Tags are consumed as a single token, so a tag cannot name a function.
-	if p.textBlock && strings.HasPrefix(token, `"`) {
-		var value string
-		if json.Unmarshal([]byte(token), &value) != nil || strings.ContainsRune(value, 0) {
-			return nil, loc.issue("token", ErrInvalid)
+	if strings.HasPrefix(token, `"`) {
+		value := token
+		if p.textBlock {
+			if json.Unmarshal([]byte(token), &value) != nil || strings.ContainsRune(value, 0) {
+				return nil, loc.issue("token", ErrInvalid)
+			}
 		}
 		return &Formula{Op: "text", location: loc, Text: value}, nil
 	}

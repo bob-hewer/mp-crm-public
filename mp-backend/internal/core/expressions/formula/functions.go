@@ -111,11 +111,30 @@ func functionCatalog() []Function {
 	join := unary("JOIN", "JOIN(items.name, separator)", "text", arrays)
 	join.Empty = "empty"
 	join.Arguments = append(join.Arguments, Argument{Name: "separator", HintKey: "expression.JOIN.separator", Kinds: textKinds, Required: true})
-	duration := unary("DURATION", "DURATION(14, \"D\")", "integer", numbers)
+	duration := unary("DURATION", "DURATION(14, unit)", "integer", numbers)
 	duration.Arguments[0].Name = "number"
+	duration.Arguments[0].HintKey = "expression.DURATION.number"
 	duration.Arguments = append(duration.Arguments, Argument{Name: "unit", HintKey: "expression.DURATION.unit", Kinds: textKinds, Required: true})
+	today := Function{Name: "TODAY", Arguments: []Argument{}, Result: "date", Example: "TODAY()", Empty: "null", Executors: []string{"go", "sql"}}
+	now := Function{Name: "NOW", Arguments: []Argument{}, Result: "datetime", Example: "NOW()", Empty: "null", Executors: []string{"go", "sql"}}
+	dateDiff := unary("DATE_DIFF", "DATE_DIFF(factStart, factEnd)", "integer", []string{"date", "datetime"})
+	dateDiff.Arguments[0].Name = "start"
+	dateDiff.Arguments[0].HintKey = "expression.DATE_DIFF.start"
+	dateDiff.Arguments = append(dateDiff.Arguments, Argument{Name: "end", HintKey: "expression.DATE_DIFF.end", Kinds: []string{"date", "datetime"}, Required: true})
+	dateArithmetic := func(name, example string) Function {
+		fn := unary(name, example, "date", []string{"date", "datetime"})
+		fn.ResultByKind = map[string]string{"date": "date", "datetime": "datetime"}
+		fn.Arguments[0].Name = "date"
+		fn.Arguments[0].HintKey = "expression." + name + ".date"
+		fn.Arguments = append(fn.Arguments, Argument{Name: "duration", HintKey: "expression." + name + ".duration", Kinds: []string{"integer"}, Required: true})
+		return fn
+	}
 	return []Function{
 		duration,
+		today, now,
+		dateDiff,
+		dateArithmetic("DATE_ADD", "DATE_ADD(createdAt, DURATION(3, unit))"),
+		dateArithmetic("DATE_SUBTRACT", "DATE_SUBTRACT(TODAY(), DURATION(7, unit))"),
 		join, first, last,
 		unary("ANY", "ANY(items.active)", "boolean", []string{"boolean[]"}),
 		unary("ALL", "ALL(items.active)", "boolean", []string{"boolean[]"}),
@@ -213,6 +232,12 @@ func invalidArgument(fn Function, kinds []string) int {
 			return i
 		}
 	}
+	if fn.Name == "DATE_DIFF" && len(kinds) == 2 &&
+		!(kinds[0] == "date" || kinds[0] == "datetime") ||
+		fn.Name == "DATE_DIFF" && len(kinds) == 2 &&
+			!(kinds[1] == "date" || kinds[1] == "datetime") {
+		return 0
+	}
 	if fn.Name == "IF" && kinds[1] != kinds[2] && !(NumericKind(kinds[1]) && NumericKind(kinds[2])) {
 		return 2
 	}
@@ -231,6 +256,9 @@ func CallResult(name string, kinds []string) (string, error) {
 }
 
 func callResult(fn Function, kinds []string) string {
+	if len(kinds) == 0 {
+		return fn.Result
+	}
 	i := max(1, fn.ResultArgument) - 1
 	if result := fn.ResultByKind[kinds[i]]; result != "" {
 		return result

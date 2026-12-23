@@ -3,10 +3,50 @@ package expressions
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/records"
 )
+
+func TestDateFormulaFunctions(t *testing.T) {
+	fields := map[string]Value{
+		"day":      {Kind: "date", Data: "2026-03-08"},
+		"endDay":   {Kind: "date", Data: "2026-03-10"},
+		"instant":  {Kind: "datetime", Data: "2026-03-08T10:30:00Z"},
+		"duration": {Kind: "integer", Data: int64(86400)},
+	}
+	now := time.Date(2026, 3, 8, 7, 30, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		source string
+		kind   string
+		want   any
+	}{
+		{"TODAY()", "date", "2026-03-08"},
+		{"NOW()", "datetime", "2026-03-08T07:30:00Z"},
+		{`DURATION(14, "D")`, "integer", int64(1209600)},
+		{"DATE_DIFF({day}, {endDay})", "integer", int64(172800)},
+		{"DATE_ADD({day}, {duration})", "date", "2026-03-09"},
+		{"DATE_SUBTRACT({day}, {duration})", "date", "2026-03-07"},
+		{"DATE_ADD({instant}, DURATION(1, \"H\"))", "datetime", "2026-03-08T11:30:00Z"},
+	} {
+		p, err := formula.Compile(tc.source, func(key string) (string, error) { return fields[key].Kind, nil })
+		if err != nil {
+			t.Fatalf("%s: %v", tc.source, err)
+		}
+		resolve := func(key string) (Value, error) {
+			v, ok := fields[key]
+			if !ok {
+				return Value{}, records.ErrInvalid
+			}
+			return v, nil
+		}
+		got, err := EvaluateProgramAt(p, resolve, now)
+		if err != nil || got.Kind != tc.kind || got.Data != tc.want {
+			t.Errorf("%s: got %+v %v, want %s %v", tc.source, got, err, tc.kind, tc.want)
+		}
+	}
+}
 
 func TestEvaluateProgram(t *testing.T) {
 	fields := map[string]Value{

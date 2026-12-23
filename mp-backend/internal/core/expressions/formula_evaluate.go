@@ -2,6 +2,7 @@ package expressions
 
 import (
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -57,6 +58,25 @@ func compareKind(kind string) string {
 }
 
 func (env Environment) evaluateFormulaCondition(condition *Node, resolve func(string) (Value, error)) (Truth, error) {
+	if resolve != nil {
+		base := resolve
+		resolve = func(path string) (Value, error) {
+			switch path {
+			case "$clock.now":
+				if env.Now.IsZero() {
+					return Value{}, records.ErrInvalid
+				}
+				return Value{Kind: "datetime", Data: env.Now.UTC().Format(time.RFC3339Nano)}, nil
+			case "$clock.today":
+				if env.Now.IsZero() {
+					return Value{}, records.ErrInvalid
+				}
+				return Value{Kind: "date", Data: env.Now.UTC().Format(time.DateOnly)}, nil
+			default:
+				return base(path)
+			}
+		}
+	}
 	left, right := condition.Operands()
 	a, err := evaluateFormula(left, resolve)
 	if err != nil {

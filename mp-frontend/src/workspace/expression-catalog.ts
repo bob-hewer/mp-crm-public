@@ -32,7 +32,7 @@ const categories = {
   formulaStrings: ['CONCAT', 'CONTAINS', 'TRIM', 'REPLACE', 'LEFT', 'RIGHT', 'LENGTH', 'SUBSTRING'],
   formulaMath: ['ABS', 'CEIL', 'FLOOR', 'ROUND', 'POWER', 'MOD'],
   formulaLogic: ['IF', 'AND', 'OR', 'NOT', 'IS_NULL', 'IS_EMPTY'],
-  formulaDateTime: ['DURATION'],
+  formulaDateTime: ['DURATION', 'TODAY', 'NOW', 'DATE_DIFF', 'DATE_ADD', 'DATE_SUBTRACT'],
   formulaFinance: ['SAME_CURRENCY'],
 } as const
 

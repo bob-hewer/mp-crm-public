@@ -5,7 +5,7 @@ import "testing"
 func TestFunctionHintsMatchValidation(t *testing.T) {
 	seen := map[string]bool{}
 	for _, fn := range Functions() {
-		if seen[fn.Name] || len(fn.Arguments) == 0 || fn.Example == "" {
+		if seen[fn.Name] || fn.Example == "" {
 			t.Fatal(fn)
 		}
 		seen[fn.Name] = true
@@ -61,9 +61,38 @@ func TestFunctionHintsMatchValidation(t *testing.T) {
 		{"NOT", []string{"text"}, false},
 		{"CEIL", []string{"decimal"}, true},
 		{"FLOOR", []string{"integer"}, true},
+		{"MIN", []string{"datetime[]"}, true},
+		{"MAX", []string{"date[]"}, true},
+		{"FIRST", []string{"datetime[]"}, true},
+		{"LAST", []string{"date[]"}, true},
+		{"TODAY", []string{}, true},
+		{"NOW", []string{}, true},
+		{"DURATION", []string{"integer", "text"}, true},
+		{"DURATION", []string{"decimal", "text"}, true},
+		{"DATE_DIFF", []string{"date", "date"}, true},
+		{"DATE_DIFF", []string{"datetime", "datetime"}, true},
+		{"DATE_DIFF", []string{"date", "datetime"}, true},
+		{"DATE_DIFF", []string{"datetime", "date"}, true},
+		{"DATE_ADD", []string{"date", "integer"}, true},
+		{"DATE_ADD", []string{"datetime", "integer"}, true},
+		{"DATE_SUBTRACT", []string{"date", "integer"}, true},
+		{"DATE_SUBTRACT", []string{"datetime", "integer"}, true},
 	} {
 		if (ValidateArguments(tc.name, tc.kinds) == nil) != tc.ok {
 			t.Error(tc)
+		}
+	}
+	for _, tc := range []struct {
+		name, kinds, want string
+	}{
+		{"MIN", "datetime[]", "datetime"},
+		{"MAX", "date[]", "date"},
+		{"FIRST", "datetime[]", "datetime"},
+		{"LAST", "date[]", "date"},
+	} {
+		got, err := CallResult(tc.name, []string{tc.kinds})
+		if err != nil || got != tc.want {
+			t.Errorf("%s(%s): got %q, %v, want %q", tc.name, tc.kinds, got, err, tc.want)
 		}
 	}
 }

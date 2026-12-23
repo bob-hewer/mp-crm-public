@@ -76,6 +76,14 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 		out.sql = logicalCallSQL(f.Name, values)
 	case "DURATION":
 		out.sql = durationCallSQL(values)
+	case "TODAY":
+		out.sql = "CURRENT_DATE::text"
+	case "NOW":
+		out.sql = "(to_char(transaction_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') || 'Z')"
+	case "DATE_DIFF":
+		out.sql = dateDiffCallSQL(values, kinds)
+	case "DATE_ADD", "DATE_SUBTRACT":
+		out.sql = dateArithmeticCallSQL(f.Name, values, kinds[0])
 	case "POWER", "MOD":
 		out.sql = numericCallSQL(f.Name, values)
 	case "CONCAT":
@@ -236,9 +244,10 @@ func numericCallSQL(name string, values []string) string {
 	return "(CASE WHEN " + a + " IS NULL OR " + b + " IS NULL OR " + b + " < 0 OR " + b + " > 100 OR " + b + " <> trunc(" + b + ") THEN NULL ELSE power(" + a + "," + exponent + ") END)"
 }
 
-// Collection producers supply a stable ordinal. Keep ordering inside the aggregate.
+// Collection producers expose one value column; FIRST/LAST/JOIN derive an ordinal
+// only in the ordered aggregate, outside ordinary scalar subqueries.
 func orderedArraySQL(name, rows, kind string, values []string) string {
-	source := " FROM (" + rows + ") AS inputs(value, ordinal)"
+	source := " FROM (" + rows + ") WITH ORDINALITY AS inputs(value, ordinal)"
 	if name == "FIRST" || name == "LAST" {
 		order := "ASC"
 		if name == "LAST" {
