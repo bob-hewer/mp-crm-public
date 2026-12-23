@@ -14,6 +14,7 @@ const source = {
 const candidate = { version: '0.1.0-alpha.4', id: 'new' };
 const alpha5 = { version: '0.1.0-alpha.5', id: 'access' };
 const alpha6 = { version: '0.1.0-alpha.6', id: 'latest' };
+const alpha7 = { version: '0.1.0-alpha.7', id: 'formula' };
 const directoryCompose = readFileSync(
   new URL('../../deploy/go-production/compose.yaml', import.meta.url),
   'utf8',
@@ -185,7 +186,7 @@ function fixture(
   let pulled;
   let initial = true;
   let dumps = 0;
-  let migrated = previous === alpha5;
+  let migrated = previous === alpha5 || previous === alpha6;
   let applied = false;
   function selected() {
     const settings = readFileSync(join(directory, '.env'), 'utf8');
@@ -218,7 +219,7 @@ function fixture(
       if (command === 'version') return 'mpcrm version ' + active.version;
       if (
         command === 'migrate' &&
-        [alpha5, alpha6].includes(active) &&
+        [alpha5, alpha6, alpha7].includes(active) &&
         !migrated
       )
         return 'required';
@@ -260,7 +261,10 @@ function fixture(
           return;
         case 'up':
           initial = false;
-          if ([alpha5, alpha6].includes(pulled) && !args.includes('server')) {
+          if (
+            [alpha5, alpha6, alpha7].includes(pulled) &&
+            !args.includes('server')
+          ) {
             applied = !migrated;
             migrated = true;
           }
@@ -306,6 +310,10 @@ for (const [previous, next] of [
   [source, alpha6],
   [candidate, alpha6],
   [alpha5, alpha6],
+  [source, alpha7],
+  [candidate, alpha7],
+  [alpha5, alpha7],
+  [alpha6, alpha7],
 ]) {
   test(
     next.version +
@@ -325,7 +333,8 @@ for (const [previous, next] of [
       });
       const { sourceSchemaDigest, schemaDigest } = result.verification;
       assert.match(sourceSchemaDigest, /^sha256:[a-f0-9]{64}$/);
-      if (previous === alpha5) assert.equal(sourceSchemaDigest, schemaDigest);
+      if (previous === alpha5 || previous === alpha6)
+        assert.equal(sourceSchemaDigest, schemaDigest);
       else assert.notEqual(sourceSchemaDigest, schemaDigest);
       assert.deepEqual(actions, [
         ['setup', previous.id],
@@ -346,6 +355,13 @@ for (const [previous, next] of [
     },
   );
 }
+
+test('alpha.7 rejects an unsafe update from alpha.6 without a recoverable backup', async (t) => {
+  const failure = fixture(t, alpha6, alpha7);
+  failure.instance.backup = () => assert.fail('restore failed');
+  await assert.rejects(failure.run, /restore failed/);
+  assert.ok(!failure.actions.some(([action]) => action === 'pull'));
+});
 
 test('alpha.6 rejects an unsafe update from alpha.5 even without a schema migration', async (t) => {
   const failure = fixture(t, alpha5, alpha6);

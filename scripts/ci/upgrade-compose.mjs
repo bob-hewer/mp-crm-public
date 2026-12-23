@@ -11,6 +11,7 @@ const taggedAnchor = '${MP_CRM_IMAGE_REPOSITORY}:${MP_CRM_IMAGE_TAG}';
 const services = ['server', 'install', 'proxy'];
 const pinned = '0.1.0-alpha.3';
 const dataLayout = '0.1.0-alpha.5';
+const migrationSources = new Set([pinned, '0.1.0-alpha.4']);
 
 // Do not regenerate the old installation from the candidate's templates.
 // All other lines, including any operator-specific settings, stay in place.
@@ -288,9 +289,7 @@ export async function exerciseTransition(
 ) {
   const directories = source.version === dataLayout;
   const forwardOnly = route.rollback === null;
-  // Only alpha.3 and alpha.4 still need the access and records migration.
-  // The alpha.5 archive already has that schema but needs a backup for recovery.
-  const migrating = forwardOnly && !directories;
+  const migrating = forwardOnly && migrationSources.has(source.version);
   const { compose, cli, verifyData, start } = instance;
   const file = join(directory, 'compose.yaml');
   const environment = join(directory, '.env');

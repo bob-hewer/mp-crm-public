@@ -92,6 +92,58 @@ func TestComputedGraphLifecycle(t *testing.T) {
 	check("Customer", a.ID, map[string]any{"total": "0"})
 }
 
+func TestStoredJoinExpressionProjectsInLiveCard(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Contact.json": {Data: []byte(`{"fields":{
+ "artists":{"type":"relation_many"},
+ "artistNames":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"JOIN({artists.name}, \", \")"}}},
+ "liveArtistNames":{"type":"expression","settings":{"expressionTemplate":{"source":"JOIN({artists.name}, \", \")"}}},
+ "firstArtistName":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"FIRST({artists.name})"}}},
+ "lastArtistName":{"type":"expression","settings":{"expressionTemplate":{"source":"LAST({artists.name})"}}},
+ "firstArtistCreatedAt":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"MIN({artists.createdAt})"}}}
+ },"relations":{"artists":{"targets":["Artist"],"inverseOf":"contacts"}}}`)},
+		"definition/objects/Artist.json": {Data: []byte(`{"fields":{"contacts":{"type":"relation_many"}},"relations":{"contacts":{"targets":["Contact"]}}}`)},
+	})
+	contact, err := repo.Create(ctx, p, "Contact", records.Change{Values: map[string]any{"name": "Contact"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	artists := make([]records.Row, 0, 2)
+	for _, name := range []string{"A", "B"} {
+		artist, err := repo.Create(ctx, p, "Artist", records.Change{Values: map[string]any{
+			"name": name, "contacts": []any{map[string]any{"id": contact.ID}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		artists = append(artists, artist)
+	}
+	first := artists[0].Values["createdAt"].(string)
+	if artists[1].Values["createdAt"].(string) < first {
+		first = artists[1].Values["createdAt"].(string)
+	}
+	contact, err = repo.Get(ctx, p, "Contact", contact.ID)
+	if err != nil || contact.Values["artistNames"] != "A, B" && contact.Values["artistNames"] != "B, A" ||
+		contact.Values["liveArtistNames"] != contact.Values["artistNames"] ||
+		(contact.Values["firstArtistName"] != "A" && contact.Values["firstArtistName"] != "B") ||
+		(contact.Values["lastArtistName"] != "A" && contact.Values["lastArtistName"] != "B") ||
+		contact.Values["firstArtistCreatedAt"] != first {
+		t.Fatalf("stored collection formulas: %#v, %v", contact.Values, err)
+	}
+	state, err := repo.LiveState(ctx, p, records.Subscription{Object: "Contact", ID: contact.ID,
+		Query: &records.Query{Fields: []string{"name", "artists", "artistNames", "liveArtistNames", "firstArtistName", "lastArtistName", "firstArtistCreatedAt"}}}, "", nil)
+	if err != nil || state.Page == nil || len(state.Page.Items) != 1 {
+		t.Fatalf("live card projection: %#v, %v", state.Page, err)
+	}
+	values := state.Page.Items[0].Values
+	if values["artistNames"] != contact.Values["artistNames"] || values["liveArtistNames"] != contact.Values["liveArtistNames"] ||
+		values["firstArtistName"] != contact.Values["firstArtistName"] || values["lastArtistName"] != contact.Values["lastArtistName"] ||
+		values["firstArtistCreatedAt"] != first {
+		t.Fatalf("live card formulas: %#v", values)
+	}
+}
+
 func TestStoredLookupTwoHopCapture(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{

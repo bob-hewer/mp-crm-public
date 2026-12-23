@@ -364,7 +364,7 @@ test('transfer package keeps exact values, matches existing records and maps ext
   expect(applied).toBe(1)
 })
 
-test('resumes a background publication after reload and opens the object only after the job succeeds', async ({ page }) => {
+test('resumes background publication after reload and refreshes the editor when it succeeds', async ({ page }) => {
   const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
     { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
   ] }]
@@ -411,6 +411,7 @@ test('resumes a background publication after reload and opens the object only af
   const editor = page.locator('[data-field-type=formulaEditor]')
   await expect(editor.getByRole('button', { name: 'Expression mode' })).toHaveAttribute('aria-pressed', 'true')
   const insert = editor.getByRole('button', { name: 'Insert field or function' })
+  await expect(insert).toBeEnabled()
   await insert.click()
   await page.getByRole('menuitem', { name: 'Formula' }).hover()
   await page.getByRole('menuitem', { name: 'Math' }).hover()
@@ -422,16 +423,18 @@ test('resumes a background publication after reload and opens the object only af
   await expect(editor.locator('textarea.inputarea')).toHaveValue('ABS({amount})')
   await expect(page.getByRole('combobox', { name: 'Available field' })).toHaveCount(0)
   await page.getByRole('switch', { name: 'Store result' }).click()
-  await page.getByRole('switch', { name: 'Prepare in background' }).click()
-  await page.getByRole('dialog', { name: 'Add field' }).getByRole('button', { name: 'Apply changes' }).click()
-  await expect(page.getByText('Running · Processed 256')).toBeVisible()
+  await page.getByRole('dialog', { name: 'Add field' }).getByRole('button', { name: 'Update all' }).click()
+  await expect(page.getByText('Updating in the background. The existing schema stays active until completion.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open published object' })).toHaveCount(0)
+  await expect(page.getByText(id, { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Fields', exact: true })).toBeVisible()
   await page.reload()
-  await expect(page.getByText('Running · Processed 256')).toBeVisible()
+  await expect(page.getByText('Updating in the background. The existing schema stays active until completion.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open published object' })).toHaveCount(0)
   complete = true
-  await expect(page.getByText('Succeeded · Processed 300')).toBeVisible()
-  await page.getByRole('button', { name: 'Open published object' }).click()
+  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
   await expect(page).toHaveURL('/crm/settings/Deal')
+  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
   await expect(page.getByRole('tab', { name: 'Fields', exact: true, selected: true })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'Price', exact: true })).toBeVisible()
   expect(submissions).toBe(1)

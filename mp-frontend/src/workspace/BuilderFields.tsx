@@ -13,7 +13,7 @@ import { BuilderParameters, commonSettings, FieldBasics, type FieldParameters } 
 import { BuilderFieldPreview } from './BuilderFieldPreview'
 import { TaskFieldScope } from './TaskFieldScope'
 import {
-  destinations, generated, setting, taskScopeProblem, withSetting,
+  computed, destinations, generated, setting, taskScopeProblem, withSetting,
   type DraftField, type Manager, type ObjectSummary,
 } from './builder-model'
 import { useLabels } from './runtime'
@@ -92,7 +92,7 @@ export function DraftRequired({ dark, field, conditions, update }: {
 }
 
 export function FieldEditor({ dark, csrfToken, initial, types, object, objects, catalogs, fieldTypes,
-  drafts, local, backgroundControl, allowPipeline, problem, conditions, apply, close, title }: {
+  drafts, local, prepareBackground, canUpdateAll, allowPipeline, problem, conditions, apply, close, title }: {
   dark: boolean
   csrfToken: string
   initial: DraftField
@@ -104,7 +104,8 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   drafts?: DraftField[]
   local: string[]
   catalogs: Manager['optionCatalogs']
-  backgroundControl?: ReactNode
+  prepareBackground?: () => void
+  canUpdateAll?: (field: DraftField, changed?: CatalogOption[]) => boolean
   allowPipeline: boolean
   problem: (field: DraftField) => string | undefined
   conditions: Map<string, string>
@@ -130,7 +131,19 @@ export function FieldEditor({ dark, csrfToken, initial, types, object, objects, 
   const optionValues = options ? entries.map(item => ({ ...item, label: optionLabel(item, i18n.locale) })) : undefined
   const descriptor = fieldTypes.find(type => type.key === field.type)
   const summary = { key: field.key, open: true, properties: descriptor?.properties }
-  const parameters: FieldParameters = { dark, csrfToken, type: field.type, field: summary, optionValues, settings: field.settings, backgroundControl,
+  const calculationSetting = field.type === 'expression' ? 'expressionTemplate' : 'calculation'
+  const updateAllChanged = computed.has(field.type) && field.settings.materialized === true &&
+    (initial.type !== field.type || initial.settings.materialized !== true ||
+      JSON.stringify(field.settings[calculationSetting]) !== JSON.stringify(initial.settings[calculationSetting]))
+  const updateAllAllowed = updateAllChanged && !blocked && !scopeIssue && !issue &&
+    canUpdateAll?.(field, changed) === true
+  const parameters: FieldParameters = { dark, csrfToken, type: field.type, field: summary, optionValues, settings: field.settings,
+    updateAll: computed.has(field.type) ? { disabled: !updateAllAllowed, onClick: () => {
+      check(true)
+      if (!updateAllAllowed) return
+      prepareBackground?.()
+      apply(field, changed)
+    } } : undefined,
     update: settings => update({ settings }), object, objects, fieldTypes, drafts, local, creating: true,
     stage: field.pipeline, required: field.required || !!field.when }
   const catalog = catalogs[field.catalog]

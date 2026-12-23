@@ -12,6 +12,7 @@ const v3 = '0.1.0-alpha.3';
 const v4 = '0.1.0-alpha.4';
 const v5 = '0.1.0-alpha.5';
 const v6 = '0.1.0-alpha.6';
+const v7 = '0.1.0-alpha.7';
 const catalog = (transitions, floor = v3) => ({
   format: 1,
   rollback_floor: floor,
@@ -96,7 +97,7 @@ test('alpha.5 qualifies both source archives and publishes a forward-only recove
 });
 
 test('alpha.6 qualifies all sources and requires recovery even without a new schema migration', () => {
-  const current = releaseCatalog();
+  const current = catalog(releaseCatalog().transitions.slice(0, 3));
   assert.deepEqual(composeTransitions(v6, current), [
     { source: v3, forward: v4, rollback: v3 },
     { source: v3, forward: v5, rollback: null },
@@ -128,6 +129,47 @@ test('alpha.6 qualifies all sources and requires recovery even without a new sch
   current.transitions[2].reverse = { migrations: [] };
   assert.throws(
     () => composeTransitions(v6, current),
+    /Unsupported Compose transition/,
+  );
+});
+
+test('alpha.7 qualifies all sources and requires recovery without a new schema migration', () => {
+  const current = releaseCatalog();
+  assert.deepEqual(composeTransitions(v7, current), [
+    { source: v3, forward: v4, rollback: v3 },
+    { source: v3, forward: v5, rollback: null },
+    { source: v4, forward: v5, rollback: null },
+    { source: v3, forward: v6, rollback: null },
+    { source: v4, forward: v6, rollback: null },
+    { source: v5, forward: v6, rollback: null },
+    { source: v3, forward: v7, rollback: null },
+    { source: v4, forward: v7, rollback: null },
+    { source: v5, forward: v7, rollback: null },
+    { source: v6, forward: v7, rollback: null },
+  ]);
+  const { transitions } = releaseCompatibility(v7, JSON.stringify(current));
+  assert.deepEqual(transitions[3], {
+    from: v6,
+    to: v7,
+    rollback: false,
+    forward: {
+      migrations: [],
+      backupRequired: true,
+      recovery: 'restore-backup-and-file-stores',
+    },
+  });
+  for (const change of [
+    { migrations: ['alpha5-access-and-records'] },
+    { backupRequired: false },
+    { recovery: 'change-image' },
+  ]) {
+    const invalid = structuredClone(current);
+    Object.assign(invalid.transitions[3].forward, change);
+    assert.throws(() => composeTransitions(v7, invalid), /Unexpected forward/);
+  }
+  current.transitions[3].reverse = { migrations: [] };
+  assert.throws(
+    () => composeTransitions(v7, current),
     /Unsupported Compose transition/,
   );
 });

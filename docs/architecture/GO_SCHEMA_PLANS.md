@@ -8,11 +8,13 @@ Send the normal `POST /api/web/admin/metadata` body with `"background": true`. T
 
 A valid request returns **202 Accepted**, the owner's job summary with `kind: "schema_plan"`, and a `Location` header such as `/api/web/jobs/70fad42a-b587-4e88-9baa-690c79cc6407`. Save that URL. An identical submission by the same owner while the job remains active returns the existing job. Poll `GET` on that URL with the owner's session.
 
+In the field manager, **Update all** saves an edited stored calculation and submits that change through this same background plan. The action is available when the edited formula or storage setting qualifies for a rebuild; ordinary field saves retain their existing publication behavior. The editor stays open while the job runs; it shows a non-blocking status, then refreshes automatically on success. It does not show a separate job or publication page or require an acknowledgement. A failed or canceled job is reported in the editor, and the draft is not silently republished synchronously.
+
 | State | Client action |
 | --- | --- |
-| `queued`, `running` | Show the change as pending. The previous revision and values still apply. The job can return to the queue after each checkpoint. |
-| `succeeded` | Reload `GET /api/web/admin/metadata` for the active revision. Refresh record schemas and values. |
-| `failed`, `canceled` | This job published nothing. Reload the current revision and review a new submission. Another save may have won the race. |
+| `queued`, `running` | Show a non-blocking pending status in the editor. The previous revision and values still apply. The job can return to the queue after each checkpoint. |
+| `succeeded` | Reload `GET /api/web/admin/metadata` for the active revision and refresh record schemas and values automatically. |
+| `failed`, `canceled` | Report the outcome in the editor without automatically falling back to synchronous publication. This job published nothing. Review the current revision before retrying; another save may have won the race. |
 
 `processed` counts rows visited per affected calculation, including repeated passes. It is not a percentage. A job that builds only indexes can finish with zero rows counted. `lastError` contains the dispatcher's safe failure code. The owner endpoint exposes neither source documents nor a result page.
 

@@ -247,7 +247,8 @@ func numericCallSQL(name string, values []string) string {
 // Collection producers expose one value column; FIRST/LAST/JOIN derive an ordinal
 // only in the ordered aggregate, outside ordinary scalar subqueries.
 func orderedArraySQL(name, rows, kind string, values []string) string {
-	source := " FROM (" + rows + ") WITH ORDINALITY AS inputs(value, ordinal)"
+	// WITH ORDINALITY applies to set-returning functions, not SELECT subqueries.
+	source := " FROM (SELECT value,row_number() OVER () AS ordinal FROM (" + rows + ") AS collection_rows(value)) AS inputs"
 	if name == "FIRST" || name == "LAST" {
 		order := "ASC"
 		if name == "LAST" {

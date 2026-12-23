@@ -135,6 +135,7 @@ export function composeTransitions(version, catalog) {
     '0.1.0-alpha.4',
     '0.1.0-alpha.5',
     '0.1.0-alpha.6',
+    '0.1.0-alpha.7',
   ];
   const [edge, ...upgrades] = catalog.transitions;
   if (
