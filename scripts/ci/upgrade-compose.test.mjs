@@ -15,6 +15,7 @@ const candidate = { version: '0.1.0-alpha.4', id: 'new' };
 const alpha5 = { version: '0.1.0-alpha.5', id: 'access' };
 const alpha6 = { version: '0.1.0-alpha.6', id: 'latest' };
 const alpha7 = { version: '0.1.0-alpha.7', id: 'formula' };
+const directoryLayoutVersions = [alpha5, alpha6, alpha7];
 const directoryCompose = readFileSync(
   new URL('../../deploy/go-production/compose.yaml', import.meta.url),
   'utf8',
@@ -111,6 +112,16 @@ test('alpha.5 retains the directory mounts and updates all four application serv
   assert.throws(() => upgradeFiles(directoryCompose, env, alpha5));
 });
 
+test('alpha.6 retains direct image references and updates all four application services together', () => {
+  const initial = taggedEnv.replace(candidate.version, alpha6.version);
+  const files = upgradeFiles(directoryCompose, initial, alpha6);
+  assert.equal(files.compose, directoryCompose);
+  assert.equal(
+    files.env(alpha7.version, local),
+    initial.replace(alpha6.version, alpha7.version),
+  );
+});
+
 const migratedSchema = `CREATE TABLE mpcrm_records.transfer_history (
     id uuid NOT NULL
 );
@@ -170,16 +181,17 @@ function fixture(
   const directory = mkdtempSync(join(tmpdir(), 'mp-crm-transition-test-'));
   t.after(() => rmSync(directory, { force: true, recursive: true }));
   const tagged = previous !== source;
+  const directories = directoryLayoutVersions.includes(previous);
   writeFileSync(
     join(directory, 'compose.yaml'),
-    previous === alpha5 ? directoryCompose : tagged ? taggedCompose : compose,
+    directories ? directoryCompose : tagged ? taggedCompose : compose,
   );
   writeFileSync(
     join(directory, '.env'),
     tagged ? taggedEnv.replace(candidate.version, previous.version) : env,
   );
   const names = ['server', 'proxy', 'install'];
-  if (previous === alpha5) names.push('prepare');
+  if (directories) names.push('prepare');
   const services = {};
   const actions = [];
   let active;
