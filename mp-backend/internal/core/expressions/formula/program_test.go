@@ -32,12 +32,13 @@ func TestClockDependency(t *testing.T) {
 }
 
 func TestCompileEditorSource(t *testing.T) {
-	kinds := map[string]string{"qty": "integer", "price": "decimal", "name": "text", "deals.price": "decimal[]", "$source.limit": "decimal"}
+	kinds := map[string]string{"qty": "integer", "price": "decimal", "name": "text", "names": "text[]", "deals.price": "decimal[]", "$source.limit": "decimal"}
 	for _, tc := range []struct{ source, op, result, paths string }{
 		{"{qty} * {price}", "*", "decimal", "qty,price"},
 		{"{{{qty} * {price}}}", "*", "decimal", "qty,price"},
 		{"{{ {qty} }}", "field", "integer", "qty"},
 		{"{{ SUM({deals.price}) }}", "call", "decimal", "deals.price"},
+		{`JOIN({names}, ", ")`, "call", "text", "names"},
 		{"{name} — {{ ROUND({price} * {qty}, 2) }} / {name}", "template", "text", "name,price,qty"},
 		{"{name} - {qty}", "template", "text", "name,qty"},
 		{"{{1}}{{2}}", "template", "text", ""},
@@ -61,7 +62,14 @@ func TestCompileEditorSource(t *testing.T) {
 			}
 		}
 	}
-	p, err := Compile("Итого {{ {qty} * {price} }}", func(path string) (string, error) { return kinds[path], nil })
+	p, err := Compile(`JOIN({names}, ", ")`, func(path string) (string, error) { return kinds[path], nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Root.Args[1]; got.Op != "text" || got.Value != ", " {
+		t.Fatalf("quoted separator: %+v", got)
+	}
+	p, err = Compile("Итого {{ {qty} * {price} }}", func(path string) (string, error) { return kinds[path], nil })
 	if err != nil {
 		t.Fatal(err)
 	}

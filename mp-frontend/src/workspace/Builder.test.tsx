@@ -1969,14 +1969,14 @@ it('offers a background option for a lookup index, excluding uniqueness changes,
   expect(preparationAvailable(before, { ...next, fields: { ...before.fields, due: { type: 'date' } } })).toBe(false)
 })
 
-it('submits the stored expression for background work, shows progress and confirms owner cancellation', async () => {
+it('updates a stored expression in the background without leaving the editor', async () => {
   const job = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', group: 'bulk', kind: 'schema_plan',
     state: 'queued', attempts: 0, processed: 0, createdAt: '2026-03-08T12:00:00Z' }
   const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
     { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
   ] }]
-  let canceled = false
-  const { published } = mount((url, init) => {
+  let completed = false
+  const { calls, published, client } = mount((url, init) => {
     if (url.endsWith('/expressions/functions')) return Response.json({ functions: [] })
     if (url === path && init.method === 'GET') return Response.json({ ...metadata, fieldTypes, objects: [custom] })
     if (url.endsWith('/configuration/export')) return Response.json({
@@ -1991,11 +1991,7 @@ it('submits the stored expression for background work, shows progress and confir
       return Response.json(job, { status: 202, headers: { Location: '/api/web/jobs/' + job.id } })
     }
     expect(url).toBe('/api/web/jobs/' + job.id)
-    if (init.method === 'DELETE') {
-      expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('session')
-      canceled = true
-    }
-    return Response.json({ ...job, state: canceled ? 'canceled' : 'running', processed: 17 })
+    return Response.json({ ...job, state: completed ? 'succeeded' : 'running', processed: 17 })
   }, 'Order')
   await openFields()
   await click('Add field')
@@ -2003,18 +1999,49 @@ it('submits the stored expression for background work, shows progress and confir
   await input('Field key', 'total')
   await input('Expression or template', '10.05 * 2')
   fireEvent.click(screen.getByRole('switch', { name: 'Store result' }))
-  fireEvent.click(screen.getByRole('switch', { name: 'Prepare in background' }))
-  await click('Apply changes')
-  expect(await screen.findByText('Running · Processed 17')).toBeVisible()
-  await click('Cancel publication')
-  expect(canceled).toBe(false)
-  const dialog = await screen.findByRole('dialog')
-  fireEvent.click(dialog.querySelector<HTMLButtonElement>('button[aria-label="Cancel publication"]')!)
-  expect(await screen.findByText('Canceled · Processed 17')).toBeVisible()
+  await click('Update all')
+  expect(await screen.findByText('Updating in the background. The existing schema stays active until completion.')).toBeVisible()
+  expect(screen.queryByText(job.id)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Open published object' })).toBeNull()
+  expect(screen.getByRole('tab', { name: 'Fields' })).toBeVisible()
   expect(published).not.toHaveBeenCalled()
-  await click('Back')
-  await click('Price · total')
-  expect(await screen.findByDisplayValue('10.05 * 2')).toBeVisible()
+  await waitFor(() => expect(calls.mock.calls.some(([url]) => url === '/api/web/jobs/' + job.id)).toBe(true))
+  completed = true
+  await act(async () => { await client.invalidateQueries({ queryKey: ['crm', 'jobs'] }) })
+  await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
+  expect(screen.queryByText('Updating in the background. The existing schema stays active until completion.')).toBeNull()
+  expect(screen.queryByText(job.id)).toBeNull()
+})
+
+it('keeps a failed background update visible instead of silently publishing it synchronously', async () => {
+  const job = { id: '439d64f1-2432-4453-a3ba-911d5c9ca0cc', group: 'bulk', kind: 'schema_plan',
+    state: 'queued', attempts: 0, processed: 0, createdAt: '2026-03-08T12:00:00Z' }
+  const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
+    { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
+  ] }]
+  const { calls } = mount((url, init) => {
+    if (url.endsWith('/expressions/functions')) return Response.json({ functions: [] })
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, fieldTypes, objects: [custom] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, objects: { Order: { settings: { label: 'Orders' } } }, records: [],
+    })
+    if (url === path) return Response.json(job, { status: 202, headers: { Location: '/api/web/jobs/' + job.id } })
+    expect(url).toBe('/api/web/jobs/' + job.id)
+    return Response.json({ ...job, state: 'failed', lastError: 'schema_plan_failed' })
+  }, 'Order')
+  await openFields()
+  await click('Add field')
+  await input('Field name', 'Price')
+  await input('Field key', 'total')
+  await input('Expression or template', '10.05 * 2')
+  fireEvent.click(screen.getByRole('switch', { name: 'Store result' }))
+  await click('Update all')
+  const failure = await screen.findByRole('alert')
+  expect(failure).toHaveTextContent('Background changes were not applied.')
+  expect(failure).toHaveTextContent('schema_plan_failed')
+  expect(screen.getByRole('tab', { name: 'Fields' })).toBeVisible()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  expect(calls.mock.calls.filter(([url, request]) => url === path && request.method === 'POST')).toHaveLength(1)
 })
 
 it('requires a separate decision for an irreversible stored result retype and reuses the original revision', async () => {

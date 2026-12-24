@@ -20,9 +20,9 @@ import { BuilderRules } from './BuilderRules'
 import { TaskFieldScope } from './TaskFieldScope'
 import { catalogOptions, FieldCatalog } from './BuilderOptions'
 import {
-  caption, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, objectValue, primaryCardFields, relationType, setting, typeOf,
+  caption, computed, fieldCaption, fieldKinds, invalidFileLimits, missingFormula, objectValue, primaryCardFields, relationType, setting, typeOf,
   captionTarget, taskScopeProblem, withTaskFieldScope, withFieldTranslation,
-  type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary,
+  type Definition, type DraftField, type Manager, type FieldSummary, type ObjectSummary, type Settings,
 } from './builder-model'
 
 type Props = {
@@ -40,7 +40,8 @@ type Props = {
   editCatalog?: (id: string, options: CatalogOption[]) => void
   renderRelation?: (field: FieldSummary, close: () => void) => ReactNode
   paired?: Set<string>
-  backgroundControl?: ReactNode
+  prepareBackground?: () => void
+  canUpdateAll?: (field: string, settings: Settings) => boolean
   access?: AccessSource
 }
 
@@ -128,7 +129,7 @@ export function PublishedFields(props: Props) {
   </section>
 }
 
-function FieldDialog({ dark, csrfToken, access, item, objects, backgroundControl, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
+function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground, canUpdateAll, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
   const { b, i18n } = useBuilderLabels(dark)
   const key = field.key
   const type = typeOf(field)
@@ -168,8 +169,6 @@ function FieldDialog({ dark, csrfToken, access, item, objects, backgroundControl
   const options = edits ?? catalogOptions(Array.isArray(settings.options) ? settings.options : catalogs[catalogId]?.options ?? [])
   const optionValues = choice ? options.map(option => ({ ...option, label: optionLabel(option, i18n.locale) })) : undefined
   const changed = (name: string, value: boolean | string) => configure({ ...settings, [name]: value })
-  const parameters: FieldParameters = { dark, csrfToken, type, field, settings, update: configure, optionValues, backgroundControl,
-    stage: Boolean(stage), objects, fieldTypes, drafts, object: item.key, local: Object.keys(draft.fields ?? {}) }
   function configured() {
     const next = { ...settings }
     for (const [name, value] of Object.entries(limits)) {
@@ -179,8 +178,9 @@ function FieldDialog({ dark, csrfToken, access, item, objects, backgroundControl
     }
     return next
   }
-  function save() {
+  function save(updateAll = false) {
     if (!editable || !update || numbers.some(badLimit) || fileLimits || missingFormula(settings) || scopeIssue) return
+    if (updateAll) prepareBackground?.()
     const next = configured()
     let objectSettings = draft.settings
     if (label !== caption(field)) {
@@ -195,6 +195,15 @@ function FieldDialog({ dark, csrfToken, access, item, objects, backgroundControl
     update({ ...draft, fields, ...(objectSettings && { settings: objectSettings }) })
     close()
   }
+  const calculationSetting = type === 'expression' ? 'expressionTemplate' : 'calculation'
+  const updateAllChanged = computed.has(type) && settings.materialized === true &&
+    (original?.settings?.materialized !== true ||
+      JSON.stringify(settings[calculationSetting]) !== JSON.stringify(original?.settings?.[calculationSetting]))
+  const updateAllAllowed = updateAllChanged && !blocked && !!label.trim() && !numbers.some(badLimit) && !fileLimits &&
+    !missingFormula(settings) && !scopeIssue && canUpdateAll?.(key, settings) === true
+  const parameters: FieldParameters = { dark, csrfToken, type, field, settings, update: configure, optionValues,
+    updateAll: computed.has(type) ? { disabled: !updateAllAllowed, onClick: () => save(true) } : undefined,
+    stage: Boolean(stage), objects, fieldTypes, drafts, object: item.key, local: Object.keys(draft.fields ?? {}) }
   const dirty = useDialogChanges(settings, label, limits, scope, edits) || blocked
   const content = <>
       <FieldBasics {...parameters} readOnly={!editable}>

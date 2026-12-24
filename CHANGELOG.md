@@ -4,6 +4,12 @@ Published sections describe their respective releases. For current installation 
 
 ## Unreleased
 
+## 0.1.0-alpha.7
+
+### Upgrade requirements
+
+- Upgrade directly from alpha.3 through alpha.6 using the existing Compose project and mounts. Back up each installation and copy file stores separately. Alpha.3 and alpha.4 still require the one-way alpha.5 migration; alpha.5 and alpha.6 need no new database migration. **Rollback to alpha.6 or any earlier release is not supported.** Recovery requires restoring the complete pre-upgrade backup and matching file stores in a separate installation; do not run an earlier image against alpha.7 data.
+
 ### Added
 
 - The formula engine includes 39 server and editor functions: arrays and collections (`JOIN`, `FIRST`, `LAST`, `ANY`, `ALL`, `COUNT`, `COUNT_DISTINCT`, `COUNTBLANK`, `SUM`, `AVG`, `MIN`, `MAX`), text (`CONCAT`, `CONTAINS`, `REPLACE`, `TRIM`, `LEFT`, `RIGHT`, `SUBSTRING`, `LENGTH`), logic and conditions (`IF`, `AND`, `OR`, `NOT`, `IS_NULL`, `IS_EMPTY`), numeric operations (`ABS`, `CEIL`, `FLOOR`, `ROUND`, `POWER`, `MOD`), the currency compatibility check (`SAME_CURRENCY`) and date/time operations (`TODAY`, `NOW`, `DURATION`, `DATE_DIFF`, `DATE_ADD`, `DATE_SUBTRACT`).
@@ -13,9 +19,14 @@ Published sections describe their respective releases. For current installation 
 - `TODAY` and `NOW` have a single clock reference within an evaluation. Virtual computed fields can use changing time normally; stored fields reject direct and transitive dependencies on the changing current time.
 - Computed fields expose their resolved result type consistently in metadata and record schemas, including all scalar result kinds and collection-derived results such as `MIN`, `MAX`, `FIRST` and `LAST`. This makes computed fields available for card layouts, table columns, filters, sorting and formula editors.
 
+### Changed
+
+- **Update all** refreshes stored calculations through a background schema plan while keeping the field manager open. The editor refreshes automatically on success and reports failures without silently retrying synchronously.
+
 ### Fixed
 
-- The expression parser preserves standalone and template text literals, nested calls and zero-argument calls such as `TODAY()` and `NOW()`. SQL collection producers no longer expose extra ordinal columns in scalar subqueries.
+- Double-quoted JSON strings in bare formulas are parsed as text literals, so separators such as `", "` work in `JOIN` without `{{…}}`. Quotes between template insertions remain literal.
+- SQL collection producers no longer expose invalid ordinal columns in scalar subqueries, so stored and virtual `JOIN`, `FIRST` and `LAST` expressions project correctly on live cards. The parser also preserves nested calls, template text literals and zero-argument calls such as `TODAY()` and `NOW()`.
 - Read-only and read/write expression paths keep field names, hints and signatures synchronized, and unresolved or inaccessible formula values remain distinct from explicit null or zero values.
 - Formula catalog results are cached once for the expression editor and compatible signatures are validated without hiding the function menu.
 

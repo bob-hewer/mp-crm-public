@@ -17,7 +17,7 @@ import {
 export type FieldParameters = {
   dark: boolean; csrfToken: string; type: string; field: FieldSummary; settings: Settings; update: (next: Settings) => void
   fieldTypes: Manager['fieldTypes']; drafts?: DraftField[]
-  backgroundControl?: ReactNode
+  updateAll?: { disabled: boolean; onClick: () => void }
   optionValues?: Settings[string][]
   object: string; objects: ObjectSummary[]; local: string[]; stage?: boolean; creating?: boolean; required?: boolean
 }

@@ -48,7 +48,7 @@ function RollupFilter(props: FieldParameters & { member: { object: string; maxHo
 
 export function BuilderCalculation(props: FieldParameters) {
   const { dark, type, field, settings, update } = props
-  const { b, i18n, problem } = useBuilderLabels(dark)
+  const { action, b, i18n, problem } = useBuilderLabels(dark)
   const { t } = useInputLabels(i18n.locale === 'en' ? 'en' : 'ru')
   const ordinary = !computed.has(type)
   const formula = objectValue(settings.formula)
@@ -101,7 +101,11 @@ export function BuilderCalculation(props: FieldParameters) {
   return <section className="grid gap-3">
     {setting(field, 'materialized')?.editable && !capture && <Toggle dark={dark} label={b('storeResult')}
       checked={settings.materialized === true} change={materialized => update({ ...settings, materialized })} />}
-    {editable && !ordinary && !capture && settings.materialized === true && props.backgroundControl}
+    {editable && !ordinary && !capture && settings.materialized === true && props.updateAll && <div className="grid gap-1">
+      <ButtonControl label={b('updateAll')} appearance={action} disabled={props.updateAll.disabled}
+        onClick={props.updateAll.onClick} />
+      <p className="text-sm text-muted">{b(props.updateAll.disabled ? 'updateAllHint' : 'updateAllActiveHint')}</p>
+    </div>}
     {editable && ordinary && <>
       <Toggle dark={dark} label={b('automaticFormula')} checked={active} disabled={blocked}
         change={enabled => changeFormula(enabled, source)} />

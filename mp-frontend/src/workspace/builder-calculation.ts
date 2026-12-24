@@ -38,7 +38,7 @@ export function calculationPaths(context: Context, path: string, partLabel?: (ro
   }
   const kinds = new Map<string, string | undefined>()
   const entries: ExpressionItem[] = []
-  function visit(name: string, prefix: string, depth: number, projected: boolean, menu?: ExpressionItem[]) {
+  function visit(name: string, prefix: string, depth: number, projected: boolean, menu?: ExpressionItem[], qualifiedPrefix = '') {
     const fields = objects.get(name)?.fields ?? []
     function add(key: string, kind: string | undefined, collection: boolean, label = key, branch = prefix.slice(0, -1) || '$here') {
       if (projected && collection) return
@@ -52,7 +52,8 @@ export function calculationPaths(context: Context, path: string, partLabel?: (ro
         options.push(prefix + key)
         branches.set(branch, options)
       }
-      menu?.push({ kind: 'field', key: prefix + key, label, palette: 'sky' })
+      menu?.push({ kind: 'field', key: prefix + key, label, palette: 'sky',
+        ...qualifiedPrefix && { qualifiedLabel: qualifiedPrefix + '.' + label } })
     }
     function link(key: string, target: string, many: boolean, label: string) {
       if (!target || depth >= 2 || many && (projected || type === 'lookup')) return
@@ -67,7 +68,8 @@ export function calculationPaths(context: Context, path: string, partLabel?: (ro
       })
       if (menu) {
         const items: ExpressionItem[] = []
-        visit(target, prefix + key + '.', depth + 1, projected || many, items)
+        const path = qualifiedPrefix ? qualifiedPrefix + '.' : ''
+        visit(target, prefix + key + '.', depth + 1, projected || many, items, path + (related ? caption(related) : title))
         if (items.length) menu.push({ kind: 'group', key: prefix + key + '.', label, items })
       } else if (type === 'rollup' || type === 'lookup') {
         visit(target, prefix + key + '.', depth + 1, projected || many)

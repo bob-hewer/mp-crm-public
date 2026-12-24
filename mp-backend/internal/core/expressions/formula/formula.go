@@ -63,8 +63,8 @@ func ParseOperand(text string, nodes *int) (*Formula, error) {
 }
 
 func parseBody(text string, nodes *int, editor bool, offset int) (*Formula, error) {
-	// Only explicit {{ ... }} blocks opt in to text expressions. Bare
-	// templates already use literal quotes and plus signs as punctuation.
+	// Explicit blocks enable text concatenation. Bare text between template
+	// insertions remains literal and is handled by compileTemplate.
 	p := formulaParser{rest: text, editor: editor, textBlock: editor && offset > 0, limit: offset + len(text)}
 	p.advance()
 	root, err := p.parse(0, 1)
@@ -216,10 +216,8 @@ func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 	// Tags are consumed as a single token, so a tag cannot name a function.
 	if strings.HasPrefix(token, `"`) {
 		value := token
-		if p.textBlock {
-			if json.Unmarshal([]byte(token), &value) != nil || strings.ContainsRune(value, 0) {
-				return nil, loc.issue("token", ErrInvalid)
-			}
+		if json.Unmarshal([]byte(token), &value) != nil || strings.ContainsRune(value, 0) {
+			return nil, loc.issue("token", ErrInvalid)
 		}
 		return &Formula{Op: "text", location: loc, Text: value}, nil
 	}
