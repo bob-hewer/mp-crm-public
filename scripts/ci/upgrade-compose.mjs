@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { sha256 } from './deployment-artifact.mjs';
+import { compareVersions } from './version.mjs';
 
 const repository = 'ghcr.io/bob-hewer/mp-crm-public';
 const anchor = 'x-crm-image: &crm-image ';
@@ -12,12 +13,14 @@ const services = ['server', 'install', 'proxy'];
 const pinned = '0.1.0-alpha.3';
 const dataLayout = '0.1.0-alpha.5';
 const migrationSources = new Set([pinned, '0.1.0-alpha.4']);
+const usesDirectoryLayout = (version) =>
+  compareVersions(version, dataLayout) >= 0;
 
 // Do not regenerate the old installation from the candidate's templates.
 // All other lines, including any operator-specific settings, stay in place.
 export function upgradeFiles(compose, env, source) {
   const tagged = source.version !== pinned;
-  if (source.version === dataLayout) {
+  if (usesDirectoryLayout(source.version)) {
     // The directory-based archive also pins the one-shot directory initializer.
     assert.doesNotMatch(compose, /^x-crm-image:/m);
     assert.equal(
@@ -287,7 +290,7 @@ export async function exerciseTransition(
   local,
   route,
 ) {
-  const directories = source.version === dataLayout;
+  const directories = usesDirectoryLayout(source.version);
   const forwardOnly = route.rollback === null;
   const migrating = forwardOnly && migrationSources.has(source.version);
   const { compose, cli, verifyData, start } = instance;
