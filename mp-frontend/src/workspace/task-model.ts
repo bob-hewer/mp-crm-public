@@ -23,9 +23,21 @@ export const taskModuleObjects = new Set<string>(['Task', ...taskObjects, 'TaskS
 export type TaskObject = 'Task' | typeof taskObjects[number]
 export const taskScopes = ['inbox', 'all', 'mine', 'unassigned', 'today', 'week', 'overdue']
 
-export function refreshTaskViews(client: QueryClient) {
-  return Promise.all(['tasks', 'task-workspace', 'kanban', 'planning', 'calendar', 'workspace-calendar'].map(key =>
-    client.invalidateQueries({ queryKey: ['crm', key] })))
+export async function refreshTaskViews(client: QueryClient, throwOnError = false) {
+  const results = await Promise.allSettled(['tasks', 'task-workspace', 'kanban', 'planning', 'calendar', 'workspace-calendar'].map(key =>
+    client.invalidateQueries({ queryKey: ['crm', key] }, { throwOnError })))
+  const failure = results.find(result => result.status === 'rejected')
+  if (failure) throw failure.reason
+}
+
+// A committed delta can advance both endpoints. Read their pages before
+// asking for version-bound grants, even when the socket is delayed.
+export async function refreshTaskLinks(client: QueryClient, throwOnError = false) {
+  try {
+    await refreshTaskViews(client, throwOnError)
+  } finally {
+    await client.invalidateQueries({ queryKey: ['crm', 'rights', 'Task'] }, { throwOnError })
+  }
 }
 
 const schedule = ['start', 'end', 'deadline', 'duration', 'allDay', 'milestone', 'reminderMinutes', 'repeat',

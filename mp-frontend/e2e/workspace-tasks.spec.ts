@@ -2923,6 +2923,8 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
   const path = '/api/web/records'
   const values: Record<string, unknown> = {}
   let version = 0
+  let deltas = 0
+  let unavailable: 'page' | 'rights' | undefined = 'page'
   let discarded = 0
   let proposal: object | undefined
   const projected = () => ({ id: task, version, values, ruleStates: { status: { requiresOutcome: version === 2 } }, relationAccess: { list: { canOpen: true }, assignee: { canOpen: true } } })
@@ -2976,7 +2978,9 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
         ] })
         version = 1
         return send(projected())
-      case 'POST ' + path + '/Task/capabilities': return send({ revision: 'r', items: [{ id: task, version, actions }] })
+      case 'POST ' + path + '/Task/capabilities':
+        if (unavailable === 'rights') return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+        return send({ revision: 'r', items: [{ id: task, version, actions }] })
       case 'POST ' + path + '/Task/query':
         if (req.postDataJSON().id === task) {
           expect(req.postDataJSON().limit).toBe(1)
@@ -2987,10 +2991,12 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
         return send({ items: [{ id: previous, version: 2, values: { name: 'Approve draft' } },
           { id: member, version: 1, values: { name: 'Check lyrics' } }] })
       case 'POST /api/web/tasks/query':
+        if (version === 2 && unavailable === 'page') return route.fulfill({ status: 503, json: { error: 'unavailable' } })
         expect(req.postDataJSON()).toMatchObject({ scope: 'list', id: list })
         expect(req.postDataJSON().fields).not.toContain('outcome')
         return send({ items: version ? [projected()] : [], total: version ? 1 : 0 })
       case 'POST ' + path + '/Task/' + task + '/relations/predecessors/delta':
+        deltas++
         expect(key).toBeTruthy()
         expect(req.postDataJSON()).toEqual({ version, add: [{ object: 'Task', id: previous }, { object: 'Task', id: member }],
           remove: [{ object: 'Task', id: folder }] })
@@ -3044,6 +3050,17 @@ test('a private list uses real task drafts, eligible members, predecessor deltas
   await expect(page.getByRole('link', { name: 'Approve draft' })).toBeVisible()
   await page.getByRole('dialog').getByText('Close', { exact: true }).click()
   await expect.poll(() => version).toBe(2)
+  const retry = page.getByRole('dialog').getByRole('button', { name: 'Retry' })
+  await expect(retry).toBeVisible()
+  unavailable = 'rights'
+  const denied = page.waitForResponse(response => response.url().endsWith('/Task/capabilities') && response.status() === 503)
+  await retry.click()
+  await denied
+  await expect(retry).toBeVisible()
+  unavailable = undefined
+  await retry.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(deltas).toBe(1)
   await button('Task actions · Send designs').click()
   await page.getByRole('menuitem', { name: 'Complete task' }).click()
   await page.getByRole('textbox', { name: 'Result' }).fill('Delivered')

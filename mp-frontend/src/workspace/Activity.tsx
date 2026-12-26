@@ -14,6 +14,7 @@ import { frameLabels } from '../ui/card/card-frame-labels'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import type { RelationRecord } from '../ui/RelationControl'
+import { RecordTitleLink } from '../ui/records/RecordTable'
 import { Choice } from './BuilderFields'
 import { Discussion } from './Discussion'
 import { People } from './People'
@@ -127,7 +128,7 @@ function RelationDetails({ change, multiple, onOpen, dark }: Pick<Props, 'dark' 
     const { object, id, name } = target
     const identity = object + ' · ' + id
     const title = !name ? identity : counts.get(name) === 1 ? name : name + ' · ' + identity
-    return onOpen ? <button type="button" className="cursor-pointer underline" onClick={() => onOpen(object, id)}>{title}</button> : title
+    return onOpen ? <RecordTitleLink href={'/crm/' + object + '/record/' + id} onOpen={() => onOpen(object, id)}>{title}</RecordTitleLink> : title
   }
   if (multiple) return <>
     {(['added', 'removed'] as const).map(group => change[group].length > 0 && <div key={group}>

@@ -6518,7 +6518,7 @@ test('card history keeps relation details after filtering and distinguishes an u
     await expect(entry).toContainText(next.id)
     await expect(entry).toContainText(id)
     if (!restricted) {
-      await entry.getByRole('button', { name: new RegExp(next.id) }).click()
+      await entry.getByRole('link', { name: new RegExp(next.id) }).click()
       await expect(page).toHaveURL(new RegExp(next.id))
       await page.goBack()
       await expect(page).toHaveURL(new RegExp(id))

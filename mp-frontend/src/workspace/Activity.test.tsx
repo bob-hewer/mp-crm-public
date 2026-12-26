@@ -496,7 +496,12 @@ it('distinguishes restricted history from unlinking and opens visible targets', 
   mount(<Activity {...props} schema={{ ...schema, fields: { buyer } }} widget="history" onOpen={onOpen} />)
   await userEvent.click(await screen.findByRole('button', { name: 'Buyer' }))
   expect(screen.getByRole('listitem')).toHaveTextContent('Unavailable → Payment')
-  await userEvent.click(screen.getByRole('button', { name: 'Payment' }))
+  const link = screen.getByRole('link', { name: 'Payment' })
+  expect(link).toHaveAttribute('href', '/crm/Album/record/' + parent)
+  expect(link).toHaveClass('crm-link')
+  link.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+  expect(onOpen).not.toHaveBeenCalled()
+  await userEvent.click(link)
   expect(onOpen).toHaveBeenCalledWith('Album', parent)
 })
 

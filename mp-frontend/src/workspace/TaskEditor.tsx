@@ -23,7 +23,7 @@ import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen
 import type { FieldInfo, Schema } from './schema'
 import {
   busyBookingTask, canPlanTaskField, compatibleStage, editableTaskField, keepTaskInBacklog, listAssignees,
-  planTaskChange, taskBranch, TaskBranchLimit, taskDraft, taskName, refreshTaskViews, taskPlan, taskSections, useTaskCommandKey,
+  planTaskChange, taskBranch, TaskBranchLimit, taskDraft, taskName, refreshTaskLinks, refreshTaskViews, taskPlan, taskSections, useTaskCommandKey,
   type TaskChange, type TaskDraft, type TaskEdit, type TaskObject,
 } from './task-model'
 
@@ -145,31 +145,42 @@ function Dependencies(props: Screen & { row: RecordRow; close: () => void }) {
   const rights = useCapabilities(props, [row.id], false, row.version)
   const allowed = canPlanTaskField(schema, row, rights.data?.find(item => item.id === row.id), 'predecessors')
   const pending = useRef(false)
+  const client = useQueryClient()
+  const committed = useRef(false)
+  const refresh = useMutation({ mutationFn: () => refreshTaskLinks(client, true), networkMode: 'always', retry: false, onSuccess: close })
   const leaving = useRef(false)
   const text = (name: string) => i18n._('tasks.' + name)
   function leave() {
+    if (committed.current) return
     if (pending.current) leaving.current = true
     else close()
   }
   return <Modal title={text('dependencies')} open onClose={leave}>
     <div className="grid w-xl max-w-full gap-3 p-3">
       <h2 className="font-semibold">{text('dependencies')} · {taskName(row)}</h2>
-      {rights.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !allowed || rights.isError ?
+      {refresh.isError ? <>
+        <Alert dark={dark} tone="warning" title={problem(refresh.error)} />
+        <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => refresh.mutate()} />
+      </> : refresh.isPending || rights.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !allowed || rights.isError ?
         <Alert dark={dark} tone="warning" title={rights.isError ? problem(rights.error) : t('denied')} /> :
         <FieldSet usage="card" layout="tile" locale={i18n.locale}>
           <RecordFields object="Task" csrfToken={csrfToken} snapshot={row} error={t('error')} conflict={t('conflict')}
-            problem={problem} onSaved={close} onFailure={() => { leaving.current = false }}
+            problem={problem} onFailure={() => { leaving.current = false }}
             onPendingChange={status => {
               pending.current = !!status
-              if (!status && leaving.current) close()
+              if (!status && leaving.current && !committed.current) close()
             }}>
             <RecordInput dark={dark} csrfToken={csrfToken} name="predecessors" mode="saved" cardSchema={schema}
+              onTaskLinksCommitted={() => {
+                committed.current = true
+                refresh.mutate()
+              }}
               canRelate writable field={taskField('predecessors', schema.fields.predecessors, text)} row={{ ...row, object: 'Task' }} />
           </RecordFields>
         </FieldSet>}
-      <div className="flex justify-end">
+      {refresh.isIdle && <div className="flex justify-end">
         <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={leave} />
-      </div>
+      </div>}
     </div>
   </Modal>
 }
