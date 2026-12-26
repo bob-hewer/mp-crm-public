@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { getRecordFields, RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
@@ -132,7 +133,45 @@ function TaskEditor({ edit, dark, csrfToken, close, fields }: Props) {
     </div>
   </Modal>
   const ready = edit.row && details.data ? { ...edit, row: details.data } : edit
+  if (ready.mode === 'dependencies' && ready.row) {
+    return <Dependencies dark={dark} csrfToken={csrfToken} close={close} schema={schema.data} row={ready.row} />
+  }
   return <EditorForm edit={ready} dark={dark} csrfToken={csrfToken} close={close} schema={schema.data} />
+}
+
+function Dependencies(props: Screen & { row: RecordRow; close: () => void }) {
+  const { dark, csrfToken, schema, close, row } = props
+  const { t, i18n, problem } = useLabels(dark)
+  const rights = useCapabilities(props, [row.id], false, row.version)
+  const allowed = canPlanTaskField(schema, row, rights.data?.find(item => item.id === row.id), 'predecessors')
+  const pending = useRef(false)
+  const leaving = useRef(false)
+  const text = (name: string) => i18n._('tasks.' + name)
+  function leave() {
+    if (pending.current) leaving.current = true
+    else close()
+  }
+  return <Modal title={text('dependencies')} open onClose={leave}>
+    <div className="grid w-xl max-w-full gap-3 p-3">
+      <h2 className="font-semibold">{text('dependencies')} · {taskName(row)}</h2>
+      {rights.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !allowed || rights.isError ?
+        <Alert dark={dark} tone="warning" title={rights.isError ? problem(rights.error) : t('denied')} /> :
+        <FieldSet usage="card" layout="tile" locale={i18n.locale}>
+          <RecordFields object="Task" csrfToken={csrfToken} snapshot={row} error={t('error')} conflict={t('conflict')}
+            problem={problem} onSaved={close} onFailure={() => { leaving.current = false }}
+            onPendingChange={status => {
+              pending.current = !!status
+              if (!status && leaving.current) close()
+            }}>
+            <RecordInput dark={dark} csrfToken={csrfToken} name="predecessors" mode="saved" cardSchema={schema}
+              canRelate writable field={taskField('predecessors', schema.fields.predecessors, text)} row={{ ...row, object: 'Task' }} />
+          </RecordFields>
+        </FieldSet>}
+      <div className="flex justify-end">
+        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={leave} />
+      </div>
+    </div>
+  </Modal>
 }
 
 function useTaskReference(object: 'TaskList' | 'TaskType' | 'TaskBoard', id: string | undefined, names: string[], csrfToken: string) {

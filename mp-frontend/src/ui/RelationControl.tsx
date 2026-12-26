@@ -190,12 +190,13 @@ function ReferenceTag({ value, options, remove, shape = 'badge' }: {
 // A collection can include members whose identity is withheld. Never send
 // a replacement list built from just the IDs the editor can see.
 export function EditableRelationCollection({
-  field, target, fallback, initialValues, ...props
+  field, target, fallback, initialValues, onCommitted, ...props
 }: CollectionOptions & {
   field: string
   target?: string
   fallback: string
   initialValues: RelationValue[]
+  onCommitted?: () => Promise<void>
 }) {
   const { polymorphic } = props
   const key = identityFor(polymorphic)
@@ -225,7 +226,11 @@ export function EditableRelationCollection({
       // The server checks the final membership in one atomic delta.
       for (const [id, member] of after) if (!before.has(id)) changes.push({ ...member, add: true })
       for (const [id, member] of before) if (!after.has(id)) changes.push({ ...member, add: false })
-      if (changes.length) return save.changeMembers(field, changes)
+      if (!changes.length) return
+      return save.changeMembers(field, changes).then(async saved => {
+        if (saved) await onCommitted?.()
+        return saved
+      })
     },
   }, row => readRelationMembers(row, field, polymorphic ? 'parents' : 'many', fallback))
   if (values === undefined) return null
