@@ -331,6 +331,7 @@
   "builder.sideCard": "Side panel",
   "builder.modalCard": "Modal dialog",
   "builder.showNavigation": "Show in navigation",
+  "builder.allowManualCreate": "Allow manual creation",
   "builder.icon.briefcase": "Briefcase",
   "builder.icon.users": "People",
   "builder.icon.building": "Building",

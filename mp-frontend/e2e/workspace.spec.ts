@@ -5113,7 +5113,7 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
     }, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new', success: 'won', failure: 'lost' }] }
     await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
       { object: 'Order', navigation: true, label: 'Orders', actions, createRelatedCard: docked ? 'dialog' : 'panel' },
-      { object: 'Person', navigation: false, actions, createRelatedCard: docked ? 'panel' : 'dialog' },
+      { object: 'Person', navigation: false, allowManualCreate: false, actions, createRelatedCard: docked ? 'panel' : 'dialog' },
     ] } }))
     const base = { title: '', style: 'tile', labelWidth: 160, width: 'full', widget: 'fields' }
     await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))

@@ -35,6 +35,7 @@ export const catalog = z.object({
   revision: z.string(),
   items: z.array(z.object({
     ...cardSettings.partial().shape,
+    allowManualCreate: z.boolean().optional(),
     object: objectKey, label: z.string().optional(), navigation: z.boolean(), tasksEnabled: z.boolean().optional(),
     personalListsOnly: z.boolean().optional(), bookingEnabled: z.boolean().optional(), serviceOnly: z.boolean().optional(), actions: z.string().array(),
     translations: z.record(z.string(), z.object({ label: z.string().optional(), pluralLabel: z.string().optional() })).optional(),
@@ -42,6 +43,10 @@ export const catalog = z.object({
   })),
 })
 export type CatalogItem = z.infer<typeof catalog>['items'][number]
+
+export function canCreateManually(item?: CatalogItem) {
+  return !!item && item.allowManualCreate !== false && item.actions.includes('create')
+}
 
 const scheduleParts = z.object({
   start: z.string().optional(), end: z.string().optional(), duration: z.string().optional(),

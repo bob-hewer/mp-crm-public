@@ -331,6 +331,7 @@
   "builder.sideCard": "Боковая",
   "builder.modalCard": "Модальная",
   "builder.showNavigation": "Показывать в меню",
+  "builder.allowManualCreate": "Разрешить ручное создание",
   "builder.icon.briefcase": "Портфель",
   "builder.icon.users": "Люди",
   "builder.icon.building": "Здание",

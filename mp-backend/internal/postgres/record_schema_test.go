@@ -14,6 +14,46 @@ import (
 	"mpcrm/resources"
 )
 
+func TestManualCreationCatalog(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Allocation.json": {Data: []byte(`{"settings":{"allowManualCreate":false}}`)},
+		"definition/objects/Payment.json":    {Data: []byte(`{"settings":{"showNavigation":false}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog), membership: &access.Membership{Administrator: true}, decisions: map[string]metadata.RecordAccess{}}
+	for _, key := range []string{"", "api"} {
+		tx.actor.KeyID = key
+		result, err := tx.objectCatalog(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"Allocation", "Payment"} {
+			index := slices.IndexFunc(result.Items, func(item records.ObjectActions) bool { return item.Object == name })
+			if index < 0 {
+				t.Fatal("missing", name)
+			}
+			item := result.Items[index]
+			if item.Navigation != (name == "Allocation") || !slices.Contains(item.Actions, "create") {
+				t.Fatalf("unexpected navigation or permissions: %+v", item)
+			}
+			var values map[string]any
+			data, err := json.Marshal(item)
+			if err != nil || json.Unmarshal(data, &values) != nil {
+				t.Fatal("invalid catalog entry")
+			}
+			if key == "" && name == "Allocation" {
+				if values["allowManualCreate"] != false {
+					t.Fatal("expected disabled manual creation")
+				}
+			} else if _, ok := values["allowManualCreate"]; ok {
+				t.Fatal("unexpected override for default settings or API v1")
+			}
+		}
+	}
+}
+
 func TestObjectCatalogServiceOnly(t *testing.T) {
 	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
 		"definition/objects/Deal.json": {Data: []byte(`{"settings":{"showNavigation":false}}`)},
