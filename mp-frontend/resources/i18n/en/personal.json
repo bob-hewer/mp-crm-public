@@ -58,6 +58,10 @@
   "commentShortcut": "Enter to send, Shift+Enter for a new line",
   "author": "Author",
   "filterAction": "Action",
+  "historyEmpty": "No link",
+  "historyHidden": "Unavailable",
+  "historyAdded": "Added",
+  "historyRemoved": "Removed",
   "filterField": "Field",
   "allFields": "All fields",
   "allActions": "All actions"

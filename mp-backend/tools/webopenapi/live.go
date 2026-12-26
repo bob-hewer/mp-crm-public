@@ -25,6 +25,8 @@ func liveSchemas(recordQuery obj) map[string]obj {
 	fields := obj{"object": str, "id": identity, "eventId": number, "version": number, "action": action}
 	required := []string{"object", "id", "eventId", "version", "action"}
 	history := maps.Clone(fields)
+	target := object([]string{"object", "id"}, obj{"object": str, "id": identity, "name": str})
+	history["relationChanges"] = obj{"type": "object", "additionalProperties": object([]string{"removed", "added"}, obj{"added": array(target), "removed": array(target), "hiddenBefore": boolean, "hiddenAfter": boolean})}
 	history["at"] = obj{"type": "string", "format": "date-time"}
 	history["actorId"] = identity
 	history["before"], history["after"] = obj{"type": "object"}, obj{"type": "object"}

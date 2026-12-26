@@ -1,3 +1,4 @@
+import { calendarTargets } from './calendar-creation'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Schema } from './schema'
 import { reservation } from './booking-model'
@@ -330,4 +331,15 @@ it('keeps date-only events at midnight in the selected zone when moving across a
   expect(item.end.toISOString()).toBe('2026-03-09T04:00:00.000Z')
   expect(calendarMove(source, item, { date: new Date('2026-03-09T04:00:00Z'),
     end: new Date('2026-03-10T04:00:00Z'), allDay: true }, zone)).toMatchObject({ start: '2026-03-09', end: '2026-03-10' })
+})
+
+it('offers global calendar creation only with manual creation enabled and create permission', () => {
+  const ends = field('ends')
+  ends.attributes[0].operators.push('isNull')
+  const sources = [{ schema: { ...schema, fields: { ...schema.fields, ends } }, label: 'Order' }]
+  const catalog = { object: 'Order', actions: ['read', 'create'], navigation: false }
+  const settings = { objects: { Order: { startField: 'starts', endField: 'ends' } } }
+  expect(calendarTargets(sources, [catalog], 'UTC', settings).map(item => item.key)).toEqual(['Order'])
+  expect(calendarTargets(sources, [{ ...catalog, allowManualCreate: false }], 'UTC', settings)).toEqual([])
+  expect(calendarTargets(sources, [{ ...catalog, actions: ['read'] }], 'UTC', settings)).toEqual([])
 })

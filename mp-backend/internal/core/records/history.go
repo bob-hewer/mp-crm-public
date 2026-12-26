@@ -18,7 +18,21 @@ type RecordChange struct {
 	Action  string `json:"action"`
 }
 
+type HistoryTarget struct {
+	Object string `json:"object"`
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+}
+
+type RelationChange struct {
+	Removed      []HistoryTarget `json:"removed"`
+	Added        []HistoryTarget `json:"added"`
+	HiddenBefore bool            `json:"hiddenBefore,omitempty"`
+	HiddenAfter  bool            `json:"hiddenAfter,omitempty"`
+}
+
 type HistoryItem struct {
+	RelationChanges map[string]RelationChange `json:"relationChanges,omitempty"`
 	RecordChange
 	At      time.Time      `json:"at"`
 	ActorID string         `json:"actorId,omitempty"`

@@ -71,6 +71,14 @@ func TestRecordHistoryGraphAndLifecycle(t *testing.T) {
 	if len(move.Items) != 1 || move.Items[0].Before["customerId"] != a.ID || move.Items[0].After["customerId"] != b.ID {
 		t.Fatal(move)
 	}
+	change := move.Items[0].RelationChanges["customer"]
+	if len(change.Removed) != 1 || len(change.Added) != 1 || change.Removed[0].Name != "A" || change.Added[0].Name != "B" {
+		t.Fatalf("replacement: %+v", change)
+	}
+	inverse := page(owner, records.HistoryQuery{Field: "orders", Limit: 1}).Items[0].RelationChanges["orders"]
+	if len(inverse.Removed) != 1 || inverse.Removed[0].Name != "Order" || len(inverse.Added) != 0 {
+		t.Fatalf("inverse: %+v", inverse)
+	}
 	live, err := r.Changes(ctx, p, owner, start, 1)
 	if err != nil || !live.More || len(live.Items) != 1 || live.Items[0].EventID != h.Items[0].EventID || live.Cursor != live.Items[0].EventID {
 		t.Fatal(live, err)
@@ -306,6 +314,21 @@ func TestRecordHistoryRechecksCurrentPermissions(t *testing.T) {
 		t.Fatal("feed read after revoke", err)
 	}
 	publish(grant, feed)
+	visible := fCreate(t, r, admin, "Deal", map[string]any{"name": "visible", "ownerId": reader.SubjectID})
+	patch(map[string]any{"peerId": visible.ID})
+	patch(map[string]any{"peerId": hidden.ID})
+	peers, err := r.History(ctx, reader, ref, records.HistoryQuery{Field: "peer"})
+	if err != nil || len(peers.Items) != 2 || !peers.Items[0].RelationChanges["peer"].HiddenAfter || !peers.Items[1].RelationChanges["peer"].HiddenBefore {
+		t.Fatal(peers, err)
+	}
+	raw, _ = json.Marshal(peers)
+	if strings.Contains(string(raw), hidden.ID) || strings.Contains(string(raw), "private target") {
+		t.Fatalf("restricted peer: %s", raw)
+	}
+	live.Cursor, err = r.ChangeHead(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	patch(map[string]any{"ownerId": admin.SubjectID})
 	if _, err := r.History(ctx, reader, ref, records.HistoryQuery{}); !errors.Is(err, records.ErrNotFound) {
 		t.Fatal("old owner", err)
@@ -475,6 +498,14 @@ func TestRecordHistoryIncrementalMembership(t *testing.T) {
 			t.Fatal(key, page, err)
 		}
 		got := page.Items[0]
+		delta := got.RelationChanges[key]
+		changed := delta.Added
+		if !add {
+			changed = delta.Removed
+		}
+		if len(changed) != 1 || changed[0].Object != target.Object || changed[0].ID != target.ID || delta.HiddenBefore || delta.HiddenAfter {
+			t.Errorf("%s: %+v", key, delta)
+		}
 		for _, test := range []struct {
 			values map[string]any
 			want   string

@@ -872,6 +872,27 @@ test('starts with an empty menu and saves a pipeline with explicit reopening', a
   await expect(page.getByRole('button', { name: 'New record' })).toBeVisible()
 })
 
+test('disabling manual creation hides table, board and column actions while keeping navigation', async ({ page }) => {
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: candidate, items: [{ ...object, allowManualCreate: false }],
+  } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
+    scope, columns: route.request().postDataJSON().columns.map(() => ({ items: [], total: 0 })),
+  } }))
+  await page.goto('/crm/Deal')
+  await expect(page.locator('[data-shell=menu]').getByText('Deals', { exact: true })).toBeVisible()
+  const board = page.getByRole('tab', { name: 'Kanban', exact: true })
+  await expect(board).toBeVisible()
+  const create = page.getByRole('button', { name: /^New record/ })
+  await expect(create).toHaveCount(0)
+  await board.click()
+  await expect(page.getByRole('region', { name: 'New', exact: true })).toBeVisible()
+  await expect(create).toHaveCount(0)
+})
+
 test('Kanban defaults to a dialog and restores the last loaded card and column', async ({ page }) => {
   await page.route('**/api/web/favorites*', route => route.fulfill({ json: { items: [] } }))
   const row = { id, version: 1, values: { name: 'Acme', phase: 'new' } }

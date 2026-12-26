@@ -5113,7 +5113,7 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
     }, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new', success: 'won', failure: 'lost' }] }
     await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
       { object: 'Order', navigation: true, label: 'Orders', actions, createRelatedCard: docked ? 'dialog' : 'panel' },
-      { object: 'Person', navigation: false, actions, createRelatedCard: docked ? 'panel' : 'dialog' },
+      { object: 'Person', navigation: false, allowManualCreate: false, actions, createRelatedCard: docked ? 'panel' : 'dialog' },
     ] } }))
     const base = { title: '', style: 'tile', labelWidth: 160, width: 'full', widget: 'fields' }
     await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
@@ -6475,4 +6475,60 @@ test('comment edits and deletion reach a second reader and retain replies after 
   await remove('Answer')
   for (const tab of [page, reader]) await expect(thread(tab).getByRole('article')).toHaveCount(0)
   await reader.close()
+})
+
+test('card history keeps relation details after filtering and distinguishes an unavailable target from a clear', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
+  const base = await useHeadline(page)
+  const buyer = { type: 'relation', relation: 'one', multiple: false, targets: ['Order'],
+    create: true, update: true, settings: { label: 'Buyer' },
+    attributes: [{ key: 'buyerId', kind: 'uuid', role: 'id', sortable: false },
+      { key: 'buyerName', kind: 'text', role: 'name', sortable: false }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...base, fields: { ...base.fields, buyer } } }))
+  const old = { object: 'Order', id, name: 'Payment' }
+  const next = { ...old, id: 'ce9100b6-47f4-4d37-b6ee-000000000002' }
+  let restricted = false
+  await page.route('**/api/web/records/Order/' + id + '/history*', route => {
+    const filtered = new URL(route.request().url()).searchParams.get('field') === 'buyer'
+    const change = filtered ? { removed: [old], added: [], hiddenAfter: restricted } : { removed: [old], added: [next] }
+    return route.fulfill({ json: { items: [{ eventId: filtered ? 1 : 2, at: '2026-03-20T08:30:00Z', action: 'update',
+      before: { buyerId: id }, after: { buyerId: filtered ? null : next.id }, relationChanges: { buyer: change } }] } })
+  })
+  const rows = [id, next.id].map(id => ({ id, version: 1, values: { name: 'Payment' } }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: { revision: 'r',
+    items: rows.filter(row => route.request().postDataJSON().ids.includes(row.id)).map(({ id, version }) => ({ id, version, actions })) } }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const body = JSON.parse(String(message))
+      if ('field' in body) return
+      const items = rows.filter(row => !body.id || row.id === body.id)
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const panel = page.getByRole('tabpanel', { name: 'History' })
+  const entry = panel.getByRole('listitem')
+  const expand = entry.getByRole('button', { name: 'Buyer' })
+  for (restricted of [false, true]) {
+    if (restricted) await page.reload()
+    await page.getByRole('tab', { name: 'History', exact: true }).click()
+    await expand.press('Enter')
+    await expect(entry).toContainText(next.id)
+    await expect(entry).toContainText(id)
+    if (!restricted) {
+      await entry.getByRole('button', { name: new RegExp(next.id) }).click()
+      await expect(page).toHaveURL(new RegExp(next.id))
+      await page.goBack()
+      await expect(page).toHaveURL(new RegExp(id))
+      await page.getByRole('tab', { name: 'History', exact: true }).click()
+    }
+    await panel.getByRole('button', { name: 'Filter' }).click()
+    await panel.getByRole('combobox', { name: 'Field' }).click()
+    await page.getByRole('option', { name: 'Buyer' }).click()
+    await expect(entry).not.toContainText(next.id)
+    await expand.press('Space')
+    await expect(entry).toContainText(restricted ? 'Payment → Unavailable' : 'Payment → No link')
+  }
 })
