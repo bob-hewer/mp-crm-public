@@ -49,7 +49,7 @@ Choose the [layout and editing policy](CLIENT_RUNTIME.md#crm-fields) independent
 | Required, visible and editable | Follow the [evaluated rules](FIELD_VALUES_GO.md#field-state-on-the-form). A setting that hides a placement can leave an authorized value available to a rule. A [hidden field](GO_METADATA.md#hidden-record-fields) or denied value must stay out of the projection. |
 | Label | Give every control an accessible name. Use the [shared field hint](CLIENT_RUNTIME.md#field-actions) at the far end of a tile caption or immediately after the label in a linear row. Reserve text selection for editable inputs and editors. |
 | Incomplete or invalid | Preserve the text, incomplete row or time segment. Mark invalid input with `aria-invalid` and link the reason to the affected control. Keep the error understandable without color. |
-| Keyboard focus | Show a visible focus treatment on the control, including focus inside a segmented input. Buttons, checkboxes, switches and radio buttons need their own keyboard indication. |
+| Keyboard focus | Keep the 1 px standard ring or 3 px [personal enhanced ring](PREFERENCES.md#browser-theme-in-go) inside the focused segment. Text inputs and Monaco delegate the outline to their nearest control frame. Adjacent actions retain independent indicators. Buttons, checkboxes, switches and radio buttons need their own keyboard indication. |
 
 For a create-only value, allow changes while editing a creation draft. After the first successful save, use the returned permissions. A [protected field](ACL.md#protected-field-values) that the user can read uses its ordinary editor and receives only the operations allowed by the schema.
 

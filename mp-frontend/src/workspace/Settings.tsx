@@ -18,7 +18,7 @@ import { ShellLoading } from '../ui/shell/ShellLoading'
 import { CalendarTimingFields } from './CalendarTimingFields'
 import { Appearance } from './Appearance'
 import { resetShell } from './appearance-model'
-import { Choice, useBuilderLabels } from './BuilderFields'
+import { Choice, Toggle, useBuilderLabels } from './BuilderFields'
 import { LocaleAvailability, LocaleChoice } from './LocaleChoices'
 import { NotificationSettings } from './NotificationSettings'
 import { usePersonalLabels } from './Personal'
@@ -235,6 +235,10 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
               availableCountries: values.availableCountries, defaultCountry: values.defaultCountry, displayFormat: values.displayFormat,
               timeZone: typeof overrides.timeZone === 'string' && zones.includes(overrides.timeZone) ? overrides.timeZone : undefined }} />}
         </> : <>
+          <div ref={target('enhancedFocus')}>
+            <Toggle dark={dark} label={label('enhancedFocus')} checked={appearance.enhancedFocus}
+              change={enabled => appearance.autosave.edit({ enhancedFocus: enabled || undefined })} />
+          </div>
           <div ref={target('mode')}><InterfaceSettings {...appearance} only="mode" renderReset={resetTheme} /></div>
           <h2 ref={target('languageRegion')} className="font-semibold">{label('languageRegion')}</h2>
           <div ref={target('locale')} className="flex flex-wrap items-center gap-3">
@@ -267,7 +271,7 @@ export function Settings({ appearance, preferences, page, csrfToken }: Props) {
               setTime(undefined)
               edit(Object.fromEntries(interfaceKeys.map(key => [key, undefined])))
               appearance.autosave.edit({
-                ...resetShell(appearance.snapshot?.personal.values ?? {}), mode: undefined, locale: undefined,
+                ...resetShell(appearance.snapshot?.personal.values ?? {}), mode: undefined, locale: undefined, enhancedFocus: undefined,
               })
             } }} />
         </>}
