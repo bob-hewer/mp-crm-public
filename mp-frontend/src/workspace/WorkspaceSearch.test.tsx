@@ -56,13 +56,14 @@ function workspace(response: (init: RequestInit) => Response | Promise<Response>
       {results}
     </TagSearchContext>
   }
-  render(<I18nProvider i18n={labels}><QueryClientProvider client={new QueryClient()}>
+  const client = new QueryClient()
+  render(<I18nProvider i18n={labels}><QueryClientProvider client={client}>
     <MemoryRouter>
       <PreferencesContext value={{ ...resolvePreferences(), defaultCountry }}><Host /></PreferencesContext>
       <Location />
     </MemoryRouter>
   </QueryClientProvider></I18nProvider>)
-  return mock
+  return Object.assign(mock, { client })
 }
 
 async function mount(response: (init: RequestInit) => Response | Promise<Response>, requestLeave?: (proceed: () => void) => void) {
@@ -415,4 +416,43 @@ it('uses the workspace phone region in suggestions and results without changing 
     expect.objectContaining({ search, phone, group: 'all' }),
     expect.objectContaining({ search, phone, group: 'snapshot' }),
   ])
+})
+
+it('keeps only the latest snapshot and table state across twenty submissions of the same tag', async () => {
+  let generation = 0
+  const requests = workspace(() => Response.json({
+    items: Array.from({ length: 250 }, (_, index) => match('Album', generation * 250 + index)),
+    totals: { records: 250, tasks: 0 },
+  }))
+  const tag = screen.getByRole('button', { name: 'Product Design' })
+  for (generation = 0; generation < 20; generation++) {
+    fireEvent.click(tag)
+    await screen.findByText('Album ' + generation * 250)
+    expect(requests.client.getQueriesData({ queryKey: ['search-snapshot'] })).toHaveLength(1)
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  await waitFor(() => expect(screen.queryByRole('table')).toBeNull())
+  expect(requests).toHaveBeenCalledTimes(20)
+})
+
+it('cancels a pending full result and ignores its late response after another submission', async () => {
+  let finish!: (response: Response) => void
+  const first = new Promise<Response>(resolve => { finish = resolve })
+  let pending = true
+  const requests = workspace(() => pending ? first : Response.json({
+    items: [match('Artist', 2)], totals: { records: 1, tasks: 0 },
+  }))
+  const tag = screen.getByRole('button', { name: 'Product Design' })
+  fireEvent.click(tag)
+  await waitFor(() => expect(requests).toHaveBeenCalledOnce())
+  pending = false
+  fireEvent.click(tag)
+  await screen.findByText('Artist 2')
+  expect(requests.mock.calls[0][1].signal?.aborted).toBe(true)
+  await act(async () => finish(Response.json({
+    items: [match('Album', 1)], totals: { records: 1, tasks: 0 },
+  })))
+  expect(screen.queryByText('Album 1')).toBeNull()
+  expect(screen.getByText('Artist 2')).toBeVisible()
+  expect(requests.client.getQueriesData({ queryKey: ['search-snapshot'] })).toHaveLength(1)
 })

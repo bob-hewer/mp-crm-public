@@ -39,11 +39,22 @@ export function useWorkspaceSearch(props: Props) {
   const client = useQueryClient()
   const subject = useSubject()
   const findSettings = useSettingsSearch(props.settings, props.dark)
-  useEffect(() => () => client.removeQueries({ queryKey: ['search-snapshot', subject, props.aclRevision] }),
-    [client, subject, props.aclRevision])
-  const [history, remember] = useState(() => new Map<string, SearchSelection>())
+  const [current, remember] = useState<SearchSelection>()
+  const [pending, submit] = useState<SearchSelection>()
   const key = state?.cardTrail?.[0]?.searchEntry ?? state?.searchEntry
-  const selection = history.get(key)
+  // The router may continue rendering the old URL while navigation is
+  // blocked. Retire its selection only once the new route has committed.
+  const selection = pending?.entry === key ? pending : current?.entry === key ? current : undefined
+  useEffect(() => {
+    if (pending && pending.entry === key) {
+      remember(pending)
+      submit(undefined)
+    }
+  }, [key, pending])
+  const entry = current?.entry
+  useEffect(() => () => {
+    if (entry) client.removeQueries({ queryKey: ['search-snapshot', subject, props.aclRevision, entry], exact: true })
+  }, [client, subject, props.aclRevision, entry])
   const close = () => setTarget(undefined)
   function show(query: SearchTarget) {
     const searchEntry = crypto.randomUUID()
@@ -51,13 +62,13 @@ export function useWorkspaceSearch(props: Props) {
     const leave = props.requestLeave ?? (proceed => proceed())
     leave(() => {
       const entry = initialSearch(searchEntry, query, props.aclRevision, findSettings(query.search)?.matches)
-      remember(previous => new Map(previous).set(searchEntry, entry))
+      submit(entry)
       void navigate('/crm/search', { state: { searchEntry } })
     })
   }
   const results = selection && <SearchResultsPage key={key} {...props} selection={selection}
     selectSetting={match => props.settings?.open(match.path)}
-    change={next => remember(previous => new Map(previous).set(key, next))} />
+    change={next => remember(previous => previous?.entry === next.entry ? next : previous)} />
   const searchTag = (id: string, label: string) => show({ tag: id, label })
   const search = {
     label: labels('global'), open: () => setTarget('global'),
