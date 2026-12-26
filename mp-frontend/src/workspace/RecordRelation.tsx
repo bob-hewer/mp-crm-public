@@ -1,5 +1,5 @@
 import { Button } from '@base-ui/react/button'
-import { skipToken, useQueries, useQuery } from '@tanstack/react-query'
+import { skipToken, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { queryRecords, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { readRelation, readRelationMembers, relationBinding, relationCandidate } from '../relations'
@@ -23,6 +23,7 @@ import { useInputLabels } from './input-labels'
 import { Filter, FilterTags } from './Filter'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
+import { refreshTaskViews } from './task-model'
 import { useFieldDisplay } from './field-display'
 import { canCreateRelated, label, personalRelationTable, relationModes, taskLinkFields, taskRequests, type RelationMode } from './schema'
 import { Board } from './Boards'
@@ -227,6 +228,13 @@ function Relation(props: Props & {
   memberLabel?: (member: RelationRecord) => string
 }) {
   const { row, name, field, control, editable, onOpen, mode, records, onSearch, failed, memberLabel } = props
+  const client = useQueryClient()
+  async function refreshLinks() {
+    // A delta can advance both endpoints while only acknowledging the source.
+    // Keep the field pending through page and version-bound permission refresh.
+    await refreshTaskViews(client)
+    await client.invalidateQueries({ queryKey: ['crm', 'rights', 'Task'] })
+  }
   const { t, locale } = useInputLabels()
   const subject = useSubject()
   const display = useFieldDisplay()
@@ -356,7 +364,8 @@ function Relation(props: Props & {
   let content
   if (mode === 'saved' && editable) {
     content = multiple
-      ? <EditableRelationCollection {...collection} field={name} target={target} fallback={fallback} initialValues={values} />
+      ? <EditableRelationCollection {...collection} field={name} target={target} fallback={fallback} initialValues={values}
+          onCommitted={row.object === 'Task' && taskLinkFields.some(key => key === name) ? refreshLinks : undefined} />
       : <EditableRelation {...option} binding={binding} fallback={fallback} initialValue={values[0] ?? null} />
   } else {
     const selected = mode === 'saved' ? values : local.map(draftMember)

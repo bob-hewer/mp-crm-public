@@ -58,6 +58,10 @@
   "commentShortcut": "Enter — отправить, Shift+Enter — новая строка",
   "author": "Автор",
   "filterAction": "Действие",
+  "historyEmpty": "Нет связи",
+  "historyHidden": "Недоступно",
+  "historyAdded": "Добавлены",
+  "historyRemoved": "Удалены",
   "filterField": "Поле",
   "allFields": "Все поля",
   "allActions": "Все действия"

@@ -11,7 +11,7 @@ import { CardSection, type SectionDisclosure } from './CardSection'
 import type { CardLayout } from './card-layout'
 import { useCardColumns } from './card-columns'
 
-type FieldChange = { name: string; label: string; before: string; after: string }
+type FieldChange = { name: string; label: string; details: ReactNode }
 
 export function Activity({ items, date, dark }: {
   items: { eventId: number; at: number; author?: ReactNode; text: string; changes?: FieldChange[] }[]
@@ -27,13 +27,13 @@ export function Activity({ items, date, dark }: {
       </div>
       <div className="ms-7 flex flex-wrap items-center gap-x-1 wrap-anywhere">
         <span>{text}</span>
-        {changes?.map(({ name, label, before, after }) => <Collapsible.Root key={name} className="contents">
+        {changes?.map(({ name, label, details }) => <Collapsible.Root key={name} className="contents">
           <Collapsible.Trigger render={
             <ButtonControl label={label} appearance={appearance} iconSize="xs"
               className="group/change h-auto! min-h-control-sm max-w-full text-start whitespace-normal!"
               leading={<IconChevronRight className="group-aria-expanded/change:rotate-90" />} />
           } />
-          <Collapsible.Panel className="min-w-0 basis-full whitespace-pre-wrap">{before} → {after}</Collapsible.Panel>
+          <Collapsible.Panel className="min-w-0 basis-full whitespace-pre-wrap">{details}</Collapsible.Panel>
         </Collapsible.Root>)}
       </div>
     </li>)}
