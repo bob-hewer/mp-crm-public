@@ -34,6 +34,12 @@ Field keys ending in `ParentType` or `ParentTypes`, including `parentType` and `
 
 Every object receives the four server-owned audit field types `createdAt`, `createdBy`, `updatedAt` and `updatedBy`. They reuse timestamps and single references to `User`. The [factory types](FIELD_VALUES_GO.md#factory-types) include single and multiple polymorphic references and [single and multiple contacts](FIELD_VALUES_GO.md#contacts-and-shared-choices). A declared type supplies metadata. Generators, record validation, file management and expression evaluation each need their corresponding runtime. Lookup and Rollup can be virtual or stored. Record projection requires a checked result type.
 
+### Manual creation
+
+The object setting `allowManualCreate` controls standalone creation in generic CRM views. Its absence preserves the enabled default. Administrators can change it without migrating records. Dedicated service workspaces keep their own entry points.
+
+The browser object catalog reports a disabled override without changing `actions` or `navigation`. The workspace and global calendar use [the same check](../../mp-frontend/src/workspace/schema.ts) for this override and the create grant. Relation fields and related tables use the field's own creation policy, target grants and inverse permissions. Server validation still checks required values on every write. API v1 omits this presentation override.
+
 ### Global search fields
 
 In the object editor, **Global search fields** writes an ordered list of additional field keys to `/settings/searchFields`. Omission and an empty list both retain normal title search. The [catalog](../../mp-backend/internal/core/metadata/object_views.go) supplies choices and validates the complete selection at publication. Eligible fields are active and listed, have search enabled and have a visible, filterable stored value. Supported types are `short_text`, `long_text`, `rich_text`, `auto_number`, `email`, `phone`, `url`, `contact` and the four corresponding `multi_` contact types. Select the logical field key, including for a compound contact with a separate value attribute. The current title is excluded. When changing the title or retiring a field, remove conflicting bindings in the same publication. The editor does this automatically.
