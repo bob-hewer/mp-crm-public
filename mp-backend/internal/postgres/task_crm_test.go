@@ -654,3 +654,121 @@ func TestRestoreArchiveTaskCRMRoot(t *testing.T) {
 		t.Fatal("expected the original linked task after the next edit", page, err)
 	}
 }
+
+func TestTaskCRMRootComputedEndClearingDuration(t *testing.T) {
+	ctx := t.Context()
+	r, _, actor := recordFixture(t, pipelineFiles(scheduledDeal))
+	source := fCreate(t, r, actor, "Deal", map[string]any{"name": "Studio", "startTime": "2026-01-02T18:00:00+03:00", "seconds": 3600})
+	page, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "root", Object: "Deal", ID: source.ID})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	task := page.Items[0]
+	if _, err = r.Update(ctx, actor, "Task", task.ID, records.Change{Version: task.Version, Values: map[string]any{"duration": nil}}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := r.Get(ctx, actor, "Deal", source.ID)
+	if err != nil || row.Values["seconds"] != nil || row.Values["endTime"] != "2026-01-02T16:00:00Z" {
+		t.Fatal(row, err)
+	}
+}
+
+func TestTaskCRMRootUpgradeBindings(t *testing.T) {
+	ctx := t.Context()
+	const prior = `{"settings":{"tasksEnabled":true},"fields":{"due":{"type":"datetime"}}}`
+	r, pool, actor := recordFixture(t, pipelineFiles(prior))
+	const deadline = "2026-01-02T16:00:00Z"
+	source := fCreate(t, r, actor, "Deal", map[string]any{"name": "Studio", "due": "2026-01-03T16:00:00Z"})
+	page, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "root", Object: "Deal", ID: source.ID})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	task := page.Items[0]
+	if _, err = r.Update(ctx, actor, "Task", task.ID, records.Change{Version: task.Version, Values: map[string]any{"deadline": deadline}}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := metadata.Load(resources.Factory(), pipelineFiles(strings.Replace(prior, `"tasksEnabled":true`, `"tasksEnabled":true,"taskDeadlineField":"due"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &Service{sessionPool: pool}
+	db.PrepareRecordModel(r.snapshot())
+	if err = db.PublishObjectDefinitions(ctx, next, r.snapshot().Digest(), actor); !errors.Is(err, records.ErrConflict) {
+		t.Fatalf("contradictory deadline: %v", err)
+	}
+	if _, err = r.Update(ctx, actor, "Deal", source.ID, records.Change{Version: source.Version, Values: map[string]any{"due": nil}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.PublishObjectDefinitions(ctx, next, r.snapshot().Digest(), actor); err != nil {
+		t.Fatal(err)
+	}
+	db.PrepareRecordModel(next)
+	after := db.Records(func() *metadata.Catalog { return next })
+	row, err := after.Get(ctx, actor, "Deal", source.ID)
+	if err != nil || row.Values["due"] != deadline {
+		t.Fatal(row, err)
+	}
+}
+
+func TestTaskCRMRootRejectUnrepresentableEnd(t *testing.T) {
+	ctx := t.Context()
+	spec := strings.ReplaceAll(scheduledDeal, `"scheduleEndField":"endTime",`, "")
+	r, _, actor := recordFixture(t, pipelineFiles(spec))
+	source := fCreate(t, r, actor, "Deal", map[string]any{"name": "Studio", "startTime": "2026-01-02T15:00:00Z"})
+	page, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "root", Object: "Deal", ID: source.ID})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	task := page.Items[0]
+	if _, err = r.Update(ctx, actor, "Task", task.ID, records.Change{Version: task.Version, Values: map[string]any{"end": "2026-01-02T16:00:00Z", "deadline": "2026-01-02T17:00:00Z"}}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal(err)
+	}
+	for _, ref := range []records.Ref{{Object: "Deal", ID: source.ID}, {Object: "Task", ID: task.ID}} {
+		row, err := r.Get(ctx, actor, ref.Object, ref.ID)
+		if err != nil || row.Version != 1 || row.Values["end"] != nil || row.Values["due"] != nil {
+			t.Fatal(row, err)
+		}
+	}
+}
+
+func TestTaskCRMRootReenableSameBindings(t *testing.T) {
+	ctx := t.Context()
+	const active = `{"settings":{"tasksEnabled":true,"calendarEnabled":true,"taskDeadlineField":"due","scheduleStartField":"starts","scheduleDurationField":"seconds","scheduleEndField":"ends"},"fields":{"due":{"type":"datetime"},"starts":{"type":"datetime"},"seconds":{"type":"duration"},"ends":{"type":"datetime"}}}`
+	r, pool, actor := recordFixture(t, pipelineFiles(active))
+	const original = "2026-01-02T16:00:00Z"
+	source := fCreate(t, r, actor, "Deal", map[string]any{"name": "Studio", "due": original})
+	on := r.snapshot()
+	off, err := metadata.Load(resources.Factory(), pipelineFiles(strings.Replace(active, `"tasksEnabled":true`, `"tasksEnabled":false`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := &Service{sessionPool: pool}
+	db.PrepareRecordModel(on)
+	if err = db.PublishObjectDefinitions(ctx, off, on.Digest(), actor); err != nil {
+		t.Fatal(err)
+	}
+	db.PrepareRecordModel(off)
+	paused := db.Records(func() *metadata.Catalog { return off })
+	changed, err := paused.Update(ctx, actor, "Deal", source.ID, records.Change{Version: source.Version, Values: map[string]any{"due": "2026-01-03T16:00:00Z"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.PublishObjectDefinitions(ctx, on, off.Digest(), actor); !errors.Is(err, records.ErrConflict) {
+		t.Fatalf("unexpected activation: %v", err)
+	}
+	if _, err = paused.Update(ctx, actor, "Deal", source.ID, records.Change{Version: changed.Version, Values: map[string]any{"due": nil, "starts": "2026-01-02T13:00:00Z", "seconds": 3600}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.PublishObjectDefinitions(ctx, on, off.Digest(), actor); err != nil {
+		t.Fatal(err)
+	}
+	db.PrepareRecordModel(on)
+	row, err := r.Get(ctx, actor, "Deal", source.ID)
+	if err != nil || row.Values["due"] != original {
+		t.Fatal(row, err)
+	}
+	page, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "root", Object: "Deal", ID: source.ID})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Values["end"] != "2026-01-02T14:00:00Z" || row.Values["ends"] != nil {
+		t.Fatal(page, err)
+	}
+}

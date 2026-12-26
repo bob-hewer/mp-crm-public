@@ -28,12 +28,12 @@ func (c *Catalog) applyCalendarSwitch(name string, doc document, hasValues func(
 	}
 	// A rename must not extend an older partial schedule into additional
 	// synchronized Task fields. Only enabling a feature creates new bindings.
-	activate := !c.TasksEnabled(name) && (tasks || enabled && string(prior.Settings["calendarEnabled"]) != "true")
+	activate := (!c.TasksEnabled(name) && tasks) || (enabled && string(prior.Settings["calendarEnabled"]) != "true")
 	if !explicit {
 		enabled = !prior.calendarDisabled()
 	}
 	enabled = tasks || enabled
-	if explicit || tasks || prior.Settings["calendarEnabled"] != nil {
+	if explicit || activate || prior.Settings["calendarEnabled"] != nil {
 		settings["calendarEnabled"] = enabled
 	}
 	for _, b := range schedule.bindings() {
