@@ -50,7 +50,7 @@ export function PreferenceComparison({ dark, locale, conflicts, patch }: {
   const text = useLabels(locale)
   const shell = useShellLabels(locale)
   const fields: Record<string, string> = {
-    mode: text('themeChoice'), locale: text('languageChoice'), 'sizes.menu': shell('resize'),
+    enhancedFocus: label('enhancedFocus'), mode: text('themeChoice'), locale: text('languageChoice'), 'sizes.menu': shell('resize'),
     timeZone: label('zone'), taskDayStart: label('taskStart'), kanbanColumnWidth: label('kanbanWidth'),
     firstDayOfWeek: label('firstDayOfWeek'), calendarTiming: label('calendarTiming'),
     availableCurrencies: label('availableCurrencies'), defaultCurrency: label('defaultCurrency'),

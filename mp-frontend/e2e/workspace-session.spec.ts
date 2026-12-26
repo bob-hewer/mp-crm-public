@@ -1372,3 +1372,39 @@ test('an incomplete task time stays editable on departure and can be discarded w
   await profile.click()
   await expect(page).toHaveURL('/crm/profile')
 })
+
+test('enhanced focus follows the account across reloads and can be switched off', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  iam.preferences = { mode: 'dark' }
+  await page.goto('/crm/preferences')
+  const toggle = page.getByRole('switch', { name: 'Усиленный контур фокуса' })
+  await expect(toggle).not.toBeChecked()
+  const customize = page.getByRole('button', { name: 'Настроить оформление' })
+  await customize.focus()
+  await page.keyboard.press('Tab')
+  await expect(toggle).toBeFocused()
+  await expect(toggle).toHaveCSS('outline-width', '1px')
+  await page.keyboard.press('Space')
+  await expect(toggle).toHaveCSS('outline-width', '3px')
+  await page.keyboard.press('Shift+Tab')
+  await expect(customize).toBeFocused()
+  await expect(customize).toHaveCSS('outline-width', '3px')
+  await expect.poll(() => iam.preferences).toEqual({ mode: 'dark', enhancedFocus: true })
+  const first = { subjectId: iam.subjectId, preferences: iam.preferences }
+  iam.subjectId = 'other-user'
+  iam.preferences = {}
+  await page.reload()
+  await expect(toggle).not.toBeChecked()
+  await customize.focus()
+  await page.keyboard.press('Tab')
+  await expect(toggle).toHaveCSS('outline-width', '1px')
+  Object.assign(iam, first)
+  await page.reload()
+  await expect(toggle).toBeChecked()
+  await customize.focus()
+  await page.keyboard.press('Tab')
+  await expect(toggle).toHaveCSS('outline-width', '3px')
+  await page.keyboard.press('Space')
+  await expect(toggle).toHaveCSS('outline-width', '1px')
+  await expect.poll(() => iam.preferences).toEqual({ mode: 'dark' })
+})
