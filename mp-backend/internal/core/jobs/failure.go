@@ -3,7 +3,9 @@ package jobs
 import (
 	"errors"
 	"fmt"
+	"strconv"
 
+	"mpcrm/internal/core/messages"
 	"mpcrm/internal/core/records"
 )
 
@@ -24,7 +26,20 @@ type rowError struct {
 	cause error
 }
 
-func (e *rowError) Error() string { return fmt.Sprintf("source row %d: %v", e.row, e.cause) }
+// RowMessage accepts only a caller-projected reason. A raw rowError is for
+// internal diagnostics and must never be serialized into the owner response.
+func RowMessage(row int64, reason string, ctx messages.Context) string {
+	if ctx.Factory == nil {
+		pattern := "source row {row}: {message}"
+		if messages.Language(ctx.Locale) == "ru" {
+			pattern = "Строка {row}. {message}"
+		}
+		ctx.Factory = map[string]string{"sourceRow": pattern}
+	}
+	return messages.RenderMessage(messages.MessageRef{Key: "sourceRow", Params: map[string]any{"row": strconv.FormatInt(row, 10), "message": reason}}, ctx)
+}
+
+func (e *rowError) Error() string { return RowMessage(e.row, fmt.Sprint(e.cause), messages.Context{}) }
 func (e *rowError) Unwrap() error { return e.cause }
 
 // AtRow attaches a source position while preserving the original cause.

@@ -391,7 +391,15 @@ export function EditableField({ fieldType, className, disabled, issue, children 
   const { linear, admin, locale } = useFieldPresentation()
   const record = useContext(RecordContext)
   const [editing, setEditing] = useState(false)
-  const [{ issue: error, warning }, setDiagnostic] = useState<Diagnostic>({})
+  const [diagnostic, setDiagnostic] = useState<Diagnostic & {
+    rejected?: { issues: RecordRequestError['issues']; field: Change }
+  }>({})
+  // Keep only the rejection descriptor across renders. The field may be
+  // renamed or become hidden while the rejected edit is still visible.
+  const { warning } = diagnostic
+  const error = diagnostic.rejected && record
+    ? rejection(diagnostic.rejected.issues, diagnostic.rejected.field, record).issue
+    : diagnostic.issue
   // Local validation can finish before the click that moved focus. Keep
   // the rejection visible to the host until correction or cancellation.
   const reportIssue = !admin && error ? record?.onFieldIssue : undefined
@@ -402,7 +410,6 @@ export function EditableField({ fieldType, className, disabled, issue, children 
   const correcting = useRef(false)
   const change = useRef<Change | null>(null)
   const generation = useRef(0)
-  const rejected = useRef<RecordRequestError['issues']>(undefined)
   const leave = useRef<ReturnType<typeof setTimeout>>(undefined)
   const releaseBlur = useRef<() => void>(undefined)
   const optionKey = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -418,9 +425,8 @@ export function EditableField({ fieldType, className, disabled, issue, children 
 
   // Reformat a visible local issue without staging the value or retrying a save.
   useEffect(() => {
-    if (record && rejected.current && change.current) {
-      setDiagnostic(rejection(rejected.current, change.current, record))
-    } else if (correcting.current && change.current) setDiagnostic(change.current.check?.() ?? {})
+    if (diagnostic.rejected) return
+    if (correcting.current && change.current) setDiagnostic(change.current.check?.() ?? {})
     else if (acceptedWarning.current) setDiagnostic(acceptedWarning.current())
   }, [locale])
 
@@ -444,7 +450,6 @@ export function EditableField({ fieldType, className, disabled, issue, children 
     setEditing(false)
     const pending = change.current
     if (!pending) return
-    rejected.current = undefined
     const diagnostic = save ? pending.check?.() : acceptedWarning.current?.()
     if (diagnostic?.issue) {
       // Hold the raw input and its cancellation baseline until the user
@@ -464,9 +469,8 @@ export function EditableField({ fieldType, className, disabled, issue, children 
       if (reason instanceof RecordEditCancelled) return pending.cancel()
       change.current ??= pending
       if (reason instanceof RecordRequestError && reason.status === 400) {
-        rejected.current = reason.issues
         correcting.current = true
-        setDiagnostic(rejection(reason.issues, change.current, record))
+        setDiagnostic({ rejected: { issues: reason.issues, field: change.current } })
         return
       }
       setDiagnostic({ issue: record.problem?.(reason) ?? (recordNeedsReload(reason) ? record.conflict : record.error) })
@@ -493,7 +497,6 @@ export function EditableField({ fieldType, className, disabled, issue, children 
       if (!admin) record?.onFieldEdit?.()
       begin()
       generation.current++
-      rejected.current = undefined
       change.current = next
       if (correcting.current) setDiagnostic(next.check?.() ?? {})
     },
