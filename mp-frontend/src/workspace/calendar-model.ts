@@ -30,6 +30,7 @@ function startOfDay(raw: string, zone: string, offset = 0) {
 }
 export type Source = Mapping & {
   object: string; label?: string; revision?: string; taskScope?: string
+  preferRoot?: boolean; excludeRoots?: boolean
   inclusiveDateEnd?: boolean
   membersOf?: Membership; extra?: string[]; extraFields?: string[]; order?: ReturnType<typeof boardTerms>
   criteria?: Criteria; colors?: Record<string, string>; color?: string
@@ -51,10 +52,35 @@ const taskScopeKey = z.union([z.literal('inbox'), recordRow.shape.id, z.string()
   value.startsWith('crm-') && objectKey.safeParse(value.slice(4)).success)])
 export const globalCalendar = z.strictObject({
   hidden: z.union([objectKey, taskScopeKey]).array().optional(), objects: z.record(objectKey, calendarMapping).optional(),
-  colorByObject: z.boolean().optional(), display: calendarDisplay.optional(),
+  showRoots: z.boolean().optional(), colorByObject: z.boolean().optional(), display: calendarDisplay.optional(),
 })
 export type GlobalCalendar = z.infer<typeof globalCalendar>
 export type CalendarSource = { schema: Schema; label: string; color?: string; icon?: string; taskScope?: string }
+
+export function workspaceSources(active: CalendarSource[], settings: GlobalCalendar): Source[] {
+  const sources = active.flatMap(({ schema, label, color, taskScope }): Source[] => {
+    const mapping = settings.objects?.[schema.object] ?? (taskScope ? undefined : defaultMapping(schema))
+    const fields = mapping && settings.colorByObject !== false ? { ...mapping, colorField: undefined } : mapping
+    const source = taskScope ? taskCalendarSource(schema, taskScope, fields) : fields && configuredSource(schema, fields)
+    const style = { label, color: settings.colorByObject === false ? undefined : color }
+    if (taskScope) return source ? [{ ...source, ...style,
+      excludeRoots: taskScope.startsWith('crm-') && settings.showRoots === false || undefined }] : []
+    const result: Source[] = []
+    if (source) result.push({ ...source, ...style })
+    const deadline = schema.schedule?.deadline
+    if (deadline && deadline !== source?.startField && calendarFields(schema).includes(deadline)) {
+      result.push({ ...style, object: schema.object, revision: schema.revision, startField: deadline,
+        titleField: source?.titleField, colorField: source?.colorField, colors: source?.colors })
+    }
+    return result
+  })
+  const lists = new Set(sources.map(source => source.taskScope))
+  for (const source of sources) {
+    if (lists.has('crm-' + source.object) && active.some(item =>
+      item.schema.object === source.object && item.schema.schedule?.start === source.startField)) source.preferRoot = true
+  }
+  return sources
+}
 
 export function calendarSourceKey(item: CalendarSource) {
   return item.taskScope ?? item.schema.object
@@ -210,7 +236,7 @@ async function batch(sources: Source[], streams: Stream[], range: Interval, csrf
     sources: streams.map(({ index, cursor, limit }) => {
       const { object, startField, endField, titleField, colorField, allDayField, durationField, criteria, membersOf, extraFields, extra, order } = sources[index]
       const fields = [...new Set([...(extraFields ?? extra ?? []), ...(order ?? []).map(term => term.key)])]
-      return { object, membersOf, startField, endField, titleField, colorField, allDayField, durationField, query: {
+      return { object, preferRoot: sources[index].preferRoot, membersOf, startField, endField, titleField, colorField, allDayField, durationField, query: {
         search: criteria?.search, filter: criteria?.filter, cursor, limit, fields, includeAvatar: false, includeCover: false,
       } }
     }),
@@ -229,7 +255,7 @@ async function taskWindow(source: Source, { index, limit, offset = 0 }: Stream, 
   signal?: AbortSignal) {
   const value = taskScopeKey.parse(source.taskScope)
   const selection = value === 'inbox' ? { scope: 'inbox' }
-    : value.startsWith('crm-') ? { scope: 'crm', object: value.slice(4) } : { scope: 'list', id: value }
+    : value.startsWith('crm-') ? { scope: 'crm', object: value.slice(4), excludeRoots: source.excludeRoots } : { scope: 'list', id: value }
   const fields = [source.startField, source.endField, source.durationField, source.allDayField, source.titleField, source.colorField]
     .filter(field => field !== undefined)
   const body = { ...selection, ...source.criteria, fields, limit, offset, from: range.start.toISOString(), to: range.end.toISOString() }
@@ -358,7 +384,7 @@ export function workspaceEntries(sources: Source[], pages: EventPage[], zone = s
     const states = row.ruleStates
     const fieldsEditable = states?.[source.startField]?.editable !== false &&
       [source.endField, source.durationField].every(key => !key || states?.[key]?.visible !== false && states?.[key]?.editable !== false)
-    return { ...entry, object: source.object, recordId: row.id, sourceLabel: source.label || source.object, fieldsEditable }
+    return { ...entry, source, object: source.object, recordId: row.id, sourceLabel: source.label || source.object, fieldsEditable }
   })
 }
 

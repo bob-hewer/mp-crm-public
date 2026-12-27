@@ -16,7 +16,7 @@ import { ShellCalendar, timeSlots, type CalendarSetup } from '../ui/shell/ShellC
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import {
-  calendarClick, calendarMove, calendarPreset, calendarSourceKey, calendarStreams, calendarTerms, configuredSource, defaultMapping, initialDisplay, loadCalendar,
+  calendarClick, calendarMove, calendarPreset, calendarSourceKey, workspaceSources, calendarStreams, calendarTerms, configuredSource, defaultMapping, initialDisplay, loadCalendar,
   loadCalendarStreams, planningObjects, taskCalendarSource, workspaceEntries, type Source, type EventPage, type CalendarSource, type GlobalCalendar,
 } from './calendar-model'
 import { CalendarSettings } from './CalendarSettings'
@@ -101,11 +101,9 @@ type PageRequest = { streams: StreamPage['next']; previous?: StreamPage['scope']
 function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages: EventPage[], timeZone: string,
   csrfToken: string, refresh: () => Promise<unknown>) {
   const sourcesByObject = new Map(sources.map(source => [source.object, source]))
-  const writable = new Set(schemas.flatMap(schema => {
-    const source = sourcesByObject.get(schema.object)
-    if (!source || !schema.fields[source.startField].update || source.endField && !schema.fields[source.endField].update ||
-      source.durationField && !schema.fields[source.durationField].update) return []
-    return [schema.object]
+  const writable = new Set(sources.filter(source => {
+    const fields = schemas.find(schema => schema.object === source.object)?.fields
+    return [source.startField, source.endField, source.durationField].every(key => !key || fields?.[key]?.update)
   }))
   const seen = new Set<string>()
   const batches = pages.flatMap(({ items, scope }) => {
@@ -113,7 +111,7 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
     for (const { source, row } of items) {
       const { object } = sources[source]
       const key = object + ':' + row.id
-      if (!writable.has(object) || seen.has(key)) continue
+      if (!writable.has(sources[source]) || seen.has(key)) continue
       seen.add(key)
       const group = groups.get(object) ?? []
       group.push([row.id, row.version])
@@ -146,14 +144,14 @@ function useCalendarMoves(sources: Source[], schemas: Screen['schema'][], pages:
     const field = schemas.find(schema => schema.object === source.object)?.fields[key]
     return field ? display(field, displayValues(row, key, field), key) : ''
   }).map(entry => {
-    const editable = !move.isPending && entry.fieldsEditable && allowed.get(entry.object + ':' + entry.recordId) === entry.version
+    const editable = !move.isPending && entry.fieldsEditable && writable.has(entry.source) && allowed.get(entry.object + ':' + entry.recordId) === entry.version
     return { ...entry, editable, durationEditable: editable && !entry.point }
   })
   function reschedule(id: string, range: CalendarRange, _resource?: string, revert?: () => void) {
     const previous = records.find(item => item.id === id)
     if (!previous?.editable || range.end <= range.date || range.allDay !== previous.allDay) return revert?.()
     if (+range.date === +previous.date && +range.end === +previous.end) return revert?.()
-    const source = sourcesByObject.get(previous.object)!
+    const source = previous.source
     const body = calendarMove(source, { ...previous, id: previous.recordId }, range, timeZone)
     move.mutate({ body, idempotencyKey: crypto.randomUUID(), revert })
   }
@@ -179,12 +177,7 @@ export function WorkspaceCalendar({ dark, csrfToken, preferences, available, ope
   const { timeZone, taskDayStart } = useContext(PreferencesContext)
   const [dialog, show] = useState(false)
   const active = available.filter(item => !settings.hidden?.includes(calendarSourceKey(item)))
-  const sources = active.flatMap(({ schema, label, color, taskScope }) => {
-    const mapping = settings.objects?.[schema.object] ?? (taskScope ? undefined : defaultMapping(schema))
-    const fields = mapping && settings.colorByObject !== false ? { ...mapping, colorField: undefined } : mapping
-    const source = taskScope ? taskCalendarSource(schema, taskScope, fields) : fields && configuredSource(schema, fields)
-    return source ? [{ ...source, label, color: settings.colorByObject === false ? undefined : color }] : []
-  })
+  const sources = workspaceSources(active, settings)
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'workspace-calendar', sources, range, timeZone], enabled: !!range && !!sources.length,
     refetchInterval: sources.every(source => source.taskScope) ? 15000 : false,

@@ -45,10 +45,12 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
   const conflict = changed && replaceEqualDeep(current, edit.original) !== current
   const [original] = useState(() => ({
     display: initial.display ?? initialDisplay, objects: initial.objects ?? {}, colorByObject: initial.colorByObject !== false,
+    showRoots: initial.showRoots !== false,
   }))
   const [display, setDisplay] = useState(original.display)
   const [objects, change] = useState(original.objects)
   const [colorByObject, setColor] = useState(original.colorByObject)
+  const [showRoots, setShowRoots] = useState(original.showRoots)
   const [active, select] = useState(sources[0]?.schema.object)
   const source = sources.find(item => item.schema.object === active) ?? sources[0]
   const object = source?.schema.object
@@ -100,6 +102,7 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
       ...(!edit || display !== original.display) && { display },
       ...(!edit || objects !== original.objects) && { objects },
       ...global && (!edit || colorByObject !== original.colorByObject) && { colorByObject },
+      ...global && (!edit || showRoots !== original.showRoots) && { showRoots },
     }
     if (Object.keys(view).length) apply({ ...initial, ...view })
     close()
@@ -134,6 +137,7 @@ export function CalendarSettings({ dark, sources, initial, global, preferences, 
           {viewFilter}
           {global && <>
             <Toggle dark={dark} label={t('colorByObject')} checked={colorByObject} change={setColor} />
+            <Toggle dark={dark} label={t('showRoots')} checked={showRoots} change={setShowRoots} />
             {!!source && <Choice dark={dark} label={t('source')} items={[...names.keys()]} value={object}
               display={key => names.get(key) ?? key} change={select} />}
           </>}

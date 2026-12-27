@@ -113,9 +113,9 @@ func TestTaskQueryPeriods(t *testing.T) {
 		}
 	}
 	const first, last = "2026-03-28T23:00:00Z", "2026-03-29T22:00:00Z"
-	q, err := decodeTaskQuery(map[string]any{"scope": "crm", "object": "Order", "from": first, "to": last,
+	q, err := decodeTaskQuery(map[string]any{"scope": "crm", "object": "Order", "excludeRoots": true, "from": first, "to": last,
 		"fields": []any{"start", "end"}, "relatedFields": []any{"list.name"}})
-	if err != nil || q.From != first || q.To != last || len(q.Fields) != 2 || q.Fields[0] != "start" || q.Fields[1] != "end" ||
+	if err != nil || !q.ExcludeRoots || q.From != first || q.To != last || len(q.Fields) != 2 || q.Fields[0] != "start" || q.Fields[1] != "end" ||
 		len(q.RelatedFields) != 1 || q.RelatedFields[0] != "list.name" {
 		t.Fatal(q, err)
 	}
