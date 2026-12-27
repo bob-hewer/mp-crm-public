@@ -227,8 +227,8 @@ export async function queryRecords(object: string, query: PageQuery, csrfToken: 
 // Fetch the editor's projection through the regular permission-aware query.
 // Never fall back to a full record or accept another row on a stale selection.
 export async function getRecordFields(object: string, id: string, fields: readonly string[], csrfToken: string, signal?: AbortSignal,
-  images: ImageOptions = {}) {
-  if (!fields.length) throw new RecordRequestError(403)
+  images: ImageOptions & { relatedFields?: readonly string[] } = {}) {
+  if (!fields.length && !images.relatedFields?.length) throw new RecordRequestError(403)
   const { items } = await queryRecords(object, {
     id: record.shape.id.parse(id), fields, limit: 1, includeAvatar: false, includeCover: false, ...images,
   }, csrfToken, signal)
