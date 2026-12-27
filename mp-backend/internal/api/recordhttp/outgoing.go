@@ -135,6 +135,11 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 			return Result{}, records.ErrInvalid
 		}
 	}
+	if r.Method == "PUT" {
+		// A client may round-trip the redacted GET response. Only the server assigns functional versions.
+		delete(body, "workingVersion")
+		delete(body, "activeVersion")
+	}
 	draft := false
 	if value, ok := body["draft"]; ok {
 		if value != true || body["active"] != false || path.operation == "outgoing_test" || path.operation == "outgoing_preview" {
