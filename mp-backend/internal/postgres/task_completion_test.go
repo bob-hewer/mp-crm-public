@@ -169,3 +169,38 @@ func TestTaskCompletionTransitions(t *testing.T) {
 	check(values{"stageId": second}, "task_outcome")
 	check(values{"stageId": second, "outcome": "Ready"}, "")
 }
+
+func TestTaskPredecessorTransitions(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, nil)
+	type values = map[string]any
+	for _, resolution := range []string{"completed", "cancelled"} {
+		previous := fCreate(t, r, admin, "Task", values{"name": "Review"})
+		next := fCreate(t, r, admin, "Task", values{"name": "Publish",
+			"predecessors": []any{values{"id": previous.ID}}})
+		for _, status := range []string{"in_progress", "completed"} {
+			change := []tasks.Edit{{ID: next.ID, Version: next.Version, Values: values{"status": status}}}
+			for _, preview := range []bool{true, false} {
+				_, err := r.TaskPlan(ctx, admin, change, preview)
+				if issues := records.ValidationIssues(err); len(issues) != 1 || issues[0].Code != "task_dependency" {
+					t.Fatal(status, preview, err)
+				}
+			}
+		}
+		// Creating the inverse relation advances the predecessor's version.
+		previous, err := r.Get(ctx, admin, "Task", previous.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Update(ctx, admin, "Task", previous.ID, records.Change{Version: previous.Version, Values: values{"status": resolution}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, status := range []string{"in_progress", "completed"} {
+			page, err := r.TaskPlan(ctx, admin, []tasks.Edit{{ID: next.ID, Version: next.Version, Values: values{"status": status}}}, false)
+			if err != nil || len(page.Items) != 1 || page.Items[0].Values["status"] != status {
+				t.Fatal(resolution, status, page, err)
+			}
+			next = page.Items[0]
+		}
+	}
+}

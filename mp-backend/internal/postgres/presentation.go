@@ -264,6 +264,11 @@ func (r *RecordRepository) Calendar(ctx context.Context, p access.Principal, c p
 			if err != nil {
 				return err
 			}
+			if s.PreferRoot {
+				if err = t.preferCalendarRoots(s, &pages[i]); err != nil {
+					return err
+				}
+			}
 			if err = consumeViewBytes(&remaining, pages[i]); err != nil {
 				return err
 			}
@@ -365,4 +370,89 @@ func (t *recordTx) activityPage(object string, plan selection, before int64, lim
 		page.Items = append(page.Items, a)
 	}
 	return page, rows.Err()
+}
+
+// Check ownership against the complete readable CRM list, independently of
+// task offsets. Keep the original record cursor even for an empty result.
+func (t *recordTx) preferCalendarRoots(s presentation.Source, page *records.QueryPage) error {
+	schedule, ok := t.rootSchedule(s.Object)
+	if !ok || schedule.Start != s.StartField || len(page.Items) == 0 {
+		return nil
+	}
+	if err := t.allow("Task", "read"); err != nil {
+		if err == records.ErrForbidden || err == records.ErrNotFound {
+			return nil
+		}
+		return err
+	}
+	plan := t.baseSelection("Task")
+	if err := t.scopeCRMTasks(&plan, s.Object); err != nil {
+		return err
+	}
+	for _, a := range t.cat.Attributes("Task") {
+		if a.Key == "start" || a.Key == "end" {
+			guard, err := t.queryVisibility("Task", a, &plan.args)
+			if err == records.ErrInvalid {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			plan.from += " AND " + guard
+		}
+	}
+	ids := make([]string, 0, len(page.Items))
+	for _, item := range page.Items {
+		ids = append(ids, item.ID)
+	}
+	owners := addArg(&plan.args, ids)
+	plan.from += " AND o.id IN (SELECT task_id FROM " + taskContexts + " WHERE crm_root AND context_id=ANY(" + owners + "::text[]::uuid[]))"
+	stmt := "SELECT c.context_id::text, r.first_at,r.last_at FROM (SELECT o.id,o." + attr("start") + " first_at,o." + attr("end") + " last_at" + plan.tables + plan.from + ") r JOIN " + taskContexts + " c ON c.task_id=r.id AND c.crm_root"
+	rows, err := t.Query(t.ctx, stmt, plan.args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	roots := map[string][2]*time.Time{}
+	for rows.Next() {
+		var id string
+		var dates [2]*time.Time
+		if err := rows.Scan(&id, &dates[0], &dates[1]); err != nil {
+			return err
+		}
+		roots[id] = dates
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	keep := page.Items[:0]
+	for _, row := range page.Items {
+		dates, owned := roots[row.ID]
+		if !owned {
+			keep = append(keep, row)
+			continue
+		}
+		for i, field := range []string{schedule.Start, schedule.End} {
+			if field == "" || (i == 1 && field != s.EndField) {
+				continue
+			}
+			value, err := t.rootValue(s.Object, field, i == 1, false, row.Values[field])
+			if err == nil && i == 1 && value == nil && schedule.Duration != "" && s.DurationField == schedule.Duration {
+				value, err = computedRootEnd(map[string]any{"start": row.Values[schedule.Start], "duration": row.Values[schedule.Duration]})
+			}
+			if err != nil {
+				return err
+			}
+			if value == nil && dates[i] == nil {
+				continue
+			}
+			raw, _ := value.(string)
+			at, err := time.Parse(time.RFC3339Nano, raw)
+			if err != nil || dates[i] == nil || !at.Equal(*dates[i]) {
+				return records.ErrConflict
+			}
+		}
+	}
+	page.Items = keep
+	return nil
 }

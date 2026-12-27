@@ -109,6 +109,7 @@
   "titleField": "Event title",
   "colorField": "Event color field",
   "colorByObject": "Use object colors",
+  "showRoots": "Show root tasks",
   "noColor": "Calendar default",
   "objectName": "Object name",
   "calendarSettings": "Calendar settings",

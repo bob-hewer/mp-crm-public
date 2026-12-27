@@ -31,6 +31,7 @@ import type { RelationRecord } from '../ui/RelationControl'
 import { TaskContextField } from './TaskContextField'
 import { busyBookingTask } from './task-model'
 import { useTaskRebooking } from './TaskRebooking'
+import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { TaskBookingConflict } from './TaskPlanReview'
 import { useTaskHeader } from './useTaskHeader'
 import { projectionKeys } from './display-path'
@@ -558,6 +559,9 @@ function CardSession(props: Props & {
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
       {draft && object === 'Task' && busyBookingTask(save.error) === id
         ? <TaskBookingConflict dark={dark} disabled={disabled} keep={() => save.mutate('backlog')} />
+        : object === 'Task' && !draft && error === save.error && save.error && inputIssues.some(issue => issue.code === 'task_dependency')
+          ? <TaskTransitionAlert id={id} status={typeof edits.status === 'string' ? edits.status : undefined}
+              dark={dark} csrfToken={csrfToken} error={save.error} />
         : !!error && <Alert dark={dark} tone="error" title={problem(error)}
         description={inputIssues.map(item => describeIssue(item, labels)).join(' ')} />}
       {failed && <Alert dark={dark} tone="warning" title={t('denied')} />}

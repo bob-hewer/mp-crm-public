@@ -10,6 +10,7 @@ import (
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/pipelines"
+	"mpcrm/internal/core/presentation"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/tasks"
 	"mpcrm/internal/core/transfer"
@@ -39,6 +40,14 @@ func TestTaskCRMRoot(t *testing.T) {
 			t.Fatalf("expected one linked root: %+v %v", page, err)
 		}
 		return page.Items[0]
+	}
+	events, err := r.Calendar(ctx, p, presentation.Calendar{From: "2026-03-01", To: "2026-03-03", TimeZone: "UTC", Sources: []presentation.Source{
+		{Object: "Deal", StartField: "startTime", EndField: "endTime", PreferRoot: true},
+		{Object: "Deal", StartField: "due", PreferRoot: true},
+		{Object: "Deal", StartField: "startTime"},
+	}})
+	if err != nil || len(events.Items) != 2 || events.Items[0].Source != 2 || events.Items[1].Source != 1 {
+		t.Fatalf("calendar should retain only standalone schedule and deadline: %+v %v", events, err)
 	}
 	root := read()
 	if root.Values["isCrmRoot"] != true || root.Values["name"] != "Session" || root.Values["start"] != begin || root.Values["end"] != finish || root.Values["deadline"] != due {
@@ -78,7 +87,11 @@ func TestTaskCRMRoot(t *testing.T) {
 	if d, err := r.Get(ctx, p, "Deal", deal.ID); err != nil || d.Values["due"] != due {
 		t.Fatal(d, err)
 	}
-	if list, err := r.TaskWorkspace(ctx, p, tasks.Query{Scope: "crm", Object: "Deal"}); err != nil || len(list.Items) != 1 || list.Items[0].ID != root.ID {
+	child := fCreate(t, r, p, "Task", map[string]any{"name": "Session", "parentTaskId": root.ID, "start": begin, "end": finish})
+	if list, err := r.TaskWorkspace(ctx, p, tasks.Query{Scope: "crm", Object: "Deal", ExcludeRoots: true, From: begin, To: finish, Limit: 1, IncludeTotal: true}); err != nil || len(list.Items) != 1 || list.Items[0].ID != child.ID || list.NextOffset != nil {
+		t.Fatal(list, err)
+	}
+	if list, err := r.TaskWorkspace(ctx, p, tasks.Query{Scope: "crm", Object: "Deal"}); err != nil || len(list.Items) != 2 {
 		t.Fatal(list, err)
 	}
 }
@@ -565,6 +578,10 @@ func TestTaskCRMRootDurationWithEmptyEnd(t *testing.T) {
 	ctx := t.Context()
 	r, _, actor := recordFixture(t, pipelineFiles(scheduledDeal))
 	source := fCreate(t, r, actor, "Deal", map[string]any{"name": "Studio", "startTime": "2026-01-02T15:00:00Z", "seconds": 3600})
+	events, err := r.Calendar(ctx, actor, presentation.Calendar{From: "2026-01-02", To: "2026-01-03", TimeZone: "UTC", Sources: []presentation.Source{{Object: "Deal", StartField: "startTime", EndField: "endTime", DurationField: "seconds", PreferRoot: true}}})
+	if err != nil || len(events.Items) != 0 {
+		t.Fatal(events, err)
+	}
 	read := func() records.Row {
 		t.Helper()
 		page, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "context", Object: "Deal", ID: source.ID})
@@ -770,5 +787,36 @@ func TestTaskCRMRootReenableSameBindings(t *testing.T) {
 	page, err := r.TaskWorkspace(ctx, actor, tasks.Query{Scope: "root", Object: "Deal", ID: source.ID})
 	if err != nil || len(page.Items) != 1 || page.Items[0].Values["end"] != "2026-01-02T14:00:00Z" || row.Values["ends"] != nil {
 		t.Fatal(page, err)
+	}
+}
+
+func TestTaskCRMRootCalendarAccess(t *testing.T) {
+	ctx := t.Context()
+	r, _, admin := aclRecordFixture(t, pipelineFiles(scheduledDeal))
+	actor := discussionMember(t, r, admin, "calendar@example.com")
+	role := fCreate(t, r.RecordRepository, admin, "Role", map[string]any{"key": "viewer", "name": "Viewer", "users": []any{map[string]any{"id": actor.SubjectID}}})
+	acl := records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "all"}}}
+	for range 2 {
+		fCreate(t, r.RecordRepository, admin, "Deal", map[string]any{"name": "Session", "startTime": "2026-01-02T15:00:00Z", "endTime": "2026-01-02T16:00:00Z"})
+	}
+	if err := r.publishACL(ctx, admin, "Deal", acl); err != nil {
+		t.Fatal(err)
+	}
+	for _, visible := range []bool{false, true, false} {
+		grants := records.ObjectACL{Grants: []records.RoleGrant{}}
+		if visible {
+			grants = acl
+		}
+		if err := r.publishACL(ctx, admin, "Task", grants); err != nil {
+			t.Fatal(err)
+		}
+		c := presentation.Calendar{From: "2026-01-02", To: "2026-01-03", TimeZone: "UTC", Sources: []presentation.Source{{Object: "Deal", StartField: "startTime", EndField: "endTime", PreferRoot: true, Query: records.Query{Limit: 1}}}}
+		for i := range 2 {
+			page, err := r.Calendar(ctx, actor, c)
+			if err != nil || (len(page.Items) == 0) != visible || (page.Sources[0].NextCursor != "") != (i == 0) {
+				t.Fatal(visible, page, err)
+			}
+			c.Sources[0].Query.Cursor = page.Sources[0].NextCursor
+		}
 	}
 }

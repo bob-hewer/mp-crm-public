@@ -5,7 +5,7 @@ import { reservation } from './booking-model'
 import {
   calendarFields, calendarEntry, calendarMove, calendarPreset, calendarStreams, calendarTerms, canCalendar, defaultCalendarSource, defaultMapping, loadCalendar,
   loadCalendarStreams, resourcePage, workspaceEntries, configuredSource, calendarDisplay, globalCalendar,
-  calendarSourceKey, taskCalendarSource,
+  calendarSourceKey, taskCalendarSource, workspaceSources,
 } from './calendar-model'
 
 const field = (key: string, type = 'date') => ({
@@ -342,4 +342,21 @@ it('offers global calendar creation only with manual creation enabled and create
   expect(calendarTargets(sources, [catalog], 'UTC', settings).map(item => item.key)).toEqual(['Order'])
   expect(calendarTargets(sources, [{ ...catalog, allowManualCreate: false }], 'UTC', settings)).toEqual([])
   expect(calendarTargets(sources, [{ ...catalog, actions: ['read'] }], 'UTC', settings)).toEqual([])
+})
+
+it('pairs only active CRM list schedules and keeps a separate record deadline', () => {
+  const owner = { schema: { ...schema, fields: { ...schema.fields, details: field('details') }, schedule: { start: 'starts', deadline: 'details' } }, label: 'Order' }
+  const list = { schema: { ...schema, object: 'Task', fields: {
+    start: field('start', 'datetime'), end: field('end', 'datetime'),
+  } }, label: 'Tasks', taskScope: 'crm-Order' }
+  expect(workspaceSources([owner, list], {})).toMatchObject([
+    { startField: 'starts', preferRoot: true }, { startField: 'details' }, { taskScope: 'crm-Order' },
+  ])
+  const hidden = workspaceSources([owner, list], { showRoots: false })
+  expect(hidden[0].preferRoot).toBe(true)
+  expect(hidden[1].preferRoot).toBeFalsy()
+  expect(hidden[2].excludeRoots).toBe(true)
+  expect(workspaceSources([owner], {})[0].preferRoot).toBeFalsy()
+  const unreadable = { ...list, schema: { ...list.schema, fields: {} } }
+  expect(workspaceSources([owner, unreadable], {})[0].preferRoot).toBeFalsy()
 })

@@ -273,10 +273,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       const writable = (name: string) => editableTaskField(descriptor, name, false) && row.ruleStates?.[name]?.editable !== false
       const state = taskCompletion(descriptor, row)
       if (state && typeof row.values.status === 'string' && canPlanTaskField(descriptor, row, rights, 'status')) {
-        if (state.available) {
-          if (state.checked) edit('reopen')
-          else add('complete', () => completion.toggle({ id: row.id, version: row.version, status: 'completed', review: true }))
-        }
+        if (state.available) add(state.mode, () => completion.toggle({ id: row.id, version: row.version, status: state.target }))
         if (state.canCancel) add('cancelTask', () => completion.toggle({ id: row.id, version: row.version, status: 'cancelled' }))
       }
       if (writable('name') || writable('assignee') || writable('priority') || descriptor.tagField && writable(descriptor.tagField)) edit('organize')
