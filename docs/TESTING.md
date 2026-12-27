@@ -971,3 +971,14 @@ go test -run '^$' -bench '^BenchmarkLivePageWire$' -benchmem ./internal/api/web
 - Compare the live frame for an initial window with a single changed link title at a fixed root version. The benchmark includes comparison and JSON encoding for 40 or 200 rows with 100 fields and 20 links. `JSON-B/frame` excludes WebSocket framing and compression. The timing excludes SQL, network transfer and browser rendering.
 
 Use the [wide HTTP matrix](#wide-record-query-measurements-in-go) to check that small scalar projections retain their fast path. To diagnose duplicate serialization, pass `-cpuprofile` and `-memprofile` with private temporary paths and inspect `go tool pprof -alloc_objects` and the CPU profile. The profiles cover setup and client decoding as well as server work. Compare the warm request counters separately.
+
+### Portable message checks
+
+Run `go test ./internal/core/messages ./internal/core/jobs` in mp-backend
+and `pnpm test src/message-ref.test.ts src/ui/feedback/Feedback.test.tsx src/workspace/RecordInput.test.tsx`
+in mp-frontend. These core and component tests cover the [portable message
+contract](architecture/LOCALIZATION.md#portable-messages). In a browser,
+keep a related rejection open, change its field caption, hide the field,
+switch language and replace the session. Check that the caption follows
+visibility, the rejected edit is never replayed and the next session has
+no stale rejection.

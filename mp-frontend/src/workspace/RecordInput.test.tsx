@@ -495,9 +495,9 @@ it('shows every addressed rejection on the triggering input without exposing unr
     { ...problem, field: 'price', params: { message: 'Review price.' } },
   ] }, { status: 400 }))
   vi.stubGlobal('fetch', fetch)
-  const view = (locale: 'ru' | 'en') => <FieldSet locale={locale}>
+  const view = (locale: 'ru' | 'en', caption = 'Order total') => <FieldSet locale={locale}>
     <RecordFields object="Order" csrfToken="test" snapshot={row} error="error" conflict="conflict"
-      fieldLabel={name => name === 'total' ? 'Order total' : undefined}>
+      fieldLabel={name => name === 'total' ? caption : undefined}>
       <RecordInput {...props} mode="saved" />
     </RecordFields>
   </FieldSet>
@@ -509,6 +509,11 @@ it('shows every addressed rejection on the triggering input without exposing unr
   expect(error).toHaveTextContent('Fill in this field.')
   expect(error).toHaveTextContent('Limit exceeded. Review price.')
   expect(error).not.toHaveTextContent(/Wrong|Advisory|folder|hidden|439d64f1/)
+  rerender(view('en', '{reason}'))
+  expect(error).toHaveTextContent('{reason} · Payment required.')
+  rerender(view('en', ''))
+  expect(error).toHaveTextContent('Related field · Payment required.')
+  expect(error).not.toHaveTextContent(/Order total|reason/)
   rerender(view('ru'))
   expect(error).toHaveTextContent('Заполните это поле.')
   expect(fetch).toHaveBeenCalledOnce()

@@ -5435,7 +5435,7 @@ for (const mode of ['panel', 'dialog'] as const) test('nested creation keeps bot
   await expect.poll(() => committed).toBe(true)
 })
 
-test('a draft table reorders links without rewriting the rows', async ({ page }) => {
+for (const mixed of [false, true]) test('a draft table reorders links without rewriting the rows, mixed: ' + mixed, async ({ page }) => {
   const { table, card } = await memberForm(page, true, undefined, true)
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
     ...schema, object: 'Person', fields: { name: fields.name, amount: { type: 'decimal', create: true, update: true, multiple: false,
@@ -5443,18 +5443,36 @@ test('a draft table reorders links without rewriting the rows', async ({ page })
   } }))
   const related = ['Anna', 'Ben'].map((name, index) => ({ id: crypto.randomUUID(), object: 'Person',
     values: { name, amount: index ? '0.20' : '0.10' } }))
+  const saved = crypto.randomUUID()
+  let reads = 0
   let people = related.map(({ id }) => ({ id }))
+  if (mixed) {
+    people.push({ id: saved })
+    await page.route('**/api/web/records/Person/query', route => {
+      expect(route.request().postDataJSON()).toMatchObject({ id: saved, fields: ['name', 'amount'] })
+      if (++reads === 1) return route.fulfill({ status: 403, json: { error: 'forbidden' } })
+      return route.fulfill({ json: { items: [{ id: saved, version: 3, values: { name: 'Chris', amount: '2.34' } }] } })
+    })
+  }
   await page.route('**/api/web/records/Order/drafts/' + id, route => {
     const req = route.request()
     if (req.method() === 'PATCH') {
-      expect(req.postDataJSON()).toEqual({ revision: 1, values: { people: [...people].reverse() } })
-      people.reverse()
+      expect(req.postDataJSON()).toEqual({ revision: 1, values: { people: [people[1], people[0], ...people.slice(2)] } })
+      people = [people[1], people[0], ...people.slice(2)]
     }
     return route.fulfill({ json: { id, revision: req.method() === 'PATCH' ? 2 : 1, related, values: { people } } })
   })
   await page.goto('/crm/Order/draft/' + id)
   await table.getByRole('button', { name: 'Move up Ben' }).click()
-  await expect(table).toContainText('Sum · 0.30')
+  if (mixed) {
+    const retry = card.getByRole('button', { name: 'Retry', exact: true })
+    await expect(retry).toBeVisible()
+    await expect(table).not.toContainText('Sum')
+    await retry.click()
+    await expect(table.getByRole('row').nth(3)).toContainText('Chris')
+    expect(reads).toBe(2)
+  }
+  await expect(table).toContainText(mixed ? 'Sum · 2.64' : 'Sum · 0.30')
   await expect(table.getByRole('row').nth(1)).toContainText('Ben')
   await rejectOrderSave(page, card, 2)
 })

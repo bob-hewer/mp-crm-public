@@ -73,6 +73,7 @@
   "priceHint": "At least 0.01, up to two decimal places",
   "url": "Invoice URL",
   "rowMessage": "Row {row}. {message}",
+  "relatedIssue": "{field} · {reason}",
   "relatedCheck": "Related field",
   "testSave": "Save",
   "reset": "Reset",
