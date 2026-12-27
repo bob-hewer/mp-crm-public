@@ -33,7 +33,8 @@ import { publishedViewSettings } from './record-view-settings'
 import { canEditMetadata, workspaceQuery } from './preferences'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { useRelationColumns, useRelationPreference } from './useRelationColumns'
-import { displayValues } from './display-path'
+import { maxTableMeasures, tableMeasures } from './record-view-settings'
+import { displayProjection, displayValues } from './display-path'
 import { taskFieldSchema } from './task-fields'
 import { PersonalRelationMenu, RelationTableMenu } from './LayoutTools'
 import { useCardDisplay } from './useCardRelations'
@@ -440,19 +441,31 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
   const view = useRelationSelection({ schema, dark, csrfToken, table, membersOf, expanded, showTable, end: window?.end,
     members: polymorphic && filter ? values.filter(value => value.object === filter) : values })
   const editing = version && selection?.columns.some(key => editableColumn(selection.fields[key]))
-  const projection = editing || selection?.columns.some(key => key !== schema?.titleField)
+  const totals = table?.totals
+  const measureCount = !version && schema ? tableMeasures(schema, selection?.columns ?? [], totals).length : 0
+  const summarizeDraft = measureCount > 0 && measureCount <= maxTableMeasures
+  const projection = !version && !!selection?.columns.length || editing || selection?.columns.some(key => key !== schema?.titleField)
   const visible = projection && window && !selection?.loading ? view.rows.slice(window.start, window.end) : []
-  const ids = visible.flatMap(item => item.canOpen && item.id && !drafts.has(item.id) ? [item.id] : [])
+  // Explicitly restricted references have no ID. Raw draft IDs grant no
+  // navigation and require an independent read of the displayed fields.
+  const members = summarizeDraft ? view.rows : visible
+  const ids = [...new Set(members.flatMap(item => item.id && !drafts.has(item.id) ? [item.id] : []))]
   const edit = useRelationCell({ schema, dark, csrfToken, visible: ids, editable: !!editing,
+    draftFields: !version && selection ? displayProjection(selection.columns, schema).fields : undefined,
     members: view.rows, relatedFields: selection?.relatedFields ?? [] })
   const { records, failed } = edit
-  const totals = table?.totals
-  // Never present a partial sum when the picker also links persisted rows
-  // whose projections may be missing or outside the virtual window.
-  const local = view.rows.flatMap(member => member.id && member.canOpen && drafts.get(member.id) || [])
-  const draftRows = !version && local.length === view.rows.length ? local : undefined
+  const memberIds = new Set(summarizeDraft ? view.rows.map(member => member.id) : [])
+  const local = [...memberIds].flatMap(id => {
+    if (!id) return []
+    const result = records.get(id)
+    const row = drafts.get(id) ?? (result?.isSuccess ? result.data : undefined)
+    return row && !row.bookingRestricted ? [row] : []
+  })
+  const draftRows = summarizeDraft && local.length === memberIds.size ? local : undefined
+  const unavailable = summarizeDraft && !draftRows && !failed.length && ![...records.values()].some(row => row.isPending)
   const summary = useTableTotals({ draftRows, dark, csrfToken, schema, fields: selection?.columns ?? [], display,
-    criteria: view.criteria, totals: (version || draftRows) && showTable ? totals : undefined, membersOf, memberScope: view.memberScope })
+    criteria: view.criteria, totals: (version || draftRows || measureCount > maxTableMeasures) && showTable ? totals : undefined,
+    membersOf, memberScope: view.memberScope })
   const action = { ...control.appearance, variant: 'ghost', size: 'sm', tone: 'content' } as const
   const data = view.rows.map((member, index) => ({ member, index }))
   type Row = typeof data[number]
@@ -473,12 +486,12 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
   const columns = selection?.columns.length && schema ? selection.columns.map((id, index) => ({
     id, header: label(id, selection.fields[id]), enableSorting: !!version && !edit.active && view.sortable.has(id),
     accessorFn: ({ member }: Row) => {
-      if (!member.id || !member.canOpen) return id === schema.titleField ||
+      if (!member.id || version && !member.canOpen) return id === schema.titleField ||
         index === 0 && !selection.columns.includes(schema.titleField ?? '') ? member.label : ''
       const result = records.get(member.id)
       const row = drafts.get(member.id) ?? (!result?.isError && result?.data)
       if (row && row.ruleStates?.[id]?.visible === false) return ''
-      if (id === schema.titleField && (!drafts.has(member.id) || props.pinnedMember?.id === member.id)) return member.label
+      if (id === schema.titleField && member.canOpen && (!drafts.has(member.id) || props.pinnedMember?.id === member.id)) return member.label
       if (!row) return result?.isError ? '' : '…'
       return display(selection.fields[id], displayValues(row, id, selection.fields[id]), id)
     },
@@ -546,7 +559,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
     {!edit.active && view.controls}
     {edit.error}
     {summary.error}
-    {!version && !draftRows && !!Object.keys(totals ?? {}).length && <span className="text-sm text-muted">{t('draftTotals')}</span>}
+    {unavailable && <span className="text-sm text-muted">{t('draftTotals')}</span>}
     {(!!object && source.isError || selection?.failed || view.failed || failed.length > 0) && <>
       <Alert dark={dark} tone="warning" title={t('relationLoadFailed')} />
       <ButtonControl appearance={action} label={t('retryRelation')} onClick={() => {

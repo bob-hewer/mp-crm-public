@@ -1,3 +1,5 @@
+const divisionScale = 24
+
 // Align decimal coefficients without passing through floating point.
 export function decimalTotal(values: readonly unknown[], op: 'sum' | 'min' | 'max' | 'avg') {
   if (!values.length) return op === 'sum' ? '0' : undefined
@@ -19,8 +21,8 @@ export function decimalTotal(values: readonly unknown[], op: 'sum' | 'min' | 'ma
   if (op === 'avg') {
     // Match formula.DivisionScale and PostgreSQL's half-away-from-zero ties.
     const divisor = BigInt(values.length) * 10n ** BigInt(scale)
-    total = (total * 10n ** 24n + (total < 0n ? -divisor : divisor) / 2n) / divisor
-    scale = 24
+    total = (total * 10n ** BigInt(divisionScale) + (total < 0n ? -divisor : divisor) / 2n) / divisor
+    scale = divisionScale
     while (scale && total % 10n === 0n) {
       scale--
       total /= 10n

@@ -1,7 +1,7 @@
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { IconCheck, IconPencil, IconX } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createRecordPatcher, getRecord, recordNeedsReload, RecordRequestError, type RecordRow, type RecordValues } from '../records'
+import { createRecordPatcher, getRecord, getRecordFields, recordNeedsReload, RecordRequestError, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { fieldFeedback } from '../ui/feedback/messages'
@@ -32,10 +32,11 @@ export function editableColumn(field: FieldInfo) {
 
 // Keep a single edit above the virtual cells. The linked row has its own
 // write version. The parent queue only guards navigation until the edit ends.
-export function useRelationCell({ schema, csrfToken, dark, visible, members, editable, relatedFields }: Omit<Screen, 'schema'> & {
+export function useRelationCell({ schema, csrfToken, dark, visible, members, editable, relatedFields, draftFields }: Omit<Screen, 'schema'> & {
   schema?: Screen['schema']
   visible: string[]
   relatedFields: string[]
+  draftFields?: string[]
   members: readonly RelationValue[]
   editable: boolean
 }) {
@@ -60,9 +61,21 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
   const active = draft?.row.id
   const ids = active && !visible.includes(active) && members.some(item => item.canOpen && item.id === active)
     ? [...visible, active] : visible
-  const queries = useQueries({ queries: schema ? ids.map(id => ({
-    ...quiet, queryKey: [...rowKey(id), relatedFields], meta: { memberId: id },
-    queryFn: ({ signal }: { signal: AbortSignal }) => getRecord(schema.object, id, { includeAvatar: false, relatedFields }, signal),
+  // Bound concurrent draft projections while preserving the per-ID cache
+  // when members move, are added, or leave the proposed collection.
+  const lanes = useMemo(() => Array.from({ length: 6 }, () => Promise.resolve()), [])
+  const queries = useQueries({ queries: schema ? ids.map((id, index) => ({
+    ...quiet, queryKey: [...rowKey(id), relatedFields, draftFields], meta: { memberId: id },
+    queryFn: ({ signal }: { signal: AbortSignal }) => {
+      if (!draftFields) return getRecord(schema.object, id, { includeAvatar: false, relatedFields }, signal)
+      const lane = index % lanes.length
+      const read = lanes[lane].then(() => {
+        signal.throwIfAborted()
+        return getRecordFields(schema.object, id, draftFields, csrfToken, signal, { relatedFields })
+      })
+      lanes[lane] = read.then(() => {}, () => {})
+      return read
+    },
   })) : [] })
   const records = new Map(ids.map((id, i) => [id, queries[i]]))
   const rows = new Map(queries.flatMap(result =>
