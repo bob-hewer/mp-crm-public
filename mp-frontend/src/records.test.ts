@@ -407,6 +407,17 @@ it('keeps the root when paging linked discussion files and distinguishes missing
   }))
 })
 
+it('replays an unacknowledged graph write with the original key and body', async () => {
+  const fetch = vi.fn().mockRejectedValueOnce(new TypeError('connection lost')).mockResolvedValueOnce(saved(4))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const child = { object: 'Person', id: '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a', values: { name: 'Anna' } }
+  await patch.createMember(3, linkedMemberPatch({ field: 'people', members: [], polymorphic: false }, child))
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch.mock.calls[0][1].headers['Idempotency-Key']).toBeTruthy()
+  expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0])
+})
+
 it('creates and links a member in one versioned graph and rejects obsolete membership', async () => {
   const fetch = vi.fn().mockResolvedValueOnce(saved(4))
   vi.stubGlobal('fetch', fetch)

@@ -487,6 +487,7 @@ function CardSession(props: Props & {
     row={{ ...projected, object, values: calculations.display(projected.values) }} version={snapshot?.version} revision={current?.revision}
     taskPlacement={draft && current && object === 'Task' ? proposedTaskPlacement(edits, current.values, taskContext) : undefined}
     relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
+    draftContext={current && { values: { ...current.values, ...edits }, surrounding: [], limit: 127 }}
     onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
     writable={grants.includes('update')} canRelate={grants.includes('relate')} issues={inputIssues}
     onOpen={(target, key) => {

@@ -365,7 +365,11 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       const finish = beginWrite(object, id, body.version, fields)
       let confirmed: RecordRow | undefined
       try {
-        const response = await request(url, { method, body, csrfToken, idempotencyKey }, signal).catch(async error => {
+        const submit = () => request(url, { method, body, csrfToken, idempotencyKey }, signal)
+        const response = await submit().catch(async error => {
+          // A lost response can follow a committed graph. Replay once with the
+          // exact command before treating the acknowledgement as uncertain.
+          if ('related' in changes && error instanceof TypeError && !signal?.aborted) return submit()
           if (!resolveRebooking || object !== 'Task' || method !== 'PATCH' || !('values' in body) ||
             !(error instanceof RecordRequestError) || !error.issues.some(item => item.code === 'task_rebook' && item.id === id)) throw error
           const rebook = await resolveRebooking(error, { id, version: body.version, values: attributes.parse(body.values) })

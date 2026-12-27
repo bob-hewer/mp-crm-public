@@ -1,3 +1,4 @@
+import { decimalTotal } from './decimal-total'
 import type { RecordRow } from '../records'
 import { columnTotal, lanes, quantity, titleKey } from './board-model'
 import type { ViewSettings } from './record-view-settings'
@@ -38,29 +39,15 @@ function groupSum(schema: Schema, key: string, locale: string) {
   const { attr, unit } = columnTotal(field)!
   const currency = field.attributes.find(item => item.role === 'currency')?.key
   return (records: readonly RecordRow[]) => {
-    let total = 0n
-    let scale = 0
-    let filled = false
+    const values = []
     for (const row of records) {
       const raw = row.values[attr.key]
       if (row.ruleStates?.[key]?.visible === false || raw == null) continue
       if (currency && row.values[currency] != null && row.values[currency] !== unit) return
-      if (typeof raw !== 'string' && !Number.isSafeInteger(raw)) return
-      const parts = /^(-?\d+)(?:\.(\d+))?$/.exec(String(raw))
-      if (!parts) return
-      // Keep decimal coefficients at the greatest scale seen so far.
-      const [, whole, fraction = ''] = parts
-      if (fraction.length > scale) {
-        total *= 10n ** BigInt(fraction.length - scale)
-        scale = fraction.length
-      }
-      total += BigInt(whole + fraction.padEnd(scale, '0'))
-      filled = true
+      values.push(raw)
     }
-    if (!filled) return
-    const digits = (total < 0n ? -total : total).toString().padStart(scale + 1, '0')
-    const value = scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits
-    return quantity((total < 0n ? '-' : '') + value, unit, locale, '')
+    const value = values.length && decimalTotal(values, 'sum')
+    if (value) return quantity(value, unit, locale, '')
   }
 }
 

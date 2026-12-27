@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from 'react'
 import { z } from 'zod'
-import { draftMembers, recordDraft, recordNeedsReload, RecordRequestError, request,
+import { draftMembers, linkedMemberPatch, type MemberBinding, recordDraft, recordNeedsReload, RecordRequestError, request,
   type DraftNode, type RecordProjection, type RecordValues } from '../records'
 import { relationBinding } from '../relations'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -23,7 +23,7 @@ import { LayoutCommandHost } from './layout-commands'
 import { LayoutDraftsContext } from './layout-session'
 import { type Screen, useLabels } from './runtime'
 import { fieldVisible, type Schema } from './schema'
-import { draftBranch, mergeNodes, type MemberEdits, type MemberPatch } from './useMemberCreation'
+import { draftBranch, mergeNodes, type DraftContext, type MemberEdits, type MemberPatch } from './useMemberCreation'
 import { useTaskHeader } from './useTaskHeader'
 
 type Props = Screen & {
@@ -36,6 +36,8 @@ type Props = Screen & {
   ownerSchema: Schema
   ownerDraft: boolean
   inverse?: string
+  context?: DraftContext
+  binding: MemberBinding
   inputs?: readonly DraftNode[]
   projections?: readonly RecordProjection[]
   initialName?: string
@@ -65,11 +67,12 @@ function previewDraft(object: string, csrfToken: string) {
     current = recordDraft.extend({ id: z.literal(current.id) }).parse(await request(path + '/' + current.id, { method: 'GET' }))
     uncertain = false
   }
-  function sync(values: RecordValues, related: DraftNode[], fields: string) {
+  function sync(values: RecordValues, graph: (id: string) => DraftNode[], fields: string) {
     const job = queue.then(async () => {
       await reconcile()
       const query = fields ? '?' + new URLSearchParams({ relatedFields: fields }) : ''
       current ??= recordDraft.parse(await request(path + query, { method: 'POST', csrfToken, idempotencyKey }))
+      const related = graph(current.id)
       const removeRelated = current.related?.filter(item => !related.some(node => node.id === item.id)).map(item => item.id)
       const update = Object.keys(values).length || related.length || removeRelated?.length
       if (update || fields) {
@@ -129,6 +132,19 @@ function sourceLink({ schema, owner, inverse }: Props, name: string) {
   } }
 }
 
+// The private preview uses its own root ID. Rebind only the selected edge,
+// preserving the position of an existing member and all sibling assignments.
+function surroundingNodes(props: Props, id: string) {
+  const { context, binding, child, owner, ownerSchema } = props
+  if (!context) return []
+  const target = 'members' in binding ? { ...binding, members: binding.members.map(member =>
+    member.id === child.id ? { ...member, id } : member) } : binding
+  const patch = linkedMemberPatch(target, { object: child.object, id, values: {} })
+  const values = { ...context.values, ...patch.values }
+  const siblings = draftBranch(ownerSchema, values, props.inputs?.filter(node => node.id !== child.id) ?? [])
+  return mergeNodes(context.surrounding, [{ object: owner.object, id: owner.id, values }, ...siblings])
+}
+
 export default function MemberCard(props: Props) {
   const { i18n } = useLabels(props.dark)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
@@ -169,8 +185,7 @@ function MemberForm(props: Props & { layout: CardLayout; locale: keyof typeof fr
   useEffect(() => {
     let active = true
     const timer = setTimeout(() => {
-      // An unsaved owner has no identity in this separate preview. In the
-      // submitted graph the source assignment already establishes both ends.
+      // The owner assignment establishes both ends for a draft pair.
       const values = { ...initial, ...edits.values }
       if (link && !props.ownerDraft && link.field.create) {
         for (const [key, value] of Object.entries(link.values)) values[key] ??= value
@@ -179,7 +194,7 @@ function MemberForm(props: Props & { layout: CardLayout; locale: keyof typeof fr
       if (link && props.ownerDraft && Array.isArray(members)) {
         values[link.key] = members.filter(item => !item || typeof item !== 'object' || Array.isArray(item) || item.id !== owner.id)
       }
-      void preview.sync(values, inputs, fields).then(draft => {
+      void preview.sync(values, id => mergeNodes(surroundingNodes(props, id), inputs), fields).then(draft => {
         if (active) { accept({ draft, edits }); fail(undefined) }
       }, error => {
         if (!active) return
@@ -253,6 +268,8 @@ function MemberForm(props: Props & { layout: CardLayout; locale: keyof typeof fr
             revision={server.revision} issues={issues} timingFields={timing.fields}
             member={{ source: { object: schema.object, id: server.id, draftRevision: server.revision },
               pending: accepted?.edits !== edits || !!failure, owner, inverse: link?.key }}
+            draftContext={{ values: { ...initial, ...edits.values }, surrounding: surroundingNodes(props, child.id),
+              limit: (props.context?.limit ?? 127) - 1 - (props.inputs?.length ?? 0) + descendants.length + (initial ? 1 : 0) }}
             relatedInputs={inputs} relatedDrafts={[...related.values()]}
             onPatchMember={async patch => change(patch.values, patch)}
             onRelatedFieldsChange={setFields} onChange={change} onOpen={props.onOpen}
