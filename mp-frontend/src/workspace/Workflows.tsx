@@ -301,7 +301,7 @@ function List(props: Props & { tab: string }) {
   const object = (row: Row) => row.scope === 'global' ? '' : workflowObjectLabel(items, row.object, w)
   const status = (row: Row) => {
     if (actionsOnly) return w(row.published ? 'published' : 'inactive')
-    return row.published ? w('published') + ' · ' + row.published : w(row.previousVersion ? 'inactive' : 'draft')
+    return row.published ? w('published') + ' · ' + (row.activeVersion ?? row.published) : w(row.previousVersion ? 'inactive' : 'draft')
   }
   const path = (row: Row) => actionsOnly ? '?edit=' + row.key : workflows + '/' + row.key
   // A failed refetch can retain the previous page after a grant was revoked.
@@ -611,7 +611,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   const invalidPublication = !!invalid || execute.variables === 'publish' &&
     (error instanceof z.ZodError || error instanceof RecordRequestError && error.status === 400)
   // Resuming a previous version can leave an active workflow with a newer draft.
-  const currentPublication = active && base.published === base.revision && !changed
+  const currentPublication = active && (base.activeVersion ?? base.published) === (base.workingVersion ?? base.revision) && !withdraw.isPending && !withdraw.isError
   const publicationState = invalidPublication ? 'validationFailed' : currentPublication ? 'publicationCurrent' : 'publicationPending'
   const mayPublish = !props.template &&
     canPublishWorkflow(props, !!definition.trigger?.webhookKey || base.publishedWebhook, !!definition.actionKey || base.publishedAction)
@@ -641,6 +641,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   const settings = <WorkflowTriggerSettings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
     editAction={editAction} subscribe={admin || props.canEditAction} createAction={admin || props.canAddAction} items={items} change={edit} />
   const commands = <>
+    {writable && (dirty || !currentPublication) && <span className="text-sm text-muted">{w(dirty ? 'unsaved' : 'notPublished')}</span>}
     {!!base.revision && <>
       <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy || withdraw.isPending}
         onClick={() => dirty ? show('reload') : execute.mutate('reload')} />
@@ -720,7 +721,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
               edit(positions ? moveSteps(next, positions) : next)
               focusStep(id)
             } : undefined}
-            move={writable ? positions => edit(moveSteps(definition, positions)) : undefined} />
+            move={writable ? positions => set(moveSteps(definition, positions)) : undefined} />
         </Suspense>
       </div>
       <Tabs.Root value="settings"

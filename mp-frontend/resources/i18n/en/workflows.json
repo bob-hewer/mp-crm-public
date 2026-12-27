@@ -1,4 +1,6 @@
 {
+  "workflows.unsaved": "Unsaved",
+  "workflows.notPublished": "Not published",
   "workflows.wholeItem": "Whole current item",
   "workflows.save": "Save",
   "workflows.parameterTitle": "Parameter",

@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -14,15 +14,15 @@ import { DirectRequestFields } from './WorkflowRequest'
 import { WorkflowTriggerSettings } from './WorkflowTriggerSettings'
 import { outgoingPath } from './integration-directory'
 import { referenceLabels, workflowIssueLabel } from './workflow-labels'
-import { availableReferences, outgoingSettings, triggerKind, type Definition } from './workflow-model'
+import { availableReferences, outgoingSettings, triggerKind, versionFields, type Definition } from './workflow-model'
 import { quiet, type Screen, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
 
-const stored = outgoingSettings.extend({ id: z.guid(), revision: z.int().positive() })
+const stored = outgoingSettings.extend({ ...versionFields, id: z.guid(), revision: z.int().positive() })
 type Settings = z.infer<typeof outgoingSettings>
 type Props = Pick<Screen, 'dark' | 'csrfToken'> & {
   canAddAction?: boolean; canEditAction?: boolean
-  id?: string; origins: string[]; close: () => void; saved: () => void
+  id?: string; origins: string[]; withdrawn: () => void; close: () => void; saved: () => void
 }
 
 export function OutgoingEditor(props: Props) {
@@ -46,20 +46,27 @@ export function OutgoingEditor(props: Props) {
   return <RuleForm {...props} objects={objects.map(item => ({ ...item, label: item.label || item.object }))} title={title} savedRule={result.data} />
 }
 
-function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfToken, objects, close, saved, savedRule }: Props & {
+function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfToken, objects, close, saved, withdrawn, savedRule }: Props & {
   title: string; objects: CatalogItem[]; savedRule?: z.infer<typeof stored>
 }) {
   const { text, action, primary, t, problem } = useIntegrationLabels(dark)
   const { w } = useWorkflowLabels(dark)
   const [checking, setChecking] = useState(false)
-  const [revision] = useState(savedRule?.revision)
+  const [revision, advance] = useState(savedRule?.revision)
+  const active = useRef(!!savedRule?.active)
+  const withdraw = useMutation({
+    ...quiet, mutationFn: async () => stored.parse(await request(outgoingPath + '/' + id, {
+      method: 'PATCH', csrfToken, body: { revision, active: false },
+    })),
+    onSuccess: next => { advance(next.revision); withdrawn() },
+  })
   const [rule, set] = useState<Settings>(() => {
     if (savedRule) {
-      const { id: _, revision: __, ...settings } = savedRule
+      const { id: _, revision: __, workingVersion: _working, activeVersion: _active, ...settings } = savedRule
       return settings
     }
     return {
-      label: '', object: objects[0]?.object ?? '', active: true, scope: objects.length ? 'record' : 'global',
+      label: '', object: objects[0]?.object ?? '', active: false, scope: objects.length ? 'record' : 'global',
       trigger: objects.length ? { events: ['create'] } : {},
       http: { method: 'POST', origin: origins[0], url: { literal: '' }, bodyMode: 'none' },
     }
@@ -70,7 +77,13 @@ function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfT
     return () => count(n => n - 1)
   }, [])
   const dirty = useDialogChanges(rule) || !!unfinished
-  const patch = (change: Partial<Settings>) => set(current => ({ ...current, ...change }))
+  function patch(change: Partial<Settings>) {
+    if (active.current) {
+      active.current = false
+      withdraw.mutate()
+    }
+    set(current => ({ ...current, ...change, active: false }))
+  }
   const { http, label, object, trigger, scope } = rule
   const definition: Definition = { label, object, trigger, actionKey: rule.actionKey, scope: scope === 'global' ? 'object' : scope, parameters: rule.parameters, start: '', nodes: {} }
   const [source, select] = useState(() => triggerKind(definition) === 'subworkflow' ? 'action' : triggerKind(definition))
@@ -80,9 +93,9 @@ function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfT
   const keys = availableReferences(definition, '')
   const labels = referenceLabels(definition, '', keys, w)
   const save = useMutation({
-    ...quiet, mutationFn: async () => {
+    ...quiet, mutationFn: async (publish: boolean) => {
       const body = z.encode(outgoingSettings, { ...rule, label: label.trim() })
-      await request(outgoingPath + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', csrfToken, body: { ...body, revision } })
+      await request(outgoingPath + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', csrfToken, body: { ...body, revision, active: publish, draft: publish ? undefined : true } })
     },
     onSuccess: saved,
   })
@@ -99,7 +112,10 @@ function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfT
     validAddress(http.origin, rule.keepURL, url) && (!additional ||
       validAddress(additional.origin, additional.keepURL, additional.url?.literal)) &&
     (http.bodyMode !== 'fields' || !!http.bodyFields?.length) && (http.bodyMode !== 'raw' || !!http.rawBody)
-  function submit() { if (valid && !checking && !save.isPending) save.mutate() }
+  const busy = checking || save.isPending || withdraw.isPending
+  const canSave = dirty && !!label.trim() && !unfinished && !withdraw.isError
+  const current = rule.active && savedRule?.activeVersion === savedRule?.workingVersion
+  function submit() { if (canSave && !busy) save.mutate(false) }
   function replace(property: 'keepBody' | 'keepHeaders', caption: string) {
     if (!rule[property]) return
     return <div className="col-span-full! flex flex-wrap items-center gap-2">
@@ -142,11 +158,16 @@ function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfT
     <p className="text-sm text-muted">{text('pauseAddress')}</p>
   </div>
   const issue = save.error instanceof RecordRequestError ? save.error.workflowIssue : undefined
-  return <SettingsDialog title={title} dark={dark} wide busy={save.isPending || checking} dirty={dirty} onClose={close}
-    cancelLabel={t('cancel')} onSubmit={submit} onSave={submit} saveDisabled={!valid}
-    actions={<ButtonControl type="submit" label={w('save')} disabled={!valid} appearance={primary} />}>
+  return <SettingsDialog title={title} dark={dark} wide busy={busy} dirty={dirty} onClose={close}
+    cancelLabel={t('cancel')} onSubmit={submit} onSave={submit} saveDisabled={!canSave}
+    actions={<>
+      {(dirty || !current) && <span className="text-sm text-muted">{w(dirty ? 'unsaved' : 'notPublished')}</span>}
+      <ButtonControl type="submit" label={w('save')} disabled={!canSave || busy} appearance={action} />
+      <ButtonControl label={w('publish')} disabled={!valid || current || busy || withdraw.isError} appearance={primary}
+        onClick={() => save.mutate(true)} />
+    </>}>
     <div className="@container/inspector grid gap-2">
-      <Toggle dark={dark} label={text('active')} value={rule.active} change={active => patch({ active })} />
+      {withdraw.isError && <Alert tone="error" dark={dark} title={problem(withdraw.error)} />}
       <h3 className="font-semibold">{w('triggerSettings')}</h3>
       <WorkflowTriggerSettings outgoing dark={dark} csrfToken={csrfToken} items={objects} current="" value={definition}
         canRead={false} editAction={false} subscribe={canEditAction} createAction={canAddAction} source={source} selectSource={select} change={d => patch({

@@ -82,7 +82,7 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEdit
               {item => <article className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 whitespace-normal">
                 <div className="min-w-0 wrap-anywhere">
                   <h2 className="font-semibold">{item.label}</h2>
-                  <p className="text-sm text-muted">{item.object || i18n._('workflows.global')} · {text(item.active ? 'active' : 'inactive')}</p>
+                  <p className="text-sm text-muted">{item.object || i18n._('workflows.global')} · {text(item.active ? 'active' : 'inactive')}{item.active && item.activeVersion ? ' · ' + item.activeVersion : ''}</p>
                   {(item.primaryDisabled || item.additionalActive !== undefined) &&
                     <div className="flex flex-wrap gap-x-3 text-sm text-muted">
                       <span>{text('primary')} · {text(item.primaryDisabled ? 'inactive' : 'active')}</span>
@@ -118,6 +118,7 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEdit
         {children && <details><summary className="cursor-pointer text-sm text-muted">{text('signedSubscriptions')}</summary>{children}</details>}
       </div>
       {editable && edit && <OutgoingEditor dark={dark} csrfToken={csrfToken} canEditAction={canEditAction} canAddAction={canAddAction} id={edit === 'new' ? undefined : edit.id}
+        withdrawn={() => { refreshCommands(); void result.refetch() }}
         close={() => open(undefined)} origins={result.data?.origins ?? []} saved={() => {
           refreshCommands()
           open(undefined)

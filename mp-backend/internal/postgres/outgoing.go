@@ -63,12 +63,16 @@ func checkOutgoingRules(ctx context.Context, tx pgx.Tx, migrate bool) error {
    ADD COLUMN additional_started timestamptz NOT NULL DEFAULT clock_timestamp();
    UPDATE `+outgoingRules+` SET primary_since=revision,trigger_since=revision;
    ALTER TABLE `+outgoingRules+` ALTER COLUMN primary_since SET NOT NULL, ALTER COLUMN trigger_since SET NOT NULL`)
-		return err
+		if err != nil {
+			return err
+		}
 	case 5:
-		return nil
 	default:
 		return errors.New("incomplete webhook destinations")
 	}
+	_, err := checkVersionColumns(ctx, tx, migrate, outgoingRules, `ALTER TABLE `+outgoingRules+` ADD COLUMN published_version bigint NOT NULL DEFAULT 0, ADD COLUMN draft_label text, ADD COLUMN draft_object text;
+ UPDATE `+outgoingRules+` SET published_version=1`)
+	return err
 }
 
 func (r *RecordRepository) WithOutgoingRules(hooks *integrations.Outbound) *RecordRepository {
@@ -138,8 +142,8 @@ func (r *RecordRepository) ListOutgoing(ctx context.Context, p access.Principal,
 		if allowed {
 			page.Origins = r.workflowRequests.Origins
 		}
-		rows, err := t.Query(ctx, `SELECT id::text,revision,label,object_key,active,primary_since=0,additional_since>0 FROM `+outgoingRules+`
-    WHERE $1='' OR strpos(lower(label),lower($1))>0 ORDER BY created_at DESC,id LIMIT $2 OFFSET $3`, search, limit+1, offset)
+		rows, err := t.Query(ctx, `SELECT id::text,revision,working_version,CASE WHEN active THEN published_version ELSE 0 END,coalesce(draft_label,label),coalesce(draft_object,object_key),active,primary_since=0,additional_since>0 FROM `+outgoingRules+`
+    WHERE $1='' OR strpos(lower(coalesce(draft_label,label)),lower($1))>0 ORDER BY created_at DESC,id LIMIT $2 OFFSET $3`, search, limit+1, offset)
 		if err != nil {
 			return err
 		}
@@ -150,7 +154,7 @@ func (r *RecordRepository) ListOutgoing(ctx context.Context, p access.Principal,
 				break
 			}
 			var item integrations.RuleSummary
-			if err := rows.Scan(&item.ID, &item.Revision, &item.Label, &item.Object, &item.Active, &item.PrimaryDisabled, &item.AdditionalActive); err != nil {
+			if err := rows.Scan(&item.ID, &item.Revision, &item.WorkingVersion, &item.ActiveVersion, &item.Label, &item.Object, &item.Active, &item.PrimaryDisabled, &item.AdditionalActive); err != nil {
 				return err
 			}
 			page.Items = append(page.Items, item)
@@ -275,7 +279,11 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 				}
 			}
 		}
-		if err := input.ApplySaved(rule); err != nil {
+		previous := rule
+		if activate == nil {
+			previous = rule.WorkingCopy()
+		}
+		if err := input.ApplySaved(previous); err != nil {
 			return err
 		}
 		if rule.ActionKey != "" || input.ActionKey != "" {
@@ -283,10 +291,44 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 				return err
 			}
 		}
+		draft := input.Draft
+		input.Draft = false
+		rule.WorkingVersion = max(1, rule.WorkingVersion)
+		if activate == nil {
+			if rule.WorkingVersion == rule.PublishedVersion {
+				a, b := previous.RuleSettings, input
+				a.Active = b.Active
+				if !reflect.DeepEqual(a, b) {
+					rule.WorkingVersion++
+				}
+			}
+			rule.Unpublished = nil
+			if draft {
+				if input.Active || strings.TrimSpace(input.Label) == "" || input.Object == "User" || input.Trigger.WebhookKey != "" {
+					return records.ErrInvalid
+				}
+				if input.Object != "" {
+					if err := t.allow(input.Object, "read"); err != nil {
+						return err
+					}
+				}
+				if rule.PublishedVersion > 0 {
+					// Deactivate without changing the previous publisher or request.
+					copy := input
+					rule.Unpublished = &copy
+					input = rule.RuleSettings
+					input.Active = false
+					actor = pub.actor
+				}
+			}
+		}
+		if !draft && activate == nil || input.Active && rule.PublishedVersion == 0 {
+			rule.PublishedVersion = rule.WorkingVersion
+		}
 		next := pub.next(actor, rule, input)
 		rule.RuleSettings = input
 		rule.Revision++
-		if activate == nil || *activate || restore != "" {
+		if !draft && (activate == nil || *activate || restore != "") {
 			if err := t.validateOutgoing(rule, r.workflowRequests); err != nil {
 				return err
 			}
@@ -330,6 +372,13 @@ func (r *RecordRepository) storeOutgoing(t *recordTx, rule integrations.Outgoing
 	trigger := storedOutgoingTrigger{Trigger: rule.Trigger, ActionKey: rule.ActionKey}
 	_, err = t.Exec(ctx, statement, rule.ID, rule.Revision, next.actor, rule.Label, rule.Active, rule.Object, rule.Scope, trigger, sealed, next.primary, next.additional, next.trigger)
 	if err != nil {
+		return err
+	}
+	var label, object *string
+	if rule.Unpublished != nil {
+		label, object = &rule.Unpublished.Label, &rule.Unpublished.Object
+	}
+	if _, err = t.Exec(ctx, "UPDATE "+outgoingRules+" SET working_version=$2,published_version=$3,draft_label=$4,draft_object=$5 WHERE id=$1", rule.ID, rule.WorkingVersion, rule.PublishedVersion, label, object); err != nil {
 		return err
 	}
 	// Cancel superseded deliveries, including sleeping probes, without

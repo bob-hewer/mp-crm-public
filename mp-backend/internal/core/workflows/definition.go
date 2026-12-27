@@ -198,6 +198,9 @@ type PublishedInputs struct {
 }
 
 type Draft struct {
+	WorkingVersion            int64 `json:"workingVersion"`
+	ActiveVersion             int64 `json:"activeVersion"`
+	PreviousFunctionalVersion int64 `json:"previousFunctionalVersion,omitempty"`
 	// Save precondition. Older clients submit only the draft revision.
 	ExpectedPublished *int64            `json:"-"`
 	IntegrationLabels map[string]string `json:"integrationLabels,omitempty"`
@@ -241,28 +244,31 @@ type InboxQuery struct {
 }
 
 type DraftSummary struct {
-	BeforeSave         bool     `json:"beforeSave,omitempty"`
-	Key                string   `json:"key"`
-	Label              string   `json:"label"`
-	Object             string   `json:"object"`
-	Revision           int64    `json:"revision"`
-	Published          int64    `json:"published"`
-	PublishedLabel     string   `json:"publishedLabel,omitempty"`
-	PublishedObject    string   `json:"publishedObject,omitempty"`
-	Pipeline           bool     `json:"pipeline,omitempty"`
-	Scope              string   `json:"scope,omitempty"`
-	Placements         []string `json:"placements,omitempty"`
-	Button             Button   `json:"button,omitzero"`
-	PublishedScope     string   `json:"publishedScope,omitempty"`
-	Webhook            bool     `json:"webhook,omitempty"`
-	PublishedWebhook   bool     `json:"publishedWebhook,omitempty"`
-	Combined           bool     `json:"combined,omitempty"`
-	PreviousVersion    int64    `json:"previousVersion,omitempty"`
-	PreviousWebhook    bool     `json:"previousWebhook,omitempty"`
-	HasPublishedInputs bool     `json:"hasPublishedInputs,omitempty"`
-	ActionKey          string   `json:"actionKey,omitempty"`
-	PublishedAction    bool     `json:"publishedAction,omitempty"`
-	PreviousAction     bool     `json:"previousAction,omitempty"`
+	WorkingVersion            int64    `json:"workingVersion"`
+	ActiveVersion             int64    `json:"activeVersion"`
+	PreviousFunctionalVersion int64    `json:"previousFunctionalVersion,omitempty"`
+	BeforeSave                bool     `json:"beforeSave,omitempty"`
+	Key                       string   `json:"key"`
+	Label                     string   `json:"label"`
+	Object                    string   `json:"object"`
+	Revision                  int64    `json:"revision"`
+	Published                 int64    `json:"published"`
+	PublishedLabel            string   `json:"publishedLabel,omitempty"`
+	PublishedObject           string   `json:"publishedObject,omitempty"`
+	Pipeline                  bool     `json:"pipeline,omitempty"`
+	Scope                     string   `json:"scope,omitempty"`
+	Placements                []string `json:"placements,omitempty"`
+	Button                    Button   `json:"button,omitzero"`
+	PublishedScope            string   `json:"publishedScope,omitempty"`
+	Webhook                   bool     `json:"webhook,omitempty"`
+	PublishedWebhook          bool     `json:"publishedWebhook,omitempty"`
+	Combined                  bool     `json:"combined,omitempty"`
+	PreviousVersion           int64    `json:"previousVersion,omitempty"`
+	PreviousWebhook           bool     `json:"previousWebhook,omitempty"`
+	HasPublishedInputs        bool     `json:"hasPublishedInputs,omitempty"`
+	ActionKey                 string   `json:"actionKey,omitempty"`
+	PublishedAction           bool     `json:"publishedAction,omitempty"`
+	PreviousAction            bool     `json:"previousAction,omitempty"`
 }
 
 // AssignmentSummary exposes the pending step without the assignee's task,

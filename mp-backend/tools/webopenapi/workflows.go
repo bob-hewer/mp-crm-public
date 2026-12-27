@@ -252,7 +252,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		return object(obj{"items": obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": item}, "nextCursor": cursor}, "items")
 	}
 	draftSummary := object(obj{"key": key, "label": text, "object": text, "revision": ref("RecordVersion"), "published": revision,
-		"previousVersion": ref("RecordVersion"), "previousWebhook": flag,
+		"workingVersion": ref("RecordVersion"), "activeVersion": revision, "previousFunctionalVersion": ref("RecordVersion"), "previousVersion": ref("RecordVersion"), "previousWebhook": flag,
 		"publishedLabel": text, "publishedObject": text, "pipeline": flag, "scope": enum("object", "record", "selection"),
 		"beforeSave": flag, "hasPublishedInputs": flag, "publishedScope": enum("object", "record", "selection"), "button": ref("WorkflowButton"),
 		"webhook": flag, "publishedWebhook": flag, "combined": flag,
@@ -304,7 +304,9 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	visibleRule["id"] = ref("RecordId")
 	visibleRule["http"] = object(safe, "origin", "method")
 	visibleRule["additional"] = object(obj{"active": flag, "origin": text, "keepURL": flag}, "active", "origin", "keepURL")
-	overview := object(obj{"id": ref("RecordId"), "revision": ref("RecordVersion"), "active": flag, "label": text, "object": text, "primaryDisabled": flag, "additionalActive": flag}, "id", "revision", "active", "label", "object")
+	visibleRule["workingVersion"], visibleRule["activeVersion"] = ref("RecordVersion"), revision
+	createRule["draft"], editRule["draft"] = flag, flag
+	overview := object(obj{"workingVersion": ref("RecordVersion"), "activeVersion": revision, "id": ref("RecordId"), "revision": ref("RecordVersion"), "active": flag, "label": text, "object": text, "primaryDisabled": flag, "additionalActive": flag}, "id", "revision", "active", "label", "object")
 	attempt := object(obj{"at": obj{"type": "string", "format": "date-time"}, "status": obj{"type": "integer"}, "retryCount": obj{"type": "integer", "minimum": 0}}, "at", "retryCount")
 	delivery := object(obj{"nextAt": obj{"type": "string", "format": "date-time"}, "attempts": list(attempt), "id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled", "retrying", "waiting", "httpRecordTooLarge", "httpBatchChanged"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
 	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
@@ -337,7 +339,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		"WorkflowCommand": command, "WorkflowNode": node, "WorkflowDefinition": definition,
 		"WorkflowDraft": object(obj{"revision": ref("RecordVersion"), "published": revision, "publishedWebhook": flag, "publishedAction": flag,
 			"integrationLabels": obj{"type": "object", "additionalProperties": text}, "publishedInputs": object(obj{"label": text, "scope": enum("object", "record", "selection"), "parameters": ref("WorkflowParameters")}, "label", "scope"),
-			"previousVersion": ref("RecordVersion"), "previousWebhook": flag, "definition": ref("WorkflowDefinition")}, "revision", "published", "definition"),
+			"workingVersion": ref("RecordVersion"), "activeVersion": revision, "previousFunctionalVersion": ref("RecordVersion"), "previousVersion": ref("RecordVersion"), "previousWebhook": flag, "definition": ref("WorkflowDefinition")}, "revision", "published", "definition"),
 		"SaveWorkflow":   object(obj{"revision": revision, "published": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
 		"DeleteWorkflow": object(obj{"revision": ref("RecordVersion"), "published": revision}, "revision", "published"),
 		"PublishWorkflow": {"oneOf": []any{

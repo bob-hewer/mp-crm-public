@@ -135,6 +135,14 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 			return Result{}, records.ErrInvalid
 		}
 	}
+	draft := false
+	if value, ok := body["draft"]; ok {
+		if value != true || body["active"] != false || path.operation == "outgoing_test" || path.operation == "outgoing_preview" {
+			return Result{}, records.ErrInvalid
+		}
+		draft = true
+		delete(body, "draft")
+	}
 	raw, err := json.Marshal(body)
 	if path.operation == "outgoing_preview" || path.operation == "outgoing_test" {
 		var input integrations.ExampleInput
@@ -148,6 +156,7 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 	if err != nil || jsonv2.Unmarshal(raw, &input, jsonv2.RejectUnknownMembers(true), jsonv2.WithUnmarshalers(workflowMembers)) != nil {
 		return Result{}, records.ErrInvalid
 	}
+	input.Draft = draft
 	rule, err := repo.SaveOutgoing(ctx, p, path.ID, revision, input)
 	status := http.StatusOK
 	if path.ID == "" {

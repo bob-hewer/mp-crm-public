@@ -1,4 +1,6 @@
 {
+  "workflows.unsaved": "Не сохранено",
+  "workflows.notPublished": "Не опубликовано",
   "workflows.wholeItem": "Текущий элемент целиком",
   "workflows.save": "Сохранить",
   "workflows.parameterTitle": "Параметр",

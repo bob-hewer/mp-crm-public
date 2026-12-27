@@ -45,8 +45,8 @@ func (r *RecordRepository) loadOutgoing(t *recordTx, id string, edit bool) (inte
 	if edit {
 		lock = " FOR UPDATE"
 	}
-	err := t.QueryRow(t.ctx, "SELECT revision,actor::text,label,active,object_key,scope,trigger,sealed,primary_since,additional_since,trigger_since FROM "+outgoingRules+" WHERE id=$1"+lock, id).Scan(
-		&rule.Revision, &pub.actor, &rule.Label, &rule.Active, &rule.Object, &rule.Scope, &trigger, &sealed, &pub.primary, &pub.additional, &pub.trigger)
+	err := t.QueryRow(t.ctx, "SELECT working_version,published_version,revision,actor::text,label,active,object_key,scope,trigger,sealed,primary_since,additional_since,trigger_since FROM "+outgoingRules+" WHERE id=$1"+lock, id).Scan(
+		&rule.WorkingVersion, &rule.PublishedVersion, &rule.Revision, &pub.actor, &rule.Label, &rule.Active, &rule.Object, &rule.Scope, &trigger, &sealed, &pub.primary, &pub.additional, &pub.trigger)
 	if err != nil {
 		return rule, pub, err
 	}

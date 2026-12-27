@@ -222,6 +222,7 @@ it('allows unfinished drafts and identifies the broken step only on publish', as
   await screen.findByLabelText('Seconds')
   const publish = screen.getByRole('button', { name: 'Publish' })
   fill('Seconds', '75')
+  expect(screen.getByText('Unsaved')).toBeVisible()
   expect(screen.queryByRole('alert')).toBeNull()
   expect(publish).toHaveAccessibleDescription('Changes awaiting publication')
   await click('Publish')
