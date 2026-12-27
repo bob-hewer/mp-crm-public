@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { RecordRequestError, type RecordRow } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
@@ -30,13 +30,27 @@ export function useTaskPlan({ schema, dark, csrfToken, records, grants, loading,
   const client = useQueryClient()
   const [notice, setNotice] = useState<string>()
   const rebooking = useTaskRebooking(dark, csrfToken)
+  const outdated = (plan: TaskPreview) => plan.changes.some(change => {
+    const row = records.get(change.id)
+    const grant = grants.get(change.id)
+    return !schema || row?.version !== change.version ||
+      Object.keys(change.values).some(key => !canPlanTaskField(schema, row, grant, key))
+  })
+  const latest = useRef(outdated)
+  useLayoutEffect(() => { latest.current = outdated })
   const preview = useMutation({
     ...quiet,
     mutationFn: rebooking.preview,
+    onSuccess(plan) {
+      if (plan) apply.mutate(plan)
+    },
   })
   const apply = useMutation({
     ...quiet,
-    mutationFn: (proposal: TaskPreview) => taskPlan(proposal.changes, csrfToken, proposal.key),
+    mutationFn: async (proposal: TaskPreview) => {
+      if (latest.current(proposal)) throw new RecordRequestError(409)
+      return taskPlan(proposal.changes, csrfToken, proposal.key)
+    },
     onSuccess() {
       preview.reset()
       for (const key of ['task-workspace', 'tasks', 'rights', 'planning', 'calendar']) {
@@ -45,12 +59,7 @@ export function useTaskPlan({ schema, dark, csrfToken, records, grants, loading,
     },
   })
   const proposal = preview.data
-  const stale = proposal?.changes.some(change => {
-    const row = records.get(change.id)
-    const grant = grants.get(change.id)
-    return !schema || row?.version !== change.version ||
-      Object.keys(change.values).some(key => !canPlanTaskField(schema, row, grant, key))
-  })
+  const stale = proposal && outdated(proposal)
   const busy = loading || apply.isPending || preview.isPending
   function propose(changes: TaskChange[] | OrderIssue | undefined) {
     if (!schema || busy || proposal) return false
@@ -87,19 +96,18 @@ export function useTaskPlan({ schema, dark, csrfToken, records, grants, loading,
     {rebooking.dialog}
     {notice && <Alert dark={dark} tone="warning" title={text(notice)} />}
     {preview.error && failure(preview.error, preview.variables)}
-    {proposal && schema && <Modal open onClose={() => {
-      if (apply.isPending) return
+    {proposal && schema && apply.error && <Modal open onClose={() => {
       if (stale || conflict) refresh()
       else preview.reset()
     }} title={text('preview')}>
       <div className="grid w-xl max-w-full grid-cols-1 gap-3 p-3">
         {stale ? <Alert dark={dark} tone="warning" title={t('conflict')} /> :
           <TaskPlanReview schema={schema} preview={proposal} source={id => records.get(id)?.values} />}
-        {apply.error && failure(apply.error, proposal.changes)}
+        {!stale && failure(apply.error, proposal.changes)}
         <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
           {stale || conflict ? <ButtonControl label={t('reload')} appearance={primary} onClick={refresh} /> : <>
-            <ButtonControl label={t('cancel')} appearance={input} disabled={apply.isPending} onClick={() => preview.reset()} />
-            <ButtonControl label={text('confirm')} appearance={primary} disabled={busy} onClick={() => apply.mutate(proposal)} />
+            <ButtonControl label={t('cancel')} appearance={input} onClick={() => preview.reset()} />
+            <ButtonControl label={t('retry')} appearance={primary} disabled={busy} onClick={() => apply.mutate(proposal)} />
           </>}
         </div>
       </div>

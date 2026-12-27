@@ -132,7 +132,7 @@ export function useTaskDrag(scope: string | undefined, dark: boolean, csrfToken:
       const chooseBoard = boardId === undefined && canPlanTaskField(schema, row, grant, 'boardId')
       if (!changes.every(key => canPlanTaskField(schema, row, grant, key))) return
       if (!chooseBoard && !changes.length) return open ? { open } : undefined
-      return { open, drop: () => editor.show({ object: 'Task', mode: 'move', row, initial }) }
+      return { open, drop: () => editor.show({ object: 'Task', mode: 'move', row, initial, submitOnDrop: !chooseBoard }) }
     })
   }
 

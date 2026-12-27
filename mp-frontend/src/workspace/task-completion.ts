@@ -31,7 +31,7 @@ export function taskCompletion(schema: Schema, row: Pick<RecordRow, 'values' | '
   return { checked, cancelled: status === 'cancelled', mode, target, available: canSet(target), canCancel: !checked && canSet('cancelled') } as const
 }
 
-type Toggle = { id: string; version: number; status: 'open' | 'completed' | 'cancelled'; review?: boolean }
+type Toggle = { id: string; version: number; status: 'open' | 'completed' | 'cancelled' }
 type ToggleOptions = {
   schema?: Schema
   csrfToken: string
@@ -46,7 +46,7 @@ type TaskMutation = Toggle | { id: string; target: Transition }
 
 function pendingStatus(change: TaskMutation) {
   const { id } = change
-  if (!('target' in change)) return { id, version: change.version, status: change.review ? undefined : change.status }
+  if (!('target' in change)) return { id, version: change.version, status: change.status }
   const { row, status, changes } = change.target
   const keepProgress = status === 'open' && row.values.status === 'in_progress' &&
     changes.some(item => item.id === id && typeof item.values.stageId === 'string')
@@ -102,9 +102,7 @@ export function useTaskToggle(options: ToggleOptions) {
           // Preview checks the whole graph, including rows outside the page.
           // Apply must still validate this same version in its own transaction.
           await taskPlan(changes, options.csrfToken)
-          const row = authorized(target)
-          if (!row) throw new RecordRequestError(409)
-          if (target.review && status === 'completed') return latest.current.show({ object: 'Task', mode: 'complete', row })
+          if (!authorized(target)) throw new RecordRequestError(409)
         }
         const [saved] = await taskPlan(changes, options.csrfToken, crypto.randomUUID())
         options.saved?.(saved)
