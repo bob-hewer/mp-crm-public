@@ -1,3 +1,4 @@
+import { applyTranslations } from './i18n'
 import { useLingui } from '@lingui/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { editThemeValues, readTheme, saveTheme, themeFormat, ThemeRequestError, type ThemeEdit, type ThemePatch, type ThemeSnapshot, type ThemeValues } from './theme'
@@ -118,8 +119,9 @@ export function useEntryPreferences(session?: Session, preview = false) {
   }, [media])
   useLayoutEffect(() => {
     if (i18n.locale !== locale) i18n.activate(locale)
+    if (!preview) applyTranslations(i18n, subjectId ? snapshot?.messageOverrides : undefined)
     if (!preview) document.documentElement.lang = locale
-  }, [locale, i18n, preview])
+  }, [locale, i18n, preview, subjectId, snapshot?.messageOverrides])
 
   useEffect(() => {
     autosave.discard()

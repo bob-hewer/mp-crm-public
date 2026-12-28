@@ -637,7 +637,10 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'settings' && canVisit(currentPage ?? 'settings') ?
               <Builder {...screen} systemLocale={appearance.snapshot?.theme.values.locale === 'ru' ? 'ru' : 'en'} onRestored={onRestored} admin={admin} canLocalize={allowed('localization', 'update')}
                 canManage={allowed(section === 'catalogs' || section === 'localization' ? section : 'metadata', 'update')} object={section} onSelect={selectObject}
-                onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
+                onPublished={async () => {
+                  if (section === 'localization') await appearance.refresh()
+                  await client.invalidateQueries({ queryKey: ['crm'] })
+                }}
                 onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} /> :
             object === 'tasks' && tasks && taskScopeAllowed ? <TaskDragContext value={taskDrag}>
               {taskDrag.content}
