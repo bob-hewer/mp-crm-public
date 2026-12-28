@@ -33,6 +33,12 @@ Installation objects keep singular and plural captions and field labels in `sett
 
 The object catalog carries visible object captions in `translations` by locale. A readable field in a record schema may separately carry its own `settings.translations` map from locale to string. The object catalog never contains field translations. The [client selectors](../../mp-frontend/src/workspace/schema.ts) apply the current language to a projection of the response, preserving the original values in the query cache. A localized caption cannot identify a permission, an API path, a stored option or a record.
 
+### Field and option captions
+
+The editor groups visible factory options by object and field. Task status, stage outcome, recurrence, performer workload and resource kinds use the same option keys in the editor and in record schemas. The three presence choices share the planning catalog. Audit labels share the identity catalog. Available field types group the builder label and explanation with the component example and description. A new type uses the same group when its catalog keys follow these conventions. A new factory option family needs a mapping in `factoryOptionKey`. Localized text never changes a stored selection key.
+
+The P1 checks in [translation-editor.test.ts](../../mp-frontend/src/workspace/translation-editor.test.ts) cover grouping, option identity and caption projection. [Browser checks](../../mp-frontend/e2e/workspace-builder-board.spec.ts) exercise search and focus across option and type sections.
+
 ## Portable messages
 
 [Go messages](../../mp-backend/internal/core/messages/messages.go) and the

@@ -586,6 +586,24 @@ test('the Russian manager uses menu and field translations with equal action and
   await expect(page.getByRole('textbox', { name: 'Название поля' })).toHaveValue('Код сделки')
 })
 
+test('system option translations use local keys and stay in their field section', async ({ page }) => {
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }],
+    objects: [{ key: 'TaskStage', instance: false, open: true, addFields: false, addRelations: false,
+      fields: [{ key: 'outcome', open: true, properties: [{ path: '/settings/options', editable: false, value: ['open', 'completed'] }] }] }],
+  } }))
+  await page.goto('/crm/settings/localization')
+  const search = page.getByRole('textbox', { name: 'Search', exact: true })
+  await search.fill('tasks.stage.open')
+  await page.getByRole('button', { name: /tasks.stage.open · Regular · TaskStage.outcome/ }).click()
+  await expect(page.getByRole('textbox', { name: 'open', exact: true })).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'completed', exact: true })).toBeVisible()
+  await search.fill('builder.about.short_text')
+  await page.getByRole('button', { name: /builder.about.short_text ·/ }).click()
+  await expect(page.getByRole('textbox', { name: 'about', exact: true })).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'label', exact: true })).toHaveValue('Short text')
+})
+
 test('saving translations keeps drafts across sections and reloads the editor labels', async ({ page }) => {
   let version = revision
   let messages = {}

@@ -1,3 +1,4 @@
+import { translatedOverride } from '../i18n'
 import taskLayout from './layouts/Task.json'
 import { z } from 'zod'
 import { englishOptionName } from '../ui/catalog-model'
@@ -479,6 +480,20 @@ function messageKeys<T extends Record<string, string>>(catalog: T, prefix = '') 
 const captionKeys = { tasks: messageKeys(enTasks), planning: messageKeys(enPlanning, 'planning.'), identity: messageKeys(enIdentity) }
 
 export function factoryCaptions(object: string, locale: string, keys = false) {
+  const source = rawCaptions(object, locale, keys)
+  if (!source || keys) return source
+  const ids = rawCaptions(object, locale, true)!
+  return {
+    label: translatedOverride(locale, ids.label) ?? source.label,
+    pluralLabel: translatedOverride(locale, ids.pluralLabel) ?? source.pluralLabel,
+    field(key: string) {
+      const id = ids.field(key)
+      return id ? translatedOverride(locale, id) ?? source.field(key) : undefined
+    },
+  }
+}
+
+function rawCaptions(object: string, locale: string, keys: boolean) {
   if (object === 'Task' || object === 'TaskBoard' || object === 'TaskStage' || object === 'TaskList' || object === 'TaskType' || object === 'TaskFolder') {
     const text = keys ? captionKeys.tasks : locale === 'ru' ? ruTasks : enTasks
     return {
@@ -518,7 +533,7 @@ export function factoryCaptions(object: string, locale: string, keys = false) {
 
 export function factoryFieldCaption(object: string, key: string, locale: string) {
   if (isAuditField(key)) {
-    return (locale === 'ru' ? ruIdentity : enIdentity)[`identity.${key}`]
+    return translatedOverride(locale, 'identity.' + key) ?? (locale === 'ru' ? ruIdentity : enIdentity)[`identity.${key}`]
   }
   return factoryCaptions(object, locale)?.field(key)
 }
@@ -543,6 +558,21 @@ export function localizedObjectCaptions(item: Pick<CatalogItem, 'object' | 'labe
   const pluralLabel = labels?.pluralLabel || item.pluralLabel
   if (fallback) return { label: label || fallback.label, pluralLabel: pluralLabel || label || fallback.pluralLabel }
   return { label, pluralLabel }
+}
+
+// Both the editor and the schema projection must resolve the same message
+// for an option. Keys like "open" mean different things on tasks and stages.
+export function factoryOptionKey(object: string, field: string, key: string) {
+  if (object === 'TaskStage' && field === 'outcome') return captionKeys.tasks[`tasks.stage.${key}` as keyof typeof enTasks]
+  if (object === 'TaskType' && field === 'personMode' || object === 'Task' &&
+      ['status', 'priority', 'repeat', 'repeatWeekdays', 'importedWorkflowStatus', 'importedLocation'].includes(field))
+    return captionKeys.tasks[`tasks.${key}` as keyof typeof enTasks]
+  if ((object === 'PlanningResource' || object === 'ResourceSection') && field === 'kind' &&
+      (key === 'place' || key === 'person' || key === 'equipment')) return captionKeys.planning[key]
+}
+
+export const presenceKeys = {
+  yes: captionKeys.planning.presenceRequired, no: captionKeys.planning.durationOnly, unset: captionKeys.planning.bothModes,
 }
 
 export function translatedOptionLabel(option: NonNullable<FieldInfo['settings']>[string], locale: string, tags = false) {
@@ -574,31 +604,26 @@ export function translateSchema(data: Schema, locale: string): Schema {
     if (typeof label === 'string') fields[key] = { ...field, settings: { ...field.settings, label } }
     if (data.object === 'ResourceSection' && key === 'requiresPresence' && field.type === 'boolean') {
       const text = locale === 'ru' ? ruPlanning : enPlanning
-      fields[key] = { ...fields[key], booleanLabels: { yes: text.presenceRequired, no: text.durationOnly, unset: text.bothModes } }
+      fields[key] = { ...fields[key], booleanLabels: { yes: translatedOverride(locale, presenceKeys.yes) ?? text.presenceRequired,
+        no: translatedOverride(locale, presenceKeys.no) ?? text.durationOnly,
+        unset: translatedOverride(locale, presenceKeys.unset) ?? text.bothModes } }
     }
     const taskStatus = data.object === 'Task' && key === 'status' || data.object === 'TaskStage' && key === 'outcome'
-    const task = taskStatus || data.object === 'TaskType' && key === 'personMode' || data.object === 'Task' &&
-      ['priority', 'repeat', 'repeatWeekdays', 'importedWorkflowStatus', 'importedLocation'].includes(key)
-    const resourceKind = (data.object === 'PlanningResource' || data.object === 'ResourceSection') && key === 'kind'
     if (Array.isArray(field.settings?.options)) {
       const text = locale === 'ru' ? ruPlanning : enPlanning
       const tasks = locale === 'ru' ? ruTasks : enTasks
       const options = field.settings.options.map(option => {
-        if (option && typeof option === 'object' && !Array.isArray(option)) {
-          const name = translatedOptionLabel(option, locale, tags)
-          if (name) return { ...option, label: name }
-        }
-        if (!task && !resourceKind) return option
-        const key = typeof option === 'string' ? option :
-          option && typeof option === 'object' && !Array.isArray(option) &&
-          (!option.label || task && option.label === option.key) ? option.key : undefined
-        if (typeof key !== 'string') return option
-        const caption = data.object === 'TaskStage' ? tasks[`tasks.stage.${key}` as keyof typeof tasks]
-          : task ? tasks[`tasks.${key}` as keyof typeof tasks]
-          : key === 'place' || key === 'person' || key === 'equipment' ? text[key] : undefined
+        const item = option && typeof option === 'object' && !Array.isArray(option) ? option : undefined
+        const value = typeof option === 'string' ? option : item?.key
+        const id = typeof value === 'string' && factoryOptionKey(data.object, key, value)
+        const override = id && translatedOverride(locale, id)
+        const label = override || translatedOptionLabel(option, locale, tags)
+        if (item && label) return { ...item, label }
+        if (!id || typeof value !== 'string' || item?.label && (id.startsWith('planning.') || item.label !== value)) return option
+        const caption = override || (id.startsWith('planning.') ? text[value as keyof typeof text] : tasks[id as keyof typeof tasks])
         if (!caption) return option
-        const color = taskStatus ? statusColors[key] : undefined
-        return { ...color && { color }, ...(option && typeof option === 'object' ? option : {}), key, label: caption }
+        const color = taskStatus ? statusColors[value] : undefined
+        return { ...color && { color }, ...item, key: value, label: caption }
       })
       fields[key] = { ...field, settings: { ...fields[key].settings, options } }
     }
