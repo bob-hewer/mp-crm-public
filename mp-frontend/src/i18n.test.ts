@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { createI18n } from './i18n'
+import { createI18n, applyTranslations, translatedOverride } from './i18n'
 
 it.each([
   ['en-GB', 'Full Name', 'Login', 'Sign out'],
@@ -20,4 +20,15 @@ it.each([
   expect(Array.isArray(i18n.messages['exchange.processed'])).toBe(true)
   expect(i18n._('exchange.processed', { count: 7 })).toBe(expected)
   expect(i18n._('workflows.expressionHelp')).toContain('{fetch.amount}')
+})
+
+it('applies installation messages outside the editor and restores defaults on sign-out', () => {
+  const i18n = createI18n(['en'])
+  applyTranslations(i18n, { en: { 'auth.login': 'User', 'exchange.processed': '{@auth.login}: {count}', 'planning.day': 'Today' } })
+  expect(i18n._('exchange.processed', { count: 7 })).toBe('User: 7')
+  expect(translatedOverride('en', 'planning.day')).toBe('Today')
+  expect(translatedOverride('ru', 'planning.day')).toBeUndefined()
+  applyTranslations(i18n, undefined)
+  expect(i18n._('auth.login')).toBe('Login')
+  expect(translatedOverride('en', 'planning.day')).toBeUndefined()
 })

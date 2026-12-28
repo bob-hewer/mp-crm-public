@@ -1,3 +1,5 @@
+import { renderMessage } from './message-ref'
+import { compileMessage } from '@lingui/message-utils/compileMessage'
 import { setupI18n } from '@lingui/core'
 import { compileCatalog } from './i18n-catalog'
 import en from '../resources/i18n/en/app.json'
@@ -45,5 +47,35 @@ const catalogs = { en: compileCatalog(english), ru: compileCatalog(russian) }
 export function createI18n(languages: readonly string[]) {
   const locale = languages.map(tag => tag.toLowerCase().split('-')[0])
     .find(language => Object.hasOwn(catalogs, language)) ?? 'en'
-  return setupI18n({ locale, messages: { ...catalogs } })
+  return setupI18n({ locale, messages: { en: { ...catalogs.en }, ru: { ...catalogs.ru } } })
+}
+
+type Overrides = Record<string, Record<string, string>>
+let installed: Overrides | undefined
+
+// The browser has one active installation. Schema selectors also need
+// translations from component catalogs that are outside Lingui.
+export function translatedOverride(locale: string, key: string) {
+  const values = installed?.[locale]
+  return values && Object.hasOwn(values, key) ? values[key] : undefined
+}
+
+export function applyTranslations(i18n: ReturnType<typeof createI18n>, overrides?: Overrides) {
+  if (!installed && !overrides) return
+  installed = overrides
+  for (const locale of ['en', 'ru'] as const) {
+    const factory = interfaceMessages[locale]
+    const messages = { ...catalogs[locale] }
+    for (const [key, value] of Object.entries(overrides?.[locale] ?? {})) {
+      if (!Object.hasOwn(factory, key)) continue
+      const text = value.replace(/\{@([\w.-]+)\}/g, (_, ref: string) =>
+        renderMessage({ key: ref }, { locale, factory, overrides: overrides?.[locale] }))
+      try {
+        messages[key] = compileMessage(text)
+      } catch {
+        // Keep the factory template if an older override cannot be compiled.
+      }
+    }
+    i18n.load(locale, messages)
+  }
 }
