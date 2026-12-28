@@ -86,6 +86,9 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	if t.ruleError != nil {
 		return "", t.ruleError
 	}
+	if err := t.excludeOccupiedPairs(graph, key, plan); err != nil {
+		return "", err
+	}
 	required := t.relationFilter(owner, key, target)
 	inverse := t.relationFilter(target, b.InverseFor(target), owner)
 	if owner == "Task" && (key == "requestedPerformers" || key == "requestedResources") {
@@ -114,7 +117,14 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	}
 	compiler := filterCompiler{tx: t, object: target, plan: plan, args: &plan.args, joins: map[string]pathSource{}, inputs: inputs}
 	var predicates []string
-	if required != nil {
+	if required != nil && required.LinkMatch != nil {
+		stmt, err := compiler.matchCandidateLinks(required.LinkMatch)
+		if err != nil {
+			return "", err
+		}
+		predicates = append(predicates, "("+stmt+")")
+	}
+	if required != nil && required.Tree != nil {
 		stmt, err := compiler.node(required.Tree)
 		if err != nil {
 			return "", err
@@ -132,7 +142,7 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	}
 	// From the opposite endpoint the open card is the subject of the
 	// predicate, and $source is the candidate row being selected.
-	if inverse != nil {
+	if inverse != nil && inverse.Tree != nil {
 		compiler.inverse = inverse
 		stmt, err := compiler.node(inverse.Tree)
 		if err != nil {
@@ -181,6 +191,68 @@ func (t *recordTx) relationFilter(object, field, target string) *expressions.Pre
 		if rule.Field == field {
 			return rule.Filters[target]
 		}
+	}
+	return nil
+}
+
+// A two-FK unique index constrains either picker. Replace stored rows
+// participating in the draft with their final links, skipping the open row.
+func (t *recordTx) excludeOccupiedPairs(graph *records.Graph, field string, plan *selection) error {
+	ref := graph.Root().Ref()
+	for _, key := range t.compositeKeys[ref.Object] {
+		if len(key.Fields) != 2 || !slices.Contains(key.Fields, field) {
+			continue
+		}
+		other := key.Fields[1-slices.Index(key.Fields, field)]
+		if !t.cat.SingularLink(ref.Object, other) || !t.cat.SingularLink(ref.Object, field) {
+			continue
+		}
+		in := t.ruleInputs(graph)
+		var rows []records.Ref
+		var replaced, occupied []string
+		for _, row := range graph.Records() {
+			if row.Ref().Object == ref.Object {
+				rows = append(rows, row.Ref())
+				if !row.IsDraft() {
+					replaced = append(replaced, row.Ref().ID)
+				}
+			}
+		}
+		if err := in.load(rows); err != nil {
+			return err
+		}
+		if err := in.loadLinks(rows, other); err != nil {
+			return err
+		}
+		parents, err := in.links(ref, other)
+		if err != nil {
+			return err
+		}
+		if len(parents) == 0 {
+			continue
+		}
+		if err := in.loadLinks(rows, field); err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row == ref || !slices.Contains(in.members[endpoint{row, other}], parents[0]) {
+				continue
+			}
+			for _, v := range in.members[endpoint{row, field}] {
+				occupied = append(occupied, v.ID)
+			}
+		}
+		if len(occupied) > 0 {
+			plan.from += " AND o.id<>ALL(" + addArg(&plan.args, occupied) + "::text[]::uuid[])"
+		}
+		if parent, ok := graph.Lookup(parents[0]); ok && parent.IsDraft() {
+			continue
+		}
+		plan.from += " AND NOT EXISTS (SELECT FROM " + objectTable(ref.Object) + " used WHERE " + activeKeyPredicate(ref.Object, "used") + "used." + attr(other+"Id") + "=" + addArg(&plan.args, parents[0].ID) + "::uuid AND used." + attr(field+"Id") + "=o.id"
+		if len(replaced) > 0 {
+			plan.from += " AND used.id<>ALL(" + addArg(&plan.args, replaced) + "::text[]::uuid[])"
+		}
+		plan.from += ")"
 	}
 	return nil
 }

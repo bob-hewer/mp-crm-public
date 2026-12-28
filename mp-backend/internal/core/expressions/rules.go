@@ -27,9 +27,10 @@ func RuleFilter(conditions []json.RawMessage) (json.RawMessage, error) {
 // Predicate stores every required input, including those in branches that
 // may short circuit. Resolve and authorize all of them before evaluation.
 type Predicate struct {
-	Tree    *Node
-	Inputs  map[string]Path
-	Related map[string]RelatedPredicate
+	LinkMatch *LinkMatch
+	Tree      *Node
+	Inputs    map[string]Path
+	Related   map[string]RelatedPredicate
 }
 
 type RelatedPredicate struct {
@@ -200,7 +201,7 @@ func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metada
 			if !slices.Contains(targets, target) {
 				return records.ErrInvalid
 			}
-			p, err := BindPredicate(c, target, object, filters[target])
+			p, err := bindCandidateFilter(c, target, object, filters[target])
 			if err != nil {
 				return err
 			}
