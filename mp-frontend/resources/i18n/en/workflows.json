@@ -237,6 +237,8 @@
   "workflows.fields": "Read fields",
   "workflows.operation": "Operation",
   "workflows.id": "Record",
+  "workflows.versions": "Versions",
+  "workflows.currentEditor": "Current",
   "workflows.version": "Version",
   "workflows.relation": "Relation",
   "workflows.targetObject": "Related object",

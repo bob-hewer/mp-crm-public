@@ -63,7 +63,7 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 	if p.KeyID != "" {
 		return Result{}, records.ErrNotFound
 	}
-	if len(r.Header.Values("Idempotency-Key")) != 0 || r.URL.RawQuery != "" && (r.Method != "GET" || path.ID != "") {
+	if len(r.Header.Values("Idempotency-Key")) != 0 || r.URL.RawQuery != "" && (r.Method != "GET" || path.ID != "" && path.operation != "outgoing_rule") {
 		return Result{}, records.ErrInvalid
 	}
 	repo, ok := h.Repository.(integrations.OutgoingStore)
@@ -84,6 +84,14 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 			page, err := repo.ListOutgoing(ctx, p, search, limit, offset)
 			return Result{http.StatusOK, page}, err
 		case "outgoing_rule":
+			if r.URL.RawQuery != "" {
+				version, err := archiveVersion(q)
+				if err != nil {
+					return Result{}, err
+				}
+				rule, err := repo.OutgoingVersion(ctx, p, path.ID, version)
+				return Result{http.StatusOK, rule}, err
+			}
 			rule, err := repo.Outgoing(ctx, p, path.ID)
 			return Result{http.StatusOK, rule}, err
 		default:
@@ -135,7 +143,17 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 			return Result{}, records.ErrInvalid
 		}
 	}
+	var fromVersion int64
 	if r.Method == "PUT" {
+		delete(body, "versions")
+		if raw, ok := body["fromVersion"]; ok {
+			version, valid := parseVersion(raw)
+			if !valid || body["active"] != true {
+				return Result{}, records.ErrInvalid
+			}
+			fromVersion = version
+			delete(body, "fromVersion")
+		}
 		// A client may round-trip the redacted GET response. Only the server assigns functional versions.
 		delete(body, "workingVersion")
 		delete(body, "activeVersion")
@@ -162,6 +180,7 @@ func (h *Handler) executeOutgoing(w http.ResponseWriter, r *http.Request, p iam.
 		return Result{}, records.ErrInvalid
 	}
 	input.Draft = draft
+	input.FromVersion = fromVersion
 	rule, err := repo.SaveOutgoing(ctx, p, path.ID, revision, input)
 	status := http.StatusOK
 	if path.ID == "" {

@@ -199,9 +199,10 @@ type PublishedInputs struct {
 }
 
 type Draft struct {
-	WorkingVersion            int64 `json:"workingVersion"`
-	ActiveVersion             int64 `json:"activeVersion"`
-	PreviousFunctionalVersion int64 `json:"previousFunctionalVersion,omitempty"`
+	Versions                  []int64 `json:"versions,omitempty"`
+	WorkingVersion            int64   `json:"workingVersion"`
+	ActiveVersion             int64   `json:"activeVersion"`
+	PreviousFunctionalVersion int64   `json:"previousFunctionalVersion,omitempty"`
 	// Save precondition. Older clients submit only the draft revision.
 	ExpectedPublished *int64            `json:"-"`
 	IntegrationLabels map[string]string `json:"integrationLabels,omitempty"`
@@ -218,6 +219,8 @@ type Draft struct {
 // Publication uses the same optimistic preconditions as a draft update.
 // ResumeVersion selects an earlier checked graph instead of the draft.
 type Publication struct {
+	FromVersion       int64
+	Definition        *Definition
 	Revision          int64
 	ExpectedPublished *int64
 	ResumeVersion     int64
@@ -400,6 +403,7 @@ type Repository interface {
 	ObserveRecord(context.Context, access.Principal, records.Ref, string) error
 	WorkflowDrafts(context.Context, access.Principal, string, int) (Page[DraftSummary], error)
 	WorkflowRuns(context.Context, access.Principal, string, string, int) (Page[RunSummary], error)
+	WorkflowVersion(context.Context, access.Principal, string, int64) (Draft, error)
 	WorkflowDraft(context.Context, access.Principal, string) (Draft, error)
 	SaveWorkflow(context.Context, access.Principal, string, Draft) (Draft, error)
 	SetWorkflowPublication(context.Context, access.Principal, string, Publication) (Draft, error)

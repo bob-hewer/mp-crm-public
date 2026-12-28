@@ -238,6 +238,8 @@
   "workflows.fields": "Поля для чтения",
   "workflows.operation": "Операция",
   "workflows.id": "Запись",
+  "workflows.versions": "Версии",
+  "workflows.currentEditor": "Текущая",
   "workflows.version": "Версия",
   "workflows.relation": "Связь",
   "workflows.targetObject": "Связанный объект",

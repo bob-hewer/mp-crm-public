@@ -158,6 +158,7 @@ export const outgoingSettings = definition.pick({ label: true, object: true, par
 })
 
 export const versionFields = {
+  versions: z.array(z.int().positive()).optional(),
   workingVersion: z.int().positive().optional(), activeVersion: z.int().nonnegative().optional(),
 }
 export const draftSchema = z.object({

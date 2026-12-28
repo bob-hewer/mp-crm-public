@@ -61,6 +61,9 @@ func workflowParameters(r endpoint, params []any, success, responses obj) []any 
 		success["content"] = jsonContent(ref("ManagedAction"))
 	case "/admin/workflows/{key}", "/admin/workflows/{key}/publish":
 		params = []any{obj{"$ref": "#/components/parameters/WorkflowKey"}}
+		if r.method == "GET" {
+			params = append(params, obj{"in": "query", "name": "version", "schema": ref("RecordVersion"), "description": "Open a historical publication with current revision preconditions."})
+		}
 		if r.method != "DELETE" {
 			success["content"] = jsonContent(ref("WorkflowDraft"))
 		}
@@ -302,6 +305,8 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	example := object(obj{"version": test["version"], "preparedAt": test["preparedAt"], "method": direct["method"], "headers": obj{"type": "object", "additionalProperties": text}, "body": text, "contentType": text, "items": list(recipient)}, "preparedAt", "method", "items")
 	example["description"] = "Saved request values and any response body that could echo them are omitted. Tests include a status or failed flag per address."
 	visibleRule := maps.Clone(editRule)
+	visibleRule["versions"] = list(ref("RecordVersion"))
+	editRule["fromVersion"] = ref("RecordVersion")
 	visibleRule["id"] = ref("RecordId")
 	visibleRule["http"] = object(safe, "origin", "method")
 	visibleRule["additional"] = object(obj{"active": flag, "origin": text, "keepURL": flag}, "active", "origin", "keepURL")
@@ -338,12 +343,13 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 			object(obj{"draft": object(obj{"kind": enum("json", "expression"), "source": text}, "kind", "source")}, "draft"),
 		}, "description": "A frame reference, typed JSON literal or expression. Unfinished draft inputs cannot run. Only outputs available along every incoming path are in scope."},
 		"WorkflowCommand": command, "WorkflowNode": node, "WorkflowDefinition": definition,
-		"WorkflowDraft": object(obj{"revision": ref("RecordVersion"), "published": revision, "publishedWebhook": flag, "publishedAction": flag,
+		"WorkflowDraft": object(obj{"versions": list(ref("RecordVersion")), "revision": ref("RecordVersion"), "published": revision, "publishedWebhook": flag, "publishedAction": flag,
 			"integrationLabels": obj{"type": "object", "additionalProperties": text}, "publishedInputs": object(obj{"label": text, "scope": enum("object", "record", "selection"), "parameters": ref("WorkflowParameters")}, "label", "scope"),
 			"workingVersion": ref("RecordVersion"), "activeVersion": revision, "previousFunctionalVersion": ref("RecordVersion"), "previousVersion": ref("RecordVersion"), "previousWebhook": flag, "definition": ref("WorkflowDefinition")}, "revision", "published", "definition"),
 		"SaveWorkflow":   object(obj{"revision": revision, "published": revision, "definition": ref("WorkflowDefinition")}, "revision", "definition"),
 		"DeleteWorkflow": object(obj{"revision": ref("RecordVersion"), "published": revision}, "revision", "published"),
 		"PublishWorkflow": {"oneOf": []any{
+			object(obj{"revision": ref("RecordVersion"), "published": revision, "active": obj{"const": true}, "fromVersion": ref("RecordVersion"), "definition": ref("WorkflowDefinition")}, "revision", "published", "active", "fromVersion", "definition"),
 			object(obj{"revision": ref("RecordVersion"), "published": revision, "active": flag}, "revision", "active"),
 			object(obj{"revision": ref("RecordVersion"), "published": revision, "active": obj{"const": true}, "resumeVersion": ref("RecordVersion")}, "revision", "active", "resumeVersion"),
 		}, "description": "Use resumeVersion equal to the inactive workflow's previousVersion to reactivate that graph with its pinned children under the current publisher. The draft stays editable at the next revision."},
