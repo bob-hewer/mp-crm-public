@@ -442,10 +442,11 @@ func browserSchemas() map[string]obj {
 			},
 		},
 		"WebError": object([]string{"error"}, obj{
-			"issue":   ref("WorkflowIssue"),
-			"current": obj{"$ref": "#/components/schemas/Record", "description": "Optional current root for comparison after a stale card PATCH. Preserve the pending edit."},
-			"error":   obj{"type": "string", "description": "A rejected record command with a required or invalid_when issue returns validation_failed. Keep the pending input and correct the indicated fields together."},
-			"action":  str, "message": str, "issues": obj{"type": "array", "items": ref("FieldIssue")},
+			"diagnostic": ref("DiagnosticEvent"),
+			"issue":      ref("WorkflowIssue"),
+			"current":    obj{"$ref": "#/components/schemas/Record", "description": "Optional current root for comparison after a stale card PATCH. Preserve the pending edit."},
+			"error":      obj{"type": "string", "description": "A rejected record command with a required or invalid_when issue returns validation_failed. Keep the pending input and correct the indicated fields together."},
+			"action":     str, "message": str, "issues": obj{"type": "array", "items": ref("FieldIssue")},
 		}),
 		"MetadataIssue": object([]string{"object", "code"}, obj{
 			"object": str, "field": str, "path": str, "code": str, "params": obj{"type": "object"},

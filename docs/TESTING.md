@@ -982,3 +982,9 @@ keep a related rejection open, change its field caption, hide the field,
 switch language and replace the session. Check that the caption follows
 visibility, the rejected edit is never replayed and the next session has
 no stale rejection.
+
+For [diagnostic events](architecture/RECORDS.md#diagnostic-events), P0
+`TestDiagnosticSharesLogIDAndOnlyPublicReasons` in `internal/api/recordhttp`
+checks correlation, public causes and collection addressing. P1
+`src/records.test.ts` covers nested references, truncation and compatibility
+with missing or malformed events.

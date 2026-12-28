@@ -1,3 +1,4 @@
+import { diagnosticEvent, type DiagnosticEvent } from './diagnostics'
 import { hashKey } from '@tanstack/react-query'
 import { z } from 'zod'
 import { beginWrite } from './record-writes'
@@ -60,6 +61,7 @@ export function draftMembers(draft: z.infer<typeof recordDraft>): RecordProjecti
 }
 
 const problem = z.object({
+  diagnostic: diagnosticEvent.optional().catch(undefined),
   error: z.string(), issues: z.array(issue).optional(), action: z.string().optional(), current: recordRow.optional(),
   issue: z.object({ node: z.string().optional(), input: z.string() }).optional(),
 })
@@ -72,6 +74,7 @@ export class RecordRequestError extends Error {
     readonly current?: RecordRow,
     readonly action?: string,
     readonly workflowIssue?: { node?: string; input: string },
+    readonly diagnostic?: DiagnosticEvent,
   ) {
     super('Record request failed')
   }
@@ -174,7 +177,7 @@ export async function requestRaw(path: string, options: RequestOptions, signal?:
   })
   if (!response.ok) {
     const { data } = problem.safeParse(await response.json().catch(() => null))
-    throw new RecordRequestError(response.status, data?.error, data?.issues, data?.current, data?.action, data?.issue)
+    throw new RecordRequestError(response.status, data?.error, data?.issues, data?.current, data?.action, data?.issue, data?.diagnostic)
   }
   return response
 }

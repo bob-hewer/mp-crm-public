@@ -469,3 +469,22 @@ it('retries a confirmed task reassignment within the same version queue', async 
   ])
   expect(new Set(requests.map(item => new Headers(item.headers).get('Idempotency-Key'))).size).toBe(3)
 })
+
+it('retains the server event with all addressed reasons and nested messages', async () => {
+  const target = { scope: 'record', objectKey: 'Project', id: record.id, path: ['price'] }
+  const reason = { code: 'required', target, message: { key: 'required' } }
+  const diagnostic = {
+    eventId: record.id, action: 'update', code: 'VALIDATION_FAILED', truncated: true, additional: 3,
+    reasons: [reason, { ...reason, row: 2, causedBy: [{ target }], message: {
+      key: 'relatedIssue', params: { field: { kind: 'label', target }, reason: { kind: 'message', key: 'required' } },
+    } }],
+  }
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'validation_failed', diagnostic }, { status: 400 }))
+  await expect(requestRaw('records/Project', { method: 'GET' })).rejects.toMatchObject({ diagnostic })
+})
+
+it.each([undefined, { eventId: 'malformed' }])('keeps legacy issues without a usable event (%j)', async diagnostic => {
+  const issues = [{ field: 'name', code: 'required' }]
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'validation_failed', issues, diagnostic }, { status: 400 }))
+  await expect(requestRaw('records/Project', { method: 'GET' })).rejects.toMatchObject({ issues, diagnostic: undefined })
+})
