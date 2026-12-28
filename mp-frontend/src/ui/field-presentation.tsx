@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 
 export type FieldLayout = 'tile' | 'linear'
 export type FieldUsage = 'card' | 'admin'
@@ -20,12 +20,20 @@ type Settings = {
   placeAction?: (kind: 'help' | 'input', size: string, button: ReactElement) => ReactElement
 }
 
+type PanelGroup = { count: number; update: (change: (count: number) => number) => void }
+export const FieldPanels = createContext<PanelGroup | null>(null)
+
 const Presentation = createContext<Settings>({})
 
 // Both a single field and a whole form can choose a layout and editing policy.
 export function FieldSet({ children, ...settings }: Settings & { children: ReactNode }) {
   const parent = useContext(Presentation)
-  return <Presentation.Provider value={{ ...parent, ...settings }}>{children}</Presentation.Provider>
+  // Nested layout overrides still belong to the same form.
+  const group = useContext(FieldPanels)
+  const [count, update] = useState(0)
+  return <FieldPanels.Provider value={group ?? { count, update }}>
+    <Presentation.Provider value={{ ...parent, ...settings }}>{children}</Presentation.Provider>
+  </FieldPanels.Provider>
 }
 
 // The layout editor can supply a single saved width (in pixels) for the group.
