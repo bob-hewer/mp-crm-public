@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { RecordRequestError, request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
-import { SettingsDialog, useDialogChanges } from '../ui/SettingsDialog'
+import { SettingsDialog } from '../ui/SettingsDialog'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Choice } from './BuilderFields'
 import { useIntegrationCatalog, useIntegrationLabels } from './Memberships'
@@ -46,12 +46,13 @@ export function OutgoingEditor(props: Props) {
   return <RuleForm {...props} objects={objects.map(item => ({ ...item, label: item.label || item.object }))} title={title} savedRule={result.data} />
 }
 
-function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfToken, objects, close, saved, withdrawn, savedRule }: Props & {
+function RuleForm({ id: initialID, title, origins, canAddAction, canEditAction, dark, csrfToken, objects, close, saved, withdrawn, savedRule }: Props & {
   title: string; objects: CatalogItem[]; savedRule?: z.infer<typeof stored>
 }) {
   const { text, action, primary, t, problem } = useIntegrationLabels(dark)
   const { w } = useWorkflowLabels(dark)
   const [checking, setChecking] = useState(false)
+  const [id, identify] = useState(initialID)
   const [revision, advance] = useState(savedRule?.revision)
   const active = useRef(!!savedRule?.active)
   const withdraw = useMutation({
@@ -72,16 +73,23 @@ function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfT
     }
   })
   const [unfinished, count] = useState(0)
-  const register = useCallback(() => {
-    count(n => n + 1)
-    return () => count(n => n - 1)
-  }, [])
-  const dirty = useDialogChanges(rule) || !!unfinished
-  function patch(change: Partial<Settings>) {
+  const [baseline, markSaved] = useState(rule)
+  const dirty = baseline !== rule || !!unfinished
+  const { mutate } = withdraw
+  const withdrawOnce = useCallback(() => {
     if (active.current) {
       active.current = false
-      withdraw.mutate()
+      mutate()
+      set(current => ({ ...current, active: false }))
     }
+  }, [mutate])
+  const register = useCallback(() => {
+    withdrawOnce()
+    count(n => n + 1)
+    return () => count(n => n - 1)
+  }, [withdrawOnce])
+  function patch(change: Partial<Settings>) {
+    withdrawOnce()
     set(current => ({ ...current, ...change, active: false }))
   }
   const { http, label, object, trigger, scope } = rule
@@ -95,7 +103,27 @@ function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfT
   const save = useMutation({
     ...quiet, mutationFn: async (publish: boolean) => {
       const body = z.encode(outgoingSettings, { ...rule, label: label.trim() })
-      await request(outgoingPath + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', csrfToken, body: { ...body, revision, active: publish, draft: publish ? undefined : true } })
+      let target = { id, revision }
+      if (dirty || !id) {
+        const next = stored.parse(await request(outgoingPath + (id ? '/' + id : ''), {
+          method: id ? 'PUT' : 'POST', csrfToken, body: { ...body, revision, active: false, draft: true },
+        }))
+        target = next
+        identify(next.id)
+        advance(next.revision)
+        markSaved(rule)
+      }
+      // PATCH resumes the previous publication. PUT validates these settings against the saved revision.
+      if (publish) {
+        try {
+          await request(outgoingPath + '/' + target.id, {
+            method: 'PUT', csrfToken, body: { ...body, revision: target.revision, active: true },
+          })
+        } catch (error) {
+          withdrawn()
+          throw error
+        }
+      }
     },
     onSuccess: saved,
   })
@@ -105,15 +133,16 @@ function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfT
     return !!origin && origins.includes(origin) && (keep || !!path && !/[?#\s\\]/.test(path) &&
       (/^\/(?!\/)/.test(path) || path === origin || path.startsWith(origin + '/')))
   }
-  const valid = label.trim() && !unfinished && (scope === 'global' ? source === 'action' : objects.some(item => item.object === object)) &&
+  const valid = !withdraw.isPending && label.trim() && !unfinished && (scope === 'global' ? source === 'action' : objects.some(item => item.object === object)) &&
     (source === 'action' || triggerKind(definition) !== 'subworkflow') &&
     (source !== 'action' || http.bodyMode !== 'changes' && (rule.actionKey || savedRule && !savedRule.actionKey && !Object.keys(savedRule.trigger).length)) &&
     (scope === 'record' || !['record', 'fields', 'changes'].includes(http.bodyMode ?? '')) &&
     validAddress(http.origin, rule.keepURL, url) && (!additional ||
       validAddress(additional.origin, additional.keepURL, additional.url?.literal)) &&
     (http.bodyMode !== 'fields' || !!http.bodyFields?.length) && (http.bodyMode !== 'raw' || !!http.rawBody)
-  const busy = checking || save.isPending || withdraw.isPending
-  const canSave = dirty && !!label.trim() && !unfinished && !withdraw.isError
+  // Keep focus while the initial PATCH is pending. Only writes and previews need the new revision.
+  const busy = checking || save.isPending
+  const canSave = dirty && !!label.trim() && !unfinished && !withdraw.isPending && !withdraw.isError
   const current = rule.active && savedRule?.activeVersion === savedRule?.workingVersion
   function submit() { if (canSave && !busy) save.mutate(false) }
   function replace(property: 'keepBody' | 'keepHeaders', caption: string) {
@@ -178,6 +207,7 @@ function RuleForm({ id, title, origins, canAddAction, canEditAction, dark, csrfT
       {source === 'action' && <PendingParameter value={register}>
         <h3 className="font-semibold">{w('parameters')}</h3>
         <ParameterFields dark={dark} objects={objects} value={rule.parameters ?? {}} change={parameters => patch({ parameters })} />
+        {unfinished > 0 && <p className="text-sm text-muted">{w('finishParameter')}</p>}
       </PendingParameter>}
       <h3 className="font-semibold">{w('http')}</h3>
       <BindingSources value={{ keys, labels, kinds }}>

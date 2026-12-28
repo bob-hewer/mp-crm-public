@@ -66,6 +66,20 @@ const problem = z.object({
   issue: z.object({ node: z.string().optional(), input: z.string() }).optional(),
 })
 
+// Keep the original event for nested messages and correlation. Older field
+// consumers expect JSON Pointer paths and record-only causes.
+function recordIssues(event?: DiagnosticEvent): z.infer<typeof issue>[] {
+  const address = (target: DiagnosticEvent['reasons'][number]['target']) =>
+    ({ object: target.objectKey, id: target.id, field: target.path[0] })
+  return (event?.reasons ?? []).filter(reason => reason.target.scope === 'record').map(reason => ({
+    ...address(reason.target), code: reason.code, severity: reason.severity, attribute: reason.attribute,
+    path: reason.target.path.map(key => '/' + key.replaceAll('~', '~0').replaceAll('/', '~1')).join(''),
+    params: attributes.safeParse(reason.message.params).data,
+    causedBy: reason.causedBy?.filter(cause => cause.target.scope === 'record')
+      .map(cause => ({ ...address(cause.target), action: cause.action })),
+  }))
+}
+
 export class RecordRequestError extends Error {
   constructor(
     readonly status: number,
@@ -178,7 +192,7 @@ export async function requestRaw(path: string, options: RequestOptions, signal?:
   if (!response.ok) {
     const { data } = problem.safeParse(await response.json().catch(() => null))
     if (data?.diagnostic && options.method !== 'GET') reportDiagnostic(options.csrfToken, data.diagnostic)
-    throw new RecordRequestError(response.status, data?.error, data?.issues, data?.current, data?.action, data?.issue, data?.diagnostic)
+    throw new RecordRequestError(response.status, data?.error, data?.issues?.length ? data.issues : recordIssues(data?.diagnostic), data?.current, data?.action, data?.issue, data?.diagnostic)
   }
   return response
 }

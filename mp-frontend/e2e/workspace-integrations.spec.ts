@@ -356,7 +356,7 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   await delegate(page, { outgoing: ['read', 'update'] })
   const origin = 'https://receiver.example.test'
   let revision = 0
-  let active = true
+  let active = false
   let label = 'Notify'
   const id = subscription.id
   const row = () => ({ id, revision, label, active, object: 'Order' })
@@ -364,25 +364,27 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   const http = { method: 'POST', origin, bodyMode: 'fields', bodyFields: ['name'], batchSize: 8, rateLimit }
   const trigger = { events: ['create'] }
   const detail = () => ({ ...row(), scope: 'record', trigger, keepURL: true,
-    ...revision === 3 ? { http: { origin, method: 'POST', rateLimit }, keepHeaders: true, keepBody: true } : { http } })
+    ...revision === 5 ? { http: { origin, method: 'POST', rateLimit }, keepHeaders: true, keepBody: true } : { http } })
   await outgoingCatalog(page)
   await page.route('**/api/web/admin/outgoing**', route => {
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id) ? detail()
       : { items: revision ? [row()] : [], more: false, origins: [origin] } })
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
-    if (req.method() === 'POST') {
-      expect(req.postDataJSON()).toEqual({ label, active, object: 'Order', scope: 'record', trigger,
+    if (revision < 2) {
+      expect(req.method()).toBe(revision ? 'PUT' : 'POST')
+      active = revision === 1
+      expect(req.postDataJSON()).toEqual({ label, active, ...active ? { revision } : { draft: true }, object: 'Order', scope: 'record', trigger,
         http: { ...http, url: { literal: '/orders' } } })
       revision++
-      return route.fulfill({ status: 201, json: detail() })
+      return route.fulfill({ status: active ? 200 : 201, json: detail() })
     }
     expect(req.url()).toContain('/outgoing/' + id)
     if (req.method() === 'PUT') {
       label = 'Dispatch'
-      active = true
-      const request = revision === 2 ? { http, keepURL: true } : { http: { origin, method: 'POST', url: { literal: '/replacement' } } }
-      expect(req.postDataJSON()).toEqual({ label, active, revision, object: 'Order', scope: 'record', trigger, ...request })
+      active = revision === 4 || revision === 7
+      const request = revision <= 4 ? { http, keepURL: true } : { http: { origin, method: 'POST', url: { literal: '/replacement' } } }
+      expect(req.postDataJSON()).toEqual({ label, active, draft: active ? undefined : true, revision, object: 'Order', scope: 'record', trigger, ...request })
     } else if (req.method() === 'PATCH') {
       active = false
       expect(req.postDataJSON()).toEqual({ revision, active })
@@ -464,7 +466,7 @@ test('an outgoing editor creates, reopens, pauses and removes a rule without an 
   const remove = page.getByRole('button', { name: 'Delete webhook' })
   await expectDanger(remove)
   await remove.click()
-  expect(revision).toBe(6)
+  expect(revision).toBe(9)
   const confirm = dialog.getByRole('button', { name: 'Delete webhook' })
   await expectDanger(confirm, 'background-color')
   await confirm.click()
@@ -488,7 +490,7 @@ test('an outgoing editor manages both recipients without redirecting saved reque
       { id: item.userId, destination: 'additional', state: 'failed', status: 503, at: '2026-03-20T08:30:00Z' },
     ] } })
     const summary = { id, revision, active: true, label: shared.label, object: shared.object,
-      primaryDisabled: revision === 3 || undefined, additionalActive: revision > 1 ? revision === 3 : undefined }
+      primaryDisabled: revision === 4 || undefined, additionalActive: revision > 1 ? revision === 4 : undefined }
     if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id)
       ? { ...shared, id, revision, ...revision === 1 ? { keepHeaders: true, keepBody: true }
         : { primaryDisabled: true, additional: { origin: second, active: true, keepURL: true } } }
@@ -499,11 +501,12 @@ test('an outgoing editor manages both recipients without redirecting saved reque
     }
     expect(req.method()).toBe('PUT')
     expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
-    expect(req.postDataJSON()).toEqual({ ...shared, revision, ...revision === 2
+    expect(req.postDataJSON()).toEqual({ ...shared, revision,
+      ...revision === 2 || revision === 5 ? { draft: true, active: false } : {}, ...revision <= 3
       ? { primaryDisabled: true, additional: { origin: second, active: true, url: { literal: '/test' } } }
       : { additional: { origin: second, active: false, keepURL: true } } })
     revision++
-    return route.fulfill({ json: { ...shared, id, revision } })
+    return route.fulfill({ json: { ...shared, id, revision, active: revision === 4 || revision === 7 } })
   })
   await page.goto('/crm/webhooks')
   const edit = page.getByRole('button', { name: 'Edit webhook' })
@@ -535,7 +538,7 @@ test('an outgoing editor manages both recipients without redirecting saved reque
   await additional.click()
   await save.click()
   await expect(dialog).toHaveCount(0)
-  expect(revision).toBe(5)
+  expect(revision).toBe(7)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: 'Delivery history' }).click()
   await expect(dialog.getByRole('region', { name: 'Primary address' })).toContainText('Delivered · HTTP 204')
@@ -750,6 +753,8 @@ test('a webhook action can send selected fields without watching a change', asyn
   const rule = { id, label: 'On demand', actionKey: 'sendOrders', object: 'Order', active: true, scope: 'record', revision: 1, trigger: {}, keepURL: true,
     http: { method: 'POST', origin, bodyMode: 'fields', bodyFields: ['name'] } }
   let created = false
+  let rejected = false
+  let draft: Record<string, unknown> = {}
   let saved = false
   const settings = { label: 'Send orders', scope: 'selection', object: 'Order', placements: ['button', 'api'] }
   const command = { key: 'sendOrders', settings, revision: 1, published: 0 }
@@ -757,11 +762,22 @@ test('a webhook action can send selected fields without watching a change', asyn
     const req = route.request()
     if (req.method() === 'GET') return route.fulfill({ json: req.url().endsWith(id) ? rule
       : { items: created ? [rule] : [], more: false, origins: [origin] } })
+    if (req.method() === 'PUT') {
+      expect(req.url()).toContain('/outgoing/' + id)
+      expect(req.postDataJSON()).toEqual({ ...draft, draft: undefined, revision: 1, active: true })
+      if (!rejected) {
+        rejected = true
+        return route.fulfill({ status: 400, json: {} })
+      }
+      return route.fulfill({ json: { ...rule, revision: 2 } })
+    }
     expect(req.method()).toBe('POST')
-    expect(req.postDataJSON()).toEqual({ label: rule.label, object: rule.object, active: true, scope: 'record',
+    expect(created).toBe(false)
+    draft = req.postDataJSON()
+    expect(req.postDataJSON()).toEqual({ label: rule.label, object: rule.object, active: false, draft: true, scope: 'record',
       actionKey: command.key, trigger: {}, http: { ...rule.http, url: { literal: '/dispatch' } } })
     created = true
-    return route.fulfill({ status: 201, json: rule })
+    return route.fulfill({ status: 201, json: { ...rule, active: false } })
   })
   await page.route('**/api/web/admin/workflows', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/web/admin/workflow-actions', route => route.fulfill({ json: { items: saved ? [command] : [] } }))
@@ -803,6 +819,10 @@ test('a webhook action can send selected fields without watching a change', asyn
   await expect(dialog.getByRole('combobox', { name: 'Action', exact: true })).toContainText(settings.label)
   await expect(dialog.getByRole('textbox', { name: /Path starting/ })).toHaveValue('/dispatch')
   await save.click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('textbox', { name: /Path starting/ })).toHaveValue('/dispatch')
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await save.click()
   await expect(dialog).toHaveCount(0)
   await page.reload()
   await page.getByRole('button', { name: 'Edit webhook' }).click()
@@ -831,11 +851,12 @@ test('a global webhook previews explicit inputs and launches from the rail witho
     }
     if (req.method() === 'PUT') {
       const { id: _, ...body } = rule()
-      expect(req.postDataJSON()).toEqual({ ...body, active: true, actionKey: command.key })
+      expect(req.postDataJSON()).toEqual({ ...body, active: saved, draft: saved ? undefined : true, actionKey: command.key })
       revision++
-      active = true
+      active = saved
       saved = true
     } else if (req.method() === 'PATCH') {
+      expect(active).toBe(true)
       expect(req.postDataJSON()).toEqual({ active: false, revision })
       revision++
       active = false
@@ -863,6 +884,12 @@ test('a global webhook previews explicit inputs and launches from the rail witho
   await region.fill('sample')
   await dialog.getByRole('button', { name: 'Preview request' }).click()
   await expect(dialog.getByRole('button', { name: 'Send test request' })).toBeEnabled()
+  const pending = dialog.getByRole('textbox', { name: 'Parameter name' })
+  await pending.pressSequentially('Unfinished')
+  await expect(pending).toHaveValue('Unfinished')
+  await expect.poll(() => active).toBe(false)
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await pending.clear()
   await dialog.getByRole('combobox', { name: 'Action', exact: true }).click()
   await page.getByRole('option', { name: 'Sync now · syncNow' }).click()
   await dialog.getByRole('button', { name: 'Publish', exact: true }).click()

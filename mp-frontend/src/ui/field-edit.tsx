@@ -392,17 +392,18 @@ export function EditableField({ fieldType, className, disabled, issue, children 
   const record = useContext(RecordContext)
   const [editing, setEditing] = useState(false)
   const [diagnostic, setDiagnostic] = useState<Diagnostic & {
+    failure?: string
     rejected?: { issues: RecordRequestError['issues']; field: Change }
   }>({})
   // Keep only the rejection descriptor across renders. The field may be
   // renamed or become hidden while the rejected edit is still visible.
-  const { warning } = diagnostic
+  const warning = diagnostic.failure ?? diagnostic.warning
   const error = diagnostic.rejected && record
     ? rejection(diagnostic.rejected.issues, diagnostic.rejected.field, record).issue
     : diagnostic.issue
   // Local validation can finish before the click that moved focus. Keep
   // the rejection visible to the host until correction or cancellation.
-  const reportIssue = !admin && error ? record?.onFieldIssue : undefined
+  const reportIssue = !admin && (error || diagnostic.failure) ? record?.onFieldIssue : undefined
   useLayoutEffect(() => reportIssue?.(), [reportIssue])
   // Keep the accepted advisory across Escape and retranslate it on locale changes.
   const acceptedWarning = useRef<Change['check']>(undefined)
@@ -432,9 +433,7 @@ export function EditableField({ fieldType, className, disabled, issue, children 
 
   function rejection(issues: RecordRequestError['issues'], field: Change, editor: RecordEditor) {
     const address = { ...editor.address, field: field.field, attributes: field.attributes }
-    const result = fieldFeedback(issues, address, feedbackLabels(locale === 'en' ? 'en' : 'ru'))
-    // A warning cannot explain an HTTP rejection by itself.
-    return { issue: result.issue ?? editor.error }
+    return fieldFeedback(issues, address, feedbackLabels(locale === 'en' ? 'en' : 'ru'))
   }
 
   function begin() {
@@ -468,12 +467,15 @@ export function EditableField({ fieldType, className, disabled, issue, children 
       record.failure(reason)
       if (reason instanceof RecordEditCancelled) return pending.cancel()
       change.current ??= pending
-      if (reason instanceof RecordRequestError && reason.status === 400) {
+      if (reason instanceof RecordRequestError && reason.status === 400 &&
+        rejection(reason.issues, pending, record).issue) {
         correcting.current = true
         setDiagnostic({ rejected: { issues: reason.issues, field: change.current } })
         return
       }
-      setDiagnostic({ issue: record.problem?.(reason) ?? (recordNeedsReload(reason) ? record.conflict : record.error) })
+      // Keep the draft and close guard, but only addressed validation marks a control invalid.
+      correcting.current = true
+      setDiagnostic({ failure: record.problem?.(reason) ?? (recordNeedsReload(reason) ? record.conflict : record.error) })
     }
     try {
       // Administrative values belong to the enclosing form. Finalize local

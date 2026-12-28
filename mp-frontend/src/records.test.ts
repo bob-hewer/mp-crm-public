@@ -488,3 +488,16 @@ it.each([undefined, { eventId: 'malformed' }])('keeps legacy issues without a us
   vi.stubGlobal('fetch', async () => Response.json({ error: 'validation_failed', issues, diagnostic }, { status: 400 }))
   await expect(requestRaw('records/Project', { method: 'GET' })).rejects.toMatchObject({ issues, diagnostic: undefined })
 })
+
+it('projects record targets once while retaining the full event and escaped collection path', async () => {
+  const target = { scope: 'record', objectKey: 'Project', id: record.id, path: ['phones', '1', 'a/b~'] }
+  const diagnostic = { eventId: record.id, code: 'VALIDATION_FAILED', reasons: [
+    { code: 'required', target, message: { key: 'required' }, causedBy: [{ target }] },
+    { code: 'required', target: { ...target, scope: 'workflow' }, message: { key: 'required' } },
+  ] }
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'validation_failed', diagnostic }, { status: 400 }))
+  await expect(requestRaw('records/Project', { method: 'GET' })).rejects.toMatchObject({ diagnostic, issues: [{
+    object: 'Project', id: record.id, field: 'phones', path: '/phones/1/a~1b~0', code: 'required',
+    causedBy: [{ field: 'phones' }],
+  }] })
+})

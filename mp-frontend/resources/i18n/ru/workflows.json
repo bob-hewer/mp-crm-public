@@ -23,6 +23,7 @@
   "workflows.unavailableObject": "Объект недоступен",
   "workflows.technical": "Для интеграций",
   "workflows.noLabel": "Без названия",
+  "workflows.finishParameter": "Добавьте новый параметр, столбец или вариант либо очистите поле перед сохранением.",
   "workflows.newParameter": "Название параметра",
   "workflows.newColumn": "Название столбца",
   "workflows.invalidSetting": "Проверьте настройки шага",
