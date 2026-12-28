@@ -386,6 +386,45 @@ test('table mounts one inline input on demand, keeps cell metrics and writes onl
   expect(writes).toHaveLength(2)
 })
 
+test('an inline write failure keeps a valid draft without marking it invalid', async ({ page }) => {
+  const { table, input } = await editableTable(page)
+  for (const status of [403, 503]) {
+    await page.route('**/api/web/records/Order/' + id, route =>
+      route.fulfill({ status, json: { error: status === 403 ? 'forbidden' : 'unavailable' } }), { times: 1 })
+    await table.getByRole('cell', { name: 'Original' }).dblclick()
+    await input.fill('Valid input')
+    await input.press('Enter')
+    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(input).toHaveValue('Valid input')
+    await expect(input).not.toHaveAttribute('aria-invalid', 'true')
+    await input.press('Escape')
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  }
+})
+
+test('rejected cell edits keep a single anchored explanation and the original row height', async ({ page }) => {
+  const { table, input } = await editableTable(page)
+  await page.route('**/api/web/records/Order/' + id, route => route.fulfill({ status: 400,
+    json: { error: 'invalid_record', issues: ['required', 'invalid_value'].map(code => ({ object: 'Order', id, field: 'memo', code })) },
+  }), { times: 1 })
+  const row = table.getByRole('row').filter({ hasText: 'First' })
+  const height = (await row.boundingBox())!.height
+  await table.getByRole('cell', { name: 'Original' }).dblclick()
+  await input.fill('Rejected')
+  await input.press('Enter')
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await expect(input).toHaveValue('Rejected')
+  await expect(input).toBeFocused()
+  const tooltip = page.getByRole('tooltip')
+  await expect(tooltip).toHaveCount(1)
+  await expect(input).toHaveAccessibleDescription((await tooltip.innerText()).trim())
+  expect((await row.boundingBox())!.height).toBe(height)
+  await input.fill('Corrected')
+  await expect(tooltip).toHaveCount(0)
+  await input.press('Enter')
+  await expect(table.getByRole('cell', { name: 'Corrected' })).toBeVisible()
+})
+
 test('inline table editing preserves the rendered text and saves canonical contact and numeric values', async ({ page }) => {
   const { table, input, writes } = await editableTable(page)
   const cases = [
@@ -408,7 +447,11 @@ test('inline table editing preserves the rendered text and saves canonical conta
     await expect(input).toBeFocused()
     await expect(input).toHaveValue(shown)
     const active = table.getByRole('cell').filter({ has: page.getByRole('textbox') })
-    const after = await active.screenshot(options)
+    // Focus adds its own ring. Check it before comparing the text pixels
+    // and native input baseline against the unfocused readout.
+    await expect(active.locator('.control-frame')).toHaveCSS('outline-style', 'solid')
+    await expect(active.locator('.control-frame')).toHaveCSS('outline-width', '1px')
+    const after = await active.screenshot({ ...options, style: 'td .control-frame:focus-within { outline-color: transparent !important; }' })
     expect(after.equals(before), key).toBe(true)
     await input.fill(text)
     await input.press('Enter')

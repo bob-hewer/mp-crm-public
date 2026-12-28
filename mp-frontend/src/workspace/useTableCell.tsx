@@ -1,8 +1,9 @@
 import { useMutation } from '@tanstack/react-query'
 import { parsePhoneNumberFromString } from 'libphonenumber-js'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createRecordPatcher, RecordRequestError, recordNeedsReload, type RecordRow, type RecordValues } from '../records'
 import { InputControl, type InputControlProps } from '../ui/ActionControls'
+import { FieldHelp } from '../ui/FieldActions'
 import { withUrlScheme } from '../ui/UrlControl'
 import { urlPrefix } from '../ui/contact-value'
 import { defaultAppearance } from '../ui/control-appearance'
@@ -50,7 +51,10 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
   const { feedback, t: fieldText } = useInputLabels()
   const [target, select] = useState<Target>()
   const { defaultCountry: country } = usePhoneRegions(target && schema.fields[target.column])
-  const [issue, report] = useState<string>()
+  const anchor = useRef<HTMLDivElement>(null)
+  const explanation = useId()
+  const [issue, invalidate] = useState<string>()
+  const [failure, report] = useState<string>()
   const value = useRef('')
   const writing = useRef(false)
   const grants = useCapabilities(screen, target ? [target.id] : [], false, target?.version)
@@ -60,6 +64,7 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
 
   function close() {
     select(undefined)
+    invalidate(undefined)
     report(undefined)
     save.reset()
   }
@@ -67,6 +72,7 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
     if (!target || allowed) return
     if (!grants.isPending) {
       select(undefined)
+      invalidate(undefined)
       report(grants.isError ? problem(grants.error) : t('denied'))
       return
     }
@@ -89,10 +95,11 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
       createRecordPatcher({ object: schema.object, id, version, csrfToken })(changes),
     onSuccess: close,
     onError(error, { column, id, attribute }) {
-      const field = error instanceof RecordRequestError && fieldFeedback(error.issues, {
+      const field = error instanceof RecordRequestError && error.status === 400 && fieldFeedback(error.issues, {
         object: schema.object, id, field: column, attributes: [attribute],
       }, feedback).issue
-      report(field || problem(error))
+      if (field) invalidate(field)
+      else report(problem(error))
     },
     onSettled() { writing.current = false },
   })
@@ -121,21 +128,24 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
       if (row.version !== target.version) return report(t('conflict'))
       const input = inputValue(type, value.current, target.original, country)
       const result = checkInput({ type, settings: { ...field.settings, required } }, input)
-      if (result.status === 'invalid' || result.status === 'incomplete') return report(describeIssue(result, feedback))
+      if (result.status === 'invalid' || result.status === 'incomplete') return invalidate(describeIssue(result, feedback))
       const next = result.status === 'ok' ? result.value : input
       if (next === row.values[target.attribute]) return close()
       writing.current = true
       save.mutate({ ...target, changes: { [target.attribute]: next } })
     }
-    return <div className="h-lh">
+    return <div ref={anchor} data-field-type={type} className="h-lh">
       <InputControl autoFocus label={label(column, field)} appearance={{ ...defaultAppearance, dark, variant: 'none', size: 'sm', fontSize: 'sm' }}
-        inputMode={inputModes.get(type)} defaultValue={value.current} readOnly={save.isPending} aria-invalid={!!issue}
+        inputMode={inputModes.get(type)} defaultValue={value.current} readOnly={save.isPending}
+        aria-invalid={!!issue} aria-describedby={issue ? explanation : undefined}
+        endContent={issue && <FieldHelp beside={anchor} side="bottom" issue={issue} />}
         frameClassName="h-full! p-0! align-top! text-inherit! transition-none!" className="h-auto!" autoComplete="off"
         onValueChange={text => {
           value.current = text
-          if (issue && !recordNeedsReload(save.error)) report(undefined)
+          if (issue) invalidate(undefined)
+          if (failure && !recordNeedsReload(save.error)) report(undefined)
         }}
-        onBlur={() => { if (!issue) commit() }}
+        onBlur={() => { if (!issue && !failure) commit() }}
         onKeyDown={event => {
           if (event.nativeEvent.isComposing || !['Escape', 'Enter'].includes(event.key)) return
           event.preventDefault()
@@ -143,10 +153,11 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
           if (event.key === 'Enter') commit()
           else if (!writing.current) close()
         }} />
+      {issue && <span id={explanation} className="sr-only" role="alert">{issue}</span>}
     </div>
   }
 
-  const error = issue && <Alert dark={dark} tone="error" title={issue}
+  const error = failure && <Alert dark={dark} tone="error" title={failure}
     dismiss={{ label: fieldText('cancelCell'), onClick: close }} />
   return { activate, render, error }
 }

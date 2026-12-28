@@ -370,6 +370,20 @@ func TestCandidateContextAllLinks(t *testing.T) {
 	}
 	draft.Related = append(draft.Related, line(y.ID))
 	check("Payment", "order", "Purchase", "")
+	// A selected item with no purchase cannot belong to any purchase,
+	// even when another selected item has one.
+	unassigned := create("Item", map[string]any{"name": "Unassigned"})
+	draft.Related = []records.Node{line(unassigned.ID)}
+	check("Payment", "order", "Purchase", "")
+	draft.Related = append(draft.Related, line(x.ID))
+	check("Payment", "order", "Purchase", "")
+	projection, err = repo.ProjectDraft(ctx, p, root, draft.Related, nil)
+	if err != nil || len(projection.Issues) != 2 {
+		t.Fatalf("missing order must invalidate both selections: %+v %v", projection.Issues, err)
+	}
+	// An incomplete allocation without an item is not a selection.
+	delete(draft.Related[0].Values, "itemId")
+	check("Payment", "order", "Purchase", a.ID)
 	draft = &records.DraftView{ID: records.NewID(), Revision: 1, Values: map[string]any{"name": "mine", "paymentId": parent}, Related: []records.Node{{Object: "Payment", ID: parent, Values: map[string]any{"name": "payment", "orderId": b.ID}}}}
 	check("Allocation", "item", "Item", y.ID)
 	payment := create("Payment", map[string]any{"name": "saved", "orderId": a.ID})

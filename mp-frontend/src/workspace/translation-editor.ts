@@ -1,5 +1,5 @@
 import { interfaceMessages } from '../i18n'
-import { factoryCaptions } from './schema'
+import { factoryCaptions, factoryOptionKey, isAuditField, presenceKeys } from './schema'
 import { validateCatalog } from '../message-ref'
 import { fieldCaption, objectValue, setting, withFieldTranslation, withTranslation, type Manager, type Settings } from './builder-model'
 
@@ -22,12 +22,24 @@ export function inventory(data: Manager, locale: string) {
     if (item.instance === false) {
       const keys = factoryCaptions(item.key, locale, true)
       if (!keys) continue
-      function alias(id: string | undefined, key: string) {
-        if (id) aliases.set(id, [...aliases.get(id) ?? [], { section: item.key, key }])
+      function alias(id: string | undefined, key: string, section = item.key) {
+        if (id) aliases.set(id, [...aliases.get(id) ?? [], { section, key }])
       }
       alias(keys.label, 'label')
       alias(keys.pluralLabel, 'pluralLabel')
-      for (const field of item.fields ?? []) if (field.open) alias(keys.field(field.key), field.key)
+      for (const field of item.fields ?? []) {
+        if (!field.open) continue
+        const section = item.key + '.' + field.key
+        alias(isAuditField(field.key) ? 'identity.' + field.key : keys.field(field.key), field.key)
+        if (item.key === 'ResourceSection' && field.key === 'requiresPresence')
+          for (const [key, id] of Object.entries(presenceKeys)) alias(id, key, section)
+        const options = setting(field, 'options')?.value ?? Object.values(data.optionCatalogs).find(list =>
+          list.factoryObject === item.key && list.factoryField === field.key)?.options
+        if (Array.isArray(options)) for (const option of options) {
+          const key = typeof option === 'string' ? option : objectValue(option).key
+          if (typeof key === 'string') alias(factoryOptionKey(item.key, field.key, key), key, section)
+        }
+      }
       continue
     }
     if (!property) continue
@@ -47,6 +59,13 @@ export function inventory(data: Manager, locale: string) {
         add(field.key, fieldCaption(base, field, locale), true)
     }
   }
+  const types = new Map<string, { section: string; key: string }>()
+  for (const { key } of data.fieldTypes) {
+    types.set('builder.' + key, { section: key, key: 'label' })
+    types.set('builder.about.' + key, { section: key, key: 'about' })
+    types.set('fields.' + key, { section: key, key: 'example' })
+    types.set('fields.about_' + key, { section: key, key: 'description' })
+  }
   const factory: Messages = {}
   const overrides = data.messageOverrides?.[locale] ?? {}
   function catalog(entries: Messages, category: Category, prefix = '') {
@@ -58,7 +77,10 @@ export function inventory(data: Manager, locale: string) {
       const row = { id, section: parts.join('.') || category, category, key, factory: text, value: overrides[id] ?? text }
       const targets = aliases.get(id)
       if (targets) for (const target of targets) rows.push({ ...row, ...target, category: 'objects' })
-      else rows.push(row)
+      else {
+        const type = types.get(id)
+        rows.push(type ? { ...row, ...type, category: 'components' } : row)
+      }
     }
   }
   const ui = interfaceMessages[locale === 'ru' ? 'ru' : 'en']

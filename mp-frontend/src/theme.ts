@@ -12,6 +12,7 @@ const document = z.object({ revision, values })
 const snapshot = z.object({
   theme: document.extend({ formatVersion: z.int().positive() }),
   personal: document,
+  messageOverrides: z.record(z.string(), z.record(z.string(), z.string())).optional(),
   canManage: z.boolean(),
 })
 

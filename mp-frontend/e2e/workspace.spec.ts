@@ -4620,6 +4620,8 @@ for (const concurrent of [false, true]) test(concurrent
   await input.press('Enter')
   await expect.poll(() => patches).toBe(1)
   await expect(input).toHaveValue('3')
+  await expect(table.locator('[data-field-help=issue]')).toHaveCount(1)
+  expect(await page.getByRole('alert').count()).toBe(1)
   await input.fill('4')
   await table.getByRole('button', { name: 'Save cell' }).click()
   // The hint arrives before the PATCH response. Its refreshed projection can
