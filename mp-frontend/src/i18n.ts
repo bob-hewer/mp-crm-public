@@ -39,6 +39,7 @@ import ruDashboard from '../resources/i18n/ru/dashboard.json'
 
 const english = { ...en, ...enWorkspace, ...enDashboard, ...enBoards, ...enBuilder, ...enExchange, ...enTasks, ...enWorkflows, ...enSettings, ...enStorage, ...enOperations, ...enBackup, ...enIntegrations, ...enIdentity, ...enNavigation }
 const russian = { ...ru, ...ruWorkspace, ...ruDashboard, ...ruBoards, ...ruBuilder, ...ruExchange, ...ruTasks, ...ruWorkflows, ...ruSettings, ...ruStorage, ...ruOperations, ...ruBackup, ...ruIntegrations, ...ruIdentity, ...ruNavigation } satisfies typeof english
+export const interfaceMessages = { en: english, ru: russian }
 const catalogs = { en: compileCatalog(english), ru: compileCatalog(russian) }
 
 export function createI18n(languages: readonly string[]) {

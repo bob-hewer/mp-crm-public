@@ -9,8 +9,9 @@ import (
 )
 
 type Definitions struct {
-	OptionCatalogs        map[string]OptionCatalog `json:"optionCatalogs,omitempty"`
-	RoleDefinitionsDigest string                   `json:"roleDefinitionsDigest,omitempty"`
+	Messages              map[string]map[string]string `json:"messages,omitempty"`
+	OptionCatalogs        map[string]OptionCatalog     `json:"optionCatalogs,omitempty"`
+	RoleDefinitionsDigest string                       `json:"roleDefinitionsDigest,omitempty"`
 	// Only the effective ACL fingerprint belongs in the schema acceptance receipt.
 	ACLDigest  string                       `json:"aclDigest,omitempty"`
 	Protection map[string]ManagerProtection `json:"protection,omitempty"`
@@ -164,7 +165,7 @@ func cloneDefinitions(d Definitions) Definitions {
 		}
 		objects[name] = object
 	}
-	return Definitions{OptionCatalogs: cloneCatalogs(d.OptionCatalogs), RoleDefinitionsDigest: d.RoleDefinitionsDigest, ACLDigest: d.ACLDigest, FieldTypes: types, Objects: objects, Protection: cloneProtection(d.Protection)}
+	return Definitions{Messages: cloneMessages(d.Messages), OptionCatalogs: cloneCatalogs(d.OptionCatalogs), RoleDefinitionsDigest: d.RoleDefinitionsDigest, ACLDigest: d.ACLDigest, FieldTypes: types, Objects: objects, Protection: cloneProtection(d.Protection)}
 }
 
 func cloneSettings(in map[string]json.RawMessage) map[string]json.RawMessage {

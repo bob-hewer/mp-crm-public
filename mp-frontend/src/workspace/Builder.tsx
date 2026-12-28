@@ -17,7 +17,7 @@ import { SwitchControl } from '../ui/ValueControls'
 import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Permissions, type AccessSave } from './BuilderAccess'
 import { BuilderCatalog, canArchive, canDelete, useBuilderSearch } from './BuilderCatalog'
-import { BuilderLocalization, TranslationDirectory } from './BuilderLocalization'
+import { BuilderLocalization } from './BuilderLocalization'
 import { BuilderConflict, BuilderReview } from './BuilderConflict'
 import { mergeSettings, type SettingConflict } from './merge-settings'
 import { BuilderSettings } from './BuilderSettings'
@@ -49,7 +49,7 @@ import { objectKey } from './schema'
 import { useTagCatalog } from './tag-catalog'
 import { useAfterAutosave, usePageAutosave, useSettingsDraft } from './AutosaveNavigation'
 import { useAutosave } from './useAutosave'
-import { translationSource, useBuilderCatalog, useObjectSource, usePublication } from './builder-publication'
+import { useBuilderCatalog, useObjectSource, usePublication } from './builder-publication'
 
 type Props = {
   dark: boolean
@@ -57,6 +57,7 @@ type Props = {
   object?: string
   admin?: boolean
   canManage?: boolean
+  systemLocale?: string
   canLocalize?: boolean
   onSelect?: (key?: string) => void
   onPublished: (object: string) => void | Promise<void>
@@ -111,7 +112,6 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
   const canTransfer = admin && canManage
   const { t, i18n, b, action } = useBuilderLabels(dark)
   const [operation, setOperation] = useState<{ key: string; deleting: boolean }>()
-  const [translated, translate] = useWorkspaceState('settings.localization', z.string().optional(), undefined)
   const [picked, pick] = useWorkspaceState('settings.catalog', z.union([z.literal('tags'), z.guid()]).optional(), undefined)
   const [addingCatalog, setAddingCatalog] = useState(false)
   const [generation, reset] = useState(0)
@@ -145,17 +145,11 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
   useLayoutEffect(() => {
     if (directory && request?.[0] === 'tags') pick('tags')
   }, [directory, request, pick])
-  const translations = selected === 'localization' && data?.objects.filter(item => {
-    const property = setting(item, 'translations')
-    return item.open && !setting(item, 'archived')?.value &&
-      (canManage ? item.instance && property?.editable : property?.value != null)
-  })
-  const languageObject = translations && translations.some(item => item.key === translated) ? translated : undefined
   const existing = picked && (picked === 'tags' || Object.hasOwn(data?.optionCatalogs ?? {}, picked)) ? picked : undefined
   const catalog = addingCatalog && canManage ? 'new' : existing
   const tagList = catalog === 'tags'
   const tags = useTagCatalog(!!data && directory)
-  const current = data?.objects.find(item => item.key === (languageObject ?? selected))
+  const current = data?.objects.find(item => item.key === selected)
   const target = canTransfer && !selected && operation && data?.objects.find(item =>
     item.key === operation.key && (operation.deleting ? canDelete(item) : canArchive(item)))
   function closeCatalog() {
@@ -164,21 +158,21 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
     pick(undefined)
   }
   const creating = canManage && (selected === 'new' || !selected && !data?.objects.length)
-  useSettingsDraft(creating && dirty || permissionsDirty, permissionsSaving)
+  useSettingsDraft((creating || selected === 'localization') && dirty || permissionsDirty, permissionsSaving)
   const denied = selected === 'new' && !canManage
-  const listing = !creating && !selected || directory || selected === 'localization' && !languageObject
+  const listing = !creating && !selected || directory || selected === 'localization'
   const transfer = data && !selected && canTransfer && <ButtonControl label={b('transfer')} appearance={action}
     leading={<IconArrowsExchange />} onClick={() => leave(() => select('transfer'))} />
   return <FieldSet usage="admin" locale={i18n.locale}>
     <section className={listing ? 'flex min-h-0 flex-1 flex-col' : 'shell-inset shell-inset-top min-h-0 flex-1 overflow-auto'}>
       <div className={listing ? 'contents' : 'grid max-w-[960px] grid-cols-1 gap-4'}>
         {!listing && <header className="flex flex-wrap items-center gap-3">
-          {selected && <ButtonControl label={languageObject ? i18n._('settings.localization') : b('catalog')} appearance={action} leading={<IconArrowLeft />}
+          {selected && <ButtonControl label={b('catalog')} appearance={action} leading={<IconArrowLeft />}
             onClick={() => {
               // The router waits for this write and already owns the discard
               // decision. A deferred local action would ask a second time.
               if (permissionsSaving) select(undefined)
-              else leaveEditor(() => languageObject ? translate(undefined) : select(undefined))
+              else leaveEditor(() => select(undefined))
             }} />}
           <h1 className="text-xl font-semibold">{current ? caption(current) : data && creating ? b('newObject') : t('builder')}</h1>
           {transfer}
@@ -191,7 +185,8 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
             transfer={transfer}
             archive={canTransfer ? key => setOperation({ key, deleting: false }) : undefined}
             remove={canTransfer ? key => setOperation({ key, deleting: true }) : undefined} /> :
-          translations && !languageObject ? <TranslationDirectory dark={dark} objects={translations} open={translate} /> :
+          selected === 'localization' ? <BuilderLocalization dark={dark} data={data} editable={canManage} locale={props.systemLocale ?? i18n.locale}
+            csrfToken={props.csrfToken} onDirty={setDirty} onPublished={() => saved('localization')} /> :
           directory ? <>
             <CatalogDirectory dark={dark} data={data} tags={tags.data}
               open={id => id === 'new' ? setAddingCatalog(true) : pick(id)} canManage={canManage} />
@@ -209,7 +204,7 @@ function ObjectManager(props: Props & Required<Pick<Props, 'admin' | 'canManage'
               onCommand={setAccessCommand} paused={!!pending} onPublished={saved} onAutosaved={key => saved(key, false)}
               onReopen={async key => { await saved(key); reset(value => value + 1) }} leave={leaveEditor} onDirty={setDirty}
               key={[selected, generation, admin, canManage].join(':')} data={data} item={current}
-              localization={Boolean(languageObject)} reload={reload} />}
+              reload={reload} />}
         {target && operation && data && <ObjectActionDialog key={data.revision} {...props} item={target} revision={data.revision}
           deleting={operation.deleting} close={() => setOperation(undefined)} reload={reload} />}
         {pending && <ChangesDialog dark={dark} onClose={() => prompt(undefined)} busy={permissionsSaving}
@@ -232,7 +227,6 @@ type EditorProps = Props & {
   canManage: boolean
   data: Manager
   reload: () => void
-  localization?: boolean
   onDirty: (dirty: boolean) => void
 }
 
@@ -274,12 +268,11 @@ function Existing(props: EditorProps & {
   const { dark, item, data, csrfToken, reload, admin, canManage } = props
   const { b, t, i18n, action } = useBuilderLabels(dark)
   const [selectedTab, select] = useWorkspaceState('settings.object.' + item.key, z.string(), 'settings')
-  const access = admin && !props.localization && selectedTab === 'permissions'
+  const access = admin && selectedTab === 'permissions'
   // A factory definition is not exportable. Only its explicit overrides from
   // the authorized manager response can serve as a complete editing source.
-  const localized = useMemo(() => !admin && props.localization ? translationSource(item) : undefined, [item, admin, props.localization])
-  const overrides = item.instance === false ? item.overrideSource : localized
-  const authored = (admin || !!localized) && canManage && item.open && (item.instance !== false || !!overrides)
+  const overrides = item.instance === false ? item.overrideSource : undefined
+  const authored = admin && canManage && item.open && (item.instance !== false || !!overrides)
   const source = useObjectSource(item.key, data.revision, csrfToken, authored && !overrides)
   const definition = overrides ?? source.data
   const unavailable = !authored || source.error instanceof RecordRequestError && source.error.status === 403
@@ -289,7 +282,7 @@ function Existing(props: EditorProps & {
     if (unavailable ? property?.value != null : property?.editable) sections.push(name === 'pipeline' ? 'pipelineTab' : name)
   }
   if (admin) sections.push('permissions')
-  const tab = props.localization ? 'translations' : sections.includes(selectedTab) ? selectedTab : 'settings'
+  const tab = sections.includes(selectedTab) ? selectedTab : 'settings'
   const [pipelineToolbar, setPipelineToolbar] = useState<HTMLDivElement | null>(null)
   const fieldTab = tab === 'fields' || tab === 'relations'
   const scope = 'object.' + item.key + '.' + tab
@@ -312,15 +305,14 @@ function Existing(props: EditorProps & {
     })
     else select(next)
   }} className="@container grid min-w-0 grid-cols-1 gap-4">
-    <ViewTabList label={props.localization ? i18n._('settings.localization') : t('builder')} dark={dark} variant="subtle-pill" reveal={tab}
+    <ViewTabList label={t('builder')} dark={dark} variant="subtle-pill" reveal={tab}
       endActions={tab === 'pipelineTab' ? <div ref={setPipelineToolbar} className="contents" /> :
-        props.localization ? control : fieldTab && <>
+        fieldTab && <>
           {control}
           <SwitchControl appearance={{ ...action, size: 'sm', variant: 'none' }}
             label={b('archivedFields')} checked={archived} onCheckedChange={showArchived} />
         </>}>
-      {props.localization ? <ViewTab value={tab} name={b('fields')} active /> :
-        sections.map(id => <ViewTab key={id} value={id} name={b(id)} active={tab === id} />)}
+      {sections.map(id => <ViewTab key={id} value={id} name={b(id)} active={tab === id} />)}
     </ViewTabList>
     <PipelineToolbar value={pipelineToolbar}><Tabs.Panel value={access ? 'settings' : tab}>
       {unavailable ? <div className="grid gap-3">
@@ -489,14 +481,13 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     accept(attempted.current)
     return saved(object)
   })
-  const translationsOnly = tab === 'translations' && !admin
   const publish = usePublication(key, csrfToken, (object, nextRevision) => {
     revision.current = nextRevision
     remember(lastWrite.current)
     if (placements.size && isCurrent()) return tablesPublication.mutate(nextRevision)
     accept(attempted.current)
     if (isCurrent()) return saved(object)
-  }, translationsOnly)
+  })
   const submitted = publish.variables
   const migration = publish.error instanceof RecordRequestError && publish.error.status === 400 &&
     publish.error.code === 'invalid_metadata_change' && retype.safeParse(publish.error.issues[0]).data
@@ -687,7 +678,6 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     return preparationAvailable(source, definitionWithPipeline(document))
   }
   function publication(): Publication {
-    if (translationsOnly) return { revision: revision.current, objects: { [key]: draft } }
     const doc = definitionWithPipeline()
     if (!item) doc.settings.calendarEnabled ??= false
     if (!item || setting(item, 'translations')?.editable) applyFieldCaptions(doc, fields, locale, title, canLocalize)
@@ -725,7 +715,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   }
   function compare() {
     const local = publication()
-    return <BuilderConflict translationsOnly={translationsOnly} dark={dark} csrfToken={csrfToken} base={baseline(local)} proposal={local}
+    return <BuilderConflict dark={dark} csrfToken={csrfToken} base={baseline(local)} proposal={local}
       auto={!reconciling} onReview={setReview} reload={reload} retry={body => {
         attempted.current = snapshot
         lastWrite.current = { draft: local, body, snapshot }
@@ -777,7 +767,6 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
   const typing = item && publish.isPending && !approved.length
   const content = <fieldset disabled={busy && !typing} className="@container grid min-w-0 gap-4">
     {confirmed && !dirty && !busy && !sending && <SaveFeedback dark={dark} tone="success" title={b('saved')} />}
-    {item && tab === 'translations' && <BuilderLocalization query={query} dark={dark} item={item} draft={draft} update={setDraft} />}
     {item && tab === 'indexes' && <>
       {indexBackgroundControl}
       <BuilderIndexes dark={dark} item={item} draft={draft} update={setDraft} />

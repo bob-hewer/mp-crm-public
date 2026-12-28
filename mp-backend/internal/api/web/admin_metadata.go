@@ -268,9 +268,7 @@ func (rt *Router) saveTranslations(w http.ResponseWriter, r *http.Request, princ
 	}
 	body, err := jsonutil.ParseObject(raw)
 	revision, _ := body["revision"].(string)
-	object, _ := body["object"].(string)
-	messages, ok := body["translations"].(map[string]any)
-	if err != nil || r.URL.RawQuery != "" || len(body) != 3 || !validMetadataRevision(revision) || !metadata.ValidObjectKey(object) || !ok {
+	if err != nil || r.URL.RawQuery != "" || !validMetadataRevision(revision) {
 		reject(w, 400, "invalid_metadata_request")
 		return
 	}
@@ -279,13 +277,55 @@ func (rt *Router) saveTranslations(w http.ResponseWriter, r *http.Request, princ
 		reject(w, 409, "metadata_revision_conflict")
 		return
 	}
-	doc, err := active.TranslationDocument(object, messages)
-	if err != nil {
-		metadataError(w, err, nil)
+	batch, modern := body["objects"].(map[string]any)
+	if !modern {
+		object, _ := body["object"].(string)
+		batch = map[string]any{object: body["translations"]}
+	}
+	if modern && len(body) != 4 || !modern && len(body) != 3 {
+		reject(w, 400, "invalid_metadata_request")
 		return
 	}
-	objects := map[string]json.RawMessage{object: doc}
-	published, err := rt.metadataProvider.SubmitAs(r.Context(), principal, revision, objects)
+	objects := map[string]json.RawMessage{}
+	for object, value := range batch {
+		captions, ok := value.(map[string]any)
+		if !metadata.ValidObjectKey(object) || !ok {
+			reject(w, 400, "invalid_metadata_request")
+			return
+		}
+		doc, err := active.TranslationDocument(object, captions)
+		if err != nil {
+			metadataError(w, err, nil)
+			return
+		}
+		objects[object] = doc
+	}
+	var published string
+	if modern {
+		locale, _ := body["locale"].(string)
+		messages, ok := body["messages"].(map[string]any)
+		if !ok || !metadata.MessageLocale(locale) {
+			reject(w, 400, "invalid_metadata_request")
+			return
+		}
+		overrides := map[string]string{}
+		for key, value := range messages {
+			text, ok := value.(string)
+			if !ok {
+				reject(w, 400, "invalid_metadata_request")
+				return
+			}
+			overrides[key] = text
+		}
+		editor, ok := rt.metadataProvider.(translationPublisher)
+		if !ok {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+		published, err = editor.SubmitTranslationsAs(r.Context(), principal, revision, objects, locale, overrides)
+	} else {
+		published, err = rt.metadataProvider.SubmitAs(r.Context(), principal, revision, objects)
+	}
 	if err != nil {
 		metadataError(w, err, objects)
 		return
@@ -297,6 +337,9 @@ func (rt *Router) saveTranslations(w http.ResponseWriter, r *http.Request, princ
 	reply(w, http.StatusOK, map[string]string{"revision": published})
 }
 
+type translationPublisher interface {
+	SubmitTranslationsAs(context.Context, iam.Principal, string, map[string]json.RawMessage, string, map[string]string) (string, error)
+}
 type catalogPublisher interface {
 	SubmitCatalogAs(context.Context, iam.Principal, string, string, json.RawMessage) (string, error)
 }

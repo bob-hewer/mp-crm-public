@@ -52,6 +52,7 @@ const (
 	FilePolicies
 	RoleDefinitions
 	CatalogDefinitions
+	MessageDefinitions
 )
 
 // Instance is the durable source and recovery boundary. ReadSources pins the
@@ -75,7 +76,7 @@ type Changes struct {
 	FieldTypes, Admin, Files, Roles map[string]json.RawMessage
 	Objects                         map[string]json.RawMessage
 	ACL                             map[string]json.RawMessage
-	Catalogs                        map[string]json.RawMessage
+	Catalogs, Messages              map[string]json.RawMessage
 }
 
 func readSources[T any](instance Instance, read func(fs.FS) (T, error)) (value T, err error) {

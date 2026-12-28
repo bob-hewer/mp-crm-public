@@ -46,6 +46,7 @@ const optionCatalogs = z.record(z.guid(), optionCatalog.extend({
   factoryObject: z.string().optional(), factoryField: z.string().optional(),
 }))
 export const manager = z.object({
+  messageOverrides: z.record(z.string(), z.record(z.string(), z.string())).optional(),
   revision, objects: managerObject.array(), relationTargets: objectKey.array(), optionCatalogs: optionCatalogs.default({}),
   fieldTypes: z.object({
     key: z.string(), instanceOpen: z.boolean(), properties: property.array().optional(),
