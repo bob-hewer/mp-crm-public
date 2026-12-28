@@ -295,6 +295,8 @@ A field editor can also configure a single `matchesAllLinks` comparison per targ
 
 For example, configure an allocation’s item filter as `{"Item":[{"op":"matchesAllLinks","field":"order","value":{"source":"payment.order"}}]}`. To also restrict the payment’s order picker, configure that field independently as `{"Order":[{"op":"matchesAllLinks","field":"$self","value":{"source":"lines.item.order"}}]}`. The second rule is optional. The [validator](../../mp-backend/internal/postgres/candidate_links.go) follows edits back to affected endpoints and checks retained links against the final graph, including edits made directly to the related records. A mismatch returns `relation_filtered` for correction without clearing the selection.
 
+On new draft nodes, context mismatches appear in the draft projection as field issues for each affected node. Revision updates preserve the inputs for correction. Final writes always revalidate the graph.
+
 For two single relations covered by a composite unique index, the [picker](../../mp-backend/internal/postgres/candidates.go) excludes occupied pairs before counting and paging. It replaces stored rows with submitted edits, includes new siblings, and ignores the open row. The database index arbitrates concurrent writes.
 
 ### Validation on partial updates

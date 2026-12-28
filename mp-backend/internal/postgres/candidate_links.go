@@ -132,3 +132,33 @@ func (g *recordGraph) collectAffected(path []expressions.Step, object string, ru
 	}
 	return nil
 }
+
+// Recompute retained selection issues on every draft read, including after
+// reopening the form. A correction needs no separate error-clearing command.
+func (in *ruleInputs) projectLinkIssues(ref records.Ref, out *records.DraftProjection) error {
+	for _, rule := range in.t.dynamic[ref.Object] {
+		for target, predicate := range rule.Filters {
+			if predicate.LinkMatch == nil || !in.linkAllowed(ref, rule.Field) {
+				continue
+			}
+			members, err := in.links(ref, rule.Field)
+			if err != nil {
+				return err
+			}
+			for _, member := range members {
+				if member.Object != target {
+					continue
+				}
+				match, err := in.matchCandidate(member, ref, &expressions.Predicate{LinkMatch: predicate.LinkMatch})
+				if err != nil {
+					return err
+				}
+				if !match {
+					out.Issues = append(out.Issues, records.FieldError{Object: ref.Object, ID: ref.ID, Field: rule.Field, Code: "relation_filtered"})
+					break
+				}
+			}
+		}
+	}
+	return nil
+}

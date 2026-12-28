@@ -345,12 +345,35 @@ func TestCandidateContextAllLinks(t *testing.T) {
 		}
 	}
 	check("Payment", "order", "Purchase", a.ID)
+	// A context edit can invalidate both directions. Keep the draft editable
+	// and report each retained selection until the owner corrects the order.
+	root := records.Node{Object: "Payment", ID: parent, Values: map[string]any{"name": "payment", "orderId": b.ID}}
+	selected := map[records.Ref]map[string]any{{Object: "Payment", ID: parent}: {"orderId": b.ID}}
+	if issues, err := repo.PreviewDraft(ctx, p, root, draft.Related, selected); err != nil || len(issues) != 0 {
+		t.Fatalf("context edit rejected: %+v %v", issues, err)
+	}
+	projection, err := repo.ProjectDraft(ctx, p, root, draft.Related, selected)
+	if err != nil || len(projection.Issues) != 2 {
+		t.Fatalf("wanted both invalid selections: %+v %v", projection.Issues, err)
+	}
+	want := map[string]string{parent: "order", draft.Related[0].ID: "item"}
+	for _, issue := range projection.Issues {
+		if issue.Code != "relation_filtered" || want[issue.ID] != issue.Field {
+			t.Fatal(issue)
+		}
+		delete(want, issue.ID)
+	}
+	root.Values["orderId"] = a.ID
+	projection, err = repo.ProjectDraft(ctx, p, root, draft.Related, nil)
+	if err != nil || len(projection.Issues) != 0 {
+		t.Fatalf("correction: %+v %v", projection.Issues, err)
+	}
 	draft.Related = append(draft.Related, line(y.ID))
 	check("Payment", "order", "Purchase", "")
 	draft = &records.DraftView{ID: records.NewID(), Revision: 1, Values: map[string]any{"name": "mine", "paymentId": parent}, Related: []records.Node{{Object: "Payment", ID: parent, Values: map[string]any{"name": "payment", "orderId": b.ID}}}}
 	check("Allocation", "item", "Item", y.ID)
 	payment := create("Payment", map[string]any{"name": "saved", "orderId": a.ID})
-	_, err := repo.Create(ctx, p, "Allocation", records.Change{Values: map[string]any{"name": "invalid", "paymentId": payment.ID, "itemId": y.ID}})
+	_, err = repo.Create(ctx, p, "Allocation", records.Change{Values: map[string]any{"name": "invalid", "paymentId": payment.ID, "itemId": y.ID}})
 	expectDynamicIssue(t, err, "item", "relation_filtered")
 	create("Allocation", map[string]any{"name": "valid", "paymentId": payment.ID, "itemId": x.ID})
 	saved, err := repo.Get(ctx, p, "Payment", payment.ID)

@@ -257,6 +257,13 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 				continue
 			}
 		}
+		// A context mismatch on a new draft node belongs to its projection.
+		// Still enforce ordinary selection rules and every persisted write.
+		if selected != nil && predicate.LinkMatch != nil && before.graph.isNew(ref) {
+			ordinary := *predicate
+			ordinary.LinkMatch = nil
+			predicate = &ordinary
+		}
 		match, err := in.matchCandidate(member, ref, predicate)
 		if err != nil {
 			return err

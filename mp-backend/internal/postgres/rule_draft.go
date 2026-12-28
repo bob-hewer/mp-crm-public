@@ -102,6 +102,11 @@ func (t *recordTx) projectDraft(g *records.Graph, generated map[records.Ref][]st
 				out.RelatedRuleStates = append(out.RelatedRuleStates, records.NodeRuleStates{Object: ref.Object, ID: ref.ID, RuleStates: states})
 			}
 		}
+		if node, ok := g.Lookup(ref); ok && node.IsDraft() {
+			if err := in.projectLinkIssues(ref, out); err != nil {
+				return err
+			}
+		}
 		result := records.DraftResult{Object: ref.Object, ID: ref.ID, Values: map[string]any{}}
 		for _, attr := range generated[ref] {
 			result.Values[attr] = in.values[ref][attr]
