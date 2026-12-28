@@ -1,6 +1,8 @@
 import { IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useState, type ReactNode } from 'react'
+import { diagnosticEvent } from '../diagnostics'
+import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -19,8 +21,8 @@ import { quiet, type Screen, useSubject } from './runtime'
 const directory = z.object({ items: summary.array(), more: z.boolean(), origins: z.string().array().optional() })
 const timestamp = z.iso.datetime({ offset: true })
 const history = z.object({ items: z.object({
-  id: z.guid(), at: timestamp, status: z.int().optional(), nextAt: timestamp.optional(),
-  attempts: z.object({ at: timestamp, retryCount: z.int().nonnegative(), status: z.int().optional() }).array().optional(),
+  diagnostic: diagnosticEvent.optional().catch(undefined), id: z.guid(), at: timestamp, status: z.int().optional(), nextAt: timestamp.optional(),
+  attempts: z.object({ diagnostic: diagnosticEvent.optional().catch(undefined), at: timestamp, retryCount: z.int().nonnegative(), status: z.int().optional() }).array().optional(),
   destination: z.enum(['primary', 'additional']),
   state: z.enum(['queued', 'running', 'skipped', 'failed', 'delivered', 'canceled', 'retrying', 'waiting', 'httpRecordTooLarge', 'httpBatchChanged']),
 }).array() })
@@ -163,6 +165,7 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
                   <time dateTime={row.at}>{date.format(new Date(row.at))}</time>
                   <span>{stateLabel(row.state)}{row.status && ' · HTTP ' + row.status}</span>
                 </div>
+                <DiagnosticReport dark={dark} event={row.diagnostic} />
                 {row.nextAt && <span className="text-sm text-muted">{text('nextAttempt')} ·{' '}
                   <time dateTime={row.nextAt}>{date.format(new Date(row.nextAt))}</time>
                 </span>}
@@ -171,6 +174,7 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
                   {row.attempts.map(attempt => <div key={attempt.retryCount} className="flex flex-wrap justify-between gap-x-2">
                     <time dateTime={attempt.at}>{date.format(new Date(attempt.at))}</time>
                     <span>{text('retryCount')} {attempt.retryCount} · {attempt.status ? 'HTTP ' + attempt.status : text('noResponse')}</span>
+                    <DiagnosticReport dark={dark} event={attempt.diagnostic} />
                   </div>)}
                 </details>}
               </div>}

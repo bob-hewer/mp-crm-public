@@ -617,3 +617,26 @@ it('stages limits and direct client attribution while keeping operator paths rea
     { name: size, value: '0' }, { name: proxy, value: '' }, { name: session, reset: true },
   ] }])
 })
+
+it('keeps a single safe explanation after a failed write, without copying submitted data', async () => {
+  const { DiagnosticHistory, useDiagnosticHistory } = await import('./DiagnosticReport')
+  const { request } = await import('../records')
+  function History() {
+    useDiagnosticHistory('csrf')
+    return <DiagnosticHistory dark={false} />
+  }
+  const event = { eventId: id, code: 'invalid_record', truncated: true, additional: 2, reasons: [
+    { code: 'required', row: 3, target: { scope: 'record', path: ['privateField'] }, message: { key: 'required', params: { value: 'sensitive' } } },
+  ] }
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+  mount(History, () => Response.json({ error: 'invalid_record', diagnostic: event }, { status: 400 }))
+  for (let index = 0; index < 2; index++) await expect(request('records', { method: 'POST', csrfToken: 'csrf' })).rejects.toThrow()
+  fireEvent.click(await screen.findByRole('button', { name: 'Copy safe details' }))
+  expect(writeText).toHaveBeenCalledOnce()
+  const details = writeText.mock.calls[0][0]
+  expect(details).toContain(id)
+  expect(details).toContain('required')
+  expect(details).toContain('3')
+  expect(details).not.toMatch(/privateField|sensitive/)
+  writeText.mockRestore()
+})

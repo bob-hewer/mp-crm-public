@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"net/http"
 	"time"
@@ -83,7 +84,15 @@ func (t *recordTx) loadRun(id string, lock bool) (*continuation, error) {
 }
 
 func (s *continuation) remember(t *recordTx, status, child, delivery string) error {
-	_, err := t.Exec(t.ctx, "INSERT INTO "+workflowHistory+"(run_id,node,iteration,status,child,delivery) VALUES($1,$2,$3,$4,$5,$6)", s.ID, s.Node, s.iteration, status, child, delivery)
+	var sequence int64
+	err := t.QueryRow(t.ctx, "INSERT INTO "+workflowHistory+"(run_id,node,iteration,status,child,delivery) VALUES($1,$2,$3,$4,$5,$6) RETURNING seq", s.ID, s.Node, s.iteration, status, child, delivery).Scan(&sequence)
+	if err == nil {
+		entry := workflows.Entry{Status: status, Node: s.Node}
+		entry.Report(s.ID, sequence)
+		if event := entry.Diagnostic; event != nil {
+			t.afterCommit = append(t.afterCommit, func() { log.Printf("workflow failure: event=%s code=%s", event.EventID, event.Code) })
+		}
+	}
 	return err
 }
 

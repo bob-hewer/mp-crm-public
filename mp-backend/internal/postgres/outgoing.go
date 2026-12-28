@@ -523,7 +523,7 @@ func (r *RecordRepository) OutgoingHistory(ctx context.Context, p access.Princip
 			return err
 		}
 		var item integrations.Delivery
-		_, err = pgx.ForEachRow(rows, []any{&item.ID, &item.At, &item.Destination, &item.State, &item.Status, &item.Attempts, &item.NextAt}, func() error { items = append(items, item); return nil })
+		_, err = pgx.ForEachRow(rows, []any{&item.ID, &item.At, &item.Destination, &item.State, &item.Status, &item.Attempts, &item.NextAt}, func() error { item.Report(); items = append(items, item); return nil })
 		return err
 	})
 	return items, err

@@ -234,7 +234,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 			metadataError(w, err, change.objects)
 			return
 		}
-		jobAccepted(w, job)
+		rt.jobAccepted(w, r, session.Principal, job)
 		return
 	}
 	var revision string

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/records/identity"
@@ -31,6 +32,7 @@ type JobRepository interface {
 	JobResult(context.Context, string, string, int64, int) ([]jobs.ResultPage, error)
 }
 type BulkJobs interface {
+	VisibleImportIssues(context.Context, access.Principal, []records.FieldError) []records.FieldError
 	SubmitStream(context.Context, access.Principal, string, int, string, io.Reader) (jobs.Job, error)
 	Authorize(context.Context, access.Principal, string, json.RawMessage) error
 	Result(context.Context, access.Principal, json.RawMessage) ([]records.Row, error)
@@ -99,19 +101,20 @@ func (rt *Router) jobRoute(path string) (string, http.HandlerFunc, bool) {
 }
 
 type jobSummary struct {
-	ID            string     `json:"id"`
-	Group         string     `json:"group"`
-	Kind          string     `json:"kind"`
-	ScheduleID    string     `json:"scheduleId,omitempty"`
-	QueueID       string     `json:"queueId,omitempty"`
-	State         string     `json:"state"`
-	Attempts      int        `json:"attempts"`
-	Processed     int64      `json:"processed"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	RunAt         *time.Time `json:"runAt,omitempty"`
-	CanCancel     bool       `json:"canCancel,omitempty"`
-	LastError     string     `json:"lastError,omitempty"`
-	LastFailureAt *time.Time `json:"lastFailureAt,omitempty"`
+	Diagnostic    *diagnostics.Event `json:"diagnostic,omitempty"`
+	ID            string             `json:"id"`
+	Group         string             `json:"group"`
+	Kind          string             `json:"kind"`
+	ScheduleID    string             `json:"scheduleId,omitempty"`
+	QueueID       string             `json:"queueId,omitempty"`
+	State         string             `json:"state"`
+	Attempts      int                `json:"attempts"`
+	Processed     int64              `json:"processed"`
+	CreatedAt     time.Time          `json:"createdAt"`
+	RunAt         *time.Time         `json:"runAt,omitempty"`
+	CanCancel     bool               `json:"canCancel,omitempty"`
+	LastError     string             `json:"lastError,omitempty"`
+	LastFailureAt *time.Time         `json:"lastFailureAt,omitempty"`
 }
 
 func summarizeJob(j jobs.Job) jobSummary {
@@ -119,6 +122,7 @@ func summarizeJob(j jobs.Job) jobSummary {
 	out.CanCancel = j.CanCancel
 	if jobs.ValidFailureCode(j.LastError) {
 		out.LastError = j.LastError
+		out.Diagnostic = diagnostics.Failure(j.ID, j.Kind, j.LastError, "job", j.ID)
 		out.LastFailureAt = j.LastFailureAt
 	}
 	return out

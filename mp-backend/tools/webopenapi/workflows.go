@@ -137,6 +137,7 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 		fields := shared[projection]["properties"].(obj)
 		fields["nodeLabel"], fields["nodeKind"] = text, text
 	}
+	shared["WorkflowEntry"]["properties"].(obj)["diagnostic"] = ref("DiagnosticEvent")
 	shared["WorkflowRun"]["properties"].(obj)["processLabel"] = text
 	shared["WorkflowRun"]["properties"].(obj)["recordLabel"] = text
 	shared["WorkflowRun"]["properties"].(obj)["actorLabel"] = text
@@ -312,8 +313,8 @@ func workflowSchemas(shared map[string]obj) map[string]obj {
 	visibleRule["workingVersion"], visibleRule["activeVersion"] = ref("RecordVersion"), revision
 	createRule["draft"], editRule["draft"] = flag, flag
 	overview := object(obj{"workingVersion": ref("RecordVersion"), "activeVersion": revision, "id": ref("RecordId"), "revision": ref("RecordVersion"), "active": flag, "label": text, "object": text, "primaryDisabled": flag, "additionalActive": flag}, "id", "revision", "active", "label", "object")
-	attempt := object(obj{"at": obj{"type": "string", "format": "date-time"}, "status": obj{"type": "integer"}, "retryCount": obj{"type": "integer", "minimum": 0}}, "at", "retryCount")
-	delivery := object(obj{"nextAt": obj{"type": "string", "format": "date-time"}, "attempts": list(attempt), "id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled", "retrying", "waiting", "httpRecordTooLarge", "httpBatchChanged"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
+	attempt := object(obj{"diagnostic": ref("DiagnosticEvent"), "at": obj{"type": "string", "format": "date-time"}, "status": obj{"type": "integer"}, "retryCount": obj{"type": "integer", "minimum": 0}}, "at", "retryCount")
+	delivery := object(obj{"diagnostic": ref("DiagnosticEvent"), "nextAt": obj{"type": "string", "format": "date-time"}, "attempts": list(attempt), "id": ref("RecordId"), "destination": enum("primary", "additional"), "at": obj{"type": "string", "format": "date-time"}, "state": enum("queued", "running", "delivered", "skipped", "failed", "canceled", "retrying", "waiting", "httpRecordTooLarge", "httpBatchChanged"), "status": obj{"type": "integer"}}, "id", "at", "state", "destination")
 	digest := obj{"type": "string", "pattern": "^[a-f0-9]{64}$"}
 	return map[string]obj{
 		"PreviewOutgoing":       object(preview, "label", "object", "scope", "trigger", "active", "http"),

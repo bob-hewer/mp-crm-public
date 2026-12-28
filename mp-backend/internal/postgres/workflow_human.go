@@ -79,15 +79,17 @@ func (r *RecordRepository) WorkflowRun(ctx context.Context, p access.Principal, 
 			out.Form = integrationParameters(out.Form)
 		}
 		out.History = []workflows.Entry{}
-		rows, err := t.Query(ctx, "SELECT node,iteration,status,child,delivery,at FROM "+workflowHistory+" WHERE run_id=$1 ORDER BY seq", id)
+		rows, err := t.Query(ctx, "SELECT seq,node,iteration,status,child,delivery,at FROM "+workflowHistory+" WHERE run_id=$1 ORDER BY seq", id)
 		if err != nil {
 			return err
 		}
 		var e workflows.Entry
-		_, err = pgx.ForEachRow(rows, []any{&e.Node, &e.Iteration, &e.Status, &e.Child, &e.Delivery, &e.At}, func() error {
+		var seq int64
+		_, err = pgx.ForEachRow(rows, []any{&seq, &e.Node, &e.Iteration, &e.Status, &e.Child, &e.Delivery, &e.At}, func() error {
 			if p.KeyID == "" {
 				node := s.d.Nodes[e.Node]
 				e.NodeLabel, e.NodeKind = node.Label, node.Kind
+				e.Report(id, seq)
 			}
 			out.History = append(out.History, e)
 			return nil

@@ -76,7 +76,7 @@ func jobAndStorageSchemas() map[string]obj {
 	}
 	summary := func(owner bool) obj {
 		props := obj{"id": uuid, "scheduleId": uuid, "queueId": uuid, "group": stringType, "kind": stringType,
-			"state": state, "attempts": count, "processed": count, "createdAt": dt, "lastError": stringType, "lastFailureAt": dt}
+			"state": state, "attempts": count, "processed": count, "createdAt": dt, "lastError": stringType, "lastFailureAt": dt, "diagnostic": ref("DiagnosticEvent")}
 		if owner {
 			props["rowFailure"] = ref("ImportRowFailure")
 		} else {
@@ -111,8 +111,9 @@ func jobAndStorageSchemas() map[string]obj {
 		"JobRun":            summary(false),
 		"OwnedJobRun":       summary(true),
 		"ImportRowFailure": object(obj{
-			"row":    obj{"type": "integer", "minimum": 1, "description": "One-based row number across all import pages."},
-			"issues": obj{"type": "array", "maxItems": 16, "items": ref("FieldIssue")},
+			"additional": count,
+			"row":        obj{"type": "integer", "minimum": 1, "description": "One-based row number across all import pages."},
+			"issues":     obj{"type": "array", "maxItems": 16, "items": ref("FieldIssue")},
 		}, "row"),
 		"JobSchedule":       object(obj{"id": uuid, "group": stringType, "kind": stringType, "subjectId": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "nextRun": nullableTime}, "id", "group", "kind", "subjectId", "cron", "timezone", "enabled", "nextRun"),
 		"JobScheduleInput":  object(obj{"group": obj{"const": "bulk"}, "kind": obj{"const": "record_export"}, "cron": stringType, "timezone": stringType, "enabled": boolean, "payload": ref("ExportInput")}, "group", "kind", "cron", "enabled", "payload"),

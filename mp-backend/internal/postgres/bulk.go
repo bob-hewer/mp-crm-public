@@ -122,3 +122,32 @@ func (r *RecordRepository) PublishBulkRoles(ctx context.Context) error {
 	}
 	return nil
 }
+
+// A rolled back row cannot establish owner or group membership. Only disclose
+// fields covered by current unconditional grants, including for legacy reports.
+func (r *RecordRepository) VisibleImportIssues(ctx context.Context, p access.Principal, issues []records.FieldError) []records.FieldError {
+	if _, ok := humanPrincipal(p); !ok || len(issues) == 0 {
+		return nil
+	}
+	var visible []records.FieldError
+	err := r.run(ctx, p, func(t *recordTx) error {
+		visible = nil
+		for _, issue := range issues {
+			object := issue.Object
+			if !metadata.ValidObjectKey(object) || t.allow(object, "read") != nil || t.allow(object, "create") != nil {
+				continue
+			}
+			d := t.decisions[object]
+			if _, _, ok := t.cat.RecordField(object, issue.Field); !ok || !d.PermitsValue("read", metadata.ScopeAll, issue.Field, issue.Attribute) || t.checkFields(object, d, "create", metadata.ScopeAll, []string{issue.Field}) != nil {
+				continue
+			}
+			issue.ID, issue.Reason, issue.CausedBy = "", "", nil
+			visible = append(visible, issue)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil
+	}
+	return visible
+}

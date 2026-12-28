@@ -121,7 +121,7 @@ func (rt *Router) importSheet(w http.ResponseWriter, r *http.Request, p iam.Prin
 		return
 	}
 	if apply {
-		jobAccepted(w, j)
+		rt.jobAccepted(w, r, p, j)
 		return
 	}
 	reply(w, 200, report)

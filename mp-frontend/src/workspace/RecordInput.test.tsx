@@ -581,6 +581,7 @@ it.each(['granted', 'denied', 'changed', 'switched'])('holds the next field for 
     expect(failed).not.toHaveBeenCalled()
   } else {
     expect(fetch).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-invalid', 'true')
     if (outcome === 'switched') expect(screen.getByRole('textbox')).not.toHaveValue('12')
     else expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: outcome === 'denied' ? 403 : 409 }))
   }
@@ -840,6 +841,7 @@ it('marks a rejected title or tag on its own field, permits another edit, and re
   expect(changes).toHaveBeenLastCalledWith({ version: 5, values: { name: 'Revised' } })
   expect(await screen.findByRole('button', { name: 'conflict' })).toBeVisible()
   expect(name).toHaveValue('Revised')
+  expect(name).not.toHaveAttribute('aria-invalid', 'true')
   expect(tagError).toBeVisible()
 })
 

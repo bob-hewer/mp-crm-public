@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/records"
 )
 
@@ -335,14 +336,15 @@ type Receipt struct {
 }
 
 type Entry struct {
-	Node      string    `json:"node"`
-	NodeLabel string    `json:"nodeLabel,omitempty"`
-	NodeKind  string    `json:"nodeKind,omitempty"`
-	Iteration int       `json:"iteration"`
-	Status    string    `json:"status"`
-	Child     string    `json:"child,omitempty"`
-	Delivery  string    `json:"delivery,omitempty"`
-	At        time.Time `json:"at"`
+	Diagnostic *diagnostics.Event `json:"diagnostic,omitempty"`
+	Node       string             `json:"node"`
+	NodeLabel  string             `json:"nodeLabel,omitempty"`
+	NodeKind   string             `json:"nodeKind,omitempty"`
+	Iteration  int                `json:"iteration"`
+	Status     string             `json:"status"`
+	Child      string             `json:"child,omitempty"`
+	Delivery   string             `json:"delivery,omitempty"`
+	At         time.Time          `json:"at"`
 }
 
 // A waiting task move requests exactly one missing input. An omitted board
@@ -419,4 +421,14 @@ type Repository interface {
 type Transport interface {
 	CheckDestination(context.Context, access.Principal, string) error
 	SendWorkflow(context.Context, access.Principal, string, string, HTTPPayload) error
+}
+
+// Report uses the audited status only. Runtime frames can contain private inputs.
+func (e *Entry) Report(run string, sequence int64) {
+	e.Diagnostic = nil
+	switch e.Status {
+	case "denied", "conflict", "unknown", "failed", "invalid", "unavailable", "httpBatchChanged", "httpRecordTooLarge":
+		e.Diagnostic = diagnostics.Attempt("workflow", run, sequence, e.Status)
+		e.Diagnostic.Reasons[0].Target.Path = []string{e.Node}
+	}
 }
