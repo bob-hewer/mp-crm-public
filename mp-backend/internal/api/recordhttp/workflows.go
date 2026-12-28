@@ -95,7 +95,7 @@ func matchWorkflow(path string) (Route, bool) {
 
 func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
 	list := path.operation == "managed_actions" || path.operation == "workflow_drafts" || path.operation == "workflow_runs" || path.operation == "workflow_inbox" || path.operation == "workflow_monitor"
-	if !list && r.URL.RawQuery != "" {
+	if !list && r.URL.RawQuery != "" && !(path.operation == "workflow_draft" && r.Method == "GET") {
 		return Result{}, records.ErrInvalid
 	}
 	if p.KeyID != "" && path.BrowserOnly() || p.KeyID == "" && path.IntegrationOnly() {
@@ -233,6 +233,14 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 			return Result{Status: http.StatusNoContent}, repo.DeleteWorkflow(ctx, p, path.ID, revision, published)
 		}
 		if r.Method == http.MethodGet {
+			if r.URL.RawQuery != "" {
+				version, err := archiveVersion(q)
+				if err != nil {
+					return Result{}, err
+				}
+				draft, err := repo.WorkflowVersion(ctx, p, path.ID, version)
+				return Result{http.StatusOK, draft}, err
+			}
 			draft, err := repo.WorkflowDraft(ctx, p, path.ID)
 			return Result{http.StatusOK, draft}, err
 		}
@@ -265,6 +273,19 @@ func (h *Handler) executeWorkflow(w http.ResponseWriter, r *http.Request, p iam.
 			}
 			change.ResumeVersion = previous
 			fields++
+		}
+		if raw, supplied := body["fromVersion"]; supplied {
+			version, ok := parseVersion(raw)
+			if !ok || !active || change.ResumeVersion != 0 || change.ExpectedPublished == nil {
+				return Result{}, records.ErrInvalid
+			}
+			draft, err := decodeWorkflowDraft(map[string]any{"revision": body["revision"], "definition": body["definition"]})
+			if err != nil {
+				return Result{}, err
+			}
+			change.FromVersion = version
+			change.Definition = &draft.Definition
+			fields += 2
 		}
 		if len(body) != fields {
 			return Result{}, records.ErrInvalid
@@ -504,4 +525,12 @@ func decodeWorkflowDraft(body map[string]any) (workflows.Draft, error) {
 		return draft, records.ErrInvalid
 	}
 	return draft, checkWorkflowMembers(definition, draft.Definition)
+}
+
+func archiveVersion(q url.Values) (int64, error) {
+	version, err := strconv.ParseInt(q.Get("version"), 10, 64)
+	if len(q) != 1 || len(q["version"]) != 1 || err != nil || version < 1 || version > records.MaxSafeInteger {
+		return 0, records.ErrInvalid
+	}
+	return version, nil
 }

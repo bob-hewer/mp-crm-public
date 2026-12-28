@@ -269,6 +269,10 @@ func (t *recordTx) workflowDraft(key string, lock bool) (workflows.Draft, error)
 }
 
 func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal, key string) (workflows.Draft, error) {
+	return r.WorkflowVersion(ctx, p, key, 0)
+}
+
+func (r *RecordRepository) WorkflowVersion(ctx context.Context, p access.Principal, key string, version int64) (workflows.Draft, error) {
 	var d workflows.Draft
 	err := r.run(ctx, p, func(t *recordTx) error {
 		editor, err := t.workflowEditor("read")
@@ -280,6 +284,9 @@ func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal
 			return err
 		}
 		if editor == actionEditor {
+			if version != 0 {
+				return records.ErrForbidden
+			}
 			if err := t.checkManualAction(d.Definition); err != nil {
 				return err
 			}
@@ -297,6 +304,19 @@ func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal
 			d.PublishedInputs = &inputs
 		}
 		if editor != actionEditor {
+			if version != 0 {
+				var plan workflows.Plan
+				if err := t.QueryRow(ctx, "SELECT definition FROM "+workflowVersions+" WHERE key=$1 AND functional_version=$2 ORDER BY version LIMIT 1", key, version).Scan(&plan); err != nil {
+					return err
+				}
+				d.Definition, err = plan.PublicationDefinition()
+				if err != nil {
+					return err
+				}
+			}
+			if err := t.QueryRow(ctx, "SELECT ARRAY(SELECT DISTINCT functional_version FROM "+workflowVersions+" WHERE key=$1 ORDER BY functional_version DESC)", key).Scan(&d.Versions); err != nil {
+				return err
+			}
 			return t.workflowIntegrationLabels(&d)
 		}
 		return nil
@@ -541,6 +561,22 @@ func (t *recordTx) workflowPublication(key string, change workflows.Publication,
 		return nil, records.ErrConflict
 	}
 	source := &publicationSource{draft: d, graph: d.Definition}
+	if change.Definition != nil {
+		var exists bool
+		if err := t.QueryRow(t.ctx, "SELECT EXISTS(SELECT FROM "+workflowVersions+" WHERE key=$1 AND functional_version=$2)", key, change.FromVersion).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, records.ErrNotFound
+		}
+		if _, _, err := t.workflowEdit(editor, d, *change.Definition); err != nil {
+			return nil, err
+		}
+		source.graph = *change.Definition
+		if d.WorkingVersion == max(d.ActiveVersion, d.PreviousFunctionalVersion) {
+			source.draft.WorkingVersion++
+		}
+	}
 	if resumeVersion != 0 {
 		pinned, err := t.process(key, resumeVersion)
 		if err != nil {
@@ -552,7 +588,7 @@ func (t *recordTx) workflowPublication(key string, change workflows.Publication,
 		}
 		source.bindings = pinned.Children
 	}
-	if lock && (!active || d.ActiveVersion != d.WorkingVersion) {
+	if lock && (!active || d.ActiveVersion != source.draft.WorkingVersion) {
 		if err := t.checkWorkflowSubscription(key, d.Published, source.graph, active); err != nil {
 			return nil, err
 		}
@@ -599,6 +635,16 @@ func (r *RecordRepository) ResumeWorkflow(ctx context.Context, p access.Principa
 func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.Principal, key string, change workflows.Publication) (workflows.Draft, error) {
 	var out workflows.Draft
 	revision, resumeVersion, active := change.Revision, change.ResumeVersion, change.Active
+	if change.Definition != nil {
+		if change.FromVersion < 1 || change.ExpectedPublished == nil || resumeVersion != 0 || !active {
+			return out, records.ErrInvalid
+		}
+		if err := change.Definition.ValidateDraft(); err != nil {
+			return out, err
+		}
+	} else if change.FromVersion != 0 {
+		return out, records.ErrInvalid
+	}
 	if resumeVersion < 0 || resumeVersion != 0 && !active {
 		return out, records.ErrInvalid
 	}
@@ -637,6 +683,16 @@ func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.
 			return err
 		}
 		out = source.draft
+		// A historical copy has no intermediate draft write. Reserve a fresh
+		// generation under the same lock and roll it back on any validation error.
+		if change.Definition != nil {
+			out.Definition = source.graph
+			revision++
+			out.Revision = revision
+			if _, err := t.Exec(ctx, "UPDATE "+workflowDrafts+" SET draft=$2,working_version=$3 WHERE key=$1", key, out.Definition, out.WorkingVersion); err != nil {
+				return err
+			}
+		}
 		if err := t.workflowIntegrationLabels(&out); err != nil {
 			return err
 		}

@@ -24,6 +24,7 @@ type AdditionalDestination struct {
 }
 
 type RuleSettings struct {
+	FromVersion     int64                  `json:"-"`
 	Draft           bool                   `json:"-"`
 	ActionKey       string                 `json:"actionKey,omitempty"`
 	Parameters      workflows.Parameters   `json:"parameters,omitempty"`
@@ -41,6 +42,7 @@ type RuleSettings struct {
 }
 
 type OutgoingRule struct {
+	Versions         []int64       `json:"versions,omitempty"`
 	PublishedVersion int64         `json:"-"`
 	Unpublished      *RuleSettings `json:"-"`
 	WorkingVersion   int64         `json:"workingVersion"`
@@ -112,6 +114,7 @@ type OutgoingExample struct {
 type OutgoingStore interface {
 	OutgoingExample(context.Context, access.Principal, ExampleInput, bool) (OutgoingExample, error)
 	ListOutgoing(context.Context, access.Principal, string, int, int) (RulePage, error)
+	OutgoingVersion(context.Context, access.Principal, string, int64) (OutgoingRule, error)
 	Outgoing(context.Context, access.Principal, string) (OutgoingRule, error)
 	ActivateOutgoing(context.Context, access.Principal, string, int64, bool) (OutgoingRule, error)
 	RecoverOutgoing(context.Context, access.Principal, string, int64, bool, string) (OutgoingRule, error)
