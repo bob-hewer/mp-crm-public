@@ -61,7 +61,7 @@ export function translatedOverride(locale: string, key: string) {
 }
 
 export function applyTranslations(i18n: ReturnType<typeof createI18n>, overrides?: Overrides) {
-  if (!installed && !overrides) return
+  if (installed === overrides || JSON.stringify(installed) === JSON.stringify(overrides)) return
   installed = overrides
   for (const locale of ['en', 'ru'] as const) {
     const factory = interfaceMessages[locale]

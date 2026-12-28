@@ -32,3 +32,14 @@ it('applies installation messages outside the editor and restores defaults on si
   expect(i18n._('auth.login')).toBe('Login')
   expect(translatedOverride('en', 'planning.day')).toBeUndefined()
 })
+
+it('does not notify the provider again for equivalent theme responses', () => {
+  const i18n = createI18n(['en'])
+  applyTranslations(i18n, { en: { 'auth.login': 'Account' } })
+  let changes = 0
+  const stop = i18n.on('change', () => { changes++ })
+  applyTranslations(i18n, { en: { 'auth.login': 'Account' } })
+  stop()
+  applyTranslations(i18n, undefined)
+  expect(changes).toBe(0)
+})
