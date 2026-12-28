@@ -299,6 +299,31 @@ For autosave, PATCH only the fields the user chose to edit. Omission preserves a
 
 Use the status and reason codes for control flow. Every field diagnostic has a `severity` of `warning` or `error`. Group by `object`, `id` and logical `field`. One command can affect several records and several issues can refer to the same field. Preserve `attribute`, `path` and `params` when provided. An issue may identify the submitted edits responsible for the failure in `causedBy`. Each entry addresses a visible input and its action. Unknown or private causes can be omitted. The array does not establish chronological order. A [calculation overflow](CALCULATIONS.md#result-limits-and-recovery) can identify both the result and an edited quantity.
 
+#### Diagnostic events
+
+For rejected record operations with field or workflow issues, the browser
+returns `diagnostic` and v1 returns `error.diagnostic`. Each is a single
+[event](../../mp-backend/internal/core/diagnostics/event.go) for the whole
+operation. Its UUID `eventId` matches the server validation log's request ID
+and `X-CRM-Event-ID` when field validation was logged. Retain that ID when
+projecting the event into a report or retry history. A second delivery of the
+same ID must not generate another notification. The ID grants no access.
+Recheck permissions for the current reader before exposing stored details.
+
+Keep the operation `action` and `code` separate from each entry in `reasons`.
+Each reason includes a stable code, target and [portable message](LOCALIZATION.md#portable-messages).
+Use the public code as the default lookup key, with the same safe parameters
+as the issue. Preserve existing code-specific formatting and fallback when a
+translation is missing. A record target uses the decoded JSON Pointer segments
+(including zero-based indices), falling back to the field key. An empty path
+addresses the record. A workflow target identifies a node and input.
+`attribute` preserves a separate storage key. `causedBy` links authorized
+targets and actions. `row` is one-based. A producer omitting reasons sets
+`truncated` and includes positive `additional` only when the exact omitted
+count is known. Existing issue lists remain available. The
+[client](../../mp-frontend/src/diagnostics.ts) ignores an absent or malformed
+event without dropping those lists.
+
 #### Outstanding problems on a saved record
 
 Suppose an order is already in `work` when the administrator introduces two new rules. A detail GET or a successful PATCH changing only its title can include the following fragment.
