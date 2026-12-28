@@ -6,21 +6,36 @@ import (
 	"mpcrm/internal/core/records"
 )
 
-// Traverse once per hop, including submitted inverse links and unsaved
-// parents. Missing selections impose no constraint on the opposite picker.
-func (in *ruleInputs) linkTargets(ref records.Ref, path []expressions.Step) ([]records.Ref, error) {
+// commonLinkTarget returns an empty identity for an unconstrained picker.
+// A selected collection member without a final link cannot match any
+// candidate, just like two members pointing to different identities.
+func (in *ruleInputs) commonLinkTarget(ref records.Ref, path []expressions.Step) (records.Ref, bool, error) {
 	refs := []records.Ref{ref}
-	for _, step := range path {
+	crossedCollection := false
+	for i, step := range path {
 		if err := in.loadLinks(refs, step.Link.Field); err != nil {
-			return nil, err
+			return records.Ref{}, false, err
 		}
 		var next []records.Ref
 		for _, row := range refs {
-			next = append(next, in.members[endpoint{row, step.Link.Field}]...)
+			members := in.members[endpoint{row, step.Link.Field}]
+			if crossedCollection && i == len(path)-1 && len(members) == 0 {
+				return records.Ref{}, false, nil
+			}
+			next = append(next, members...)
 		}
+		crossedCollection = crossedCollection || !in.t.cat.SingularLink(step.Object, step.Link.Field)
 		refs = next
 	}
-	return refs, nil
+	if len(refs) == 0 {
+		return records.Ref{}, true, nil
+	}
+	for _, other := range refs[1:] {
+		if other != refs[0] {
+			return records.Ref{}, false, nil
+		}
+	}
+	return refs[0], true, nil
 }
 
 func (c *filterCompiler) matchCandidateLinks(match *expressions.LinkMatch) (string, error) {
@@ -30,17 +45,15 @@ func (c *filterCompiler) matchCandidateLinks(match *expressions.LinkMatch) (stri
 	if err := in.load([]records.Ref{ref}); err != nil {
 		return "", err
 	}
-	refs, err := in.linkTargets(ref, match.Source)
+	target, compatible, err := in.commonLinkTarget(ref, match.Source)
 	if err != nil {
 		return "", err
 	}
-	if len(refs) == 0 {
-		return "TRUE", nil
+	if !compatible {
+		return "FALSE", nil
 	}
-	for _, other := range refs[1:] {
-		if other != refs[0] {
-			return "FALSE", nil
-		}
+	if target.ID == "" {
+		return "TRUE", nil
 	}
 	path := pathSource{alias: "o", guard: "TRUE"}
 	for _, step := range match.Candidate {
@@ -49,24 +62,19 @@ func (c *filterCompiler) matchCandidateLinks(match *expressions.LinkMatch) (stri
 			return "", err
 		}
 	}
-	return guarded(path.guard, path.alias+".id="+addArg(c.args, refs[0].ID)+"::uuid"), nil
+	return guarded(path.guard, path.alias+".id="+addArg(c.args, target.ID)+"::uuid"), nil
 }
 
 func (in *ruleInputs) matchCandidate(member, owner records.Ref, p *expressions.Predicate) (bool, error) {
 	if p.LinkMatch != nil {
-		refs, err := in.linkTargets(owner, p.LinkMatch.Source)
-		if err != nil {
+		target, compatible, err := in.commonLinkTarget(owner, p.LinkMatch.Source)
+		if err != nil || !compatible {
 			return false, err
 		}
-		if len(refs) > 0 {
-			targets, err := in.linkTargets(member, p.LinkMatch.Candidate)
-			if err != nil {
+		if target.ID != "" {
+			candidate, ok, err := in.commonLinkTarget(member, p.LinkMatch.Candidate)
+			if err != nil || !ok || candidate != target {
 				return false, err
-			}
-			for _, ref := range refs {
-				if len(targets) != 1 || targets[0] != ref {
-					return false, nil
-				}
 			}
 		}
 	}
