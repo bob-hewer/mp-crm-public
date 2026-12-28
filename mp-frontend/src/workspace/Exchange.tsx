@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconArrowDown, IconArrowsExchange, IconArrowUp } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
+import { diagnosticEvent } from '../diagnostics'
+import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
 import { issue, RecordRequestError, request } from '../records'
 import { ButtonControl, dialogSecondary, InputControl } from '../ui/ActionControls'
@@ -29,7 +31,7 @@ const preview = z.object({
 })
 const run = z.object({
   id: z.guid(), state: z.enum(['queued', 'running', 'succeeded', 'failed', 'canceled']),
-  processed: z.int().nonnegative(), rowFailure: z.object({ row: z.int(), issues: issue.array().optional() }).optional(),
+  processed: z.int().nonnegative(), diagnostic: diagnosticEvent.optional().catch(undefined), rowFailure: z.object({ row: z.int(), issues: issue.array().optional() }).optional(),
 })
 type Job = z.infer<typeof run>
 type Preview = z.infer<typeof preview>
@@ -238,8 +240,9 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
           {current ? <>
             <Alert tone={current.state === 'failed' ? 'error' : current.state === 'succeeded' ? 'success' : 'info'}
               dark={dark} title={text(current.state)} description={text('processed', { count: current.processed })} />
+            <DiagnosticReport dark={dark} event={current.diagnostic} explained={!!diagnostics?.issues?.length} />
             {diagnostics && <Alert tone="error" dark={dark} title={text('row', { row: diagnostics.row + 1 })}
-              description={diagnostics.issues?.map(item => describeIssue(item, messages)).join(' ')} />}
+              description={diagnostics.issues?.map(item => [item.field, describeIssue(item, messages)].filter(Boolean).join(' · ')).join(' ')} />}
             {running(current) ? <ButtonControl label={text('cancel')} appearance={dialogSecondary(dark)} disabled={busy}
               onClick={() => operation.mutate('cancel')} /> : <>
               {!importing && current.state === 'succeeded' && <ButtonControl label={text('download')} appearance={main}

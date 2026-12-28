@@ -2,6 +2,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { IconCalendarClock, IconDatabaseExport, IconHistory, IconListDetails, IconRefresh } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
+import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
 import { recordRow, request, requestRaw } from '../records'
@@ -136,6 +137,7 @@ function RunDetails({ dark, row, mine, close }: { dark: boolean; row: Run; mine:
       {Object.entries(values).map(([key, value]) => value != null && <CrmValue key={key} label={op(key)}
         widthUnits="full" fieldType={typeof value === 'number' ? 'integer' : 'text'} value={String(value)} />)}
     </div>
+    <DiagnosticReport dark={dark} event={row.diagnostic} explained={!!row.rowFailure?.issues?.length} />
     {mine && !!row.rowFailure?.issues?.length && <RecordTable label={op('issues')} emptyLabel={op('none')}
       data={row.rowFailure.issues.map((issue, index) => ({ issue, index }))} rowId={item => String(item.index)}
       columns={[

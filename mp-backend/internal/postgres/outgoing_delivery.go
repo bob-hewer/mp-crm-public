@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 
 	"mpcrm/internal/core/access"
@@ -186,6 +187,13 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 		return step, nil
 	}
 	response, sendErr := r.workflowRequests.Request(ctx, job.ID, payload)
+	attempt := sent.Attempts[len(sent.Attempts)-1]
+	attempt.Status = response.Status
+	report := integrations.Delivery{ID: job.ID, Attempts: []integrations.DeliveryAttempt{attempt}}
+	report.Report()
+	if event := report.Attempts[0].Diagnostic; event != nil {
+		log.Printf("webhook attempt: event=%s job=%s code=%s", event.EventID, job.ID, event.Code)
+	}
 	sent.Attempts[len(sent.Attempts)-1].Status = response.Status
 	sent.Status = response.Status
 	if sendErr == nil && response.Status >= 200 && response.Status < 300 {

@@ -1,4 +1,4 @@
-import { diagnosticEvent, type DiagnosticEvent } from './diagnostics'
+import { diagnosticEvent, reportDiagnostic, type DiagnosticEvent } from './diagnostics'
 import { hashKey } from '@tanstack/react-query'
 import { z } from 'zod'
 import { beginWrite } from './record-writes'
@@ -191,6 +191,7 @@ export async function requestRaw(path: string, options: RequestOptions, signal?:
   })
   if (!response.ok) {
     const { data } = problem.safeParse(await response.json().catch(() => null))
+    if (data?.diagnostic && options.method !== 'GET') reportDiagnostic(options.csrfToken, data.diagnostic)
     throw new RecordRequestError(response.status, data?.error, data?.issues?.length ? data.issues : recordIssues(data?.diagnostic), data?.current, data?.action, data?.issue, data?.diagnostic)
   }
   return response

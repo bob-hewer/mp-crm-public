@@ -1,5 +1,6 @@
 import { useLingui } from '@lingui/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { diagnosticEvent } from '../diagnostics'
 import { z } from 'zod'
 import { issue, request } from '../records'
 import { quiet, useSubject } from './runtime'
@@ -22,7 +23,7 @@ export const run = z.object({
   runAt: z.string().optional(), queueId: id.optional(), scheduleId: id.optional(),
   canCancel: z.literal(true).optional(),
   lastError: z.string().optional(), lastFailureAt: z.string().optional(),
-  rowFailure: z.object({ row: z.int().positive(), issues: issue.array().optional() }).optional(),
+  diagnostic: diagnosticEvent.optional().catch(undefined), rowFailure: z.object({ row: z.int().positive(), issues: issue.array().optional() }).optional(),
 })
 export type Run = z.infer<typeof run>
 export type Schedule = z.infer<typeof schedules>[number]

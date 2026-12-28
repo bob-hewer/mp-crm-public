@@ -48,7 +48,7 @@ func (rt *Router) exportSheet(w http.ResponseWriter, r *http.Request, p iam.Prin
 			jobError(w, err)
 			return
 		}
-		jobAccepted(w, j)
+		rt.jobAccepted(w, r, p, j)
 		return
 	}
 	if r.ContentLength != 0 {
