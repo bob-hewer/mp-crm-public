@@ -23,6 +23,7 @@
   "workflows.unavailableObject": "Object unavailable",
   "workflows.technical": "For integrations",
   "workflows.noLabel": "Untitled",
+  "workflows.finishParameter": "Add or clear the new parameter, column or option before saving.",
   "workflows.newParameter": "Parameter name",
   "workflows.newColumn": "Column name",
   "workflows.invalidSetting": "Check the step settings",
