@@ -6583,3 +6583,27 @@ test('card history keeps relation details after filtering and distinguishes an u
     await expect(entry).toContainText(restricted ? 'Payment → Unavailable' : 'Payment → No link')
   }
 })
+
+test('a retained incompatible selection in a nested draft blocks creation until corrected', async ({ page }) => {
+  const { card, table } = await memberForm(page, true)
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: { ...schema, object: 'Person', fields: { name: fields.name } } }))
+  const child = crypto.randomUUID()
+  await page.route('**/api/web/records/Order/drafts/' + id, route => {
+    if (route.request().method() === 'PATCH') {
+      expect(route.request().postDataJSON()).toEqual({ revision: 2, values: { people: [] }, removeRelated: [child] })
+      return route.fulfill({ json: { id, revision: 3, values: { people: [] } } })
+    }
+    return route.fulfill({ json: { id, revision: 2, values: { people: [{ id: child }] },
+      related: [{ object: 'Person', id: child, values: { name: 'Retained member' } }],
+      issues: [{ object: 'Person', id: child, field: 'orders', code: 'relation_filtered' }],
+    } })
+  })
+  await page.goto('/crm/Order/draft/' + id)
+  const save = card.getByRole('button', { name: 'Save', exact: true })
+  await expect(table.getByText('Retained member')).toBeVisible()
+  await expect(save).toBeDisabled()
+  await expect(card.getByRole('alert').first()).toBeVisible()
+  await table.getByRole('button', { name: 'Unlink Retained member' }).click()
+  await expect(save).toBeEnabled()
+  await expect(card.getByRole('alert')).toHaveCount(0)
+})

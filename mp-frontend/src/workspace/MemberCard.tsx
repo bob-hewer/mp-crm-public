@@ -234,8 +234,12 @@ function MemberForm(props: Props & { layout: CardLayout; locale: keyof typeof fr
   const timing = useTaskHeader({ schema, row, dark, csrfToken, draft: true, locale, grants: [], disabled: busy,
     pending: busy, onChange: change, refresh: () => retry(previous => previous + 1) })
   const error = props.error ?? failure
-  const issues = error instanceof RecordRequestError ? error.issues.map(issue =>
-    issue.id === server?.id ? { ...issue, id: child.id } : issue) : props.issues
+  // The preview contains surrounding nodes too. An incompatible sibling
+  // must not prevent this member from repairing its own selection.
+  const linkIssues = server?.issues?.filter(issue => issue.code === 'relation_filtered' && issue.id === server.id) ?? []
+  const issues = (error instanceof RecordRequestError ? error.issues :
+    [...props.issues.filter(issue => issue.code !== 'relation_filtered' || issue.id !== child.id), ...linkIssues])
+    .map(issue => server && issue.id === server.id ? { ...issue, id: child.id } : issue)
   const related = new Map(props.projections?.map(node => [node.id, node]))
   for (const node of server ? draftMembers(server) : []) related.set(node.id, node)
   for (const node of edits.related) related.set(node.id, { ...node, values: { ...related.get(node.id)?.values, ...node.values } })
@@ -252,7 +256,7 @@ function MemberForm(props: Props & { layout: CardLayout; locale: keyof typeof fr
             {...busy || stale ? { locked: true } : { onChange: key => props.select(key, edits) }} />}
           <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={busy} onClick={close} />
           <ButtonControl appearance={primary} label={props.submitLabel} onClick={() => props.submit(edits)}
-            disabled={!ready || stale || busy || Object.values(invalid).some(Boolean)} />
+            disabled={!ready || stale || busy || linkIssues.length > 0 || Object.values(invalid).some(Boolean)} />
         </>} />
     } />
     {props.ownerDraft && <p className="px-3 text-sm text-muted">{t('memberDraftHint')}</p>}
