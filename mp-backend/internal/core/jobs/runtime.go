@@ -167,6 +167,9 @@ func (r *Runner) execute(parent context.Context, j Job) {
 			failure.Row = failedRow(err)
 		}
 		err = r.store.Fail(commit, j, retryDelay(j.Attempts), terminal, failure)
+		if err == nil {
+			log.Printf("job failure: event=%s code=%s attempt=%d", j.ID, code, j.Attempts)
+		}
 	}
 	if err != nil && !errors.Is(err, ErrLeaseLost) && ctx.Err() == nil {
 		log.Printf("jobs: could not acknowledge job %s", j.ID)

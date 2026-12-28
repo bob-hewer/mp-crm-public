@@ -17,8 +17,9 @@ type Failure struct {
 // RowFailure is retained in owner-only import status after source input has
 // been discarded. Row counts from one across all pages.
 type RowFailure struct {
-	Row    int64                `json:"row"`
-	Issues []records.FieldError `json:"issues,omitempty"`
+	Additional int                  `json:"additional,omitempty"`
+	Row        int64                `json:"row"`
+	Issues     []records.FieldError `json:"issues,omitempty"`
 }
 
 type rowError struct {
@@ -54,10 +55,12 @@ func failedRow(err error) *RowFailure {
 	}
 	const maxIssues = 16
 	issues := records.ValidationIssues(source.cause)
+	total := len(issues)
 	issues = issues[:min(len(issues), maxIssues)]
 	for i := range issues {
 		issues[i].ID = "" // IDs assigned in the rolled-back page are not durable.
 		issues[i].Reason = ""
+		issues[i].CausedBy = nil
 	}
-	return &RowFailure{Row: source.row, Issues: issues}
+	return &RowFailure{Row: source.row, Issues: issues, Additional: total - len(issues)}
 }

@@ -493,3 +493,17 @@ func TestOwnerListsScheduledBulkRunsWithoutSettingsGrant(t *testing.T) {
 		}
 	}
 }
+
+func (*jobFixture) VisibleImportIssues(context.Context, access.Principal, []records.FieldError) []records.FieldError {
+	return nil
+}
+
+func TestImportReportFallsBackToPositionWhenAccessIsLost(t *testing.T) {
+	actor := access.Principal{SubjectID: records.NewID()}
+	job := jobs.Job{SubjectID: actor.SubjectID, ID: records.NewID(), Group: bulk.Group, Kind: bulk.ImportKind, State: "failed", LastError: jobs.FailurePermanent, RowFailure: &jobs.RowFailure{Row: 8, Issues: []records.FieldError{{Object: "Hidden", Field: "hidden", Code: "required"}}}}
+	rt := Router{jobs: JobServices{Bulk: &jobFixture{}}}
+	got := rt.summarizeOwnedJob(t.Context(), actor, job)
+	if got.RowFailure.Row != 8 || len(got.RowFailure.Issues) != 0 || got.Diagnostic.EventID != job.ID || got.Diagnostic.Reasons[0].Row != 8 || got.Diagnostic.Reasons[0].Target.Scope != "job" || len(job.RowFailure.Issues) != 1 {
+		t.Fatalf("%+v", got)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata"
@@ -94,7 +95,7 @@ func (rt *Router) bulkJobs(w http.ResponseWriter, r *http.Request, p iam.Princip
 			jobError(w, err)
 			return
 		}
-		jobAccepted(w, j)
+		rt.jobAccepted(w, r, p, j)
 		return
 	}
 	if r.ContentLength != 0 {
@@ -107,7 +108,7 @@ func (rt *Router) bulkJobs(w http.ResponseWriter, r *http.Request, p iam.Princip
 			jobError(w, err)
 			return
 		}
-		reply(w, 200, summarizeOwnedJob(j))
+		reply(w, 200, rt.summarizeOwnedJob(r.Context(), p, j))
 		return
 	}
 	j, err := rt.jobs.Repository.GetOwnedJob(ctx, id, p.SubjectID)
@@ -116,7 +117,7 @@ func (rt *Router) bulkJobs(w http.ResponseWriter, r *http.Request, p iam.Princip
 		return
 	}
 	if !result && j.SubjectID == p.SubjectID && j.Group == bulk.Group && j.Kind == publication.SchemaPlanKind {
-		reply(w, 200, summarizeOwnedJob(j))
+		reply(w, 200, rt.summarizeOwnedJob(r.Context(), p, j))
 		return
 	}
 	if !ownedBulkJob(j, p.SubjectID) {
@@ -124,7 +125,7 @@ func (rt *Router) bulkJobs(w http.ResponseWriter, r *http.Request, p iam.Princip
 		return
 	}
 	if !result {
-		reply(w, 200, summarizeOwnedJob(j))
+		reply(w, 200, rt.summarizeOwnedJob(r.Context(), p, j))
 		return
 	}
 	if rt.jobs.Bulk == nil {
@@ -174,10 +175,25 @@ type ownedJobSummary struct {
 	RowFailure *jobs.RowFailure `json:"rowFailure,omitempty"`
 }
 
-func summarizeOwnedJob(j jobs.Job) ownedJobSummary {
+func (rt *Router) summarizeOwnedJob(ctx context.Context, p iam.Principal, j jobs.Job) ownedJobSummary {
 	summary := ownedJobSummary{jobSummary: summarizeJob(j)}
-	if j.State == "failed" && j.Kind == bulk.ImportKind {
-		summary.RowFailure = j.RowFailure
+	if j.State == "failed" && j.Kind == bulk.ImportKind && j.RowFailure != nil && ownedBulkJob(j, p.SubjectID) {
+		row := *j.RowFailure
+		row.Issues = nil
+		if rt.jobs.Bulk != nil {
+			row.Issues = rt.jobs.Bulk.VisibleImportIssues(ctx, p, j.RowFailure.Issues)
+		}
+		summary.RowFailure = &row
+		if summary.Diagnostic != nil {
+			if event := (recordhttp.Problem{Code: summary.LastError, Issues: row.Issues}).Diagnostic(j.ID, j.Kind); event != nil {
+				summary.Diagnostic = event
+			}
+			for i := range summary.Diagnostic.Reasons {
+				summary.Diagnostic.Reasons[i].Row = int(row.Row)
+			}
+			summary.Diagnostic.Truncated = row.Additional > 0
+			summary.Diagnostic.Additional = row.Additional
+		}
 	}
 	return summary
 }
@@ -219,17 +235,17 @@ func (rt *Router) listOwnedBulkJobs(w http.ResponseWriter, r *http.Request, p ia
 			reject(w, 503, "jobs_unavailable")
 			return
 		}
-		out = append(out, summarizeOwnedJob(j))
+		out = append(out, rt.summarizeOwnedJob(r.Context(), p, j))
 	}
 	reply(w, 200, out)
 }
 
-func jobAccepted(w http.ResponseWriter, j jobs.Job) {
+func (rt *Router) jobAccepted(w http.ResponseWriter, r *http.Request, p iam.Principal, j jobs.Job) {
 	w.Header().Set("Location", "/api/web/jobs/"+j.ID)
 	if w.Header().Get("Access-Control-Allow-Origin") != "" {
 		w.Header().Add("Access-Control-Expose-Headers", "Location")
 	}
-	reply(w, http.StatusAccepted, summarizeOwnedJob(j))
+	reply(w, http.StatusAccepted, rt.summarizeOwnedJob(r.Context(), p, j))
 }
 
 // The streaming consumer authorizes the object before reading the bounded body.
@@ -261,5 +277,5 @@ func (rt *Router) streamImport(w http.ResponseWriter, r *http.Request, p iam.Pri
 		}
 		return
 	}
-	jobAccepted(w, j)
+	rt.jobAccepted(w, r, p, j)
 }
