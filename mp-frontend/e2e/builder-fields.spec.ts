@@ -918,6 +918,8 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
   })
   await page.route('**/records/*/schema', route => route.fulfill({ json: {
     object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {
+      manager: { type: 'relation', relation: 'one', targets: ['Contact'], create: true, update: true, multiple: false,
+        settings: { label: 'Менеджер' }, attributes: [{ key: 'managerId', role: 'id', kind: 'uuid', sortable: false, operators: ['has'] }] },
       name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Название' },
         attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['isNull'] }] },
     },
@@ -1038,11 +1040,15 @@ test('configures a relation from both objects, retaining manual captions and end
   await field.getByRole('button', { name: 'Условия и проверка' }).click()
   await expect(field.getByRole('heading', { name: 'Показывать, когда' })).toBeVisible()
   await expect(field.getByRole('heading', { name: 'Доступные записи для связи · Contact' })).toBeVisible()
+  await field.getByRole('combobox', { name: 'Связь текущей карточки' }).first().click()
+  await page.getByRole('option', { name: 'Менеджер' }).click()
+  await expect(field.getByRole('combobox', { name: 'Сравнивать с' })).toHaveText('Выбираемая запись')
   await field.getByRole('textbox', { name: 'Сообщение об ошибке' }).fill('Заполните название')
   await field.getByRole('button', { name: 'Применить изменения' }).click()
   await expect.poll(saves).toBe(3)
   expect(objects.Invoice.fields?.contacts.settings).toMatchObject({
-    filters, allowCreate: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
+    filters: { Contact: [...predicate, { op: 'matchesAllLinks', field: '$self', value: { source: 'manager' } }] },
+    allowCreate: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
   })
 })
 
