@@ -14,6 +14,7 @@ type Props = {
   content?: string
   onlyOverflow?: boolean
   pinned?: boolean
+  managed?: boolean
   immediate?: boolean
   hoverable?: boolean
   placement?: Pick<Tooltip.Positioner.Props, 'anchor' | 'side' | 'align' | 'sideOffset' | 'collisionAvoidance'>
@@ -26,14 +27,14 @@ function clipped(trigger: Element | undefined) {
   return [trigger, ...trigger.querySelectorAll('.truncate')].some(node => node.scrollWidth > node.clientWidth)
 }
 
-export function Hint({ content, trigger, onlyOverflow, closeOnClick, pinned = false, immediate = false, hoverable = true, placement, tone = 'neutral' }: Props) {
+export function Hint({ content, trigger, onlyOverflow, closeOnClick, managed, pinned = false, immediate = false, hoverable = true, placement, tone = 'neutral' }: Props) {
   const portal = useContext(ControlPortalContext)
   const id = useId()
   const [active, setActive] = useState(false)
-  const open = (pinned || active) && !!content
+  const open = (pinned || (!managed && active)) && !!content
   return (
     <Tooltip.Root open={open} disableHoverablePopup={pinned || !hoverable} onOpenChange={(next, details) => {
-      if (pinned) return
+      if (pinned || managed) return
       if (next && onlyOverflow && !clipped(details.trigger)) return details.cancel()
       setActive(next)
     }}>

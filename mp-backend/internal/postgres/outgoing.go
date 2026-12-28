@@ -19,6 +19,7 @@ import (
 	"mpcrm/internal/utils/jsonutil"
 )
 
+const outgoingVersions = recordNamespace + ".outgoing_versions"
 const outgoingRules = recordNamespace + ".outgoing_rules"
 
 func checkOutgoingRules(ctx context.Context, tx pgx.Tx, migrate bool) error {
@@ -72,7 +73,32 @@ func checkOutgoingRules(ctx context.Context, tx pgx.Tx, migrate bool) error {
 	}
 	_, err := checkVersionColumns(ctx, tx, migrate, outgoingRules, `ALTER TABLE `+outgoingRules+` ADD COLUMN published_version bigint NOT NULL DEFAULT 0, ADD COLUMN draft_label text, ADD COLUMN draft_object text;
  UPDATE `+outgoingRules+` SET published_version=1`)
-	return err
+	if err != nil {
+		return err
+	}
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=$1::regclass AND attname='outgoing_versions_store' AND NOT attisdropped)", accountRegistration).Scan(&installed); err != nil {
+		return err
+	}
+	if !installed {
+		if !migrate {
+			return migrationNeeded("outgoing versions")
+		}
+		_, err := tx.Exec(ctx, `CREATE TABLE `+outgoingVersions+`(
+ id uuid NOT NULL REFERENCES `+outgoingRules+` ON DELETE CASCADE, version bigint NOT NULL, revision bigint NOT NULL,
+ actor uuid NOT NULL,label text NOT NULL,object_key text NOT NULL,scope text NOT NULL,trigger jsonb NOT NULL,sealed bytea NOT NULL,PRIMARY KEY(id,version));
+ INSERT INTO `+outgoingVersions+` SELECT id,published_version,revision,actor,label,object_key,scope,trigger,sealed FROM `+outgoingRules+` WHERE published_version>0;
+ ALTER TABLE `+accountRegistration+` ADD COLUMN outgoing_versions_store oid;
+ UPDATE `+accountRegistration+` SET outgoing_versions_store='`+outgoingVersions+`'::regclass::oid WHERE singleton;
+ ALTER TABLE `+accountRegistration+` ALTER COLUMN outgoing_versions_store SET NOT NULL`)
+		return err
+	}
+	if err := tx.QueryRow(ctx, "SELECT coalesce(outgoing_versions_store=to_regclass($1)::oid,false) FROM "+accountRegistration+" WHERE singleton", outgoingVersions).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return errors.New("outgoing publication history was lost or replaced")
+	}
+	return nil
 }
 
 func (r *RecordRepository) WithOutgoingRules(hooks *integrations.Outbound) *RecordRepository {
@@ -165,6 +191,28 @@ func (r *RecordRepository) ListOutgoing(ctx context.Context, p access.Principal,
 }
 
 func (r *RecordRepository) Outgoing(ctx context.Context, p access.Principal, id string) (integrations.OutgoingRule, error) {
+	return r.OutgoingVersion(ctx, p, id, 0)
+}
+
+func (r *RecordRepository) outgoingSnapshot(t *recordTx, id string, version int64) (integrations.OutgoingRule, error) {
+	var rule integrations.OutgoingRule
+	rule.ID = id
+	var actor string
+	var sealed []byte
+	var trigger storedOutgoingTrigger
+	if err := t.QueryRow(t.ctx, "SELECT revision,actor::text,label,object_key,scope,trigger,sealed FROM "+outgoingVersions+" WHERE id=$1 AND version=$2", id, version).Scan(&rule.Revision, &actor, &rule.Label, &rule.Object, &rule.Scope, &trigger, &sealed); err != nil {
+		return rule, err
+	}
+	rule.Trigger, rule.ActionKey = trigger.Trigger, trigger.ActionKey
+	if err := r.outgoing.OpenRule(&rule, actor, sealed); err != nil {
+		return integrations.OutgoingRule{}, err
+	}
+	// An upgraded envelope can contain an unrelated unpublished draft.
+	rule.Unpublished = nil
+	return rule, nil
+}
+
+func (r *RecordRepository) OutgoingVersion(ctx context.Context, p access.Principal, id string, version int64) (integrations.OutgoingRule, error) {
 	var rule integrations.OutgoingRule
 	err := r.run(ctx, p, func(t *recordTx) error {
 		if err := t.outgoingAccess("update"); err != nil {
@@ -172,7 +220,18 @@ func (r *RecordRepository) Outgoing(ctx context.Context, p access.Principal, id 
 		}
 		var err error
 		rule, _, err = r.loadOutgoing(t, id, false)
-		return err
+		if err != nil {
+			return err
+		}
+		if version != 0 {
+			snapshot, err := r.outgoingSnapshot(t, id, version)
+			if err != nil {
+				return err
+			}
+			rule.RuleSettings = snapshot.RuleSettings
+			rule.Unpublished = nil
+		}
+		return t.QueryRow(ctx, "SELECT ARRAY(SELECT version FROM "+outgoingVersions+" WHERE id=$1 ORDER BY version DESC)", id).Scan(&rule.Versions)
 	})
 	return rule.Redacted(), err
 }
@@ -283,6 +342,18 @@ func (r *RecordRepository) editOutgoing(ctx context.Context, p access.Principal,
 		if activate == nil {
 			previous = rule.WorkingCopy()
 		}
+		if input.FromVersion != 0 {
+			if activate != nil || input.Draft || !input.Active || id == "" {
+				return records.ErrInvalid
+			}
+			var err error
+			previous, err = r.outgoingSnapshot(t, id, input.FromVersion)
+			if err != nil {
+				return err
+			}
+			input.FromVersion = 0
+			rule.WorkingVersion = max(rule.WorkingVersion, rule.PublishedVersion+1)
+		}
 		if err := input.ApplySaved(previous); err != nil {
 			return err
 		}
@@ -381,6 +452,11 @@ func (r *RecordRepository) storeOutgoing(t *recordTx, rule integrations.Outgoing
 	if _, err = t.Exec(ctx, "UPDATE "+outgoingRules+" SET working_version=$2,published_version=$3,draft_label=$4,draft_object=$5 WHERE id=$1", rule.ID, rule.WorkingVersion, rule.PublishedVersion, label, object); err != nil {
 		return err
 	}
+	if rule.Active {
+		if _, err := t.Exec(ctx, `INSERT INTO `+outgoingVersions+` SELECT id,published_version,revision,actor,label,object_key,scope,trigger,sealed FROM `+outgoingRules+` WHERE id=$1 ON CONFLICT(id,version) DO NOTHING`, rule.ID); err != nil {
+			return err
+		}
+	}
 	// Cancel superseded deliveries, including sleeping probes, without
 	// erasing their earlier attempts. Claimed work rechecks before I/O.
 	var stopped []string
@@ -447,7 +523,7 @@ func (r *RecordRepository) OutgoingHistory(ctx context.Context, p access.Princip
 			return err
 		}
 		var item integrations.Delivery
-		_, err = pgx.ForEachRow(rows, []any{&item.ID, &item.At, &item.Destination, &item.State, &item.Status, &item.Attempts, &item.NextAt}, func() error { items = append(items, item); return nil })
+		_, err = pgx.ForEachRow(rows, []any{&item.ID, &item.At, &item.Destination, &item.State, &item.Status, &item.Attempts, &item.NextAt}, func() error { item.Report(); items = append(items, item); return nil })
 		return err
 	})
 	return items, err

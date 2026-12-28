@@ -1,3 +1,4 @@
+import { DiagnosticHistory, useDiagnosticHistory } from './DiagnosticReport'
 import { Tabs } from '@base-ui/react/tabs'
 import { setupI18n } from '@lingui/core'
 import { IconBell, IconCheck, IconRefresh, IconStar, IconStarFilled, IconX } from '@tabler/icons-react'
@@ -72,6 +73,7 @@ export function useFavoriteCommand({ dark, csrfToken, schema, id }: Screen & { i
 
 export function NotificationBell({ labels, ready, ...props }: Props & { labels: ShellLabels; ready: boolean }) {
   const { t, input } = usePersonalLabels(props.dark)
+  useDiagnosticHistory(props.csrfToken)
   const unread = useNotificationCount(props.csrfToken)
   const [mounted, setMounted] = useState(false)
   // The shell's portal target is attached on its first commit. A later mount
@@ -159,7 +161,7 @@ export function Personal({ close, ...props }: Panel) {
         {(['notifications', 'favorites'] as const).map(key =>
           <ViewTab key={key} value={key} icon={tabs[key]} active={tab === key} name={t(key)} />)}
       </ViewTabList>
-      <Tabs.Panel value="notifications" className="min-h-0 overflow-auto"><Inbox {...props} close={close} /></Tabs.Panel>
+      <Tabs.Panel value="notifications" className="min-h-0 overflow-auto"><DiagnosticHistory dark={dark} /><Inbox {...props} close={close} /></Tabs.Panel>
       <Tabs.Panel value="favorites" className="min-h-0 overflow-auto"><Favorites {...props} close={close} /></Tabs.Panel>
     </Tabs.Root>
   </FieldSet>

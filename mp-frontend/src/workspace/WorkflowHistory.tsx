@@ -1,6 +1,8 @@
 import { IconRefresh } from '@tabler/icons-react'
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { useContext, useState } from 'react'
+import { diagnosticEvent } from '../diagnostics'
+import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
@@ -19,7 +21,7 @@ import { useWorkflowCatalog, useWorkflowLabels } from './WorkflowFields'
 type Props = Pick<Screen, 'dark' | 'csrfToken'>
 const stepPage = 50
 const entry = runSchema.pick({ node: true, nodeLabel: true, nodeKind: true }).extend({
-  iteration: z.int(), status: z.string(), child: z.guid().optional(),
+  diagnostic: diagnosticEvent.optional().catch(undefined), iteration: z.int(), status: z.string(), child: z.guid().optional(),
   delivery: z.string().optional(), at: z.string(),
 })
 const runDetails = runSchema.extend({
@@ -142,6 +144,7 @@ export function WorkflowHistory({ process: fixed, processLabel, close, canReadCa
               <time className="text-muted">{date(item.at)}</time>
               <span className="wrap-anywhere">{workflowNodeTitle(item, w)} · {w('iteration')} {item.iteration}</span>
               <strong>{status(item.status)}</strong>
+              <DiagnosticReport dark={dark} event={item.diagnostic} />
               {item.child && <ButtonControl label={w('child')} appearance={action} disabled={busy} onClick={() => selectRun(item.child)} />}
             </div>)}
             <details key={run.id} className="text-xs text-muted">

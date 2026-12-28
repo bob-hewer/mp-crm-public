@@ -213,7 +213,7 @@ func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duratio
 		if err != nil || len(raw) > maxRowFailureJSON {
 			// Even oversized validation details must not prevent acknowledging
 			// a failed job or discard its source position.
-			raw, _ = json.Marshal(jobs.RowFailure{Row: row.Row})
+			raw, _ = json.Marshal(jobs.RowFailure{Row: row.Row, Additional: row.Additional + len(row.Issues)})
 		}
 		detail = raw
 	}

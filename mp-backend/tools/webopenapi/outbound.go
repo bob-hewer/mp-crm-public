@@ -64,6 +64,9 @@ func webhookParameters(r endpoint, params []any, success, responses obj) []any {
 		case r.path == "/admin/outgoing/{id}/history":
 			success["content"] = jsonContent(ref("OutgoingHistory"))
 		case r.method != "DELETE":
+			if r.method == "GET" {
+				params = append(params, obj{"in": "query", "name": "version", "schema": ref("RecordVersion"), "description": "Open a redacted historical publication."})
+			}
 			success["content"] = jsonContent(ref("OutgoingRule"))
 		}
 		return params

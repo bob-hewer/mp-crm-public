@@ -25,3 +25,22 @@ export const diagnosticEvent = z.object({
   truncated: z.boolean().optional(), additional: z.int().nonnegative().optional(),
 })
 export type DiagnosticEvent = z.infer<typeof diagnosticEvent>
+
+// Bind each write to its session at dispatch. A late reply must never reach
+// the next user's notification history.
+type Listener = (event: DiagnosticEvent) => void
+const listeners = new Map<string, Set<Listener>>()
+
+export function observeDiagnostics(token: string, listener: Listener) {
+  const active = listeners.get(token) ?? new Set<Listener>()
+  listeners.set(token, active)
+  active.add(listener)
+  return () => {
+    active.delete(listener)
+    if (!active.size) listeners.delete(token)
+  }
+}
+
+export function reportDiagnostic(token: string, event: DiagnosticEvent) {
+  listeners.get(token)?.forEach(listener => listener(event))
+}

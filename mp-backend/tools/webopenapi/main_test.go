@@ -515,7 +515,7 @@ func TestWebContract(t *testing.T) {
 	}
 	// Browser workflow projections add controls for human interaction.
 	for name, extra := range map[string]obj{
-		"WorkflowEntry":  {"nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}},
+		"WorkflowEntry":  {"diagnostic": ref("DiagnosticEvent"), "nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}},
 		"WorkflowLaunch": {"inline": obj{"type": "boolean"}},
 		"WorkflowRun": {"waitRevision": ref("RecordVersion"), "task": ref("WorkflowTask"), "approval": obj{"type": "boolean"}, "result": obj{}, "root": ref("RecordId"), "delivery": obj{"type": "string", "enum": []string{"task", "inline"}},
 			"processLabel": obj{"type": "string"}, "nodeLabel": obj{"type": "string"}, "nodeKind": obj{"type": "string"}, "recordLabel": obj{"type": "string"},

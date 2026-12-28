@@ -1121,3 +1121,25 @@ it('extends an existing event with an independent condition and hides change set
   expect(screen.queryByText('Before change')).toBeNull()
   expect(screen.queryByText('Add condition')).toBeNull()
 })
+
+it('publishes a historical copy atomically without withdrawing the current version', async () => {
+  const writes: unknown[] = []
+  const current = { revision: 4, published: 4, workingVersion: 2, activeVersion: 2, versions: [2, 1], definition }
+  mount(true, (path, init) => {
+    if (path === 'GET admin/workflows/review') return Response.json(current)
+    if (path === 'GET admin/workflows/review?version=1') return Response.json({ ...current, definition: { ...definition, label: 'Original' } })
+    if (init.method === 'GET') return Response.json({ items: [] })
+    writes.push([path, JSON.parse(String(init.body))])
+    return new Response(null, { status: 409 })
+  }, '/crm/workflows/review')
+  await click('Versions', 'tab')
+  await click('Version 1')
+  await screen.findByRole('heading', { name: 'Original' })
+  fill('Seconds', '75')
+  await click('Publish')
+  await waitFor(() => expect(writes).toEqual([['POST admin/workflows/review/publish', {
+    revision: 4, published: 4, active: true, fromVersion: 1,
+    definition: { ...definition, label: 'Original', nodes: { ...definition.nodes, later: { ...definition.nodes.later, seconds: 75 } } },
+  }]]))
+  expect(screen.getByRole('heading', { name: 'Original' })).toBeVisible()
+})

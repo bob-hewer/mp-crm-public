@@ -16,6 +16,7 @@ import (
 )
 
 type Repository interface {
+	VisibleImportIssues(context.Context, access.Principal, []records.FieldError) []records.FieldError
 	StageBulkImport(context.Context, access.Principal, string, jobs.Request, int, InputPages) (jobs.Job, error)
 	BulkImportPage(context.Context, access.Principal, string, jobs.Job, int) (json.RawMessage, error)
 	CanBulkRecord(context.Context, access.Principal, string, string) error
@@ -372,4 +373,8 @@ func (s *Service) Result(ctx context.Context, p access.Principal, raw json.RawMe
 		}
 	}
 	return rows, nil
+}
+
+func (s *Service) VisibleImportIssues(ctx context.Context, p access.Principal, issues []records.FieldError) []records.FieldError {
+	return s.repo.VisibleImportIssues(ctx, p, issues)
 }

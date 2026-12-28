@@ -93,3 +93,75 @@ func TestFunctionalVersionsUpgrade(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestFunctionalWorkflowArchive(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	live := f.publish("example", `{"label":"Original","object":"Note","scope":"object","start":"done","nodes":{"done":{"kind":"end"}}}`)
+	copy, err := f.WorkflowVersion(ctx, f.admin, "example", 1)
+	if err != nil || copy.Definition.Label != "Original" {
+		t.Fatal(copy, err)
+	}
+	publish := func() (wf.Draft, error) {
+		return f.SetWorkflowPublication(ctx, f.admin, "example", wf.Publication{Revision: live.Revision, ExpectedPublished: &live.Published, Active: true, FromVersion: 1, Definition: &copy.Definition})
+	}
+	copy.Definition.Start = "broken"
+	if _, err := publish(); err == nil {
+		t.Fatal("invalid replacement published")
+	}
+	current, err := f.WorkflowDraft(ctx, f.admin, "example")
+	if err != nil || current.Revision != live.Revision || current.Published != live.Published || current.Definition.Start != "done" {
+		t.Fatal(current, err)
+	}
+	copy.Definition.Start = "done"
+	copy.Definition.Label = "Replacement"
+	next, err := publish()
+	if err != nil || next.ActiveVersion != 2 || next.Definition.Label != "Replacement" {
+		t.Fatal(next, err)
+	}
+	if _, err := publish(); err == nil {
+		t.Fatal("stale publication accepted")
+	}
+	old, err := f.WorkflowVersion(ctx, f.admin, "example", 1)
+	if err != nil || old.Definition.Label != "Original" {
+		t.Fatal(old, err)
+	}
+	current, err = f.WorkflowDraft(ctx, f.admin, "example")
+	if err != nil || len(current.Versions) != 2 || current.Versions[0] != 2 || current.Versions[1] != 1 || current.Definition.Label != "Replacement" {
+		t.Fatal(current, err)
+	}
+}
+
+func TestFunctionalOutgoingArchive(t *testing.T) {
+	f := workflowDB(t)
+	h := outgoingServer(t, f, func(context.Context, string, wf.HTTPPayload) (wf.HTTPResponse, error) { panic("delivery") })
+	request := func(method, path, body string) integrations.OutgoingRule {
+		t.Helper()
+		_, raw, err := h.execute(t, method, path, body, "")
+		var got integrations.OutgoingRule
+		if err != nil || json.Unmarshal([]byte(raw), &got) != nil || strings.Contains(raw, "private-path") {
+			t.Fatal(raw, err)
+		}
+		return got
+	}
+	rule := request("POST", outgoingPath, outgoingInput)
+	path := outgoingPath + "/" + rule.ID
+	request("PUT", path, `{"revision":1,`+strings.Replace(outgoingInput[1:], "Notify", "Updated", 1))
+	old := request("GET", path+"?version=1", "")
+	if old.Label != "Notify" || !old.KeepURL || old.Revision != 2 || len(old.Versions) != 2 {
+		t.Fatal(old)
+	}
+	body := `{"revision":2,"fromVersion":1,` + outgoingInput[1:]
+	if _, _, err := h.execute(t, "PUT", path, strings.Replace(body, "receiver.example.test", "invalid.example.test", 1), ""); err == nil {
+		t.Fatal("invalid copy accepted")
+	}
+	if got := request("GET", path, ""); got.ActiveVersion != 2 || got.Label != "Updated" {
+		t.Fatal(got)
+	}
+	if got := request("PUT", path, body); got.ActiveVersion != 3 || got.Label != "Notify" {
+		t.Fatal(got)
+	}
+	if got := request("GET", path+"?version=2", ""); got.Label != "Updated" {
+		t.Fatal(got)
+	}
+}

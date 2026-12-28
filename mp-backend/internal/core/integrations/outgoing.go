@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -24,6 +25,7 @@ type AdditionalDestination struct {
 }
 
 type RuleSettings struct {
+	FromVersion     int64                  `json:"-"`
 	Draft           bool                   `json:"-"`
 	ActionKey       string                 `json:"actionKey,omitempty"`
 	Parameters      workflows.Parameters   `json:"parameters,omitempty"`
@@ -41,6 +43,7 @@ type RuleSettings struct {
 }
 
 type OutgoingRule struct {
+	Versions         []int64       `json:"versions,omitempty"`
 	PublishedVersion int64         `json:"-"`
 	Unpublished      *RuleSettings `json:"-"`
 	WorkingVersion   int64         `json:"workingVersion"`
@@ -51,19 +54,21 @@ type OutgoingRule struct {
 }
 
 type DeliveryAttempt struct {
-	At         time.Time `json:"at"`
-	RetryCount int       `json:"retryCount"`
-	Status     int       `json:"status,omitempty"`
+	Diagnostic *diagnostics.Event `json:"diagnostic,omitempty"`
+	At         time.Time          `json:"at"`
+	RetryCount int                `json:"retryCount"`
+	Status     int                `json:"status,omitempty"`
 }
 
 type Delivery struct {
-	Attempts    []DeliveryAttempt `json:"attempts,omitempty"`
-	NextAt      *time.Time        `json:"nextAt,omitempty"`
-	Destination string            `json:"destination"`
-	ID          string            `json:"id"`
-	At          time.Time         `json:"at"`
-	State       string            `json:"state"`
-	Status      int               `json:"status,omitempty"`
+	Diagnostic  *diagnostics.Event `json:"diagnostic,omitempty"`
+	Attempts    []DeliveryAttempt  `json:"attempts,omitempty"`
+	NextAt      *time.Time         `json:"nextAt,omitempty"`
+	Destination string             `json:"destination"`
+	ID          string             `json:"id"`
+	At          time.Time          `json:"at"`
+	State       string             `json:"state"`
+	Status      int                `json:"status,omitempty"`
 }
 
 type RuleSummary struct {
@@ -112,6 +117,7 @@ type OutgoingExample struct {
 type OutgoingStore interface {
 	OutgoingExample(context.Context, access.Principal, ExampleInput, bool) (OutgoingExample, error)
 	ListOutgoing(context.Context, access.Principal, string, int, int) (RulePage, error)
+	OutgoingVersion(context.Context, access.Principal, string, int64) (OutgoingRule, error)
 	Outgoing(context.Context, access.Principal, string) (OutgoingRule, error)
 	ActivateOutgoing(context.Context, access.Principal, string, int64, bool) (OutgoingRule, error)
 	RecoverOutgoing(context.Context, access.Principal, string, int64, bool, string) (OutgoingRule, error)
@@ -282,4 +288,29 @@ func (w *Outbound) OpenRule(r *OutgoingRule, actor string, sealed []byte) error 
 	r.Parameters = request.Parameters
 	r.HTTP, r.PrimaryDisabled, r.Additional = request.HTTPOptions, request.PrimaryDisabled, request.Additional
 	return nil
+}
+
+// Report projects persisted response statuses after the history grant check.
+// The most recent admitted attempt can still be awaiting its first response.
+func (d *Delivery) Report() {
+	d.Diagnostic = nil
+	switch d.State {
+	case "failed", "skipped", "httpRecordTooLarge", "httpBatchChanged":
+		d.Diagnostic = diagnostics.Failure(d.ID, OutgoingKind, d.State, "delivery", d.ID)
+	}
+	for i := range d.Attempts {
+		a := &d.Attempts[i]
+		a.Diagnostic = nil
+		if a.Status >= 200 && a.Status < 300 {
+			continue
+		}
+		code := "httpRejected"
+		if a.Status == 0 {
+			if i == len(d.Attempts)-1 && d.State == "running" {
+				continue
+			}
+			code = "httpUnknown"
+		}
+		a.Diagnostic = diagnostics.Attempt("delivery", d.ID, int64(a.RetryCount), code)
+	}
 }
