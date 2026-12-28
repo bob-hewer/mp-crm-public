@@ -988,3 +988,7 @@ For [diagnostic events](architecture/RECORDS.md#diagnostic-events), P0
 checks correlation, public causes and collection addressing. P1
 `src/records.test.ts` covers nested references, truncation and compatibility
 with missing or malformed events.
+
+### Translation editor
+
+P0 checks cover explicit publication and reset in `Builder.test.tsx` and `workspace-builder-board.spec.ts` (filter `translation`). Run `go test ./internal/core/metadata/instance -run TranslationFiles` for revision checks and cross-locale persistence.

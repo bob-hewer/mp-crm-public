@@ -472,9 +472,15 @@ export function fieldVisible(field: FieldInfo, mode: 'list' | 'create' | 'compac
   return !flags || Array.isArray(flags) || typeof flags !== 'object' || flags[mode] !== false
 }
 
-export function factoryCaptions(object: string, locale: string) {
+function messageKeys<T extends Record<string, string>>(catalog: T, prefix = '') {
+  return Object.fromEntries(Object.keys(catalog).map(key => [key, prefix + key])) as Record<keyof T, string>
+}
+
+const captionKeys = { tasks: messageKeys(enTasks), planning: messageKeys(enPlanning, 'planning.'), identity: messageKeys(enIdentity) }
+
+export function factoryCaptions(object: string, locale: string, keys = false) {
   if (object === 'Task' || object === 'TaskBoard' || object === 'TaskStage' || object === 'TaskList' || object === 'TaskType' || object === 'TaskFolder') {
-    const text = locale === 'ru' ? ruTasks : enTasks
+    const text = keys ? captionKeys.tasks : locale === 'ru' ? ruTasks : enTasks
     return {
       label: text[`tasks.${object}Label`], pluralLabel: text[`tasks.${object}`],
       field: (name: string) => object === 'TaskStage' && name === 'outcome' ? text['tasks.field.stageOutcome'] :
@@ -483,7 +489,7 @@ export function factoryCaptions(object: string, locale: string) {
   }
   if (object === 'PlanningResource' || object === 'ResourceWorkingHours' || object === 'ResourceSection' ||
     object === 'Booking' || object === 'Occupancy') {
-    const text = locale === 'ru' ? ruPlanning : enPlanning
+    const text = keys ? captionKeys.planning : locale === 'ru' ? ruPlanning : enPlanning
     return {
       label: text[object], pluralLabel: text[`${object}Plural`],
       field(key: string) {
@@ -499,7 +505,7 @@ export function factoryCaptions(object: string, locale: string) {
     }
   }
   if (object !== 'Role' && object !== 'Group' && object !== 'User') return
-  const messages = locale === 'ru' ? ruIdentity : enIdentity
+  const messages = keys ? captionKeys.identity : locale === 'ru' ? ruIdentity : enIdentity
   return {
     label: messages[`identity.${object}Label`], pluralLabel: messages[`identity.${object}Plural`],
     field(key: string) {

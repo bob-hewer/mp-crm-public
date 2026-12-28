@@ -75,8 +75,8 @@ function mount(handler: (url: string, init: RequestInit) => Response, object?: s
   rights: { admin?: boolean; canManage?: boolean } = {}, locale = 'en') {
   const calls = vi.fn(async (url: string, init: RequestInit) => handler(url, init))
   vi.stubGlobal('fetch', calls)
-  const published = vi.fn()
   const client = new QueryClient()
+  const published = vi.fn(() => object === 'localization' ? client.invalidateQueries() : undefined)
   render(<I18nProvider i18n={createI18n([locale])}><QueryClientProvider client={client}>
     <Builder {...rights} csrfToken="session" dark={false} object={object} onPublished={published} />
   </QueryClientProvider></I18nProvider>)
@@ -2491,27 +2491,20 @@ it('changes a validation message without losing the condition or another field r
   })
 })
 
-it('finds field translations by key or caption in either language without changing the object', async () => {
-  const translations = { ru: { label: 'Заказ', fields: { code: 'Номер' } } }
-  const item = { ...custom, fields: [codeField, { ...codeField, key: 'customer', properties: [
-    { path: '/settings/label', editable: true, value: 'Client' },
-  ] }], properties: [...custom.properties, { path: '/settings/translations', editable: true, value: translations }] }
-  const { calls } = mount(url => url === path ? Response.json({ ...metadata, objects: [item] }) : Response.json({
-    format: 'mpcrm.configuration', version: 1, records: [], objects: { Order: { ...authored,
-      settings: { ...authored.settings, translations }, fields: { ...authored.fields, customer: { type: 'short_text', settings: { label: 'Client' } } },
-    } },
-  }), 'localization')
-  fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
-  await screen.findByRole('textbox', { name: 'Client · customer' })
-  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
-  const search = screen.getByRole('textbox', { name: 'Search' })
-  fireEvent.change(search, { target: { value: 'НОМЕР' } })
-  expect(screen.getByRole('textbox', { name: 'Code · code' })).toBeVisible()
-  expect(screen.queryByRole('textbox', { name: 'Client · customer' })).toBeNull()
-  fireEvent.change(search, { target: { value: 'customer' } })
-  expect(screen.getByRole('textbox', { name: 'Client · customer' })).toBeVisible()
-  expect(screen.queryByRole('textbox', { name: 'Code · code' })).toBeNull()
-  expect(calls.mock.calls.map(([url]) => url)).toEqual([path, '/api/web/admin/configuration/export'])
+it('finds field translations by key or caption and cancels after switching sections', async () => {
+  const translations = { en: { fields: { code: 'Reference' } } }
+  const item = { ...custom, properties: [...custom.properties, { path: '/settings/translations', editable: true, value: translations }] }
+  const { calls } = mount(() => Response.json({ ...metadata, objects: [item] }), 'localization')
+  await input('Search', 'REFERENCE')
+  fireEvent.click(screen.getByRole('button', { name: 'Order.fields.code · Reference' }))
+  expect(screen.getByRole('textbox', { name: 'code' })).toHaveFocus()
+  fireEvent.click(screen.getByRole('button', { name: 'Restore default · code' }))
+  expect(screen.getByRole('textbox', { name: 'code' })).toHaveValue('Code')
+  fireEvent.click(screen.getByRole('tab', { name: 'Interface' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await input('Search', 'Order.fields.code')
+  expect(screen.getByRole('button', { name: 'Order.fields.code · Reference' })).toBeVisible()
+  expect(calls.mock.calls.map(([url]) => url)).toEqual([path])
 })
 
 it('publishes a locale-specific object and field caption without replacing the other language', async () => {
@@ -2522,20 +2515,14 @@ it('publishes a locale-specific object and field caption without replacing the o
   const object = { ...custom, fields: [field], properties: [...custom.properties, { path: '/settings/pluralLabel', editable: true }, {
     path: '/settings/translations', editable: true, value: translations,
   }] }
-  const { calls } = mount((url, init) => {
-    if (init.method === 'GET') return Response.json({ ...metadata, objects: [object] })
-    if (url.endsWith('/configuration/export')) return Response.json({
-      format: 'mpcrm.configuration', version: 1, objects: { Order: {
-        ...authored, settings: { ...authored.settings, translations },
-      } }, records: [],
-    })
-    return Response.json({ revision: candidate })
-  }, 'localization')
-  fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
-  await input('Singular translation', 'Order')
-  await input('Plural translation', 'Customer orders')
-  await input('Code · code', 'Order code')
-  expect((await latestObject(calls)).settings.translations).toEqual({
+  const { calls } = mount((_, init) => Response.json(init.method === 'GET'
+    ? { ...metadata, objects: [object] } : { revision: candidate }), 'localization')
+  await input('label', 'Order')
+  await input('pluralLabel', 'Customer orders')
+  await input('code', 'Order code')
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByText('Changes saved')
+  expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order).toEqual({
     ...translations, en: { label: 'Order', pluralLabel: 'Customer orders', fields: { code: 'Order code' } },
   })
 })
@@ -2803,8 +2790,7 @@ it('shows translations in the separate localization directory without administra
     { path: '/settings/translations', editable: true, value: { ru: { label: 'Заказ' } } },
   ] }
   const { calls } = mount(() => Response.json({ ...metadata, objects: [item] }), 'localization', { admin: false, canManage: false })
-  fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
-  expect(await screen.findByText('Заказ')).toBeInTheDocument()
+  expect(await screen.findByRole('textbox', { name: 'label' })).toBeDisabled()
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   expect(calls.mock.calls.map(([url]) => url)).toEqual([path + '/localization'])
 })
@@ -2814,14 +2800,14 @@ it('edits translations without requesting source or submitting object definition
   ] }
   const { calls, published } = mount((_, init) => Response.json(init.method === 'GET'
     ? { ...metadata, objects: [item] } : { revision: candidate }), 'localization', { admin: false, canManage: true })
-  fireEvent.click(await screen.findByRole('row', { name: /Orders/ }))
-  await input('Singular translation', 'Purchase')
+  await input('label', 'Purchase')
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(published).toHaveBeenCalled(), { timeout: 2500 })
   expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
-    [path + '/localization', 'GET'], [path + '/localization', 'PUT'],
+    [path + '/localization', 'GET'], [path + '/localization', 'PUT'], [path + '/localization', 'GET'],
   ])
   expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
-    revision, object: 'Order', translations: { ru: { label: 'Заказ' }, en: { label: 'Purchase' } },
+    revision, locale: 'en', messages: {}, objects: { Order: { ru: { label: 'Заказ' }, en: { label: 'Purchase' } } },
   })
 })
 it('opens a list read-only without any object definition or update grant', async () => {
@@ -2966,4 +2952,43 @@ it('publishes only the chosen additional global search fields and keeps the titl
   await user.click(await screen.findByRole('option', { name: 'Code · code' }))
   await autosaved(calls, 2)
   expect((await latestObject(calls)).settings).toMatchObject({ titleField: 'code', searchFields: [] })
+})
+
+it('blocks broken message references and preserves cross-category drafts until explicit save', async () => {
+  const item = { ...custom, properties: [...custom.properties, { path: '/settings/translations', editable: true, value: {} }] }
+  let messages = {}
+  const { calls } = mount((_, init) => {
+    if (init.method === 'GET') return Response.json({ ...metadata, objects: [item], messageOverrides: { en: messages } })
+    messages = JSON.parse(String(init.body)).messages
+    return Response.json({ revision: candidate })
+  }, 'localization')
+  const save = await screen.findByRole('button', { name: 'Save' })
+  expect(save).toBeDisabled()
+  await input('label', 'Purchase')
+  await input('Search', 'translationEditor.cancel')
+  fireEvent.click(screen.getByRole('button', { name: /translationEditor.cancel ·/ }))
+  await input('cancel', '{@translationEditor.cancel}')
+  expect(save).toBeDisabled()
+  expect(screen.getByRole('alert')).toHaveTextContent('Circular reference')
+  await input('cancel', 'Go back')
+  expect(calls).toHaveBeenCalledTimes(1)
+  fireEvent.click(save)
+  await screen.findByText('Changes saved')
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    revision, locale: 'en', objects: { Order: { en: { label: 'Purchase' } } }, messages: { 'translationEditor.cancel': 'Go back' },
+  })
+  expect(await screen.findByRole('button', { name: 'Go back' })).toBeDisabled()
+})
+
+it('selects a factory object and publishes its localized label without replacing protected schema', async () => {
+  const item = { ...entry, key: 'Task', instance: false, properties: [] }
+  const { calls } = mount((_, init) => Response.json(init.method === 'GET'
+    ? { ...metadata, objects: [item] } : { revision: candidate }), 'localization')
+  expect(await screen.findByRole('textbox', { name: 'label' })).toHaveValue('Task')
+  await input('label', 'Assignment')
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByText('Changes saved')
+  expect(JSON.parse(String(calls.mock.calls[1][1].body))).toEqual({
+    revision, locale: 'en', objects: {}, messages: { 'tasks.TaskLabel': 'Assignment' },
+  })
 })

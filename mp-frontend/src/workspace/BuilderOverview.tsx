@@ -4,7 +4,6 @@ import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
 import { RecordTable } from '../ui/records/RecordTable'
 import { useBuilderLabels } from './BuilderFields'
-import { translationFields } from './BuilderLocalization'
 import { indexes } from './BuilderIndexes'
 import { optionLabel } from '../ui/catalog-model'
 import { catalogOptions } from './BuilderOptions'
@@ -79,24 +78,6 @@ export function BuilderOverview({ dark, item, catalogs, tab, query }: Props & { 
       { id: 'unique', header: b('unique'), accessorFn: row => flag(row.unique) },
       { id: 'dedup', header: b('dedup'), accessorFn: row => flag(row.dedup) },
     ]} />
-  }
-  if (tab === 'translations') {
-    const translations = objectValue(setting(item, tab)?.value)
-    const rows = [
-      ...['label', 'pluralLabel'].map(key => ({ key, label: b('translate.' + key), field: false })),
-      ...translationFields(item, query, i18n.locale).map(f => ({ key: f.key, label: caption(f), field: true })),
-    ]
-    return <RecordTable data={rows} rowId={row => row.field ? 'fields.' + row.key : row.key}
-      label={b(tab)} emptyLabel={t('empty')} columns={[
-        { id: 'label', header: b('name'), accessorFn: row => row.label },
-        ...['en', 'ru'].map(id => ({
-          id, header: b('locale.' + id), accessorFn: (row: typeof rows[number]) => {
-            const messages = objectValue(translations[id])
-            const value = (row.field ? objectValue(messages.fields) : messages)[row.key]
-            return typeof value === 'string' ? value : '—'
-          },
-        })),
-      ]} />
   }
   if (tab === 'pipelineTab') return <PublishedPipeline dark={dark} item={item} catalogs={catalogs} />
   return null

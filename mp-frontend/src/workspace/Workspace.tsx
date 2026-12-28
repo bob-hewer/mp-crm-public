@@ -635,7 +635,7 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'settings' && section === 'metadata' && canVisit('settings') ?
               <Navigate replace to={'/crm/settings' + search + hash} /> :
             object === 'settings' && canVisit(currentPage ?? 'settings') ?
-              <Builder {...screen} onRestored={onRestored} admin={admin} canLocalize={allowed('localization', 'update')}
+              <Builder {...screen} systemLocale={appearance.snapshot?.theme.values.locale === 'ru' ? 'ru' : 'en'} onRestored={onRestored} admin={admin} canLocalize={allowed('localization', 'update')}
                 canManage={allowed(section === 'catalogs' || section === 'localization' ? section : 'metadata', 'update')} object={section} onSelect={selectObject}
                 onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
                 onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} /> :

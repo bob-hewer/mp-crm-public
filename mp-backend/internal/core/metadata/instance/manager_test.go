@@ -607,3 +607,38 @@ func TestSheetImportCannotInferJobReceiptFromCatalogRevision(t *testing.T) {
 	f.checkJournal(t, false)
 	f.checkView(t, f.next)
 }
+
+func TestTranslationFilesSurviveAnotherLocaleAndRejectStaleWrites(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	user := access.Principal{SubjectID: records.NewID()}
+	f.db.PublishObjectDefinitions = func(_ context.Context, next *metadata.Catalog, expected string, p access.Principal, _ ...metadata.RetypeConfirmation) error {
+		if p.SubjectID != user.SubjectID || expected != f.accepted {
+			t.Fatal("wrong publication authority")
+		}
+		if got := next.ChangedSettings(f.service.Snapshot()); len(got) != 1 || got[0] != "localization" {
+			t.Fatal(got)
+		}
+		f.accepted = next.Digest()
+		return nil
+	}
+	submit := func(base, locale, value string) (string, error) {
+		return f.service.SubmitTranslationsAs(t.Context(), user, base, nil, locale, map[string]string{"crm.cancel": value})
+	}
+	ru, err := submit(f.base, "ru", "Назад")
+	if err != nil || ru == f.base {
+		t.Fatal(err)
+	}
+	if _, err := submit(f.base, "en", "Back"); !errors.Is(err, metadata.ErrRevisionConflict) {
+		t.Fatal(err)
+	}
+	if _, err := submit(ru, "en", "Back"); err != nil {
+		t.Fatal(err)
+	}
+	overrides := f.service.Snapshot().MessageOverrides()
+	if overrides["ru"]["crm.cancel"] != "Назад" || overrides["en"]["crm.cancel"] != "Back" {
+		t.Fatal(overrides)
+	}
+	if _, err := submit(f.accepted, "en", "{@crm.cancel}"); !errors.Is(err, metadata.ErrInvalidChange) {
+		t.Fatal(err)
+	}
+}

@@ -116,6 +116,7 @@ func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, e
 type document = map[string]any
 
 type sourceLayer struct {
+	messages        map[string]map[string]string
 	catalogs        map[string]OptionCatalog
 	roleDefinitions map[string]RoleTemplate
 	defaults        document
@@ -210,7 +211,7 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 			instance.catalogs[id] = list
 		}
 	}
-	result := Definitions{OptionCatalogs: instance.catalogs, FieldTypes: map[string]FieldType{}, Objects: map[string]Object{}, Protection: map[string]ManagerProtection{}}
+	result := Definitions{Messages: instance.messages, OptionCatalogs: instance.catalogs, FieldTypes: map[string]FieldType{}, Objects: map[string]Object{}, Protection: map[string]ManagerProtection{}}
 	for _, file := range slices.Sorted(maps.Keys(base.definitions)) {
 		if err := decodeDefinition(file, base.definitions[file], &result); err != nil {
 			return sourceDefinitions{}, fmt.Errorf("factory definition/%s: %w", file, err)
@@ -321,7 +322,7 @@ func walkLayer(root fs.FS, factory bool, visit func(string) error) error {
 			return fmt.Errorf("%s: symlink is not a metadata entry", file)
 		}
 		if entry.IsDir() {
-			if resourceACLDirectory(file) || (!factory && file == CatalogDirectory) {
+			if resourceACLDirectory(file) || (!factory && (file == CatalogDirectory || file == MessageDirectory)) {
 				return nil
 			}
 			switch file {
@@ -355,6 +356,17 @@ func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
 	layer := sourceLayer{roleDefinitions: map[string]RoleTemplate{}, definitions: map[string]document{}, protection: map[string]document{}, policies: map[string]document{}, resources: map[string]document{}}
 	err := walkLayer(root, factory, func(file string) error {
 		var err error
+		if !factory && path.Dir(file) == MessageDirectory {
+			locale, ok := strings.CutSuffix(path.Base(file), ".json")
+			if !ok || !MessageLocale(locale) {
+				return fmt.Errorf("invalid message file %s", file)
+			}
+			raw, err := fs.ReadFile(root, file)
+			if err != nil {
+				return err
+			}
+			return readMessages(&layer.messages, locale, raw)
+		}
 		if !factory && path.Dir(file) == CatalogDirectory {
 			id, ok := strings.CutSuffix(path.Base(file), ".json")
 			if !ok || !ValidCatalogID(id) {

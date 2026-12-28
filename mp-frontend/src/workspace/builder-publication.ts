@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { RecordRequestError, request } from '../records'
-import { manager, managerCaptions, objectValue, receipt, review, setting, sourceFor, type Manager, type ObjectSummary, type Publication } from './builder-model'
+import { manager, managerCaptions, receipt, review, setting, sourceFor, type Manager, type Publication } from './builder-model'
 import { catalogWrite } from './catalog-updates'
 import { quiet, useSubject } from './runtime'
 
@@ -29,20 +29,10 @@ export function useObjectSource(key: string, revision: string, csrfToken: string
   })
 }
 
-export function translationSource(item: ObjectSummary) {
-  const property = setting(item, 'translations')
-  if (item.instance && property?.editable) return { settings: { translations: objectValue(property.value) } }
-}
-
-export function usePublication(key: string, csrfToken: string, onPublished: (object: string, revision: string) => void, translationsOnly = false) {
+export function usePublication(key: string, csrfToken: string, onPublished: (object: string, revision: string) => void) {
   return useMutation({
     ...quiet, mutationKey: catalogWrite('options'),
     mutationFn: async (body: Publication) => {
-      if (translationsOnly) {
-        return receipt.parse(await request(path + '/localization', { method: 'PUT', csrfToken, body: {
-          revision: body.revision, object: key, translations: body.objects[key].settings?.translations ?? {},
-        } }))
-      }
       // Deletion must actually retire the object. A protection policy can
       // ignore this flag, so check the candidate before writing anything.
       if (body.objects[key].settings?.deleted === true) {
