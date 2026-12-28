@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 
+	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/messages"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -406,15 +410,30 @@ func settingsAction(method string) string {
 func metadataError(w http.ResponseWriter, err error, submitted map[string]json.RawMessage) {
 	switch {
 	case errors.Is(err, metadata.ErrInvalidChange):
-		issue, ok := metadata.ObjectChangeIssue(err)
-		if _, included := submitted[issue.Object]; !ok || !included {
-			reject(w, 400, "invalid_metadata_change")
-			return
+		const code = "invalid_metadata_change"
+		event := diagnostics.Event{EventID: records.NewID(), Action: "metadata", Code: code}
+		var issues []metadata.ChangeIssue
+		for _, source := range diagnostics.Collect[*metadata.SourceFileError](err) {
+			issue, ok := metadata.ObjectChangeIssue(source)
+			if _, included := submitted[issue.Object]; !ok || !included {
+				continue
+			}
+			issues = append(issues, issue)
+			event.Reasons = append(event.Reasons, diagnostics.Reason{
+				Code: issue.Code, Severity: "error", Target: messages.TargetRef{Scope: "metadata", ObjectKey: issue.Object, Path: issue.Address()},
+				Message: messages.MessageRef{Key: issue.Code},
+			})
 		}
+		if len(issues) == 0 {
+			event.Reasons = append(event.Reasons, diagnostics.Reason{Code: code, Severity: "error", Target: messages.TargetRef{Scope: "metadata", Path: []string{}}, Message: messages.MessageRef{Key: code}})
+		}
+		log.Printf("metadata validation: request=%s reasons=%d", event.EventID, len(event.Reasons))
+		w.Header().Set(recordhttp.EventHeader, event.EventID)
 		reply(w, http.StatusBadRequest, struct {
-			Error  string                 `json:"error"`
-			Issues []metadata.ChangeIssue `json:"issues"`
-		}{Error: "invalid_metadata_change", Issues: []metadata.ChangeIssue{issue}})
+			Error      string                 `json:"error"`
+			Issues     []metadata.ChangeIssue `json:"issues,omitempty"`
+			Diagnostic diagnostics.Event      `json:"diagnostic"`
+		}{Error: code, Issues: issues, Diagnostic: event})
 	case errors.Is(err, metadata.ErrChangeForbidden), errors.Is(err, records.ErrForbidden):
 		reject(w, 403, "metadata_forbidden")
 	case errors.Is(err, metadata.ErrRevisionConflict):

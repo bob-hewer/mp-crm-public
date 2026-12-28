@@ -1,3 +1,4 @@
+import { RecordRequestError } from '../records'
 import type { ExpressionItem } from '../ui/expression'
 import { label, type Schema } from './schema'
 import { stepTitle, type Definition, type Graph, type Location, type Step } from './workflow-model'
@@ -11,6 +12,13 @@ const issueLabels: Record<string, string> = {
   'http.bodyEntries': 'httpProperties', 'http.headers': 'missingHeaders', 'http.headerEntries': 'missingHeaders',
   'trigger.events': 'events', 'trigger.beforeFilter': 'beforeChange', 'trigger.filter': 'filterRecords',
   'trigger.conditions': 'conditions', 'trigger.fields': 'watchFields', 'trigger.webhookKey': 'pickKey', 'trigger.dateField': 'dateField',
+}
+
+export function workflowInputs(error: unknown) {
+  if (!(error instanceof RecordRequestError)) return []
+  const inputs = error.diagnostic?.reasons.flatMap(({ target }) =>
+    target.scope === 'workflow' && target.path[0] ? [{ input: target.path[0], node: target.id }] : [])
+  return inputs?.length ? inputs : error.workflowIssue ? [error.workflowIssue] : []
 }
 
 export function workflowIssueLabel(input: string, w: Translate) {

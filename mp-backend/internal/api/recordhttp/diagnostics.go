@@ -23,6 +23,9 @@ func recordTarget(object, id, field string) messages.TargetRef {
 // wrapped error here, as it can contain inaccessible inputs and internal codes.
 func (p Problem) Diagnostic(id, action string) *diagnostics.Event {
 	if len(p.Issues) == 0 && p.Workflow == nil {
+		if id != "" && strings.HasPrefix(action, "outgoing_") && p.Code == "INVALID_RECORD" {
+			return diagnostics.Failure(id, action, "invalid_webhook", "workflow", "")
+		}
 		return nil
 	}
 	if id == "" {
@@ -49,7 +52,11 @@ func (p Problem) Diagnostic(id, action string) *diagnostics.Event {
 		}
 		event.Reasons = append(event.Reasons, reason)
 	}
-	if issue := p.Workflow; issue != nil {
+	inputs := p.workflowIssues
+	if len(inputs) == 0 && p.Workflow != nil {
+		inputs = append(inputs, p.Workflow)
+	}
+	for _, issue := range inputs {
 		event.Reasons = append(event.Reasons, diagnostics.Reason{Target: messages.TargetRef{Scope: "workflow", ID: issue.Node, Path: []string{issue.Input}}, Code: p.Code, Message: messages.MessageRef{Key: "invalid_value"}})
 	}
 	return event

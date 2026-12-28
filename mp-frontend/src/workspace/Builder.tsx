@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { useSettingRequest } from './setting-target'
 import { useWorkspaceState, useWorkspaceStorage } from './workspace-state'
 import { RecordRequestError } from '../records'
+import { describeIssue, feedbackLabels, messages } from '../ui/feedback/messages'
 import { useDraftGuard } from '../unsaved'
 import { ButtonControl } from '../ui/ActionControls'
 import { CrmValue } from '../ui/CrmField'
@@ -68,15 +69,21 @@ type Props = {
 function Failure({ dark, error, reload, deleting, autosave, retry, persistent }: {
   dark: boolean; error: unknown; reload: () => void; deleting?: boolean; autosave?: boolean; retry?: () => void; persistent?: boolean
 }) {
-  const { action, b, t, problem } = useBuilderLabels(dark)
-  const issue = error instanceof RecordRequestError ? error.issues[0] : undefined
-  const message = issue?.code === 'migration_required' ? b('migrationRequired') :
-    issue?.code === 'reserved_name' && issue.field && reservedFieldKey(issue.field) ? b('reservedField') :
-    issue?.code === 'reserved_name' && !issue.field ? b('deletedKey') :
-    deleting && error instanceof RecordRequestError && error.code === 'invalid_metadata_change' &&
-      (!issue || issue.code === 'archive_dependency') ? b('deleteBlocked') : undefined
-  const title = message ?? (error instanceof ImpreciseSource ? b('precisionRisk') : issue ? b('invalidChange') : problem(error))
-  const description = issue && !message ? [issue.path || issue.field, issue.code].filter(Boolean).join(' · ') : undefined
+  const { action, b, t, problem, i18n } = useBuilderLabels(dark)
+  const items = error instanceof RecordRequestError ? error.issues : []
+  const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+  const special = (issue: RecordRequestError['issues'][number]) =>
+    issue.code === 'migration_required' ? b('migrationRequired') :
+      issue.code === 'reserved_name' && issue.field && reservedFieldKey(issue.field) ? b('reservedField') :
+      issue.code === 'reserved_name' && !issue.field ? b('deletedKey') :
+      deleting && issue.code === 'archive_dependency' ? b('deleteBlocked') : undefined
+  const message = items.length === 1 ? special(items[0]) :
+    !items.length && deleting && error instanceof RecordRequestError && error.code === 'invalid_metadata_change' ? b('deleteBlocked') : undefined
+  const title = message ?? (error instanceof ImpreciseSource ? b('precisionRisk') : items.length ? b('invalidChange') : problem(error))
+  const description = !message && items.length ? items.map(item => [
+    item.object, item.path || item.field, special(item) ?? (Object.hasOwn(messages.en, item.code)
+      ? describeIssue(item, labels) : labels('invalid_metadata_change')),
+  ].filter(Boolean).join(' · ')).join(' ') : undefined
   if (autosave) return <SaveFeedback dark={dark} tone="error" title={title} description={description}>
     {retry && <ButtonControl appearance={action} label={t('retry')} onClick={retry} />}
     <ButtonControl appearance={action} label={t('reload')} onClick={reload} />

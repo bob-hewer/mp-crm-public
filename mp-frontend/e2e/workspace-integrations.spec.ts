@@ -767,7 +767,14 @@ test('a webhook action can send selected fields without watching a change', asyn
       expect(req.postDataJSON()).toEqual({ ...draft, draft: undefined, revision: 1, active: true })
       if (!rejected) {
         rejected = true
-        return route.fulfill({ status: 400, json: {} })
+        return route.fulfill({ status: 400, json: {
+          error: 'invalid_record', issue: { input: 'http.url' }, diagnostic: {
+            eventId: id, code: 'INVALID_RECORD',
+            reasons: ['http.url', 'http.bodyFields'].map(input => ({
+              code: 'INVALID_RECORD', target: { scope: 'workflow', path: [input] }, message: { key: 'invalid_value' },
+            })),
+          },
+        } })
       }
       return route.fulfill({ json: { ...rule, revision: 2 } })
     }
@@ -819,7 +826,7 @@ test('a webhook action can send selected fields without watching a change', asyn
   await expect(dialog.getByRole('combobox', { name: 'Action', exact: true })).toContainText(settings.label)
   await expect(dialog.getByRole('textbox', { name: /Path starting/ })).toHaveValue('/dispatch')
   await save.click()
-  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toContainText(/Path starting.*Fields to send/)
   await expect(dialog.getByRole('textbox', { name: /Path starting/ })).toHaveValue('/dispatch')
   await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   await save.click()

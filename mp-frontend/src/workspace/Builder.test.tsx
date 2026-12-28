@@ -1332,6 +1332,12 @@ it.each([false, true])('confirms object deletion with the reviewed definition (a
 })
 
 it.each([
+  { reason: 'two settings', expected: /Order.*required.*Check the setting type.*Order.*due.*Select a supported option/, response: () => Response.json({
+    error: 'invalid_metadata_change', issues: [
+      { object: 'Order', path: '/fields/name/settings/required', code: 'invalid_type' },
+      { object: 'Order', field: 'due', code: 'invalid_choice' },
+    ],
+  }, { status: 400 }) },
   { reason: 'dependencies', expected: /Check relations with other objects/, response: () => Response.json({
     error: 'invalid_metadata_change', issues: [{ object: 'Order', path: '/settings/deleted', code: 'archive_dependency' }],
   }, { status: 400 }) },

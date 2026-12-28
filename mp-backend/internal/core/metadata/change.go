@@ -76,3 +76,14 @@ func ObjectChangeIssue(err error) (ChangeIssue, bool) {
 	}
 	return issue, true
 }
+
+// Address returns decoded setting keys in the public source document.
+func (i ChangeIssue) Address() []string {
+	if parts := pointerParts(i.Path); len(parts) > 0 {
+		return parts
+	}
+	if i.Field != "" {
+		return []string{"fields", i.Field}
+	}
+	return []string{}
+}

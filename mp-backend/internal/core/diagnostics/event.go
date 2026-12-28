@@ -43,3 +43,24 @@ func Attempt(scope, id string, sequence int64, code string) *Event {
 	eventID := uuid.NewV5(uuid.NamespaceOID, scope+"/"+id+"/"+strconv.FormatInt(sequence, 10))
 	return Failure(eventID.String(), scope, code, scope, id)
 }
+
+// Collect follows wrapped and joined failures in order, stopping at each
+// requested diagnostic boundary. Never descend into its private cause.
+func Collect[T error](err error) []T {
+	var result []T
+	var visit func(error)
+	visit = func(err error) {
+		switch e := err.(type) {
+		case T:
+			result = append(result, e)
+		case interface{ Unwrap() []error }:
+			for _, cause := range e.Unwrap() {
+				visit(cause)
+			}
+		case interface{ Unwrap() error }:
+			visit(e.Unwrap())
+		}
+	}
+	visit(err)
+	return result
+}

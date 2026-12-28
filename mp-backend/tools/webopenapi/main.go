@@ -452,7 +452,8 @@ func browserSchemas() map[string]obj {
 			"object": str, "field": str, "path": str, "code": str, "params": obj{"type": "object"},
 		}),
 		"MetadataChangeError": object([]string{"error"}, obj{
-			"error": str, "issues": obj{"type": "array", "items": ref("MetadataIssue")},
+			"diagnostic": ref("DiagnosticEvent"),
+			"error":      str, "issues": obj{"type": "array", "items": ref("MetadataIssue")},
 		}),
 		"Login": object([]string{"login", "password"}, obj{"login": obj{"type": "string", "description": "Account login or email address."}, "password": obj{"type": "string", "writeOnly": true}, "rememberMe": rememberMe()}),
 		"Publication": object([]string{"revision", "objects"}, obj{

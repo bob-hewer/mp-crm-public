@@ -24,6 +24,8 @@ export function isColumnIssue(issue: RecordRequestError['issues'][number]) {
 }
 
 const codes = [
+  'invalid_type', 'invalid_choice', 'invalid_metadata_change', 'unknown_setting', 'invalid_bound', 'inverted_range',
+  'invalid_webhook', 'duplicate_member', 'migration_required', 'archive_dependency',
   'required', 'not_nullable', 'invalid_value', 'invalid_integer', 'integer_range', 'invalid_decimal',
   'incomplete_value', 'invalid_currency', 'duration_range', 'invalid_email', 'invalid_phone', 'invalid_url',
   'invalid_boolean', 'invalid_text', 'expected_array', 'missing_attribute', 'unknown_option', 'option_unavailable',

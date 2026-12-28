@@ -14,7 +14,7 @@ import { BindingSources, Entry, inspectorGrid, ParameterFields, PendingParameter
 import { DirectRequestFields } from './WorkflowRequest'
 import { WorkflowTriggerSettings } from './WorkflowTriggerSettings'
 import { outgoingPath } from './integration-directory'
-import { referenceLabels, workflowIssueLabel } from './workflow-labels'
+import { referenceLabels, workflowInputs, workflowIssueLabel } from './workflow-labels'
 import { availableReferences, outgoingSettings, triggerKind, versionFields, type Definition } from './workflow-model'
 import { quiet, type Screen, useSubject } from './runtime'
 import type { CatalogItem } from './schema'
@@ -190,7 +190,7 @@ function RuleForm({ version, open, id: initialID, title, origins, canAddAction, 
     </div>}
     <p className="text-sm text-muted">{text('pauseAddress')}</p>
   </div>
-  const issue = save.error instanceof RecordRequestError ? save.error.workflowIssue : undefined
+  const issues = workflowInputs(save.error).map(issue => workflowIssueLabel(issue.input, w))
   return <SettingsDialog title={title} dark={dark} wide busy={busy} dirty={dirty} onClose={close}
     cancelLabel={t('cancel')} onSubmit={submit} onSave={submit} saveDisabled={!canSave}
     actions={<>
@@ -228,7 +228,7 @@ function RuleForm({ version, open, id: initialID, title, origins, canAddAction, 
       {!version && <OutgoingExample key={rule.object + ':' + rule.scope} path={outgoingPath} rule={rule} id={id} revision={revision}
         dark={dark} csrfToken={csrfToken} valid={!!valid} checking={setChecking} />}
     </div>
-    {save.isError && <Alert tone="error" dark={dark} title={issue?.input ? workflowIssueLabel(issue.input, w)
+    {save.isError && <Alert tone="error" dark={dark} title={issues.length ? issues.join(' · ')
       : save.error instanceof RecordRequestError && save.error.status === 400 ? text('invalid') : problem(save.error)} />}
   </SettingsDialog>
 }

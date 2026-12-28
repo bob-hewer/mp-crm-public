@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/pipelines"
@@ -197,6 +198,12 @@ func logValidation(logger *log.Logger, method string, route Route, revision stri
 		issues = append(issues, records.FieldError{Object: denied.Object, Field: denied.Field, Code: "inaccessible_input"})
 	}
 	if len(issues) == 0 {
+		var input *workflows.Issue
+		if errors.As(failure, &input) || errors.Is(failure, records.ErrInvalid) && strings.HasPrefix(route.operation, "outgoing_") {
+			id := records.NewID()
+			logger.Printf("workflow validation: request=%s method=%s action=%s", id, method, route.Action(method))
+			return id
+		}
 		return ""
 	}
 	request := records.NewID()
@@ -636,17 +643,20 @@ func onlyQuery(q url.Values, keys ...string) bool {
 }
 
 type Problem struct {
-	Workflow      *workflows.Issue
-	Status        int
-	Code, Message string
-	Issues        []records.FieldError
+	Workflow       *workflows.Issue
+	workflowIssues []*workflows.Issue
+	Status         int
+	Code, Message  string
+	Issues         []records.FieldError
 }
 
 func Failure(err error) Problem {
 	var issue *workflows.Issue
 	switch {
 	case errors.As(err, &issue):
-		return Problem{Status: 400, Code: "INVALID_RECORD", Message: "Invalid workflow input.", Workflow: issue}
+		problem := Problem{Status: 400, Code: "INVALID_RECORD", Message: "Invalid workflow input.", Workflow: issue}
+		problem.workflowIssues = diagnostics.Collect[*workflows.Issue](err)
+		return problem
 	case errors.Is(err, workflows.ErrHTTPRecordTooLarge):
 		return Problem{Status: 413, Code: "HTTP_RECORD_TOO_LARGE", Message: "The record exceeds the HTTP request size limit. Select fewer fields."}
 	case errors.Is(err, records.ErrQueryTooLarge):

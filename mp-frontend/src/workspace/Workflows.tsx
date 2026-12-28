@@ -33,7 +33,7 @@ import { WorkflowHistory } from './WorkflowHistory'
 import { WorkflowBlockIcon } from './WorkflowBlock'
 import { WorkflowNode } from './WorkflowNode'
 import { spliceStep } from './workflow-splice'
-import { workflowIssueLabel } from './workflow-labels'
+import { workflowInputs, workflowIssueLabel } from './workflow-labels'
 import { draftFromTemplate, missingIntegrations } from './workflow-template'
 import { serviceFieldsQuery, stepSchema } from './WorkflowServiceFields'
 import { quiet, schemaQuery, type Screen, useSubject } from './runtime'
@@ -616,13 +616,13 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
   })])
   useDraggable({ id: 'workflow-step', sensors, disabled: !canInsert || busy })
   const error = execute.error ?? withdraw.error ?? launch.error
-  const issue = error instanceof RecordRequestError && error.workflowIssue
+  const issues = workflowInputs(error)
   const steps = { ...definition, nodes: Object.fromEntries([...locations].map(([id, entry]) => [id, entry.step])) }
   const stepLabel = (key: string) => describeStep(steps, key, w)
   const message = error instanceof z.ZodError ? w('invalidSetting') :
-    issue ? [
+    issues.length ? issues.map(issue => [
       issue.node && locations.has(issue.node) && stepLabel(issue.node), workflowIssueLabel(issue.input, w),
-    ].filter(Boolean).join(' · ') : undefined
+    ].filter(Boolean).join(' · ')).join(' ') : undefined
   const close = () => show(undefined)
   const leave = () => void navigate(workflows)
   const publicationId = useId()
