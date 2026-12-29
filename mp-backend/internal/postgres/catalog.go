@@ -152,15 +152,15 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 			}
 		}
 		rebuild := first
-		var changed bool
+		var changed, upgradeOrder bool
 		var previousDigest string
 		if !first {
 			// A later edit may restore the same effective digest. A receipt must
 			// still see the intervening change of authorization.
-			if err := tx.QueryRow(ctx, `SELECT coalesce(definition->>'aclDigest','') <> $1, digest FROM mpcrm_data.publication_state WHERE singleton`, defs.ACLDigest).Scan(&changed, &previousDigest); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT coalesce(definition->>'aclDigest','') <> $1, digest, coalesce((model->>'version')::integer,0)<$2 FROM mpcrm_data.publication_state WHERE singleton`, defs.ACLDigest, schema.RelationOrderVersion).Scan(&changed, &previousDigest, &upgradeOrder); err != nil {
 				return err
 			}
-			rebuild = previousDigest != c.Digest()
+			rebuild = upgradeOrder || previousDigest != c.Digest()
 			if changed {
 				if err := bumpRecordACLRevision(ctx, tx); err != nil {
 					return err
@@ -191,7 +191,11 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 					return err
 				}
 			}
-			if err := rebuildComputations(ctx, tx, c, changedComputations(c, old)); err != nil {
+			prior := old
+			if upgradeOrder {
+				prior = nil
+			} // Existing ordered calculations may reflect a former query plan.
+			if err := rebuildComputations(ctx, tx, c, changedComputations(c, prior)); err != nil {
 				return err
 			}
 		}

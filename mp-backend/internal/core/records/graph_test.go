@@ -91,8 +91,8 @@ func TestDraftGraphKeepsIdentityPresenceAndInverseMembership(t *testing.T) {
 	if err = existing.SetLinks(existing.Root().Ref(), "lines", Ref{"Line", lineB}, Ref{"Line", lineA}); err != nil {
 		t.Fatal(err)
 	}
-	if existing.Root().Changed("lines") || !existing.Root().IsAssigned("lines") {
-		t.Fatal("labels or order changed relation identity")
+	if !existing.Root().Changed("lines") || !existing.Root().IsAssigned("lines") {
+		t.Fatal("reordering must change a multi-relation")
 	}
 	partial, err := NewGraph(c, "Payment", Row{ID: NewID(), Version: 1, Values: map[string]any{"lines": []any{map[string]any{"name": "only a label"}}}})
 	if err != nil {

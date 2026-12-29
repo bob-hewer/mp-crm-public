@@ -378,9 +378,11 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expre
 	}
 	owner := p.selectValue(p.row + ".id")
 	from := calculationTable(b.TargetObject, member)
+	position := relationPosition(b, member)
 	var where string
 	if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
 		edge := c.alias()
+		position = relationPosition(b, edge)
 		source, target := "source_id", "target_id"
 		if b.Reversed {
 			source, target = target, source
@@ -412,7 +414,7 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expre
 	if filterFailure != "" {
 		value.failure = anyFailure([]string{value.failure, filterFailure})
 	}
-	value.sql = "SELECT " + value.sql + tail
+	value.sql = "SELECT " + value.sql + ",row_number() OVER (ORDER BY " + position + " NULLS FIRST," + member + ".id) AS ordinal" + tail
 	value.kind = path.Kind
 	return value, nil
 }

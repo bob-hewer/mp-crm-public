@@ -42,6 +42,8 @@ Users must be able to [filter a polymorphic link by object type](architecture/QU
 
 ### Computed fields
 
+Each multi-relation endpoint has its own saved order. Adding or relinking appends a member. Restoring a member returns it to its retained slot. Sorting a view must leave the card, draft and ordered calculation inputs unchanged. See [ordered collections](architecture/CALCULATIONS.md#ordered-collections).
+
 Expression, Lookup and Rollup use a common calculation engine. Saving a field must infer its result type from its definition, even when no records exist. A virtual field reflects current inputs on every read. Its result type can change without migrating a column. The record editor must be able to preview it locally from authorized data, including unsaved edits. Both record APIs must return the server result.
 
 A materialized field has a fixed result type. Changing it, including through an upstream calculation, requires an explicit migration. Warn the administrator about irreversibility before asking for confirmation. Preserve the old values and reject unconfirmed changes. Lookup can follow the source, copy it once or copy it again when the relation changes. Editing the same linked record must leave both captured values intact. See [computed fields in Go](architecture/CALCULATIONS.md#computed-fields-in-go) for the implemented scope.

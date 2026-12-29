@@ -244,11 +244,10 @@ func numericCallSQL(name string, values []string) string {
 	return "(CASE WHEN " + a + " IS NULL OR " + b + " IS NULL OR " + b + " < 0 OR " + b + " > 100 OR " + b + " <> trunc(" + b + ") THEN NULL ELSE power(" + a + "," + exponent + ") END)"
 }
 
-// Collection producers expose one value column; FIRST/LAST/JOIN derive an ordinal
-// only in the ordered aggregate, outside ordinary scalar subqueries.
+// The producer supplies the relation rank or native JSON ordinal. A row
+// number over an unordered subquery would depend on the execution plan.
 func orderedArraySQL(name, rows, kind string, values []string) string {
-	// WITH ORDINALITY applies to set-returning functions, not SELECT subqueries.
-	source := " FROM (SELECT value,row_number() OVER () AS ordinal FROM (" + rows + ") AS collection_rows(value)) AS inputs"
+	source := " FROM (" + rows + ") AS inputs(value,ordinal)"
 	if name == "FIRST" || name == "LAST" {
 		order := "ASC"
 		if name == "LAST" {

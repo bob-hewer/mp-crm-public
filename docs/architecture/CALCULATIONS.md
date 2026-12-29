@@ -112,6 +112,12 @@ During [whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration), the
 
 A missing link postpones the first capture. A complete path with a null source value captures null. The private JSONB state holds the ordered IDs of the path, including any intermediate record. Replacing either link changes the identity sequence. Saving an unrelated field or resubmitting the same link preserves the copy. Clearing and later restoring a link triggers a new capture in the relation-change mode. A single atomic save observes only the final graph.
 
+### Ordered collections
+
+The [record graph](../../mp-backend/internal/postgres/relation_order.go) assigns positions under the same transaction and version checks as membership edits. A foreign key has a position for its inverse. An edge has independent source and target positions. A NULL rank keeps pre-upgrade rows before appended rows, ordered by object type and UUID. Projection version 4 adds these nullable columns and rebuilds stored results. Trash retains physical slots. An explicit replacement permutes the active slots after access checks. A stale or unauthorized edit fails atomically. The editor uses a complete replacement only for a changed order with a known baseline and continues to submit membership deltas for ordinary additions and removals.
+
+Record pages, graph previews and SQL projections use those ranks. FIRST, LAST and JOIN consume explicit ordinals. Ordinary JSON arrays retain native ordinality. A table sort is local to its view.
+
 ### Transaction and invalidation
 
 The [calculation plan](../../mp-backend/internal/postgres/computation.go) binds every input attribute and relation hop to its consumers. It orders dependencies before consumers, including a stored field that supplies a snapshot during graph creation. A patch starts with the submitted columns, audit attributes and affected link endpoints. Inserting a record or changing its lifecycle selects the whole affected row. Backward traversal follows relation bindings in batches. The previous and next inverse endpoints both participate, so moving a purchase removes its amount from one customer and adds it to the other. Independent scalar imports refresh a page together inside the import savepoint.

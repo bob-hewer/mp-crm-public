@@ -110,8 +110,8 @@ func TestStoredJoinExpressionProjectsInLiveCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	artists := make([]records.Row, 0, 2)
-	for _, name := range []string{"A", "B"} {
-		artist, err := repo.Create(ctx, p, "Artist", records.Change{Values: map[string]any{
+	for i, name := range []string{"A", "B"} {
+		artist, err := repo.Create(ctx, p, "Artist", records.Change{ID: []string{"f0000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000001"}[i], Values: map[string]any{
 			"name": name, "contacts": []any{map[string]any{"id": contact.ID}},
 		}})
 		if err != nil {
@@ -124,10 +124,10 @@ func TestStoredJoinExpressionProjectsInLiveCard(t *testing.T) {
 		first = artists[1].Values["createdAt"].(string)
 	}
 	contact, err = repo.Get(ctx, p, "Contact", contact.ID)
-	if err != nil || contact.Values["artistNames"] != "A, B" && contact.Values["artistNames"] != "B, A" ||
+	if err != nil || contact.Values["artists"].([]any)[0].(map[string]any)["id"] != artists[0].ID || contact.Values["artistNames"] != "A, B" ||
 		contact.Values["liveArtistNames"] != contact.Values["artistNames"] ||
-		(contact.Values["firstArtistName"] != "A" && contact.Values["firstArtistName"] != "B") ||
-		(contact.Values["lastArtistName"] != "A" && contact.Values["lastArtistName"] != "B") ||
+		contact.Values["firstArtistName"] != "A" ||
+		contact.Values["lastArtistName"] != "B" ||
 		contact.Values["firstArtistCreatedAt"] != first {
 		t.Fatalf("stored collection formulas: %#v, %v", contact.Values, err)
 	}
@@ -141,6 +141,16 @@ func TestStoredJoinExpressionProjectsInLiveCard(t *testing.T) {
 		values["firstArtistName"] != contact.Values["firstArtistName"] || values["lastArtistName"] != contact.Values["lastArtistName"] ||
 		values["firstArtistCreatedAt"] != first {
 		t.Fatalf("live card formulas: %#v", values)
+	}
+	contact, err = repo.Update(ctx, p, "Contact", contact.ID, records.Change{Version: contact.Version, Values: map[string]any{"artists": []any{map[string]any{"id": artists[1].ID}, map[string]any{"id": artists[0].ID}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact, err = repo.Get(ctx, p, "Contact", contact.ID)
+	if err != nil || contact.Values["artistNames"] != "B, A" || contact.Values["liveArtistNames"] != "B, A" ||
+		contact.Values["firstArtistName"] != "B" || contact.Values["lastArtistName"] != "A" ||
+		contact.Values["artists"].([]any)[0].(map[string]any)["id"] != artists[1].ID {
+		t.Fatalf("reordered: %v %#v", err, contact.Values)
 	}
 }
 
@@ -188,4 +198,51 @@ func TestStoredLookupTwoHopCapture(t *testing.T) {
 	}
 	change("Company", org, map[string]any{"regionId": other.ID})
 	check("Region B", "Region B")
+}
+
+func TestInverseFKOrderSurvivesTrashAndReattachment(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{
+ "parent":{"type":"relation"},"children":{"type":"relation_many"},
+ "summary":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"JOIN({children.name}, \", \")"}}}
+ },"relations":{"parent":{"targets":["Note"]},"children":{"targets":["Note"],"inverseOf":"parent"}}}`)}})
+	create := func(name string, parent any) records.Row {
+		t.Helper()
+		row, err := repo.Create(ctx, p, "Note", records.Change{Values: map[string]any{"name": name, "parentId": parent}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	owner := create("owner", nil)
+	a, b, c := create("A", owner.ID), create("B", owner.ID), create("C", owner.ID)
+	check := func(want string) records.Row {
+		t.Helper()
+		row, err := repo.Get(ctx, p, "Note", owner.ID)
+		if err != nil || row.Values["summary"] != want {
+			t.Fatalf("want %q got %v, %v", want, row.Values, err)
+		}
+		return row
+	}
+	check("A, B, C")
+	if err := repo.Archive(ctx, p, "Note", b.ID, b.Version); err != nil {
+		t.Fatal(err)
+	}
+	current := check("A, C")
+	_, err := repo.Update(ctx, p, "Note", owner.ID, records.Change{Version: current.Version, Values: map[string]any{"children": []any{map[string]any{"id": c.ID}, map[string]any{"id": a.ID}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("C, A")
+	if _, err = repo.Restore(ctx, p, "Note", b.ID, b.Version+1); err != nil {
+		t.Fatal(err)
+	}
+	current = check("C, B, A")
+	for _, add := range []bool{false, true} {
+		current, err = repo.ChangeLink(ctx, p, "Note", owner.ID, "children", records.Ref{Object: "Note", ID: c.ID}, add, current.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("B, A, C")
 }
