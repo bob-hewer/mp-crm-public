@@ -44,7 +44,7 @@ export function BuilderLocalization({ data, locale, editable, csrfToken, dark, o
   const selected = sections.includes(section) ? section : sections[0]
   const rows = source.rows.filter(row => row.category === category && row.section === selected)
   const needle = query.trim().toLocaleLowerCase(source.locale)
-  const matches = needle && source.rows.filter(row => [row.id, text(row), row.factory].some(value =>
+  const matches = needle && source.rows.filter(row => [row.id, row.section + '.' + row.key, text(row), row.factory].some(value =>
     value.toLocaleLowerCase(source.locale).includes(needle)))
   const invalid = source.rows.find(row => issues[row.id])
   const offset = Math.min(page, Math.max(0, Math.ceil(rows.length / pageSize) - 1)) * pageSize

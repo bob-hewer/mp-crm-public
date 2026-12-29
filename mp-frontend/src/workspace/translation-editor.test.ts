@@ -32,3 +32,18 @@ it('applies a published factory caption and option without replacing the origina
   expect(data.fields.outcome.settings?.options).toEqual(['open'])
   expect(translateCatalog({ revision: 'r', items: [{ object: 'TaskStage', navigation: true, actions: [] }] }, 'en').items[0].label).toBe('Column')
 })
+
+it('exposes type options on User and applies readable captions without changing account types', () => {
+  const options = ['user', 'api', 'system']
+  const source = inventory(manager.parse({
+    revision: 'a'.repeat(64), relationTargets: [], fieldTypes: [], optionCatalogs: {},
+    objects: [{ key: 'User', instance: false, open: true, addFields: false, addRelations: false,
+      fields: [{ key: 'userType', open: true, properties: [{ path: '/settings/options', editable: false, value: options }] }] }],
+  }), 'ru')
+  expect(source.rows.filter(row => row.section === 'User.userType').map(row => row.key)).toEqual(options)
+  const data = recordSchema.parse({ object: 'User', revision: 'r', maxHops: 2, fields: {
+    userType: { type: 'enum', create: false, update: false, multiple: false, attributes: [], settings: { options } },
+  } })
+  expect(translateSchema(data, 'ru').fields.userType.settings?.options)
+    .toMatchObject([{ key: 'user', label: 'Пользователь' }, { key: 'api', label: 'API' }, { key: 'system', label: 'Система' }])
+})
