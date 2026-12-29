@@ -60,6 +60,14 @@ func TestQueryNumericExpressions(t *testing.T) {
 			got, err := expressions.Evaluate(node, func(path string) (expressions.Value, error) {
 				v := expressions.Value{Kind: "integer"}
 				switch path {
+				case "beginDay", "endDay":
+					v.Kind = "date"
+					if id == parent {
+						v.Data = map[string]string{"beginDay": "2000-01-01", "endDay": "1900-01-01"}[path]
+					}
+				case "name":
+					v.Kind = "text"
+					v.Data = map[string]string{parent: "a", child: "bb"}[id]
 				case "price":
 					v.Kind = "decimal"
 					if id == child {
