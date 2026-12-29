@@ -10,7 +10,10 @@ export class TransferLimit extends Error {}
 
 const id = recordRow.shape.id
 const properties = z.record(z.string(), z.unknown())
-const bundle = exported.extend({
+// Let the server report invalid catalog properties with the same paths and
+// reasons as apply. Catalog labels are optional for building selectors.
+const bundle = exported.loose().extend({
+  catalogs: z.unknown().optional(),
   objects: z.record(objectKey, properties),
   records: z.strictObject({ object: objectKey, id, values: properties }).array().max(selectionLimit),
 })
@@ -33,7 +36,8 @@ export function parsePackage(source: string) {
     return [id, [object, typeof title === 'string' && title.slice(0, 100), id].filter(Boolean).join(' · ')]
   }))
   const owners = Object.fromEntries(data.records.map(row => [row.id, row.object]))
-  const catalogs = Object.fromEntries(catalogLabels(data.catalogs ?? {}))
+  const lists = exported.shape.catalogs.safeParse(data.catalogs)
+  const catalogs = Object.fromEntries(catalogLabels(lists.data ?? {}))
   return { source: source.trim(), objects, records, labels, owners, catalogs }
 }
 

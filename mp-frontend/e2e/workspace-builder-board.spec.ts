@@ -3414,3 +3414,70 @@ test('pipeline record filter survives quick filters, search and a reload without
   await page.reload()
   await expect.poll(() => selection.filter).toEqual(base)
 })
+
+for (const locale of ['ru', 'en']) {
+  test(`reviews linked configuration and reports package issues in ${locale}`, async ({ page }) => {
+    const ru = locale === 'ru'
+    if (ru) await russianManager(page)
+    const keys = ['Deal', 'Order', 'Position']
+    const objects = keys.map(key => ({ key, instance: true, open: true, addFields: true, addRelations: true }))
+    const pack = {
+      format: 'mpcrm.configuration', version: 1, records: [],
+      objects: {
+        Deal: { fields: { orders: { type: 'relation_many' } }, relations: { orders: { targets: ['Order'] } } },
+        Order: { fields: { position: { type: 'relation' } }, relations: { position: { targets: ['Position'] } } },
+        Position: { fields: { rank: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: id } } } } },
+      },
+      catalogs: { [id]: { key: 'orderRank', name: 'Rank', names: { ru: 'Ранг', en: 'Rank' }, options: ['normal'] } },
+    }
+    await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [] } }))
+    await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: { revision, objects, fieldTypes: [], relationTargets: [] } }))
+    const kept: string[][] = []
+    await page.route('**/api/web/admin/configuration/**', route => {
+      expect(route.request().url()).toMatch(/\/preview$/)
+      const body = route.request().postDataJSON()
+      const catalog = body.package.catalogs[id]
+      if (catalog.extra || typeof catalog.key !== 'string') return route.fulfill({ status: 400, json: { error: 'invalid_import',
+        issues: [{ code: catalog.extra ? 'unknown_property' : 'invalid_catalog_key',
+          path: '/catalogs/' + id + (catalog.extra ? '/extra' : '/key'), severity: 'error' }] } })
+      expect(body.package).toEqual(pack)
+      kept.push(body.keepExisting)
+      return route.fulfill({ json: { revision, digest: candidate, objects: [], records: 0, conflicts: [],
+        dependencies: { Deal: ['Order'], Order: ['Position'] }, matches: {}, external: {} } })
+    })
+    await page.goto('/crm/settings/transfer')
+    const picker = page.getByLabel(ru ? 'Файл конфигурации' : 'Configuration file')
+    const upload = (value: unknown) => picker.setInputFiles({ name: 'transfer.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(value)) })
+    const preview = page.getByRole('button', { name: ru ? 'Предпросмотр' : 'Preview', exact: true })
+    const unchanged = page.getByText(ru ? 'Изменений для применения нет.' : 'No changes to apply.')
+    await upload(pack)
+    await preview.click()
+    await expect(unchanged).toBeVisible()
+    for (const key of keys) {
+      await page.getByRole('combobox', { name: ru ? /Сохранить текущие настройки/ : /Keep existing settings/ }).click()
+      await page.getByRole('option', { name: new RegExp(key) }).click()
+      await page.keyboard.press('Escape')
+    }
+    await preview.click()
+    await expect(unchanged).toBeVisible()
+    expect(kept).toEqual([[], keys])
+    await expect(page.getByRole('button', { name: ru ? 'Применить конфигурацию' : 'Apply configuration' })).toHaveCount(0)
+    await upload({ ...pack, catalogs: { [id]: { ...pack.catalogs[id], extra: 'secret' } } })
+    await preview.click()
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('/catalogs/' + id + '/extra')
+    await expect(alert).toContainText(ru ? 'Удалите неизвестное свойство' : 'Remove the unknown property')
+    await expect(alert).not.toContainText('secret')
+    await expect(unchanged).toHaveCount(0)
+    await upload({ ...pack, catalogs: { [id]: { ...pack.catalogs[id], key: 42 } } })
+    await preview.click()
+    await expect(alert).toContainText('/catalogs/' + id + '/key')
+    await expect(alert).toContainText(ru ? 'Начните ключ' : 'Start the list key')
+    await upload(pack)
+    await preview.click()
+    await expect(unchanged).toBeVisible()
+    await expect(page.getByText('/catalogs/' + id + '/key')).toHaveCount(0)
+    expect(kept).toEqual([[], keys, []])
+  })
+}
