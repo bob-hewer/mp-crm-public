@@ -67,7 +67,7 @@ func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *Na
 	}
 	for id, choice := range in.Decisions {
 		if selected[id] == "" || choice != "create" && !records.ValidID(choice) {
-			return nil, nil, records.ErrInvalid
+			return nil, nil, &records.FieldError{Path: "/decisions", Code: "incompatible_mapping"}
 		}
 	}
 	planned := map[string]imported{}
@@ -91,7 +91,7 @@ func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *Na
 		for attr := range n.Values {
 			key, ok := c.RecordInputField(n.Object, attr)
 			if !ok || !portableField(c, access.Principal{}, n.Object, key) {
-				return nil, nil, records.ErrInvalid
+				return nil, nil, &records.FieldError{Object: n.Object, ID: n.ID, Path: "/values", Code: "invalid_package_value"}
 			}
 			_, ft, _ := c.RecordField(n.Object, key)
 			if ft.Relation != "" {
@@ -109,7 +109,7 @@ func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *Na
 				id := ref.ID
 				if object, ok := selected[id]; ok {
 					if object != ref.Object {
-						return nil, nil, records.ErrInvalid
+						return nil, nil, &records.FieldError{Object: n.Object, ID: n.ID, Field: key, Code: "incompatible_mapping"}
 					}
 					if choice := in.Decisions[id]; choice != "" && choice != "create" {
 						ref.ID = choice
@@ -117,7 +117,7 @@ func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *Na
 				} else {
 					if to, ok := in.Replacements[id]; ok {
 						if !records.ValidID(to) || selected[to] != "" {
-							return nil, nil, records.ErrInvalid
+							return nil, nil, &records.FieldError{Object: n.Object, ID: n.ID, Field: key, Code: "incompatible_mapping"}
 						}
 						usedReplacements[id] = true
 						ref.ID = to
@@ -126,10 +126,10 @@ func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *Na
 					// Its own outgoing links will never be written, however.
 					if !reuse {
 						if prior := out.External[id]; prior != "" && prior != ref.Object {
-							return nil, nil, records.ErrInvalid
+							return nil, nil, &records.FieldError{Object: n.Object, ID: n.ID, Field: key, Code: "incompatible_mapping"}
 						}
 						if prior := external[ref.ID]; prior != "" && prior != ref.Object {
-							return nil, nil, records.ErrInvalid
+							return nil, nil, &records.FieldError{Object: n.Object, ID: n.ID, Field: key, Code: "incompatible_mapping"}
 						}
 						out.External[id] = ref.Object
 						external[ref.ID] = ref.Object
@@ -149,7 +149,7 @@ func (in NativeImport) resolve(c *metadata.Catalog, rows []records.Node, out *Na
 		planned[n.ID] = row
 	}
 	if len(usedReplacements) != len(in.Replacements) {
-		return nil, nil, records.ErrInvalid
+		return nil, nil, &records.FieldError{Path: "/replacements", Code: "incompatible_mapping"}
 	}
 	refs := []records.Ref{}
 	for _, id := range slices.Sorted(maps.Keys(external)) {

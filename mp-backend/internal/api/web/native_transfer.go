@@ -3,7 +3,10 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"mpcrm/internal/core/metadata"
@@ -79,9 +82,9 @@ func (rt *Router) nativeTransfer(w http.ResponseWriter, r *http.Request, p iam.P
 		})
 		return
 	}
-	in, ok := importSelection(body, strings.HasSuffix(r.URL.Path, "/apply"))
-	if !ok {
-		reject(w, 400, "invalid_import")
+	in, err := importSelection(body, strings.HasSuffix(r.URL.Path, "/apply"))
+	if err != nil {
+		transferReply(w, "import", nil, err)
 		return
 	}
 	runTransfer(w, ctx, store, p, "import", in.Digest != "", func(ctx context.Context) (any, error) {
@@ -131,42 +134,46 @@ func exportSelection(body map[string]any) (out transfer.ExportRequest, ok bool) 
 	return out, true
 }
 
-func importSelection(body map[string]any, apply bool) (in transfer.NativeImport, ok bool) {
-	for key, value := range body {
+func importSelection(body map[string]any, apply bool) (in transfer.NativeImport, err error) {
+	in.Package, err = nativePackage(body["package"])
+	if err != nil {
+		return in, err
+	}
+	for _, key := range slices.Sorted(maps.Keys(body)) {
+		value := body[key]
+		var ok bool
 		switch key {
 		case "package":
-			if in.Package, ok = nativePackage(value); !ok {
-				return in, false
-			}
+			continue
 		case "digest":
 			in.Digest, _ = value.(string)
 			// Process commits on a nonempty digest. A preview must never
 			// dispatch an application, even if a caller resends a prior body.
 			if !apply || !validMetadataRevision(in.Digest) {
-				return in, false
+				return in, records.ErrInvalid
 			}
 		case "objects":
 			if in.Objects, ok = transferList(value, metadata.ValidObjectKey); !ok {
-				return in, false
+				return in, &records.FieldError{Path: "/" + key, Code: "incompatible_mapping"}
 			}
 		case "keepExisting":
 			if in.KeepExisting, ok = transferList(value, metadata.ValidObjectKey); !ok {
-				return in, false
+				return in, &records.FieldError{Path: "/" + key, Code: "incompatible_mapping"}
 			}
 		case "records":
 			if in.Records, ok = transferList(value, records.ValidID); !ok {
-				return in, false
+				return in, &records.FieldError{Path: "/" + key, Code: "incompatible_mapping"}
 			}
 		case "replacements", "decisions":
 			entries, ok := value.(map[string]any)
 			if !ok {
-				return in, false
+				return in, &records.FieldError{Path: "/" + key, Code: "incompatible_mapping"}
 			}
 			mapping := make(map[string]string, len(entries))
 			for id, entry := range entries {
 				target, _ := entry.(string)
 				if !records.ValidID(id) || !(records.ValidID(target) || key == "decisions" && target == "create") {
-					return in, false
+					return in, &records.FieldError{Path: "/" + key, Code: "incompatible_mapping"}
 				}
 				mapping[id] = target
 			}
@@ -176,50 +183,109 @@ func importSelection(body map[string]any, apply bool) (in transfer.NativeImport,
 				in.Replacements = mapping
 			}
 		default:
-			return in, false
+			return in, unknownProperty("", key)
 		}
 	}
-	return in, body["package"] != nil && apply == (in.Digest != "")
+	if apply != (in.Digest != "") {
+		return in, records.ErrInvalid
+	}
+	return in, nil
 }
 
-func nativePackage(value any) (pack transfer.Package, ok bool) {
+// Report a bounded, addressable property, never the rejected value or a
+// free-form property name supplied by the uploaded file.
+func unknownProperty(path, key string) error {
+	if metadata.ValidResourceKey(key) {
+		path += "/" + key
+	}
+	return &records.FieldError{Path: path, Code: "unknown_property"}
+}
+
+func packageCatalog(path string, entry any) (json.RawMessage, error) {
+	catalog, ok := entry.(map[string]any)
+	if !ok {
+		return nil, &records.FieldError{Path: path, Code: "invalid_package_value"}
+	}
+	name, _ := catalog["name"].(string)
+	if !metadata.ValidCatalogName(name) {
+		return nil, &records.FieldError{Path: path + "/name", Code: "invalid_catalog_name"}
+	}
+	if _, ok := catalog["options"].([]any); !ok {
+		return nil, &records.FieldError{Path: path + "/options", Code: "invalid_catalog_options"}
+	}
+	for _, property := range slices.Sorted(maps.Keys(catalog)) {
+		switch property {
+		case "name", "options":
+		case "key":
+			key, _ := catalog[property].(string)
+			if !metadata.ValidCatalogKey(key) {
+				return nil, &records.FieldError{Path: path + "/key", Code: "invalid_catalog_key"}
+			}
+		case "names":
+			names, ok := catalog[property].(map[string]any)
+			if !ok {
+				return nil, &records.FieldError{Path: path + "/names", Code: "invalid_catalog_names"}
+			}
+			for lang, value := range names {
+				label, _ := value.(string)
+				if !metadata.ValidCatalogTranslation(lang, label) {
+					return nil, &records.FieldError{Path: path + "/names", Code: "invalid_catalog_names"}
+				}
+			}
+		default:
+			return nil, unknownProperty(path, property)
+		}
+	}
+	return json.Marshal(catalog)
+}
+
+func nativePackage(value any) (pack transfer.Package, err error) {
 	doc, _ := value.(map[string]any)
+	for _, key := range slices.Sorted(maps.Keys(doc)) {
+		switch key {
+		case "format", "version", "objects", "records", "catalogs":
+		default:
+			return pack, unknownProperty("", key)
+		}
+	}
 	objects, haveObjects := doc["objects"].(map[string]any)
 	rows, haveRows := doc["records"].([]any)
 	pack.Format, _ = doc["format"].(string)
 	version, _ := doc["version"].(json.Number)
-	expected := 4
+	if version != "1" {
+		return pack, &records.FieldError{Path: "/version", Code: "invalid_package_value"}
+	}
+	if !haveObjects || len(objects) > records.MaxRequestRecords {
+		return pack, &records.FieldError{Path: "/objects", Code: "invalid_package_value"}
+	}
+	if !haveRows || len(rows) > records.MaxRequestRecords {
+		return pack, &records.FieldError{Path: "/records", Code: "invalid_package_value"}
+	}
 	if raw, exists := doc["catalogs"]; exists {
-		expected++
 		catalogs, ok := raw.(map[string]any)
 		if !ok {
-			return pack, false
+			return pack, &records.FieldError{Path: "/catalogs", Code: "invalid_package_value"}
 		}
 		pack.Catalogs = make(map[string]json.RawMessage, len(catalogs))
-		for id, entry := range catalogs {
-			catalog, ok := entry.(map[string]any)
-			if !ok || !metadata.ValidCatalogID(id) || len(catalog) != 2 || catalog["name"] == nil || catalog["options"] == nil {
-				return pack, false
+		for _, id := range slices.Sorted(maps.Keys(catalogs)) {
+			if !metadata.ValidCatalogID(id) {
+				return pack, &records.FieldError{Path: "/catalogs", Code: "invalid_package_value"}
 			}
-			data, err := json.Marshal(catalog)
+			pack.Catalogs[id], err = packageCatalog("/catalogs/"+id, catalogs[id])
 			if err != nil {
-				return pack, false
+				return pack, err
 			}
-			pack.Catalogs[id] = data
 		}
-	}
-	if len(doc) != expected || pack.Format == "" || version != "1" || !haveObjects || !haveRows || len(objects) > records.MaxRequestRecords || len(rows) > records.MaxRequestRecords {
-		return pack, false
 	}
 	pack.Version = 1
 	pack.Objects = make(map[string]json.RawMessage, len(objects))
 	for name, obj := range objects {
 		if _, ok := obj.(map[string]any); !ok || !metadata.ValidObjectKey(name) {
-			return pack, false
+			return pack, &records.FieldError{Path: "/objects", Code: "invalid_package_value"}
 		}
 		raw, err := json.Marshal(obj)
 		if err != nil {
-			return pack, false
+			return pack, err
 		}
 		pack.Objects[name] = raw
 	}
@@ -231,8 +297,8 @@ func nativePackage(value any) (pack transfer.Package, ok bool) {
 		node.ID, _ = row["id"].(string)
 		node.Values, _ = row["values"].(map[string]any)
 		if len(row) != 3 || node.Values == nil || node.ID == "" || node.Object == "" {
-			return pack, false
+			return pack, &records.FieldError{Path: "/records/" + strconv.Itoa(i), Code: "invalid_package_value"}
 		}
 	}
-	return pack, true
+	return pack, nil
 }
