@@ -12,7 +12,7 @@ import (
 // object replacements. A translation-only save must preserve every other setting.
 func (c *Catalog) ChangedSettings(prior *Catalog) []string {
 	a, b := prior.definitions, c.definitions
-	objects, translations := len(a.Objects) != len(b.Objects), false
+	objects, translations := len(a.Objects) != len(b.Objects), !reflect.DeepEqual(a.Messages, b.Messages)
 	for key, after := range b.Objects {
 		before, exists := a.Objects[key]
 		if changedTranslations(before, after) {
@@ -84,6 +84,9 @@ func changedTranslations(before, after Object) bool {
 // section and the references the editor is allowed to display.
 func (v *ManagerView) RestrictSections(resource string, catalogs, translations bool) {
 	v.RestrictAdminSettings()
+	if !translations {
+		v.MessageOverrides = nil
+	}
 	if resource != "metadata" {
 		v.FieldTypes = []ManagerTypeView{}
 		v.RelationTargets = []string{}

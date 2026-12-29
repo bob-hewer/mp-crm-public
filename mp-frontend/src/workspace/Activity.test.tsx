@@ -484,3 +484,35 @@ it('rechecks the initial discussion read when a comment arrives on the open task
   </>)
   expect(await screen.findByText('Approved')).toBeVisible()
 })
+
+it('distinguishes restricted history from unlinking and opens visible targets', async () => {
+  const buyer = { ...name, type: 'relation', relation: 'one', targets: ['Album'], settings: { label: 'Buyer' },
+    attributes: [{ key: 'buyerId', role: 'id', kind: 'uuid', sortable: false }] }
+  const onOpen = vi.fn()
+  vi.stubGlobal('fetch', async () => Response.json({ items: [{
+    eventId: 1, at: createdAt, action: 'update', before: {}, after: { buyerId: parent },
+    relationChanges: { buyer: { removed: [], hiddenBefore: true, added: [{ object: 'Album', id: parent, name: 'Payment' }] } },
+  }] }))
+  mount(<Activity {...props} schema={{ ...schema, fields: { buyer } }} widget="history" onOpen={onOpen} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Buyer' }))
+  expect(screen.getByRole('listitem')).toHaveTextContent('Unavailable → Payment')
+  const link = screen.getByRole('link', { name: 'Payment' })
+  expect(link).toHaveAttribute('href', '/crm/Album/record/' + parent)
+  expect(link).toHaveClass('crm-link')
+  link.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+  expect(onOpen).not.toHaveBeenCalled()
+  await userEvent.click(link)
+  expect(onOpen).toHaveBeenCalledWith('Album', parent)
+})
+
+it('groups multi-link changes and distinguishes equal titles across target types', async () => {
+  const peers = { ...name, type: 'relation_many', relation: 'parents', multiple: true, settings: { label: 'Peers' } }
+  vi.stubGlobal('fetch', async () => Response.json({ items: [{
+    eventId: 1, at: createdAt, action: 'update', before: {}, after: {},
+    relationChanges: { peers: { removed: [{ object: 'Album', id: parent, name: 'April' }],
+      added: [{ object: 'Task', id: parent, name: 'April' }] } },
+  }] }))
+  mount(<Activity {...props} schema={{ ...schema, fields: { peers } }} widget="history" />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Peers' }))
+  expect(screen.getByRole('listitem')).toHaveTextContent(/Added.*April.*Task.*Removed.*April.*Album/)
+})

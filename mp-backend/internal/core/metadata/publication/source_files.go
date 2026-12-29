@@ -27,13 +27,13 @@ type sourceImages struct {
 var directories = [...]string{
 	ObjectDefinitions: "definition/objects", ObjectPolicies: metadata.ObjectACLDirectory,
 	FieldTypes: "definition/field-types", AdminPolicies: "acl/admin", FilePolicies: "acl/files",
-	RoleDefinitions: metadata.RoleDefinitionDirectory, CatalogDefinitions: metadata.CatalogDirectory,
+	RoleDefinitions: metadata.RoleDefinitionDirectory, CatalogDefinitions: metadata.CatalogDirectory, MessageDefinitions: metadata.MessageDirectory,
 }
 
 func (c Changes) entries() []map[string]json.RawMessage {
 	return []map[string]json.RawMessage{
 		ObjectDefinitions: c.Objects, ObjectPolicies: c.ACL, FieldTypes: c.FieldTypes,
-		AdminPolicies: c.Admin, FilePolicies: c.Files, RoleDefinitions: c.Roles, CatalogDefinitions: c.Catalogs,
+		AdminPolicies: c.Admin, FilePolicies: c.Files, RoleDefinitions: c.Roles, CatalogDefinitions: c.Catalogs, MessageDefinitions: c.Messages,
 	}
 }
 func (c Changes) count() int {
@@ -148,7 +148,7 @@ func (s sources) versionChanges(ch *Changes) (map[string][]byte, error) {
 	out := Changes{
 		Objects: map[string]json.RawMessage{}, ACL: map[string]json.RawMessage{}, FieldTypes: map[string]json.RawMessage{},
 		Admin: map[string]json.RawMessage{}, Files: map[string]json.RawMessage{}, Roles: map[string]json.RawMessage{},
-		Catalogs: map[string]json.RawMessage{},
+		Catalogs: map[string]json.RawMessage{}, Messages: map[string]json.RawMessage{},
 	}
 	sets = out.entries()
 	for f := range s.observed {

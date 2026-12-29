@@ -100,9 +100,12 @@ func extendEditorSchemas(s map[string]obj) {
 	captions := obj{"type": "object", "additionalProperties": false, "properties": obj{
 		"label": text, "pluralLabel": text, "fields": obj{"type": "object", "additionalProperties": text},
 	}}
-	s["TranslationChange"] = object(obj{"revision": text, "object": text,
-		"translations": obj{"type": "object", "additionalProperties": false, "properties": obj{"en": captions, "ru": captions}},
-	}, "revision", "object", "translations")
+	labels := obj{"type": "object", "additionalProperties": false, "properties": obj{"en": captions, "ru": captions}}
+	messages := obj{"type": "object", "additionalProperties": text}
+	s["TranslationChange"] = obj{"oneOf": []obj{
+		object(obj{"revision": text, "object": text, "translations": labels}, "revision", "object", "translations"),
+		object(obj{"revision": text, "objects": obj{"type": "object", "additionalProperties": labels}, "locale": obj{"type": "string", "enum": []string{"en", "ru"}}, "messages": messages}, "revision", "objects", "locale", "messages"),
+	}}
 	s["PreviewDefinitions"] = object(obj{"catalogOptions": ref("CatalogOptionEdits"), "revision": text, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}, "revision", "objects")
 	boolean := obj{"type": "boolean"}
 	s["RecordSchema"]["properties"].(obj)["kanban"] = object(obj{
@@ -181,8 +184,9 @@ func extendEditorSchemas(s map[string]obj) {
 	settings := field["settings"].(obj)["properties"].(obj)
 	settings["optionSource"] = object(obj{"kind": obj{"const": "catalog"}, "catalogId": ref("RecordId")}, "kind", "catalogId")
 	s["MetadataManager"] = object(obj{
-		"optionCatalogs": obj{"type": "object", "propertyNames": ref("RecordId"), "additionalProperties": ref("OptionCatalogView")},
-		"revision":       text, "objects": objects, "relationTargets": array(text),
+		"messageOverrides": obj{"type": "object", "additionalProperties": messages},
+		"optionCatalogs":   obj{"type": "object", "propertyNames": ref("RecordId"), "additionalProperties": ref("OptionCatalogView")},
+		"revision":         text, "objects": objects, "relationTargets": array(text),
 		"fieldTypes": array(object(obj{
 			"key": text, "instanceVisible": boolean, "instanceOpen": boolean, "properties": properties, "composition": obj{"type": "object"},
 		}, "key", "instanceVisible", "instanceOpen")),

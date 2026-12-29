@@ -1,9 +1,10 @@
 import { useLingui } from '@lingui/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getRecordFields, RecordRequestError, recordRow, request, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl, dialogSecondary } from '../ui/ActionControls'
 import { Alert, MessageDialog } from '../ui/feedback/Feedback'
+import { RecordFields } from '../ui/field-edit'
 import { FieldSet } from '../ui/field-presentation'
 import { Modal } from '../ui/Modal'
 import { ShellLoading } from '../ui/shell/ShellLoading'
@@ -22,7 +23,7 @@ import { quiet, schemaQuery, useCapabilities, useLabels, useSubject, type Screen
 import type { FieldInfo, Schema } from './schema'
 import {
   busyBookingTask, canPlanTaskField, compatibleStage, editableTaskField, keepTaskInBacklog, listAssignees,
-  planTaskChange, taskBranch, TaskBranchLimit, taskDraft, taskName, refreshTaskViews, taskPlan, taskSections, useTaskCommandKey,
+  planTaskChange, taskBranch, TaskBranchLimit, taskDraft, taskName, refreshTaskLinks, refreshTaskViews, taskPlan, taskSections, useTaskCommandKey,
   type TaskChange, type TaskDraft, type TaskEdit, type TaskObject,
 } from './task-model'
 
@@ -83,7 +84,7 @@ export function TaskQuickEntry({ dark, csrfToken, ...entry }: Base & QuickEntry)
 
 function editorProjection(schema: Schema, edit: TaskEdit, fields: readonly string[]) {
   const keys = new Set(['name', ...taskSections[edit.mode].filter(name => editableTaskField(schema, name, false))])
-  if (edit.mode === 'complete' || edit.mode === 'reopen') keys.add('status')
+  if (edit.mode === 'complete') keys.add('status')
   if (edit.mode === 'move') {
     keys.add('status')
     keys.add('parentTask')
@@ -123,6 +124,7 @@ function TaskEditor({ edit, dark, csrfToken, close, fields }: Props) {
   const title = i18n._('tasks.' + edit.mode)
   if (edit.mode === 'quick' && !schema.data && !schema.isError) return <ShellLoading>{t('loading')}</ShellLoading>
   const load = schema.isError ? schema : details
+  if (edit.submitOnDrop && !load.isError && (!schema.data || required.length && !details.data)) return null
   if (load.isError || !schema.data || required.length > 0 && !details.data) return <Modal title={title} open onClose={cancel}>
     <div className="grid gap-2 p-3">
       {load.isError ? <><Alert dark={dark} tone="error" title={problem(load.error)} />
@@ -132,7 +134,56 @@ function TaskEditor({ edit, dark, csrfToken, close, fields }: Props) {
     </div>
   </Modal>
   const ready = edit.row && details.data ? { ...edit, row: details.data } : edit
+  if (ready.mode === 'dependencies' && ready.row) {
+    return <Dependencies dark={dark} csrfToken={csrfToken} close={close} schema={schema.data} row={ready.row} />
+  }
   return <EditorForm edit={ready} dark={dark} csrfToken={csrfToken} close={close} schema={schema.data} />
+}
+
+function Dependencies(props: Screen & { row: RecordRow; close: () => void }) {
+  const { dark, csrfToken, schema, close, row } = props
+  const { t, i18n, problem } = useLabels(dark)
+  const rights = useCapabilities(props, [row.id], false, row.version)
+  const allowed = canPlanTaskField(schema, row, rights.data?.find(item => item.id === row.id), 'predecessors')
+  const pending = useRef(false)
+  const client = useQueryClient()
+  const committed = useRef(false)
+  const refresh = useMutation({ mutationFn: () => refreshTaskLinks(client, true), networkMode: 'always', retry: false, onSuccess: close })
+  const leaving = useRef(false)
+  const text = (name: string) => i18n._('tasks.' + name)
+  function leave() {
+    if (committed.current) return
+    if (pending.current) leaving.current = true
+    else close()
+  }
+  return <Modal title={text('dependencies')} open onClose={leave}>
+    <div className="grid w-xl max-w-full gap-3 p-3">
+      <h2 className="font-semibold">{text('dependencies')} · {taskName(row)}</h2>
+      {refresh.isError ? <>
+        <Alert dark={dark} tone="warning" title={problem(refresh.error)} />
+        <ButtonControl label={t('retry')} appearance={dialogSecondary(dark)} onClick={() => refresh.mutate()} />
+      </> : refresh.isPending || rights.isPending ? <ShellLoading>{t('loading')}</ShellLoading> : !allowed || rights.isError ?
+        <Alert dark={dark} tone="warning" title={rights.isError ? problem(rights.error) : t('denied')} /> :
+        <FieldSet usage="card" layout="tile" locale={i18n.locale}>
+          <RecordFields object="Task" csrfToken={csrfToken} snapshot={row} error={t('error')} conflict={t('conflict')}
+            problem={problem} onFailure={() => { leaving.current = false }}
+            onPendingChange={status => {
+              pending.current = !!status
+              if (!status && leaving.current && !committed.current) close()
+            }}>
+            <RecordInput dark={dark} csrfToken={csrfToken} name="predecessors" mode="saved" cardSchema={schema}
+              onTaskLinksCommitted={() => {
+                committed.current = true
+                refresh.mutate()
+              }}
+              canRelate writable field={taskField('predecessors', schema.fields.predecessors, text)} row={{ ...row, object: 'Task' }} />
+          </RecordFields>
+        </FieldSet>}
+      {refresh.isIdle && <div className="flex justify-end">
+        <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={leave} />
+      </div>}
+    </div>
+  </Modal>
 }
 
 function useTaskReference(object: 'TaskList' | 'TaskType' | 'TaskBoard', id: string | undefined, names: string[], csrfToken: string) {
@@ -163,7 +214,6 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const [input, setEdits] = useState<RecordValues>(() => {
     if (edit.mode === 'move') return edit.initial ?? {}
     if (edit.mode === 'complete') return { status: 'completed' }
-    if (edit.mode === 'reopen') return { status: 'open' }
     const values: RecordValues = {}
     for (const [key, value] of Object.entries(edit.initial ?? {})) {
       const field = Object.keys(schema.fields).find(name => schema.fields[name].attributes.some(attr => attr.key === key))
@@ -298,6 +348,8 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     }
   }
   const rebooking = useTaskRebooking(dark, csrfToken)
+  const permitted = useRef(authorized)
+  useLayoutEffect(() => { permitted.current = authorized && !rights.isFetching })
   const attempted = useRef<TaskChange[]>([])
   const writing = useRef(false)
   const save = useMutation({
@@ -339,8 +391,21 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           const changes = typeof operation === 'object' ? keepTaskInBacklog(attempted.current, operation.backlog)
             : plan.changes
           attempted.current = changes
-          review(await rebooking.preview(changes))
-          return
+          const checked = await rebooking.preview(changes)
+          if (!checked) return
+          if (!permitted.current) throw new RecordRequestError(409)
+          if (detach) {
+            review(checked)
+            return
+          }
+          attempted.current = checked.changes
+          try {
+            await taskPlan(checked.changes, csrfToken, checked.key)
+          } catch (error) {
+            // A lost response may conceal a successful write. Retry the same key.
+            if (!(error instanceof RecordRequestError) || error.status >= 500) review(checked)
+            throw error
+          }
         }
       } else if (edit.row) {
         const body = { version: edit.row.version, values: commands }
@@ -375,11 +440,11 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
       }
       if (saved || operation === 'discard') close()
     },
-    onSettled() { writing.current = false },
+    onSettled() { writing.current = false; setDropped(false) },
   })
   // Enter, pointer activation or leaving the form can arrive before React
   // renders isPending. Only one operation may consume this draft revision.
-  function writeDraft(operation: 'submit' | 'discard' | { backlog: string }) {
+  function writeDraft(operation: 'apply' | 'submit' | 'discard' | { backlog: string }) {
     if (writing.current) return
     writing.current = true
     save.mutate(operation)
@@ -400,6 +465,18 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     !!transfer && (!branch.isSuccess || branch.isFetching || plan?.choices.some(child =>
       !columns.some(column => column.id === childStages[child.id]))) ||
     (!draft && !Object.keys(commands).length) || ((!!draft || inline) && !String(values.name ?? '').trim())
+  // A concrete drop already supplies the user's intent. Wait for the same
+  // permissions and destination checks as a manual save, then consume it once.
+  const [dropped, setDropped] = useState('submitOnDrop' in edit && edit.submitOnDrop)
+  const loadingDrop = rights.isFetching || list.isFetching || type.isFetching || board.isFetching ||
+    stages.isFetching || transfer && branch.isFetching
+  const automatic = dropped && !error && !detach && !plan?.choices.length && !requireOutcome &&
+    (loadingDrop || !disabled || save.isPending) && !save.isSuccess
+  useEffect(() => {
+    if (!dropped || loadingDrop || writing.current) return
+    if (!automatic || disabled) { setDropped(false); return }
+    writeDraft('submit')
+  })
   const occupied = busyBookingTask(save.error)
   const bookingConflict = occupied && <TaskBookingConflict inline dark={dark} disabled={disabled}
     keep={() => writeDraft({ backlog: occupied })} />
@@ -476,6 +553,7 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
       </QuickTaskForm>
     </FieldSet>
   }
+  if (automatic) return rebooking.dialog
   if (!visible || !source) return null
   return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
     {rebooking.dialog}
@@ -503,15 +581,15 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
           </div>}
         {invalidDestination && <Alert dark={dark} tone="error" title={text(invalidDestination)} />}
         {bookingConflict || !!error && (edit.row && edit.object === 'Task' &&
-          (targetStatus === 'completed' || targetStatus === 'cancelled') ?
+          (targetStatus === 'completed' || targetStatus === 'cancelled' || targetStatus === 'in_progress') ?
           <TaskTransitionAlert inline id={edit.row.id} status={targetStatus} error={error} dark={dark} csrfToken={csrfToken} /> :
           <Alert dark={dark} tone="error" title={error instanceof TaskBranchLimit ? text('tooMany') : problem(error)} description={issueText} />)}
         <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-divider bg-surface py-2">
           <ButtonControl appearance={dialogSecondary(dark)} label={t('cancel')} disabled={busy} onClick={cancel} />
           {preview && <ButtonControl appearance={dialogSecondary(dark)} label={text('revise')} onClick={() => { save.reset(); review(undefined) }} />}
           <ButtonControl appearance={{ ...primary, size: 'md' }} disabled={disabled}
-            label={draft ? text('create') : edit.object !== 'Task' ? text('save') : preview ? text(detach ? 'detachMove' : 'confirm') : text('preview')}
-            onClick={() => save.mutate(preview ? 'apply' : 'submit')} />
+            label={draft ? text('create') : preview ? detach ? text('detachMove') : t('retry') : detach ? text('preview') : text('save')}
+            onClick={() => writeDraft(preview ? 'apply' : 'submit')} />
         </div>
         {confirmation}
       </div>

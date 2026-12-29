@@ -1,0 +1,18 @@
+{
+  "en": {"at":"{field}: {reason}","max":"Maximum {value}.","subject":"Amount","summary":"{@subject} {fields}","count":"{n} {n|task|tasks|tasks|tasks}"},
+  "ru": {"at":"{reason} · {field}","max":"Не более {value}.","subject":"Сумма","summary":"{@subject} {fields}","count":"{n} {n|задача|задачи|задач|задачи}"},
+  "cases":[
+    {"ref":{"key":"at","params":{"field":{"kind":"label","target":{"scope":"record","objectKey":"Order","path":["amount"]}},"reason":{"kind":"message","key":"max","params":{"value":"12345678901234567890.010"}}}},"en":"{value}: Maximum 12345678901234567890.010.","ru":"Не более 12345678901234567890.010. · {value}"},
+    {"ref":{"key":"summary","params":{"fields":[]}},"en":"Amount ","ru":"Сумма "},
+    {"ref":{"key":"summary","params":{"fields":["@:foo | {{ expression }} {value} a@b.c \\"]}},"en":"Amount @:foo | {{ expression }} {value} a@b.c \\","ru":"Сумма @:foo | {{ expression }} {value} a@b.c \\"},
+    {"ref":{"key":"summary","params":{"fields":[true,false]}},"en":"Amount true and false","ru":"Сумма true и false"},
+    {"ref":{"key":"summary","params":{"fields":[null,0,{"kind":"label","target":{"scope":"record","path":["hidden"]}}]}},"en":"Amount —, 0, and —","ru":"Сумма —, 0 и —"},
+    {"ref":{"key":"count","params":{"n":21}},"en":"21 tasks","ru":"21 задача"},
+    {"ref":{"key":"count","params":{"n":12}},"en":"12 tasks","ru":"12 задач"},
+    {"ref":{"key":"count","params":{"n":3}},"en":"3 tasks","ru":"3 задачи"},
+    {"ref":{"key":"count","params":{"n":"1.00"}},"en":"1.00 tasks","ru":"1.00 задачи"},
+    {"ref":{"key":"unknown"},"en":"—","ru":"—"},
+    {"ref":{"key":"at"},"en":"—","ru":"—"},
+    {"ref":{"key":"summary","params":{"fields":[["hidden"]]}},"en":"—","ru":"—"}
+  ]
+}

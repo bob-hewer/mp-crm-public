@@ -26,6 +26,8 @@ Permanent purge removes that record's history and appends a value-free purge mar
 
 The response contains `items` in descending `eventId` order and an optional `nextBefore`. Each item includes `object`, `id`, `version`, `eventId`, `action`, UTC `at`, and the `before` and `after` maps. The optional `actorId` requires access to the corresponding author identity. Maps use record attribute keys, group multiple values by item and retain only visible differences. An explicit clear can produce a null or empty list. A create has an empty `before`. Archive and delete both enter the trash and use `delete`. Lifecycle transitions can have empty maps. An update with no visible difference is omitted.
 
+The optional `relationChanges` map uses logical field keys. For each changed relation the reader compares the stored pairs of object key and UUID, including inverse endpoints and polymorphic references. It resolves the current title and its read scope in the existing target batch. A name also requires permission to see the source label attribute in both the card and feed. The reader returns only visible changed targets in `added` and `removed`. A single link with one visible side marks an unavailable opposite side with `hiddenBefore` or `hiddenAfter`. An empty side without this flag means there was no link. A completely hidden difference remains absent. This projection works with existing journal entries and leaves webhook event payloads unchanged.
+
 | Query parameter | Meaning |
 | --- | --- |
 | `limit` | 1 through 100 visible entries, default 50. The 4 MiB item budget may end a page earlier. An oversized first item fails the request. |

@@ -1,10 +1,11 @@
+import { calendarTargets } from './calendar-creation'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Schema } from './schema'
 import { reservation } from './booking-model'
 import {
   calendarFields, calendarEntry, calendarMove, calendarPreset, calendarStreams, calendarTerms, canCalendar, defaultCalendarSource, defaultMapping, loadCalendar,
   loadCalendarStreams, resourcePage, workspaceEntries, configuredSource, calendarDisplay, globalCalendar,
-  calendarSourceKey, taskCalendarSource,
+  calendarSourceKey, taskCalendarSource, workspaceSources,
 } from './calendar-model'
 
 const field = (key: string, type = 'date') => ({
@@ -330,4 +331,32 @@ it('keeps date-only events at midnight in the selected zone when moving across a
   expect(item.end.toISOString()).toBe('2026-03-09T04:00:00.000Z')
   expect(calendarMove(source, item, { date: new Date('2026-03-09T04:00:00Z'),
     end: new Date('2026-03-10T04:00:00Z'), allDay: true }, zone)).toMatchObject({ start: '2026-03-09', end: '2026-03-10' })
+})
+
+it('offers global calendar creation only with manual creation enabled and create permission', () => {
+  const ends = field('ends')
+  ends.attributes[0].operators.push('isNull')
+  const sources = [{ schema: { ...schema, fields: { ...schema.fields, ends } }, label: 'Order' }]
+  const catalog = { object: 'Order', actions: ['read', 'create'], navigation: false }
+  const settings = { objects: { Order: { startField: 'starts', endField: 'ends' } } }
+  expect(calendarTargets(sources, [catalog], 'UTC', settings).map(item => item.key)).toEqual(['Order'])
+  expect(calendarTargets(sources, [{ ...catalog, allowManualCreate: false }], 'UTC', settings)).toEqual([])
+  expect(calendarTargets(sources, [{ ...catalog, actions: ['read'] }], 'UTC', settings)).toEqual([])
+})
+
+it('pairs only active CRM list schedules and keeps a separate record deadline', () => {
+  const owner = { schema: { ...schema, fields: { ...schema.fields, details: field('details') }, schedule: { start: 'starts', deadline: 'details' } }, label: 'Order' }
+  const list = { schema: { ...schema, object: 'Task', fields: {
+    start: field('start', 'datetime'), end: field('end', 'datetime'),
+  } }, label: 'Tasks', taskScope: 'crm-Order' }
+  expect(workspaceSources([owner, list], {})).toMatchObject([
+    { startField: 'starts', preferRoot: true }, { startField: 'details' }, { taskScope: 'crm-Order' },
+  ])
+  const hidden = workspaceSources([owner, list], { showRoots: false })
+  expect(hidden[0].preferRoot).toBe(true)
+  expect(hidden[1].preferRoot).toBeFalsy()
+  expect(hidden[2].excludeRoots).toBe(true)
+  expect(workspaceSources([owner], {})[0].preferRoot).toBeFalsy()
+  const unreadable = { ...list, schema: { ...list.schema, fields: {} } }
+  expect(workspaceSources([owner, unreadable], {})[0].preferRoot).toBeFalsy()
 })

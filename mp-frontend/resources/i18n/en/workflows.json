@@ -1,4 +1,6 @@
 {
+  "workflows.unsaved": "Unsaved",
+  "workflows.notPublished": "Not published",
   "workflows.wholeItem": "Whole current item",
   "workflows.save": "Save",
   "workflows.parameterTitle": "Parameter",
@@ -21,6 +23,7 @@
   "workflows.unavailableObject": "Object unavailable",
   "workflows.technical": "For integrations",
   "workflows.noLabel": "Untitled",
+  "workflows.finishParameter": "Add or clear the new parameter, column or option before saving.",
   "workflows.newParameter": "Parameter name",
   "workflows.newColumn": "Column name",
   "workflows.invalidSetting": "Check the step settings",
@@ -234,6 +237,8 @@
   "workflows.fields": "Read fields",
   "workflows.operation": "Operation",
   "workflows.id": "Record",
+  "workflows.versions": "Versions",
+  "workflows.currentEditor": "Current",
   "workflows.version": "Version",
   "workflows.relation": "Relation",
   "workflows.targetObject": "Related object",

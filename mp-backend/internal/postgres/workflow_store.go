@@ -88,6 +88,9 @@ func checkWorkflows(ctx context.Context, tx pgx.Tx, migrate bool) error {
 			return err
 		}
 	}
+	if err := checkWorkflowVersions(ctx, tx, migrate); err != nil {
+		return err
+	}
 	if err := checkActionStorage(ctx, tx, migrate); err != nil {
 		return err
 	}
@@ -178,7 +181,7 @@ func actionSettings(d workflows.Definition) workflows.Definition {
 const workflowDraftSource = ` FROM ` + workflowDrafts + ` d
 	LEFT JOIN ` + workflowVersions + ` v ON d.key=v.key AND d.active=v.version
 	LEFT JOIN LATERAL (
-		SELECT version,definition->'trigger'->>'webhookKey' AS webhook,definition->>'actionKey' AS action_key
+		SELECT version,functional_version,definition->'trigger'->>'webhookKey' AS webhook,definition->>'actionKey' AS action_key
 		FROM ` + workflowVersions + ` WHERE key=d.key AND d.active=0 ORDER BY version DESC LIMIT 1
 	) previous ON true`
 
@@ -205,7 +208,7 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 		}
 		// Pipeline editors bind the active version even after the draft
 		// changes its object, label or trigger.
-		rows, err := t.Query(ctx, `SELECT d.key,d.draft->>'label',d.draft->>'object',d.revision,d.active,
+		rows, err := t.Query(ctx, `SELECT d.key,d.draft->>'label',d.draft->>'object',d.revision,d.active,d.working_version,coalesce(v.functional_version,0),coalesce(previous.functional_version,0),
 			coalesce(v.definition->>'label',''),coalesce(v.definition->>'object',''),
 			coalesce((v.definition->'trigger'->>'pipeline')::boolean,false),
 			d.draft->>'scope',coalesce(d.draft->'placements','[]'::jsonb),coalesce(d.draft->'button','{}'::jsonb),
@@ -226,7 +229,7 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 		out.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflows.DraftSummary, error) {
 			var item workflows.DraftSummary
 			var active *workflows.Definition
-			err := row.Scan(&item.Key, &item.Label, &item.Object, &item.Revision, &item.Published,
+			err := row.Scan(&item.Key, &item.Label, &item.Object, &item.Revision, &item.Published, &item.WorkingVersion, &item.ActiveVersion, &item.PreviousFunctionalVersion,
 				&item.PublishedLabel, &item.PublishedObject, &item.Pipeline, &item.Scope, &item.Placements, &item.Button,
 				&item.PublishedScope, &item.Webhook, &item.PublishedWebhook, &item.Combined, &item.PreviousVersion, &item.PreviousWebhook,
 				&item.HasPublishedInputs, &item.ActionKey, &item.PublishedAction, &item.PreviousAction, &active)
@@ -254,18 +257,22 @@ func (r *RecordRepository) WorkflowDrafts(ctx context.Context, p access.Principa
 }
 
 func (t *recordTx) workflowDraft(key string, lock bool) (workflows.Draft, error) {
-	query := `SELECT d.revision,d.active,d.draft,coalesce(v.definition->'trigger'->>'webhookKey','')<>'',
+	query := `SELECT d.revision,d.active,d.working_version,coalesce(v.functional_version,0),coalesce(previous.functional_version,0),d.draft,coalesce(v.definition->'trigger'->>'webhookKey','')<>'',
 		coalesce(previous.version,0),coalesce(previous.webhook,'')<>'',coalesce(v.definition->>'actionKey','')<>''` + workflowDraftSource + `
 		WHERE d.key=$1 AND d.deleted_at IS NULL`
 	if lock {
 		query += " FOR UPDATE OF d"
 	}
 	var d workflows.Draft
-	err := t.QueryRow(t.ctx, query, key).Scan(&d.Revision, &d.Published, &d.Definition, &d.PublishedWebhook, &d.PreviousVersion, &d.PreviousWebhook, &d.PublishedAction)
+	err := t.QueryRow(t.ctx, query, key).Scan(&d.Revision, &d.Published, &d.WorkingVersion, &d.ActiveVersion, &d.PreviousFunctionalVersion, &d.Definition, &d.PublishedWebhook, &d.PreviousVersion, &d.PreviousWebhook, &d.PublishedAction)
 	return d, err
 }
 
 func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal, key string) (workflows.Draft, error) {
+	return r.WorkflowVersion(ctx, p, key, 0)
+}
+
+func (r *RecordRepository) WorkflowVersion(ctx context.Context, p access.Principal, key string, version int64) (workflows.Draft, error) {
 	var d workflows.Draft
 	err := r.run(ctx, p, func(t *recordTx) error {
 		editor, err := t.workflowEditor("read")
@@ -277,6 +284,9 @@ func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal
 			return err
 		}
 		if editor == actionEditor {
+			if version != 0 {
+				return records.ErrForbidden
+			}
 			if err := t.checkManualAction(d.Definition); err != nil {
 				return err
 			}
@@ -284,7 +294,7 @@ func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal
 			d.PublishedWebhook = false
 			d.PublishedAction = false
 			d.PreviousVersion, d.PreviousWebhook = 0, false
-		} else if d.Published != 0 && d.Published != d.Revision {
+		} else if d.Published != 0 && d.ActiveVersion != d.WorkingVersion {
 			var inputs workflows.PublishedInputs
 			err = t.QueryRow(ctx, "SELECT definition->>'label',definition->>'scope',definition->'parameters' FROM "+workflowVersions+" WHERE key=$1 AND version=$2", key, d.Published).
 				Scan(&inputs.Label, &inputs.Scope, &inputs.Parameters)
@@ -294,6 +304,19 @@ func (r *RecordRepository) WorkflowDraft(ctx context.Context, p access.Principal
 			d.PublishedInputs = &inputs
 		}
 		if editor != actionEditor {
+			if version != 0 {
+				var plan workflows.Plan
+				if err := t.QueryRow(ctx, "SELECT definition FROM "+workflowVersions+" WHERE key=$1 AND functional_version=$2 ORDER BY version LIMIT 1", key, version).Scan(&plan); err != nil {
+					return err
+				}
+				d.Definition, err = plan.PublicationDefinition()
+				if err != nil {
+					return err
+				}
+			}
+			if err := t.QueryRow(ctx, "SELECT ARRAY(SELECT DISTINCT functional_version FROM "+workflowVersions+" WHERE key=$1 ORDER BY functional_version DESC)", key).Scan(&d.Versions); err != nil {
+				return err
+			}
 			return t.workflowIntegrationLabels(&d)
 		}
 		return nil
@@ -453,6 +476,12 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 		if err != nil || len(raw) > workflows.MaxBytes {
 			return records.ErrInvalid
 		}
+		d.ActiveVersion = current.ActiveVersion
+		d.PreviousFunctionalVersion = current.PreviousFunctionalVersion
+		d.WorkingVersion = max(1, current.WorkingVersion)
+		if current.WorkingVersion > 0 && current.WorkingVersion == max(current.ActiveVersion, current.PreviousFunctionalVersion) && !sameWorkflow(def, current.Definition) {
+			d.WorkingVersion++
+		}
 		var row pgx.Row
 		if expected == 0 {
 			if err := t.reserveWorkflowKey(key); err != nil {
@@ -460,7 +489,7 @@ func (r *RecordRepository) SaveWorkflow(ctx context.Context, p access.Principal,
 			}
 			row = t.QueryRow(ctx, "INSERT INTO "+workflowDrafts+"(key,revision,draft) VALUES($1,1,$2) ON CONFLICT DO NOTHING RETURNING revision,active", key, raw)
 		} else {
-			row = t.QueryRow(ctx, "UPDATE "+workflowDrafts+" SET revision=revision+1,draft=$2 WHERE key=$1 AND revision=$3 RETURNING revision,active", key, raw, expected)
+			row = t.QueryRow(ctx, "UPDATE "+workflowDrafts+" SET revision=revision+1,draft=$2,working_version=$4 WHERE key=$1 AND revision=$3 RETURNING revision,active", key, raw, expected, d.WorkingVersion)
 		}
 		err = row.Scan(&d.Revision, &d.Published)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -532,6 +561,22 @@ func (t *recordTx) workflowPublication(key string, change workflows.Publication,
 		return nil, records.ErrConflict
 	}
 	source := &publicationSource{draft: d, graph: d.Definition}
+	if change.Definition != nil {
+		var exists bool
+		if err := t.QueryRow(t.ctx, "SELECT EXISTS(SELECT FROM "+workflowVersions+" WHERE key=$1 AND functional_version=$2)", key, change.FromVersion).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, records.ErrNotFound
+		}
+		if _, _, err := t.workflowEdit(editor, d, *change.Definition); err != nil {
+			return nil, err
+		}
+		source.graph = *change.Definition
+		if d.WorkingVersion == max(d.ActiveVersion, d.PreviousFunctionalVersion) {
+			source.draft.WorkingVersion++
+		}
+	}
 	if resumeVersion != 0 {
 		pinned, err := t.process(key, resumeVersion)
 		if err != nil {
@@ -543,7 +588,7 @@ func (t *recordTx) workflowPublication(key string, change workflows.Publication,
 		}
 		source.bindings = pinned.Children
 	}
-	if lock && (!active || d.Published != d.Revision) {
+	if lock && (!active || d.ActiveVersion != source.draft.WorkingVersion) {
 		if err := t.checkWorkflowSubscription(key, d.Published, source.graph, active); err != nil {
 			return nil, err
 		}
@@ -590,6 +635,16 @@ func (r *RecordRepository) ResumeWorkflow(ctx context.Context, p access.Principa
 func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.Principal, key string, change workflows.Publication) (workflows.Draft, error) {
 	var out workflows.Draft
 	revision, resumeVersion, active := change.Revision, change.ResumeVersion, change.Active
+	if change.Definition != nil {
+		if change.FromVersion < 1 || change.ExpectedPublished == nil || resumeVersion != 0 || !active {
+			return out, records.ErrInvalid
+		}
+		if err := change.Definition.ValidateDraft(); err != nil {
+			return out, err
+		}
+	} else if change.FromVersion != 0 {
+		return out, records.ErrInvalid
+	}
 	if resumeVersion < 0 || resumeVersion != 0 && !active {
 		return out, records.ErrInvalid
 	}
@@ -628,10 +683,20 @@ func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.
 			return err
 		}
 		out = source.draft
+		// A historical copy has no intermediate draft write. Reserve a fresh
+		// generation under the same lock and roll it back on any validation error.
+		if change.Definition != nil {
+			out.Definition = source.graph
+			revision++
+			out.Revision = revision
+			if _, err := t.Exec(ctx, "UPDATE "+workflowDrafts+" SET draft=$2,working_version=$3 WHERE key=$1", key, out.Definition, out.WorkingVersion); err != nil {
+				return err
+			}
+		}
 		if err := t.workflowIntegrationLabels(&out); err != nil {
 			return err
 		}
-		if !active || out.Published != revision {
+		if !active || out.ActiveVersion != out.WorkingVersion {
 			// Field dates are future trigger occurrences. Once a step has
 			// started, its timers remain part of the pinned run.
 			if err := t.cancelWorkflowDates(key); err != nil {
@@ -642,6 +707,7 @@ func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.
 			// Deactivation invalidates the old scheduling generation. Existing
 			// continuations still join their immutable version.
 			if out.Published != 0 {
+				out.PreviousFunctionalVersion, out.ActiveVersion = out.ActiveVersion, 0
 				out.PreviousVersion, out.PreviousWebhook = out.Published, out.PublishedWebhook
 			}
 			out.Published = 0
@@ -649,7 +715,7 @@ func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.
 			out.PublishedAction = false
 			return t.QueryRow(ctx, "UPDATE "+workflowDrafts+" SET active=0,revision=revision+1 WHERE key=$1 RETURNING revision", key).Scan(&out.Revision)
 		}
-		if out.Published == revision {
+		if out.ActiveVersion == out.WorkingVersion {
 			return nil
 		}
 		d := source.graph
@@ -720,7 +786,12 @@ func (r *RecordRepository) SetWorkflowPublication(ctx context.Context, p access.
 				return &workflows.Issue{Input: "trigger.webhookKey"}
 			}
 		}
-		if _, err := t.Exec(ctx, "INSERT INTO "+workflowVersions+"(key,version,definition,bindings,publisher) VALUES ($1,$2,$3,$4,$5)", key, revision, plan, versions, p.SubjectID); err != nil {
+		out.ActiveVersion = out.WorkingVersion
+		if resumeVersion != 0 {
+			out.ActiveVersion = out.PreviousFunctionalVersion
+		}
+		out.PreviousFunctionalVersion = 0
+		if _, err := t.Exec(ctx, "INSERT INTO "+workflowVersions+"(key,version,definition,bindings,publisher,functional_version) VALUES ($1,$2,$3,$4,$5,$6)", key, revision, plan, versions, p.SubjectID, out.ActiveVersion); err != nil {
 			return err
 		}
 		// Resuming uses a fresh generation and the current publisher, so a

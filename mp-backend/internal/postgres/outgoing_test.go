@@ -307,9 +307,9 @@ func TestOutgoingRuleUpgradeAndRollback(t *testing.T) {
 	if _, err := pool.Exec(ctx, `ALTER TABLE `+recordInbox+` DROP COLUMN webhook_id, ALTER COLUMN record_id SET NOT NULL,
     ADD CONSTRAINT inbox_check CHECK(category IN ('favorite','task_assignment','task_reminder','task_digest') OR comment_id IS NOT NULL);
  ALTER TABLE `+workflowActions+` DROP COLUMN outgoing_id,ALTER COLUMN process SET NOT NULL;
- DROP TABLE `+outgoingRules+`,`+httpQuotas+`,`+outgoingLaunches+`;
+ DROP TABLE `+outgoingVersions+`,`+outgoingRules+`,`+httpQuotas+`,`+outgoingLaunches+`;
  ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_action_store;
- ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_store,DROP COLUMN http_quota_store`); err != nil {
+ ALTER TABLE `+accountRegistration+` DROP COLUMN outgoing_versions_store,DROP COLUMN outgoing_store,DROP COLUMN http_quota_store`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.VerifyCatalog(ctx, repo.snapshot()); !errors.Is(err, publication.ErrMigrationRequired) {
@@ -340,7 +340,7 @@ func TestOutgoingRuleUpgradeAndRollback(t *testing.T) {
 		t.Fatal("record survived failed enqueue", err)
 	}
 	if _, err := pool.Exec(ctx, `ALTER TABLE `+recordInbox+` DROP CONSTRAINT inbox_webhook_id_fkey;
- ALTER TABLE `+workflowActions+` DROP CONSTRAINT workflow_actions_outgoing_id_fkey; DROP TABLE `+outgoingRules); err != nil {
+ ALTER TABLE `+workflowActions+` DROP CONSTRAINT workflow_actions_outgoing_id_fkey; DROP TABLE `+outgoingVersions+`,`+outgoingRules); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.PublishCatalog(ctx, repo.snapshot(), false); err == nil {

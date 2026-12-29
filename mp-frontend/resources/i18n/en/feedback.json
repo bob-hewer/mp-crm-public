@@ -73,6 +73,7 @@
   "priceHint": "At least 0.01, up to two decimal places",
   "url": "Invoice URL",
   "rowMessage": "Row {row}. {message}",
+  "relatedIssue": "{field} · {reason}",
   "relatedCheck": "Related field",
   "testSave": "Save",
   "reset": "Reset",
@@ -133,5 +134,15 @@
   "pipeline_exit": "The exit conditions for the current stage are unmet.",
   "invalid_condition": "Check the fields and values in the conditions.",
   "task_pipeline_reopen": "No pipeline transition is available to reopen this task.",
-  "relation_filtered": "Choose an eligible record from the list."
+  "relation_filtered": "Choose an eligible record from the list.",
+  "invalid_type": "Check the setting type.",
+  "invalid_choice": "Select a supported option.",
+  "invalid_metadata_change": "Check the submitted settings.",
+  "unknown_setting": "Remove the unsupported setting.",
+  "invalid_bound": "Check the allowed range.",
+  "inverted_range": "The minimum must not exceed the maximum.",
+  "invalid_webhook": "Check the webhook trigger and request settings.",
+  "duplicate_member": "Remove the duplicate entry.",
+  "migration_required": "A data migration is required.",
+  "archive_dependency": "Check dependencies before deletion."
 }

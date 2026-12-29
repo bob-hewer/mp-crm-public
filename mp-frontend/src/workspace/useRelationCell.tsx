@@ -1,7 +1,7 @@
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
 import { IconCheck, IconPencil, IconX } from '@tabler/icons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createRecordPatcher, getRecord, recordNeedsReload, RecordRequestError, type RecordRow, type RecordValues } from '../records'
+import { createRecordPatcher, getRecord, getRecordFields, recordNeedsReload, RecordRequestError, type RecordRow, type RecordValues } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { fieldFeedback } from '../ui/feedback/messages'
@@ -32,10 +32,11 @@ export function editableColumn(field: FieldInfo) {
 
 // Keep a single edit above the virtual cells. The linked row has its own
 // write version. The parent queue only guards navigation until the edit ends.
-export function useRelationCell({ schema, csrfToken, dark, visible, members, editable, relatedFields }: Omit<Screen, 'schema'> & {
+export function useRelationCell({ schema, csrfToken, dark, visible, members, editable, relatedFields, draftFields }: Omit<Screen, 'schema'> & {
   schema?: Screen['schema']
   visible: string[]
   relatedFields: string[]
+  draftFields?: string[]
   members: readonly RelationValue[]
   editable: boolean
 }) {
@@ -60,9 +61,21 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
   const active = draft?.row.id
   const ids = active && !visible.includes(active) && members.some(item => item.canOpen && item.id === active)
     ? [...visible, active] : visible
-  const queries = useQueries({ queries: schema ? ids.map(id => ({
-    ...quiet, queryKey: [...rowKey(id), relatedFields], meta: { memberId: id },
-    queryFn: ({ signal }: { signal: AbortSignal }) => getRecord(schema.object, id, { includeAvatar: false, relatedFields }, signal),
+  // Bound concurrent draft projections while preserving the per-ID cache
+  // when members move, are added, or leave the proposed collection.
+  const lanes = useMemo(() => Array.from({ length: 6 }, () => Promise.resolve()), [])
+  const queries = useQueries({ queries: schema ? ids.map((id, index) => ({
+    ...quiet, queryKey: [...rowKey(id), relatedFields, draftFields], meta: { memberId: id },
+    queryFn: ({ signal }: { signal: AbortSignal }) => {
+      if (!draftFields) return getRecord(schema.object, id, { includeAvatar: false, relatedFields }, signal)
+      const lane = index % lanes.length
+      const read = lanes[lane].then(() => {
+        signal.throwIfAborted()
+        return getRecordFields(schema.object, id, draftFields, csrfToken, signal, { relatedFields })
+      })
+      lanes[lane] = read.then(() => {}, () => {})
+      return read
+    },
   })) : [] })
   const records = new Map(ids.map((id, i) => [id, queries[i]]))
   const rows = new Map(queries.flatMap(result =>
@@ -112,6 +125,11 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
   }
   const current = draft && rows.get(draft.row.id)
   const stale = draft && (!current || !canWrite(current, draft.field) || current.version !== draft.row.version || recordNeedsReload(save.error))
+  const draftField = draft && schema?.fields[draft.field]
+  const rejection = draft && draftField && save.error instanceof RecordRequestError && save.error.status === 400
+    ? fieldFeedback(save.error.issues, {
+      field: draft.field, object: draft.row.object, id: draft.row.id, attributes: draftField.attributes.map(attr => attr.key),
+    }, feedback).issue : undefined
   function cell(member: RelationValue, column: string, value: ReactNode) {
     const row = member.id && member.canOpen && rows.get(member.id)
     if (!schema || !row || !canWrite(row, column)) return value
@@ -127,9 +145,6 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
         }} />
     </div>
     if (!local || draft.row.id !== row.id || draft.field !== column || draft.row.object !== schema.object) return value
-    const issue = save.error instanceof RecordRequestError && fieldFeedback(save.error.issues, {
-      field: column, object: schema.object, id: row.id, attributes: field.attributes.map(attr => attr.key),
-    }, feedback).issue
     const blocked = !!stale || editor?.paused || !!draft.issue || !draft.changes || save.isPending
     function commit() { if (draft && !blocked) save.mutate(draft) }
     return <div className="flex items-start gap-1 whitespace-normal" onClick={event => event.stopPropagation()}
@@ -147,7 +162,7 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
         <FieldSet usage="admin" layout="tile">
           <RecordInput mode="admin" hideLabel dark={dark} csrfToken={csrfToken} field={field} name={column}
             row={local}
-            issue={draft.issue ?? (issue || undefined)}
+            issue={draft.issue ?? rejection}
             onInvalid={(_, issue) => setDraft(prev => prev && { ...prev, issue })}
             onChange={changes => {
               if (!recordNeedsReload(save.error)) save.reset()
@@ -160,7 +175,7 @@ export function useRelationCell({ schema, csrfToken, dark, visible, members, edi
   }
   const cancelButton = draft && <ButtonControl appearance={action} iconOnly label={t('cancelCell')} leading={<IconX />}
     disabled={save.isPending} onClick={cancel} />
-  const error = draft && (save.isError || stale) &&
-    <Alert dark={dark} tone="error" title={stale ? t('saveConflict') : problem(save.error)} />
+  const error = draft && (stale || save.isError && !rejection) &&
+    <Alert dark={dark} tone="error" title={save.isError ? problem(save.error) : t('saveConflict')} />
   return { records, failed: queries.filter(result => result.isError), cell, cancelButton, error, active: !!draft, column: draft?.field }
 }

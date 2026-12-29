@@ -11,6 +11,7 @@ export const keyPath = 'admin/api-keys'
 export const hookPath = 'admin/webhooks'
 export const outgoingPath = 'admin/outgoing'
 export const outgoingSummary = z.object({
+  activeVersion: z.int().nonnegative().optional(),
   id: z.guid(), label: z.string(), object: z.string(), active: z.boolean(), revision: z.int().positive(),
   primaryDisabled: z.boolean().optional(), additionalActive: z.boolean().optional(),
 })

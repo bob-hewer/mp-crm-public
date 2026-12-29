@@ -1,3 +1,4 @@
+import { PublicationTabs } from './PublicationTabs'
 import { Tabs } from '@base-ui/react/tabs'
 import { DragDropProvider, PointerSensor, useDraggable } from '@dnd-kit/react'
 import { IconArrowLeft, IconCopy, IconHistory, IconPlayerPlay, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
@@ -32,7 +33,7 @@ import { WorkflowHistory } from './WorkflowHistory'
 import { WorkflowBlockIcon } from './WorkflowBlock'
 import { WorkflowNode } from './WorkflowNode'
 import { spliceStep } from './workflow-splice'
-import { workflowIssueLabel } from './workflow-labels'
+import { workflowInputs, workflowIssueLabel } from './workflow-labels'
 import { draftFromTemplate, missingIntegrations } from './workflow-template'
 import { serviceFieldsQuery, stepSchema } from './WorkflowServiceFields'
 import { quiet, schemaQuery, type Screen, useSubject } from './runtime'
@@ -301,7 +302,7 @@ function List(props: Props & { tab: string }) {
   const object = (row: Row) => row.scope === 'global' ? '' : workflowObjectLabel(items, row.object, w)
   const status = (row: Row) => {
     if (actionsOnly) return w(row.published ? 'published' : 'inactive')
-    return row.published ? w('published') + ' · ' + row.published : w(row.previousVersion ? 'inactive' : 'draft')
+    return row.published ? w('published') + ' · ' + (row.activeVersion ?? row.published) : w(row.previousVersion ? 'inactive' : 'draft')
   }
   const path = (row: Row) => actionsOnly ? '?edit=' + row.key : workflows + '/' + row.key
   // A failed refetch can retain the previous page after a grant was revoked.
@@ -392,7 +393,15 @@ function unfinishedTrigger(definition: Definition, source: string) {
   return triggerKind(definition) === source ? undefined : source
 }
 
-function Editor(props: Props & { source: Draft; template: string | null }) {
+type EditorProps = Props & { source: Draft; template: string | null }
+type Snapshot = { source: Draft; version: number }
+
+function Editor(props: EditorProps) {
+  const [copy, open] = useState<Snapshot>()
+  return <GraphEditor key={copy?.version ?? 0} {...props} source={copy?.source ?? props.source} version={copy?.version} open={open} />
+}
+
+function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snapshot) => void }) {
   const { dark, csrfToken, items, workflowKey: initial, source, admin, canRead, canCreate, canUpdate } = props
   const writable = admin || !!(initial ? canUpdate : canCreate)
   const { w, t, problem, primary, action, i18n } = useWorkflowLabels(dark)
@@ -438,6 +447,13 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   const active = !!base.published
   const mayUnpublish = canPublishWorkflow(props, base.publishedWebhook, base.publishedAction)
   function remember(next: Draft, updateActions: boolean) {
+    // Mutation responses omit the archive. Keep the known numbers when
+    // replacing the cached draft, including a publication made in this editor.
+    const versions = next.versions ?? base.versions
+    if (!next.versions && (versions || next.activeVersion)) {
+      next = { ...next, versions: next.activeVersion && !versions?.includes(next.activeVersion)
+        ? [next.activeVersion, ...versions ?? []] : versions }
+    }
     client.setQueryData(['crm', 'workflow', subject, key, readsGraph(props)], next)
     void client.invalidateQueries({ queryKey: ['crm', 'workflows'] })
     if (updateActions) {
@@ -448,7 +464,9 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   }
   async function publishRevision(draft: Draft, operation: 'deactivate' | 'publish') {
     return draftSchema.parse(await request(path + '/publish', {
-      method: 'POST', body: publicationRequest(draft, operation), csrfToken,
+      method: 'POST', body: { ...publicationRequest(draft, operation),
+        ...props.version && { fromVersion: props.version, definition: saveDefinition(definition, incompleteTrigger) },
+      }, csrfToken,
     }))
   }
   // Withdrawing is a separate revision. Editing can continue during this
@@ -466,7 +484,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
       if (operation === 'reload') return draftSchema.parse(await request(path, { method: 'GET' }))
       if (operation === 'deactivate') return publishRevision(base, operation)
       let revision = base
-      if (dirty) {
+      if (dirty && !props.version) {
         revision = draftSchema.parse(await request(path, {
           method: 'PUT', csrfToken, body: {
             revision: base.revision, published: base.revision ? base.published : undefined,
@@ -479,7 +497,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
         set(revision.definition)
       }
       // Even a broken graph must be recoverable when the author returns.
-      const issue = graphProblem(revision.definition)
+      const issue = graphProblem(props.version ? definition : revision.definition)
       if (issue) {
         report(issue)
         focusStep(issue.node, issue.branch)
@@ -491,6 +509,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
       if (!next) return
       withdraw.reset()
       remember(next, operation !== 'save')
+      if (props.version) props.open()
       set(next.definition)
       if (!initial) {
         void navigate(admin || canRead ? workflows + '/' + key : workflows, { replace: true })
@@ -519,7 +538,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   })
   function edit(value: Definition) {
     if (!writable) return
-    if (active && mayUnpublish && !withdrawing.current && !withdraw.isError) {
+    if (!props.version && active && mayUnpublish && !withdrawing.current && !withdraw.isError) {
       withdrawing.current = true
       withdraw.mutate()
     }
@@ -597,13 +616,13 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   })])
   useDraggable({ id: 'workflow-step', sensors, disabled: !canInsert || busy })
   const error = execute.error ?? withdraw.error ?? launch.error
-  const issue = error instanceof RecordRequestError && error.workflowIssue
+  const issues = workflowInputs(error)
   const steps = { ...definition, nodes: Object.fromEntries([...locations].map(([id, entry]) => [id, entry.step])) }
   const stepLabel = (key: string) => describeStep(steps, key, w)
   const message = error instanceof z.ZodError ? w('invalidSetting') :
-    issue ? [
+    issues.length ? issues.map(issue => [
       issue.node && locations.has(issue.node) && stepLabel(issue.node), workflowIssueLabel(issue.input, w),
-    ].filter(Boolean).join(' · ') : undefined
+    ].filter(Boolean).join(' · ')).join(' ') : undefined
   const close = () => show(undefined)
   const leave = () => void navigate(workflows)
   const publicationId = useId()
@@ -611,7 +630,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   const invalidPublication = !!invalid || execute.variables === 'publish' &&
     (error instanceof z.ZodError || error instanceof RecordRequestError && error.status === 400)
   // Resuming a previous version can leave an active workflow with a newer draft.
-  const currentPublication = active && base.published === base.revision && !changed
+  const currentPublication = !props.version && active && (base.activeVersion ?? base.published) === (base.workingVersion ?? base.revision) && !withdraw.isPending && !withdraw.isError
   const publicationState = invalidPublication ? 'validationFailed' : currentPublication ? 'publicationCurrent' : 'publicationPending'
   const mayPublish = !props.template &&
     canPublishWorkflow(props, !!definition.trigger?.webhookKey || base.publishedWebhook, !!definition.actionKey || base.publishedAction)
@@ -641,16 +660,17 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
   const settings = <WorkflowTriggerSettings dark={dark} csrfToken={csrfToken} current={key} canRead={!!(admin || props.canRead)} value={definition} source={launchSource} selectSource={selectSource}
     editAction={editAction} subscribe={admin || props.canEditAction} createAction={admin || props.canAddAction} items={items} change={edit} />
   const commands = <>
-    {!!base.revision && <>
+    {writable && (dirty || !currentPublication) && <span className="text-sm text-muted">{w(dirty ? 'unsaved' : 'notPublished')}</span>}
+    {!props.version && !!base.revision && <>
       <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy || withdraw.isPending}
         onClick={() => dirty ? show('reload') : execute.mutate('reload')} />
       {admin && <ButtonControl label={w('history')} leading={<IconHistory />} appearance={action} disabled={busy} onClick={() => show('history')} />}
     </>}
-    {admin && launchable && !withdraw.isPending && <ButtonControl label={w('launch')} leading={<IconPlayerPlay />} appearance={action} disabled={busy}
+    {!props.version && admin && launchable && !withdraw.isPending && <ButtonControl label={w('launch')} leading={<IconPlayerPlay />} appearance={action} disabled={busy}
       onClick={() => launch.mutate()} />}
-    {writable && <ButtonControl label={w('save')} disabled={busy || !validKey || !dirty || withdraw.isPending || withdraw.isError}
+    {!props.version && writable && <ButtonControl label={w('save')} disabled={busy || !validKey || !dirty || withdraw.isPending || withdraw.isError}
       appearance={action} onClick={() => execute.mutate('save')} />}
-    {active && mayUnpublish && <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || withdraw.isPending}
+    {!props.version && active && mayUnpublish && <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || withdraw.isPending}
       onClick={() => dirty ? withdraw.mutate() : show('stop')} />}
     {mayPublish && <Hint content={w(publicationState)} trigger={
       <span className="inline-flex">
@@ -683,6 +703,8 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
       <h1 className="me-auto truncate text-lg font-semibold">{definition.label || w('new')}</h1>
       {commands}
     </header>
+    {initial && !props.template && <PublicationTabs dark={dark} versions={base.versions ?? source.versions} path={path}
+      parse={raw => draftSchema.parse(raw)} open={props.open} disabled={busy || dirty || withdraw.isPending} version={props.version} />}
     {mayPublish && <span id={publicationId} role="status" className="sr-only">{w(publicationState)}</span>}
     <div inert={busy} className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-2 @min-[500px]:grid-cols-[208px_minmax(0,1fr)]
       @min-[1100px]:grid-cols-[208px_minmax(0,1fr)_640px] @min-[1100px]:grid-rows-[minmax(0,1fr)]">
@@ -720,7 +742,7 @@ function Editor(props: Props & { source: Draft; template: string | null }) {
               edit(positions ? moveSteps(next, positions) : next)
               focusStep(id)
             } : undefined}
-            move={writable ? positions => edit(moveSteps(definition, positions)) : undefined} />
+            move={writable ? positions => set(moveSteps(definition, positions)) : undefined} />
         </Suspense>
       </div>
       <Tabs.Root value="settings"

@@ -80,6 +80,15 @@ func (rt *Router) browserPreferences(w http.ResponseWriter, r *http.Request, p i
 		body := map[string]any{
 			name: snapshot.Defaults, "personal": snapshot.Personal, "canManage": snapshot.CanManage,
 		}
+		if section == preferences.Theme {
+			if provider, ok := rt.metadataProvider.(metadataPreviewer); ok {
+				if catalog := provider.Snapshot(); catalog != nil {
+					if overrides := catalog.MessageOverrides(); len(overrides) != 0 {
+						body["messageOverrides"] = overrides
+					}
+				}
+			}
+		}
 		if section == preferences.Workspace && snapshot.ACLRevision > 0 {
 			body["aclRevision"] = snapshot.ACLRevision
 		}

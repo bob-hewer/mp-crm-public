@@ -442,16 +442,18 @@ func browserSchemas() map[string]obj {
 			},
 		},
 		"WebError": object([]string{"error"}, obj{
-			"issue":   ref("WorkflowIssue"),
-			"current": obj{"$ref": "#/components/schemas/Record", "description": "Optional current root for comparison after a stale card PATCH. Preserve the pending edit."},
-			"error":   obj{"type": "string", "description": "A rejected record command with a required or invalid_when issue returns validation_failed. Keep the pending input and correct the indicated fields together."},
-			"action":  str, "message": str, "issues": obj{"type": "array", "items": ref("FieldIssue")},
+			"diagnostic": ref("DiagnosticEvent"),
+			"issue":      ref("WorkflowIssue"),
+			"current":    obj{"$ref": "#/components/schemas/Record", "description": "Optional current root for comparison after a stale card PATCH. Preserve the pending edit."},
+			"error":      obj{"type": "string", "description": "A rejected record command with a required or invalid_when issue returns validation_failed. Keep the pending input and correct the indicated fields together."},
+			"action":     str, "message": str, "issues": obj{"type": "array", "items": ref("FieldIssue")},
 		}),
 		"MetadataIssue": object([]string{"object", "code"}, obj{
 			"object": str, "field": str, "path": str, "code": str, "params": obj{"type": "object"},
 		}),
 		"MetadataChangeError": object([]string{"error"}, obj{
-			"error": str, "issues": obj{"type": "array", "items": ref("MetadataIssue")},
+			"diagnostic": ref("DiagnosticEvent"),
+			"error":      str, "issues": obj{"type": "array", "items": ref("MetadataIssue")},
 		}),
 		"Login": object([]string{"login", "password"}, obj{"login": obj{"type": "string", "description": "Account login or email address."}, "password": obj{"type": "string", "writeOnly": true}, "rememberMe": rememberMe()}),
 		"Publication": object([]string{"revision", "objects"}, obj{
@@ -527,7 +529,7 @@ func themeSchemas() map[string]obj {
 	return map[string]obj{
 		"ThemeDefaults":     {"type": "object", "additionalProperties": false, "required": []string{"formatVersion", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "formatVersion": obj{"type": "integer", "minimum": 1, "maximum": preferences.MaxRevision}}},
 		"ThemeChange":       {"type": "object", "additionalProperties": false, "required": []string{"themeRevision", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "themeRevision": revision}},
-		"ThemeState":        {"type": "object", "additionalProperties": false, "required": []string{"theme", "personal", "canManage"}, "properties": obj{"theme": ref("ThemeDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}}},
+		"ThemeState":        {"type": "object", "additionalProperties": false, "required": []string{"theme", "personal", "canManage"}, "properties": obj{"messageOverrides": obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "string"}}}, "theme": ref("ThemeDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}}},
 		"WorkspaceDefaults": {"type": "object", "additionalProperties": false, "required": []string{"formatVersion", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "formatVersion": obj{"type": "integer", "minimum": 1, "maximum": preferences.MaxRevision}}},
 		"WorkspaceChange":   {"type": "object", "additionalProperties": false, "required": []string{"workspaceRevision", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "workspaceRevision": revision}},
 		"WorkspaceState":    {"type": "object", "additionalProperties": false, "required": []string{"workspace", "personal", "canManage"}, "properties": obj{"workspace": ref("WorkspaceDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}, "adminActions": delegated, "aclRevision": obj{"type": "integer", "minimum": 1}}},

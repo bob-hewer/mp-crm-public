@@ -188,3 +188,18 @@ it('validates a mapped CSV, applies its exact digest and reuses the write key af
     expect((body.get('file') as File).name).toBe('albums.csv')
   }
 })
+
+it('shows omitted worksheet reasons and clears the report when the worksheet changes', async () => {
+  const failed = { ...preview, rows: 21, invalidRows: 21, errors: [{ row: 2, field: 'title', code: 'required' }],
+    diagnostic: { eventId: job.id, code: 'invalid_sheet', truncated: true, additional: 1,
+      reasons: [{ row: 2, code: 'required', target: { scope: 'record', path: ['title'] }, message: { key: 'required' } }] } }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(preview)).mockResolvedValueOnce(Response.json(failed)))
+  await open({}, 'Direct import')
+  await userEvent.upload(screen.getByLabelText('Worksheet'), new File(['Title\nFirst'], 'albums.csv'))
+  await userEvent.click(screen.getByRole('button', { name: 'Read columns' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Validate rows' }))
+  expect(await screen.findByText('Some reasons were omitted · +1')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Copy safe details' })).toBeVisible()
+  await userEvent.click(screen.getByRole('checkbox', { name: /Legacy worksheet/ }))
+  expect(screen.queryByText(/Some reasons were omitted/)).toBeNull()
+})

@@ -2918,11 +2918,13 @@ test('a CRM task list offers only full creation with the chosen record and assig
   expect(draft.values).toEqual({ name: 'Check vocal', assigneeId: member })
 })
 
-test('a private list uses real task drafts, eligible members, predecessor preview and completion result', async ({ page, iam }) => {
+test('a private list uses real task drafts, eligible members, predecessor deltas and completion result', async ({ page, iam }) => {
   iam.state = 'authenticated'
   const path = '/api/web/records'
   const values: Record<string, unknown> = {}
   let version = 0
+  let deltas = 0
+  let unavailable: 'page' | 'rights' | undefined = 'page'
   let discarded = 0
   let proposal: object | undefined
   const projected = () => ({ id: task, version, values, ruleStates: { status: { requiresOutcome: version === 2 } }, relationAccess: { list: { canOpen: true }, assignee: { canOpen: true } } })
@@ -2971,10 +2973,14 @@ test('a private list uses real task drafts, eligible members, predecessor previe
       case 'POST ' + path + '/Task/drafts/' + task + '/save':
         expect(key).toBeUndefined()
         expect(req.postDataJSON()).toEqual({ revision: 2 })
-        Object.assign(values, { status: 'open', listName: 'Production', assigneeName: 'Anna', predecessors: [] })
+        Object.assign(values, { status: 'open', listName: 'Production', assigneeName: 'Anna', predecessors: [
+          { name: 'Restricted task', canOpen: false }, { id: folder, name: 'Old brief', canOpen: true },
+        ] })
         version = 1
         return send(projected())
-      case 'POST ' + path + '/Task/capabilities': return send({ revision: 'r', items: [{ id: task, version, actions }] })
+      case 'POST ' + path + '/Task/capabilities':
+        if (unavailable === 'rights') return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+        return send({ revision: 'r', items: [{ id: task, version, actions }] })
       case 'POST ' + path + '/Task/query':
         if (req.postDataJSON().id === task) {
           expect(req.postDataJSON().limit).toBe(1)
@@ -2982,16 +2988,26 @@ test('a private list uses real task drafts, eligible members, predecessor previe
           return send({ items: [projected()] })
         }
         expect(req.postDataJSON()).toMatchObject({ candidateField: 'predecessors', source: { object: 'Task', id: task } })
-        return send({ items: [{ id: previous, version: 2, values: { name: 'Approve draft' } }] })
+        return send({ items: [{ id: previous, version: 2, values: { name: 'Approve draft' } },
+          { id: member, version: 1, values: { name: 'Check lyrics' } }] })
       case 'POST /api/web/tasks/query':
+        if (version === 2 && unavailable === 'page') return route.fulfill({ status: 503, json: { error: 'unavailable' } })
         expect(req.postDataJSON()).toMatchObject({ scope: 'list', id: list })
         expect(req.postDataJSON().fields).not.toContain('outcome')
         return send({ items: version ? [projected()] : [], total: version ? 1 : 0 })
+      case 'POST ' + path + '/Task/' + task + '/relations/predecessors/delta':
+        deltas++
+        expect(key).toBeTruthy()
+        expect(req.postDataJSON()).toEqual({ version, add: [{ object: 'Task', id: previous }, { object: 'Task', id: member }],
+          remove: [{ object: 'Task', id: folder }] })
+        values.predecessors = [{ name: 'Restricted task', canOpen: false }, { id: previous, name: 'Approve draft', canOpen: true },
+          { id: member, name: 'Check lyrics', canOpen: true }]
+        version++
+        return send(projected())
       case 'POST /api/web/tasks/preview':
         expect(key).toBeUndefined()
         proposal = req.postDataJSON()
-        expect(proposal).toEqual({ changes: [{ id: task, version, values: version === 1 ?
-          { predecessors: [{ id: previous }] } : { status: 'completed', outcome: 'Delivered' } }] })
+        expect(proposal).toEqual({ changes: [{ id: task, version, values: { status: 'completed', outcome: 'Delivered' } }] })
         return send({ items: [{ ...projected(), version: version + 1,
           values: { ...values, ...req.postDataJSON().changes[0].values } }] })
       case 'POST /api/web/tasks/apply':
@@ -3026,13 +3042,25 @@ test('a private list uses real task drafts, eligible members, predecessor previe
   await expect(page.getByRole('listitem').filter({ hasText: 'Send designs' })).toContainText('Anna')
   await button('Task actions · Send designs').click()
   await page.getByRole('menuitem', { name: 'Dependencies' }).click()
+  await page.getByText('Old brief', { exact: true }).hover()
+  await button('Remove Old brief').click()
   await page.getByRole('combobox', { name: 'Blocking tasks' }).click()
   await page.getByRole('option', { name: 'Approve draft' }).click()
-  await page.keyboard.press('Escape')
+  await page.getByRole('option', { name: 'Check lyrics' }).click()
   await expect(page.getByRole('link', { name: 'Approve draft' })).toBeVisible()
-  await button('Preview changes').click()
-  await expect(page.getByRole('dialog').getByRole('term', { name: '' }).filter({ hasText: 'Blocking tasks' })).toBeVisible()
-  await button('Apply changes').click()
+  await page.getByRole('dialog').getByText('Close', { exact: true }).click()
+  await expect.poll(() => version).toBe(2)
+  const retry = page.getByRole('dialog').getByRole('button', { name: 'Retry' })
+  await expect(retry).toBeVisible()
+  unavailable = 'rights'
+  const denied = page.waitForResponse(response => response.url().endsWith('/Task/capabilities') && response.status() === 503)
+  await retry.click()
+  await denied
+  await expect(retry).toBeVisible()
+  unavailable = undefined
+  await retry.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(deltas).toBe(1)
   await button('Task actions · Send designs').click()
   await page.getByRole('menuitem', { name: 'Complete task' }).click()
   await page.getByRole('textbox', { name: 'Result' }).fill('Delivered')
@@ -3041,14 +3069,12 @@ test('a private list uses real task drafts, eligible members, predecessor previe
   await page.keyboard.press('Escape')
   await expect(page.getByRole('textbox', { name: 'Result' })).toHaveValue('Delivered')
   expect(discarded).toBe(1)
-  await button('Preview changes').click()
-  await expect(page.getByRole('dialog')).toContainText('Delivered')
-  await button('Apply changes').click()
+  await button('Save').click()
   await expect(page.getByRole('listitem').filter({ hasText: 'Send designs' })).toContainText('Completed')
   expect(version).toBe(3)
 })
 
-test('task list drops preview the server order and parent together and survive a reload', async ({ page, iam }) => {
+test('task list drops save the server order and parent together and survive a reload', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await columnWorkspace(page)
   type Change = { id: string; version: number; values: { position?: number; parentTaskId?: string | null } }
@@ -3107,30 +3133,20 @@ test('task list drops preview the server order and parent together and survive a
   const third = item(member)
   const order = () => page.locator('li[data-record]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-record')))
   const dialog = page.getByRole('dialog', { name: 'Preview changes' })
-  const apply = dialog.getByRole('button', { name: 'Apply changes' })
   await expect(third).toHaveAttribute('tabindex', '0')
   await expect(item(previous)).not.toHaveAttribute('tabindex')
   const from = (await third.boundingBox())!
+  const secondBounds = (await item(previous).boundingBox())!
   const to = (await first.boundingBox())!
   await page.mouse.move(from.x + 5, from.y + from.height / 2)
   await page.mouse.down()
   await page.mouse.move(from.x + 22, from.y + from.height / 2, { steps: 4 })
   await expect(page.locator('[data-row-preview]')).toBeVisible()
-  await page.mouse.move(to.x + 40, to.y + 2, { steps: 10 })
+  await page.mouse.move(to.x + 40, secondBounds.y + 2, { steps: 10 })
   await page.mouse.up()
-  await expect(dialog).toContainText('Position')
-  expect(preview).toEqual([{ id: member, version: 3, values: { position: expect.any(Number) } }])
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toHaveCount(0)
-  expect(await order()).toEqual([task, previous, member])
-  expect(commits).toBe(0)
-  await third.press('Space')
-  await page.keyboard.press('ArrowUp')
-  await expect.poll(order).toEqual([task, member, previous])
-  await page.keyboard.press('Enter')
-  await expect(dialog).toBeVisible()
+  await expect.poll(() => commits).toBe(1)
   expect(preview).toEqual([{ id: member, version: 3, values: { position: 15 } }])
-  await apply.click()
   await expect.poll(order).toEqual([task, member, previous])
   await expect(third).toHaveAttribute('tabindex', '0')
   await third.press('Space')
@@ -3139,10 +3155,8 @@ test('task list drops preview the server order and parent together and survive a
   const checkX = async (row: Locator) => (await row.getByRole('checkbox').boundingBox())!.x
   await expect.poll(async () => await checkX(third) - await checkX(first)).toBe(14)
   await page.keyboard.press('Enter')
-  await expect(dialog).toContainText('Parent task')
-  await expect(dialog).toContainText('First')
+  await expect.poll(() => commits).toBe(2)
   expect(preview).toEqual([{ id: member, version: 4, values: { parentTaskId: task } }])
-  await apply.click()
   await expect(third).toHaveAttribute('data-parent', task)
   await page.reload()
   await expect(third).toHaveAttribute('data-parent', task)
@@ -3162,9 +3176,8 @@ test('task list drops preview the server order and parent together and survive a
   await page.keyboard.press('ArrowDown')
   await expect.poll(order).toEqual([task, previous, member])
   await page.keyboard.press('Enter')
-  await expect(dialog).toContainText('Position')
+  await expect.poll(() => commits).toBe(3)
   expect(preview).toEqual([{ id: member, version: 5, values: { position: expect.any(Number) } }])
-  await apply.click()
   await expect.poll(order).toEqual([task, previous, member])
   expect(rows[2].values.parentTaskId).toBe(task)
   expect(commits).toBe(3)
@@ -3189,9 +3202,8 @@ test('task list drops preview the server order and parent together and survive a
   await page.keyboard.press('ArrowUp')
   await expect.poll(order).toEqual([task, member, previous])
   await page.keyboard.press('Enter')
-  await expect(dialog).toContainText('Position')
+  await expect.poll(() => commits).toBe(4)
   expect(preview).toEqual([{ id: member, version: 6, values: { position: expect.any(Number) } }])
-  await apply.click()
   await expect.poll(order).toEqual([task, member, previous])
   expect(rows[2].values.parentTaskId).toBe(task)
   expect(commits).toBe(4)
@@ -3285,6 +3297,48 @@ test('a filtered task rolls back on a private refusal and opens an accessible bl
   await link.click()
   await expect(page).toHaveURL('/crm/Task/record/' + task)
   await expect(page.locator('[data-card-title]').getByRole('textbox')).toHaveValue('Review proofs')
+})
+
+test('closing a card after a dependency delta refreshes both tasks before the first reopen without a socket update', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const done = { id: previous, version: 3, values: { name: 'Approved', status: 'completed' } }
+  const linked = { id: previous, name: done.values.name, canOpen: true }
+  const hidden = { name: 'Restricted task', canOpen: false }
+  const row = { id: task, version: 8, values: { name: 'Delivery', status: 'open', predecessors: [hidden, linked] } }
+  await liveTaskCard(page, row, schema.fields)
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: {
+    items: route.request().postDataJSON().scope === 'all' ? [row, done] : [],
+  } }))
+  let authorized = false
+  await page.route('**/api/web/records/Task/capabilities', async route => {
+    const { ids } = route.request().postDataJSON()
+    const items = [row, done].filter(item => ids.includes(item.id)).map(({ id, version }) => ({ id, version, actions }))
+    if (ids.includes(previous) && done.version === 4) authorized = true
+    return route.fulfill({ json: { revision: 'r', items } })
+  })
+  await page.route('**/api/web/records/Task/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/Task/' + task + '/relations/predecessors/delta', route => {
+    expect(route.request().postDataJSON()).toEqual({ version: 8, add: [], remove: [{ object: 'Task', id: previous }] })
+    row.values.predecessors = [hidden]
+    row.version++
+    done.version++
+    return route.fulfill({ json: row })
+  })
+  const writes: unknown[] = []
+  await page.route('**/api/web/tasks/apply', route => {
+    writes.push({ ...route.request().postDataJSON(), authorized })
+    done.values.status = 'open'
+    done.version++
+    return route.fulfill({ json: { items: [done] } })
+  })
+  await page.goto('/crm/tasks/all')
+  await page.getByRole('button', { name: 'Delivery', exact: true }).click()
+  const card = page.getByRole('region', { name: 'Record' })
+  await card.locator('[data-placement=predecessors] .tag-frame').last().hover()
+  await card.getByRole('button', { name: 'Remove Approved' }).click()
+  await card.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('checkbox', { name: 'Reopen task · Approved' }).click()
+  await expect.poll(() => writes).toEqual([{ authorized: true, changes: [{ id: previous, version: 4, values: { status: 'open' } }] }])
 })
 
 test('completed tasks show their state above the title and the list only deletes authorized rows', async ({ page, iam }) => {
@@ -5102,9 +5156,6 @@ test('task drag onto a named column in the same list changes just the board and 
   await dragOver(page, page.getByRole('button', { name: 'Mastering', exact: true }))
   await dragOver(page, page.getByRole('region', { name: 'Signed off', exact: true }))
   await page.mouse.up()
-  await expect(dialog).toContainText('Signed off')
-  await dialog.getByRole('button', { name: 'Preview changes' }).click()
-  await dialog.getByRole('button', { name: 'Apply changes' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Signed off', exact: true })).toContainText('Mix')
   const changes = [{ id: task, version: 4, values: { boardId: previous, stageId: folder } }]
@@ -5133,9 +5184,8 @@ test('a list drop keeps a named terminal column and the result across a rejected
   const target = page.locator('[data-column][aria-label="Signed off"]')
   await dragOver(page, target)
   await page.mouse.up()
-  const preview = dialog.getByRole('button', { name: 'Preview changes' })
+  const preview = dialog.getByRole('button', { name: 'Save' })
   const result = dialog.getByRole('textbox', { name: 'Result' })
-  await preview.click()
   await expect(result).toBeVisible()
   await expect(preview).toBeDisabled()
   await result.fill('Mastered')
@@ -5145,7 +5195,6 @@ test('a list drop keeps a named terminal column and the result across a rejected
   await expect(target).not.toContainText('Mix')
   expect(plans).toEqual([])
   await preview.click()
-  await dialog.getByRole('button', { name: 'Apply changes' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(target).toContainText('Mix')
   expect(plans).toEqual([complete, complete])
@@ -5170,7 +5219,7 @@ for (const interruption of ['Escape', 'access loss', 'version conflict']) {
     } else {
       await expect(dialog).toContainText(interruption === 'access loss' ?
         'Access denied or the item is no longer available' : 'The data has changed')
-      await expect(dialog.getByRole('button', { name: 'Preview changes' })).toHaveCount(0)
+      await expect(dialog.getByRole('button', { name: 'Save' })).toHaveCount(0)
     }
     expect(plans).toEqual([])
   })
@@ -5181,7 +5230,7 @@ test('task drag directly onto Boards offers a choice and keeps the current list'
   const { source, dialog, plans } = await taskDragFixture(page)
   await source.dragTo(page.getByRole('tab', { name: 'Boards' }), { steps: 10, sourcePosition: { x: 5, y: 10 } })
   await expect(dialog.getByRole('combobox', { name: 'Board', exact: true })).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   expect(plans).toEqual([])
 })
@@ -5195,9 +5244,9 @@ test('task drag directly onto By assignee lets the user choose just the assignme
   await expect(dialog.getByRole('combobox', { name: 'Board', exact: true })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Clear' }).click()
   await dialog.getByRole('combobox', { name: 'Assignee' }).press('Escape')
-  await dialog.getByRole('button', { name: 'Preview changes' }).click()
-  await expect(dialog.getByRole('button', { name: 'Apply changes' })).toBeVisible()
-  expect(plans).toEqual([[{ id: task, version: 4, values: { assigneeId: null } }]])
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(plans).toEqual(Array(2).fill([{ id: task, version: 4, values: { assigneeId: null } }]))
 })
 
 test('task drag directly onto Week offers only the deadline and accepts cancellation', async ({ page, iam }) => {
@@ -5207,7 +5256,7 @@ test('task drag directly onto Week offers only the deadline and accepts cancella
   const dialog = page.getByRole('dialog', { name: 'Change deadline' })
   await expect(dialog).toContainText('Deadline')
   await expect(dialog).not.toContainText('Start')
-  await expect(dialog.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   expect(plans).toEqual([])
 })

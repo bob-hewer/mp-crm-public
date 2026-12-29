@@ -31,7 +31,7 @@ import {
   hasMainBlock, normalizeLinearBlocks, withMainBlock,
 } from './card-layout-model'
 import { SlotKeyboard } from '../ui/records/SortableRecords'
-import { useMemberCreation, type MemberPatch } from './useMemberCreation'
+import { useMemberCreation, type DraftContext, type MemberPatch } from './useMemberCreation'
 import { Choice } from './BuilderFields'
 import { usePipelineLabels } from './pipeline-labels'
 import { DraftPipelineStrip } from './PipelineStrip'
@@ -55,6 +55,7 @@ import { UserAccess, UserMembership } from './UserAccess'
 
 type Props = Screen & Pick<RecordInputProps, 'onOpen' | 'onInvalid' | 'onChange' | 'revision' | 'relatedDrafts' | 'onDraftPreview' | 'taskPlacement'> & {
   member?: { source: NonNullable<RecordInputProps['candidateSource']>; pending: boolean; inverse?: string; owner: RecordProjection }
+  draftContext?: DraftContext
   relatedInputs?: readonly DraftNode[]
   onPatchMember?: (patch: MemberPatch) => Promise<void>
   row: RecordProjection; admin: boolean; version?: number; writable: boolean; canRelate?: boolean

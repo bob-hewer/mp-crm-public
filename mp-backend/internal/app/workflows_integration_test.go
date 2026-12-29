@@ -235,6 +235,8 @@ func checkWorkflowTransports(t *testing.T, web, public recordHTTPFixture, keyID 
 	checkHistory(runs + "&cursor=" + history.NextCursor)
 	// An editor with draft-only access can leave the old publication active.
 	// A later publication by another editor must survive stale withdrawals.
+	// A no-op save retains the functional version. Publish a distinct edit.
+	definition.Label = "Review ticket again"
 	web.call("PUT", admin, object{"revision": 1, "definition": definition}, 200, &draft)
 	if draft.Revision != 2 || draft.Published != 1 {
 		t.Fatal(draft)

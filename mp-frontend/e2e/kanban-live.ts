@@ -21,6 +21,16 @@ export async function checkRecordBoard(page: Page, marker: string) {
     },
   } } } })
   expect(published.status()).toBe(200)
+  await page.goto('/crm/settings/Estimate')
+  const manual = page.getByRole('switch', { name: /^(Allow manual creation|Разрешить ручное создание)$/ })
+  await expect(manual).toBeChecked()
+  const changed = page.waitForResponse(r => r.url().endsWith(metadata) && r.request().method() === 'POST')
+  await manual.click()
+  expect((await changed).status()).toBe(200)
+  await page.reload()
+  await expect(manual).not.toBeChecked()
+
+  // Manual creation is a presentation setting. The same user can still write through the API.
   const path = '/api/web/records/Estimate'
   async function createEstimate(caption: string, points: number) {
     const row = await page.request.post(path, { headers, data: { values: { name: caption + ' ' + marker, points, phase: 'draft' } } })
@@ -32,6 +42,9 @@ export async function checkRecordBoard(page: Page, marker: string) {
   // The filtered lane still spans two pages. The client cannot sum the loaded prefix.
   for (let i = 0; i < 30; i++) await createEstimate('Team sample ' + i, 1)
   await page.goto('/crm/Estimate')
+  const manualActions = page.getByRole('button', { name: /^(New record|Новая запись)/ })
+  await expect(page.getByRole('button', { name: options })).toBeVisible()
+  await expect(manualActions).toHaveCount(0)
   await page.getByRole('button', { name: options }).click()
   const add = /^(Add|Добавить)$/
   await page.getByRole('menuitem', { name: add }).hover()
@@ -48,6 +61,7 @@ export async function checkRecordBoard(page: Page, marker: string) {
   const draft = page.getByRole('region', { name: 'draft', exact: true })
   const header = draft.locator('header')
   await expect(header.getByText('33', { exact: true })).toBeVisible()
+  await expect(manualActions).toHaveCount(0)
   await page.getByRole('button', { name: options }).click()
   await page.getByRole('menuitem', { name: configure }).click()
   const settings = page.getByRole('dialog', { name: configure })

@@ -67,7 +67,7 @@ export function TransitionDialog({ dark, schema, csrfToken, row, required, title
       {denied ? <Alert dark={dark} tone="warning" title={t('denied')} /> : <fieldset className="grid min-w-0 gap-3" disabled={pending}>
         {required.map(key => {
           const issue = issues.find(item => item.field === key && (!item.id || item.id === row.id))
-          return schema.fields[key] && <RecordInput key={key} name={key} mode="transition" row={row}
+          return schema.fields[key] && <RecordInput key={key} name={key} mode="transition" row={{ ...row, values: { ...row.values, ...values } }}
             issue={invalid[key] ?? (issue && describeIssue(issue, labels))}
             field={fieldFor?.(key) ?? schema.fields[key]} disabled={pending} csrfToken={csrfToken} dark={dark}
             onChange={patch => { clear(); setValues(prev => ({ ...prev, ...patch })) }}

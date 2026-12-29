@@ -1,15 +1,70 @@
 import { Button } from '@base-ui/react/button'
 import { Field } from '@base-ui/react/field'
 import { IconAlertTriangle, IconCheck, IconCopy, IconExclamationCircle, IconInfoCircle } from '@tabler/icons-react'
-import { useContext, useEffect, useRef, useState, type RefObject } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { Hint } from './Hint'
-import { FieldContent, useFieldPresentation, type FieldCopyLabels } from './field-presentation'
+import { FieldPanels, FieldContent, useFieldPresentation, type FieldCopyLabels } from './field-presentation'
 
 type HelpProps = {
   description?: string
   issue?: string
   warning?: string
   beside?: RefObject<HTMLElement | null>
+}
+
+function useExplanation(anchor: RefObject<HTMLElement | null>, message?: string) {
+  const button = useRef<HTMLButtonElement>(null)
+  const group = useContext(FieldPanels)
+  const update = group?.update
+  const [focus, setFocus] = useState(false)
+  const [hover, setHover] = useState(false)
+  const [touch, setTouch] = useState(false)
+  const [dismissed, dismiss] = useState(false)
+  useLayoutEffect(() => {
+    if (!message || !button.current) return
+    // Entry forms portal the button after Submit. Observe both the field
+    // around its inline anchor and the independent portalled action.
+    const action = button.current
+    const field = (anchor.current ?? action).closest<HTMLElement>('[data-field-type]') ?? action
+    const targets = field.contains(action) ? [field] : [field, action]
+    const inside = (node: Node | null) => targets.some(target => target.contains(node))
+    const doc = field.ownerDocument
+    update?.(count => count + 1)
+    dismiss(false)
+    setFocus(inside(doc.activeElement))
+    setHover(targets.some(target => target.matches(':hover')))
+    setTouch(false)
+    function enter() { setHover(true); dismiss(false) }
+    function leave() { setHover(false) }
+    function activate() { setFocus(true); dismiss(false) }
+    function blur(event: FocusEvent) { setFocus(inside(event.relatedTarget as Node | null)) }
+    function press(event: PointerEvent) {
+      const pressed = inside(event.target as Node)
+      setTouch(pressed && event.pointerType === 'touch')
+      if (pressed) dismiss(false)
+    }
+    function escape(event: KeyboardEvent) { if (event.key === 'Escape') dismiss(true) }
+    for (const target of targets) {
+      target.addEventListener('mouseenter', enter)
+      target.addEventListener('mouseleave', leave)
+      target.addEventListener('focusin', activate)
+      target.addEventListener('focusout', blur)
+    }
+    doc.addEventListener('pointerdown', press, true)
+    doc.addEventListener('keydown', escape, true)
+    return () => {
+      update?.(count => count - 1)
+      for (const target of targets) {
+        target.removeEventListener('mouseenter', enter)
+        target.removeEventListener('mouseleave', leave)
+        target.removeEventListener('focusin', activate)
+        target.removeEventListener('focusout', blur)
+      }
+      doc.removeEventListener('pointerdown', press, true)
+      doc.removeEventListener('keydown', escape, true)
+    }
+  }, [anchor, message, update])
+  return { button, open: !dismissed && ((group?.count ?? 1) === 1 || focus || hover || touch) }
 }
 
 export function FieldHelp({ description, issue, warning, beside, side = 'inline-end', pinMessage = true, focusable }: HelpProps & {
@@ -20,22 +75,24 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   const gap = useRef<HTMLSpanElement>(null)
   const { placeAction } = useFieldPresentation()
   const content = issue || warning || description
+  const managed = pinMessage && !!(issue || warning)
+  const { button, open } = useExplanation(gap, managed ? content : undefined)
   if (!content) return null
   const tone = issue ? 'danger' : warning ? 'warning' : 'neutral'
   const Icon = issue ? IconExclamationCircle : warning ? IconAlertTriangle : IconInfoCircle
   const color = issue ? 'text-danger' : warning ? 'text-warning' : 'text-muted hover:text-content'
-  const pinned = pinMessage && tone !== 'neutral'
+  const pinned = managed && open
   // Fit short errors between the caption and its icon. In linear rows
   // anchor them after the control, away from the value being corrected.
   const help = (
-    <Hint immediate content={content} tone={tone} pinned={pinned}
+    <Hint immediate content={content} tone={tone} managed={managed} pinned={pinned}
       placement={!pinned ? undefined : beside ? {
         anchor: beside, side, collisionAvoidance: { fallbackAxisSide: 'none' },
       } : {
         anchor: gap, align: 'end', sideOffset: ({ anchor }) => 2 - anchor.height,
       }}
       trigger={
-        <Button type="button" tabIndex={tone === 'neutral' && !focusable ? -1 : undefined}
+        <Button ref={button} type="button" tabIndex={tone === 'neutral' && !focusable ? -1 : undefined}
           data-field-view="" data-field-help={issue ? 'issue' : warning ? 'warning' : 'info'} aria-label={content}
           className={`inline-grid size-icon-sm shrink-0 cursor-default place-items-center rounded-full ${color}`}>
           <Icon aria-hidden className="size-icon-xs" />
@@ -44,7 +101,7 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   )
   return (
     <>
-      {pinned && !beside && <span aria-hidden ref={gap} className="min-w-0 flex-1 self-stretch" />}
+      {managed && !beside && <span aria-hidden ref={gap} className="min-w-0 flex-1 self-stretch" />}
       {placeAction ? placeAction('help', 'size-icon-sm', help) : help}
     </>
   )

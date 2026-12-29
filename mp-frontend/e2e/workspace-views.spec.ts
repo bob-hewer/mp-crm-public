@@ -386,6 +386,45 @@ test('table mounts one inline input on demand, keeps cell metrics and writes onl
   expect(writes).toHaveLength(2)
 })
 
+test('an inline write failure keeps a valid draft without marking it invalid', async ({ page }) => {
+  const { table, input } = await editableTable(page)
+  for (const status of [403, 503]) {
+    await page.route('**/api/web/records/Order/' + id, route =>
+      route.fulfill({ status, json: { error: status === 403 ? 'forbidden' : 'unavailable' } }), { times: 1 })
+    await table.getByRole('cell', { name: 'Original' }).dblclick()
+    await input.fill('Valid input')
+    await input.press('Enter')
+    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(input).toHaveValue('Valid input')
+    await expect(input).not.toHaveAttribute('aria-invalid', 'true')
+    await input.press('Escape')
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  }
+})
+
+test('rejected cell edits keep a single anchored explanation and the original row height', async ({ page }) => {
+  const { table, input } = await editableTable(page)
+  await page.route('**/api/web/records/Order/' + id, route => route.fulfill({ status: 400,
+    json: { error: 'invalid_record', issues: ['required', 'invalid_value'].map(code => ({ object: 'Order', id, field: 'memo', code })) },
+  }), { times: 1 })
+  const row = table.getByRole('row').filter({ hasText: 'First' })
+  const height = (await row.boundingBox())!.height
+  await table.getByRole('cell', { name: 'Original' }).dblclick()
+  await input.fill('Rejected')
+  await input.press('Enter')
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await expect(input).toHaveValue('Rejected')
+  await expect(input).toBeFocused()
+  const tooltip = page.getByRole('tooltip')
+  await expect(tooltip).toHaveCount(1)
+  await expect(input).toHaveAccessibleDescription((await tooltip.innerText()).trim())
+  expect((await row.boundingBox())!.height).toBe(height)
+  await input.fill('Corrected')
+  await expect(tooltip).toHaveCount(0)
+  await input.press('Enter')
+  await expect(table.getByRole('cell', { name: 'Corrected' })).toBeVisible()
+})
+
 test('inline table editing preserves the rendered text and saves canonical contact and numeric values', async ({ page }) => {
   const { table, input, writes } = await editableTable(page)
   const cases = [
@@ -408,7 +447,11 @@ test('inline table editing preserves the rendered text and saves canonical conta
     await expect(input).toBeFocused()
     await expect(input).toHaveValue(shown)
     const active = table.getByRole('cell').filter({ has: page.getByRole('textbox') })
-    const after = await active.screenshot(options)
+    // Focus adds its own ring. Check it before comparing the text pixels
+    // and native input baseline against the unfocused readout.
+    await expect(active.locator('.control-frame')).toHaveCSS('outline-style', 'solid')
+    await expect(active.locator('.control-frame')).toHaveCSS('outline-width', '1px')
+    const after = await active.screenshot({ ...options, style: 'td .control-frame:focus-within { outline-color: transparent !important; }' })
     expect(after.equals(before), key).toBe(true)
     await input.fill(text)
     await input.press('Enter')
@@ -2510,6 +2553,30 @@ test('gallery keeps all 18 tiles the same size across six and four columns when 
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(panel).toBeHidden()
   expect(await measure(6)).toEqual(initial)
+})
+
+test('CSV validation shows retained reasons with their sheet positions and omitted count', async ({ page }) => {
+  const preview = { headers: ['Subject'], sample: [['Trial']], rows: 21, invalidRows: 0, errors: [],
+    matches: { matched: 0, missing: 0, ambiguous: 0 }, columns: [{ column: 0, suggestedType: 'short_text' }] }
+  const errors = Array.from({ length: 20 }, (_, i) => ({ row: i + 2, field: 'name', code: 'required' }))
+  const diagnostic = { eventId: id, code: 'invalid_sheet', truncated: true, additional: 1,
+    reasons: errors.map(({ row, code }) => ({ row, code, target: { scope: 'record', path: ['name'] }, message: { key: code } })) }
+  let read = false
+  await page.route('**/api/web/jobs/imports/preview', route => {
+    const json = read ? { ...preview, invalidRows: 21, errors, diagnostic } : preview
+    read = true
+    return route.fulfill({ json })
+  })
+  await page.goto('/crm/Order')
+  await page.locator('[data-shell=views]').getByRole('button', { name: 'Import', exact: true }).click()
+  const modal = page.getByRole('dialog')
+  await modal.getByLabel('Worksheet').setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from('Subject\nTrial') })
+  await modal.getByRole('button', { name: 'Read columns' }).click()
+  await modal.getByRole('button', { name: 'Validate rows' }).click()
+  await expect(modal.getByText('Some reasons were omitted · +1')).toBeVisible()
+  await expect(modal.getByText('Row 21 · Subject')).toBeVisible()
+  await expect(modal.getByRole('button', { name: 'Copy safe details' })).toBeVisible()
+  await expect(modal.getByRole('button', { name: 'Start import' })).toHaveCount(0)
 })
 
 for (const locale of ['en', 'ru']) test('CSV import offers Windows-1251 only in legacy mode and reviews the new format before applying · ' + locale, async ({ page, iam }) => {

@@ -16,6 +16,7 @@ type Calendar struct {
 }
 
 type Source struct {
+	PreferRoot    bool          `json:"preferRoot,omitempty"`
 	MembersOf     *Membership   `json:"membersOf,omitempty"`
 	Object        string        `json:"object"`
 	StartField    string        `json:"startField"`

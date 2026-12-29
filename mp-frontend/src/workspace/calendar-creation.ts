@@ -3,7 +3,7 @@ import { request, type recordDraft, type RecordValues } from '../records'
 import type { RelationPreview } from '../relations'
 import type { CalendarRange } from '../ui/shell/shell-records'
 import { calendarPreset, configuredSource, defaultMapping, taskCalendarSource, type CalendarSource, type GlobalCalendar } from './calendar-model'
-import type { CatalogItem } from './schema'
+import { canCreateManually, type CatalogItem } from './schema'
 import { editableTaskField } from './task-model'
 
 type Form = {
@@ -31,7 +31,7 @@ export function calendarTargets(sources: CalendarSource[], catalog: CatalogItem[
     if (taskScope && taskScope !== 'inbox') return []
     const key = schema.object
     const item = catalog.find(entry => entry.object === key)
-    if (!item?.actions.includes('create') || taskScope && !editableTaskField(schema, 'name', true)) return []
+    if (!item || !canCreateManually(item) || taskScope && !editableTaskField(schema, 'name', true)) return []
     const mapping = settings?.objects?.[key] ?? defaultMapping(schema)
     const source = taskScope ? taskCalendarSource(schema, taskScope) : mapping && configuredSource(schema, mapping)
     if (!source) return []

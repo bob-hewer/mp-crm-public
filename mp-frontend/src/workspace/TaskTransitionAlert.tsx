@@ -53,7 +53,7 @@ export function TaskTransitionAlert({ error, status, inline, ...props }: Props) 
   const issues = error instanceof RecordRequestError ? error.issues : []
   const closing = status === 'completed' || status === 'cancelled'
   const scope = closing && issues.some(issue => issue.code === 'task_parent') ? 'openChildren' :
-    status === 'completed' && issues.some(issue => issue.code === 'task_dependency') ? 'openPredecessors' : undefined
+    (status === 'completed' || status === 'in_progress') && issues.some(issue => issue.code === 'task_dependency') ? 'openPredecessors' : undefined
   const title = scope ? i18n._('tasks.' + scope) : issues.length ? taskIssueText(issues, i18n) :
     error instanceof RecordRequestError && error.code === 'PIPELINE_CAPACITY' ? t('capacity') : problem(error)
   return <Alert dark={props.dark} inline={inline} tone="error" title={title}

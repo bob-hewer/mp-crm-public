@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/workflows"
@@ -24,6 +25,8 @@ type AdditionalDestination struct {
 }
 
 type RuleSettings struct {
+	FromVersion     int64                  `json:"-"`
+	Draft           bool                   `json:"-"`
 	ActionKey       string                 `json:"actionKey,omitempty"`
 	Parameters      workflows.Parameters   `json:"parameters,omitempty"`
 	PrimaryDisabled bool                   `json:"primaryDisabled,omitempty"`
@@ -40,28 +43,37 @@ type RuleSettings struct {
 }
 
 type OutgoingRule struct {
-	ID       string `json:"id"`
-	Revision int64  `json:"revision"`
+	Versions         []int64       `json:"versions,omitempty"`
+	PublishedVersion int64         `json:"-"`
+	Unpublished      *RuleSettings `json:"-"`
+	WorkingVersion   int64         `json:"workingVersion"`
+	ActiveVersion    int64         `json:"activeVersion"`
+	ID               string        `json:"id"`
+	Revision         int64         `json:"revision"`
 	RuleSettings
 }
 
 type DeliveryAttempt struct {
-	At         time.Time `json:"at"`
-	RetryCount int       `json:"retryCount"`
-	Status     int       `json:"status,omitempty"`
+	Diagnostic *diagnostics.Event `json:"diagnostic,omitempty"`
+	At         time.Time          `json:"at"`
+	RetryCount int                `json:"retryCount"`
+	Status     int                `json:"status,omitempty"`
 }
 
 type Delivery struct {
-	Attempts    []DeliveryAttempt `json:"attempts,omitempty"`
-	NextAt      *time.Time        `json:"nextAt,omitempty"`
-	Destination string            `json:"destination"`
-	ID          string            `json:"id"`
-	At          time.Time         `json:"at"`
-	State       string            `json:"state"`
-	Status      int               `json:"status,omitempty"`
+	Diagnostic  *diagnostics.Event `json:"diagnostic,omitempty"`
+	Attempts    []DeliveryAttempt  `json:"attempts,omitempty"`
+	NextAt      *time.Time         `json:"nextAt,omitempty"`
+	Destination string             `json:"destination"`
+	ID          string             `json:"id"`
+	At          time.Time          `json:"at"`
+	State       string             `json:"state"`
+	Status      int                `json:"status,omitempty"`
 }
 
 type RuleSummary struct {
+	WorkingVersion   int64  `json:"workingVersion"`
+	ActiveVersion    int64  `json:"activeVersion"`
 	PrimaryDisabled  bool   `json:"primaryDisabled,omitempty"`
 	AdditionalActive *bool  `json:"additionalActive,omitempty"`
 	ID               string `json:"id"`
@@ -105,6 +117,7 @@ type OutgoingExample struct {
 type OutgoingStore interface {
 	OutgoingExample(context.Context, access.Principal, ExampleInput, bool) (OutgoingExample, error)
 	ListOutgoing(context.Context, access.Principal, string, int, int) (RulePage, error)
+	OutgoingVersion(context.Context, access.Principal, string, int64) (OutgoingRule, error)
 	Outgoing(context.Context, access.Principal, string) (OutgoingRule, error)
 	ActivateOutgoing(context.Context, access.Principal, string, int64, bool) (OutgoingRule, error)
 	RecoverOutgoing(context.Context, access.Principal, string, int64, bool, string) (OutgoingRule, error)
@@ -154,9 +167,27 @@ func (r RuleSettings) validateRequest(c *metadata.Catalog, requests WorkflowRequ
 	return nil
 }
 
+// Runtime consumers always use the published settings. Only editing and
+// explicit previews can read the working copy from the sealed envelope.
+func (r OutgoingRule) WorkingCopy() OutgoingRule {
+	if r.Unpublished != nil {
+		active := r.Active
+		r.RuleSettings = *r.Unpublished
+		r.Active = active
+		r.Unpublished = nil
+	}
+	if r.Active {
+		r.ActiveVersion = r.PublishedVersion
+	} else {
+		r.ActiveVersion = 0
+	}
+	return r
+}
+
 // Return only modes and non-sensitive controls. A client can keep or replace
 // saved values, but never receives the old request path, headers or literals.
 func (r OutgoingRule) Redacted() OutgoingRule {
+	r = r.WorkingCopy()
 	h := r.HTTP
 	r.KeepURL = true
 	if a := r.Additional; a != nil {
@@ -226,7 +257,8 @@ func (r OutgoingRule) associatedData(actor string) []byte {
 
 // Embed the original request to read installations with one recipient.
 type sealedRequest struct {
-	Parameters workflows.Parameters `json:"parameters,omitempty"`
+	Unpublished *RuleSettings        `json:"unpublished,omitempty"`
+	Parameters  workflows.Parameters `json:"parameters,omitempty"`
 	workflows.HTTPOptions
 	PrimaryDisabled bool                   `json:"primaryDisabled,omitempty"`
 	Additional      *AdditionalDestination `json:"additional,omitempty"`
@@ -236,7 +268,7 @@ func (w *Outbound) SealRule(r OutgoingRule, actor string) ([]byte, error) {
 	if w == nil {
 		return nil, records.ErrUnavailable
 	}
-	raw, err := json.Marshal(sealedRequest{HTTPOptions: r.HTTP, PrimaryDisabled: r.PrimaryDisabled, Additional: r.Additional, Parameters: r.Parameters})
+	raw, err := json.Marshal(sealedRequest{Unpublished: r.Unpublished, HTTPOptions: r.HTTP, PrimaryDisabled: r.PrimaryDisabled, Additional: r.Additional, Parameters: r.Parameters})
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +284,33 @@ func (w *Outbound) OpenRule(r *OutgoingRule, actor string, sealed []byte) error 
 	if err != nil || json.Unmarshal(raw, &request) != nil {
 		return records.ErrInvalid
 	}
+	r.Unpublished = request.Unpublished
 	r.Parameters = request.Parameters
 	r.HTTP, r.PrimaryDisabled, r.Additional = request.HTTPOptions, request.PrimaryDisabled, request.Additional
 	return nil
+}
+
+// Report projects persisted response statuses after the history grant check.
+// The most recent admitted attempt can still be awaiting its first response.
+func (d *Delivery) Report() {
+	d.Diagnostic = nil
+	switch d.State {
+	case "failed", "skipped", "httpRecordTooLarge", "httpBatchChanged":
+		d.Diagnostic = diagnostics.Failure(d.ID, OutgoingKind, d.State, "delivery", d.ID)
+	}
+	for i := range d.Attempts {
+		a := &d.Attempts[i]
+		a.Diagnostic = nil
+		if a.Status >= 200 && a.Status < 300 {
+			continue
+		}
+		code := "httpRejected"
+		if a.Status == 0 {
+			if i == len(d.Attempts)-1 && d.State == "running" {
+				continue
+			}
+			code = "httpUnknown"
+		}
+		a.Diagnostic = diagnostics.Attempt("delivery", d.ID, int64(a.RetryCount), code)
+	}
 }

@@ -286,3 +286,121 @@ func TestCandidateRuleArchivedTarget(t *testing.T) {
 	}
 	check(false)
 }
+
+func TestCandidateContextUniquePair(t *testing.T) {
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Allocation.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":21,"fields":["payment","item"],"unique":true}]}},"fields":{"payment":{"type":"relation"},"item":{"type":"relation"}},"relations":{"payment":{"targets":["Payment"]},"item":{"targets":["Item"]}}}`)},
+		"definition/objects/Payment.json":    {Data: []byte(`{"fields":{"lines":{"type":"relation_many"}},"relations":{"lines":{"targets":["Allocation"],"inverseOf":"payment"}}}`)},
+		"definition/objects/Item.json":       {Data: []byte(`{"fields":{}}`)},
+	})
+	ctx := t.Context()
+	create := func(name string) string {
+		r, err := repo.Create(ctx, p, "Item", records.Change{Values: map[string]any{"name": name}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	a, b := create("A"), create("B")
+	parent := records.NewID()
+	draft := &records.DraftView{ID: records.NewID(), Revision: 1, Values: map[string]any{"name": "mine", "paymentId": parent, "itemId": b}, Related: []records.Node{
+		{Object: "Payment", ID: parent, Values: map[string]any{"name": "payment"}},
+		{Object: "Allocation", ID: records.NewID(), Values: map[string]any{"name": "other", "paymentId": parent, "itemId": a}},
+	}}
+	q := records.Query{CandidateField: "item", Source: &records.QuerySource{Object: "Allocation", ID: draft.ID, DraftRevision: 1, Draft: draft}, IncludeTotal: true, Limit: 1}
+	page, err := repo.Query(ctx, p, "Item", q)
+	if err != nil || page.Total == nil || *page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != b {
+		t.Fatalf("expected only own selection: %+v %v", page, err)
+	}
+}
+
+func TestCandidateContextAllLinks(t *testing.T) {
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Allocation.json": {Data: []byte(`{"fields":{"payment":{"type":"relation"},"item":{"type":"relation","settings":{"filters":{"Item":[{"op":"matchesAllLinks","field":"order","value":{"source":"payment.order"}}]}}}},"relations":{"payment":{"targets":["Payment"]},"item":{"targets":["Item"]}}}`)},
+		"definition/objects/Payment.json":    {Data: []byte(`{"fields":{"order":{"type":"relation","settings":{"filters":{"Purchase":[{"op":"matchesAllLinks","field":"$self","value":{"source":"lines.item.order"}}]}}},"lines":{"type":"relation_many"}},"relations":{"lines":{"targets":["Allocation"],"inverseOf":"payment"},"order":{"targets":["Purchase"]}}}`)},
+		"definition/objects/Item.json":       {Data: []byte(`{"fields":{"order":{"type":"relation"}},"relations":{"order":{"targets":["Purchase"]}}}`)},
+		"definition/objects/Purchase.json":   {Data: []byte(`{"fields":{}}`)},
+	})
+	ctx := t.Context()
+	create := func(object string, v map[string]any) records.Row {
+		r, err := repo.Create(ctx, p, object, records.Change{Values: v})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	a, b := create("Purchase", map[string]any{"name": "A"}), create("Purchase", map[string]any{"name": "B"})
+	x, y := create("Item", map[string]any{"name": "X", "orderId": a.ID}), create("Item", map[string]any{"name": "Y", "orderId": b.ID})
+	parent := records.NewID()
+	line := func(item string) records.Node {
+		return records.Node{Object: "Allocation", ID: records.NewID(), Values: map[string]any{"name": "other", "paymentId": parent, "itemId": item}}
+	}
+	draft := &records.DraftView{ID: parent, Revision: 1, Values: map[string]any{"name": "payment"}, Related: []records.Node{line(x.ID)}}
+	check := func(object, field, target, id string) {
+		t.Helper()
+		q := records.Query{CandidateField: field, Source: &records.QuerySource{Object: object, ID: draft.ID, DraftRevision: 1, Draft: draft}, IncludeTotal: true}
+		page, err := repo.Query(ctx, p, target, q)
+		if err != nil || id == "" && len(page.Items) != 0 || id != "" && (len(page.Items) != 1 || page.Items[0].ID != id) {
+			t.Fatalf("wanted %s: %+v %v", id, page, err)
+		}
+	}
+	check("Payment", "order", "Purchase", a.ID)
+	// A context edit can invalidate both directions. Keep the draft editable
+	// and report each retained selection until the owner corrects the order.
+	root := records.Node{Object: "Payment", ID: parent, Values: map[string]any{"name": "payment", "orderId": b.ID}}
+	selected := map[records.Ref]map[string]any{{Object: "Payment", ID: parent}: {"orderId": b.ID}}
+	if issues, err := repo.PreviewDraft(ctx, p, root, draft.Related, selected); err != nil || len(issues) != 0 {
+		t.Fatalf("context edit rejected: %+v %v", issues, err)
+	}
+	projection, err := repo.ProjectDraft(ctx, p, root, draft.Related, selected)
+	if err != nil || len(projection.Issues) != 2 {
+		t.Fatalf("wanted both invalid selections: %+v %v", projection.Issues, err)
+	}
+	want := map[string]string{parent: "order", draft.Related[0].ID: "item"}
+	for _, issue := range projection.Issues {
+		if issue.Code != "relation_filtered" || want[issue.ID] != issue.Field {
+			t.Fatal(issue)
+		}
+		delete(want, issue.ID)
+	}
+	root.Values["orderId"] = a.ID
+	projection, err = repo.ProjectDraft(ctx, p, root, draft.Related, nil)
+	if err != nil || len(projection.Issues) != 0 {
+		t.Fatalf("correction: %+v %v", projection.Issues, err)
+	}
+	draft.Related = append(draft.Related, line(y.ID))
+	check("Payment", "order", "Purchase", "")
+	// A selected item with no purchase cannot belong to any purchase,
+	// even when another selected item has one.
+	unassigned := create("Item", map[string]any{"name": "Unassigned"})
+	draft.Related = []records.Node{line(unassigned.ID)}
+	check("Payment", "order", "Purchase", "")
+	draft.Related = append(draft.Related, line(x.ID))
+	check("Payment", "order", "Purchase", "")
+	projection, err = repo.ProjectDraft(ctx, p, root, draft.Related, nil)
+	if err != nil || len(projection.Issues) != 2 {
+		t.Fatalf("missing order must invalidate both selections: %+v %v", projection.Issues, err)
+	}
+	// An incomplete allocation without an item is not a selection.
+	delete(draft.Related[0].Values, "itemId")
+	check("Payment", "order", "Purchase", a.ID)
+	draft = &records.DraftView{ID: records.NewID(), Revision: 1, Values: map[string]any{"name": "mine", "paymentId": parent}, Related: []records.Node{{Object: "Payment", ID: parent, Values: map[string]any{"name": "payment", "orderId": b.ID}}}}
+	check("Allocation", "item", "Item", y.ID)
+	payment := create("Payment", map[string]any{"name": "saved", "orderId": a.ID})
+	_, err = repo.Create(ctx, p, "Allocation", records.Change{Values: map[string]any{"name": "invalid", "paymentId": payment.ID, "itemId": y.ID}})
+	expectDynamicIssue(t, err, "item", "relation_filtered")
+	create("Allocation", map[string]any{"name": "valid", "paymentId": payment.ID, "itemId": x.ID})
+	saved, err := repo.Get(ctx, p, "Payment", payment.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.Update(ctx, p, "Payment", payment.ID, records.Change{Version: saved.Version, Values: map[string]any{"orderId": b.ID}})
+	expectDynamicIssue(t, err, "order", "relation_filtered")
+	item, err := repo.Get(ctx, p, "Item", x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.Update(ctx, p, "Item", x.ID, records.Change{Version: item.Version, Values: map[string]any{"orderId": b.ID}})
+	expectDynamicIssue(t, err, "item", "relation_filtered")
+
+}

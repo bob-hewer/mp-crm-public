@@ -2,6 +2,8 @@
 
 ## Browser theme in Go
 
+The personal key `enhancedFocus` enables a thicker [keyboard indicator](UI_COMPONENTS.md#field-states-labels-and-actions) only when its value is `true`. Disabling it or resetting the interface removes the key. The [entry hook](../../mp-frontend/src/entry-preferences.ts) applies the setting at the document root for shared controls and portals. It ignores the instance layer for this key and clears the indicator override at sign-out.
+
 The [Go theme API](../../mp-backend/internal/api/web/theme.go) exposes two independent layers of the `theme` settings section. The instance supplies the defaults for all accounts. Each person can store overrides on their own account. The same document can contain the light and dark modes. A client chooses the active mode and applies a personal value in preference to the instance value for the same key. If neither layer has a key, use the built-in frontend default. The [React entry flow](CLIENT_RUNTIME.md#theme-documents) reads both layers after authentication and syncs explicit `mode` and `locale` choices at sign-in. The [appearance editor](CLIENT_RUNTIME.md#theme-documents) stores the workspace dimensions and independent light and dark palettes in these layers. [Storybook drafts](CLIENT_RUNTIME.md#workspace-and-preview-colors) remain separate.
 
 Every operation uses [browser authentication](../ARCHITECTURE.md#browser-and-integration-api-contracts) and returns the same state on success. Use a session cookie and send `X-CSRF-Token` and the trusted origin for writes. These routes have no public v1 equivalent. GET and PUT responses use `Cache-Control: no-store`.

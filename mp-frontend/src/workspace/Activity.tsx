@@ -14,6 +14,7 @@ import { frameLabels } from '../ui/card/card-frame-labels'
 import { Alert } from '../ui/feedback/Feedback'
 import { FieldSet } from '../ui/field-presentation'
 import type { RelationRecord } from '../ui/RelationControl'
+import { RecordTitleLink } from '../ui/records/RecordTable'
 import { Choice } from './BuilderFields'
 import { Discussion } from './Discussion'
 import { People } from './People'
@@ -40,9 +41,15 @@ type Widget = 'comments' | 'tasks' | 'history' | 'files'
 
 const actions = ['create', 'update', 'delete', 'restore'] as const
 const eventLabels: Record<string, string> = { create: 'created', update: 'changed', delete: 'deleted', restore: 'restored' }
+const historyTarget = z.object({ object: z.string(), id: z.guid(), name: z.string().optional() })
+const relationChange = z.object({
+  removed: z.array(historyTarget), added: z.array(historyTarget),
+  hiddenBefore: z.boolean().optional(), hiddenAfter: z.boolean().optional(),
+})
 const history = z.object({
   items: z.array(z.object({
     eventId: z.int(), action: z.enum(actions), actorId: z.guid().optional(),
+    relationChanges: z.record(z.string(), relationChange).optional(),
     before: recordRow.shape.values, after: recordRow.shape.values, at: z.iso.datetime({ offset: true }),
   })), nextBefore: z.int().positive().optional(),
 })
@@ -110,7 +117,29 @@ export function Activity(props: Props & { widget: Widget }) {
   </FieldSet>
 }
 
-function History({ schema, id, dark, csrfToken }: Props) {
+function RelationDetails({ change, multiple, onOpen, dark }: Pick<Props, 'dark' | 'onOpen'> & { multiple: boolean; change: z.infer<typeof relationChange> }) {
+  const { t } = usePersonalLabels(dark)
+  const counts = new Map<string, number>()
+  for (const { name } of [...change.removed, ...change.added]) {
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  const link = (target?: z.infer<typeof historyTarget>, hidden?: boolean) => {
+    if (!target) return t(hidden ? 'historyHidden' : 'historyEmpty')
+    const { object, id, name } = target
+    const identity = object + ' · ' + id
+    const title = !name ? identity : counts.get(name) === 1 ? name : name + ' · ' + identity
+    return onOpen ? <RecordTitleLink href={'/crm/' + object + '/record/' + id} onOpen={() => onOpen(object, id)}>{title}</RecordTitleLink> : title
+  }
+  if (multiple) return <>
+    {(['added', 'removed'] as const).map(group => change[group].length > 0 && <div key={group}>
+      <strong>{t(group === 'added' ? 'historyAdded' : 'historyRemoved')}</strong>
+      {change[group].map(target => <div key={target.object + target.id}>{link(target)}</div>)}
+    </div>)}
+  </>
+  return <>{link(change.removed[0], change.hiddenBefore)} → {link(change.added[0], change.hiddenAfter)}</>
+}
+
+function History({ schema, id, dark, csrfToken, onOpen }: Props) {
   const { t, action, problem } = useLabels(dark)
   const { t: p, locale } = usePersonalLabels(dark)
   const formatValue = useFieldDisplay()
@@ -141,9 +170,15 @@ function History({ schema, id, dark, csrfToken }: Props) {
       items={items.map(item => {
         const changes = []
         for (const [name, field] of Object.entries(schema.fields)) {
+          const change = item.relationChanges?.[name]
+          if (change) {
+            changes.push({ name, label: label(name, field),
+              details: <RelationDetails change={change} multiple={field.multiple} dark={dark} onOpen={onOpen} /> })
+            continue
+          }
           if (display(field, item.before, name) === display(field, item.after, name)) continue
           changes.push({ name, label: label(name, field),
-            before: formatValue(field, item.before, name), after: formatValue(field, item.after, name) })
+            details: <>{formatValue(field, item.before, name)} → {formatValue(field, item.after, name)}</> })
         }
         return {
           eventId: item.eventId, at: Date.parse(item.at), text: t(eventLabels[item.action]), changes,

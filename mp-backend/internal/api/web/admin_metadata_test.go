@@ -11,6 +11,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata"
@@ -387,5 +389,32 @@ func TestIndependentCatalogSave(t *testing.T) {
 	service.err = metadata.ErrRevisionConflict
 	if save(token, input) != 409 {
 		t.Fatal("missing edit conflict")
+	}
+}
+
+func TestMetadataReportsAllSubmittedSettingsWithOneEvent(t *testing.T) {
+	service := new(metadataSpy)
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) { return true, nil }})
+	bad := func(object, path string) error {
+		return metadata.AtObjectSource(object, metadata.AtSourcePath(path, metadata.InvalidSetting("invalid_type", nil, errors.New("private cause"))))
+	}
+	service.err = fmt.Errorf("private: %w", errors.Join(metadata.ErrInvalidChange, bad("Foo", "/fields/name/settings/required"), bad("Hidden", "/fields/secret"), bad("Foo", "/fields/due/settings/required")))
+	w := call(h, "POST", adminPath, `{"revision":"`+previousRevision+`","objects":{"Foo":{}}}`, "Origin", origin, "Content-Type", "application/json", "Cookie", h.cookie(sessionCookie, "").Name+"=signed-in", "X-CSRF-Token", "session-csrf")
+	var problem struct {
+		Diagnostic diagnostics.Event
+		Issues     []metadata.ChangeIssue
+	}
+	if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &problem) != nil || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), "Hidden") || strings.Contains(w.Body.String(), "secret") {
+		t.Fatal(w.Body.String())
+	}
+	event := problem.Diagnostic
+	if len(problem.Issues) != 2 || len(event.Reasons) != 2 || event.EventID == "" || w.Header().Get(recordhttp.EventHeader) != event.EventID {
+		t.Fatal(w.Body.String())
+	}
+	for i, name := range []string{"name", "due"} {
+		r := event.Reasons[i]
+		if r.Code != "invalid_type" || r.Target.Scope != "metadata" || r.Target.ObjectKey != "Foo" || !slices.Equal(r.Target.Path, []string{"fields", name, "settings", "required"}) {
+			t.Fatal(r)
+		}
 	}
 }

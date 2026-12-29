@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/pipelines"
@@ -190,14 +191,20 @@ type page struct {
 
 // A generated correlation ID groups multiple failures without logging the
 // request path, row IDs, submitted values, private messages or SQL diagnostics.
-func logValidation(logger *log.Logger, method string, route Route, revision string, failure error) {
+func logValidation(logger *log.Logger, method string, route Route, revision string, failure error) string {
 	issues := records.ValidationIssues(failure)
 	var denied *records.RuleAccessError
 	if errors.As(failure, &denied) {
 		issues = append(issues, records.FieldError{Object: denied.Object, Field: denied.Field, Code: "inaccessible_input"})
 	}
 	if len(issues) == 0 {
-		return
+		var input *workflows.Issue
+		if errors.As(failure, &input) || errors.Is(failure, records.ErrInvalid) && strings.HasPrefix(route.operation, "outgoing_") {
+			id := records.NewID()
+			logger.Printf("workflow validation: request=%s method=%s action=%s", id, method, route.Action(method))
+			return id
+		}
+		return ""
 	}
 	request := records.NewID()
 	for _, issue := range issues {
@@ -214,6 +221,7 @@ func logValidation(logger *log.Logger, method string, route Route, revision stri
 		}
 		logger.Printf("record validation: request=%s method=%s action=%s revision=%s object=%q field=%q reason=%q", request, method, route.Action(method), revision, object, issue.Field, reason)
 	}
+	return request
 }
 
 func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principal, route Route) (result Result, failure error) {
@@ -227,7 +235,9 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 				revision = c.Digest()
 			}
 		}
-		logValidation(log.Default(), r.Method, route, revision, failure)
+		if id := logValidation(log.Default(), r.Method, route, revision, failure); id != "" && w != nil && errors.Is(failure, records.ErrInvalid) {
+			w.Header().Set(EventHeader, id)
+		}
 	}()
 	if h == nil {
 		return Result{}, records.ErrUnavailable
@@ -633,17 +643,20 @@ func onlyQuery(q url.Values, keys ...string) bool {
 }
 
 type Problem struct {
-	Workflow      *workflows.Issue
-	Status        int
-	Code, Message string
-	Issues        []records.FieldError
+	Workflow       *workflows.Issue
+	workflowIssues []*workflows.Issue
+	Status         int
+	Code, Message  string
+	Issues         []records.FieldError
 }
 
 func Failure(err error) Problem {
 	var issue *workflows.Issue
 	switch {
 	case errors.As(err, &issue):
-		return Problem{Status: 400, Code: "INVALID_RECORD", Message: "Invalid workflow input.", Workflow: issue}
+		problem := Problem{Status: 400, Code: "INVALID_RECORD", Message: "Invalid workflow input.", Workflow: issue}
+		problem.workflowIssues = diagnostics.Collect[*workflows.Issue](err)
+		return problem
 	case errors.Is(err, workflows.ErrHTTPRecordTooLarge):
 		return Problem{Status: 413, Code: "HTTP_RECORD_TOO_LARGE", Message: "The record exceeds the HTTP request size limit. Select fewer fields."}
 	case errors.Is(err, records.ErrQueryTooLarge):

@@ -90,6 +90,9 @@ func (r *RecordRepository) TaskWorkspace(ctx context.Context, p access.Principal
 					" e WHERE e.source_id=" + source + " AND e.target_id=o.id)"
 			}
 		case "crm":
+			if q.ExcludeRoots {
+				plan.from += " AND NOT EXISTS (SELECT FROM " + taskContexts + " c WHERE c.task_id=o.id AND c.crm_root)"
+			}
 			if err := t.scopeCRMTasks(&plan, q.Object); err != nil {
 				return err
 			}

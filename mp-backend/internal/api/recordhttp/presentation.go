@@ -140,6 +140,14 @@ func decodeCalendar(m map[string]any) (presentation.Calendar, error) {
 	for _, raw := range list {
 		entry, _ := raw.(map[string]any)
 		var s presentation.Source
+		if value, ok := entry["preferRoot"]; ok {
+			var valid bool
+			s.PreferRoot, valid = value.(bool)
+			if !valid {
+				return c, records.ErrInvalid
+			}
+			delete(entry, "preferRoot")
+		}
 		if !viewSelection(entry, &s.Object, &s.Query, &s.MembersOf) || s.Query.RelatedFields != nil ||
 			!viewText(entry, "startField", &s.StartField) ||
 			!optionalText(entry, "endField", &s.EndField) || !optionalText(entry, "titleField", &s.TitleField) ||

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { InputControl } from './ActionControls'
@@ -395,4 +395,26 @@ it('keeps the admin outline and focuses a control with an explicit id from its c
   await user.tab()
   expect(input).not.toHaveFocus()
   expect(input).toHaveAttribute('data-variant', 'outline')
+})
+
+it('opens a single issue automatically and lets focus and hover explain different fields independently', async () => {
+  const user = userEvent.setup()
+  const form = (second?: string) => <FieldSet layout="linear">
+    {['First', second].map((issue, index) => <CrmField key={index} fieldType="short_text" label={String(index)} issue={issue} dark={false}>
+      {control => <InputControl {...control} />}
+    </CrmField>)}
+  </FieldSet>
+  const { rerender } = render(form())
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('First')
+  rerender(form('Second'))
+  await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
+  const [first, second] = screen.getAllByRole('textbox')
+  await user.click(first)
+  await user.hover(second)
+  expect(screen.getAllByRole('tooltip')).toHaveLength(2)
+  expect(first).toHaveFocus()
+  await user.unhover(second)
+  await waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('First'))
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
 })

@@ -29,6 +29,7 @@ type Query struct {
 	Column        string                `json:"column,omitempty"`
 	TimeZone      string                `json:"timeZone,omitempty"`
 	WeekStart     string                `json:"weekStart,omitempty"`
+	ExcludeRoots  bool                  `json:"excludeRoots,omitempty"`
 	DeadlineWeek  bool                  `json:"deadlineWeek,omitempty"`
 	From          string                `json:"from,omitempty"`
 	To            string                `json:"to,omitempty"`
@@ -38,6 +39,9 @@ type Query struct {
 }
 
 func (q Query) Valid() bool {
+	if q.ExcludeRoots && (q.Scope != "crm" || q.From == "") {
+		return false
+	}
 	if q.Offset < 0 || q.Offset > math.MaxInt32 || q.Limit < 0 || q.Limit > records.MaxRequestRecords ||
 		len(q.Fields) > 1000 || !records.ValidRelatedFields(q.RelatedFields) {
 		return false

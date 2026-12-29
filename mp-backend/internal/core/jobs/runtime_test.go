@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"mpcrm/internal/core/messages"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -329,5 +330,16 @@ func TestRecoveryRemainsPendingAfterHandlerPanic(t *testing.T) {
 	NewRunner(f, reg, 1).execute(t.Context(), Job{Group: "storage", Kind: "repair", Attempts: 8})
 	if f.terminal || f.code != FailureHandler || f.delay != 5*time.Minute {
 		t.Fatalf("recovery disappeared after handler failure: terminal=%v code=%q delay=%s", f.terminal, f.code, f.delay)
+	}
+}
+
+func TestSourceRowMessage(t *testing.T) {
+	cause := errors.New("invalid {row} @:required")
+	err := AtRow(3, cause)
+	if !errors.Is(err, cause) || err.Error() != "source row 3: invalid {row} @:required" {
+		t.Fatal(err)
+	}
+	if got := RowMessage(3, cause.Error(), messages.Context{Locale: "ru"}); got != "Строка 3. invalid {row} @:required" {
+		t.Fatal(got)
 	}
 }

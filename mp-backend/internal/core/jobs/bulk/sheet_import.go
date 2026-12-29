@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/messages"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -41,6 +43,7 @@ type sheetRepository interface {
 	PrepareSheetImport(context.Context, access.Principal, string, string, *metadata.Catalog, bool) (records.RecordSchema, CheckSheetRows, error)
 }
 type SheetPreview struct {
+	Diagnostic  *diagnostics.Event   `json:"diagnostic,omitempty"`
 	Columns     []SheetColumnPreview `json:"columns"`
 	Headers     []string             `json:"headers"`
 	Sample      [][]string           `json:"sample"`
@@ -274,9 +277,26 @@ func (plan *sheetPlan) page(ctx context.Context, rows [][]string) error {
 			p.InvalidRows++
 			invalid[i] = true
 		}
-		if len(p.Errors) < 20 {
-			p.Errors = append(p.Errors, SheetIssue{Row: p.Rows + i + 2, Field: field, Code: code, Params: params})
+		// Count omitted reasons across pages independently of invalid rows:
+		// one row may fail several checks.
+		if p.Diagnostic == nil {
+			p.Diagnostic = &diagnostics.Event{EventID: records.NewID(), Action: "sheet_preview", Code: "invalid_sheet"}
 		}
+		if len(p.Errors) >= 20 {
+			p.Diagnostic.Truncated = true
+			p.Diagnostic.Additional++
+			return
+		}
+		row := p.Rows + i + 2
+		p.Errors = append(p.Errors, SheetIssue{Row: row, Field: field, Code: code, Params: params})
+		target := messages.TargetRef{Scope: "record", ObjectKey: plan.input.Object, Path: []string{}}
+		if field != "" {
+			target.Path = append(target.Path, field)
+		}
+		p.Diagnostic.Reasons = append(p.Diagnostic.Reasons, diagnostics.Reason{
+			Row: row, Code: code, Severity: "error", Target: target,
+			Message: messages.MessageRef{Key: code, Params: params},
+		})
 	}
 	for i := range converted {
 		converted[i] = map[string]any{}

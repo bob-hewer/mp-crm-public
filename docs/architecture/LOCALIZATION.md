@@ -27,6 +27,69 @@ Event times in history, stage transitions, notifications and trash, invitation e
 
 The [object manager](../../mp-frontend/src/workspace/builder-model.ts) resolves object and field captions in the active locale for both read-only and editable views. It uses the same plural caption as navigation. An explicit translation takes precedence over a conventional caption for a system field. Editing a localized value retains the base caption and other locales. When creating the initial title in Russian, the builder derives the English base caption from its key and stores the Russian caption as a field translation. Generated schedule fields also retain both languages.
 
-The [localization editor](../../mp-frontend/src/workspace/BuilderLocalization.tsx) at `/crm/settings/localization` opens an installation object in the [metadata manager](GO_METADATA.md#browser-object-builder). Its `settings.translations` map accepts `en` and `ru` entries. Each entry supports an optional singular `label`, a `pluralLabel` and a `fields` map from technical field keys to captions. Clearing an override falls back to the original caption. These changes use the object's preview and publication revision. They do not change the bundled Lingui catalogs or enable additional languages.
+The [localization editor](../../mp-frontend/src/workspace/BuilderLocalization.tsx) uses the shared theme locale (English if absent). Search covers message IDs, section-qualified local keys and text across sections. Edits and individual resets stay local until Save. Cancel discards the whole draft. A rejected publication retains the draft and its original revision.
+
+Installation objects keep singular and plural captions and field labels in `settings.translations` by locale. Factory captions reuse the message IDs resolved by [the schema adapter](../../mp-frontend/src/workspace/schema.ts). Shared IDs affect every alias. Option labels managed by catalog owners remain in their lists. The [inventory](../../mp-frontend/src/workspace/translation-editor.ts) uses Lingui IDs and prefixes other JSON keys with their file stem. After changing IDs or placeholders run `go generate ./internal/core/messages` in `mp-backend` to refresh server validation signatures. The authenticated theme snapshot includes installation message overrides separately from editable preferences. The browser refreshes the snapshot after language publication and restores factory messages on sign-out. The Lingui adapter resolves published patterns through the portable message formatter using the same catalog as the editor. This preserves exact decimal values and references between interface and component messages. Retired keys stay stored but inactive. The User.userType section translates option labels without changing the stored account types. Separate component catalogs use the locale-specific lookup in [i18n.ts](../../mp-frontend/src/i18n.ts) when adapting their own keys.
 
 The object catalog carries visible object captions in `translations` by locale. A readable field in a record schema may separately carry its own `settings.translations` map from locale to string. The object catalog never contains field translations. The [client selectors](../../mp-frontend/src/workspace/schema.ts) apply the current language to a projection of the response, preserving the original values in the query cache. A localized caption cannot identify a permission, an API path, a stored option or a record.
+
+### Field and option captions
+
+The editor groups visible factory options by object and field. Task status, stage outcome, recurrence, performer workload and resource kinds use the same option keys in the editor and in record schemas. The three presence choices share the planning catalog. Audit labels share the identity catalog. Available field types group the builder label and explanation with the component example and description. A new type uses the same group when its catalog keys follow these conventions. A new factory option family needs a mapping in `factoryOptionKey`. Localized text never changes a stored selection key.
+
+The P1 checks in [translation-editor.test.ts](../../mp-frontend/src/workspace/translation-editor.test.ts) cover grouping, option identity and caption projection. [Browser checks](../../mp-frontend/e2e/workspace-builder-board.spec.ts) exercise search and focus across option and type sections.
+
+## Portable messages
+
+[Go messages](../../mp-backend/internal/core/messages/messages.go) and the
+[client formatter](../../mp-frontend/src/message-ref.ts) share the
+[same examples](../../mp-frontend/resources/message-ref-cases.json).
+Use a message reference for composed feedback. Existing Lingui IDs and simple
+named arguments remain usable. The portable syntax is a restricted subset
+with explicit links and number forms. It does not evaluate ICU expressions.
+
+```json
+{
+  "key": "relatedIssue",
+  "params": {
+    "field": {"kind": "label", "target": {"scope": "record", "objectKey": "Order", "path": ["amount"]}},
+    "reason": {"kind": "message", "key": "max", "params": {"max": "100.00"}}
+  }
+}
+```
+
+The owner selects the factory dictionary for the current UI language (Russian
+for ru or ru-* and English otherwise), plus an optional applied dictionary
+for that reader. Before login or without overrides, supply only the factory.
+Every nested lookup uses this same context and prefers the applied entry.
+The formatter makes no requests and caches no user data. A target has a
+scope, a path of technical keys and optional objectKey and id. Its resolver
+may use only already permitted metadata. An unavailable caption renders as
+an em dash unless the resolver supplies a generic translation. In
+[field feedback](../../mp-frontend/src/ui/feedback/messages.ts), resolve
+the current field only for the same record through the visible schema.
+The [editor](../../mp-frontend/src/ui/field-edit.tsx) retains rejected
+issues for each record session and resolves the current caption on render.
+Do not persist the resolved caption or send historical arguments without
+rechecking access. The import worker's internal row error retains the
+wrapped cause. Never expose that diagnostic directly.
+
+- `{name}` inserts a scalar, explicit message, label or flat list of those
+  atoms. Pass decimals as strings. Booleans use true and false, null uses
+  an em dash. Empty lists render empty, singletons alone. English uses
+  “and” with an Oxford comma for three or more entries. Russian uses “и”
+  without the final comma.
+- `{@other.key}` links to a parameter-free translation. Only trusted
+  catalogue patterns are scanned. Double braces in examples, pipes, mail
+  addresses, backslashes and all substituted strings remain literal.
+- `{n|one|few|many|other}` chooses one of four literal forms. English uses
+  one for integer ±1. Russian follows the last digit except for 11–14.
+  A decimal string with a fractional part selects other even for 1.00.
+- Call `validateCatalog` or `ValidateCatalog` with the factory and proposed
+  overrides before publication. Errors by key identify parameter changes,
+  invalid links, cycles, malformed plurals and size limits. Keep unsaved
+  text available for correction. Each message allows 32 parameters,
+  each path or list 32 elements, nesting 8 levels and an evaluation budget
+  of 256 message, token and atom visits. Strings and results are bounded
+  to 16,384 UTF-8 bytes. Invalid input, missing keys and overflow return an
+  em dash while leaving operation codes and causes intact.

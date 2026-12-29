@@ -1,3 +1,4 @@
+import { applyTranslations } from './i18n'
 import { useLingui } from '@lingui/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { editThemeValues, readTheme, saveTheme, themeFormat, ThemeRequestError, type ThemeEdit, type ThemePatch, type ThemeSnapshot, type ThemeValues } from './theme'
@@ -99,6 +100,14 @@ export function useEntryPreferences(session?: Session, preview = false) {
     ...confirmed, personal: { ...confirmed.personal, values: editThemeValues(confirmed.personal.values, patch) },
   }, [confirmed, patch])
   const overrides = choices(snapshot?.personal.values ?? editThemeValues({}, patch ?? {}))
+  const enhancedFocus = !!subjectId && snapshot?.personal.values.enhancedFocus === true
+  // Portalled controls need the same keyboard indicator as the workspace.
+  useLayoutEffect(() => {
+    if (preview || !enhancedFocus) return
+    const root = document.documentElement
+    root.toggleAttribute('data-enhanced-focus', true)
+    return () => root.removeAttribute('data-enhanced-focus')
+  }, [enhancedFocus, preview])
   const account = { ...choices(snapshot?.theme.values ?? {}), ...overrides }
   const mode = account.mode ?? local.mode ?? 'system'
   const locale = account.locale ?? local.locale ?? initialLocale
@@ -110,8 +119,9 @@ export function useEntryPreferences(session?: Session, preview = false) {
   }, [media])
   useLayoutEffect(() => {
     if (i18n.locale !== locale) i18n.activate(locale)
+    if (!preview) applyTranslations(i18n, subjectId ? snapshot?.messageOverrides : undefined)
     if (!preview) document.documentElement.lang = locale
-  }, [locale, i18n, preview])
+  }, [locale, i18n, preview, subjectId, snapshot?.messageOverrides])
 
   useEffect(() => {
     autosave.discard()
@@ -189,7 +199,7 @@ export function useEntryPreferences(session?: Session, preview = false) {
   return {
     admin: snapshot?.canManage ?? false, locale, mode, failed: Boolean(issue),
     dark: shellPreview?.dark ?? (mode === 'system' ? systemDark : mode === 'dark'),
-    overrides, snapshot, issue: unavailable ? undefined : issue, autosave: status, saving, preview: shellPreview, setPreview,
+    enhancedFocus, overrides, snapshot, issue: unavailable ? undefined : issue, autosave: status, saving, preview: shellPreview, setPreview,
     refresh: () => updateAccount.current?.({ layer: 'personal', patch: {} }, 'refresh'),
     apply: async (edit: ThemeEdit) => !!await updateAccount.current?.(edit),
     reset: (name?: keyof Choice) => change(name ? { [name]: undefined } : { mode: undefined, locale: undefined }),

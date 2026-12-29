@@ -55,7 +55,7 @@ func (s *Service) sources(ctx context.Context) (sources, error) {
 
 func (s sources) candidate(changes Changes) (*metadata.Catalog, error) {
 	return readSources(s.instance, func(custom fs.FS) (*metadata.Catalog, error) {
-		return metadata.LoadPublication(s.factory, s.view(custom), changes.Objects, changes.ACL, changes.Admin, changes.Files, changes.Roles, s.roles, changes.Catalogs)
+		return metadata.LoadPublicationMessages(s.factory, s.view(custom), changes.Objects, changes.ACL, changes.Admin, changes.Files, changes.Roles, s.roles, changes.Messages, changes.Catalogs)
 	})
 }
 

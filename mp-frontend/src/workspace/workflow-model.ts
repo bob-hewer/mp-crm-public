@@ -157,7 +157,12 @@ export const outgoingSettings = definition.pick({ label: true, object: true, par
   keepURL: z.boolean().optional(), keepBody: z.boolean().optional(), keepHeaders: z.boolean().optional(),
 })
 
+export const versionFields = {
+  versions: z.array(z.int().positive()).optional(),
+  workingVersion: z.int().positive().optional(), activeVersion: z.int().nonnegative().optional(),
+}
 export const draftSchema = z.object({
+  ...versionFields,
   integrationLabels: z.record(z.string(), z.string()).optional(),
   publishedInputs: z.object({ label: z.string(), scope: z.enum(scopes), parameters: parameters.optional() }).optional(),
   revision: z.int().positive(), published: z.int().nonnegative(), publishedWebhook: z.boolean().optional(), publishedAction: z.boolean().optional(), definition,

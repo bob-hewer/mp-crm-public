@@ -1,3 +1,4 @@
+import { diagnosticEvent, reportDiagnostic, type DiagnosticEvent } from './diagnostics'
 import { hashKey } from '@tanstack/react-query'
 import { z } from 'zod'
 import { beginWrite } from './record-writes'
@@ -60,9 +61,24 @@ export function draftMembers(draft: z.infer<typeof recordDraft>): RecordProjecti
 }
 
 const problem = z.object({
+  diagnostic: diagnosticEvent.optional().catch(undefined),
   error: z.string(), issues: z.array(issue).optional(), action: z.string().optional(), current: recordRow.optional(),
   issue: z.object({ node: z.string().optional(), input: z.string() }).optional(),
 })
+
+// Keep the original event for nested messages and correlation. Older field
+// consumers expect JSON Pointer paths and record-only causes.
+function recordIssues(event?: DiagnosticEvent): z.infer<typeof issue>[] {
+  const address = (target: DiagnosticEvent['reasons'][number]['target']) =>
+    ({ object: target.objectKey, id: target.id, field: target.path[0] })
+  return (event?.reasons ?? []).filter(reason => reason.target.scope === 'record').map(reason => ({
+    ...address(reason.target), code: reason.code, severity: reason.severity, attribute: reason.attribute,
+    path: reason.target.path.map(key => '/' + key.replaceAll('~', '~0').replaceAll('/', '~1')).join(''),
+    params: attributes.safeParse(reason.message.params).data,
+    causedBy: reason.causedBy?.filter(cause => cause.target.scope === 'record')
+      .map(cause => ({ ...address(cause.target), action: cause.action })),
+  }))
+}
 
 export class RecordRequestError extends Error {
   constructor(
@@ -72,6 +88,7 @@ export class RecordRequestError extends Error {
     readonly current?: RecordRow,
     readonly action?: string,
     readonly workflowIssue?: { node?: string; input: string },
+    readonly diagnostic?: DiagnosticEvent,
   ) {
     super('Record request failed')
   }
@@ -174,7 +191,8 @@ export async function requestRaw(path: string, options: RequestOptions, signal?:
   })
   if (!response.ok) {
     const { data } = problem.safeParse(await response.json().catch(() => null))
-    throw new RecordRequestError(response.status, data?.error, data?.issues, data?.current, data?.action, data?.issue)
+    if (data?.diagnostic && options.method !== 'GET') reportDiagnostic(options.csrfToken, data.diagnostic)
+    throw new RecordRequestError(response.status, data?.error, data?.issues?.length ? data.issues : recordIssues(data?.diagnostic), data?.current, data?.action, data?.issue, data?.diagnostic)
   }
   return response
 }
@@ -227,8 +245,8 @@ export async function queryRecords(object: string, query: PageQuery, csrfToken: 
 // Fetch the editor's projection through the regular permission-aware query.
 // Never fall back to a full record or accept another row on a stale selection.
 export async function getRecordFields(object: string, id: string, fields: readonly string[], csrfToken: string, signal?: AbortSignal,
-  images: ImageOptions = {}) {
-  if (!fields.length) throw new RecordRequestError(403)
+  images: ImageOptions & { relatedFields?: readonly string[] } = {}) {
+  if (!fields.length && !images.relatedFields?.length) throw new RecordRequestError(403)
   const { items } = await queryRecords(object, {
     id: record.shape.id.parse(id), fields, limit: 1, includeAvatar: false, includeCover: false, ...images,
   }, csrfToken, signal)
@@ -365,7 +383,11 @@ export function createRecordPatcher(source: z.infer<typeof record>, signal?: Abo
       const finish = beginWrite(object, id, body.version, fields)
       let confirmed: RecordRow | undefined
       try {
-        const response = await request(url, { method, body, csrfToken, idempotencyKey }, signal).catch(async error => {
+        const submit = () => request(url, { method, body, csrfToken, idempotencyKey }, signal)
+        const response = await submit().catch(async error => {
+          // A lost response can follow a committed graph. Replay once with the
+          // exact command before treating the acknowledgement as uncertain.
+          if ('related' in changes && error instanceof TypeError && !signal?.aborted) return submit()
           if (!resolveRebooking || object !== 'Task' || method !== 'PATCH' || !('values' in body) ||
             !(error instanceof RecordRequestError) || !error.issues.some(item => item.code === 'task_rebook' && item.id === id)) throw error
           const rebook = await resolveRebooking(error, { id, version: body.version, values: attributes.parse(body.values) })

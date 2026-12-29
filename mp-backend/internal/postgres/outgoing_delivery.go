@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 
 	"mpcrm/internal/core/access"
@@ -45,8 +46,8 @@ func (r *RecordRepository) loadOutgoing(t *recordTx, id string, edit bool) (inte
 	if edit {
 		lock = " FOR UPDATE"
 	}
-	err := t.QueryRow(t.ctx, "SELECT revision,actor::text,label,active,object_key,scope,trigger,sealed,primary_since,additional_since,trigger_since FROM "+outgoingRules+" WHERE id=$1"+lock, id).Scan(
-		&rule.Revision, &pub.actor, &rule.Label, &rule.Active, &rule.Object, &rule.Scope, &trigger, &sealed, &pub.primary, &pub.additional, &pub.trigger)
+	err := t.QueryRow(t.ctx, "SELECT working_version,published_version,revision,actor::text,label,active,object_key,scope,trigger,sealed,primary_since,additional_since,trigger_since FROM "+outgoingRules+" WHERE id=$1"+lock, id).Scan(
+		&rule.WorkingVersion, &rule.PublishedVersion, &rule.Revision, &pub.actor, &rule.Label, &rule.Active, &rule.Object, &rule.Scope, &trigger, &sealed, &pub.primary, &pub.additional, &pub.trigger)
 	if err != nil {
 		return rule, pub, err
 	}
@@ -186,6 +187,13 @@ func (r *RecordRepository) RunOutgoing(ctx context.Context, job jobs.Job) (jobs.
 		return step, nil
 	}
 	response, sendErr := r.workflowRequests.Request(ctx, job.ID, payload)
+	attempt := sent.Attempts[len(sent.Attempts)-1]
+	attempt.Status = response.Status
+	report := integrations.Delivery{ID: job.ID, Attempts: []integrations.DeliveryAttempt{attempt}}
+	report.Report()
+	if event := report.Attempts[0].Diagnostic; event != nil {
+		log.Printf("webhook attempt: event=%s job=%s code=%s", event.EventID, job.ID, event.Code)
+	}
 	sent.Attempts[len(sent.Attempts)-1].Status = response.Status
 	sent.Status = response.Status
 	if sendErr == nil && response.Status >= 200 && response.Status < 300 {

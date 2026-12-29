@@ -14,7 +14,7 @@ const fields = Object.fromEntries(['name', 'start', 'end'].map(key => {
     attributes: [{ key, role: 'value', kind: type, sortable: true }] }]
 }))
 
-test('Gantt previews a real list move, applies the approved versions once and shows fixed occupancies beside the task', async ({ page, iam }) => {
+test('Gantt saves a drop automatically, retries a lost response with the same key and shows fixed occupancies beside the task', async ({ page, iam }) => {
   iam.state = 'authenticated'
   await page.setViewportSize({ width: 1500, height: 980 })
   const noon = await page.evaluate(() => new Date().setHours(12, 0, 0, 0))
@@ -109,8 +109,6 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   const initial = (await bar.boundingBox())!
   const step = (await page.locator('.calendar-timeline-slot').first().boundingBox())!.width
   const drag = async () => {
-    // Cancelling a preview restores the timeline and focus. Wait until
-    // the restored event can receive the second pointer interaction.
     await bar.click({ trial: true })
     const bounds = (await bar.boundingBox())!
     const x = bounds.x + bounds.width / 2
@@ -122,19 +120,13 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   }
   await drag()
   const dialog = page.getByRole('dialog', { name: 'Preview changes' })
-  await expect(dialog).toContainText('Design review')
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(dialog).toHaveCount(0)
-  expect(applyKey).toBeUndefined()
   await expect.poll(async () => (await bar.boundingBox())!.x).toBeCloseTo(initial.x, 0)
-  await drag()
-  const apply = dialog.getByRole('button', { name: 'Apply changes' })
-  await apply.click()
+  const apply = dialog.getByRole('button', { name: 'Retry' })
   await expect(dialog.getByRole('alert')).toBeVisible()
   await apply.click()
   await expect(dialog).toHaveCount(0)
   await expect.poll(async () => (await bar.boundingBox())!.x).toBeCloseTo(initial.x + step, 0)
-  expect(previews).toBe(2)
+  expect(previews).toBe(1)
   expect(row.version).toBe(4)
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Add', exact: true }).hover()
@@ -153,7 +145,7 @@ test('Gantt previews a real list move, applies the approved versions once and sh
   await expect(combined).toHaveAttribute('aria-selected', 'true')
   await expect(booked).toContainText('Sound check')
   await expect(dialog).toHaveCount(0)
-  expect(previews).toBe(2)
+  expect(previews).toBe(1)
   expect(row.version).toBe(4)
   await page.getByRole('button', { name: 'View options' }).click()
   await page.getByRole('menuitem', { name: 'Remove', exact: true }).click()

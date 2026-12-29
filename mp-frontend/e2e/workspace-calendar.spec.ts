@@ -638,10 +638,17 @@ test('applies the imported all-day height and keeps the requested size when the 
     return (await saved).request().postDataJSON().values.calendar.display
   }
   await open.click()
+  const roots = form.getByRole('switch', { name: 'Show root tasks' })
+  await expect(roots).toBeChecked()
+  await roots.click()
   await expect(input).toHaveValue('72')
   await form.getByRole('combobox', { name: 'First hour' }).click()
   await page.getByRole('option', { name: '09:00', exact: true }).click()
   expect(await save()).toEqual({ ...display, startHour: 9 })
+  await page.reload()
+  await open.click()
+  await expect(roots).not.toBeChecked()
+  await form.getByRole('button', { name: 'Cancel' }).click()
   await open.click()
   await input.fill('600')
   expect(await save()).toEqual({ ...display, startHour: 9, allDayHeight: 600 })

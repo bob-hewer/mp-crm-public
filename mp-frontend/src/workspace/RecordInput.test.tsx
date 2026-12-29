@@ -495,9 +495,9 @@ it('shows every addressed rejection on the triggering input without exposing unr
     { ...problem, field: 'price', params: { message: 'Review price.' } },
   ] }, { status: 400 }))
   vi.stubGlobal('fetch', fetch)
-  const view = (locale: 'ru' | 'en') => <FieldSet locale={locale}>
+  const view = (locale: 'ru' | 'en', caption = 'Order total') => <FieldSet locale={locale}>
     <RecordFields object="Order" csrfToken="test" snapshot={row} error="error" conflict="conflict"
-      fieldLabel={name => name === 'total' ? 'Order total' : undefined}>
+      fieldLabel={name => name === 'total' ? caption : undefined}>
       <RecordInput {...props} mode="saved" />
     </RecordFields>
   </FieldSet>
@@ -509,6 +509,11 @@ it('shows every addressed rejection on the triggering input without exposing unr
   expect(error).toHaveTextContent('Fill in this field.')
   expect(error).toHaveTextContent('Limit exceeded. Review price.')
   expect(error).not.toHaveTextContent(/Wrong|Advisory|folder|hidden|439d64f1/)
+  rerender(view('en', '{reason}'))
+  expect(error).toHaveTextContent('{reason} · Payment required.')
+  rerender(view('en', ''))
+  expect(error).toHaveTextContent('Related field · Payment required.')
+  expect(error).not.toHaveTextContent(/Order total|reason/)
   rerender(view('ru'))
   expect(error).toHaveTextContent('Заполните это поле.')
   expect(fetch).toHaveBeenCalledOnce()
@@ -576,6 +581,7 @@ it.each(['granted', 'denied', 'changed', 'switched'])('holds the next field for 
     expect(failed).not.toHaveBeenCalled()
   } else {
     expect(fetch).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-invalid', 'true')
     if (outcome === 'switched') expect(screen.getByRole('textbox')).not.toHaveValue('12')
     else expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: outcome === 'denied' ? 403 : 409 }))
   }
@@ -835,6 +841,7 @@ it('marks a rejected title or tag on its own field, permits another edit, and re
   expect(changes).toHaveBeenLastCalledWith({ version: 5, values: { name: 'Revised' } })
   expect(await screen.findByRole('button', { name: 'conflict' })).toBeVisible()
   expect(name).toHaveValue('Revised')
+  expect(name).not.toHaveAttribute('aria-invalid', 'true')
   expect(tagError).toBeVisible()
 })
 

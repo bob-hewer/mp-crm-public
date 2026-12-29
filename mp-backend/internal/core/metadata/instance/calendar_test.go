@@ -140,3 +140,19 @@ func TestManagerCalendarLeavesLegacyTaskScheduleIntactOnUnrelatedEdit(t *testing
 		t.Fatal("object rename extended synchronization with Task", got)
 	}
 }
+
+func TestManagerCalendarExplicitLegacyUpgrade(t *testing.T) {
+	f := calendarFixture(t)
+	ctx := t.Context()
+	const old = `{"settings":{"tasksEnabled":true,"taskDeadlineField":"due"},"fields":{"due":{"type":"datetime"}}}`
+	if _, err := f.service.Submit(ctx, f.accepted, map[string]json.RawMessage{"Lead": json.RawMessage(old)}); err != nil {
+		t.Fatal(err)
+	}
+	const activate = `{"settings":{"tasksEnabled":true,"calendarEnabled":true,"taskDeadlineField":"due"},"fields":{"due":{"type":"datetime"}}}`
+	if _, err := f.service.SubmitAs(ctx, access.Principal{}, f.accepted, map[string]json.RawMessage{"Lead": json.RawMessage(activate)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.service.Snapshot().TaskSchedule("Lead"); got != (metadata.RecordSchedule{Start: "scheduleStart", End: "scheduleEnd", Duration: "scheduleDuration", AllDay: "scheduleAllDay", Deadline: "due"}) {
+		t.Fatal(got)
+	}
+}

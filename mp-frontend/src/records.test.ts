@@ -407,6 +407,17 @@ it('keeps the root when paging linked discussion files and distinguishes missing
   }))
 })
 
+it('replays an unacknowledged graph write with the original key and body', async () => {
+  const fetch = vi.fn().mockRejectedValueOnce(new TypeError('connection lost')).mockResolvedValueOnce(saved(4))
+  vi.stubGlobal('fetch', fetch)
+  const patch = createRecordPatcher(record)
+  const child = { object: 'Person', id: '17bd98a1-2db0-4b54-a757-b7afbc4eeb0a', values: { name: 'Anna' } }
+  await patch.createMember(3, linkedMemberPatch({ field: 'people', members: [], polymorphic: false }, child))
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch.mock.calls[0][1].headers['Idempotency-Key']).toBeTruthy()
+  expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0])
+})
+
 it('creates and links a member in one versioned graph and rejects obsolete membership', async () => {
   const fetch = vi.fn().mockResolvedValueOnce(saved(4))
   vi.stubGlobal('fetch', fetch)
@@ -457,4 +468,36 @@ it('retries a confirmed task reassignment within the same version queue', async 
     { version: 3, values }, { version: 3, values, rebook }, { version: 4, values: { name: 'Rehearsal' } },
   ])
   expect(new Set(requests.map(item => new Headers(item.headers).get('Idempotency-Key'))).size).toBe(3)
+})
+
+it('retains the server event with all addressed reasons and nested messages', async () => {
+  const target = { scope: 'record', objectKey: 'Project', id: record.id, path: ['price'] }
+  const reason = { code: 'required', target, message: { key: 'required' } }
+  const diagnostic = {
+    eventId: record.id, action: 'update', code: 'VALIDATION_FAILED', truncated: true, additional: 3,
+    reasons: [reason, { ...reason, row: 2, causedBy: [{ target }], message: {
+      key: 'relatedIssue', params: { field: { kind: 'label', target }, reason: { kind: 'message', key: 'required' } },
+    } }],
+  }
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'validation_failed', diagnostic }, { status: 400 }))
+  await expect(requestRaw('records/Project', { method: 'GET' })).rejects.toMatchObject({ diagnostic })
+})
+
+it.each([undefined, { eventId: 'malformed' }])('keeps legacy issues without a usable event (%j)', async diagnostic => {
+  const issues = [{ field: 'name', code: 'required' }]
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'validation_failed', issues, diagnostic }, { status: 400 }))
+  await expect(requestRaw('records/Project', { method: 'GET' })).rejects.toMatchObject({ issues, diagnostic: undefined })
+})
+
+it('projects record targets once while retaining the full event and escaped collection path', async () => {
+  const target = { scope: 'record', objectKey: 'Project', id: record.id, path: ['phones', '1', 'a/b~'] }
+  const diagnostic = { eventId: record.id, code: 'VALIDATION_FAILED', reasons: [
+    { code: 'required', target, message: { key: 'required' }, causedBy: [{ target }] },
+    { code: 'required', target: { ...target, scope: 'workflow' }, message: { key: 'required' } },
+  ] }
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'validation_failed', diagnostic }, { status: 400 }))
+  await expect(requestRaw('records/Project', { method: 'GET' })).rejects.toMatchObject({ diagnostic, issues: [{
+    object: 'Project', id: record.id, field: 'phones', path: '/phones/1/a~1b~0', code: 'required',
+    causedBy: [{ field: 'phones' }],
+  }] })
 })

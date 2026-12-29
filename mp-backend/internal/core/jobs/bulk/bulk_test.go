@@ -288,3 +288,7 @@ func TestRootLimitsAndQueuedPayloads(t *testing.T) {
 		})
 	}
 }
+
+func (*fixture) VisibleImportIssues(context.Context, access.Principal, []records.FieldError) []records.FieldError {
+	return nil
+}

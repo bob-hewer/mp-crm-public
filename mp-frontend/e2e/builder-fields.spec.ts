@@ -17,13 +17,13 @@ test.beforeEach(async ({ iam, page }) => {
 
 test('a settings reader searches catalogs and translations independently without editing rights', async ({ page }) => {
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
-    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: false,
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: { locale: 'en' } }, canManage: false,
   } }))
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
     canManage: false, adminActions: { metadata: ['read'], catalogs: ['read'], localization: ['read'] },
   } }))
-  const deal = savedDealEntry({ settings: { label: 'Deal', translations: { ru: { label: 'Сделка', pluralLabel: 'Сделки' } } } })
+  const deal = savedDealEntry({ settings: { label: 'Deal', pluralLabel: 'Deals', translations: { ru: { label: 'Сделка', pluralLabel: 'Сделки' } } } })
   const other = { ...savedDealEntry({ settings: { label: 'Sale', translations: { ru: { label: 'Продажа' } } } }), key: 'Sale' }
   const archived = { ...savedDealEntry({ settings: { label: 'Contract', archived: true } }), key: 'Contract' }
   await page.route('**/api/web/admin/metadata**', route => route.fulfill({ json: {
@@ -52,24 +52,25 @@ test('a settings reader searches catalogs and translations independently without
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Value', exact: true })).toHaveAttribute('readonly')
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
   await open('Translations')
-  await expand.click()
+  await expect(search).toHaveValue('')
   await search.fill('сДЕлкИ')
-  await expect(page.getByRole('row', { name: /Продажа/ })).toHaveCount(0)
-  await page.getByRole('row', { name: /Сделка/ }).click()
-  await expect(page.getByRole('cell', { name: 'Сделка' })).toBeVisible()
-  await page.getByTestId('work-area').getByRole('button', { name: 'Translations', exact: true }).click()
-  await expect(search).toHaveValue('сДЕлкИ')
+  await expect(page.getByRole('button', { name: /Sale.label ·/ })).toHaveCount(0)
+  await page.getByRole('button', { name: /Deal.pluralLabel · Сделки/ }).click()
+  const title = page.getByRole('textbox', { name: 'label', exact: true })
+  await expect(title).toHaveValue('Сделка')
+  await expect(title).not.toBeEditable()
+  await expect(page.getByRole('button', { name: /^(Save|Cancel|Reset ·)/ })).toHaveCount(0)
   await open('Catalogs')
   await expect(search).toHaveValue('repeat')
   await expect(page.getByRole('button', { name: /Create list|Add view/ })).toHaveCount(0)
   await open('Translations')
-  await page.getByRole('row', { name: /Сделка/ }).click()
-  await expect(page.getByRole('cell', { name: 'Сделка' })).toBeVisible()
-  // A remembered selection cannot reopen an object removed from the translation projection.
+  await expect(title).toHaveValue('Сделка')
+  // A removed object cannot be reopened through search after a refresh.
   deal.properties = []
   await page.reload()
-  await expect(page.getByRole('row', { name: /Продажа/ })).toBeVisible()
-  await expect(page.getByRole('row', { name: /Deal/ })).toHaveCount(0)
+  await expect(title).toHaveValue('Продажа')
+  await search.fill('Deal.label')
+  await expect(page.getByRole('button', { name: /Deal.label ·/ })).toHaveCount(0)
 })
 
 test('archived field search stays with its object and restoration preserves the definition', async ({ page }) => {
@@ -918,6 +919,8 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
   })
   await page.route('**/records/*/schema', route => route.fulfill({ json: {
     object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {
+      manager: { type: 'relation', relation: 'one', targets: ['Contact'], create: true, update: true, multiple: false,
+        settings: { label: 'Менеджер' }, attributes: [{ key: 'managerId', role: 'id', kind: 'uuid', sortable: false, operators: ['has'] }] },
       name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Название' },
         attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['isNull'] }] },
     },
@@ -1038,11 +1041,15 @@ test('configures a relation from both objects, retaining manual captions and end
   await field.getByRole('button', { name: 'Условия и проверка' }).click()
   await expect(field.getByRole('heading', { name: 'Показывать, когда' })).toBeVisible()
   await expect(field.getByRole('heading', { name: 'Доступные записи для связи · Contact' })).toBeVisible()
+  await field.getByRole('combobox', { name: 'Связь текущей карточки' }).first().click()
+  await page.getByRole('option', { name: 'Менеджер' }).click()
+  await expect(field.getByRole('combobox', { name: 'Сравнивать с' })).toHaveText('Выбираемая запись')
   await field.getByRole('textbox', { name: 'Сообщение об ошибке' }).fill('Заполните название')
   await field.getByRole('button', { name: 'Применить изменения' }).click()
   await expect.poll(saves).toBe(3)
   expect(objects.Invoice.fields?.contacts.settings).toMatchObject({
-    filters, allowCreate: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
+    filters: { Contact: [...predicate, { op: 'matchesAllLinks', field: '$self', value: { source: 'manager' } }] },
+    allowCreate: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
   })
 })
 

@@ -94,6 +94,7 @@
   "settings.backup": "Резервные копии",
   "settings.jobs": "Фоновые задания",
   "settings.audit": "Журнал событий",
+  "settings.enhancedFocus": "Усиленный контур фокуса",
   "settings.customize": "Настроить оформление",
   "settings.browserDefault": "По настройкам браузера",
   "settings.defaults": "Оформление, язык и регион по умолчанию для пользователей без личного выбора.",

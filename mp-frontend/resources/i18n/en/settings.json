@@ -94,6 +94,7 @@
   "settings.backup": "Backups",
   "settings.jobs": "Background jobs",
   "settings.audit": "Audit log",
+  "settings.enhancedFocus": "Enhanced focus ring",
   "settings.customize": "Customize appearance",
   "settings.browserDefault": "Use browser settings",
   "settings.defaults": "Default appearance, language and region for users without personal choices.",

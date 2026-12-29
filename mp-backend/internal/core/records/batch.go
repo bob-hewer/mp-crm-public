@@ -33,6 +33,7 @@ type ObjectActions struct {
 	BookingEnabled     bool                     `json:"bookingEnabled,omitempty"`
 	PersonalListsOnly  bool                     `json:"personalListsOnly,omitempty"`
 	Navigation         bool                     `json:"navigation"`
+	AllowManualCreate  *bool                    `json:"allowManualCreate,omitempty"`
 	ServiceOnly        bool                     `json:"serviceOnly,omitempty"`
 	Actions            []string                 `json:"actions"`
 }

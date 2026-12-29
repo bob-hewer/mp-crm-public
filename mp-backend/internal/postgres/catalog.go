@@ -59,6 +59,7 @@ func (s *Service) publishObjects(ctx context.Context, c *metadata.Catalog, expec
 	if expected == "" {
 		return metadata.ErrRevisionConflict
 	}
+	operation.scheduleEditor = &p
 	return s.publishCatalog(ctx, c, false, expected, operation, func(ctx context.Context, tx pgx.Tx) error {
 		// The migration executor matched expected under the exclusive
 		// publication lock. Grants introduced by c cannot authorize this save.
@@ -99,10 +100,11 @@ func requireProtectionEditor(ctx context.Context, tx pgx.Tx, actor iam.Principal
 }
 
 type catalogOperation struct {
-	aclObject  string
-	importRows func(pgx.Tx) error
-	prepared   *schemaActivation
-	purge      *metadata.PurgeTarget
+	scheduleEditor *iam.Principal
+	aclObject      string
+	importRows     func(pgx.Tx) error
+	prepared       *schemaActivation
+	purge          *metadata.PurgeTarget
 }
 
 func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allowInstall bool, expected string, operation catalogOperation, authorize func(context.Context, pgx.Tx) error, retypes ...metadata.RetypeConfirmation) error {
@@ -226,6 +228,11 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		}
 		if changed && operation.importRows == nil {
 			if err := s.reconcileTaskAccess(ctx, tx, c, previousDigest); err != nil {
+				return err
+			}
+		}
+		if operation.scheduleEditor != nil {
+			if err := s.upgradeRootSchedules(ctx, tx, s.recordModel.Load().cat, c, *operation.scheduleEditor); err != nil {
 				return err
 			}
 		}

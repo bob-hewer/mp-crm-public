@@ -46,7 +46,7 @@ func (r *RecordRepository) OutgoingExample(ctx context.Context, p access.Princip
 			extra := *input.Additional
 			rule.Additional = &extra
 		}
-		if err := rule.ApplySaved(previous); err != nil {
+		if err := rule.ApplySaved(previous.WorkingCopy()); err != nil {
 			return err
 		}
 		if err := t.validateOutgoing(rule, r.workflowRequests); err != nil {

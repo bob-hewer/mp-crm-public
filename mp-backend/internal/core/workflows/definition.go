@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/records"
 )
 
@@ -198,6 +199,10 @@ type PublishedInputs struct {
 }
 
 type Draft struct {
+	Versions                  []int64 `json:"versions,omitempty"`
+	WorkingVersion            int64   `json:"workingVersion"`
+	ActiveVersion             int64   `json:"activeVersion"`
+	PreviousFunctionalVersion int64   `json:"previousFunctionalVersion,omitempty"`
 	// Save precondition. Older clients submit only the draft revision.
 	ExpectedPublished *int64            `json:"-"`
 	IntegrationLabels map[string]string `json:"integrationLabels,omitempty"`
@@ -214,6 +219,8 @@ type Draft struct {
 // Publication uses the same optimistic preconditions as a draft update.
 // ResumeVersion selects an earlier checked graph instead of the draft.
 type Publication struct {
+	FromVersion       int64
+	Definition        *Definition
 	Revision          int64
 	ExpectedPublished *int64
 	ResumeVersion     int64
@@ -241,28 +248,31 @@ type InboxQuery struct {
 }
 
 type DraftSummary struct {
-	BeforeSave         bool     `json:"beforeSave,omitempty"`
-	Key                string   `json:"key"`
-	Label              string   `json:"label"`
-	Object             string   `json:"object"`
-	Revision           int64    `json:"revision"`
-	Published          int64    `json:"published"`
-	PublishedLabel     string   `json:"publishedLabel,omitempty"`
-	PublishedObject    string   `json:"publishedObject,omitempty"`
-	Pipeline           bool     `json:"pipeline,omitempty"`
-	Scope              string   `json:"scope,omitempty"`
-	Placements         []string `json:"placements,omitempty"`
-	Button             Button   `json:"button,omitzero"`
-	PublishedScope     string   `json:"publishedScope,omitempty"`
-	Webhook            bool     `json:"webhook,omitempty"`
-	PublishedWebhook   bool     `json:"publishedWebhook,omitempty"`
-	Combined           bool     `json:"combined,omitempty"`
-	PreviousVersion    int64    `json:"previousVersion,omitempty"`
-	PreviousWebhook    bool     `json:"previousWebhook,omitempty"`
-	HasPublishedInputs bool     `json:"hasPublishedInputs,omitempty"`
-	ActionKey          string   `json:"actionKey,omitempty"`
-	PublishedAction    bool     `json:"publishedAction,omitempty"`
-	PreviousAction     bool     `json:"previousAction,omitempty"`
+	WorkingVersion            int64    `json:"workingVersion"`
+	ActiveVersion             int64    `json:"activeVersion"`
+	PreviousFunctionalVersion int64    `json:"previousFunctionalVersion,omitempty"`
+	BeforeSave                bool     `json:"beforeSave,omitempty"`
+	Key                       string   `json:"key"`
+	Label                     string   `json:"label"`
+	Object                    string   `json:"object"`
+	Revision                  int64    `json:"revision"`
+	Published                 int64    `json:"published"`
+	PublishedLabel            string   `json:"publishedLabel,omitempty"`
+	PublishedObject           string   `json:"publishedObject,omitempty"`
+	Pipeline                  bool     `json:"pipeline,omitempty"`
+	Scope                     string   `json:"scope,omitempty"`
+	Placements                []string `json:"placements,omitempty"`
+	Button                    Button   `json:"button,omitzero"`
+	PublishedScope            string   `json:"publishedScope,omitempty"`
+	Webhook                   bool     `json:"webhook,omitempty"`
+	PublishedWebhook          bool     `json:"publishedWebhook,omitempty"`
+	Combined                  bool     `json:"combined,omitempty"`
+	PreviousVersion           int64    `json:"previousVersion,omitempty"`
+	PreviousWebhook           bool     `json:"previousWebhook,omitempty"`
+	HasPublishedInputs        bool     `json:"hasPublishedInputs,omitempty"`
+	ActionKey                 string   `json:"actionKey,omitempty"`
+	PublishedAction           bool     `json:"publishedAction,omitempty"`
+	PreviousAction            bool     `json:"previousAction,omitempty"`
 }
 
 // AssignmentSummary exposes the pending step without the assignee's task,
@@ -326,14 +336,15 @@ type Receipt struct {
 }
 
 type Entry struct {
-	Node      string    `json:"node"`
-	NodeLabel string    `json:"nodeLabel,omitempty"`
-	NodeKind  string    `json:"nodeKind,omitempty"`
-	Iteration int       `json:"iteration"`
-	Status    string    `json:"status"`
-	Child     string    `json:"child,omitempty"`
-	Delivery  string    `json:"delivery,omitempty"`
-	At        time.Time `json:"at"`
+	Diagnostic *diagnostics.Event `json:"diagnostic,omitempty"`
+	Node       string             `json:"node"`
+	NodeLabel  string             `json:"nodeLabel,omitempty"`
+	NodeKind   string             `json:"nodeKind,omitempty"`
+	Iteration  int                `json:"iteration"`
+	Status     string             `json:"status"`
+	Child      string             `json:"child,omitempty"`
+	Delivery   string             `json:"delivery,omitempty"`
+	At         time.Time          `json:"at"`
 }
 
 // A waiting task move requests exactly one missing input. An omitted board
@@ -392,6 +403,7 @@ type Repository interface {
 	ObserveRecord(context.Context, access.Principal, records.Ref, string) error
 	WorkflowDrafts(context.Context, access.Principal, string, int) (Page[DraftSummary], error)
 	WorkflowRuns(context.Context, access.Principal, string, string, int) (Page[RunSummary], error)
+	WorkflowVersion(context.Context, access.Principal, string, int64) (Draft, error)
 	WorkflowDraft(context.Context, access.Principal, string) (Draft, error)
 	SaveWorkflow(context.Context, access.Principal, string, Draft) (Draft, error)
 	SetWorkflowPublication(context.Context, access.Principal, string, Publication) (Draft, error)
@@ -409,4 +421,14 @@ type Repository interface {
 type Transport interface {
 	CheckDestination(context.Context, access.Principal, string) error
 	SendWorkflow(context.Context, access.Principal, string, string, HTTPPayload) error
+}
+
+// Report uses the audited status only. Runtime frames can contain private inputs.
+func (e *Entry) Report(run string, sequence int64) {
+	e.Diagnostic = nil
+	switch e.Status {
+	case "denied", "conflict", "unknown", "failed", "invalid", "unavailable", "httpBatchChanged", "httpRecordTooLarge":
+		e.Diagnostic = diagnostics.Attempt("workflow", run, sequence, e.Status)
+		e.Diagnostic.Reasons[0].Target.Path = []string{e.Node}
+	}
 }

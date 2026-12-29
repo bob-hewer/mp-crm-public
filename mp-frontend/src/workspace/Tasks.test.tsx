@@ -530,12 +530,14 @@ it('shows a localized status even when the column options omit the current task 
   expect(screen.queryByText('open')).toBeNull()
 })
 
-it.each<{ field: string; values: RecordValues; allowed: string; revoked: string }>([
+it.each<{ field: string; values: RecordValues; allowed: string; revoked?: string }>([
   { field: 'predecessors', values: { predecessors: [{ id: second }] }, allowed: 'relate', revoked: 'assign' },
   { field: 'assignee', values: { assigneeId: member }, allowed: 'assign', revoked: 'read' },
-])('withdraws the confirmation if $field rights change during task review', async ({ field, values, allowed, revoked }) => {
+  { field: 'assignee', values: { assigneeId: member }, allowed: 'assign' },
+])('does not apply if $field rights change during preview (new grant $revoked)', async ({ field, values, allowed, revoked }) => {
   const { wrapper, fetch, calls } = setup()
-  fetch.mockResolvedValueOnce(Response.json({ items: [{ ...task, values: { ...task.values, ...values } }] }))
+  let respond!: (response: Response) => void
+  fetch.mockReturnValueOnce(new Promise(resolve => { respond = resolve }))
   const reload = vi.fn()
   function Review({ permission, editable = true }: { permission: string; editable?: boolean }) {
     const plan = useTaskPlan({ ...props, schema: descriptor, loading: false, reload,
@@ -546,13 +548,9 @@ it.each<{ field: string; values: RecordValues; allowed: string; revoked: string 
   }
   const { rerender } = render(<Review permission={allowed} />, { wrapper })
   await click('Start')
-  await screen.findByRole('button', { name: 'Apply changes' })
-  rerender(<Review permission={revoked} />)
-  expect(screen.queryByRole('button', { name: 'Apply changes' })).toBeNull()
-  rerender(<Review permission="relate" />)
-  expect(screen.getByRole('button', { name: 'Apply changes' })).toBeVisible()
-  rerender(<Review permission={allowed} editable={false} />)
-  expect(screen.queryByRole('button', { name: 'Apply changes' })).toBeNull()
+  rerender(<Review permission={revoked ?? allowed} editable={!!revoked} />)
+  respond(Response.json({ items: [{ ...task, values: { ...task.values, ...values } }] }))
+  await screen.findByRole('button', { name: 'Refresh' })
   await click('Refresh')
   expect(reload).toHaveBeenCalledOnce()
   expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview'])
@@ -699,7 +697,7 @@ it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task
   }
   await click('Add tag')
   await userEvent.keyboard('Печать{Enter}')
-  const submit = draft ? 'Add' : 'Preview changes'
+  const submit = draft ? 'Add' : 'Save'
   await waitFor(() => expect(requests).toEqual([{ object: 'Task', id: draft ? second : first,
     ...(draft && { draftRevision: 3 }), label: 'Печать', locale: 'en' }]))
   expect(screen.getByRole('button', { name: submit })).toBeDisabled()
@@ -709,11 +707,6 @@ it.each(['draft', 'saved'])('uses the shared tag catalog while editing a %s task
   accept(Response.json({ key: option.key, version: 1, items }))
   await screen.findByRole('button', { name: 'Remove tag Печать' })
   await click(submit)
-  if (!draft) {
-    await screen.findByText('Proposed changes')
-    expect(await screen.findByText('Печать')).toBeVisible()
-    await click('Apply changes')
-  }
   if (draft) await waitFor(() => expect(screen.getByRole('textbox', { name: 'Add task' })).toHaveValue(''))
   else await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(writes).toEqual(draft ? ['PATCH records/Task/drafts/' + second, 'POST records/Task/drafts/' + second + '/save'] :
@@ -746,7 +739,8 @@ it.each([true, false])('moving between lists only retains a board required by th
       case 'records/TaskList/query':
         return Response.json({ items: [{ id: second, version: 1, values: { name: 'Release' } }] })
       case 'tasks/query': return Response.json({ items: [] })
-      case 'tasks/preview':
+      case 'tasks/preview': return Response.json({ items: [row] })
+      case 'tasks/apply':
         submitted.push(body.changes[0].values)
         return Response.json({ items: [{ ...row, version: 4, values: { ...row.values, ...body.changes[0].values } }] })
       default: return failures()
@@ -769,8 +763,8 @@ it.each([true, false])('moving between lists only retains a board required by th
     })))
     await userEvent.keyboard('{Escape}')
   }
-  await click('Preview changes')
-  await screen.findByText('Proposed changes')
+  await click('Save')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(submitted).toEqual([{ listId: second, ...(!pinned && { boardId: null }) }])
 })
 
@@ -829,7 +823,7 @@ it.each(['member', 'owner', 'shared', 'paused'])('creates a task with a versione
 it.each([
   { section: 'Edit and assign', label: 'Priority', values: { priority: 'urgent' } },
   { section: 'Schedule and repeat', label: 'All day', values: { allDay: true } },
-])('reviews and applies only the changed task field $label', async ({ section, label, values }) => {
+])('saves in one action only the changed task field $label', async ({ section, label, values }) => {
   const commands: string[] = []
   loadTasks((path, body) => {
     commands.push(path)
@@ -842,9 +836,7 @@ it.each([
     await click(label, 'combobox')
     await click('Urgent', 'option')
   } else await click(label, 'checkbox')
-  await click('Preview changes')
-  await screen.findByText('Proposed changes')
-  await click('Apply changes')
+  await click('Save')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(commands).toEqual(['POST tasks/preview', 'POST tasks/apply'])
 })
@@ -1126,7 +1118,21 @@ it('refuses a stale task projection before allowing edits', async () => {
   ])
 })
 
-it('checks an off-page predecessor before offering an optional result from the menu', async () => {
+it.each([['open', 'Complete task', 'completed'], ['completed', 'Reopen task', 'open']])(
+  'runs %s task menu action without another click', async (status, label, target) => {
+    const commands: string[] = []
+    loadTasks((path, body) => {
+      commands.push(path)
+      expect(body).toEqual({ changes: [{ id: first, version: 3, values: { status: target } }] })
+      return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, status: target } }] })
+    }, 'all', descriptor, { ...task, values: { ...task.values, status } })
+    await click('Task actions · Prepare notes')
+    await click(label, 'menuitem')
+    await waitFor(() => expect(commands).toEqual([...(target === 'open' ? [] : ['POST tasks/preview']), 'POST tasks/apply']))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+it('checks an off-page predecessor before completing from the menu', async () => {
   const commands: string[] = []
   loadTasks((path, body) => {
     commands.push(path)
@@ -1163,16 +1169,15 @@ it.each(['preview', 'apply'])('keeps a required result when a new child blocks %
   await waitFor(() => expect(control).toBeEnabled())
   await userEvent.click(control)
   const result = await screen.findByRole('textbox', { name: 'Result' })
-  const preview = screen.getByRole('button', { name: 'Preview changes' })
+  const preview = screen.getByRole('button', { name: 'Save' })
   expect(preview).toBeDisabled()
   fireEvent.change(result, { target: { value: '  ' } })
   expect(preview).toBeDisabled()
   fireEvent.change(result, { target: { value: 'Printed' } })
   await userEvent.click(preview)
-  if (operation === 'apply') await click('Apply changes')
   expect(await screen.findByRole('link', { name: 'Proofs' })).toHaveAttribute('href', '/crm/Task/record/' + second)
   expect(screen.getByRole('textbox', { name: 'Result' })).toHaveValue('Printed')
-  expect(screen.getByRole('button', { name: 'Preview changes' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   expect(control).not.toBeChecked()
   expect(commands).toEqual(['POST tasks/preview', ...operation === 'apply' ? ['POST tasks/apply'] : [], 'POST tasks/query'])
 })
@@ -1187,7 +1192,7 @@ it('previews completion with the outcome and retries only the approved versions 
     if (bodies.length === 1) {
       expect(path).toBe('POST tasks/preview')
       expect(body).toEqual({ changes: [{ id: first, version: 3, values: { status: 'completed' } }] })
-      return Response.json({ items: [{ ...task, version: 4, values: { status: 'completed' } }] })
+      return Response.json({ error: 'invalid_record', issues: [{ code: 'task_outcome' }] }, { status: 400 })
     }
     if (keys.length === 3) return failures()
     return Response.json({ items: [{ ...task, version: 4, values: { ...task.values, outcome: 'Done', status: 'completed' } }] })
@@ -1195,11 +1200,9 @@ it('previews completion with the outcome and retries only the approved versions 
   await click('Task actions · Prepare notes')
   await click('Complete task', 'menuitem')
   fireEvent.change(await screen.findByRole('textbox', { name: 'Result' }), { target: { value: 'Done' } })
-  await click('Preview changes')
-  await screen.findByText('Proposed changes')
-  await click('Apply changes')
+  await click('Save')
   await screen.findByRole('alert')
-  await click('Apply changes')
+  await click('Retry')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   const expected = { changes: [{ id: first, version: 3, values: { status: 'completed', outcome: 'Done' } }] }
   expect(bodies.slice(1)).toEqual([expected, expected, expected])
@@ -1282,7 +1285,8 @@ it('asks which column to use for ambiguous subtasks while keeping compatible sta
         { id: done, version: 1, values: { boardId: board, name: 'Done', outcome: 'completed' } },
       ] })
       case 'tasks/query': return Response.json({ items: [child] })
-      case 'tasks/preview':
+      case 'tasks/preview': return Response.json({ items: [row, child] })
+      case 'tasks/apply':
         proposals.push(JSON.parse(String(init.body)).changes)
         return Response.json({ items: [row, child] })
       default: return failures()
@@ -1295,12 +1299,12 @@ it('asks which column to use for ambiguous subtasks while keeping compatible sta
   render(<Host />, { wrapper })
   await click('Move')
   const column = await screen.findByRole('combobox', { name: 'Board column · Vocals' })
-  expect(screen.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   expect(screen.getByText('Studio')).toBeVisible()
   await userEvent.click(column)
   await click('Editing', 'option')
-  await click('Preview changes')
-  await screen.findByText('Proposed changes')
+  await click('Save')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(proposals).toEqual([[
     { id: first, version: 3, values: { listId: list, boardId: board, stageId: done } },
     { id: member, version: 7, values: { listId: list, boardId: board, stageId: edit } },
@@ -1332,7 +1336,7 @@ it('does not silently replace a preselected destination that was removed or conf
   render(<Host />, { wrapper })
   await click('Move')
   await screen.findByText('The list, board and task type must be compatible.')
-  expect(screen.getByRole('button', { name: 'Preview changes' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   expect(fetch.mock.calls.some(([url]) => url.includes('/tasks/'))).toBe(false)
 })
 
@@ -1356,8 +1360,7 @@ it('previews the same plan with only the conflicting task left in the booking ba
   render(<Review />, { wrapper })
   await click('Start')
   await click('Save in backlog')
-  await screen.findByText('Requested dates only. No resources will be booked.')
-  await click('Apply changes')
+  await waitFor(() => expect(calls()).toHaveLength(3))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   const body = { changes: [changes[0], { ...changes[1], bookingBacklog: true }] }
   expect(calls()).toEqual([
@@ -1410,7 +1413,6 @@ it('offers only eligible roles and checks the chosen booking before confirming t
   await click('Performer', 'combobox')
   await click('Recording', 'option')
   await click('Check and rebook')
-  await click('Apply changes')
   await waitFor(() => expect(applied).toEqual([{ changes: [{ ...change, rebook: {
     booking: { id: booking, version: 2 }, performer: { id: second, version: 7 },
   } }] }]))
@@ -1491,4 +1493,21 @@ it('applies the list predicate before the first task query and offers it in Conf
   view.rerender(show('all'))
   await screen.findByText(/The view filter is unavailable/)
   expect(reads).toHaveLength(1)
+})
+
+it('explains a blocked start without revealing a private predecessor', async () => {
+  const { wrapper, fetch, calls } = setup()
+  fetch.mockResolvedValueOnce(Response.json({ error: 'invalid_record', issues: [{ code: 'task_dependency' }] }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+  const row = { ...task, values: { ...task.values, status: 'open' } }
+  const changes = [{ id: row.id, version: row.version, values: { status: 'in_progress' } }]
+  function Board() {
+    const transition = useTaskTransition({ ...props, schema: descriptor, allowed: () => true })
+    return <><button onClick={() => transition.submit({ row, status: 'in_progress', changes })}>Start</button>{transition.feedback}</>
+  }
+  render(<Board />, { wrapper })
+  await click('Start')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Complete or cancel the blocking tasks first.')
+  await waitFor(() => expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview', '/api/web/tasks/query']))
+  expect(screen.queryByRole('link')).toBeNull()
 })

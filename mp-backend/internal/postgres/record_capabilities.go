@@ -112,6 +112,10 @@ func (t *recordTx) objectCatalog(write bool) (records.ObjectCatalog, error) {
 		item.PersonalListsOnly = object == "TaskList" && write && d.Scopes("create") == metadata.ScopePersonalList
 		item.BookingEnabled = use.ManualRelationTarget && t.cat.BookingEnabled(object)
 		settings := t.defs.Objects[object].Settings
+		// Presentation only. Keep API v1 and relation creation grants unchanged.
+		if t.actor.KeyID == "" && !use.ServiceOnly && string(settings["allowManualCreate"]) == "false" {
+			item.AllowManualCreate = new(false)
+		}
 		for key, dst := range map[string]*string{
 			"label": &item.Label, "pluralLabel": &item.PluralLabel, "icon": &item.Icon, "color": &item.Color,
 			"openCard": &item.OpenCard, "createCard": &item.CreateCard,

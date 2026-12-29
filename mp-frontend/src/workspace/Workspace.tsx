@@ -34,7 +34,7 @@ import { WorkspaceStorageContext, useWorkspaceStorage, workspaceStorage } from '
 import { destination, sectionPath, type Area } from './section-destinations'
 import { cardEntry, cardRoutes, linkedCard, recordOpening, type ViewSource, type WorkspaceAddress } from './card-navigation'
 import { usePersonalDocument } from './record-view-settings'
-import type { CatalogItem } from './schema'
+import { canCreateManually, type CatalogItem } from './schema'
 import { catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
 import { catalogGlyph } from '../ui/CatalogIcon'
 import { colorAccent } from '../ui/catalog-colors'
@@ -480,7 +480,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const pageTitle = category ? categoryName(category) : activeSetting?.label || current && pluralName(current) ||
     (object === 'dashboard' ? i18n._('dashboard.title') : object === 'settings' ? t('builder') : object === 'tasks'
       ? lists.items.find(item => item.id === taskScope)?.label ?? labels('tasks') : labels(trash ? 'trash' : selected))
-  const canCreate = !trash && createItem?.actions.includes('create')
+  const canCreate = !trash && canCreateManually(createItem)
   function startCreate(preset?: RecordValues, source?: 'calendar' | 'board') {
     leaveCard(() => void create(preset, source))
   }
@@ -635,9 +635,12 @@ function WorkspaceContent({ session, appearance }: Props) {
             object === 'settings' && section === 'metadata' && canVisit('settings') ?
               <Navigate replace to={'/crm/settings' + search + hash} /> :
             object === 'settings' && canVisit(currentPage ?? 'settings') ?
-              <Builder {...screen} onRestored={onRestored} admin={admin} canLocalize={allowed('localization', 'update')}
+              <Builder {...screen} systemLocale={appearance.snapshot?.theme.values.locale === 'ru' ? 'ru' : 'en'} onRestored={onRestored} admin={admin} canLocalize={allowed('localization', 'update')}
                 canManage={allowed(section === 'catalogs' || section === 'localization' ? section : 'metadata', 'update')} object={section} onSelect={selectObject}
-                onPublished={() => client.invalidateQueries({ queryKey: ['crm'] })}
+                onPublished={async () => {
+                  if (section === 'localization') await appearance.refresh()
+                  await client.invalidateQueries({ queryKey: ['crm'] })
+                }}
                 onCreated={key => void navigate('/crm/settings/' + key, { replace: true })} /> :
             object === 'tasks' && tasks && taskScopeAllowed ? <TaskDragContext value={taskDrag}>
               {taskDrag.content}

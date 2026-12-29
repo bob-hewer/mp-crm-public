@@ -1,9 +1,9 @@
 import { Button } from '@base-ui/react/button'
-import { skipToken, useQueries, useQuery } from '@tanstack/react-query'
+import { skipToken, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { queryRecords, RecordRequestError, type RecordProjection, type RecordRow, type RecordValues } from '../records'
 import { readRelation, readRelationMembers, relationBinding, relationCandidate } from '../relations'
-import { IconUnlink, IconX } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowUp, IconUnlink, IconX } from '@tabler/icons-react'
 import { ButtonControl } from '../ui/ActionControls'
 import { CardSection } from '../ui/card/CardSection'
 import { Alert } from '../ui/feedback/Feedback'
@@ -23,6 +23,7 @@ import { useInputLabels } from './input-labels'
 import { Filter, FilterTags } from './Filter'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
+import { refreshTaskLinks } from './task-model'
 import { useFieldDisplay } from './field-display'
 import { canCreateRelated, label, personalRelationTable, relationModes, taskLinkFields, taskRequests, type RelationMode } from './schema'
 import { Board } from './Boards'
@@ -32,7 +33,8 @@ import { publishedViewSettings } from './record-view-settings'
 import { canEditMetadata, workspaceQuery } from './preferences'
 import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
 import { useRelationColumns, useRelationPreference } from './useRelationColumns'
-import { displayValues } from './display-path'
+import { maxTableMeasures, tableMeasures } from './record-view-settings'
+import { displayProjection, displayValues } from './display-path'
 import { taskFieldSchema } from './task-fields'
 import { PersonalRelationMenu, RelationTableMenu } from './LayoutTools'
 import { useCardDisplay } from './useCardRelations'
@@ -227,6 +229,13 @@ function Relation(props: Props & {
   memberLabel?: (member: RelationRecord) => string
 }) {
   const { row, name, field, control, editable, onOpen, mode, records, onSearch, failed, memberLabel } = props
+  const client = useQueryClient()
+  async function refreshLinks() {
+    if (props.onTaskLinksCommitted) return props.onTaskLinksCommitted()
+    // Card consumers surface read errors and retries on their own pages.
+    // A failed read must never turn the committed delta into a failed write.
+    await refreshTaskLinks(client)
+  }
   const { t, locale } = useInputLabels()
   const subject = useSubject()
   const display = useFieldDisplay()
@@ -309,7 +318,7 @@ function Relation(props: Props & {
     ...references,
   }
   const renderTable: RelationTableSlot | undefined = props.relationView === 'table'
-    ? context => <RelationTable {...context} source={props} polymorphic={option.polymorphic} />
+    ? context => <RelationTable {...context} source={props} reorder={change} polymorphic={option.polymorphic} />
     : undefined
   const collection = { ...option, presentation: props.relationView === 'table' ? 'rows' as const : props.relationView ?? 'tags' as const,
     renderTable, memberLabel, removeLabel: t('remove'), readOnly: option.readOnly || props.allowAdd === false }
@@ -356,7 +365,8 @@ function Relation(props: Props & {
   let content
   if (mode === 'saved' && editable) {
     content = multiple
-      ? <EditableRelationCollection {...collection} field={name} target={target} fallback={fallback} initialValues={values} />
+      ? <EditableRelationCollection {...collection} field={name} target={target} fallback={fallback} initialValues={values}
+          onCommitted={row.object === 'Task' && taskLinkFields.some(key => key === name) ? refreshLinks : undefined} />
       : <EditableRelation {...option} binding={binding} fallback={fallback} initialValue={values[0] ?? null} />
   } else {
     const selected = mode === 'saved' ? values : local.map(draftMember)
@@ -384,8 +394,9 @@ export function RelationNavigation({ onOpen, children }: { onOpen?: Props['onOpe
 
 // Membership comes from the source card. Only visible, navigable members
 // may supply more columns. Never reconstruct IDs from labels or array order.
-function RelationTable({ source: props, values, pick, remove, polymorphic, creations }: Parameters<RelationTableSlot>[0] & {
+function RelationTable({ source: props, values, pick, remove, polymorphic, creations, reorder }: Parameters<RelationTableSlot>[0] & {
   source: Props
+  reorder: (values: RelationValue[]) => void
   polymorphic?: Parameters<typeof RelationObjectSelect>[0]['config']
 }) {
   const { field, dark, control, onOpen, csrfToken, relatedDrafts, onEditMember } = props
@@ -430,28 +441,57 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
   const view = useRelationSelection({ schema, dark, csrfToken, table, membersOf, expanded, showTable, end: window?.end,
     members: polymorphic && filter ? values.filter(value => value.object === filter) : values })
   const editing = version && selection?.columns.some(key => editableColumn(selection.fields[key]))
-  const projection = editing || selection?.columns.some(key => key !== schema?.titleField)
+  const totals = table?.totals
+  const measureCount = !version && schema ? tableMeasures(schema, selection?.columns ?? [], totals).length : 0
+  const summarizeDraft = measureCount > 0 && measureCount <= maxTableMeasures
+  const projection = !version && !!selection?.columns.length || editing || selection?.columns.some(key => key !== schema?.titleField)
   const visible = projection && window && !selection?.loading ? view.rows.slice(window.start, window.end) : []
-  const ids = visible.flatMap(item => item.canOpen && item.id && !drafts.has(item.id) ? [item.id] : [])
+  // Explicitly restricted references have no ID. Raw draft IDs grant no
+  // navigation and require an independent read of the displayed fields.
+  const members = summarizeDraft ? view.rows : visible
+  const ids = [...new Set(members.flatMap(item => item.id && !drafts.has(item.id) ? [item.id] : []))]
   const edit = useRelationCell({ schema, dark, csrfToken, visible: ids, editable: !!editing,
+    draftFields: !version && selection ? displayProjection(selection.columns, schema).fields : undefined,
     members: view.rows, relatedFields: selection?.relatedFields ?? [] })
   const { records, failed } = edit
-  const totals = table?.totals
-  const summary = useTableTotals({ dark, csrfToken, schema, fields: selection?.columns ?? [], display,
-    criteria: view.criteria, totals: version && showTable ? totals : undefined, membersOf, memberScope: view.memberScope })
+  const memberIds = new Set(summarizeDraft ? view.rows.map(member => member.id) : [])
+  const local = [...memberIds].flatMap(id => {
+    if (!id) return []
+    const result = records.get(id)
+    const row = drafts.get(id) ?? (result?.isSuccess ? result.data : undefined)
+    return row && !row.bookingRestricted ? [row] : []
+  })
+  const draftRows = summarizeDraft && local.length === memberIds.size ? local : undefined
+  const unavailable = summarizeDraft && !draftRows && !failed.length && ![...records.values()].some(row => row.isPending)
+  const summary = useTableTotals({ draftRows, dark, csrfToken, schema, fields: selection?.columns ?? [], display,
+    criteria: view.criteria, totals: (version || draftRows || measureCount > maxTableMeasures) && showTable ? totals : undefined,
+    membersOf, memberScope: view.memberScope })
   const action = { ...control.appearance, variant: 'ghost', size: 'sm', tone: 'content' } as const
   const data = view.rows.map((member, index) => ({ member, index }))
   type Row = typeof data[number]
+  function move(member: RelationValue, offset: number) {
+    const index = values.indexOf(member)
+    const other = values[index + offset]
+    if (!remove || version || !other?.canOpen || other.removable === false || filter && other.object !== filter) return
+    return <ButtonControl appearance={action} iconOnly leading={offset < 0 ? <IconArrowUp /> : <IconArrowDown />}
+      label={labels.i18n._(offset < 0 ? 'builder.moveUp' : 'builder.moveDown') + ' ' + memberLabel(member)}
+      onClick={() => {
+        const next = [...values]
+        next[index] = other
+        next[index + offset] = member
+        reorder(next)
+      }} />
+  }
   const titleColumn = selection?.columns.length && schema ? schema.titleField : 'name'
   const columns = selection?.columns.length && schema ? selection.columns.map((id, index) => ({
     id, header: label(id, selection.fields[id]), enableSorting: !!version && !edit.active && view.sortable.has(id),
     accessorFn: ({ member }: Row) => {
-      if (!member.id || !member.canOpen) return id === schema.titleField ||
+      if (!member.id || version && !member.canOpen) return id === schema.titleField ||
         index === 0 && !selection.columns.includes(schema.titleField ?? '') ? member.label : ''
       const result = records.get(member.id)
       const row = drafts.get(member.id) ?? (!result?.isError && result?.data)
       if (row && row.ruleStates?.[id]?.visible === false) return ''
-      if (id === schema.titleField && (!drafts.has(member.id) || props.pinnedMember?.id === member.id)) return member.label
+      if (id === schema.titleField && member.canOpen && (!drafts.has(member.id) || props.pinnedMember?.id === member.id)) return member.label
       if (!row) return result?.isError ? '' : '…'
       return display(selection.fields[id], displayValues(row, id, selection.fields[id]), id)
     },
@@ -519,7 +559,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
     {!edit.active && view.controls}
     {edit.error}
     {summary.error}
-    {!version && !!Object.keys(totals ?? {}).length && <span className="text-sm text-muted">{t('draftTotals')}</span>}
+    {unavailable && <span className="text-sm text-muted">{t('draftTotals')}</span>}
     {(!!object && source.isError || selection?.failed || view.failed || failed.length > 0) && <>
       <Alert dark={dark} tone="warning" title={t('relationLoadFailed')} />
       <ButtonControl appearance={action} label={t('retryRelation')} onClick={() => {
@@ -544,8 +584,8 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
           // A child draft belongs to this card and has no record URL yet.
           if (relatedDrafts?.some(item => item.id === id && item.object === key)) {
             if (!props.editable || !onEditMember || props.pinnedMember?.id === id || drafts.get(id)?.ruleStates?.[column]?.visible === false) return value
-            return <Button className={textClasses('link', 'sm')}
-              onClick={member.editDraft ?? (() => schema?.object === key ? onEditMember(schema, id) : choose(key))}>{value}</Button>
+            return <>{move(member, -1)}{move(member, 1)}<Button className={textClasses('link', 'sm')}
+              onClick={member.editDraft ?? (() => schema?.object === key ? onEditMember(schema, id) : choose(key))}>{value}</Button></>
           }
           return edit.cell(member, column, onOpen
             ? <RecordTitleLink href={'/crm/' + key + '/record/' + id} onOpen={() => onOpen(key, id)}>{value}</RecordTitleLink>

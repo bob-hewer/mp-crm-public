@@ -31,6 +31,7 @@ import type { RelationRecord } from '../ui/RelationControl'
 import { TaskContextField } from './TaskContextField'
 import { busyBookingTask } from './task-model'
 import { useTaskRebooking } from './TaskRebooking'
+import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { TaskBookingConflict } from './TaskPlanReview'
 import { useTaskHeader } from './useTaskHeader'
 import { projectionKeys } from './display-path'
@@ -346,6 +347,7 @@ function CardSession(props: Props & {
           accepted.ruleStates?.requiresPresence?.visible === false
         setEdits(previous => patch ? Object.fromEntries(Object.entries(previous).filter(([key]) =>
           !Object.hasOwn(values, key) && !(hideMode && key === 'requiresPresence'))) : {})
+        if (accepted.issues?.some(issue => issue.code === 'relation_filtered')) return
       }
       if (operation === 'create' || operation === 'backlog') {
         return recordRow.parse(await request(draftPath + '/save', { method: 'POST', csrfToken,
@@ -448,6 +450,7 @@ function CardSession(props: Props & {
     observed.current = true
     if (schema.observeView) observe(crypto.randomUUID())
   }, [visible, schema.observeView, observe])
+  const linkIssues = current?.issues?.filter(issue => issue.code === 'relation_filtered') ?? []
   const inputIssues = save.error instanceof RecordRequestError ? save.error.issues : current?.issues ?? []
   const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
   const invalidInput = Object.values(invalid).some(Boolean)
@@ -467,9 +470,11 @@ function CardSession(props: Props & {
   if (!picker && !modal && preparing) return <ShellLoading foreground>{t('loading')}</ShellLoading>
   const change = (values: RecordValues) => {
     save.reset()
-    // Let the server decide whether this category offers a work mode
-    // before the user commits the draft. Keep other form edits local.
-    if (draft && current && object === 'ResourceSection' && schema.fields.requiresPresence && Object.hasOwn(values, 'kind')) {
+    // Refresh the nested graph before the next picker reads its revision.
+    // Corrections must remain available while final creation is blocked.
+    const relationEdit = (current?.related?.length || linkIssues.length) && Object.entries(schema.fields).some(([key, field]) =>
+      field.relation && (Object.hasOwn(values, key) || field.attributes.some(attr => Object.hasOwn(values, attr.key))))
+    if (draft && current && (relationEdit || object === 'ResourceSection' && schema.fields.requiresPresence && Object.hasOwn(values, 'kind'))) {
       save.mutate({ revision: current.revision, values })
       return
     }
@@ -487,6 +492,7 @@ function CardSession(props: Props & {
     row={{ ...projected, object, values: calculations.display(projected.values) }} version={snapshot?.version} revision={current?.revision}
     taskPlacement={draft && current && object === 'Task' ? proposedTaskPlacement(edits, current.values, taskContext) : undefined}
     relatedDrafts={current && draftMembers(current)} relatedInputs={current?.related}
+    draftContext={current && { values: { ...current.values, ...edits }, surrounding: [], limit: 127 }}
     onPatchMember={draft ? async patch => { await save.mutateAsync(patch) } : undefined}
     writable={grants.includes('update')} canRelate={grants.includes('relate')} issues={inputIssues}
     onOpen={(target, key) => {
@@ -548,6 +554,8 @@ function CardSession(props: Props & {
       {picker ? <CreationHeader header={header} close={close} /> : header}
       {retiring && <span role="status" className="sr-only">{t('loading')}</span>}
       {timing?.feedback}
+      {!error && linkIssues.length > 0 && <Alert dark={dark} tone="error" title={t('error')}
+        description={linkIssues.map(item => describeIssue(item, labels)).join(' ')} />}
       {picker?.failed && <Alert dark={dark} tone="error" title={t('error')} />}
       {!!props.defaultSize?.error && <Alert dark={dark} tone="error" title={problem(props.defaultSize.error)} />}
       {!!observeError && <Alert dark={dark} tone="warning" title={problem(observeError)} />}
@@ -557,6 +565,9 @@ function CardSession(props: Props & {
       {paused && <Alert dark={dark} tone="warning" title={t('reconnect')} />}
       {draft && object === 'Task' && busyBookingTask(save.error) === id
         ? <TaskBookingConflict dark={dark} disabled={disabled} keep={() => save.mutate('backlog')} />
+        : object === 'Task' && !draft && error === save.error && save.error && inputIssues.some(issue => issue.code === 'task_dependency')
+          ? <TaskTransitionAlert id={id} status={typeof edits.status === 'string' ? edits.status : undefined}
+              dark={dark} csrfToken={csrfToken} error={save.error} />
         : !!error && <Alert dark={dark} tone="error" title={problem(error)}
         description={inputIssues.map(item => describeIssue(item, labels)).join(' ')} />}
       {failed && <Alert dark={dark} tone="warning" title={t('denied')} />}
@@ -607,7 +618,7 @@ function CardSession(props: Props & {
     </FieldSet>
     {draft && <footer className="flex shrink-0 justify-end px-2.5 py-1.25">
       <ButtonControl label={card('saveRecord')} appearance={{ ...primary, size: 'md' }}
-        disabled={!current || disabled || !!props.taskOwner && !taskContext}
+        disabled={!current || disabled || linkIssues.length > 0 || !!props.taskOwner && !taskContext}
         onClick={() => leaveLayout(() => save.mutate('create'))} />
     </footer>}
     {rebooking.dialog}

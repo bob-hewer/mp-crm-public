@@ -13,6 +13,7 @@ type ruleBefore struct {
 	graph        *recordGraph
 	restoring    bool
 	requireValue bool
+	recheckLinks bool
 	rule         expressions.FieldRules
 	values       map[string]any
 	links        []records.Ref
@@ -45,6 +46,13 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 			g.touchRuleInput(ep, ep)
 		}
 	}
+	affected, err := g.affectedPickers()
+	if err != nil {
+		return nil, err
+	}
+	for ep, rule := range affected {
+		prior[ep] = ruleBefore{graph: g, rule: rule, recheckLinks: true}
+	}
 	for ref := range subjects {
 		needBaseline := false
 		for _, rule := range g.t.dynamic[ref.Object] {
@@ -57,7 +65,7 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 			if !enforce && rule.Invalid == nil && rule.Required == nil {
 				continue
 			}
-			prior[ep] = ruleBefore{graph: g, rule: rule, requireValue: enforce}
+			prior[ep] = ruleBefore{graph: g, rule: rule, requireValue: enforce, recheckLinks: prior[ep].recheckLinks}
 			needBaseline = needBaseline || enforce
 		}
 		if needBaseline && !g.isNew(ref) {
@@ -150,7 +158,7 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 		return err
 	}
 	direct := before.requireValue || before.restoring
-	if !direct && !required.touched && !invalid.touched {
+	if !direct && !before.recheckLinks && !required.touched && !invalid.touched {
 		return nil
 	}
 	values := in.values[ref]
@@ -232,17 +240,31 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 			}
 		}
 	}
-	// A dependency edit may require checking presence without selecting
-	// any members. Only newly established links run the picker predicates.
-	if !direct {
+	// Selection-only predicates apply on assignment. Link comparisons
+	// additionally constrain retained values when a dependency changes.
+	if !direct && !before.recheckLinks {
 		links = nil
 	}
 	for _, member := range links {
 		predicate := rule.Filters[member.Object]
-		if predicate == nil || slices.Contains(before.links, member) {
+		if predicate == nil {
 			continue
 		}
-		match, err := in.match(member, ref, predicate)
+		if !direct || slices.Contains(before.links, member) {
+			if before.recheckLinks && predicate.LinkMatch != nil {
+				predicate = &expressions.Predicate{LinkMatch: predicate.LinkMatch}
+			} else {
+				continue
+			}
+		}
+		// A context mismatch on a new draft node belongs to its projection.
+		// Still enforce ordinary selection rules and every persisted write.
+		if selected != nil && predicate.LinkMatch != nil && before.graph.isNew(ref) {
+			ordinary := *predicate
+			ordinary.LinkMatch = nil
+			predicate = &ordinary
+		}
+		match, err := in.matchCandidate(member, ref, predicate)
 		if err != nil {
 			return err
 		}

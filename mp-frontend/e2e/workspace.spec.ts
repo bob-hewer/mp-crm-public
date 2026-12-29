@@ -4620,6 +4620,8 @@ for (const concurrent of [false, true]) test(concurrent
   await input.press('Enter')
   await expect.poll(() => patches).toBe(1)
   await expect(input).toHaveValue('3')
+  await expect(table.locator('[data-field-help=issue]')).toHaveCount(1)
+  expect(await page.getByRole('alert').count()).toBe(1)
   await input.fill('4')
   await table.getByRole('button', { name: 'Save cell' }).click()
   // The hint arrives before the PATCH response. Its refreshed projection can
@@ -5113,7 +5115,7 @@ for (const view of ['tags', 'rows', 'one', 'draft', 'parent', 'parents'] as cons
     }, pipelines: [{ field: 'stage', key: 'main', label: 'Sales', stages: steps, start: 'new', success: 'won', failure: 'lost' }] }
     await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
       { object: 'Order', navigation: true, label: 'Orders', actions, createRelatedCard: docked ? 'dialog' : 'panel' },
-      { object: 'Person', navigation: false, actions, createRelatedCard: docked ? 'panel' : 'dialog' },
+      { object: 'Person', navigation: false, allowManualCreate: false, actions, createRelatedCard: docked ? 'panel' : 'dialog' },
     ] } }))
     const base = { title: '', style: 'tile', labelWidth: 160, width: 'full', widget: 'fields' }
     await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: owner }))
@@ -5335,7 +5337,7 @@ test('a polymorphic field with no creation targets can still select an existing 
   await expect(subject).toHaveValue('Unsaved parent')
 })
 
-async function memberForm(page: Page, draft: boolean, companyMode?: 'panel' | 'dialog') {
+async function memberForm(page: Page, draft: boolean, companyMode?: 'panel' | 'dialog', totals = false) {
   await memberCardRoutes(page)
   const owner = { ...schema, fields: { ...fields, people: peopleField } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
@@ -5349,7 +5351,7 @@ async function memberForm(page: Page, draft: boolean, companyMode?: 'panel' | 'd
         title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'fields', rows: [['name']],
       }, {
         title: '', style: 'linear', labelWidth: 160, width: 'full', widget: 'relations', rows: [['people']],
-        settings: { people: { relationView: 'table', tables: { Person: { columns: ['name'] } } } },
+        settings: { people: { relationView: 'table', tables: { Person: { columns: totals ? ['name', 'amount'] : ['name'], ...totals && { totals: { amount: 'sum' } } } } } },
       }],
     }] },
   } }))
@@ -5361,6 +5363,12 @@ async function memberForm(page: Page, draft: boolean, companyMode?: 'panel' | 'd
 for (const mode of ['panel', 'dialog'] as const) test('nested creation keeps both new records local until the source links them via ' + mode, async ({ page }) => {
   const { create, card } = await memberForm(page, false, mode)
   await memberCardRoutes(page, {}, 'Company')
+  let previewOwner: unknown
+  page.on('request', request => {
+    if (request.method() === 'PATCH' && request.url().includes('/records/Company/drafts/')) {
+      previewOwner = request.postDataJSON().related
+    }
+  })
   await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
     ...schema, object: 'Person', fields: { name: fields.name, company: {
       type: 'relation', multiple: false, create: true, update: true, relation: 'one', targets: ['Company'],
@@ -5405,6 +5413,9 @@ for (const mode of ['panel', 'dialog'] as const) test('nested creation keeps bot
   await startCompany()
   const company = page.getByRole(mode === 'panel' ? 'region' : 'dialog', { name: 'Add to draft' })
   await expect(company.getByRole('textbox', { name: 'Subject' })).toHaveValue('New company')
+  await expect.poll(() => previewOwner).toEqual([
+    { object: 'Person', id: expect.any(String), values: { name: 'New person', companyId: expect.any(String) } },
+  ])
   if (mode === 'panel') {
     await expect(card).toHaveCount(0)
     await expect(person).toHaveCount(0)
@@ -5424,6 +5435,48 @@ for (const mode of ['panel', 'dialog'] as const) test('nested creation keeps bot
     await person.getByRole('button', { name: 'Create record' }).click()
   }
   await expect.poll(() => committed).toBe(true)
+})
+
+for (const mixed of [false, true]) test('a draft table reorders links without rewriting the rows, mixed: ' + mixed, async ({ page }) => {
+  const { table, card } = await memberForm(page, true, undefined, true)
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: {
+    ...schema, object: 'Person', fields: { name: fields.name, amount: { type: 'decimal', create: true, update: true, multiple: false,
+      settings: { label: 'Amount' }, attributes: [{ key: 'amount', role: 'value', kind: 'decimal', operators: ['eq'], sortable: true }] } },
+  } }))
+  const related = ['Anna', 'Ben'].map((name, index) => ({ id: crypto.randomUUID(), object: 'Person',
+    values: { name, amount: index ? '0.20' : '0.10' } }))
+  const saved = crypto.randomUUID()
+  let reads = 0
+  let people = related.map(({ id }) => ({ id }))
+  if (mixed) {
+    people.push({ id: saved })
+    await page.route('**/api/web/records/Person/query', route => {
+      expect(route.request().postDataJSON()).toMatchObject({ id: saved, fields: ['name', 'amount'] })
+      if (++reads === 1) return route.fulfill({ status: 403, json: { error: 'forbidden' } })
+      return route.fulfill({ json: { items: [{ id: saved, version: 3, values: { name: 'Chris', amount: '2.34' } }] } })
+    })
+  }
+  await page.route('**/api/web/records/Order/drafts/' + id, route => {
+    const req = route.request()
+    if (req.method() === 'PATCH') {
+      expect(req.postDataJSON()).toEqual({ revision: 1, values: { people: [people[1], people[0], ...people.slice(2)] } })
+      people = [people[1], people[0], ...people.slice(2)]
+    }
+    return route.fulfill({ json: { id, revision: req.method() === 'PATCH' ? 2 : 1, related, values: { people } } })
+  })
+  await page.goto('/crm/Order/draft/' + id)
+  await table.getByRole('button', { name: 'Move up Ben' }).click()
+  if (mixed) {
+    const retry = card.getByRole('button', { name: 'Retry', exact: true })
+    await expect(retry).toBeVisible()
+    await expect(table).not.toContainText('Sum')
+    await retry.click()
+    await expect(table.getByRole('row').nth(3)).toContainText('Chris')
+    expect(reads).toBe(2)
+  }
+  await expect(table).toContainText(mixed ? 'Sum · 2.64' : 'Sum · 0.30')
+  await expect(table.getByRole('row').nth(1)).toContainText('Ben')
+  await rejectOrderSave(page, card, 2)
 })
 
 test('a related draft node can be edited after reload and unlinked before committing the root', async ({ page }) => {
@@ -6475,4 +6528,84 @@ test('comment edits and deletion reach a second reader and retain replies after 
   await remove('Answer')
   for (const tab of [page, reader]) await expect(thread(tab).getByRole('article')).toHaveCount(0)
   await reader.close()
+})
+
+test('card history keeps relation details after filtering and distinguishes an unavailable target from a clear', async ({ page }) => {
+  await page.setViewportSize(twoColumnViewport)
+  const base = await useHeadline(page)
+  const buyer = { type: 'relation', relation: 'one', multiple: false, targets: ['Order'],
+    create: true, update: true, settings: { label: 'Buyer' },
+    attributes: [{ key: 'buyerId', kind: 'uuid', role: 'id', sortable: false },
+      { key: 'buyerName', kind: 'text', role: 'name', sortable: false }] }
+  await page.route('**/api/web/records/Order/schema', route => route.fulfill({ json: { ...base, fields: { ...base.fields, buyer } } }))
+  const old = { object: 'Order', id, name: 'Payment' }
+  const next = { ...old, id: 'ce9100b6-47f4-4d37-b6ee-000000000002' }
+  let restricted = false
+  await page.route('**/api/web/records/Order/' + id + '/history*', route => {
+    const filtered = new URL(route.request().url()).searchParams.get('field') === 'buyer'
+    const change = filtered ? { removed: [old], added: [], hiddenAfter: restricted } : { removed: [old], added: [next] }
+    return route.fulfill({ json: { items: [{ eventId: filtered ? 1 : 2, at: '2026-03-20T08:30:00Z', action: 'update',
+      before: { buyerId: id }, after: { buyerId: filtered ? null : next.id }, relationChanges: { buyer: change } }] } })
+  })
+  const rows = [id, next.id].map(id => ({ id, version: 1, values: { name: 'Payment' } }))
+  await page.route('**/api/web/records/Order/capabilities', route => route.fulfill({ json: { revision: 'r',
+    items: rows.filter(row => route.request().postDataJSON().ids.includes(row.id)).map(({ id, version }) => ({ id, version, actions })) } }))
+  await page.routeWebSocket('**/api/web/live', socket => {
+    let selection = 0
+    socket.onMessage(message => {
+      const body = JSON.parse(String(message))
+      if ('field' in body) return
+      const items = rows.filter(row => !body.id || row.id === body.id)
+      socket.send(JSON.stringify({ type: selection ? 'update' : 'ready', selection: ++selection, cursor: selection,
+        page: { items, order: items.map(row => row.id), total: items.length, nextCursor: '' } }))
+    })
+  })
+  await page.goto('/crm/Order/record/' + id)
+  const panel = page.getByRole('tabpanel', { name: 'History' })
+  const entry = panel.getByRole('listitem')
+  const expand = entry.getByRole('button', { name: 'Buyer' })
+  for (restricted of [false, true]) {
+    if (restricted) await page.reload()
+    await page.getByRole('tab', { name: 'History', exact: true }).click()
+    await expand.press('Enter')
+    await expect(entry).toContainText(next.id)
+    await expect(entry).toContainText(id)
+    if (!restricted) {
+      await entry.getByRole('link', { name: new RegExp(next.id) }).click()
+      await expect(page).toHaveURL(new RegExp(next.id))
+      await page.goBack()
+      await expect(page).toHaveURL(new RegExp(id))
+      await page.getByRole('tab', { name: 'History', exact: true }).click()
+    }
+    await panel.getByRole('button', { name: 'Filter' }).click()
+    await panel.getByRole('combobox', { name: 'Field' }).click()
+    await page.getByRole('option', { name: 'Buyer' }).click()
+    await expect(entry).not.toContainText(next.id)
+    await expand.press('Space')
+    await expect(entry).toContainText(restricted ? 'Payment → Unavailable' : 'Payment → No link')
+  }
+})
+
+test('a retained incompatible selection in a nested draft blocks creation until corrected', async ({ page }) => {
+  const { card, table } = await memberForm(page, true)
+  await page.route('**/api/web/records/Person/schema', route => route.fulfill({ json: { ...schema, object: 'Person', fields: { name: fields.name } } }))
+  const child = crypto.randomUUID()
+  await page.route('**/api/web/records/Order/drafts/' + id, route => {
+    if (route.request().method() === 'PATCH') {
+      expect(route.request().postDataJSON()).toEqual({ revision: 2, values: { people: [] }, removeRelated: [child] })
+      return route.fulfill({ json: { id, revision: 3, values: { people: [] } } })
+    }
+    return route.fulfill({ json: { id, revision: 2, values: { people: [{ id: child }] },
+      related: [{ object: 'Person', id: child, values: { name: 'Retained member' } }],
+      issues: [{ object: 'Person', id: child, field: 'orders', code: 'relation_filtered' }],
+    } })
+  })
+  await page.goto('/crm/Order/draft/' + id)
+  const save = card.getByRole('button', { name: 'Save', exact: true })
+  await expect(table.getByText('Retained member')).toBeVisible()
+  await expect(save).toBeDisabled()
+  await expect(card.getByRole('alert').first()).toBeVisible()
+  await table.getByRole('button', { name: 'Unlink Retained member' }).click()
+  await expect(save).toBeEnabled()
+  await expect(card.getByRole('alert')).toHaveCount(0)
 })

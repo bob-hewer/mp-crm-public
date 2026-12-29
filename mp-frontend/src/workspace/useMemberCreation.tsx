@@ -59,7 +59,14 @@ export function detachedMembers(schema: Schema, draft: z.infer<typeof recordDraf
   return before.filter(node => !retained.has(node.id)).map(node => node.id)
 }
 
+export type DraftContext = {
+  values: RecordValues
+  surrounding: DraftNode[]
+  limit: number
+}
+
 type Props = Screen & {
+  draftContext?: DraftContext
   row: RecordProjection
   onOpen?: RecordInputProps['onOpen']
   member?: { owner: RecordProjection }
@@ -137,7 +144,7 @@ export function useMemberCreation(props: Props) {
     const canLink = onPatchMember ? source.create :
       writable && props.canRelate && source.update && fieldVisible(source, 'inlineEditable')
     if (!canLink || !availableTarget(field, target) || hints?.visible === false || hints?.editable === false ||
-      !existing && (props.relatedInputs?.length ?? 0) >= 127) return
+      !existing && (props.relatedInputs?.length ?? 0) >= (props.draftContext?.limit ?? 127)) return
     if (source.relation === 'one' || source.relation === 'parent') {
       const binding = relationBinding(field, { ...source, relation: source.relation })
       if (!binding.id || binding.parent && !binding.type) return
@@ -219,6 +226,7 @@ export function useMemberCreation(props: Props) {
           save.reset()
           setDraft({ ...draft, forms, target: next, modal: opensDialog(key), child: forms.get(key)?.child ?? newChild(key) })
         }}
+        context={props.draftContext} binding={draft.binding}
         inputs={props.relatedInputs} projections={relatedDrafts} issues={props.issues} onOpen={props.onOpen}
         stale={stale} disabled={disabled || save.isPending} error={save.error}
         close={() => { if (!save.isPending) setDraft(undefined) }} submit={save.mutate} />

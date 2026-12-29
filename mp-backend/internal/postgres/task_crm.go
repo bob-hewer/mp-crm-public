@@ -169,6 +169,19 @@ func (t *recordTx) rootValue(object, field string, end, fromTask bool, value any
 	return d.Format(time.RFC3339), nil
 }
 
+func computedRootEnd(values map[string]any) (any, error) {
+	if values["duration"] == nil {
+		return nil, nil
+	}
+	start, _ := values["start"].(string)
+	at, err := time.Parse(time.RFC3339Nano, start)
+	seconds, valid := values["duration"].(int64)
+	if err != nil || !valid || seconds < 0 || seconds > 315360000 {
+		return nil, taskInvalid("task_schedule")
+	}
+	return at.Add(time.Duration(seconds) * time.Second).UTC().Format(time.RFC3339Nano), nil
+}
+
 func (t *recordTx) ensureRoot(source, root records.Ref, s metadata.RecordSchedule) error {
 	create := root.ID == ""
 	fields := t.rootFields(source.Object, s)
@@ -210,15 +223,9 @@ func (t *recordTx) ensureRoot(source, root records.Ref, s metadata.RecordSchedul
 	// Match calendar projection when the end is unbound or the cell is
 	// empty. An explicit end must still pass the task's duration check.
 	if values["end"] == nil && fields["duration"] != "" {
-		values["end"] = nil
-		if values["duration"] != nil {
-			start, _ := values["start"].(string)
-			at, parseErr := time.Parse(time.RFC3339Nano, start)
-			seconds, valid := values["duration"].(int64)
-			if parseErr != nil || !valid || seconds < 0 || seconds > 315360000 {
-				return taskInvalid("task_schedule")
-			}
-			values["end"] = at.Add(time.Duration(seconds) * time.Second).UTC().Format(time.RFC3339Nano)
+		values["end"], err = computedRootEnd(values)
+		if err != nil {
+			return err
 		}
 	}
 	if stage {
@@ -291,17 +298,28 @@ func (t *recordTx) ensureRoot(source, root records.Ref, s metadata.RecordSchedul
 
 func (t *recordTx) mirrorFromTask(source records.Ref, node *plannedRecord, s metadata.RecordSchedule) error {
 	fields := t.rootFields(source.Object, s)
+	// A duration edit can remove the owner's computed end even when the
+	// task end itself was not in the patch.
+	interval := t.history[node.ref.ID].affects("start", "end", "duration")
 	maps.DeleteFunc(fields, func(key, _ string) bool {
+		if interval && (key == "start" || key == "end" || key == "duration") {
+			return false
+		}
 		_, changed := node.data.Columns[key]
 		return !changed
 	})
 	_, status := node.data.Columns["status"]
 	stage := status && t.pipelines[source.Object] != nil
 	keys := sortedKeys(fields)
+	computed := interval && s.Duration != ""
+	if computed && s.End == "" {
+		keys = append(keys, "end")
+	}
 	if stage {
 		keys = append(keys, "status")
 	}
-	if _, changed := node.data.Columns["allDay"]; s.DateOnly && changed {
+	_, changedAllDay := node.data.Columns["allDay"]
+	if s.DateOnly && changedAllDay {
 		keys = append(keys, "allDay")
 	}
 	if len(keys) == 0 {
@@ -311,12 +329,24 @@ func (t *recordTx) mirrorFromTask(source records.Ref, node *plannedRecord, s met
 	if err != nil {
 		return err
 	}
-	if s.DateOnly && task.Values["allDay"] == false {
+	if s.DateOnly && changedAllDay && task.Values["allDay"] != true {
 		return taskInvalid("task_schedule")
 	}
 	owner, err := t.rootProjection(source, slices.Collect(maps.Values(fields)))
 	if err != nil {
 		return err
+	}
+	if computed && (s.End == "" || owner.Values[s.End] == nil) {
+		end, err := computedRootEnd(task.Values)
+		if err != nil {
+			return err
+		}
+		if end == task.Values["end"] {
+			// Keep a computed end implicit when the new interval still derives it.
+			delete(fields, "end")
+		} else if s.End == "" {
+			return taskInvalid("task_schedule")
+		}
 	}
 	patch := map[string]any{}
 	for key, field := range fields {

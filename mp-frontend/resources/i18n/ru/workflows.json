@@ -1,4 +1,6 @@
 {
+  "workflows.unsaved": "Не сохранено",
+  "workflows.notPublished": "Не опубликовано",
   "workflows.wholeItem": "Текущий элемент целиком",
   "workflows.save": "Сохранить",
   "workflows.parameterTitle": "Параметр",
@@ -21,6 +23,7 @@
   "workflows.unavailableObject": "Объект недоступен",
   "workflows.technical": "Для интеграций",
   "workflows.noLabel": "Без названия",
+  "workflows.finishParameter": "Добавьте новый параметр, столбец или вариант либо очистите поле перед сохранением.",
   "workflows.newParameter": "Название параметра",
   "workflows.newColumn": "Название столбца",
   "workflows.invalidSetting": "Проверьте настройки шага",
@@ -235,6 +238,8 @@
   "workflows.fields": "Поля для чтения",
   "workflows.operation": "Операция",
   "workflows.id": "Запись",
+  "workflows.versions": "Версии",
+  "workflows.currentEditor": "Текущая",
   "workflows.version": "Версия",
   "workflows.relation": "Связь",
   "workflows.targetObject": "Связанный объект",

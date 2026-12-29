@@ -1,6 +1,8 @@
 import { IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useState, type ReactNode } from 'react'
+import { diagnosticEvent } from '../diagnostics'
+import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
 import { request } from '../records'
 import { ButtonControl } from '../ui/ActionControls'
@@ -19,8 +21,8 @@ import { quiet, type Screen, useSubject } from './runtime'
 const directory = z.object({ items: summary.array(), more: z.boolean(), origins: z.string().array().optional() })
 const timestamp = z.iso.datetime({ offset: true })
 const history = z.object({ items: z.object({
-  id: z.guid(), at: timestamp, status: z.int().optional(), nextAt: timestamp.optional(),
-  attempts: z.object({ at: timestamp, retryCount: z.int().nonnegative(), status: z.int().optional() }).array().optional(),
+  diagnostic: diagnosticEvent.optional().catch(undefined), id: z.guid(), at: timestamp, status: z.int().optional(), nextAt: timestamp.optional(),
+  attempts: z.object({ diagnostic: diagnosticEvent.optional().catch(undefined), at: timestamp, retryCount: z.int().nonnegative(), status: z.int().optional() }).array().optional(),
   destination: z.enum(['primary', 'additional']),
   state: z.enum(['queued', 'running', 'skipped', 'failed', 'delivered', 'canceled', 'retrying', 'waiting', 'httpRecordTooLarge', 'httpBatchChanged']),
 }).array() })
@@ -82,7 +84,7 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEdit
               {item => <article className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 whitespace-normal">
                 <div className="min-w-0 wrap-anywhere">
                   <h2 className="font-semibold">{item.label}</h2>
-                  <p className="text-sm text-muted">{item.object || i18n._('workflows.global')} · {text(item.active ? 'active' : 'inactive')}</p>
+                  <p className="text-sm text-muted">{item.object || i18n._('workflows.global')} · {text(item.active ? 'active' : 'inactive')}{item.active && item.activeVersion ? ' · ' + item.activeVersion : ''}</p>
                   {(item.primaryDisabled || item.additionalActive !== undefined) &&
                     <div className="flex flex-wrap gap-x-3 text-sm text-muted">
                       <span>{text('primary')} · {text(item.primaryDisabled ? 'inactive' : 'active')}</span>
@@ -118,6 +120,7 @@ export function OutgoingRules({ dark, csrfToken, editable, canAddAction, canEdit
         {children && <details><summary className="cursor-pointer text-sm text-muted">{text('signedSubscriptions')}</summary>{children}</details>}
       </div>
       {editable && edit && <OutgoingEditor dark={dark} csrfToken={csrfToken} canEditAction={canEditAction} canAddAction={canAddAction} id={edit === 'new' ? undefined : edit.id}
+        withdrawn={() => { refreshCommands(); void result.refetch() }}
         close={() => open(undefined)} origins={result.data?.origins ?? []} saved={() => {
           refreshCommands()
           open(undefined)
@@ -162,6 +165,7 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
                   <time dateTime={row.at}>{date.format(new Date(row.at))}</time>
                   <span>{stateLabel(row.state)}{row.status && ' · HTTP ' + row.status}</span>
                 </div>
+                <DiagnosticReport dark={dark} event={row.diagnostic} />
                 {row.nextAt && <span className="text-sm text-muted">{text('nextAttempt')} ·{' '}
                   <time dateTime={row.nextAt}>{date.format(new Date(row.nextAt))}</time>
                 </span>}
@@ -170,6 +174,7 @@ function DeliveryHistory({ dark, rule, close }: { dark: boolean; rule: Rule; clo
                   {row.attempts.map(attempt => <div key={attempt.retryCount} className="flex flex-wrap justify-between gap-x-2">
                     <time dateTime={attempt.at}>{date.format(new Date(attempt.at))}</time>
                     <span>{text('retryCount')} {attempt.retryCount} · {attempt.status ? 'HTTP ' + attempt.status : text('noResponse')}</span>
+                    <DiagnosticReport dark={dark} event={attempt.diagnostic} />
                   </div>)}
                 </details>}
               </div>}

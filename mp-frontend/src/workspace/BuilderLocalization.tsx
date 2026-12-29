@@ -1,73 +1,139 @@
-import { useState } from 'react'
-import { RecordTable } from '../ui/records/RecordTable'
+import { Tabs } from '@base-ui/react/tabs'
+import { IconRestore } from '@tabler/icons-react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { request } from '../records'
+import { renderMessage } from '../message-ref'
+import { ButtonControl } from '../ui/ActionControls'
+import { CrmField } from '../ui/CrmField'
+import { Alert } from '../ui/feedback/Feedback'
+import { TextareaControl } from '../ui/ValueControls'
+import { ViewTab, ViewTabList } from '../ui/ViewTabs'
 import { Choice, TextEntry, useBuilderLabels } from './BuilderFields'
-import { BuilderDirectory, filterCatalog, useBuilderSearch } from './BuilderCatalog'
-import { caption, objectValue, setting, translation, withTranslation, withFieldTranslation, type Definition, type ObjectSummary, type Settings } from './builder-model'
+import { caption, receipt, type Manager } from './builder-model'
+import { inventory, publication, type Category, type Row } from './translation-editor'
 
-function translated(value?: Settings[string]) {
-  return typeof value === 'string' ? value : ''
-}
+const pageSize = 24
+const categories: Category[] = ['objects', 'interface', 'components']
 
-export function TranslationDirectory({ dark, objects, open }: {
-  dark: boolean; objects: ObjectSummary[]; open: (key: string) => void
+export function BuilderLocalization({ data, locale, editable, csrfToken, dark, onDirty, onPublished }: {
+  data: Manager; locale: string; editable: boolean; csrfToken: string; dark: boolean
+  onDirty: (dirty: boolean) => void; onPublished: () => Promise<void>
 }) {
-  const { b, t, i18n } = useBuilderLabels(dark)
-  const { query, control } = useBuilderSearch(dark, 'localization')
-  return <BuilderDirectory dark={dark} label={i18n._('settings.localization')} controls={control}>
-    <RecordTable data={filterCatalog(objects, query, false, i18n.locale)} label={b('translations')} emptyLabel={t('empty')}
-      rowId={row => row.key} onRowOpen={row => open(row.key)}
-      columns={[
-        { id: 'key', header: b('key'), accessorFn: row => row.key },
-        { id: 'name', header: b('name'), accessorFn: row => caption(row) },
-        ...['en', 'ru'].map(id => ({
-          id, header: b('locale.' + id), accessorFn: (row: ObjectSummary) => {
-            const labels = objectValue(objectValue(setting(row, 'translations')?.value)[id])
-            return [translated(labels.label), translated(labels.pluralLabel)].filter(Boolean).join(' · ') || '—'
-          },
-        })),
-      ]} />
-  </BuilderDirectory>
-}
-
-export function translationFields(item: ObjectSummary, query: string, locale: string, focused?: string) {
-  const eligible = (item.fields ?? []).filter(field => field.open && setting(field, 'label') &&
-    !setting(field, 'archived')?.value && !setting(field, 'deleted')?.value)
-  if (!query.trim()) return eligible
-  // A confirmed rename can stop matching while the user is still typing.
-  // Keep the focused input and the original field order until focus moves.
-  const matches = new Set(filterCatalog(eligible, query, false, locale, caption, item))
-  return eligible.filter(field => field.key === focused || matches.has(field))
-}
-
-export function BuilderLocalization({ dark, item, draft, update, query }: {
-  query: string
-  dark: boolean; item: ObjectSummary; draft: Definition; update: (next: Definition) => void
-}) {
-  const { b, i18n } = useBuilderLabels(dark)
-  const [locale, select] = useState(i18n.locale)
-  const [focused, focus] = useState<string>()
-  const current = translation(draft.settings, locale)
-  const fields = objectValue(current.fields)
-  const set = (key: string, value?: Settings[string]) => {
-    update({ ...draft, settings: withTranslation(draft.settings ?? {}, locale, key, value) })
+  const { action, primary, b, t, problem, i18n } = useBuilderLabels(dark)
+  // Freeze the revision with the first edit. A background refresh must never
+  // silently rebase a replacement document onto a concurrent publication.
+  const [base, setBase] = useState<{ data: Manager; locale: string }>()
+  const source = useMemo(() => inventory(base?.data ?? data, base?.locale ?? locale), [base, data, locale])
+  const [edits, setEdits] = useState<Record<string, string>>({})
+  const { issues, body } = useMemo(() => publication(source, edits), [source, edits])
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string>()
+  const [query, search] = useState('')
+  const [category, select] = useState<Category>('objects')
+  const [section, choose] = useState('')
+  const [page, go] = useState(0)
+  const [target, focus] = useState<string>()
+  const panel = useRef<HTMLDivElement>(null)
+  const dirty = Object.keys(edits).length > 0
+  const text = (row: Row) => edits[row.id] ?? row.value
+  const label = (key: string) => renderMessage({ key: 'translationEditor.' + key,
+    params: { value: '{name}', reference: '{@key}', plural: '{count|one|few|many|other}' } }, {
+    locale: i18n.locale, factory: source.factory, overrides: source.overrides,
+  })
+  const sections = [...new Set(source.rows.filter(row => row.category === category).map(row => row.section))]
+  const selected = sections.includes(section) ? section : sections[0]
+  const rows = source.rows.filter(row => row.category === category && row.section === selected)
+  const needle = query.trim().toLocaleLowerCase(source.locale)
+  const matches = needle && source.rows.filter(row => [row.id, row.section + '.' + row.key, text(row), row.factory].some(value =>
+    value.toLocaleLowerCase(source.locale).includes(needle)))
+  const invalid = source.rows.find(row => issues[row.id])
+  const offset = Math.min(page, Math.max(0, Math.ceil(rows.length / pageSize) - 1)) * pageSize
+  useLayoutEffect(() => {
+    if (!target) return
+    const control = panel.current?.querySelector<HTMLTextAreaElement>('[data-match] textarea')
+    control?.focus()
+    control?.scrollIntoView?.({ block: 'center' })
+    focus(undefined)
+  }, [target])
+  function open(row: Row) {
+    select(row.category)
+    choose(row.section)
+    go(Math.floor(source.rows.filter(item => item.category === row.category && item.section === row.section).indexOf(row) / pageSize))
+    search('')
+    focus(row.id)
   }
-  return <>
-    <Choice dark={dark} label={b('translationLanguage')} items={['en', 'ru']} value={locale}
-      display={id => b('locale.' + id)} change={select} />
-    <p className="text-sm text-muted">{b('translationHint')}</p>
-    <div className="grid gap-3 sm:grid-cols-2">
-      {['label', 'pluralLabel'].filter(key => setting(item, key)).map(key =>
-        <TextEntry key={key} dark={dark} label={b('translate.' + key)} value={translated(current[key])}
-          description={translated(setting(item, key)?.value)} required={false} change={text => set(key, text)} />)}
+  function update(next: Record<string, string>) {
+    const pending = Object.keys(next).length > 0
+    setBase(pending ? base ?? { data, locale } : undefined)
+    setFailure(undefined)
+    setEdits(next)
+    onDirty(pending)
+  }
+  function edit(row: Row, value: string) {
+    const next = { ...edits, [row.id]: value }
+    if (value === row.value) delete next[row.id]
+    update(next)
+  }
+  async function save() {
+    setBusy(true)
+    try {
+      receipt.parse(await request('admin/metadata/localization', { method: 'PUT', csrfToken, body }))
+      await onPublished()
+      update({})
+    } catch (error) {
+      setFailure(problem(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <Tabs.Root value={category} onValueChange={next => { select(next); choose(''); go(0); search('') }}
+    className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <ViewTabList label={i18n._('settings.localization')} dark={dark} variant="subtle-pill" reveal={category}>
+      {categories.map(id => <ViewTab key={id} value={id} name={label(id)} active={category === id} />)}
+    </ViewTabList>
+    <div className="shell-inset shell-inset-top flex items-end gap-2 overflow-x-auto pb-2">
+      <div className="min-w-48 max-w-80 flex-1"><Choice dark={dark} label={label('section')} items={sections} value={selected ?? ''}
+        display={id => {
+          const item = category === 'objects' && data.objects.find(item => item.key === id)
+          return item ? caption(item) + ' · ' + id : id
+        }} change={id => { choose(id); go(0); search('') }} /></div>
+      {editable && <>
+        <ButtonControl appearance={action} label={label('cancel')} disabled={!dirty || busy} onClick={() => update({})} />
+        <ButtonControl appearance={primary} label={b('save')} disabled={!dirty || busy || !!invalid} onClick={() => void save()} />
+      </>}
+      <div className="min-w-40 max-w-80 flex-1"><TextEntry dark={dark} label={b('query.search')} required={false}
+        value={query} change={search} /></div>
     </div>
-    <div className="grid gap-3 sm:grid-cols-2">
-      {translationFields(item, query, locale, focused).map(field =>
-        <div key={field.key} onFocus={() => focus(field.key)} onBlur={() => focus(undefined)}>
-          <TextEntry dark={dark} label={caption(field) + ' · ' + field.key}
-            value={translated(fields[field.key])} required={false} change={text => {
-              update({ ...draft, settings: withFieldTranslation(draft.settings ?? {}, locale, field.key, text) })
-            }} />
-        </div>)}
-    </div>
-  </>
+    {failure && <Alert dark={dark} tone="error" title={failure} />}
+    {invalid && <ButtonControl appearance={action} label={invalid.id + ' · ' + label(issues[invalid.id])} onClick={() => open(invalid)} />}
+    <Tabs.Panel value={category} ref={panel} className="shell-inset min-h-0 flex-1 overflow-auto">
+      {matches ? <div className="grid justify-items-start gap-1">
+        {!matches.length && t('empty')}
+        {matches.map(row => <button key={row.section + ':' + row.id} type="button" onClick={() => open(row)}
+          className="w-full rounded px-2 py-1 text-start wrap-anywhere hover:underline">{row.id} · {text(row)}{row.category === 'objects' && !row.object && ' · ' + row.section}</button>)}
+      </div> : <>
+        {category !== 'objects' && <p className="mb-2 text-sm text-muted">{label('syntax')}</p>}
+        {rows.length > pageSize && <div className="mb-2 flex items-center gap-2">
+          <ButtonControl appearance={action} label={t('back')} disabled={!offset} onClick={() => go(offset / pageSize - 1)} />
+          {offset + 1}–{Math.min(offset + pageSize, rows.length)} / {rows.length}
+          <ButtonControl appearance={action} label={t('forward')} disabled={offset + pageSize >= rows.length}
+            onClick={() => go(offset / pageSize + 1)} />
+        </div>}
+        {!rows.length && t('empty')}
+        <div className="grid max-w-[652px] grid-cols-[repeat(auto-fit,minmax(min(100%,320px),320px))] items-start gap-3 pb-4">
+          {rows.slice(offset, offset + pageSize).map(row =>
+            <div key={row.id} data-match={row.id === target || undefined} className="relative">
+              <CrmField dark={dark} standalone widthUnits="full" fieldType="long_text" label={row.key}
+                disabled={!editable || busy || row.readonly}>
+                {control => <TextareaControl {...control} value={text(row)} autoRows={16384} onValueChange={value => edit(row, value)}
+                  endContent={editable && !row.readonly && <ButtonControl iconOnly leading={<IconRestore />}
+                    appearance={{ ...action, variant: 'ghost', size: 'sm' }} label={label('reset') + ' · ' + row.key}
+                    disabled={busy || text(row) === row.factory} onClick={() => edit(row, row.factory)} />} />}
+              </CrmField>
+              {issues[row.id] && <div role="alert">{label(issues[row.id])}</div>}
+            </div>)}
+        </div>
+      </>}
+    </Tabs.Panel>
+  </Tabs.Root>
 }

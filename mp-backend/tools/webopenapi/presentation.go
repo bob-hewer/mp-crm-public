@@ -79,7 +79,7 @@ func presentationSchemas() map[string]obj {
 	board := object(obj{"object": text, "membersOf": membersOf, "groupBy": text, "manual": obj{"type": "boolean"}, "query": query(true, "cursor"), "columns": list(col, 1, presentation.MaxColumns)}, "object", "groupBy", "query", "columns")
 	board["description"] = "groupBy must be a filterable single-choice enum, including fields that allow new options. Send columns in display order. Limit applies to each column, with 200 rows in all. Manual order replaces query.sort and returns a boardVersion."
 	source := object(obj{"object": text, "membersOf": membersOf, "query": query(false, "sort", "relatedFields"), "startField": text, "endField": text, "titleField": text, "colorField": text,
-		"allDayField": text, "durationField": text}, "object", "startField")
+		"preferRoot": obj{"type": "boolean", "default": false, "description": "Suppress a scheduled record with a readable owning task in its enabled CRM list."}, "allDayField": text, "durationField": text}, "object", "startField")
 	calendar := object(obj{"from": date, "to": date, "timeZone": text, "sources": list(source, 1, presentation.MaxSources)}, "from", "to", "timeZone", "sources")
 	calendar["description"] = "Local dates [from,to) in the IANA timeZone. Date fields are all-day, datetime fields are instants. Combined page limits must not exceed 200."
 	event := object(obj{"source": obj{"type": "integer", "minimum": 0, "maximum": presentation.MaxSources - 1}, "allDay": obj{"type": "boolean"}, "row": ref("Record")}, "source", "row", "allDay")

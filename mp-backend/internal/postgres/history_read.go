@@ -107,11 +107,15 @@ func (v *historyView) canReadActor(action string) bool {
 
 // An explicit draft UUID can be used again after a permanent purge. An old
 // link must never appear to refer to the new row that now has that UUID.
-type historyTargets map[records.Ref]int64
+type historyTarget struct {
+	purge int64
+	name  string
+}
+type historyTargets map[records.Ref]historyTarget
 
 func (targets historyTargets) visible(ref records.Ref, eventID int64) bool {
 	lastPurge, ok := targets[ref]
-	return ok && eventID > lastPurge
+	return ok && eventID > lastPurge.purge
 }
 
 // Resolve historical IDs in batches under today's target permissions.
@@ -155,15 +159,28 @@ func (v *historyView) visibleTargets(rows []historyRow) (historyTargets, error) 
 			plan.from += " AND " + t.taskPlacementVisible(&plan.args)
 		}
 		plan.from += " AND o.id=ANY(" + addArg(&plan.args, sortedKeys(ids)) + "::text[]::uuid[])"
-		cursor, err := t.Query(t.ctx, `SELECT o.id::text, coalesce((SELECT max(event_id) FROM `+recordChanges+`
+		title := t.relationTitle(object)
+		column := "NULL::text"
+		decision := t.decisions[object]
+		if title != "" {
+			column = "o." + attr(title)
+		}
+		mask := t.scopeExpr(object, decision, decision.RequiredScopes("read"), &plan.args)
+		cursor, err := t.Query(t.ctx, `SELECT o.id::text,`+column+","+mask+`, coalesce((SELECT max(event_id) FROM `+recordChanges+`
  WHERE record_id=o.id AND action='purge'),0)`+plan.tables+plan.from, plan.args...)
 		if err != nil {
 			return nil, err
 		}
 		var id string
 		var lastPurge int64
-		if _, err := pgx.ForEachRow(cursor, []any{&id, &lastPurge}, func() error {
-			visible[records.Ref{Object: object, ID: id}] = lastPurge
+		var name *string
+		var scopes metadata.RowScopes
+		if _, err := pgx.ForEachRow(cursor, []any{&id, &name, &scopes, &lastPurge}, func() error {
+			target := historyTarget{purge: lastPurge}
+			if name != nil && decision.PermitsValue("read", scopes, title, title) {
+				target.name = *name
+			}
+			visible[records.Ref{Object: object, ID: id}] = target
 			return nil
 		}); err != nil {
 			return nil, err
@@ -238,6 +255,50 @@ func (v *historyView) project(values historyValues, targets historyTargets, even
 	return out, nil
 }
 
+// Compare journal identities before attaching current, independently authorized labels.
+// Hidden members never contribute counts or identities to a collection delta.
+func (v *historyView) relationChanges(row historyRow, targets historyTargets) map[string]records.RelationChange {
+	changes := map[string]records.RelationChange{}
+	for key, after := range row.after.Links {
+		if !v.canIdentify(key) {
+			continue
+		}
+		before := row.before.Links[key]
+		objects := v.t.defs.Objects[v.ref.Object].Relations[key].Targets
+		labels := slices.ContainsFunc(v.attrs[key], func(a metadata.Attribute) bool { return a.Role == "name" && v.allowed(key, a.Key) })
+		difference := func(side, other []records.Ref) []records.HistoryTarget {
+			seen := make(map[records.Ref]bool, len(other))
+			for _, ref := range other {
+				seen[ref] = true
+			}
+			out := []records.HistoryTarget{}
+			for _, ref := range side {
+				if seen[ref] || !targets.visible(ref, row.EventID) || !slices.Contains(objects, ref.Object) {
+					continue
+				}
+				seen[ref] = true
+				target := records.HistoryTarget{Object: ref.Object, ID: ref.ID}
+				if labels {
+					target.Name = targets[ref].name
+				}
+				out = append(out, target)
+			}
+			return out
+		}
+		change := records.RelationChange{Removed: difference(before, after), Added: difference(after, before)}
+		if len(change.Removed)+len(change.Added) == 0 {
+			continue
+		}
+		ft := v.fieldType(key)
+		if !ft.Collection && ft.Relation != "many" && ft.Relation != "parents" {
+			change.HiddenBefore = len(before) > 0 && len(change.Removed) == 0
+			change.HiddenAfter = len(after) > 0 && len(change.Added) == 0
+		}
+		changes[key] = change
+	}
+	return changes
+}
+
 func (v *historyView) item(row historyRow, targets historyTargets, q records.HistoryQuery) (records.HistoryItem, bool, error) {
 	item := row.HistoryItem
 	item.At = item.At.UTC()
@@ -258,7 +319,9 @@ func (v *historyView) item(row historyRow, targets historyTargets, q records.His
 	}
 	// Removing a hidden role or member can leave both sides identical. Test
 	// the projected delta before filtering or deciding whether a page is full.
-	match := q.Field == ""
+	item.RelationChanges = v.relationChanges(row, targets)
+	_, matchesRelation := item.RelationChanges[q.Field]
+	match := q.Field == "" || matchesRelation
 	for key, value := range item.After {
 		prior := item.Before[key]
 		emptyList, list := value.([]any)
@@ -277,7 +340,7 @@ func (v *historyView) item(row historyRow, targets historyTargets, q records.His
 			delete(item.Before, key)
 		}
 	}
-	return item, match && (item.Action != "update" || len(item.After) > 0), nil
+	return item, match && (item.Action != "update" || len(item.After) > 0 || len(item.RelationChanges) > 0), nil
 }
 
 // Project one journal entry under the current reader and target grants.
@@ -290,7 +353,10 @@ func (t *recordTx) projectHistoryEvent(row historyRow) (records.HistoryItem, boo
 	if err != nil {
 		return records.HistoryItem{}, false, err
 	}
-	return view.item(row, targets, records.HistoryQuery{})
+	// Webhooks retain their original identity-only event contract.
+	item, keep, err := view.item(row, targets, records.HistoryQuery{})
+	item.RelationChanges = nil
+	return item, keep, err
 }
 
 func (t *recordTx) historyPage(ref records.Ref, q records.HistoryQuery, single *historyView) (records.HistoryPage, error) {

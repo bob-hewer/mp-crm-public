@@ -31,6 +31,7 @@ export type RecordInputProps = {
   csrfToken: string
   dark: boolean
   mode: 'saved' | 'create' | 'transition' | 'admin' | 'createMember'
+  onTaskLinksCommitted?: () => void
   cardTitle?: boolean
   cardTags?: boolean | 'compact'
   cardDescription?: boolean

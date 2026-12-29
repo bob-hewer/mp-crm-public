@@ -13,6 +13,7 @@ import { declaredMembers } from './BuilderParameters'
 import {
   objectValue, setting, withSetting, type FieldSummary, type Settings,
 } from './builder-model'
+import { label as fieldLabel } from './schema'
 import { schemaQuery, useSubject } from './runtime'
 
 type Context = { dark: boolean; csrfToken: string; object: string }
@@ -35,13 +36,63 @@ function Predicate({ object, owner, dark, csrfToken, label, value, change }: Con
   const result = useQuery(schemaQuery(subject, object, i18n.locale))
   const source = useQuery({ ...schemaQuery(subject, owner ?? '', i18n.locale), enabled: !!owner })
   const failed = result.isError ? result : source.isError ? source : undefined
+  const nodes = conditions.optional().parse(value) ?? []
+  const link = owner && nodes.find(node => node.op === 'matchesAllLinks')
+  const terms = nodes.filter(node => node !== link)
+  const sourcePath = link && objectValue(link.value).source
+  const path = typeof sourcePath === 'string' ? sourcePath : ''
+  const candidate = link && typeof link.field === 'string' ? link.field : '$self'
+  function match(source: string, field: string) {
+    if (!source) change(terms.length ? terms : undefined)
+    else change([...terms, { op: 'matchesAllLinks', field, value: { source } }])
+  }
   return <>
     <Conditions dark={dark} csrfToken={csrfToken} schema={owner && !source.data ? undefined : result.data}
-      sourceSchema={source.data} label={label} value={conditions.optional().parse(value)} change={change} />
+      sourceSchema={source.data} label={label} value={terms}
+      change={next => change(link ? [...next ?? [], link] : next)} />
+    {owner && <div className="grid gap-2">
+      <LinkPath dark={dark} object={owner} path={path} allowMany change={key => match(key, candidate)} />
+      {path && <LinkPath dark={dark} object={object} path={candidate === '$self' ? '' : candidate}
+        candidate change={key => match(path, key || '$self')} />}
+    </div>}
     {failed && <div className="flex items-center gap-2">
       <Alert dark={dark} tone="warning" title={problem(failed.error)} />
       <ButtonControl label={t('reload')} appearance={action} onClick={() => void failed.refetch()} />
     </div>}
+  </>
+}
+
+// Each hop uses its own published schema. Changing an earlier link
+// drops the obsolete suffix without touching other conditions or targets.
+function LinkPath({ dark, object, path, change, depth = 0, allowMany, candidate }: {
+  dark: boolean; object: string; path: string; change: (key: string) => void
+  depth?: number; allowMany?: boolean; candidate?: boolean
+}) {
+  const { b, i18n, problem, action, t } = useBuilderLabels(dark)
+  const schema = useQuery(schemaQuery(useSubject(), object, i18n.locale))
+  const [key, ...rest] = path.split('.')
+  const options = Object.entries(schema.data?.fields ?? {}).filter(([, field]) =>
+    field.targets?.length === 1 && (field.relation === 'one' || allowMany && field.relation === 'many') &&
+    field.attributes.some(attr => attr.operators?.includes('has')))
+  const selected = options.find(([id]) => id === key)?.[1]
+  const next = selected?.targets?.[0]
+  if (schema.isError) return <>
+    <Alert dark={dark} tone="warning" title={problem(schema.error)} />
+    <ButtonControl label={t('reload')} appearance={action} onClick={() => void schema.refetch()} />
+  </>
+  if (!options.length && !key) return null
+  const empty = b(depth ? 'stopPath' : candidate ? 'candidateSelf' : 'noLinkMatch')
+  const labels = Object.fromEntries(options.map(([id, field]) => [id, fieldLabel(id, field)]))
+  return <>
+    <Choice dark={dark} label={depth ? object : b(candidate ? 'candidateLink' : 'sourceLink')}
+      description={!depth && !candidate ? b('linkMatchHint') : undefined}
+      items={['$end', ...Object.keys(labels)]} value={key || '$end'}
+      display={id => id === '$end' ? empty : labels[id] ?? id}
+      change={id => change(id === '$end' ? '' : id)} />
+    {next && depth < (schema.data?.maxHops ?? 0) &&
+      <LinkPath dark={dark} object={next} path={rest.join('.')} depth={depth + 1}
+        allowMany={allowMany && !selected?.multiple} candidate={candidate}
+        change={suffix => change(suffix ? key + '.' + suffix : key)} />}
   </>
 }
 

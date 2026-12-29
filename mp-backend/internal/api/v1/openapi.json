@@ -3474,6 +3474,9 @@
             "type": "string",
             "description": "The rejected record operation, for example update, merge or restore."
           },
+          "diagnostic": {
+            "$ref": "#/components/schemas/DiagnosticEvent"
+          },
           "issue": {
             "$ref": "#/components/schemas/WorkflowIssue"
           }
@@ -3488,6 +3491,120 @@
         "type": "integer",
         "format": "int64",
         "minimum": 1
+      },
+      "DiagnosticTarget": {
+        "type": "object",
+        "required": [
+          "scope",
+          "path"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "objectKey": {
+            "type": "string"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "DiagnosticReason": {
+        "type": "object",
+        "required": [
+          "code",
+          "target",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/DiagnosticTarget"
+          },
+          "attribute": {
+            "type": "string"
+          },
+          "row": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "severity": {
+            "type": "string"
+          },
+          "message": {
+            "type": "object",
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object"
+              }
+            }
+          },
+          "causedBy": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "target"
+              ],
+              "properties": {
+                "target": {
+                  "$ref": "#/components/schemas/DiagnosticTarget"
+                },
+                "action": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "DiagnosticEvent": {
+        "type": "object",
+        "required": [
+          "eventId",
+          "code",
+          "reasons"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticReason"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "additional": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
       },
       "WorkflowIssue": {
         "type": "object",

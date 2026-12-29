@@ -9,9 +9,18 @@ import (
 // LoadPublication compiles all proposed document changes together, including
 // resource policies whose files will first exist after SQL acceptance.
 func LoadPublication(factory, custom fs.FS, objects, policies, admin, files, roleFiles map[string]json.RawMessage, roles RoleKeys, catalogChanges ...map[string]json.RawMessage) (*Catalog, error) {
+	return LoadPublicationMessages(factory, custom, objects, policies, admin, files, roleFiles, roles, nil, catalogChanges...)
+}
+
+func LoadPublicationMessages(factory, custom fs.FS, objects, policies, admin, files, roleFiles map[string]json.RawMessage, roles RoleKeys, messages map[string]json.RawMessage, catalogChanges ...map[string]json.RawMessage) (*Catalog, error) {
 	d, err := readChanges(factory, custom, objects, policies, catalogChanges...)
 	if err != nil {
 		return nil, err
+	}
+	for locale, raw := range messages {
+		if err := readMessages(&d.Messages, locale, raw); err != nil {
+			return nil, err
+		}
 	}
 	for ns, changes := range map[string]map[string]json.RawMessage{"admin": admin, "files": files} {
 		for key, raw := range changes {

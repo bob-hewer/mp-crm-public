@@ -586,45 +586,82 @@ test('the Russian manager uses menu and field translations with equal action and
   await expect(page.getByRole('textbox', { name: 'Название поля' })).toHaveValue('Код сделки')
 })
 
-test('saving translations keeps the selected object in the localization editor', async ({ page }) => {
-  const destination = '/crm/settings/localization'
-  const translations = { ru: { label: 'Сделка' } }
-  const definition = { settings: { label: 'Deal', pluralLabel: 'Deals', translations } }
-  await page.route('**/api/web/records', route => route.fulfill({ json: { revision, items: [object] } }))
+test('system option translations use local keys and stay in their field section', async ({ page }) => {
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
-    revision, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(definition)],
+    revision, relationTargets: [], fieldTypes: [{ key: 'short_text', instanceOpen: true }],
+    objects: [{ key: 'TaskStage', instance: false, open: true, addFields: false, addRelations: false,
+      fields: [{ key: 'outcome', open: true, properties: [{ path: '/settings/options', editable: false, value: ['open', 'completed'] }] }] }],
   } }))
-  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
-    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition }, records: [],
-  } }))
-  await page.goto(destination)
-  await page.getByRole('row', { name: /Сделка/ }).click()
-  const label = page.getByRole('textbox', { name: 'Plural translation' })
-  const doc = await saveDeal(page, { destination, change: () => label.fill('New deals') })
-  expect(doc.settings.translations).toEqual({ ...translations, en: { pluralLabel: 'New deals' } })
-  await expect(label).toHaveValue('New deals')
+  await page.goto('/crm/settings/localization')
+  const search = page.getByRole('textbox', { name: 'Search', exact: true })
+  await search.fill('tasks.stage.open')
+  await page.getByRole('button', { name: /tasks.stage.open · Regular · TaskStage.outcome/ }).click()
+  await expect(page.getByRole('textbox', { name: 'open', exact: true })).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'completed', exact: true })).toBeVisible()
+  await search.fill('builder.about.short_text')
+  await page.getByRole('button', { name: /builder.about.short_text ·/ }).click()
+  await expect(page.getByRole('textbox', { name: 'about', exact: true })).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'label', exact: true })).toHaveValue('Short text')
 })
 
-test('replacing a matched translation keeps the field focused through autosave', async ({ page }) => {
-  const destination = '/crm/settings/localization'
+test('saving translations keeps drafts across sections and reloads the editor labels', async ({ page }) => {
+  let version = revision
+  let messages = {}
+  let translations = { ru: { label: 'Сделка' } }
+  await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
+    revision: version, relationTargets: [], fieldTypes: [], messageOverrides: { en: messages },
+    objects: [savedDealEntry({ settings: { label: 'Deal', pluralLabel: 'Deals', translations } })],
+  } }))
+  await page.route('**/api/web/admin/metadata/localization', route => {
+    const req = route.request()
+    expect(req.method()).toBe('PUT')
+    expect(req.headers()['x-csrf-token']).toBe('fixture-session-csrf')
+    const body = req.postDataJSON()
+    expect(body).toEqual({ revision, locale: 'en', messages: { 'translationEditor.cancel': 'Undo edits' },
+      objects: { Deal: { ...translations, en: { pluralLabel: 'New deals' } } } })
+    messages = body.messages
+    translations = body.objects.Deal
+    version = candidate
+    return route.fulfill({ json: { revision: version } })
+  })
+  await page.goto('/crm/settings/localization')
+  const save = page.getByRole('button', { name: 'Save', exact: true })
+  await expect(save).toBeDisabled()
+  const plural = page.getByRole('textbox', { name: 'pluralLabel' })
+  await plural.fill('New deals')
+  const field = plural.locator('xpath=ancestor::*[@data-field-layout][1]')
+  await expect(field).toHaveAttribute('data-field-layout', 'tile')
+  await expect(field).toHaveCSS('width', '320px')
+  await page.getByRole('textbox', { name: 'Search', exact: true }).fill('translationEditor.cancel')
+  await page.getByRole('button', { name: /translationEditor.cancel ·/ }).click()
+  const cancel = page.getByRole('textbox', { name: 'cancel', exact: true })
+  await expect(cancel).toBeFocused()
+  await cancel.fill('{@missing}')
+  await expect(save).toBeDisabled()
+  await cancel.fill('Undo edits')
+  await save.click()
+  await expect(page.getByRole('button', { name: 'Undo edits' })).toBeDisabled()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Undo edits' })).toBeDisabled()
+  await expect(plural).toHaveValue('New deals')
+})
+
+test('resetting a translation keeps focus during edits and cancel restores the saved caption', async ({ page }) => {
   const definition = { settings: { label: 'Deal', translations: { en: { fields: { code: 'Reference' } } } },
     fields: { code: { type: 'short_text', settings: { label: 'Code' } } } }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], fieldTypes: [], objects: [savedDealEntry(definition)],
   } }))
-  await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
-    format: 'mpcrm.configuration', version: 1, objects: { Deal: definition }, records: [],
-  } }))
-  await page.goto(destination)
-  await page.getByRole('row', { name: /Deal/ }).click()
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.goto('/crm/settings/localization')
   await page.getByRole('textbox', { name: 'Search', exact: true }).fill('reference')
-  const field = page.getByRole('textbox', { name: / · code$/ })
-  await saveDeal(page, { destination, change: () => field.fill('Invoice') })
-  await expect(field).toHaveValue('Invoice')
+  await page.getByRole('button', { name: 'Deal.fields.code · Reference' }).click()
+  const field = page.getByRole('textbox', { name: 'code', exact: true })
+  await field.fill('Invoice')
   await expect(field).toBeFocused()
-  await field.press('Tab')
-  await expect(field).toHaveCount(0)
+  await page.getByRole('button', { name: 'Restore default · code' }).click()
+  await expect(field).toHaveValue('Code')
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(field).toHaveValue('Reference')
 })
 
 test('archiving and restoring an object keeps the current directory tab', async ({ page }) => {
@@ -870,6 +907,27 @@ test('starts with an empty menu and saves a pipeline with explicit reopening', a
   await page.goto('/crm/Deal')
   await expect(page.locator('[data-shell=menu]').getByText('Deals', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'New record' })).toBeVisible()
+})
+
+test('disabling manual creation hides table, board and column actions while keeping navigation', async ({ page }) => {
+  await page.route('**/api/web/records', route => route.fulfill({ json: {
+    revision: candidate, items: [{ ...object, allowManualCreate: false }],
+  } }))
+  await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
+    object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
+  } }))
+  await page.route('**/api/web/presentation/kanban', route => route.fulfill({ json: {
+    scope, columns: route.request().postDataJSON().columns.map(() => ({ items: [], total: 0 })),
+  } }))
+  await page.goto('/crm/Deal')
+  await expect(page.locator('[data-shell=menu]').getByText('Deals', { exact: true })).toBeVisible()
+  const board = page.getByRole('tab', { name: 'Kanban', exact: true })
+  await expect(board).toBeVisible()
+  const create = page.getByRole('button', { name: /^New record/ })
+  await expect(create).toHaveCount(0)
+  await board.click()
+  await expect(page.getByRole('region', { name: 'New', exact: true })).toBeVisible()
+  await expect(create).toHaveCount(0)
 })
 
 test('Kanban defaults to a dialog and restores the last loaded card and column', async ({ page }) => {

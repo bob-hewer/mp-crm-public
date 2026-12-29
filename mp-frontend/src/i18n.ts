@@ -1,4 +1,5 @@
-import { setupI18n } from '@lingui/core'
+import { I18n, type MessageDescriptor, type MessageId, type MessageOptions, type Values } from '@lingui/core'
+import { renderMessage, type MessageRef } from './message-ref'
 import { compileCatalog } from './i18n-catalog'
 import en from '../resources/i18n/en/app.json'
 import ru from '../resources/i18n/ru/app.json'
@@ -39,10 +40,70 @@ import ruDashboard from '../resources/i18n/ru/dashboard.json'
 
 const english = { ...en, ...enWorkspace, ...enDashboard, ...enBoards, ...enBuilder, ...enExchange, ...enTasks, ...enWorkflows, ...enSettings, ...enStorage, ...enOperations, ...enBackup, ...enIntegrations, ...enIdentity, ...enNavigation }
 const russian = { ...ru, ...ruWorkspace, ...ruDashboard, ...ruBoards, ...ruBuilder, ...ruExchange, ...ruTasks, ...ruWorkflows, ...ruSettings, ...ruStorage, ...ruOperations, ...ruBackup, ...ruIntegrations, ...ruIdentity, ...ruNavigation } satisfies typeof english
+export const interfaceMessages = { en: english, ru: russian }
 const catalogs = { en: compileCatalog(english), ru: compileCatalog(russian) }
+
+type Messages = Record<string, string>
+type Overrides = Record<string, Messages>
+const files = import.meta.glob<Messages>('../resources/i18n/{en,ru}/*.json', { eager: true, import: 'default' })
+
+// Resolve references against exactly the same keys that the editor offers.
+function allMessages(locale: keyof typeof interfaceMessages) {
+  const ui = interfaceMessages[locale]
+  const factory: Messages = { ...ui }
+  for (const [path, entries] of Object.entries(files)) {
+    if (!path.includes('/' + locale + '/') || Object.keys(entries).every(key => Object.hasOwn(ui, key))) continue
+    const prefix = path.split('/').at(-1)!.slice(0, -5) + '.'
+    for (const [key, text] of Object.entries(entries)) factory[prefix + key] = text
+  }
+  return factory
+}
+
+export const factoryMessages = { en: allMessages('en'), ru: allMessages('ru') }
+// Lingui React supplies a fresh proxy on every change notification.
+// Store the catalog on its underlying instance so subsequent proxies share it.
+const installation = Symbol('installation')
+type Localized = I18n & { [installation]?: Overrides }
+let installed: Overrides | undefined
+
+function published(locale: string, overrides: Overrides | undefined, key: string, values?: Values) {
+  const messages = overrides?.[locale]
+  if (!messages || !Object.hasOwn(messages, key)) return
+  const factory = factoryMessages[locale === 'ru' ? 'ru' : 'en']
+  // Retired keys survive upgrades but are no longer active.
+  if (!Object.hasOwn(factory, key)) return
+  // renderMessage checks each argument at runtime, including nested messages.
+  return renderMessage({ key, params: values as MessageRef['params'] }, { locale, factory, overrides: messages })
+}
+
+// Installation templates use CRM's portable syntax. Recompiling them as
+// ICU would turn number forms and cross-catalog references into literals.
+class InterfaceI18n extends I18n {
+  override _(message: MessageId | MessageDescriptor, values?: Values, options?: MessageOptions) {
+    const descriptor = typeof message !== 'string'
+    const result = published(this.locale, (this as Localized)[installation], descriptor ? message.id : message,
+      descriptor ? message.values : values)
+    return result ?? (descriptor ? super._(message) : super._(message, values, options))
+  }
+}
 
 export function createI18n(languages: readonly string[]) {
   const locale = languages.map(tag => tag.toLowerCase().split('-')[0])
     .find(language => Object.hasOwn(catalogs, language)) ?? 'en'
-  return setupI18n({ locale, messages: { ...catalogs } })
+  return new InterfaceI18n({ locale, messages: { en: { ...catalogs.en }, ru: { ...catalogs.ru } } })
+}
+
+// Schema selectors use the active browser installation, outside React.
+export function translatedOverride(locale: string, key: string) {
+  return published(locale, installed, key)
+}
+
+export function applyTranslations(i18n: Localized, overrides?: Overrides) {
+  const previous = i18n[installation]
+  if (previous === overrides || JSON.stringify(previous) === JSON.stringify(overrides)) return
+  installed = overrides
+  if (overrides) i18n[installation] = overrides
+  else delete i18n[installation]
+  // Notify subscribers once after the entire installation catalog changes.
+  i18n.load(i18n.locale, {})
 }
