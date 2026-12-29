@@ -11,7 +11,9 @@ export async function record(page: Page, { restricted = false, createdName = '' 
     const body = request.postDataJSON()
     updates.push(body)
     if (body.values.name === '') {
-      await route.fulfill({ status: 400, json: { error: 'invalid_record' } })
+      await route.fulfill({ status: 400, json: {
+        error: 'validation_failed', issues: [{ object: 'Album', id, field: 'name', code: 'required', severity: 'error' }],
+      } })
     } else {
       const values = { ...body.values }
       const relationAccess: Record<string, { canOpen: boolean }> = {}

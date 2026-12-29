@@ -12,7 +12,7 @@ type HelpProps = {
   beside?: RefObject<HTMLElement | null>
 }
 
-function useExplanation(message?: string) {
+function useExplanation(anchor: RefObject<HTMLElement | null>, message?: string) {
   const button = useRef<HTMLButtonElement>(null)
   const group = useContext(FieldPanels)
   const update = group?.update
@@ -22,39 +22,48 @@ function useExplanation(message?: string) {
   const [dismissed, dismiss] = useState(false)
   useLayoutEffect(() => {
     if (!message || !button.current) return
-    const field = button.current.closest<HTMLElement>('[data-field-type]') ?? button.current
+    // Entry forms portal the button after Submit. Observe both the field
+    // around its inline anchor and the independent portalled action.
+    const action = button.current
+    const field = (anchor.current ?? action).closest<HTMLElement>('[data-field-type]') ?? action
+    const targets = field.contains(action) ? [field] : [field, action]
+    const inside = (node: Node | null) => targets.some(target => target.contains(node))
     const doc = field.ownerDocument
     update?.(count => count + 1)
     dismiss(false)
-    setFocus(field.contains(doc.activeElement))
-    setHover(field.matches(':hover'))
+    setFocus(inside(doc.activeElement))
+    setHover(targets.some(target => target.matches(':hover')))
     setTouch(false)
     function enter() { setHover(true); dismiss(false) }
     function leave() { setHover(false) }
     function activate() { setFocus(true); dismiss(false) }
-    function blur(event: FocusEvent) { setFocus(field.contains(event.relatedTarget as Node | null)) }
+    function blur(event: FocusEvent) { setFocus(inside(event.relatedTarget as Node | null)) }
     function press(event: PointerEvent) {
-      const inside = field.contains(event.target as Node)
-      setTouch(inside && event.pointerType === 'touch')
-      if (inside) dismiss(false)
+      const pressed = inside(event.target as Node)
+      setTouch(pressed && event.pointerType === 'touch')
+      if (pressed) dismiss(false)
     }
     function escape(event: KeyboardEvent) { if (event.key === 'Escape') dismiss(true) }
-    field.addEventListener('mouseenter', enter)
-    field.addEventListener('mouseleave', leave)
-    field.addEventListener('focusin', activate)
-    field.addEventListener('focusout', blur)
+    for (const target of targets) {
+      target.addEventListener('mouseenter', enter)
+      target.addEventListener('mouseleave', leave)
+      target.addEventListener('focusin', activate)
+      target.addEventListener('focusout', blur)
+    }
     doc.addEventListener('pointerdown', press, true)
     doc.addEventListener('keydown', escape, true)
     return () => {
       update?.(count => count - 1)
-      field.removeEventListener('mouseenter', enter)
-      field.removeEventListener('mouseleave', leave)
-      field.removeEventListener('focusin', activate)
-      field.removeEventListener('focusout', blur)
+      for (const target of targets) {
+        target.removeEventListener('mouseenter', enter)
+        target.removeEventListener('mouseleave', leave)
+        target.removeEventListener('focusin', activate)
+        target.removeEventListener('focusout', blur)
+      }
       doc.removeEventListener('pointerdown', press, true)
       doc.removeEventListener('keydown', escape, true)
     }
-  }, [message, update])
+  }, [anchor, message, update])
   return { button, open: !dismissed && ((group?.count ?? 1) === 1 || focus || hover || touch) }
 }
 
@@ -67,7 +76,7 @@ export function FieldHelp({ description, issue, warning, beside, side = 'inline-
   const { placeAction } = useFieldPresentation()
   const content = issue || warning || description
   const managed = pinMessage && !!(issue || warning)
-  const { button, open } = useExplanation(managed ? content : undefined)
+  const { button, open } = useExplanation(gap, managed ? content : undefined)
   if (!content) return null
   const tone = issue ? 'danger' : warning ? 'warning' : 'neutral'
   const Icon = issue ? IconExclamationCircle : warning ? IconAlertTriangle : IconInfoCircle

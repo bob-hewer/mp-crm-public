@@ -220,7 +220,7 @@ test('local rejection cancels the original close, even after correction', async 
 })
 
 for (const [status, message] of [
-  [400, 'Fill in this field'], [403, 'Access denied'], [409, 'The data has changed'], [500, 'Could not complete the request'],
+  [400, 'Fill in this field'], [403, 'Access denied or the item is no longer available'], [409, 'The data has changed. Check the latest version before trying again.'], [500, 'Could not complete the request'],
 ] as const) {
   test('a rejected save (' + status + ') drops the requested row and keeps the input', async ({ page }) => {
     const { title, card, row } = await openOrders(page)
@@ -235,8 +235,15 @@ for (const [status, message] of [
     } finally {
       release()
     }
-    await expect(card.locator('[data-card-title]').getByRole('alert')).toContainText(message)
-    await expect(card.locator('[data-field-help=issue]')).toBeVisible()
+    const heading = card.locator('[data-card-title]')
+    if (status === 400) {
+      await expect(heading.getByRole('alert')).toContainText(message)
+      await expect(heading.locator('[data-field-help=issue]')).toBeVisible()
+    } else {
+      await expect(heading.locator('[data-field-help=warning]')).toHaveAccessibleName(message)
+      await expect(heading.locator('[data-field-help=issue]')).toHaveCount(0)
+      await expect(title).not.toHaveAttribute('aria-invalid', 'true')
+    }
     await expect(title).toHaveValue('Rejected')
     await expect(title).toBeEditable()
     if (status !== 400) {

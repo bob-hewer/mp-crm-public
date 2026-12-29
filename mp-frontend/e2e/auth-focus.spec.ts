@@ -61,7 +61,10 @@ test('inline actions follow narrow fields, errors and language changes without C
   const form = page.getByRole('form')
   await form.getByRole('button', { name: 'Register' }).click()
   await expect(form.locator('button[data-field-help=issue]')).toHaveCount(4)
-  await expect(page.locator('[role=tooltip][data-tone=danger]')).toHaveCount(4)
+  const panels = page.locator('[role=tooltip][data-tone=danger]')
+  await expect(panels).toHaveCount(1)
+  await form.getByLabel('Password', { exact: true }).focus()
+  await expect(panels).toHaveCount(1)
   const checkSlots = async () => {
     await expect.poll(() => form.evaluate(node => {
       const slots = [...node.querySelectorAll('span[style*="anchor-name"]')].map(el => el.getBoundingClientRect())

@@ -133,7 +133,7 @@ export function EditableRelation({ binding, initialValue, fallback, ...props }: 
     if (!binding.parent) return { [binding.id]: next?.id ?? null }
     if (!binding.type || (next && !next.object)) throw new Error('A polymorphic relation requires the object key')
     return { [binding.id]: next?.id ?? null, [binding.type]: next?.object ?? null }
-  }, row => readRelation(row, binding, fallback))
+  }, row => readRelation(row, binding, fallback), undefined, { field: binding.key })
   useRelationProjection(binding, value, props.records)
   if (value === undefined) return null
   return <RelationControl {...props} value={value} readOnly={props.readOnly || !binding.editable} onValueChange={onValueChange} />
@@ -232,7 +232,7 @@ export function EditableRelationCollection({
         return saved
       })
     },
-  }, row => readRelationMembers(row, field, polymorphic ? 'parents' : 'many', fallback))
+  }, row => readRelationMembers(row, field, polymorphic ? 'parents' : 'many', fallback), undefined, { field })
   if (values === undefined) return null
   // Creating a member replaces the complete saved membership. Wait for
   // the card snapshot to include any earlier, uncommitted chip edits.
