@@ -24,13 +24,13 @@ it.each([
 
 it('applies installation messages outside the editor and restores defaults on sign-out', () => {
   const i18n = createI18n(['en'])
-  applyTranslations(i18n, { en: { 'auth.login': 'User', 'exchange.processed': '{@auth.login}: {count}', 'planning.day': 'Today' } })
+  applyTranslations(i18n, { en: { 'auth.login': 'User', 'exchange.processed': '{@auth.login}: {count}', 'planning.monday': 'Today' } })
   expect(i18n._('exchange.processed', { count: 7 })).toBe('User: 7')
-  expect(translatedOverride('en', 'planning.day')).toBe('Today')
-  expect(translatedOverride('ru', 'planning.day')).toBeUndefined()
+  expect(translatedOverride('en', 'planning.monday')).toBe('Today')
+  expect(translatedOverride('ru', 'planning.monday')).toBeUndefined()
   applyTranslations(i18n, undefined)
   expect(i18n._('auth.login')).toBe('Login')
-  expect(translatedOverride('en', 'planning.day')).toBeUndefined()
+  expect(translatedOverride('en', 'planning.monday')).toBeUndefined()
 })
 
 it('does not notify the provider again for equivalent theme responses', () => {
@@ -42,4 +42,21 @@ it('does not notify the provider again for equivalent theme responses', () => {
   stop()
   applyTranslations(i18n, undefined)
   expect(changes).toBe(0)
+})
+
+it('renders editor syntax through Lingui with component references, nested messages and exact counts', () => {
+  const i18n = createI18n(['ru'])
+  const custom = { ru: {
+    'exchange.processed': '{@planning.capacity}: {count} {count|строка|строки|строк|строки}',
+    'auth.login': '{@planning.capacity}',
+    'planning.capacity': 'Места',
+  } }
+  applyTranslations(i18n, custom)
+  expect(i18n._('exchange.processed', { count: '90071992547409921' })).toBe('Места: 90071992547409921 строка')
+  expect(i18n.t('exchange.processed', { count: '1.00' })).toBe('Места: 1.00 строки')
+  expect(translatedOverride('ru', 'auth.login')).toBe('Места')
+  applyTranslations(i18n, { ru: { 'exchange.processed': 'Итог: {count}' } })
+  expect(i18n._({ id: 'exchange.processed', values: { count: [{ kind: 'message', key: 'planning.capacity' }, '2.00'] } }))
+    .toBe('Итог: Вместимость и 2.00')
+  applyTranslations(i18n, undefined)
 })

@@ -563,6 +563,7 @@ export function localizedObjectCaptions(item: Pick<CatalogItem, 'object' | 'labe
 // Both the editor and the schema projection must resolve the same message
 // for an option. Keys like "open" mean different things on tasks and stages.
 export function factoryOptionKey(object: string, field: string, key: string) {
+  if (object === 'User' && field === 'userType') return captionKeys.identity[`identity.userType.${key}` as keyof typeof enIdentity]
   if (object === 'TaskStage' && field === 'outcome') return captionKeys.tasks[`tasks.stage.${key}` as keyof typeof enTasks]
   if (object === 'TaskType' && field === 'personMode' || object === 'Task' &&
       ['status', 'priority', 'repeat', 'repeatWeekdays', 'importedWorkflowStatus', 'importedLocation'].includes(field))
@@ -620,7 +621,9 @@ export function translateSchema(data: Schema, locale: string): Schema {
         const label = override || translatedOptionLabel(option, locale, tags)
         if (item && label) return { ...item, label }
         if (!id || typeof value !== 'string' || item?.label && (id.startsWith('planning.') || item.label !== value)) return option
-        const caption = override || (id.startsWith('planning.') ? text[value as keyof typeof text] : tasks[id as keyof typeof tasks])
+        const identity = locale === 'ru' ? ruIdentity : enIdentity
+        const caption = override || (id.startsWith('planning.') ? text[value as keyof typeof text] :
+          id.startsWith('identity.') ? identity[id as keyof typeof identity] : tasks[id as keyof typeof tasks])
         if (!caption) return option
         const color = taskStatus ? statusColors[value] : undefined
         return { ...color && { color }, ...item, key: value, label: caption }
