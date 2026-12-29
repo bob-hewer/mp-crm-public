@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconArrowDown, IconArrowsExchange, IconArrowUp } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
-import { diagnosticEvent } from '../diagnostics'
+import { diagnosticEvent, reportDiagnostic } from '../diagnostics'
 import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
 import { issue, RecordRequestError, request } from '../records'
@@ -24,6 +24,7 @@ import { projectionKeys } from './display-path'
 import { quiet, type Screen, useLabels } from './runtime'
 
 const preview = z.object({
+  diagnostic: diagnosticEvent.optional().catch(undefined),
   headers: z.string().array(), sample: z.string().array().array(), rows: z.int(), invalidRows: z.int(),
   columns: z.array(z.object({ column: z.int(), suggestedType: z.string() })),
   errors: issue.extend({ row: z.int() }).array(), digest: z.string().min(1).optional(),
@@ -86,6 +87,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const importing = importSelected && (allowImport || !!importJob.job)
   const { current, job, setJob, key, status } = importing ? importJob : exportJob
   const labels = Object.fromEntries(Object.keys(schema.fields).map(name => [name, label(name, schema.fields[name])]))
+  const fieldLabel = (field?: string) => field && (labels[field] ?? field)
   const headers: Record<string, string> = { ...labels, id: 'ID' }
   const heading = (field: string) => aliases[field]?.trim() || headers[field]
   // Exports keep the underlying typed values and separate headers so
@@ -148,6 +150,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
       const result = await submit(apply ? 'imports/apply' : 'imports/preview', body, apply)
       if (apply) return setJob(run.parse(result))
       const inspected = preview.parse(result)
+      if (inspected.diagnostic) reportDiagnostic(csrfToken, inspected.diagnostic)
       setReport(inspected)
       if (step === 'read') {
         const used = new Set<string>()
@@ -173,7 +176,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
 
   function invalidate(clear = false) {
     key.current = undefined
-    if (importing) setReport(previous => clear || !previous ? undefined : { ...previous, invalidRows: 0, errors: [], digest: undefined })
+    if (importing) setReport(previous => clear || !previous ? undefined : { ...previous, invalidRows: 0, errors: [], digest: undefined, diagnostic: undefined })
   }
   function change(clear = false) {
     operation.reset()
@@ -242,7 +245,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
               dark={dark} title={text(current.state)} description={text('processed', { count: current.processed })} />
             <DiagnosticReport dark={dark} event={current.diagnostic} explained={!!diagnostics?.issues?.length} />
             {diagnostics && <Alert tone="error" dark={dark} title={text('row', { row: diagnostics.row + 1 })}
-              description={diagnostics.issues?.map(item => [item.field, describeIssue(item, messages)].filter(Boolean).join(' · ')).join(' ')} />}
+              description={diagnostics.issues?.map(item => [fieldLabel(item.field), describeIssue(item, messages)].filter(Boolean).join(' · ')).join(' ')} />}
             {running(current) ? <ButtonControl label={text('cancel')} appearance={dialogSecondary(dark)} disabled={busy}
               onClick={() => operation.mutate('cancel')} /> : <>
               {!importing && current.state === 'succeeded' && <ButtonControl label={text('download')} appearance={main}
@@ -331,8 +334,9 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
                   {mapping.some(item => item.newField) && <Alert tone="warning" dark={dark} title={t('confirmFields')}
                     description={mapping.flatMap(item => item.newField ? [item.newField.label] : []).join(', ')} />}
                   {Object.values(report.matches).some(Boolean) && <p>{text('matches', report.matches)}</p>}
+                  <DiagnosticReport dark={dark} event={report.diagnostic} explained={!!report.errors.length} />
                   {report.errors.map((item, index) => <Alert key={index} tone="error" dark={dark}
-                    title={[text('row', { row: item.row }), item.field].filter(Boolean).join(' · ')}
+                    title={[text('row', { row: item.row }), fieldLabel(item.field)].filter(Boolean).join(' · ')}
                     description={describeIssue(item, messages)} />)}
                 </>}
                 <ButtonControl appearance={main} disabled={busy || !!report && (!mapping.length || invalidMapping)}

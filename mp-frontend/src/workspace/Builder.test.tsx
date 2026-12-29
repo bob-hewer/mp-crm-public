@@ -2998,3 +2998,12 @@ it('selects a factory object and publishes its localized label without replacing
     revision, locale: 'en', objects: {}, messages: { 'tasks.TaskLabel': 'Assignment' },
   })
 })
+
+it('finds a local tile key with its displayed object section', async () => {
+  const item = { ...entry, key: 'Task', instance: false, properties: [] }
+  mount(() => Response.json({ ...metadata, objects: [item] }), 'localization')
+  await screen.findByRole('textbox', { name: 'label' })
+  await input('Search', 'Task.pluralLabel')
+  fireEvent.click(screen.getByRole('button', { name: /tasks.Task · Tasks/ }))
+  expect(screen.getByRole('textbox', { name: 'pluralLabel' })).toHaveFocus()
+})

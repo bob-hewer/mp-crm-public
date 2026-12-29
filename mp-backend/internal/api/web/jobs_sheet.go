@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"time"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata"
@@ -123,6 +125,10 @@ func (rt *Router) importSheet(w http.ResponseWriter, r *http.Request, p iam.Prin
 	if apply {
 		rt.jobAccepted(w, r, p, j)
 		return
+	}
+	if event := report.Diagnostic; event != nil {
+		w.Header().Set(recordhttp.EventHeader, event.EventID)
+		log.Printf("sheet preview: request=%s reasons=%d", event.EventID, len(event.Reasons)+event.Additional)
 	}
 	reply(w, 200, report)
 }

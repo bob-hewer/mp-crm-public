@@ -7,6 +7,7 @@ import { useOperations } from './Operations'
 import { useSubject } from './runtime'
 
 const outcomes = new Set([
+  'min_length', 'max_length', 'min_items', 'max_items', 'min', 'max', 'currency', 'precision',
   'denied', 'conflict', 'unknown', 'failed', 'invalid', 'unavailable', 'httpBatchChanged', 'httpRecordTooLarge',
   'httpRejected', 'httpUnknown', 'skipped', 'handler_failed', 'permanent_failure', 'retry_exhausted', 'repair_pending', 'lease_expired',
 ])

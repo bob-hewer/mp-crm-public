@@ -17,13 +17,13 @@ test.beforeEach(async ({ iam, page }) => {
 
 test('a settings reader searches catalogs and translations independently without editing rights', async ({ page }) => {
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
-    theme: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 1, values: {} }, canManage: false,
+    theme: { formatVersion: 1, revision: 1, values: { locale: 'ru' } }, personal: { revision: 1, values: { locale: 'en' } }, canManage: false,
   } }))
   await page.route('**/api/web/workspace', route => route.fulfill({ json: {
     workspace: { formatVersion: 1, revision: 1, values: {} }, personal: { revision: 0, values: {} },
     canManage: false, adminActions: { metadata: ['read'], catalogs: ['read'], localization: ['read'] },
   } }))
-  const deal = savedDealEntry({ settings: { label: 'Deal', translations: { ru: { label: 'Сделка', pluralLabel: 'Сделки' } } } })
+  const deal = savedDealEntry({ settings: { label: 'Deal', pluralLabel: 'Deals', translations: { ru: { label: 'Сделка', pluralLabel: 'Сделки' } } } })
   const other = { ...savedDealEntry({ settings: { label: 'Sale', translations: { ru: { label: 'Продажа' } } } }), key: 'Sale' }
   const archived = { ...savedDealEntry({ settings: { label: 'Contract', archived: true } }), key: 'Contract' }
   await page.route('**/api/web/admin/metadata**', route => route.fulfill({ json: {
@@ -52,24 +52,25 @@ test('a settings reader searches catalogs and translations independently without
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Value', exact: true })).toHaveAttribute('readonly')
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
   await open('Translations')
-  await expand.click()
+  await expect(search).toHaveValue('')
   await search.fill('сДЕлкИ')
-  await expect(page.getByRole('row', { name: /Продажа/ })).toHaveCount(0)
-  await page.getByRole('row', { name: /Сделка/ }).click()
-  await expect(page.getByRole('cell', { name: 'Сделка' })).toBeVisible()
-  await page.getByTestId('work-area').getByRole('button', { name: 'Translations', exact: true }).click()
-  await expect(search).toHaveValue('сДЕлкИ')
+  await expect(page.getByRole('button', { name: /Sale.label ·/ })).toHaveCount(0)
+  await page.getByRole('button', { name: /Deal.pluralLabel · Сделки/ }).click()
+  const title = page.getByRole('textbox', { name: 'label', exact: true })
+  await expect(title).toHaveValue('Сделка')
+  await expect(title).not.toBeEditable()
+  await expect(page.getByRole('button', { name: /^(Save|Cancel|Reset ·)/ })).toHaveCount(0)
   await open('Catalogs')
   await expect(search).toHaveValue('repeat')
   await expect(page.getByRole('button', { name: /Create list|Add view/ })).toHaveCount(0)
   await open('Translations')
-  await page.getByRole('row', { name: /Сделка/ }).click()
-  await expect(page.getByRole('cell', { name: 'Сделка' })).toBeVisible()
-  // A remembered selection cannot reopen an object removed from the translation projection.
+  await expect(title).toHaveValue('Сделка')
+  // A removed object cannot be reopened through search after a refresh.
   deal.properties = []
   await page.reload()
-  await expect(page.getByRole('row', { name: /Продажа/ })).toBeVisible()
-  await expect(page.getByRole('row', { name: /Deal/ })).toHaveCount(0)
+  await expect(title).toHaveValue('Продажа')
+  await search.fill('Deal.label')
+  await expect(page.getByRole('button', { name: /Deal.label ·/ })).toHaveCount(0)
 })
 
 test('archived field search stays with its object and restoration preserves the definition', async ({ page }) => {

@@ -1,4 +1,4 @@
-import { interfaceMessages } from '../i18n'
+import { factoryMessages, interfaceMessages } from '../i18n'
 import { factoryCaptions, factoryOptionKey, isAuditField, presenceKeys } from './schema'
 import { validateCatalog } from '../message-ref'
 import { fieldCaption, objectValue, setting, withFieldTranslation, withTranslation, type Manager, type Settings } from './builder-model'
@@ -10,7 +10,6 @@ export type Row = {
 }
 
 type Messages = Record<string, string>
-const files = import.meta.glob<Messages>('../../resources/i18n/{en,ru}/*.json', { eager: true, import: 'default' })
 
 export function inventory(data: Manager, locale: string) {
   const rows: Row[] = []
@@ -66,28 +65,21 @@ export function inventory(data: Manager, locale: string) {
     types.set('fields.' + key, { section: key, key: 'example' })
     types.set('fields.about_' + key, { section: key, key: 'description' })
   }
-  const factory: Messages = {}
+  const language = locale === 'ru' ? 'ru' : 'en'
+  const factory = factoryMessages[language]
+  const ui = interfaceMessages[language]
   const overrides = data.messageOverrides?.[locale] ?? {}
-  function catalog(entries: Messages, category: Category, prefix = '') {
-    for (const [name, text] of Object.entries(entries)) {
-      const id = prefix + name
-      const parts = id.split('.')
-      const key = parts.pop()!
-      factory[id] = text
-      const row = { id, section: parts.join('.') || category, category, key, factory: text, value: overrides[id] ?? text }
-      const targets = aliases.get(id)
-      if (targets) for (const target of targets) rows.push({ ...row, ...target, category: 'objects' })
-      else {
-        const type = types.get(id)
-        rows.push(type ? { ...row, ...type, category: 'components' } : row)
-      }
+  for (const [id, text] of Object.entries(factory)) {
+    const category: Category = Object.hasOwn(ui, id) ? 'interface' : 'components'
+    const parts = id.split('.')
+    const key = parts.pop()!
+    const row = { id, section: parts.join('.') || category, category, key, factory: text, value: overrides[id] ?? text }
+    const targets = aliases.get(id)
+    if (targets) for (const target of targets) rows.push({ ...row, ...target, category: 'objects' })
+    else {
+      const type = types.get(id)
+      rows.push(type ? { ...row, ...type, category: 'components' } : row)
     }
-  }
-  const ui = interfaceMessages[locale === 'ru' ? 'ru' : 'en']
-  catalog(ui, 'interface')
-  for (const [path, entries] of Object.entries(files)) {
-    if (!path.includes('/' + locale + '/') || Object.keys(entries).every(key => Object.hasOwn(ui, key))) continue
-    catalog(entries, 'components', path.split('/').at(-1)!.slice(0, -4))
   }
   return { rows, factory, objects, overrides, revision: data.revision, locale }
 }
