@@ -121,6 +121,14 @@ func testCatalogRoundTrip(t *testing.T, server recordTestServer) {
 	if missing.Digest != "" || len(missing.Conflicts) != 1 || missing.Conflicts[0] != (transfer.Conflict{Object: keys[0], Path: "/relations/orders", Code: "missing_object"}) {
 		t.Fatal("missing link", missing)
 	}
+	var malformed struct{ Issues []records.FieldError }
+	invalid := request{"format": pack.Format, "version": pack.Version, "records": pack.Records, "objects": request{
+		"TransferWrong": json.RawMessage(`{"fields":{"qty":{"type":"integer","settings":{"unsupported":"secret"}}}}`),
+	}}
+	web.call("POST", route+"preview", request{"package": invalid}, 400, &malformed)
+	if len(malformed.Issues) == 0 || malformed.Issues[0].Object != "TransferWrong" || malformed.Issues[0].Path == "" {
+		t.Fatal("missing setting diagnostic", malformed)
+	}
 	var initial transfer.NativeReview
 	web.call("POST", route+"preview", request{"package": pack}, 200, &initial)
 	if len(initial.Digest) != 64 || !reflect.DeepEqual(initial.Objects, keys) || !reflect.DeepEqual(initial.Catalogs, []string{id}) {

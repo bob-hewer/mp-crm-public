@@ -292,3 +292,75 @@ func TestNativeTransferGuards(t *testing.T) {
 		t.Fatal("malformed requests reached repository")
 	}
 }
+
+func TestNativeTransferDiagnostics(t *testing.T) {
+	rt, f := configurationRouter(t)
+	id := metadata.FieldCatalogID("Deal", "rank")
+	prefix := `{"package":{"format":"mpcrm.configuration","version":1,"objects":{"Deal":` + transferObject +
+		`},"records":[],"catalogs":{"` + id + `":{"name":"Rank","options":["normal"],`
+	for _, tc := range []struct{ property, path, code string }{
+		{`"extra":"secret"`, "/extra", "unknown_property"},
+		{`"key":"secret!"`, "/key", "invalid_catalog_key"},
+		{`"names":{"ru":false}`, "/names", "invalid_catalog_names"},
+		{`"names":{"secret":"value"}`, "/names", "invalid_catalog_names"},
+	} {
+		for _, op := range []string{"preview", "apply"} {
+			body := prefix + tc.property + "}}}"
+			if op == "apply" {
+				body += `,"digest":"` + previousRevision + `"`
+			}
+			w := configurationRequest(rt, op, body+"}")
+			var got struct{ Issues []records.FieldError }
+			if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Issues) != 1 ||
+				got.Issues[0].Path != "/catalogs/"+id+tc.path || got.Issues[0].Code != tc.code || strings.Contains(w.Body.String(), "secret") {
+				t.Fatalf("%s: expected safe %s diagnostic, got %d %s", op, tc.code, w.Code, w.Body.String())
+			}
+		}
+	}
+	if f.writes+f.inspections != 0 {
+		t.Fatal("invalid package reached repository")
+	}
+}
+
+func TestNativeTransferObjectDiagnostics(t *testing.T) {
+	rt, f := configurationRouter(t)
+	preview := func(object, selection string) transfer.NativeReview {
+		t.Helper()
+		body := `{"package":{"format":"mpcrm.configuration","version":1,"objects":{"Deal":` + object + `},"records":[]}` + selection + "}"
+		w := configurationRequest(rt, "preview", body)
+		var review transfer.NativeReview
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &review) != nil || review.Digest != "" {
+			t.Fatal("expected unresolved preview", w.Code, w.Body.String())
+		}
+		return review
+	}
+	got := preview(`{"fields":{"qty":{"type":"date"}}}`, `,"keepExisting":["Deal"]`)
+	if len(got.Conflicts) != 1 || got.Conflicts[0] != (transfer.Conflict{Object: "Deal", Path: "/fields/qty", Code: "incompatible_definition"}) {
+		t.Fatal("incompatible field", got)
+	}
+	if f.writes+f.inspections != 0 {
+		t.Fatal("incompatible configuration reached repository")
+	}
+}
+
+func TestNativePackageSelectionIssues(t *testing.T) {
+	rt, f := configurationRouter(t)
+	for _, tc := range []struct{ object, selection, path, code string }{
+		{`{"extra":"secret"}`, "", "/extra", "unknown_property"},
+		{transferObject, `,"keepExisting":["Missing"]`, "/keepExisting", "incompatible_mapping"},
+		{transferObject, `,"decisions":{"` + transferRecord + `":"secret"}`, "/decisions", "incompatible_mapping"},
+		{transferObject, `,"objects":["Missing"]`, "/objects", "incompatible_mapping"},
+		{transferObject, `,"replacements":{"` + transferRecord + `":"` + transferRecord + `"}`, "/replacements", "incompatible_mapping"},
+	} {
+		body := `{"package":{"format":"mpcrm.configuration","version":1,"objects":{"Deal":` + tc.object + `},"records":[]}` + tc.selection + "}"
+		w := configurationRequest(rt, "preview", body)
+		var got struct{ Issues []records.FieldError }
+		if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Issues) != 1 ||
+			got.Issues[0].Path != tc.path || got.Issues[0].Code != tc.code || strings.Contains(w.Body.String(), "secret") {
+			t.Fatal("expected addressed package issue", w.Code, w.Body.String())
+		}
+	}
+	if f.writes+f.inspections != 0 {
+		t.Fatal("invalid selection reached repository")
+	}
+}

@@ -9,6 +9,7 @@ import { SettingsDialog } from '../ui/SettingsDialog'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import type { RelationRecord } from '../ui/RelationControl'
 import { Alert } from '../ui/feedback/Feedback'
+import { describeIssue, feedbackLabels } from '../ui/feedback/messages'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { Backup } from './Backup'
 import { useBuilderLabels } from './BuilderFields'
@@ -57,7 +58,7 @@ async function readPackage(entries: File[]): Promise<{ archive: File; pack?: nev
 }
 
 function TransferError({ dark, error }: { dark: boolean; error: Error }) {
-  const { b, problem } = useBuilderLabels(dark)
+  const { b, i18n, problem } = useBuilderLabels(dark)
   let title = problem(error)
   if (error instanceof UnsupportedFile) title = b('unsupportedFile')
   if (error instanceof InvalidPackage) title = b('invalidPackage')
@@ -67,8 +68,12 @@ function TransferError({ dark, error }: { dark: boolean; error: Error }) {
     if (error.status === 409) title = b('stalePackage')
     if (error.code === 'invalid_import') title = b('invalidImport')
     if (error.code === 'missing_import_dependency') title = b('missingImport')
-    if (error.issues.length) title += ' · ' + error.issues.map(issue =>
-      [issue.object, issue.id, issue.field, issue.path, issue.code].filter(Boolean).join(' · ')).join(', ')
+    if (error.issues.length) {
+      const labels = feedbackLabels(i18n.locale === 'ru' ? 'ru' : 'en')
+      return <>{error.issues.map((issue, index) =>
+        <Alert key={index} dark={dark} tone="error" dismiss={false} title={describeIssue(issue, labels)}
+          description={[issue.object, issue.id, issue.path || issue.field].filter(Boolean).join(' · ')} />)}</>
+    }
   }
   return <Alert dark={dark} tone="error" title={title} />
 }
@@ -94,7 +99,7 @@ function Summary({ dark, result, catalogs }: { dark: boolean; result: Review; ca
       <p key={key} className="wrap-anywhere">{b('depends')} · {key} → {dependencies.join(', ')}</p>)}
     {result.records > 0 && <p>{b('importCount')} · {result.records}</p>}
     {result.conflicts.map(({ object, code, path }, index) =>
-      <Alert key={index} dark={dark} tone="error" title={[object, path, b('conflict.' + code)].filter(Boolean).join(' · ')} />)}
+      <Alert key={index} dark={dark} tone="error" dismiss={false} title={[object, path, b('conflict.' + code)].filter(Boolean).join(' · ')} />)}
     {!result.conflicts.length && !result.objects.length && !result.catalogs?.length && !result.records &&
       <Alert dark={dark} tone="info" title={b('unchanged')} />}
   </>
