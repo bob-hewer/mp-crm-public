@@ -303,6 +303,8 @@ PostgreSQL batches these checks in the writing transaction. A WIP check locks th
 
 ## Recurrence and reminders
 
+In the [browser schema](../../mp-backend/internal/postgres/record_schema.go), readable Task fields expose the factory choices for `repeat` and `repeatWeekdays`. The underlying catalog settings remain protected.
+
 The schedule anchor is `start`, falling back to `deadline` and then `end`. A reminder or repeat requires an anchor. Use `repeat` of `day`, `week`, `month` or `year`, `repeatEvery` from 1 to 365, and an IANA `repeatZone`. Optionally supply an inclusive `repeatUntil` instant. Weekly rules can specify `repeatWeekdays` using `mon` through `sun`. A monthly rule can pair one weekday with `repeatNth` from 1 to 5 or −1 for the last occurrence. Missing fifth occurrences skip that month.
 
 [Calendar arithmetic](../../mp-backend/internal/core/tasks/repeat.go) retains the original local day and wall clock. A short month clamps the day to its last day. A series starting on January 31 returns to March 31 after February. Overlaps use the earlier instant. Gaps advance by the size of the offset change. The remaining timestamps shift by the same elapsed interval. With `afterCompletion` the next occurrence is calculated from completion and waits until the task has actually completed.

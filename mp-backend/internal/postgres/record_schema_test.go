@@ -560,3 +560,26 @@ func TestTaskTypeWorkloadChoices(t *testing.T) {
 		t.Fatal("unauthorized choices", err)
 	}
 }
+
+func TestTaskRecurrenceChoices(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, want := range map[string][]string{
+		"repeat":         {"day", "week", "month", "year"},
+		"repeatWeekdays": {"mon", "tue", "wed", "thu", "fri", "sat", "sun"},
+	} {
+		tx := &recordTx{recordModel: newRecordModel(c), decisions: map[string]metadata.RecordAccess{"Task": {Admin: true}}}
+		attrs := tx.editorFields["Task"][field]
+		out, err := tx.describeRecordField("Task", field, attrs, true)
+		var options []string
+		if err != nil || json.Unmarshal(out.Settings["options"], &options) != nil || !slices.Equal(options, want) {
+			t.Errorf("Task.%s: choices=%s, error=%v", field, out.Settings["options"], err)
+		}
+		delete(tx.decisions, "Task")
+		if out, err := tx.describeRecordField("Task", field, attrs, false); err != nil || out.Settings["options"] != nil {
+			t.Fatal("unauthorized choices", err)
+		}
+	}
+}
