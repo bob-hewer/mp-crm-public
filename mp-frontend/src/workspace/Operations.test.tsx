@@ -626,6 +626,7 @@ it('keeps a single safe explanation after a failed write, without copying submit
     return <DiagnosticHistory dark={false} />
   }
   const event = { eventId: id, code: 'invalid_record', truncated: true, additional: 2, reasons: [
+    { code: 'max_length', row: 4, target: { scope: 'record', path: ['privateField'] }, message: { key: 'max_length', params: { maxLength: 8765 } } },
     { code: 'required', row: 3, target: { scope: 'record', path: ['privateField'] }, message: { key: 'required', params: { value: 'sensitive' } } },
   ] }
   const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
@@ -637,6 +638,7 @@ it('keeps a single safe explanation after a failed write, without copying submit
   expect(details).toContain(id)
   expect(details).toContain('required')
   expect(details).toContain('3')
-  expect(details).not.toMatch(/privateField|sensitive/)
+  expect(details).not.toMatch(/privateField|sensitive|8765/)
+  expect(screen.getByText(/Shorten the text/)).toBeVisible()
   writeText.mockRestore()
 })

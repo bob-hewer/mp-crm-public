@@ -47,7 +47,7 @@ func sheetSchemas() map[string]obj {
 	return map[string]obj{
 		"SheetPreviewOptions": options(false), "SheetApplyOptions": options(true),
 		"SheetPreviewForm": form("SheetPreviewOptions"), "SheetApplyForm": form("SheetApplyOptions"),
-		"SheetPreview": object(obj{"columns": array(column, 512), "headers": array(text, 512), "sample": array(array(text, 512), 5), "rows": count, "invalidRows": count, "matches": matches, "errors": array(issue, 20), "newFields": array(text, 512), "digest": digest}, "columns", "headers", "sample", "rows", "invalidRows", "matches", "errors"),
+		"SheetPreview": object(obj{"diagnostic": ref("DiagnosticEvent"), "columns": array(column, 512), "headers": array(text, 512), "sample": array(array(text, 512), 5), "rows": count, "invalidRows": count, "matches": matches, "errors": array(issue, 20), "newFields": array(text, 512), "digest": digest}, "columns", "headers", "sample", "rows", "invalidRows", "matches", "errors"),
 		"SheetExport":  export,
 	}
 }

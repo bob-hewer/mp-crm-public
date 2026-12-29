@@ -2555,6 +2555,30 @@ test('gallery keeps all 18 tiles the same size across six and four columns when 
   expect(await measure(6)).toEqual(initial)
 })
 
+test('CSV validation shows retained reasons with their sheet positions and omitted count', async ({ page }) => {
+  const preview = { headers: ['Subject'], sample: [['Trial']], rows: 21, invalidRows: 0, errors: [],
+    matches: { matched: 0, missing: 0, ambiguous: 0 }, columns: [{ column: 0, suggestedType: 'short_text' }] }
+  const errors = Array.from({ length: 20 }, (_, i) => ({ row: i + 2, field: 'name', code: 'required' }))
+  const diagnostic = { eventId: id, code: 'invalid_sheet', truncated: true, additional: 1,
+    reasons: errors.map(({ row, code }) => ({ row, code, target: { scope: 'record', path: ['name'] }, message: { key: code } })) }
+  let read = false
+  await page.route('**/api/web/jobs/imports/preview', route => {
+    const json = read ? { ...preview, invalidRows: 21, errors, diagnostic } : preview
+    read = true
+    return route.fulfill({ json })
+  })
+  await page.goto('/crm/Order')
+  await page.locator('[data-shell=views]').getByRole('button', { name: 'Import', exact: true }).click()
+  const modal = page.getByRole('dialog')
+  await modal.getByLabel('Worksheet').setInputFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from('Subject\nTrial') })
+  await modal.getByRole('button', { name: 'Read columns' }).click()
+  await modal.getByRole('button', { name: 'Validate rows' }).click()
+  await expect(modal.getByText('Some reasons were omitted · +1')).toBeVisible()
+  await expect(modal.getByText('Row 21 · Subject')).toBeVisible()
+  await expect(modal.getByRole('button', { name: 'Copy safe details' })).toBeVisible()
+  await expect(modal.getByRole('button', { name: 'Start import' })).toHaveCount(0)
+})
+
 for (const locale of ['en', 'ru']) test('CSV import offers Windows-1251 only in legacy mode and reviews the new format before applying · ' + locale, async ({ page, iam }) => {
   iam.preferences = { locale }
   const ru = locale === 'ru'

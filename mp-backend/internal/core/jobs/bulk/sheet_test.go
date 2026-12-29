@@ -2,7 +2,9 @@ package bulk
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
@@ -11,7 +13,9 @@ import (
 
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/text/encoding/charmap"
+	"mpcrm/internal/core/diagnostics"
 	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/records"
 )
 
 func readSheetFixture(t *testing.T, data []byte, opts SheetInput) ([][]string, error) {
@@ -128,5 +132,38 @@ func TestSheetExcelRequiresFormulaResult(t *testing.T) {
 	}
 	if rows, err := readSheetFixture(t, data.Bytes(), SheetInput{Format: "xlsx", Legacy: true}); !errors.Is(err, jobs.ErrInvalid) {
 		t.Fatal("lost formula", rows, err)
+	}
+}
+
+func TestSheetPreviewCountsOmittedReasonsAcrossPages(t *testing.T) {
+	report := SheetPreview{}
+	plan := sheetPlan{
+		input:   SheetInput{Object: "Album"},
+		preview: &report,
+		schema:  records.RecordSchema{Fields: map[string]records.FieldDescription{"title": {}}},
+		check: func(_ context.Context, rows []map[string]any) ([]error, error) {
+			issues := make([]error, len(rows))
+			for i := range issues {
+				issues[i] = errors.Join(&records.FieldError{Field: "title", Code: "required"}, &records.FieldError{Field: "title", Code: "invalid_value"})
+			}
+			return issues, nil
+		},
+	}
+	for _, count := range []int{9, 3} {
+		if err := plan.page(t.Context(), make([][]string, count)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct{ Diagnostic diagnostics.Event }
+	if err = json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	d := decoded.Diagnostic
+	if report.InvalidRows != 12 || len(report.Errors) != 20 || d.EventID == "" || !d.Truncated || d.Additional != 4 || len(d.Reasons) != 20 || d.Reasons[19].Row != 11 || d.Reasons[19].Target.ObjectKey != "Album" {
+		t.Fatalf("rows=%d errors=%d event=%+v", report.InvalidRows, len(report.Errors), d)
 	}
 }
