@@ -274,6 +274,14 @@ func TestNativeTransferGuards(t *testing.T) {
 			t.Fatal("invalid preview", invalid, w.Code)
 		}
 	}
+	id := metadata.FieldCatalogID("Deal", "rank")
+	for _, property := range []string{`"extra":true`, `"key":42`, `"names":"Rank"`, `"names":{"en":false}`} {
+		body := `{"package":{"format":"mpcrm.configuration","version":1,"objects":{"Deal":` + transferObject +
+			`},"records":[],"catalogs":{"` + id + `":{"name":"Rank","options":["normal"],` + property + `}}}}`
+		if w := configurationRequest(rt, "preview", body); w.Code != 400 {
+			t.Fatal("invalid catalog property", property, w.Code)
+		}
+	}
 	if w := configurationRequest(rt, "export", strings.Repeat(" ", 1<<20)+"{}"); w.Code != 413 {
 		t.Fatal("oversized selection", w.Code)
 	}
