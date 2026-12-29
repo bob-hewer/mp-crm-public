@@ -198,8 +198,29 @@ func nativePackage(value any) (pack transfer.Package, ok bool) {
 		pack.Catalogs = make(map[string]json.RawMessage, len(catalogs))
 		for id, entry := range catalogs {
 			catalog, ok := entry.(map[string]any)
-			if !ok || !metadata.ValidCatalogID(id) || len(catalog) != 2 || catalog["name"] == nil || catalog["options"] == nil {
+			if !ok || !metadata.ValidCatalogID(id) || catalog["name"] == nil || catalog["options"] == nil {
 				return pack, false
+			}
+			for property, value := range catalog {
+				switch property {
+				case "name", "options":
+				case "key":
+					if _, ok := value.(string); !ok {
+						return pack, false
+					}
+				case "names":
+					names, ok := value.(map[string]any)
+					if !ok {
+						return pack, false
+					}
+					for _, name := range names {
+						if _, ok := name.(string); !ok {
+							return pack, false
+						}
+					}
+				default:
+					return pack, false
+				}
 			}
 			data, err := json.Marshal(catalog)
 			if err != nil {

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -49,7 +50,13 @@ func (f *configurationFixture) ImportPeers(context.Context, iam.Principal, strin
 
 func (f *configurationFixture) ExportSelection(_ context.Context, p iam.Principal, base string, ids map[string][]string) (map[string][]records.Row, error) {
 	f.exports++
-	if p.SubjectID != "account" || base != f.catalog.Digest() || len(ids["Deal"]) != 1 || ids["Deal"][0] != transferRecord {
+	if p.SubjectID != "account" || base != f.catalog.Digest() {
+		return nil, records.ErrInvalid
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids["Deal"]) != 1 || ids["Deal"][0] != transferRecord {
 		return nil, records.ErrInvalid
 	}
 	return map[string][]records.Row{"Deal": {{ID: transferRecord, Values: map[string]any{"name": "Sample", "qty": json.Number("9007199254740993")}}}}, nil
@@ -125,6 +132,51 @@ func TestNativePrioritySource(t *testing.T) {
 			!strings.Contains(string(pack.Objects["Deal"]), `"priorityField":"rank"`) || (pack.Catalogs[id] != nil) != customize {
 			t.Fatal("unexpected priority source", w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestNativeCatalogRoundTrip(t *testing.T) {
+	const object = "definition/objects/Deal.json"
+	id := metadata.FieldCatalogID("Deal", "rank")
+	path := metadata.CatalogDirectory + "/" + id + ".json"
+	doc := []byte(`{"fields":{"rank":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + id + `"}}}}}`)
+	for _, tc := range []struct{ name, key, ru string }{
+		{"legacy", "", ""},
+		{"key", "dealRank", ""},
+		{"names", "", "Ранг"},
+		{"both", "dealRank", "Ранг"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, f := configurationRouter(t)
+			list := metadata.OptionCatalog{Name: "Rank", Key: tc.key, Options: json.RawMessage(`["normal","later"]`)}
+			if tc.ru != "" {
+				list.Names = map[string]string{"ru": tc.ru, "en": "Rank"}
+			}
+			data, err := json.Marshal(list)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := metadata.Load(resources.Factory(), fstest.MapFS{object: {Data: doc}, path: {Data: data}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.catalog = c.WithSourceFiles(map[string][]byte{object: doc, path: data})
+			export := configurationRequest(rt, "export", `{"objects":["Deal"]}`)
+			var pack transfer.Package
+			var got metadata.OptionCatalog
+			if export.Code != 200 || json.Unmarshal(export.Body.Bytes(), &pack) != nil || json.Unmarshal(pack.Catalogs[id], &got) != nil ||
+				got.Key != tc.key || !maps.Equal(got.Names, list.Names) {
+				t.Fatal("catalog export", export.Code, export.Body.String())
+			}
+			for _, selection := range []string{"", `,"keepExisting":["Deal"]`} {
+				preview := configurationRequest(rt, "preview", `{"package":`+export.Body.String()+selection+"}")
+				var review transfer.NativeReview
+				if preview.Code != 200 || json.Unmarshal(preview.Body.Bytes(), &review) != nil || len(review.Conflicts) != 0 ||
+					len(review.Objects)+len(review.Catalogs)+review.Records != 0 || f.writes != 0 {
+					t.Fatal("expected unchanged preview", preview.Code, preview.Body.String())
+				}
+			}
+		})
 	}
 }
 
