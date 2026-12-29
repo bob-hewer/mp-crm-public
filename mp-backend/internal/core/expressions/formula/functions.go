@@ -179,7 +179,7 @@ func signatureFor(name string, count int) (Function, error) {
 			continue
 		}
 		args := fn.Arguments
-		if count > len(args) && !args[len(args)-1].Variadic {
+		if count > len(args) && (len(args) == 0 || !args[len(args)-1].Variadic) {
 			break
 		}
 		if count < len(args) && args[count].Required {

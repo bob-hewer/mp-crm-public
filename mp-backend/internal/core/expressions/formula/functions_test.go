@@ -96,3 +96,11 @@ func TestFunctionHintsMatchValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidClockArity(t *testing.T) {
+	for _, source := range []string{"NOW(1)", "TODAY(1)"} {
+		if _, err := Compile(source, nil); err == nil {
+			t.Fatalf("%s accepted an argument", source)
+		}
+	}
+}

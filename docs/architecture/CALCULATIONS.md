@@ -112,6 +112,10 @@ During [whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration), the
 
 A missing link postpones the first capture. A complete path with a null source value captures null. The private JSONB state holds the ordered IDs of the path, including any intermediate record. Replacing either link changes the identity sequence. Saving an unrelated field or resubmitting the same link preserves the copy. Clearing and later restoring a link triggers a new capture in the relation-change mode. A single atomic save observes only the final graph.
 
+### Date differences
+
+DATE_DIFF compares UTC instants. Go compares whole Unix seconds and the remaining fraction independently so long intervals cannot saturate a time.Duration. PostgreSQL rounds the absolute numeric epoch of the interval before conversion to bigint. Arithmetic in a filter promotes an integer function result to numeric in the same way as an integer field. NOW and TODAY take no arguments.
+
 ### Ordered collections
 
 The [record graph](../../mp-backend/internal/postgres/relation_order.go) assigns positions under the same transaction and version checks as membership edits. A foreign key has a position for its inverse. An edge has independent source and target positions. A NULL rank keeps pre-upgrade rows before appended rows, ordered by object type and UUID. Projection version 4 adds these nullable columns and rebuilds stored results. Trash retains physical slots. An explicit replacement permutes the active slots after access checks. A stale or unauthorized edit fails atomically. The editor uses a complete replacement only for a changed order with a known baseline and continues to submit membership deltas for ordinary additions and removals.
