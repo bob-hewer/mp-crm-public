@@ -38,7 +38,7 @@ it('does not notify the provider again for equivalent theme responses', () => {
   applyTranslations(i18n, { en: { 'auth.login': 'Account' } })
   let changes = 0
   const stop = i18n.on('change', () => { changes++ })
-  applyTranslations(i18n, { en: { 'auth.login': 'Account' } })
+  applyTranslations(new Proxy(i18n, {}), { en: { 'auth.login': 'Account' } })
   stop()
   applyTranslations(i18n, undefined)
   expect(changes).toBe(0)

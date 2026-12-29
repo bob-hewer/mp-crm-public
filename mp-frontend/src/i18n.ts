@@ -60,7 +60,10 @@ function allMessages(locale: keyof typeof interfaceMessages) {
 }
 
 export const factoryMessages = { en: allMessages('en'), ru: allMessages('ru') }
-const installations = new WeakMap<I18n, Overrides>()
+// Lingui React supplies a fresh proxy on every change notification.
+// Store the catalog on its underlying instance so subsequent proxies share it.
+const installation = Symbol('installation')
+type Localized = I18n & { [installation]?: Overrides }
 let installed: Overrides | undefined
 
 function published(locale: string, overrides: Overrides | undefined, key: string, values?: Values) {
@@ -78,7 +81,7 @@ function published(locale: string, overrides: Overrides | undefined, key: string
 class InterfaceI18n extends I18n {
   override _(message: MessageId | MessageDescriptor, values?: Values, options?: MessageOptions) {
     const descriptor = typeof message !== 'string'
-    const result = published(this.locale, installations.get(this), descriptor ? message.id : message,
+    const result = published(this.locale, (this as Localized)[installation], descriptor ? message.id : message,
       descriptor ? message.values : values)
     return result ?? (descriptor ? super._(message) : super._(message, values, options))
   }
@@ -95,12 +98,12 @@ export function translatedOverride(locale: string, key: string) {
   return published(locale, installed, key)
 }
 
-export function applyTranslations(i18n: I18n, overrides?: Overrides) {
-  const previous = installations.get(i18n)
+export function applyTranslations(i18n: Localized, overrides?: Overrides) {
+  const previous = i18n[installation]
   if (previous === overrides || JSON.stringify(previous) === JSON.stringify(overrides)) return
   installed = overrides
-  if (overrides) installations.set(i18n, overrides)
-  else installations.delete(i18n)
+  if (overrides) i18n[installation] = overrides
+  else delete i18n[installation]
   // Notify subscribers once after the entire installation catalog changes.
   i18n.load(i18n.locale, {})
 }
