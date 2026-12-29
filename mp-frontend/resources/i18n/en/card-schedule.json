@@ -49,5 +49,13 @@
   "needDeadline": "Set a deadline.",
   "needAnchor": "Set a date or deadline to repeat this task.",
   "earlyDeadline": "The deadline cannot precede the end of the task.",
-  "offsetLimit": "Enter an offset between 0 and 30 days."
+  "offsetLimit": "Enter an offset between 0 and 30 days.",
+  "repeatZone": "Time zone",
+  "repeatNth": "Weekday occurrence",
+  "invalidNth": "Use 1–5 or −1 for the last occurrence and choose one weekday.",
+  "reminderMinutes": "Reminder in minutes",
+  "reminderHelp": "Before the start, or the deadline if there is no start, or the end if neither is set.",
+  "invalidMinutes": "Enter a value between 0 and 525600.",
+  "invalidZone": "Enter a valid IANA time zone, for example Europe/Berlin.",
+  "needTimerDate": "Choose a date or deadline."
 }

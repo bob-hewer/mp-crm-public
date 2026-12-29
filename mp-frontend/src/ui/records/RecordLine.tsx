@@ -65,48 +65,18 @@ export function RecordLine({ layout, title, reference, icon, branch, detail, sta
   )
   const checkbox = lineCheck(selection)
   if (workspace) {
-    const belowChecks = layout === 'twoLines' && branch && completion && !icon
-    const second = layout === 'twoLines' && (branch || detail || tags)
-    const twoRows = second || bottomRight?.some(Boolean)
-    // Stored pairs count from the right, behind the optional trailing badge.
-    const pairs = [1, 0].filter(i => i < Math.max(topRight?.length ?? 0, bottomRight?.length ?? 0))
     return <div className="@container/line min-w-0 flex-1">
-      <div className="flex flex-col gap-2 @min-[640px]/line:flex-row @min-[640px]/line:items-center @min-[640px]/line:gap-[13px]">
-        {/* Indent inside the first column so depth, controls and images never resize its neighbours. */}
-        <div className="min-w-0 @min-[640px]/line:flex-[1.5]">
-          <div className="flex min-w-0 items-center gap-[13px] ps-[min(30%,calc(var(--depth,0)*var(--tree-indent,0px)))]">
-            {belowChecks ? <div className="flex shrink-0 gap-[13px] self-start">
-              {checkbox}{lineCheck(completion)}
-            </div> : <>{checkbox}{lineCheck(completion)}</>}
-            {icon}
-            <div className="min-w-0 flex-1">
-              <div className="flex min-h-control-xs items-center gap-2">
-                {layout === 'singleLine' && branch}
-                {name}
-                {status && <span className="inline-flex max-w-2/5 shrink-0">{status}</span>}
-              </div>
-              {twoRows && <div className={`mt-px min-h-control-2xs items-center gap-1.5 text-muted
-                [&_.tag-frame]:max-h-control-2xs ${second ? 'flex' : 'hidden @min-[640px]/line:flex'}`}>
-                {/* Start the disclosure under the completion glyph without widening the checkbox column. */}
-                {belowChecks ? <span className="inline-flex ms-[calc(-13px-(var(--spacing-control-md)+var(--spacing-icon-sm))/2)]">{branch}</span> : branch}
-                {detail}{tags}
-              </div>}
-              {notice && <span className="block truncate text-xs font-semibold">{notice}</span>}
-            </div>
-          </div>
-        </div>
-        {!!pairs.length && <div className="grid min-w-0 gap-y-1 @min-[640px]/line:contents">
-          {pairs.map(i => <div key={i} className={`grid min-w-0 flex-1 items-center gap-x-[13px] gap-y-px
-            ${!topRight?.[i] && !bottomRight?.[i] ? 'hidden @min-[640px]/line:grid' : ''}
-            @min-[300px]/line:grid-cols-2 @min-[640px]/line:grid-cols-1
-            ${twoRows ? '@min-[640px]/line:grid-rows-[var(--spacing-control-xs)_var(--spacing-control-2xs)]' : ''}`}>
-            {topRight?.[i] || <span aria-hidden className="hidden @min-[640px]/line:block" />}
-            {bottomRight?.[i]}
-          </div>)}
-        </div>}
-        {endBadge !== undefined && <span className="inline-flex max-w-full self-start empty:hidden
-          @min-[640px]/line:w-1/8 @min-[640px]/line:justify-end @min-[640px]/line:self-center @min-[640px]/line:empty:inline-flex">{endBadge}</span>}
+      <div className="flex min-w-0 items-center gap-1.5 @sm/line:gap-[13px]">
+        {checkbox}{lineCheck(completion)}
+        {name}
+        {date && <div className="ms-auto min-w-0 max-w-2/5 shrink-0 @md/line:max-w-1/2">{date}</div>}
       </div>
+      {(branch || tags || status) && <div className="mt-px flex min-w-0 items-center gap-1.5 text-muted">
+        {branch}
+        {tags}
+        {status && <div className="ms-auto min-w-0 max-w-2/5 shrink-0">{status}</div>}
+      </div>}
+      {notice && <span className="block truncate text-xs font-semibold">{notice}</span>}
     </div>
   }
   const fixedFields = reference !== undefined || detail !== undefined || person !== undefined || date !== undefined || amount !== undefined

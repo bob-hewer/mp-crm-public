@@ -25,7 +25,19 @@ type Repeat = {
 
 // Whole-day ranges include both dates. Timed ranges use elapsed seconds in
 // the account zone. Standalone previews default to the browser's zone.
+export type TaskRecurrence = {
+  unit: string
+  every: string
+  zone: string
+  weekdays: string[]
+  nth: string
+  until: string
+  afterCompletion: boolean
+}
+
 export type ScheduleValue = {
+  recurrence?: TaskRecurrence
+  reminderMinutes?: string
   timeZone?: string
   // Independent controls keep a missing or protected endpoint distinct from
   // a complete range. A date-only deadline is a calendar day in its own right.
@@ -163,6 +175,35 @@ export function reminderIssue(reminder: Reminder, value: ScheduleDraft) {
   return value.range ? undefined : 'needDate'
 }
 
+function timerIssues(value: ScheduleDraft) {
+  const { recurrence: rule, reminderMinutes } = value
+  const enabled = rule?.unit
+  const anchor = value.range || value.endpoints?.start || value.deadline || value.endpoints?.end
+  const hasReminder = reminderMinutes !== undefined && reminderMinutes !== ''
+  const invalidNumber = (text: string, min: number, max: number) =>
+    checkInput({ type: 'integer', settings: { required: true, min, max } }, text).status !== 'ok'
+  function zoneIssue(zone: string) {
+    try {
+      if (!zone.startsWith('+') && !zone.startsWith('-') && zone !== 'Local') {
+        Temporal.Now.zonedDateTimeISO(zone)
+        return
+      }
+    } catch {
+      // A partial zone is expected while the user types an IANA name.
+    }
+    return 'invalidZone' as const
+  }
+  return {
+    timerDate: (enabled || hasReminder) && !anchor ? 'needTimerDate' : undefined,
+    reminder: hasReminder && invalidNumber(reminderMinutes, 0, 525600) ? 'invalidMinutes' : undefined,
+    zone: enabled ? zoneIssue(rule.zone) : undefined,
+    every: enabled && invalidNumber(rule.every, 1, 365) ? 'invalidRepeat' : undefined,
+    nth: rule?.unit === 'month' && (rule.weekdays.length || rule.nth) &&
+      (rule.weekdays.length !== 1 || !/^(?:-1|[1-5])$/.test(rule.nth)) ? 'invalidNth' : undefined,
+    seriesEnd: enabled ? temporalIssue('date', rule.until) : undefined,
+  } as const
+}
+
 export function scheduleIssues(value: ScheduleDraft) {
   const interval = elapsed(value)
   const { seconds, issue } = readDuration(value)
@@ -187,7 +228,7 @@ export function scheduleIssues(value: ScheduleDraft) {
   const repeatInterval = custom && checkInput({ type: 'integer', settings: { required: true, min: 1, max: 365 } }, repeat.interval).status !== 'ok'
     ? 'invalidRepeat' : undefined
   const until = custom ? temporalIssue('date', repeat.until) : undefined
-  return { dates, time, duration, repeatDate, repeatInterval, until, deadline: deadlineIssue } as const
+  return { ...timerIssues(value), dates, time, duration, repeatDate, repeatInterval, until, deadline: deadlineIssue } as const
 }
 
 export function readSchedule(draft: ScheduleDraft): ScheduleValue | undefined {

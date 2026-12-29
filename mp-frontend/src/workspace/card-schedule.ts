@@ -2,7 +2,7 @@ import { Temporal } from 'temporal-polyfill'
 import type { RecordProjection, RecordValues } from '../records'
 import { rangeSeparator } from '../ui/calendar-values'
 import { emptySchedule, localInstant, type ScheduleValue } from '../ui/card/schedule'
-import { fieldVisible, type ScheduleParts, type Schema } from './schema'
+import { fieldVisible, options, type ScheduleParts, type Schema } from './schema'
 
 type Role = keyof ScheduleParts
 export type ScheduleSource = { schema: Schema; row: RecordProjection; draft: boolean; grants: string[] }
@@ -16,13 +16,84 @@ function access(source: ScheduleSource, key: string, allowed: readonly string[])
   const { row, schema, draft, grants } = source
   const field = schema.fields[key]
   const state = row.ruleStates?.[key]
-  if (!field || field.multiple || !allowed.includes(field.type) ||
+  if (!field || field.multiple && field.type !== 'multi_enum' || !allowed.includes(field.type) ||
     !field.attributes.some(attribute => attribute.role === 'value' && attribute.key === key) ||
     (!draft && !Object.hasOwn(row.values, key)) || state?.visible === false ||
     !fieldVisible(field, draft ? 'create' : 'compact')) return
   const writable = state?.editable !== false && (draft ? field.create :
     field.update && fieldVisible(field, 'inlineEditable') && grants.includes('update'))
   return { key, writable, date: field.type === 'date', value: row.values[key] }
+}
+
+export const taskTimerFields = ['repeat', 'repeatZone', 'repeatEvery', 'repeatWeekdays', 'repeatNth', 'repeatUntil', 'afterCompletion', 'reminderMinutes']
+
+function taskTimers(source: ScheduleSource, value: ScheduleValue, zone: string) {
+  const visible = new Set<string>()
+  const editable = (name: string, type: string) => {
+    if (source.schema.object !== 'Task') return false
+    const part = access(source, name, [type])
+    if (part?.writable) visible.add(name)
+    return !!part?.writable
+  }
+  const choices = (key: string) => {
+    const allowed = source.row.ruleStates?.[key]?.optionKeys
+    return options(source.schema.fields[key]).filter(item => item.active && (!allowed || allowed.includes(item.key))).map(item => item.key)
+  }
+  const raw = source.row.values
+  const reminder = editable('reminderMinutes', 'integer')
+  if (reminder) value.reminderMinutes = String(raw.reminderMinutes ?? '')
+  const units = editable('repeat', 'enum') && editable('repeatZone', 'short_text') ? choices('repeat') : []
+  const recurrence = units.length ? {
+    units,
+    weekdays: editable('repeatWeekdays', 'multi_enum') ? choices('repeatWeekdays') : [],
+    nth: editable('repeatNth', 'integer'),
+    every: editable('repeatEvery', 'integer'),
+    until: editable('repeatUntil', 'datetime'),
+    afterCompletion: editable('afterCompletion', 'boolean'),
+  } : undefined
+  if (recurrence) {
+    const repeatZone = String(raw.repeatZone || zone)
+    value.recurrence = {
+      unit: String(raw.repeat ?? ''), zone: repeatZone,
+      every: recurrence.every ? String(raw.repeatEvery ?? 1) : '1',
+      weekdays: recurrence.weekdays.length && Array.isArray(raw.repeatWeekdays) ? raw.repeatWeekdays.map(String) : [],
+      nth: recurrence.nth && raw.repeatNth ? String(raw.repeatNth) : '',
+      until: recurrence.until && typeof raw.repeatUntil === 'string'
+        ? Temporal.Instant.from(raw.repeatUntil).toZonedDateTimeISO(repeatZone).toPlainDate().toString() : '',
+      afterCompletion: recurrence.afterCompletion && raw.afterCompletion === true,
+    }
+  } else {
+    visible.delete('repeat')
+    visible.delete('repeatZone')
+  }
+  function changes(next: ScheduleValue) {
+    const patch: RecordValues = {}
+    if (reminder && next.reminderMinutes !== value.reminderMinutes) {
+      patch.reminderMinutes = next.reminderMinutes ? Number(next.reminderMinutes) : null
+    }
+    const rule = next.recurrence
+    const old = value.recurrence
+    if (!rule || !old || !recurrence) return patch
+    if (!rule.unit) {
+      if (old.unit) for (const key of visible) if (key !== 'reminderMinutes' && raw[key] != null) patch[key] = null
+      return patch
+    }
+    if (rule.unit !== old.unit) patch.repeat = rule.unit
+    if (!old.unit || old.zone !== rule.zone) patch.repeatZone = rule.zone
+    if (recurrence.every && (!old.unit || old.every !== rule.every)) patch.repeatEvery = Number(rule.every)
+    if (recurrence.weekdays.length && old.weekdays.join() !== rule.weekdays.join()) {
+      patch.repeatWeekdays = rule.weekdays.length ? rule.weekdays : null
+    }
+    if (recurrence.nth && old.nth !== rule.nth) patch.repeatNth = rule.nth ? Number(rule.nth) : null
+    if (recurrence.afterCompletion && old.afterCompletion !== rule.afterCompletion) patch.afterCompletion = rule.afterCompletion
+    if (recurrence.until && (rule.until !== old.until || rule.until && rule.zone !== old.zone)) {
+      // An inclusive local day ends one database tick before the next midnight, also across DST.
+      patch.repeatUntil = rule.until ? Temporal.PlainDate.from(rule.until).add({ days: 1 }).toZonedDateTime(rule.zone)
+        .subtract({ microseconds: 1 }).toInstant().toString() : null
+    }
+    return patch
+  }
+  return { reminder, recurrence, changes, visible }
 }
 
 // A CRM root keeps independent unbound task dates. For each mapped role,
@@ -72,7 +143,9 @@ export function cardSchedule(source: ScheduleSource, zone: string, owner?: Sched
   const fixedDuration = seconds !== null && !duration?.writable
   const canStart = !!start?.writable && (!milestone || !!end?.writable) && (!fixedDuration || milestone)
   const canEnd = !!end?.writable && !milestone && !fixedDuration
+  const timers = taskTimers(source, value, zone)
   const available = {
+    reminder: timers.reminder, recurrence: timers.recurrence,
     start: canStart, end: canEnd,
     // A task duration must match two real instants. Independent estimates
     // are valid on CRM sources with a start and a duration binding only.
@@ -100,7 +173,7 @@ export function cardSchedule(source: ScheduleSource, zone: string, owner?: Sched
   available.interval = canStart || canEnd || available.allDay || available.duration && !pair
 
   function changes(next: ScheduleValue) {
-    const patch: RecordValues = {}
+    const patch = timers.changes(next)
     function set(item: typeof start, raw: string | number | boolean | null) {
       if (!item?.writable || item.value === raw || item.value == null && raw == null) return
       if (!item.date && typeof raw === 'string' && typeof item.value === 'string' &&
@@ -147,5 +220,5 @@ export function cardSchedule(source: ScheduleSource, zone: string, owner?: Sched
   if (start?.utcDate) display[start.key] = first
   if (end?.utcDate) display[end.key] = last
   if (deadline?.utcDate) display[deadline.key] = value.deadline
-  return { parts, value, display, available, changes }
+  return { parts, value, display, available, changes, timerFields: timers.visible }
 }

@@ -186,3 +186,47 @@ it('adds and removes reminders independently of the repeat rule', async () => {
     reminders: [expect.objectContaining({ preset: '15' })],
   })))
 })
+
+it('lets the first click select one day and the second extend the range', async () => {
+  const user = userEvent.setup()
+  render(<CardSchedule locale="en" dark={false} onChange={vi.fn()}
+    value={{ ...emptySchedule, range, duration: 3600 }} />)
+  await user.click(screen.getByRole('button', { name: 'Dates and reminders' }))
+  const date = await screen.findByRole('textbox', { name: 'Date' })
+  const open = async () => {
+    await user.click(screen.getAllByRole('button', { name: 'Choose date' })[0])
+    await user.click(await screen.findByText('11'))
+  }
+  await open()
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(date).toHaveValue('03/11/2026 – 03/11/2026')
+  await open()
+  await user.click(screen.getByText('18'))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(date).toHaveValue('03/11/2026 – 03/18/2026')
+})
+
+it('supports monthly ordinal recurrence and one reminder on a task deadline', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  render(<CardSchedule locale="en" dark={false} onChange={change}
+    available={{ interval: false, deadline: true, reminder: true, recurrence: {
+      units: ['week', 'month'], weekdays: ['mon', 'wed'], nth: true, every: true, afterCompletion: true, until: true,
+    } }}
+    value={{ ...emptySchedule, deadline: '2026-03-03 10:00', reminderMinutes: '', recurrence: {
+      unit: '', every: '1', zone: 'UTC', weekdays: [], nth: '', until: '', afterCompletion: false,
+    } }} />)
+  await user.click(screen.getByRole('button', { name: 'Dates and reminders' }))
+  await user.click(await screen.findByRole('combobox', { name: 'Repeat' }))
+  expect(screen.queryByRole('option', { name: 'Daily' })).toBeNull()
+  await user.click(screen.getByRole('option', { name: 'Monthly' }))
+  await user.type(screen.getByRole('textbox', { name: 'Weekday occurrence' }), '-1')
+  await user.keyboard('{Enter}')
+  expect(change).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Monday' }))
+  await user.type(screen.getByRole('textbox', { name: 'Reminder in minutes' }), '30')
+  await user.keyboard('{Enter}')
+  expect(change).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    recurrence: expect.objectContaining({ unit: 'month', weekdays: ['mon'], nth: '-1' }), reminderMinutes: '30',
+  }))
+})

@@ -2,7 +2,8 @@ import { decimalTotal } from './decimal-total'
 import type { RecordRow } from '../records'
 import { columnTotal, lanes, quantity, titleKey } from './board-model'
 import type { ViewSettings } from './record-view-settings'
-import { displayKeys, listFields, options, priorityKey, scheduleKey, type Schema } from './schema'
+import { taskTimerFields } from './card-schedule'
+import { listFields, options, priorityKey, scheduleKey, type Schema } from './schema'
 
 export type ListFields = NonNullable<ViewSettings['listFields']>
 
@@ -74,41 +75,16 @@ export function listGrouping(schema: Schema, key: ViewSettings['listGroupBy'], e
 
 // Order in each row starts at the right edge. An explicitly empty row
 // remains empty even if a new field becomes available in the schema.
-export function listModel(schema: Schema, settings?: ListFields) {
-  const available = listFields(schema)
-  const title = titleKey(schema)
-  // Tags have a dedicated slot. The schema must authorize the system field,
-  // but the table column selection does not control this presentation.
-  const tags = schema.tagField && schema.fields[schema.tagField]?.type === 'multi_enum' ? schema.tagField : undefined
-  const stage = schema.object === 'Task' ? 'status' : schema.pipelines?.[0]?.field
-  // Before badges and detail were configurable the stage and tags were
-  // implicit. Only an explicit null turns either of those defaults off.
-  const badges = listBadgeFields(schema, available)
-  const badge = (key?: string | null) => key && badges.includes(key) ? key : undefined
-  const status = badge(settings?.badge === undefined ? stage : settings.badge)
-  const endBadge = badge(settings?.endBadge)
-  const choices = available.filter(key => key !== title && key !== tags &&
-    (settings?.badge !== undefined || key !== status) && schema.fields[key].type !== 'image')
-  const priority = priorityKey(schema)
-  const leading = priority ? [priority] : []
-  const defaults = schema.object === 'Task'
-    ? { top: [...leading, 'assignee'], bottom: [scheduleKey(schema) ?? 'deadline', 'list'] }
-    : { top: leading, bottom: [] }
-  const selected = settings ?? defaults
-  const remaining = new Set(choices)
-  const top = displayKeys(schema, selected.top).filter(key => remaining.delete(key)).slice(0, 2)
-  const bottom = displayKeys(schema, selected.bottom).filter(key => remaining.delete(key)).slice(0, 2)
-  const detailKey = settings?.detail === undefined ? tags : settings.detail
-  const detail = detailKey && (detailKey === tags ? tags : displayKeys(schema, [detailKey]).find(key => remaining.has(key)))
-  return { title, tags, status, endBadge, badges, priority, choices, top, bottom, detail }
-}
-
+// Keep legacy slots in the settings document only. Neither they nor the
+// legacy line count authorize a request for more fields or related objects.
 export function listProjection(schema: Schema, settings: ViewSettings) {
-  const { title, status, endBadge, detail, top, bottom } = listModel(schema, settings.listFields)
-  const second = settings.layout === 'singleLine' ? [] : [detail, ...bottom]
+  const title = titleKey(schema)
+  const tags = schema.tagField && schema.fields[schema.tagField]?.type === 'multi_enum' ? schema.tagField : undefined
+  const task = schema.object === 'Task' ? [priorityKey(schema), scheduleKey(schema), 'status', 'milestone', ...taskTimerFields]
+    .filter(key => key && schema.fields[key]) : []
   const group = settings.listGroupBy && listGroupFields(schema).includes(settings.listGroupBy) ? settings.listGroupBy : undefined
   const sum = group && settings.listGroupSum && listSumFields(schema).includes(settings.listGroupSum) ? settings.listGroupSum : undefined
-  const fields = [title, status, endBadge, ...top, ...second, group, sum].filter((key): key is string => !!key)
+  const fields = [title, tags, ...task, group, sum].filter((key): key is string => !!key)
   // A list can still open records by ID when the title field is unavailable.
   return fields.length ? [...new Set(fields)] : listFields(schema).slice(0, 1)
 }

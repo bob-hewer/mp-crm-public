@@ -246,7 +246,7 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
               </Popover.Portal>
             </Popover.Root>}
             <ButtonControl label={text('quickAdd')} appearance={{ ...primary, variant: 'soft' }} type="submit" disabled={disabled}
-              iconOnly leading={<IconArrowDown />} />
+              className="rounded-full!" iconOnly leading={<IconArrowDown />} />
           </div>
         </div>}
         {children}
