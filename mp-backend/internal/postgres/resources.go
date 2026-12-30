@@ -144,7 +144,7 @@ func (t *recordTx) resourceStates(ids []string, lock bool) (map[string]*resource
 
 // One query per relation, irrespective of how many calendars are selected.
 // Configuration edits must validate even reservations outside the viewport.
-func (t *recordTx) loadCalendars(states map[string]*resourceState, ids []string, period *planning.Interval) error {
+func (t *recordTx) loadCalendars(states map[string]*resourceState, ids []string, period *planning.Interval, excludeBooking string) error {
 	rows, err := t.Query(t.ctx, fmt.Sprintf("SELECT h.%s::text,h.%s,h.%s,h.%s FROM %s h WHERE %s h.%s=ANY($1::text[]::uuid[])",
 		attr("resourceId"), attr("weekday"), attr("startMinute"), attr("endMinute"), objectTable("ResourceWorkingHours"), activeKeyPredicate("ResourceWorkingHours", "h"), attr("resourceId")), ids)
 	if err != nil {
@@ -169,6 +169,9 @@ func (t *recordTx) loadCalendars(states map[string]*resourceState, ids []string,
 		stmt += " AND o." + attr("start") + "<$2 AND o." + attr("end") + ">$3"
 		args = append(args, period.End, period.Start)
 	}
+	if excludeBooking != "" {
+		stmt += " AND o." + attr("bookingId") + "<>" + addArg(&args, excludeBooking) + "::uuid"
+	}
 	rows, err = t.Query(t.ctx, stmt, args...)
 	if err != nil {
 		return err
@@ -189,7 +192,7 @@ func (t *recordTx) validateCalendars(ids []string, period *planning.Interval) er
 	if err != nil {
 		return err
 	}
-	if err = t.loadCalendars(states, ids, period); err != nil {
+	if err = t.loadCalendars(states, ids, period, ""); err != nil {
 		return err
 	}
 	for _, state := range states {
@@ -200,7 +203,7 @@ func (t *recordTx) validateCalendars(ids []string, period *planning.Interval) er
 			return err
 		}
 	}
-	presence, err := t.presenceLoads(states, period, true)
+	presence, err := t.presenceLoads(states, period, true, "")
 	if err != nil {
 		return err
 	}
@@ -218,7 +221,7 @@ func personCalendar() planning.Resource {
 	return planning.Resource{Capacity: 1, TimeZone: "UTC"}
 }
 
-func (t *recordTx) presenceLoads(states map[string]*resourceState, period *planning.Interval, lock bool) (map[string][]planning.Load, error) {
+func (t *recordTx) presenceLoads(states map[string]*resourceState, period *planning.Interval, lock bool, excludeBooking string) (map[string][]planning.Load, error) {
 	users := make(map[string][]planning.Load)
 	for _, state := range states {
 		if state.contact != "" {
@@ -239,6 +242,9 @@ func (t *recordTx) presenceLoads(states map[string]*resourceState, period *plann
 	if period != nil {
 		where = " AND o." + attr("start") + "<$2 AND o." + attr("end") + ">$3"
 		args = append(args, period.End, period.Start)
+	}
+	if excludeBooking != "" {
+		where += " AND o." + attr("bookingId") + "<>" + addArg(&args, excludeBooking) + "::uuid"
 	}
 	// Keep gaps between partial allocations. Overlapping roles within one
 	// booking count once. Hidden sessions block time without exposing IDs.

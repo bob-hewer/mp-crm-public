@@ -1,22 +1,20 @@
-import { useLingui } from '@lingui/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useState } from 'react'
+import { useState } from 'react'
 import { page, request, type RecordProjection, type RecordRow } from '../records'
 import { readRelationMembers } from '../relations'
 import { ButtonControl } from '../ui/ActionControls'
 import { Alert } from '../ui/feedback/Feedback'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { BookingDialog, type BookingNotice } from './BookingDialog'
-import { isClosedTask, projectedRange, relatedRows } from './booking-model'
+import { Slots, TimeWindow } from './BookingDetails'
+import { isClosedTask } from './booking-model'
 import type { Interval } from './calendar-model'
 import { usePlanningLabels } from './planning-labels'
-import { PreferencesContext } from './preferences'
 import { catalogQuery, quiet, useSubject } from './runtime'
 import { taskRequests } from './schema'
 import { useCardDisplay } from './useCardRelations'
 import { bookingBoard, useBoardResources } from './useBoardResources'
-import { usePlanningResources, useSelectedResources } from './usePlanningResources'
-import { resourceName, sectionIdOf, useResourceSections } from './useResourceSections'
+import { usePlanningResources } from './usePlanningResources'
 
 type Props = { dark: boolean; csrfToken: string; task: RecordProjection & RecordRow; writable: boolean; pending?: boolean }
 type Dialog = { task: Props['task']; bookingId?: string }
@@ -53,36 +51,6 @@ export function TaskReservation({ dark, csrfToken, dialog, day, proposed, resour
     task={task} day={day ?? new Date()} proposed={proposed} bookingId={bookingId}
     moreResources={resources.hasNextPage ? { busy: resources.isFetching, load: () => void resources.fetchNextPage() } : undefined}
     refresh={refresh} close={close} done={done} />
-}
-
-function TimeWindow({ row }: { row: RecordRow }) {
-  const { i18n } = useLingui()
-  const { timeZone } = useContext(PreferencesContext)
-  const range = projectedRange(row)
-  return range && <span className="text-sm text-muted">{new Intl.DateTimeFormat(i18n.locale,
-    { dateStyle: 'medium', timeStyle: 'short', timeZone }).formatRange(range.start, range.end)}</span>
-}
-
-function Slots({ booking, csrfToken, dark }: Pick<Props, 'csrfToken' | 'dark'> & { booking: RecordRow }) {
-  const { t, problem } = usePlanningLabels(dark)
-  const slots = useQuery({
-    ...quiet, queryKey: ['crm', 'planning', 'slots', booking.id, booking.version],
-    queryFn: ({ signal }) => relatedRows('Occupancy', 'booking', booking.id, csrfToken, signal),
-  })
-  const ids = slots.data?.flatMap(row => row.ruleStates?.resource?.visible !== false && row.relationAccess?.resource?.canOpen &&
-    typeof row.values.resourceId === 'string' ? [row.values.resourceId] : []) ?? []
-  const resources = useSelectedResources(ids)
-  const sections = useResourceSections(csrfToken, !!resources.data?.some(sectionIdOf))
-  const titles = new Map(resources.data?.map(row => [row.id, resourceName(row, sections.data)]))
-  if (slots.error) return <Alert dark={dark} tone="warning" title={problem(slots.error)} />
-  return <ul>{slots.data?.map(row => <li key={row.id} className="flex flex-wrap gap-x-2">
-    <span>{row.ruleStates?.resource?.visible === false ? t('resource') :
-      (row.relationAccess?.resource?.canOpen && typeof row.values.resourceId === 'string' && titles.get(row.values.resourceId))
-        || (typeof row.values.resourceName === 'string' ? row.values.resourceName : t('resource'))}</span>
-    <TimeWindow row={row} />
-    {row.ruleStates?.quantity?.visible !== false && typeof row.values.quantity === 'number' &&
-      <span>{t('units')} · {row.values.quantity}</span>}
-  </li>)}</ul>
 }
 
 export default function TaskResources({ dark, csrfToken, task, writable, pending }: Props) {

@@ -62,6 +62,8 @@ func planningSchemas() map[string]obj {
 	limit := obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords, "default": records.DefaultPageSize}
 	resources := list(id)
 	resources["uniqueItems"] = true
+	availability := object(obj{"bookingId": id, "bookingVersion": version, "start": instant, "end": instant, "durationSeconds": obj{"type": "integer", "minimum": 1, "maximum": int64(planning.MaxRange.Seconds())}, "requirements": list(requirement)}, "start", "end", "durationSeconds", "requirements")
+	availability["dependentRequired"] = obj{"bookingId": []string{"bookingVersion"}, "bookingVersion": []string{"bookingId"}}
 	backlog := object(obj{"cursor": text, "limit": limit, "sourceObject": obj{"type": "string", "pattern": "^[A-Z][A-Za-z0-9]{0,127}$"}, "listId": id})
 	backlog["not"] = obj{"required": []string{"sourceObject", "listId"}}
 	backlog["description"] = "Select one enabled CRM source or task list. Omit both selectors for the entire authorized backlog."
@@ -85,7 +87,7 @@ func planningSchemas() map[string]obj {
 	}
 	return map[string]obj{
 		"ResourceInterval":     interval,
-		"ResourceAvailability": object(obj{"start": instant, "end": instant, "durationSeconds": obj{"type": "integer", "minimum": 1, "maximum": int64(planning.MaxRange.Seconds())}, "requirements": list(requirement)}, "start", "end", "durationSeconds", "requirements"),
+		"ResourceAvailability": availability,
 		"ResourceCalendar":     object(obj{"resourceIds": resources, "start": instant, "end": instant, "cursor": text, "limit": limit}, "resourceIds", "start", "end"),
 		"ResourceBacklog":      backlog,
 		"ResourceAssignments":  object(obj{"taskId": id}, "taskId"),

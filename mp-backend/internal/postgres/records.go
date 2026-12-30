@@ -525,6 +525,12 @@ func (r *RecordRepository) GetWithImages(ctx context.Context, p iam.Principal, o
 		if err != nil {
 			return err
 		}
+		if object == "Booking" && p.KeyID == "" {
+			row.BookingActions, err = t.bookingActions(id)
+			if err != nil {
+				return err
+			}
+		}
 		if object == "TaskStage" && p.KeyID == "" && t.decisions[object].Admin && t.kanban.AnyEnabled() {
 			rules, err := t.readTaskColumnRules([]string{id}, []string{id})
 			if err != nil {

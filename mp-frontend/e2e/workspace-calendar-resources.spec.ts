@@ -151,7 +151,7 @@ test('imported task card keeps requests separate from bookings and allows one bo
   })
   let saved: { start: string; end: string } | undefined
   await page.route('**/api/web/records/Booking/' + booking, route => route.fulfill({ json: {
-    id: booking, version: 1, values: { ...saved, name: 'Sound check', taskId: task, performerId: resource },
+    id: booking, version: 1, bookingActions: ['update', 'delete'], values: { ...saved, name: 'Sound check', taskId: task, performerId: resource },
     relationAccess: { task: { canOpen: true }, performer: { canOpen: true } },
   } }))
   await page.route('**/api/web/records/Occupancy/query', route => {
@@ -215,9 +215,10 @@ test('imported task card keeps requests separate from bookings and allows one bo
   await expect(section.getByRole('button', { name: 'Edit or release' })).toBeVisible()
   await expect(section.getByRole('button', { name: 'New booking' })).toHaveCount(0)
   await section.getByRole('button', { name: 'Edit or release' }).click()
-  const release = page.getByRole('dialog', { name: 'Release booking' })
+  const release = page.getByRole('dialog', { name: 'Booking details' })
   await expect(release.getByRole('button', { name: 'Edit booking' })).toBeVisible()
   await release.getByRole('button', { name: 'Release booking' }).click()
+  await page.getByRole('dialog', { name: 'Release booking' }).getByRole('button', { name: 'Release booking' }).click()
   await expect(section.getByRole('button', { name: 'New booking' })).toBeEnabled()
   await expect(section).not.toContainText('Sound check')
   await expect(section).toContainText('Technician')
@@ -330,7 +331,7 @@ test('resource calendar reloads the full booking, preserves the performer and ed
   let released = false
   const today = await page.evaluate(() => new Date().setHours(10, 0, 0, 0))
   const dates = { start: new Date(today).toISOString(), end: new Date(today + 3600000).toISOString() }
-  const current = () => ({ id: booking, version, values: { name: 'Session', taskId: task, performerId: resource, ...dates },
+  const current = () => ({ id: booking, version, bookingActions: ['update', 'delete'], values: { name: 'Session', taskId: task, performerId: resource, ...dates },
     relationAccess: { task: { canOpen: true }, performer: { canOpen: true } } })
   const occupancy = () => ({ id: slot, version, values: { name: 'Session', bookingId: booking, resourceId: resource, quantity, ...dates },
     relationAccess: { booking: { canOpen: true }, resource: { canOpen: true } } })
@@ -366,8 +367,68 @@ test('resource calendar reloads the full booking, preserves the performer and ed
   await dialog.getByRole('button', { name: 'Save changes' }).click()
   await page.getByText('Session · 2', { exact: true }).click()
   await page.getByRole('button', { name: 'Release booking' }).click()
+  expect(released).toBe(false)
+  await page.getByRole('dialog', { name: 'Release booking' }).getByRole('button', { name: 'Release booking' }).click()
   await expect(page.getByText('Booking released.')).toBeVisible()
   expect(released).toBe(true)
+})
+
+test('timeline offers the next available time and keeps the draft to compare a later conflict', async ({ page }) => {
+  const start = await page.evaluate(() => new Date().setHours(10, 0, 0, 0))
+  const dates = { start: new Date(start).toISOString(), end: new Date(start + 3600000).toISOString() }
+  const next = { start: dates.end, end: new Date(start + 7200000).toISOString() }
+  let version = 1
+  const occupancy = { id: slot, version, values: { name: 'Session', bookingId: booking, resourceId: resource, quantity: 1, ...dates },
+    relationAccess: { booking: { canOpen: true }, resource: { canOpen: true } } }
+  await page.route('**/api/web/records/Booking/' + booking, route => route.fulfill({ json: { id: booking, version,
+    bookingActions: ['update'], values: { name: version === 1 ? 'Session' : 'Current session', taskId: null, performerId: null, ...dates } } }))
+  await page.route('**/api/web/records/Occupancy/query', route => route.fulfill({ json: { items: [occupancy] } }))
+  let changes = 0
+  await page.route('**/api/web/planning/**', route => {
+    const request = route.request()
+    if (request.url().endsWith('/calendar')) return route.fulfill({ json: { items: [occupancy] } })
+    if (request.url().endsWith('/availability')) {
+      expect(request.postDataJSON()).toMatchObject({ bookingId: booking, bookingVersion: 1,
+        requirements: [{ resourceId: resource, quantity: 1 }], durationSeconds: 3600 })
+      return route.fulfill({ json: [next] })
+    }
+    expect(request.url()).toContain('/change')
+    expect(request.postDataJSON()).toMatchObject({ id: booking, version: 1, name: 'Draft session',
+      ...changes ? next : dates, allocations: [{ resourceId: resource, resourceVersion: 3, quantity: 1 }] })
+    if (++changes === 1) return route.fulfill({ status: 409, json: { error: 'booking_busy' } })
+    version++
+    return route.fulfill({ status: 409, json: { error: 'record_version_conflict' } })
+  })
+  const category = { id: shift, version: 1, values: { name: 'People', kind: 'person', requiresPresence: true } }
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r',
+    items: ['ResourceSection', 'PlanningResource', 'Task', 'Booking', 'Occupancy'].map(object => ({ object, actions, navigation: true })),
+  } }))
+  await page.route('**/api/web/records/ResourceSection/schema', route => route.fulfill({ json: descriptor('ResourceSection', ['name', 'kind']) }))
+  await page.route('**/api/web/records/ResourceSection/views', route => route.fulfill({ json: views }))
+  await page.route('**/api/web/records/ResourceSection/query', route => route.fulfill({ json: { items: [category] } }))
+  await page.route('**/api/web/records/PlanningResource/query', route => route.fulfill({ json: { items: [
+    { ...row, values: { ...row.values, sectionId: shift }, relationAccess: { section: { canOpen: true } } },
+  ] } }))
+  await page.goto('/crm/ResourceSection/category/' + shift)
+  await page.getByRole('tab', { name: 'Timeline', exact: true }).click()
+  await page.getByRole('button', { name: /Session · People · Technician/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Booking details' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Release booking' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Edit booking' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit booking' })
+  const name = dialog.getByRole('textbox', { name: 'Booking name' })
+  await name.fill('Draft session')
+  const save = dialog.getByRole('button', { name: 'Save changes' })
+  await save.click()
+  await expect(dialog).toContainText('The selected resources are busy.')
+  await expect(name).toHaveValue('Draft session')
+  await dialog.getByRole('group', { name: /Available starts/ }).getByRole('button').first().click()
+  await save.click()
+  await dialog.getByRole('button', { name: 'Refresh' }).click()
+  await expect(dialog).toContainText('Current session')
+  await expect(name).toHaveValue('Draft session')
+  await expect(save).toBeDisabled()
+  expect(changes).toBe(2)
 })
 
 test('dragging a task from the booking backlog proposes the chosen slot without changing the requested dates until confirmed', async ({ page }) => {
