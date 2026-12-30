@@ -23,6 +23,8 @@ type Allocation struct {
 
 type Availability struct {
 	Interval
+	BookingID       string        `json:"bookingId,omitempty"`
+	BookingVersion  int64         `json:"bookingVersion,omitempty"`
 	Requirements    []Requirement `json:"requirements"`
 	DurationSeconds int64         `json:"durationSeconds"`
 }
@@ -73,6 +75,9 @@ type Repository interface {
 }
 
 func (a Availability) Valid() bool {
+	if a.BookingID == "" && a.BookingVersion != 0 || a.BookingID != "" && (!records.ValidID(a.BookingID) || a.BookingVersion < 1) {
+		return false
+	}
 	if !a.Interval.Valid() || a.DurationSeconds < 1 || a.DurationSeconds > int64(a.End.Sub(a.Start)/time.Second) || len(a.Requirements) < 1 || len(a.Requirements) > MaxAllocations {
 		return false
 	}

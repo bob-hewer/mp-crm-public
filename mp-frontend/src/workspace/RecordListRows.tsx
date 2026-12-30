@@ -72,7 +72,6 @@ type Source = Screen & Appearance & {
   rowCommands?: (id: string) => Command[]
   canDelete?: boolean
   canUpdate?: boolean
-  listFields?: ViewSettings['listFields']
   listGroupBy?: ViewSettings['listGroupBy']
   listGroupSum?: ViewSettings['listGroupSum']
   rowOrder?: string[]
@@ -221,7 +220,7 @@ function LoadedList({ source, rows, pages }: { source: Props; rows: readonly Rec
   }, [rows, rowOrder])
   const check = !!(reorderRows && binding?.editable && source.canUpdate)
   const tags = schema.tagField
-  const tagEdit = source.layout === 'twoLines' && tags && source.fields.includes(tags) && schema.fields[tags]?.update
+  const tagEdit = tags && source.fields.includes(tags) && schema.fields[tags]?.update
   const needGrants = check || source.canUpdate && (schema.object === 'Task' || tagEdit)
   const { rights, grants } = usePageRights(needGrants ? schema : undefined, pages, csrfToken)
   const failed = rights.find(page => page.isError)
@@ -279,8 +278,8 @@ function LoadedList({ source, rows, pages }: { source: Props; rows: readonly Rec
       const completion = schema.object === 'Task' ? taskLineCompletion(schema, row, grant, {
         dark: source.dark, toggle: toggle.toggle, pending: toggle.pending.has(row.id), busy: editor.busy || checking, text: key => i18n._('tasks.' + key),
       }) : undefined
-      return <ListLine row={row} schema={schema} csrfToken={csrfToken} access={access} fields={source.listFields} image={source.image}
-        dark={source.dark} title={title} layout={source.layout}
+      return <ListLine row={row} schema={schema} csrfToken={csrfToken} access={access}
+        dark={source.dark} title={title} layout="twoLines"
         selection={selection(source, row, title)} completion={completion} branch={branch} onOpen={() => open(row)} />
     },
   }

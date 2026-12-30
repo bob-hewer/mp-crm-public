@@ -32,7 +32,7 @@ func TestResourceHTTP(t *testing.T) {
 			if status := recordhttp.Failure(err).Status; status != want {
 				t.Fatalf("%s: %v (%d)", path, err, status)
 			}
-			return ""
+			return recordhttp.Failure(err).Code
 		}
 		raw, err := json.Marshal(reply.Body)
 		if err != nil || reply.Status != want {
@@ -60,6 +60,9 @@ func TestResourceHTTP(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &row); err != nil || row.ID == "" {
 		t.Fatal(err, body)
 	}
+	if detail, err := repo.Get(t.Context(), p, "Booking", row.ID); err != nil || !slices.Equal(detail.BookingActions, []string{"update", "delete"}) {
+		t.Fatal("missing action hints", detail, err)
+	}
 	if replay := request("reservations/create", create, "reserve", 201); body != replay {
 		t.Fatal("retry changed response")
 	}
@@ -79,8 +82,30 @@ func TestResourceHTTP(t *testing.T) {
 	request("backlog", `{"listId":"invalid"}`, "", 400)
 	request("assignments", `{"taskId":"`+records.NewID()+`"}`, "", 404)
 	change := `{"id":"` + row.ID + `","version":1,` + strings.Replace(create[1:], "Visit", "New", 1)
+	fCreate(t, repo, p, "ResourceWorkingHours", map[string]any{"name": "Monday", "resourceId": id, "weekday": 1, "startMinute": 600, "endMinute": 720})
+	if code := request("reservations/change", strings.ReplaceAll(change, "03-02", "03-03"), "closed", 409); code != "BOOKING_OUTSIDE_HOURS" {
+		t.Fatal(code)
+	}
+	otherWindow := strings.NewReplacer("10:00:00", "11:00:00", "11:00:00", "12:00:00")
+	request("reservations/create", otherWindow.Replace(create), "second", 201)
+	if code := request("reservations/change", otherWindow.Replace(change), "busy", 409); code != "BOOKING_BUSY" {
+		t.Fatal(code)
+	}
+	if got := request("availability", available, "", 200); got != "[]" {
+		t.Fatal("failed move released the original interval", got)
+	}
+	editing := `{"bookingId":"` + row.ID + `","bookingVersion":1,` + available[1:]
+	if got := request("availability", editing, "", 200); !strings.Contains(got, "10:00:00Z") {
+		t.Fatal(got)
+	}
+	if got := request("availability", otherWindow.Replace(editing), "", 200); got != "[]" {
+		t.Fatal("another booking is still busy", got)
+	}
 	request("reservations/change", change, "change", 200)
-	request("reservations/change", change, "stale", 409)
+	request("availability", editing, "", 409)
+	if code := request("reservations/change", change, "stale", 409); code != "RECORD_VERSION_CONFLICT" {
+		t.Fatal(code)
+	}
 	request("reservations/release", `{"id":"`+row.ID+`","version":2}`, "release", 204)
 }
 

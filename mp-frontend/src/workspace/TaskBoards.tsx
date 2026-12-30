@@ -74,12 +74,12 @@ export function TaskBoards(props: Props) {
   return <ListBoards {...props} />
 }
 
-function quickEntry({ initial, dark, csrfToken }: Props, preset?: RecordValues) {
+function quickEntry({ initial, dark, csrfToken }: Props, preset?: RecordValues, required?: string[], stage?: RecordRow) {
   if (!initial || !preset) return
   // Aggregate columns can change places without changing their render index.
   // Reset the editor when its destination changes, including an explicit null in the backlog.
   return <TaskQuickEntry key={JSON.stringify(preset)} compact dark={dark} csrfToken={csrfToken}
-    initial={{ ...initial, ...preset }} />
+    initial={{ ...initial, ...preset }} required={required} stage={stage} />
 }
 
 function TaskOverview(props: Props) {
@@ -105,7 +105,7 @@ function TaskOverview(props: Props) {
   return <FieldSet usage="admin" locale={i18n.locale}>
     {props.filterBlock ?? (aggregate ? <Board {...props} groupingControl={groupingControl} item={task} options={settings}
       decoration={colorPlan(schema, props.colorViews ?? [], settings.boardColors)} fixedGroup="status"
-      quickEntry={props.initial ? preset => quickEntry(props, preset) : undefined} /> :
+      quickEntry={props.initial ? (preset, required) => quickEntry(props, preset, required) : undefined} /> :
       <TasksByColumn key={group} {...props} groupingControl={groupingControl} options={settings} grouping={group === 'status' ? undefined : group} />)}
   </FieldSet>
 }
@@ -252,7 +252,7 @@ function ListBoards(props: Props) {
         Never read a new board with the previous board's filter. */}
     {id !== props.selectedBoard ? <ShellLoading>{t('loading')}</ShellLoading> : props.filterBlock ?? (aggregate ? <Board {...props} schema={schema} item={task} options={options}
       decoration={colorPlan(schema, props.colorViews ?? [], options.boardColors)} fixedGroup="status"
-      quickEntry={props.initial ? preset => quickEntry(props, preset) : undefined}
+      quickEntry={props.initial ? (preset, required) => quickEntry(props, preset, required) : undefined}
       criteria={{ ...props.criteria, filter: combineFilter(props.criteria.filter, [], { field: 'listId', op: 'eq', value: scope }) }} /> :
       <TasksByColumn key={id ?? 'all'} {...props} schema={schema} setup={setup} options={options} id={id}
         boardSource={id && item?.actions.includes('update') && grant?.actions.includes('update') && descriptor.data &&
@@ -424,7 +424,8 @@ function TasksByColumn(props: Props & { id?: string; boardSource?: ReactNode; se
   function entry(key: string, preset?: RecordValues) {
     if (!allowsQuickEntry(options, key)) return
     if (options?.createInOptions?.length && !options.createInOptions.includes(key)) return
-    return quickEntry(props, preset)
+    const stage = setup?.custom ? setup.choices.get(key)?.row : undefined
+    return quickEntry(props, preset, routes.required(key), stage)
   }
   const byColumn = new Map<string, RecordRow[]>()
   const colors = new Map<string, string | undefined>()

@@ -207,3 +207,17 @@ export async function scrollAndPaint(viewport: Locator, act: () => Promise<void>
     await event.dispose()
   }
 }
+
+export async function expectRoundArrow(button: Locator) {
+  await expect(button).toBeVisible()
+  const { radius, width, height, x, y } = await button.evaluate(node => {
+    const box = node.getBoundingClientRect()
+    const icon = node.querySelector('svg')!.getBoundingClientRect()
+    return { radius: parseFloat(getComputedStyle(node).borderTopLeftRadius), width: box.width, height: box.height,
+      x: icon.x + icon.width / 2 - box.x, y: icon.y + icon.height / 2 - box.y }
+  })
+  expect(radius).toBeGreaterThanOrEqual(width / 2)
+  expect(Math.abs(width - height)).toBeLessThan(0.05)
+  expect(Math.abs(x - width / 2)).toBeLessThan(1)
+  expect(Math.abs(y - height / 2)).toBeLessThan(1)
+}

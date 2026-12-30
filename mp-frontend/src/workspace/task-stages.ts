@@ -1,6 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
-import { queryRecords, RecordRequestError, type RecordRow } from '../records'
-import { quiet, useSubject } from './runtime'
+import { queryRecords, recordRow, request, RecordRequestError, type RecordRow } from '../records'
+import { quiet, useSubject, type Screen } from './runtime'
+import { columnRules } from './ColumnRules'
+
+export function useTaskColumnRules(schema: Screen['schema'], current?: string, stage?: RecordRow) {
+  const subject = useSubject()
+  return useQuery({
+    ...quiet, enabled: !!stage, queryKey: ['crm', 'taskStages', subject, current, stage?.id, stage?.version, schema.kanban],
+    queryFn: async ({ signal }) => {
+      if (!stage) throw new RecordRequestError(409)
+      const row = recordRow.extend({ columnRules }).parse(await request('records/TaskStage/' + stage.id, { method: 'GET' }, signal))
+      if (row.id !== stage.id || row.version !== stage.version) throw new RecordRequestError(409)
+      return row.columnRules
+    },
+  })
+}
 
 export function stageOutcome(stage?: RecordRow) {
   if (!stage || stage.ruleStates?.outcome?.visible === false) return

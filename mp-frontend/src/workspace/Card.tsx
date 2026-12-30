@@ -34,6 +34,7 @@ import { useTaskRebooking } from './TaskRebooking'
 import { TaskTransitionAlert } from './TaskTransitionAlert'
 import { TaskBookingConflict } from './TaskPlanReview'
 import { useTaskHeader } from './useTaskHeader'
+import { taskTimerFields } from './card-schedule'
 import { projectionKeys } from './display-path'
 import { ShellLoading } from '../ui/shell/ShellLoading'
 import { initialCardLayout, type CardLayout } from '../ui/card/card-layout'
@@ -157,7 +158,7 @@ function WithTaskHeader({ children, crm, ...props }: Parameters<typeof useTaskHe
   const subject = useSubject()
   const enabled = !!crm && !props.draft && !!row
   const model = useQuery({ ...schemaQuery(subject, 'Task', locale), enabled })
-  const headerFields = ['name', 'status', 'priority', ...Object.values(model.data?.schedule ?? {}), 'milestone', 'outcome']
+  const headerFields = ['name', 'status', 'priority', ...Object.values(model.data?.schedule ?? {}), ...taskTimerFields, 'milestone', 'outcome']
     .filter(name => model.data?.fields[name])
   const root = useQuery({
     ...quiet, enabled: enabled && !!model.data,

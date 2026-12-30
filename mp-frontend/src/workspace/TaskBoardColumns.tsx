@@ -9,7 +9,7 @@ import { Alert, MessageDialog } from '../ui/feedback/Feedback'
 import { SettingsDialog } from '../ui/SettingsDialog'
 import { insertColumnCommands, useBoardLabels } from './Boards'
 import type { ColumnSide } from './board-model'
-import { canEditColumnRules, ColumnConditions, columnRules, type ColumnRules } from './ColumnRules'
+import { canEditColumnRules, ColumnConditions, type ColumnRules } from './ColumnRules'
 import { ColumnTransitions, toggleTarget } from './ColumnTransitions'
 import { Choice, TextEntry } from './BuilderFields'
 import { quiet, schemaQuery, useSubject, type Screen } from './runtime'
@@ -18,7 +18,7 @@ import { editableTaskField, useTaskCommandKey, type TaskChange } from './task-mo
 import { insertionRanks, taskOrder } from './task-order'
 import { usePageRights } from './page-rights'
 import { taskFieldContext, taskFieldSchema } from './task-fields'
-import { stageOutcome, useTaskStages } from './task-stages'
+import { stageOutcome, useTaskStages, useTaskColumnRules } from './task-stages'
 
 type Insertion = {
   boardId: string; position: number; neighbors: TaskChange[]; board?: RecordRow; inserted?: (key: string) => void
@@ -31,19 +31,6 @@ type Operation = { edit: Draft } | { remove: RecordRow } | { from: number; to: n
   { row: RecordRow; disabledTargets: string[] }
 
 const path = 'records/TaskStage'
-
-function useTaskColumnRules(schema: Screen['schema'], current?: string, stage?: RecordRow) {
-  const subject = useSubject()
-  return useQuery({
-    ...quiet, enabled: !!stage, queryKey: ['crm', 'taskStages', subject, current, stage?.id, stage?.version, schema.kanban],
-    queryFn: async ({ signal }) => {
-      if (!stage) throw new RecordRequestError(409)
-      const row = recordRow.extend({ columnRules }).parse(await request(path + '/' + stage.id, { method: 'GET' }, signal))
-      if (row.id !== stage.id || row.version !== stage.version) throw new RecordRequestError(409)
-      return row.columnRules
-    },
-  })
-}
 
 // Mount only inside an open column menu. A whole board must not cause
 // an extra request for every stage, including the personally hidden ones.
@@ -84,7 +71,7 @@ export function useBoardColumns({ schema, dark, csrfToken, catalog, id, scope, w
   const statuses = options(schema.fields.status)
   const outcomes = ['open', 'completed', 'cancelled']
   const choices = new Map(rows.map(row => [row.id, {
-    value: row.id, active: true,
+    value: row.id, active: true, row,
     label: typeof row.values.name === 'string' && row.ruleStates?.name?.visible !== false ? row.values.name : b('columnUnavailable'),
     outcome: stageOutcome(row),
     color: row.ruleStates?.color?.visible !== false && typeof row.values.color === 'string' ? row.values.color :

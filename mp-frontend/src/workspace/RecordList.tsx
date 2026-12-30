@@ -42,7 +42,7 @@ import { useExchange } from './Exchange'
 import { useIdentityActions } from './Identity'
 import { initialAppearance, RecordListRows, type Appearance, type CheckedRows, type RowMode } from './RecordListRows'
 import { ListSettings } from './ListSettings'
-import { listProjection, listSlots } from './list-model'
+import { listProjection } from './list-model'
 import { useRelatedFields } from './useRelationColumns'
 import { savedDisplay, useViewDisplayWrites } from './useViewDisplayWrites'
 import { useBuiltinFilter, ViewFilter, ViewFilterButton } from './ViewFilter'
@@ -253,13 +253,12 @@ function RecordViews(props: Props & {
   const openLimit = editModel && group && (pipeline || options.boardPipeline) && schema.pipelines?.some(graph =>
     graph.field === group && graph.key === (options.boardPipeline ?? ''))
     ? (column?: PipelineColumn) => setLimit({ field: group, ...column }) : undefined
-  const showListImage = presentation === 'list' && !!options.listFields?.image && options.listFields.image !== 'none'
-  const preview = useRecordImage(schema, presentation === 'gallery' || showListImage || presentation === 'list' && dialog === 'settings')
+  const preview = useRecordImage(schema, presentation === 'gallery')
   const availableImage = preview.available?.mode
-  const showImage = showListImage || presentation === 'gallery' && (!options.image || options.image === availableImage)
+  const showImage = presentation === 'gallery' && (!options.image || options.image === availableImage)
   const appearance: Appearance = { ...initialAppearance, ...options,
     image: showImage ? preview.available : undefined,
-    imagePending: preview.pending && (showListImage || presentation === 'gallery' && options.image !== 'none'),
+    imagePending: preview.pending && (presentation === 'gallery' && options.image !== 'none'),
   }
   const parent = options.parentField && parentFields(schema).includes(options.parentField) ? options.parentField : undefined
   const write = selected && writes.drafts.get(selected.id)
@@ -293,10 +292,8 @@ function RecordViews(props: Props & {
   const personalView = selected?.scope === 'personal'
   const visibleFields = selected?.display || write ? options.visibleFields : personalView ? personal.own?.[active]?.visibleFields : personal.defaults?.[active]?.visibleFields
   const layout = personal.columnLayouts?.[active]
-  const slots = rows === 'list' ? options.listFields : undefined
   const related = useRelatedFields(schema, [
     ...(rows === 'table' || rows === 'gallery' ? visibleFields ?? [] : []),
-    ...listSlots(slots),
     ...(presentation === 'board' ? options.extra ?? [] : []),
   ])
   const displaySchema = related.schema
@@ -637,10 +634,6 @@ function RecordViews(props: Props & {
       if (rows === 'list' || canEditBase) {
         displayCommands.push({ id: 'settings', label: t('viewSettings'), onClick: () => show('settings') })
       }
-      if (rows === 'list') {
-        const layout = appearance.layout === 'twoLines' ? 'singleLine' : 'twoLines'
-        displayCommands.push({ id: 'layout', label: t(layout), onClick: () => updateSettings({ layout }) })
-      }
       if (rows === 'gallery' && availableImage) {
         const shown = !!appearance.image
         const hide = availableImage === 'avatar' ? 'hideAvatars' : 'hideCovers'
@@ -801,7 +794,7 @@ function RecordViews(props: Props & {
         <RecordViewShare dark={dark} csrfToken={csrfToken} path={path} source={selected} close={close} reload={reload} />}
       {dialog === 'settings' && rows && (rows === 'list'
         ? <ListSettings dark={dark} schema={displaySchema} settings={options} viewFilter={settings.viewFilter}
-            hierarchy grouping imageAvailable={!!availableImage} close={close} apply={patch => { updateSettings(patch); close() }} />
+            hierarchy grouping close={close} apply={patch => { updateSettings(patch); close() }} />
         : settings.viewFilter && <SettingsDialog dark={dark} title={t('viewSettings')} onClose={close}>
             {settings.viewFilter}
             <p className="text-sm text-muted">{t('viewFilterHint')}</p>

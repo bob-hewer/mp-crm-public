@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,6 +61,25 @@ func (r *RecordRepository) Availability(ctx context.Context, p access.Principal,
 		if err := t.allowBooking(); err != nil {
 			return err
 		}
+		if q.BookingID != "" {
+			if err := t.planningRead("Booking", []string{q.BookingID}, "start", "end"); err != nil {
+				return err
+			}
+			actions, err := t.bookingActions(q.BookingID)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(actions, "update") {
+				return records.ErrForbidden
+			}
+			got, err := t.recordVersion(records.Ref{Object: "Booking", ID: q.BookingID}, false)
+			if err != nil {
+				return err
+			}
+			if got != q.BookingVersion {
+				return records.ErrVersionConflict
+			}
+		}
 		if err := t.planningRead("PlanningResource", ids, "timeZone", "capacity", "wipLimit"); err != nil {
 			return err
 		}
@@ -73,7 +93,7 @@ func (r *RecordRepository) Availability(ctx context.Context, p access.Principal,
 		if len(states) != len(ids) {
 			return records.ErrNotFound
 		}
-		if err = t.loadCalendars(states, ids, &q.Interval); err != nil {
+		if err = t.loadCalendars(states, ids, &q.Interval, q.BookingID); err != nil {
 			return err
 		}
 		shared := []planning.Interval{{Start: q.Start.UTC(), End: q.End.UTC()}}
@@ -91,7 +111,7 @@ func (r *RecordRepository) Availability(ctx context.Context, p access.Principal,
 				return nil
 			}
 		}
-		presence, err := t.presenceLoads(states, &q.Interval, false)
+		presence, err := t.presenceLoads(states, &q.Interval, false, q.BookingID)
 		if err != nil {
 			return err
 		}

@@ -83,33 +83,15 @@ export function useHeaderSave(props: Pick<Props, 'schema' | 'csrfToken' | 'dark'
   return { isPending: save.isPending, mutate: save.mutate, feedback }
 }
 
-export function useTaskHeader(props: Props) {
+export function useTaskTiming(props: Omit<Props, 'refresh'>) {
   const { schema, row, draft, disabled, locale, dark, grants } = props
-  const { i18n } = useLabels(dark)
   const { timeZone } = useContext(PreferencesContext)
-  const record = useRecordEditor()
   const highlight = useLiveHighlight(props.live, schema.object)
   const snapshot = props.live?.rows[0]
-  const editor = useTaskEditor(props)
-  const completionChange = useTaskToggle({
-    schema, csrfToken: props.csrfToken, show: editor.show, track: record?.track,
-    current: id => {
-      if (disabled || draft || !row?.version || row.id !== id ||
-        !schema.fields.status || !fieldVisible(schema.fields.status, 'inlineEditable')) return {}
-      return { row: { ...row, version: row.version }, grant: { version: row.version, actions: grants } }
-    },
-    saved: saved => {
-      // A linked CRM record and its root task have unrelated version queues.
-      if (props.linked || !record || record.snapshot?.id !== saved.id) return
-      record.save.observeVersion(saved.version)
-      record.diagnostics(saved)
-    },
-    conflict: props.linked ? undefined : props.refresh,
-  })
   const save = useHeaderSave(props)
   const fields = new Set<string>()
-  if (!row) return { fields, task: undefined, feedback: null, busy: false }
-  const busy = save.isPending || editor.busy || completionChange.pending.has(row.id)
+  if (!row) return { fields, task: undefined, feedback: null, busy: false, writable: () => false, locked: true }
+  const busy = save.isPending
   const pending = !disabled && (busy || props.pending)
   const task: TaskHeaderData = { recordKey: row.id, pending }
   const locked = pending || disabled
@@ -153,21 +135,53 @@ export function useTaskHeader(props: Props) {
       label={typeof field.settings?.label === 'string' ? field.settings.label : undefined}
       onChange={(value: string) => change({ [priority]: value })} />
   }
-  const feedback = <>
-    {editor.content}
-    {completionChange.failure && <TaskTransitionAlert {...completionChange.failure} dark={dark} csrfToken={props.csrfToken} />}
-    {save.feedback(locked, writable)}
-  </>
   const dates = cardSchedule({ schema, row, draft, grants }, timeZone, props.owner)
   if (dates) {
     const { value, available, parts } = dates
     task.recordKey = hashKey([row.id, value, available, parts])
     for (const key of Object.values(parts)) if (key) fields.add(key)
+    for (const key of dates.timerFields) fields.add(key)
     task.scheduleRef = snapshot && highlight(snapshot, 'schedule', Object.values(parts))
     task.schedule = { value, summary: scheduleText(parts, dates.display, locale, timeZone),
-      disabled: locked || !available.interval && !available.deadline, available,
+      disabled: locked || !available.interval && !available.deadline && !available.reminder && !available.recurrence, available,
       onChange: next => change(dates.changes(next)) }
   }
+  return { fields, task, feedback: save.feedback(locked, writable), busy, writable, locked }
+}
+
+export function useTaskHeader(props: Props) {
+  const { schema, row, draft, disabled, dark, grants } = props
+  const { i18n } = useLabels(dark)
+  const record = useRecordEditor()
+  const highlight = useLiveHighlight(props.live, schema.object)
+  const snapshot = props.live?.rows[0]
+  const editor = useTaskEditor(props)
+  const completionChange = useTaskToggle({
+    schema, csrfToken: props.csrfToken, show: editor.show, track: record?.track,
+    current: id => {
+      if (disabled || draft || !row?.version || row.id !== id ||
+        !schema.fields.status || !fieldVisible(schema.fields.status, 'inlineEditable')) return {}
+      return { row: { ...row, version: row.version }, grant: { version: row.version, actions: grants } }
+    },
+    saved: saved => {
+      // A linked CRM record and its root task have unrelated version queues.
+      if (props.linked || !record || record.snapshot?.id !== saved.id) return
+      record.save.observeVersion(saved.version)
+      record.diagnostics(saved)
+    },
+    conflict: props.linked ? undefined : props.refresh,
+  })
+  const transitioning = editor.busy || !!row && completionChange.pending.has(row.id)
+  const timing = useTaskTiming({ ...props, pending: transitioning || props.pending })
+  const { task, fields, locked, writable } = timing
+  const busy = timing.busy || transitioning
+  if (!task || !row) return { fields, task, feedback: null, busy }
+  const { values } = row
+  const feedback = <>
+    {editor.content}
+    {completionChange.failure && <TaskTransitionAlert {...completionChange.failure} dark={dark} csrfToken={props.csrfToken} />}
+    {timing.feedback}
+  </>
   if (schema.object !== 'Task') return { fields, task, feedback, busy }
   const completion = taskCompletion(schema, completionChange.project(row))
   if (completion && (draft || typeof values.status === 'string')) {
@@ -177,7 +191,7 @@ export function useTaskHeader(props: Props) {
     task.completion = { checked, pending: completionChange.pending.has(row.id), indicator: completion.cancelled ? 'cross' : undefined,
       label: i18n._('tasks.' + mode), disabled, onCheckedChange() {
       if (disabled) return
-      if (draft) change({ status: target })
+      if (draft) props.onChange({ status: target })
       else if (row.version) completionChange.toggle({ id: row.id, version: row.version, status: target })
     } }
   }

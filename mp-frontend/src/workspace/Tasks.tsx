@@ -20,15 +20,14 @@ import { scheduleKey, valueFields, type CatalogItem } from './schema'
 import { PreferencesContext } from './preferences'
 import { boardSort } from './board-model'
 import { displayProjection } from './display-path'
-import { listProjection, listSlots } from './list-model'
-import { useRelatedFields } from './useRelationColumns'
+import { listProjection } from './list-model'
 import { weekPeriods, type WeekPeriod, type WeekStart } from './task-lists'
 export { useTaskLists } from './task-lists'
 import { ViewFilterButton } from './ViewFilter'
 import { ViewScope } from './ViewScope'
 import { useSavedViews, view as savedView } from './saved-views'
 import { savedDisplay, useViewDisplayWrites } from './useViewDisplayWrites'
-import { taskBoardViewKey, type ViewSettings, usePersonalDocument, useRecordImage, useViewSettings, type WorkspacePreferences } from './record-view-settings'
+import { taskBoardViewKey, type ViewSettings, usePersonalDocument, useViewSettings, type WorkspacePreferences } from './record-view-settings'
 import { calendarFields, taskCalendarSource } from './calendar-model'
 import { ListQueries } from './local-search'
 import { useListActions } from './Actions'
@@ -62,7 +61,7 @@ type Props = {
   assignments?: ReactNode; weekStart?: WeekStart
   onWeekPeriod?: (period: WeekPeriod) => void
   catalog?: CatalogItem[]; preferences?: WorkspacePreferences
-  renderCreateAction?: (board?: RecordValues) => ReactNode
+  renderCreateAction?: (preset?: RecordValues, source?: 'board') => ReactNode
   createAt?: (values: RecordValues) => void
 }
 export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, renderCreateAction, createAt,
@@ -88,8 +87,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const personal = useViewSettings('Task', preferences)
   const listKey = byList ? scope : source || scope === 'inbox' ? 'task:' + scope : 'list'
   const listSettings = { ...personal.tabs.list, ...personal.tabs[listKey] }
-  const layout = listSettings.layout ?? 'twoLines'
-  const nextLayout = layout === 'twoLines' ? 'singleLine' : 'twoLines'
   const [hierarchical, setHierarchical] = useWorkspaceState('tasks.hierarchy.' + scope, z.boolean(), true)
   // Gantt and resource planning reuse these pages for their loading progress.
   const timelineScope = !!item && (scope === 'all' || byList)
@@ -171,8 +168,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const workflows = useListActions({ dark, csrfToken, schema: scoped, ready: !!scoped })
   const { criteria } = filters
   const dates = scope === 'week' || scope === 'today' ? { timeZone, ...(scope === 'week' && { weekStart }) } : {}
-  const slots = listSettings.listFields
-  const related = useRelatedFields(scoped, selected === 'list' ? listSlots(slots) : [])
   const boardTab = selected === 'board' || !!fixedGroup
   const boardModel = fixedGroup ? scoped : selected === 'board' && descriptor && taskFieldSchema(descriptor, taskFieldContext(scope, boardSelection?.id))
   const boardGroup = fixedGroup ?? (boardSelection?.custom ? 'stage' : summary && boardSettings.groupBy || 'status')
@@ -191,25 +186,19 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       <Alert dark={dark} tone="warning" title={t('blockedViewFilter')} />
       <ButtonControl appearance={action} label={t('retry')} disabled={catalogViews.isFetching} onClick={() => void catalogViews.refetch()} />
     </> : undefined
-  const listSchema = related.schema
-  const showImage = selected === 'list' && !!slots?.image && slots.image !== 'none'
-  const preview = useRecordImage(descriptor, showImage || listOpen)
-  const availableImage = preview.available && scoped?.fields[preview.available.field] ? preview.available : undefined
-  const image = showImage ? availableImage : undefined
+  const listSchema = scoped
   const projection = useMemo(() => {
     if (!listSchema) return
     const keys = timeline ? ['name', 'start', 'end', 'milestone', 'duration', 'deadline', 'parentTask', 'predecessors',
       'assignee', ...(selected === 'planning' ? ['requestedPerformers'] : [])] :
       [...listProjection(listSchema, listSettings), 'name', 'list', 'board', 'stage', 'assignee', 'deadline', 'status', 'parentTask', 'position']
-    if (image) keys.push(image.field)
     const fields = displayProjection([...new Set(keys.filter(key => listSchema.fields[key]))], listSchema)
-    return timeline ? fields : { ...fields, includeAvatar: image?.mode === 'avatar', includeCover: image?.mode === 'cover' }
-  }, [listSchema, timeline, selected, listSettings, image])
+    return timeline ? fields : { ...fields, includeAvatar: false, includeCover: false }
+  }, [listSchema, timeline, selected, listSettings])
   const editor = useTaskEditor({ dark, csrfToken, fields: projection?.fields })
   const result = useInfiniteQuery({
     ...quiet, queryKey: ['crm', 'task-workspace', subject, scope, dates, projection, timeline, criteria], initialPageParam: 0,
-    enabled: !filters.blocked && (selected === 'list' && (!item || !filterBlock) || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending && !related.loading &&
-      !(showImage && preview.pending),
+    enabled: !filters.blocked && (selected === 'list' && (!item || !filterBlock) || timeline) && (!item || schema.isSuccess) && !preferences?.read.isPending,
     queryFn: async ({ pageParam: offset, signal }) => {
       if (!source && !byList && !scopes.includes(scope)) throw new RecordRequestError(404)
       const selection = source ? { scope: 'crm', object: source.object } : byList ? { scope: 'list', id: scope } : { scope }
@@ -277,7 +266,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
         if (state.canCancel) add('cancelTask', () => completion.toggle({ id: row.id, version: row.version, status: 'cancelled' }))
       }
       if (writable('name') || writable('assignee') || writable('priority') || descriptor.tagField && writable(descriptor.tagField)) edit('organize')
-      if (writable('start') || writable('deadline') || writable('allDay')) edit('schedule')
       if (relate && writable('predecessors')) edit('dependencies')
       if (relate && writable('list')) edit('move')
     }
@@ -351,8 +339,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     selected === 'list' ? [
       { id: 'hierarchy', label: text(hierarchical ? 'flat' : 'hierarchy'), icon: hierarchical ? <IconList /> : <IconListTree />,
         onClick: () => setHierarchical(value => !value) },
-      { id: 'layout', label: t(nextLayout), onClick: () => personal.update(listKey, { layout: nextLayout }) },
-      { id: 'settings', label: t('viewSettings'), icon: <IconSettings />, disabled: !descriptor || related.loading, onClick: () => showListSettings(true) },
+      { id: 'settings', label: t('viewSettings'), icon: <IconSettings />, disabled: !descriptor, onClick: () => showListSettings(true) },
       { id: 'reload', label: t('reload'), icon: <IconRefresh />, disabled: plan.busy, onClick: reload },
     ] : [],
     selected === 'calendar' && viewFilter && !filterBlock ? [{
@@ -385,7 +372,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const boardId = selected === 'board' && boardSelection?.id
   const createAction = boardTab && canCreate ? renderCreateAction?.({
     ...initial, ...boardId && editableTaskField(descriptor, 'board', true) && { boardId },
-  }) : (!source || selected === 'list' && canCreate) && renderCreateAction?.()
+  }, 'board') : (!source || selected === 'list' && canCreate) &&
+    renderCreateAction?.(selected === 'list' && byList ? { listId: scope } : undefined)
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} tools={workflows.buttons}
@@ -408,7 +396,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     {boardModel && sortBoard === boardKey && <SortDialog schema={boardModel} dark={dark} csrfToken={csrfToken}
       order={sort} available={valueFields(boardModel)} close={() => setSortBoard(undefined)}
       apply={order => { updateBoard({ sort: [...order ?? []], boardOrder: 'automatic' }); setSortBoard(undefined) }} />}
-    {listOpen && listSchema && <ListSettings grouping viewFilter={viewFilter} dark={dark} schema={listSchema} settings={listSettings} imageAvailable={!!availableImage}
+    {listOpen && listSchema && <ListSettings grouping viewFilter={viewFilter} dark={dark} schema={listSchema} settings={listSettings}
       close={() => showListSettings(false)} apply={patch => {
         personal.update(listKey, patch)
         showListSettings(false)
@@ -468,7 +456,6 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
       {assignments}
       {plan.feedback}
       {completion.failure && <TaskTransitionAlert {...completion.failure} dark={dark} csrfToken={csrfToken} open={open} />}
-      {related.failed && <Alert dark={dark} tone="warning" title={t('relationColumnsUnavailable')} onClick={related.retry} />}
       {item && filterBlock ? filterBlock : loadState ?? <ListViewport scroll={memory?.tasks} criteria={hashKey([memory?.entry, scope, descriptor?.revision, dates, projection, criteria])}
         key={'list:' + scope} dark={dark} pages={pages.length} loading={result.isFetching}
         error={result.isFetchNextPageError ? result.error : undefined} more={result.hasNextPage ? more : undefined}>
@@ -482,7 +469,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
               : rights.some(page => page.isFetching) ? 'checking' : 'denied'
             const menu = text('actions') + ' · ' + title(row)
             return <>
-              <ListLine row={row} schema={listSchema} dark={dark} layout={layout} fields={listSettings.listFields} image={image}
+              <ListLine row={row} schema={listSchema} dark={dark} layout="twoLines"
                 csrfToken={csrfToken} access={access} onTagsSaved={() => void client.invalidateQueries({ queryKey: ['crm', 'task-workspace'] })}
                 title={title(row)} branch={branch} notice={unseen.has(row.id) ? text('new') : undefined}
                 completion={taskLineCompletion(descriptor, row, grant, {

@@ -78,7 +78,8 @@ export async function bookingWindows(body: Reservation, csrfToken: string) {
   for (const { start, end, requirements } of groups.values()) {
     const response = await request('planning/availability', { method: 'POST', csrfToken, body: {
       start: new Date(start).toISOString(), end: new Date(end + horizon).toISOString(), requirements,
-      durationSeconds: (end - start) / 1000,
+      durationSeconds: Math.ceil((end - start) / 1000),
+      ...(body.id ? { bookingId: body.id, bookingVersion: body.version } : {}),
     } })
     const windows = free.parse(response)
     const next: Offset[] = []
@@ -100,7 +101,7 @@ export async function bookingWindows(body: Reservation, csrfToken: string) {
 }
 
 export async function relatedRows(object: 'Occupancy' | 'ResourceWorkingHours', field: 'booking' | 'resource',
-  id: string, csrfToken: string, signal: AbortSignal) {
+  id: string, csrfToken: string, signal?: AbortSignal) {
   const result: RecordRow[] = []
   const cursors = new Set<string>()
   let cursor: string | undefined
@@ -128,7 +129,7 @@ export function projectedRange(row: RecordRow) {
   if (validRange(range)) return range
 }
 
-export async function editAllocations(id: string, csrfToken: string, signal: AbortSignal) {
+export async function editAllocations(id: string, csrfToken: string, signal?: AbortSignal) {
   const rows = await relatedRows('Occupancy', 'booking', id, csrfToken, signal)
   if (!rows.length || rows.length > 100 || new Set(rows.map(row => row.values.resourceId)).size !== rows.length) {
     throw new RecordRequestError(409)
