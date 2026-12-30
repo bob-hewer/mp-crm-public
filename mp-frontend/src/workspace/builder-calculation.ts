@@ -26,7 +26,7 @@ export function aggregateChoices(kind: string | undefined) {
 // Build the expression menu and calculation selectors from the same authorized
 // attributes. A branch is selectable only if it leads to a valid terminal
 // value within the two links and one collection allowed by resolveFieldPath.
-export function calculationPaths(context: Context, path: string, partLabel?: (role: string) => string) {
+export function calculationPaths(context: Context, path: string, partLabel?: (role: string) => string, indexLabel = '[0]') {
   const { type, field, object, local, drafts = [] } = context
   const types = new Map(context.fieldTypes.map(item => [item.key, item.composition]))
   const objects = new Map(context.objects.map(item => [item.key, item]))
@@ -70,6 +70,12 @@ export function calculationPaths(context: Context, path: string, partLabel?: (ro
         const items: ExpressionItem[] = []
         const path = qualifiedPrefix ? qualifiedPrefix + '.' : ''
         visit(target, prefix + key + '.', depth + 1, projected || many, items, path + (related ? caption(related) : title))
+        if (many && items.length) {
+          const indexed: ExpressionItem[] = []
+          const start = prefix + key + '.0.'
+          visit(target, start, depth + 1, true, indexed, path + title + '.0')
+          if (indexed.length) items.push({ kind: 'group', key: start, label: indexLabel, items: indexed })
+        }
         if (items.length) menu.push({ kind: 'group', key: prefix + key + '.', label, items })
       } else if (type === 'rollup' || type === 'lookup') {
         visit(target, prefix + key + '.', depth + 1, projected || many)

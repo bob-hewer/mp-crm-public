@@ -124,3 +124,18 @@ func TestEnvironmentInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestFormulaClockFilter(t *testing.T) {
+	env := Environment{Now: time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)}
+	node, err := Parse([]byte(`{"expr":"MAX(NOW(),NOW())","op":"eq","value":"2026-01-01T00:00:00.123456Z"}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !node.UsesClock() {
+		t.Error("missing clock refresh")
+	}
+	got, err := env.Evaluate(node, func(key string) (Value, error) { return Value{}, fmt.Errorf("unbound path %s", key) })
+	if err != nil || got != True {
+		t.Fatalf("clock condition: %v, %v", got, err)
+	}
+}

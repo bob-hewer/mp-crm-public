@@ -36,7 +36,7 @@ func EvaluateProgramWithResolver(p *formula.Program, resolve func(string) (Value
 
 // EvaluateProgramAt freezes the clock once for TODAY and NOW in this program.
 func EvaluateProgramAt(p *formula.Program, resolve func(string) (Value, error), now time.Time) (Value, error) {
-	now = now.UTC()
+	now = now.UTC().Truncate(time.Microsecond)
 	baseResolve := resolve
 	resolve = func(path string) (Value, error) {
 		switch path {

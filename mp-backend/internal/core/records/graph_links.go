@@ -202,22 +202,6 @@ func (g *Graph) links(ref Ref, key string, stored []Ref, useStored bool) ([]Ref,
 	return targets, nil
 }
 
-func sameMembers(a, b []Ref) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	set := make(map[Ref]bool, len(a))
-	for _, v := range a {
-		set[v] = true
-	}
-	for _, v := range b {
-		if !set[v] {
-			return false
-		}
-	}
-	return true
-}
-
 // MembershipEdit changes a single member without replacing the other members.
 // This matters for large endpoints and relations containing hidden records.
 type MembershipEdit struct {

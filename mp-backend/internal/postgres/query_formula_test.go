@@ -13,7 +13,7 @@ import (
 
 func TestQueryNumericExpressions(t *testing.T) {
 	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{
- "fields":{"name":{"type":"short_text"},"qty":{"type":"integer"},"price":{"type":"decimal"},"parent":{"type":"relation"}},
+ "fields":{"name":{"type":"short_text"},"beginDay":{"type":"date"},"endDay":{"type":"date"},"qty":{"type":"integer"},"price":{"type":"decimal"},"parent":{"type":"relation"}},
  "relations":{"parent":{"targets":["Note"]}}}`)}})
 	ctx := t.Context()
 	create := func(values map[string]any) string {
@@ -23,9 +23,12 @@ func TestQueryNumericExpressions(t *testing.T) {
 		}
 		return row.ID
 	}
-	parent := create(map[string]any{"name": "a", "qty": 3})
-	child := create(map[string]any{"name": "b", "price": "0.1", "parentId": parent})
+	parent := create(map[string]any{"name": "a", "qty": 3, "beginDay": "2000-01-01", "endDay": "1900-01-01"})
+	child := create(map[string]any{"name": "bb", "price": "0.1", "parentId": parent})
 	for _, tc := range []struct{ raw, want string }{
+		{`{"expr":"DATE_DIFF({beginDay},{endDay})","op":"eq","value":3155673600}`, parent},
+		{`{"expr":"DATE_DIFF({beginDay},{endDay})+1","op":"eq","value":3155673601}`, parent},
+		{`{"expr":"LENGTH({name})+1","op":"eq","value":3}`, child},
 		{`{"expr":"{{ ABS([qty]) }}","op":"eq","value":3}`, parent},
 		{`{"expr":"COUNT(price)","op":"eq","value":1}`, child},
 		{`{"expr":"SUM(qty,price)","op":"eq","value":"3"}`, parent},
@@ -57,6 +60,14 @@ func TestQueryNumericExpressions(t *testing.T) {
 			got, err := expressions.Evaluate(node, func(path string) (expressions.Value, error) {
 				v := expressions.Value{Kind: "integer"}
 				switch path {
+				case "beginDay", "endDay":
+					v.Kind = "date"
+					if id == parent {
+						v.Data = map[string]string{"beginDay": "2000-01-01", "endDay": "1900-01-01"}[path]
+					}
+				case "name":
+					v.Kind = "text"
+					v.Data = map[string]string{parent: "a", child: "bb"}[id]
 				case "price":
 					v.Kind = "decimal"
 					if id == child {

@@ -18,12 +18,19 @@ type liveRulePlan struct {
 // evaluator handles links in batches using their complete memberships.
 func (t *recordTx) enableLiveRules(object string, plan *selection) {
 	var live liveRulePlan
+	for field := range t.defs.Objects[object].Fields {
+		if (plan.fields == nil || plan.fields[field]) && t.cat.UsesClock(object, field) {
+			plan.usesClock = true
+			break
+		}
+	}
 	include := func(predicate *expressions.Predicate) {
 		if predicate == nil {
 			return
 		}
 		plan.usesClock = plan.usesClock || predicate.Tree.UsesClock()
 		for _, path := range predicate.Inputs {
+			plan.usesClock = plan.usesClock || t.cat.PathUsesClock(path)
 			for p := &path; p != nil; p = p.Projection {
 				a := p.Attribute
 				if len(p.Steps) != 0 || p.Object != object || a.Storage == "reference" || a.Kind == "result" {

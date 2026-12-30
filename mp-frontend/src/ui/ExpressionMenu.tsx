@@ -3,6 +3,7 @@ import { IconChevronRight, IconListSearch } from '@tabler/icons-react'
 import { useContext, useRef } from 'react'
 import { ButtonControl } from './ActionControls'
 import { menuItemClasses, popup } from './ChoiceControls'
+import { Hint } from './Hint'
 import { useControlDisabled } from './ControlGroup'
 import type { ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
@@ -35,10 +36,11 @@ export function ExpressionPopup({ appearance, items, onPick, finalFocus, side, e
               <ExpressionPopup appearance={appearance} items={item.items} emptyLabel={item.emptyLabel} onPick={onPick} />
             </Menu.SubmenuRoot>
           ) : (
-            <Menu.Item key={item.key} className={`${row} justify-between gap-3`} onClick={() => onPick(item)}>
+            <Hint key={item.key} content={item.kind === 'function' ? item.description : undefined} hoverable={false}
+              placement={{ side: 'right' }} trigger={<Menu.Item className={`${row} justify-between gap-3`} onClick={() => onPick(item)}>
               <span className="truncate">{item.label}</span>
               {item.kind === 'function' && item.signature && <span className="shrink-0 text-xs text-muted">{item.signature}</span>}
-            </Menu.Item>
+            </Menu.Item>} />
           ))}
         </Menu.Popup>
       </Menu.Positioner>

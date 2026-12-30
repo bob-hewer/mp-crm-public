@@ -56,6 +56,7 @@ func physical(prefix string, keys ...string) string {
 }
 func ObjectTable(key string) string             { return physical("obj_", key) }
 func AttributeColumn(key string) string         { return physical("a_", key) }
+func InversePositionColumn(key string) string   { return physical("position_", key) }
 func SnapshotColumn(key string) string          { return physical("snapshot_", key) }
 func RelationTable(object, field string) string { return physical("rel_", object, field) }
 
@@ -70,7 +71,7 @@ func Project(c *metadata.Catalog) (Model, error) { return project(c, c.Definitio
 
 func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 	m := Model{
-		Version:    FieldIndexVersion,
+		Version:    RelationOrderVersion,
 		Folded:     map[string][][]string{},
 		Tables:     map[string]map[string]string{IdentityTable: {"object_key": "text"}},
 		Required:   map[string][]string{IdentityTable: {"object_key"}},
@@ -96,8 +97,18 @@ func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 		for _, name := range slices.Sorted(maps.Keys(o.Fields)) {
 			f := o.Fields[name]
 			ft := d.FieldTypes[f.Type]
-			if b, ok := c.RelationBinding(key, name); ok && b.Reversed {
-				continue
+			if b, ok := c.RelationBinding(key, name); ok {
+				if b.Reversed {
+					continue
+				}
+				if ft.Relation == "one" || ft.Relation == "parent" {
+					for _, target := range o.Relations[name].Targets {
+						if b.InverseFor(target) != "" {
+							m.Tables[table][InversePositionColumn(name)] = "bigint"
+							break
+						}
+					}
+				}
 			}
 			if calc, ok := c.Computation(key, name); ok && calc.Stored && calc.SettingKind != metadata.FieldFormula {
 				col := AttributeColumn(name)
@@ -210,6 +221,10 @@ func UniqueFieldKey(c *metadata.Catalog, object, field string) (CompositeKey, bo
 	return key, true
 }
 
+func edgeColumns() map[string]string {
+	return map[string]string{"source_id": "uuid", "target_id": "uuid", "source_position": "bigint", "target_position": "bigint"}
+}
+
 func bindField(m *Model, object, key string, ft metadata.FieldType, attrs []metadata.Attribute, r metadata.Relation, unique bool) error {
 	table := ObjectTable(object)
 	target := IdentityTable
@@ -223,7 +238,7 @@ func bindField(m *Model, object, key string, ft metadata.FieldType, attrs []meta
 		if _, exists := m.Tables[edge]; exists {
 			return fmt.Errorf("edge table binding collision")
 		}
-		m.Tables[edge] = map[string]string{"source_id": "uuid", "target_id": "uuid"}
+		m.Tables[edge] = edgeColumns()
 		m.References[edge] = map[string]string{"source_id": table, "target_id": target}
 		m.Required[edge] = []string{"source_id", "target_id"}
 		m.Unique[edge] = [][]string{{"source_id", "target_id"}}

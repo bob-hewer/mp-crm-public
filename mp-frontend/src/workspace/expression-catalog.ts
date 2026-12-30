@@ -1,3 +1,4 @@
+import { useLingui } from '@lingui/react'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { request } from '../records'
@@ -7,9 +8,9 @@ import { quiet } from './runtime'
 
 const catalog = z.object({
   functions: z.array(z.object({
-    name: z.string(), result: z.string(), resultByKind: z.record(z.string(), z.string()).optional(),
+    name: z.string(), empty: z.string().optional(), result: z.string(), resultByKind: z.record(z.string(), z.string()).optional(),
     arguments: z.array(z.object({
-      name: z.string().optional(), variadic: z.boolean().optional(), required: z.boolean(), kinds: z.string().array(),
+      name: z.string().optional(), hintKey: z.string().optional(), variadic: z.boolean().optional(), required: z.boolean(), kinds: z.string().array(),
     })), executors: z.string().array(),
   })),
 })
@@ -35,8 +36,10 @@ export function useExpressionCatalog(enabled: boolean, executor: 'sql' | 'go') {
   })
   const functions = result.data?.functions.filter(item => item.executors.includes(executor)) ?? []
   const { t } = useInputLabels()
-  function formulas(label: string, kind?: string): ExpressionItem {
-    return groupFunctions(functions, label, t, kind)
+  const { i18n } = useLingui()
+  function formulas(label: string, kind?: string, stored = false): ExpressionItem {
+    const available = stored ? functions.filter(item => item.empty !== 'clock') : functions
+    return groupFunctions(available, label, t, kind, key => i18n._(key))
   }
   return { formulas, error: result.error, loading: result.isLoading }
 }
@@ -52,7 +55,7 @@ const categories = {
 
 type Category = keyof typeof categories | 'formulaOther'
 export function groupFunctions(functions: z.infer<typeof catalog>['functions'], label: string,
-  translate: (key: Category) => string, kind?: string): ExpressionItem {
+  translate: (key: Category) => string, kind?: string, hint?: (key: string) => string): ExpressionItem {
   const groups = new Map<Category, ExpressionItem[]>()
   for (const item of functions) {
     if (kind && item.result !== kind && !Object.values(item.resultByKind ?? {}).includes(kind)) continue
@@ -65,7 +68,9 @@ export function groupFunctions(functions: z.infer<typeof catalog>['functions'], 
       const name = arg.name === 'value' ? array ? 'array' : text ? 'text' : arg.name ?? 'value' : arg.name ?? 'value'
       return name + (arg.required ? '' : '?') + (arg.variadic ? ', ...' : '')
     }).join(', ') + ')'
-    entries.push({ kind: 'function', key: item.name, label: item.name, palette: 'emerald', signature,
+    const keys = item.empty === 'clock' ? ['expression.' + item.name] : item.arguments.flatMap(arg => arg.hintKey ?? [])
+    const description = hint && keys.map(hint).join(' ')
+    entries.push({ kind: 'function', key: item.name, label: item.name, palette: 'emerald', signature, description,
       arity: item.arguments.filter(arg => arg.required).length })
     groups.set(category, entries)
   }

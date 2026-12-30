@@ -26,6 +26,9 @@ func (n *Node) UsesClock() bool {
 	if n == nil {
 		return false
 	}
+	if n.LeftExpr.UsesClock() || n.RightExpr.UsesClock() {
+		return true
+	}
 	if p, ok := n.Value.(parameter); ok {
 		return p.name != "actor"
 	}

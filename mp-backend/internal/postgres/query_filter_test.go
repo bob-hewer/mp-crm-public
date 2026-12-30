@@ -129,6 +129,16 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 			{Action: "read", Scope: "own", Fields: []string{"age"}},
 		}}}
 		for _, raw := range []string{
+			`{"expr":"OR(1=1, IS_NULL(age))","op":"eq","value":true}`,
+			`{"expr":"AND(1=2, IS_NULL(age))","op":"eq","value":false}`,
+		} {
+			page, err := tx.queryPage("Note", records.Query{Filter: json.RawMessage(raw), CountOnly: true})
+			if err != nil || page.Total == nil || *page.Total != 2 {
+				t.Errorf("%s: skipped inputs cannot suppress a result: %+v, %v", raw, page, err)
+			}
+		}
+		for _, raw := range []string{
+			`{"expr":"OR(IS_NULL(age),1=1)","op":"eq","value":true}`,
 			`{"op":"not","args":[{"expr":"age * 0","op":"eq","value":1}]}`,
 			`{"expr":"0","op":"eq","value":{"expr":"age + 0"}}`,
 		} {
