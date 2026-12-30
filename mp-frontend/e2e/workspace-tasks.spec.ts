@@ -6200,3 +6200,49 @@ test('list timing writes one weekly rule, checks row access and shares values wi
   await minutes.press('Enter')
   await expect.poll(() => writes[2]).toEqual({ repeat: null, repeatWeekdays: null, repeatEvery: null, repeatZone: null })
 })
+
+for (const personal of [true, false]) test(`full task entry retains its ${personal ? 'personal' : 'shared'} list and opens as a list card`, async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions, createCard: 'panel', createBoardCard: 'dialog' },
+    { object: 'TaskList', navigation: false, serviceOnly: true, actions: ['read'] },
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: schema }))
+  await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
+    items: [{ id: list, version: 1, values: { name: 'Studio', private: personal } }],
+  } }))
+  await page.route('**/api/web/records/Task/capabilities', route => route.fulfill({ json: { revision: 'r',
+    items: [{ id: task, version: 1, actions }] } }))
+  const draft = { id: task, revision: 1, values: {} as Record<string, unknown> }
+  let saved = false
+  await page.route('**/api/web/tasks/query', route => {
+    const selection = route.request().postDataJSON()
+    const matches = selection.scope === 'list' && selection.id === draft.values.listId
+    return route.fulfill({ json: { items: saved && matches ? [{ id: task, version: 1, values: draft.values }] : [] } })
+  })
+  await page.route('**/api/web/records/Task/layouts/{compact,create}', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/web/records/Task/drafts', route => route.fulfill({ json: draft }))
+  await page.route('**/api/web/records/Task/drafts/' + task, route => {
+    if (route.request().method() === 'PATCH') {
+      const patch = route.request().postDataJSON()
+      expect(patch.revision).toBe(draft.revision++)
+      Object.assign(draft.values, patch.values)
+    }
+    return route.fulfill({ json: draft })
+  })
+  await page.route('**/api/web/records/Task/drafts/' + task + '/save', route => {
+    saved = true
+    return route.fulfill({ json: { id: task, version: 1, values: draft.values } })
+  })
+  const path = '/crm/tasks/' + list
+  await page.goto(path)
+  await page.locator('[data-shell=views]').getByRole('button', { name: 'New record' }).click()
+  const title = page.getByRole('region', { name: 'Record', exact: true }).locator('[data-card-title]').getByRole('textbox')
+  await expect(title).toBeVisible()
+  expect(draft.values.listId).toEqual(list)
+  await title.fill('Tour preparation')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => saved).toBe(true)
+  await page.goto(path)
+  await expect(page.getByRole('button', { name: 'Tour preparation', exact: true })).toBeVisible()
+})

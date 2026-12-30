@@ -61,7 +61,7 @@ type Props = {
   assignments?: ReactNode; weekStart?: WeekStart
   onWeekPeriod?: (period: WeekPeriod) => void
   catalog?: CatalogItem[]; preferences?: WorkspacePreferences
-  renderCreateAction?: (board?: RecordValues) => ReactNode
+  renderCreateAction?: (preset?: RecordValues, source?: 'board') => ReactNode
   createAt?: (values: RecordValues) => void
 }
 export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [], preferences, renderCreateAction, createAt,
@@ -372,7 +372,8 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
   const boardId = selected === 'board' && boardSelection?.id
   const createAction = boardTab && canCreate ? renderCreateAction?.({
     ...initial, ...boardId && editableTaskField(descriptor, 'board', true) && { boardId },
-  }) : (!source || selected === 'list' && canCreate) && renderCreateAction?.()
+  }, 'board') : (!source || selected === 'list' && canCreate) &&
+    renderCreateAction?.(selected === 'list' && byList ? { listId: scope } : undefined)
   return <Tabs.Root value={selected} onValueChange={value => switchView(taskView.parse(value))}
     className="@container flex min-h-0 min-w-0 flex-1 flex-col">
     <ViewTabList data-shell="views" variant="subtle-pill" dark={dark} tools={workflows.buttons}
