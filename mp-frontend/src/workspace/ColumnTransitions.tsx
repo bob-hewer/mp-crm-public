@@ -130,5 +130,6 @@ export function useFieldTransitions({ schema, csrfToken, dark }: Screen, field: 
         </fieldset>}
       {!!error && <Alert dark={dark} tone="error" title={problem(error)} />}
     </SettingsDialog>
-  return { menu, dialog }
+  const required = (key: string) => kanban?.entryRequired && keys.has(key) ? configured(key).required : undefined
+  return { menu, dialog, required }
 }

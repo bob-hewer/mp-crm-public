@@ -6246,3 +6246,75 @@ for (const personal of [true, false]) test(`full task entry retains its ${person
   await page.goto(path)
   await expect(page.getByRole('button', { name: 'Tour preparation', exact: true })).toBeVisible()
 })
+
+test('quick entry asks before writing a known stage requirement and includes a new draft issue without a failed save', async ({ page, iam }) => {
+  iam.state = 'authenticated'
+  const column = { id: member, version: 1, values: { name: 'Review', boardId: folder, position: 0, outcome: 'open' } }
+  const draft = { id: task, revision: 1, values: {} as Record<string, unknown> }
+  const patches: object[] = []
+  let saves = 0
+  await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
+    { object: 'Task', navigation: false, serviceOnly: true, actions },
+    ...['TaskBoard', 'TaskStage', 'TaskList'].map(object => ({ object, navigation: false, serviceOnly: true, actions: ['read'] })),
+  ] } }))
+  await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
+    ...schema, kanban: { manage: true, entryRequired: true, entryConditions: false, exitConditions: false }, fields: { ...schema.fields, board: relation('board', 'TaskBoard'),
+      stage: relation('stage', 'TaskStage'), description: field('description', 'long_text') },
+  } }))
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: {
+    items: [{ id: folder, version: 1, values: { name: 'Production' } }],
+  } }))
+  await page.route('**/api/web/records/TaskStage/query', route => route.fulfill({ json: { items: [column] } }))
+  await page.route('**/api/web/records/TaskStage/' + member, route => route.fulfill({ json: {
+    ...column, columnRules: { required: ['description'] },
+  } }))
+  await page.route('**/api/web/records/TaskList/query', route => route.fulfill({ json: {
+    items: [{ id: list, version: 1, values: { name: 'Studio' } }],
+  } }))
+  await page.route('**/api/web/tasks/query', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/api/web/records/Task/drafts', route => route.fulfill({ json: draft }))
+  let proceed!: () => void
+  const slow = new Promise<void>(resolve => { proceed = resolve })
+  await page.route('**/api/web/records/Task/drafts/' + task, async route => {
+    const body = route.request().postDataJSON()
+    expect(body.revision).toBe(draft.revision)
+    patches.push(body.values)
+    await slow
+    Object.assign(draft.values, body.values)
+    draft.revision++
+    await route.fulfill({ json: { ...draft, issues: draft.values.outcome ? [] : [
+      { object: 'Task', id: task, field: 'outcome', code: 'required' },
+    ] } })
+  })
+  await page.route('**/api/web/records/Task/drafts/' + task + '/save', route => {
+    saves++
+    expect(route.request().postDataJSON().revision).toBe(3)
+    return route.fulfill({ json: { id: task, version: 1, values: draft.values } })
+  })
+  await page.goto('/crm/tasks/' + list)
+  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  const form = page.getByRole('region', { name: 'Review', exact: true }).locator('header form')
+  const title = form.getByRole('textbox', { name: 'Add task' })
+  const prepared = page.waitForResponse('**/api/web/records/TaskStage/' + member, { timeout: 3500 })
+  await title.fill('Review mix')
+  await prepared
+  await title.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Add task' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(title).toHaveValue('Review mix')
+  await form.getByRole('button', { name: 'Add', exact: true }).click()
+  await dialog.getByRole('textbox', { name: 'Description' }).fill('Notes')
+  expect(patches).toEqual([])
+  const save = dialog.getByRole('button', { name: 'Save' })
+  await save.click()
+  await expect(save).toBeDisabled()
+  proceed()
+  await dialog.getByRole('textbox', { name: 'Result' }).fill('Approved')
+  expect(saves).toBe(0)
+  await save.click()
+  await expect(title).toHaveValue('')
+  expect(saves).toBe(1)
+  expect(patches).toEqual([{ listId: list, boardId: folder, stageId: member, name: 'Review mix', description: 'Notes' },
+    { outcome: 'Approved' }])
+})

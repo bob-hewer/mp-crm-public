@@ -1511,3 +1511,60 @@ it('explains a blocked start without revealing a private predecessor', async () 
   await waitFor(() => expect(calls().map(call => call.url)).toEqual(['/api/web/tasks/preview', '/api/web/tasks/query']))
   expect(screen.queryByRole('link')).toBeNull()
 })
+
+it('asks for known column inputs immediately, preserves the same draft on cancel and creates once', async () => {
+  const { TaskQuickEntry } = await import('./TaskEditor')
+  const { wrapper, fetch } = setup()
+  const initial = { listId: list, boardId: member, stageId: second, allDay: false, reminderMinutes: 0 }
+  const model = { ...columnSchema, fields: { ...columnSchema.fields,
+    reminderMinutes: field('reminderMinutes', 'integer'), description: field('description', 'long_text') } }
+  const writes: RecordValues[] = []
+  let saves = 0
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('Task/schema')) return Response.json(model)
+    if (url.endsWith('drafts')) return Response.json({ id: first, revision: 1, values: { status: 'open' } })
+    if (init.method === 'PATCH') {
+      const { values } = JSON.parse(String(init.body))
+      writes.push(values)
+      return Response.json({ id: first, revision: 2, values })
+    }
+    if (url.endsWith(first + '/save')) saves++
+    return Response.json(task)
+  })
+  render(<TaskQuickEntry {...props} compact initial={initial} required={['description', 'outcome', 'allDay', 'reminderMinutes']} />, { wrapper })
+  const entry = await screen.findByRole('textbox', { name: 'Add task' })
+  await userEvent.type(entry, 'Plan{Enter}')
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getAllByRole('textbox')).toHaveLength(2)
+  expect(dialog.queryByRole('checkbox')).toBeNull()
+  expect(writes).toEqual([])
+  await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+  expect(entry).toHaveValue('Plan')
+  await userEvent.click(screen.getByRole('button', { name: /^Add$/ }))
+  const fields = within(await screen.findByRole('dialog'))
+  await userEvent.type(fields.getByRole('textbox', { name: 'Description' }), 'Live')
+  await userEvent.type(fields.getByRole('textbox', { name: 'Result' }), 'OK')
+  await userEvent.click(fields.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(saves).toBe(1))
+  expect(writes).toEqual([{ ...initial, name: 'Plan', description: 'Live', outcome: 'OK' }])
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('drafts'))).toHaveLength(1)
+})
+
+it('opens the prompt immediately while a slow draft resolves and never discloses a blocked input', async () => {
+  const { TaskQuickEntry } = await import('./TaskEditor')
+  const { wrapper, fetch } = setup()
+  let release!: (response: Response) => void
+  const waiting = new Promise<Response>(resolve => { release = resolve })
+  fetch.mockImplementation(async url => url.endsWith('Task/schema') ? Response.json(columnSchema) : waiting)
+  render(<TaskQuickEntry {...props} compact initial={{ boardId: member, stageId: second }} required={['outcome']} />, { wrapper })
+  const entry = await screen.findByRole('textbox', { name: 'Add task' })
+  await userEvent.type(entry, 'Plan{Enter}')
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.queryByRole('textbox', { name: 'Result' })).toBeNull()
+  release(Response.json({ id: first, revision: 1, values: {}, ruleStates: { outcome: { visible: false } } }))
+  await screen.findByText(/Access denied/)
+  expect(screen.queryByRole('textbox', { name: 'Result' })).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(entry).toHaveValue('Plan')
+  expect(fetch).toHaveBeenCalledTimes(2)
+})

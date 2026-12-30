@@ -31,6 +31,7 @@ type Props = {
   render: (name: string, compact?: boolean) => ReactNode
   change: (patch: RecordValues) => void
   submit: () => void
+  reviewing?: boolean
   discard: () => void
   priority?: FieldInfo
   children: ReactNode
@@ -117,7 +118,7 @@ function taskDates(values: RecordValues, timeZone: string): ScheduleValue {
 }
 
 export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTitle, ready, prepare, available, render, change,
-  submit, discard, priority, children }: Props) {
+  submit, discard, reviewing, priority, children }: Props) {
   const { i18n, action, primary } = useLabels(dark)
   const text = (name: string) => i18n._('tasks.' + name)
   const locale = i18n.locale === 'ru' ? 'ru' : 'en'
@@ -150,7 +151,7 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
     discard()
   }
   useEffect(() => {
-    if (!expanded || busy) return
+    if (!expanded || busy || reviewing) return
     const leave = (event: Event) => {
       if (event.target instanceof Node && !host.current?.contains(event.target) && !portal.current?.contains(event.target)) cancel()
     }
@@ -160,7 +161,7 @@ export function QuickTaskForm({ dark, values, busy, disabled, compact, parentTit
       document.removeEventListener('pointerdown', leave, true)
       document.removeEventListener('focusin', leave, true)
     }
-  }, [expanded, busy, discard])
+  }, [expanded, busy, discard, reviewing])
   const interval = available('start') && available('end')
   const deadline = available('deadline')
   const allDay = interval && available('allDay')
