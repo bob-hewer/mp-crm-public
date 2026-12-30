@@ -79,7 +79,7 @@ export async function checkCardSources(page: Page, marker: string) {
   const start = new Date().setUTCHours(12, 0, 0, 0)
   const updated = await page.request.patch('/api/web/records/Task/' + quick.id, {
     headers, data: { version: quick.version, values: {
-      allDay: false,
+      allDay: false, duration: 3600,
       start: new Date(start).toISOString(), end: new Date(start + 3600000).toISOString(),
     } },
   })
