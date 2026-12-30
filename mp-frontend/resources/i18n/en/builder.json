@@ -296,6 +296,7 @@
   "builder.removeFile": "Remove file",
   "builder.transferObjects": "Object definitions",
   "builder.keep": "Keep existing settings for these objects",
+  "builder.creationChanges": "Type exclusions removed. Creation for the listed types follows the field switch, target object settings and permissions.",
   "builder.depends": "Dependencies",
   "builder.unchanged": "No changes to apply.",
   "builder.download": "Download JSON",

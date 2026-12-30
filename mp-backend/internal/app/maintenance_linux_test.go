@@ -234,7 +234,7 @@ func TestManualMigrationRetryBeforeFirstActivation(t *testing.T) {
 	a.state, a.services = migrationRequired, nil
 	var attempts, launches atomic.Int32
 	a.control = &operatorActions{
-		migrate: func(context.Context) error {
+		migrate: func(context.Context, io.Writer) error {
 			if attempts.Add(1) == 1 {
 				return &cli.CommandError{Code: "INSTALLATION_FAILED", Message: "Check catalog.", ExitCode: 1}
 			}

@@ -18,6 +18,7 @@ func sourceObject(files map[string][]byte, key string) (map[string]any, error) {
 	if err != nil {
 		return nil, records.ErrUnavailable
 	}
+	metadata.NormalizeCreationSettings(doc)
 	prepareObjectDocument(doc)
 	return doc, nil
 }
@@ -25,7 +26,6 @@ func sourceObject(files map[string][]byte, key string) (map[string]any, error) {
 // Compare the local and incoming documents in the same representation so
 // reimporting an RGB-based archive after a palette upgrade remains a no-op.
 func prepareObjectDocument(doc map[string]any) {
-	metadata.NormalizeCreationSettings(doc)
 	settings, _ := doc["settings"].(map[string]any)
 	if value, ok := settings["color"].(string); ok {
 		settings["color"] = fieldtypes.ObjectPaletteColor(value)
@@ -66,6 +66,7 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 		if err != nil {
 			return ImportDefinitions{}, records.ErrInvalid
 		}
+		_, retired := metadata.UpgradeCreationSettings(key, input)
 		prepareObjectDocument(input)
 		local := map[string]any{}
 		if exists {
@@ -168,6 +169,11 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 			out.Dependencies[key] = slices.Sorted(maps.Keys(dependencies))
 		}
 		if added {
+			for _, change := range retired {
+				if _, _, exists := current.RecordField(key, change.Field); !exists {
+					out.CreationChanges = append(out.CreationChanges, change)
+				}
+			}
 			raw, err := json.Marshal(local)
 			if err != nil {
 				return ImportDefinitions{}, err

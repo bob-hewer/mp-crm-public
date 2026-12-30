@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -49,7 +50,7 @@ func TestInstallationOAuthAcrossRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			if launch == 0 {
-				if err := i.migrate(ctx); err != nil {
+				if err := i.migrate(ctx, io.Discard); err != nil {
 					t.Fatal(err)
 				}
 			}

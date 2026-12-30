@@ -130,7 +130,8 @@ func configurationSchemas(s map[string]obj) {
 	}, "id", "version", "fields", "unique")
 	s["ConfigurationReview"] = object(obj{
 		"revision": digest, "digest": digest, "objects": list(key), "catalogs": list(id), "records": obj{"type": "integer", "minimum": 0},
-		"dependencies": dictionary(key, list(key)), "external": dictionary(id, key),
+		"creationChanges": list(object(obj{"object": key, "field": obj{"type": "string"}, "targets": list(key)}, "object", "field", "targets")),
+		"dependencies":    dictionary(key, list(key)), "external": dictionary(id, key),
 		"matches": dictionary(id, list(ref("ConfigurationMatch"))), "conflicts": list(ref("ConfigurationConflict")),
 	}, "revision", "objects", "dependencies", "external", "records", "matches", "conflicts")
 	s["ConfigurationReview"]["description"] = "Only a successful preview without conflicts supplies a confirmation digest. Applying returns the accepted revision."

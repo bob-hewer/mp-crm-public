@@ -363,3 +363,19 @@ func TestConvertEntityRejectsUnmappedNavigationAndOwnedCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeRetiredCreationExceptions(t *testing.T) {
+	current := entityCatalog(t, fstest.MapFS{})
+	review := NativeReview{Dependencies: map[string][]string{}}
+	changes, err := review.mergeObjects(current, map[string]json.RawMessage{
+		"Company": json.RawMessage(`{"fields":{}}`), "Person": json.RawMessage(`{"fields":{}}`),
+		"Order": json.RawMessage(`{"fields":{"contact":{"type":"parent","settings":{"allowCreate":true,"disabledCreateTargets":["Company"]}}},"relations":{"contact":{"targets":["Person","Company"]}}}`),
+	}, nil, nil)
+	if err != nil || len(review.Conflicts) != 0 || strings.Contains(string(changes.Objects["Order"]), "disabledCreateTargets") {
+		t.Fatal(err, changes)
+	}
+	raw, _ := json.Marshal(review)
+	if !strings.Contains(string(raw), `"creationChanges":[{"object":"Order","field":"contact","targets":["Company"]}]`) {
+		t.Fatal(string(raw))
+	}
+}

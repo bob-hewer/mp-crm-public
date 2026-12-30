@@ -296,6 +296,7 @@
   "builder.removeFile": "Убрать файл",
   "builder.transferObjects": "Определения объектов",
   "builder.keep": "Сохранить текущие настройки объектов",
+  "builder.creationChanges": "Исключения по типам сняты. Создание для указанных типов зависит от переключателя поля, настроек целевых объектов и прав.",
   "builder.depends": "Зависимости",
   "builder.unchanged": "Изменений для применения нет.",
   "builder.download": "Скачать JSON",

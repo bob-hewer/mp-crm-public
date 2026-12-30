@@ -49,15 +49,16 @@ type Conflict struct {
 }
 
 type NativeReview struct {
-	Revision     string                              `json:"revision"`
-	Digest       string                              `json:"digest,omitempty"`
-	Objects      []string                            `json:"objects"`
-	Catalogs     []string                            `json:"catalogs,omitempty"`
-	Dependencies map[string][]string                 `json:"dependencies"`
-	External     map[string]string                   `json:"external"`
-	Conflicts    []Conflict                          `json:"conflicts"`
-	Records      int                                 `json:"records"`
-	Matches      map[string][]records.DuplicateMatch `json:"matches"`
+	CreationChanges []metadata.CreationChange           `json:"creationChanges,omitempty"`
+	Revision        string                              `json:"revision"`
+	Digest          string                              `json:"digest,omitempty"`
+	Objects         []string                            `json:"objects"`
+	Catalogs        []string                            `json:"catalogs,omitempty"`
+	Dependencies    map[string][]string                 `json:"dependencies"`
+	External        map[string]string                   `json:"external"`
+	Conflicts       []Conflict                          `json:"conflicts"`
+	Records         int                                 `json:"records"`
+	Matches         map[string][]records.DuplicateMatch `json:"matches"`
 }
 
 type NativeRepository interface {

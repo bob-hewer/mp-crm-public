@@ -39,6 +39,8 @@ Use `Backup.test.tsx`, `workspace-backup.spec.ts` and `workspace-builder-board.s
 
 The P0 `TestRelatedCreationCeiling` checks global target restrictions, old names, retained selection and API v1. Run the P0 `TestConfigurationTransferThroughBrowser` for legacy creation flags and canonical export.
 
+For legacy polymorphic creation settings, run P0 `TestCreationUpgradeReportsOnlyAcceptedChangesOnce` in `internal/core/metadata/instance` and `TestNativeRetiredCreationExceptions` in `internal/core/transfer`. Check the P1 Chromium scenario `reviews linked configuration` in both locales for the affected fields and types and a second preview without changes.
+
 For [conditional creation and deletion](architecture/GO_METADATA.md#manual-creation), run the P0 PostgreSQL cases `TestRelationCreationCondition`, `TestDeleteConditionCascade` and `TestDeleteConditionCost` against isolated services. Cover both creation polarities, independent creation and existing selection, preview, shared parents, atomic rollback and query counts for 1, 10 and 100 children. Check the two editors in the P0 Chromium scenarios in `builder-fields.spec.ts`. P1 component cases in `RecordRelation.test.tsx` and `Builder.test.tsx` cover accepted draft state and removing a saved condition.
 
 For [manual creation](architecture/GO_METADATA.md#manual-creation), run the P0 catalog and transition checks in `TestManualCreationCatalog` and `TestExistingObjectSettingsChangeWithoutRewritingValues`. Check table and column commands in `workspace-builder-board.spec.ts`, related creation in `workspace.spec.ts` and publication, reload and API creation in the isolated Estimate board scenario. Run the P1 switch and calendar checks in `Builder.test.tsx` and `calendar-model.test.ts`.
