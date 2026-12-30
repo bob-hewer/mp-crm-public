@@ -363,7 +363,7 @@ test('lookup selects related fields by their localized names', async ({ page }) 
     { key: 'userType', open: false },
   ] }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
-    revision, maxHops: 3, objects: [deal, artist, person, user], relationTargets: ['Artist', 'Person', 'User'],
+    revision, maxHops: 9, objects: [deal, artist, person, user], relationTargets: ['Artist', 'Person', 'User'],
     fieldTypes: [{ key: 'short_text', instanceOpen: true }, ...['lookup', 'rollup'].map(key => ({
       key, instanceOpen: true, properties: [{ path: '/settings/calculation', editable: true }],
     }))],
@@ -395,6 +395,11 @@ test('lookup selects related fields by their localized names', async ({ page }) 
   await dialog.getByRole('combobox', { name: 'Целевая связь' }).click()
   await expect(page.getByRole('option', { name: 'Артист.Менеджер.Заместитель', exact: true })).toBeVisible()
   await expect(page.getByRole('option', { name: 'Артист.Менеджер.Заместитель.Заместитель' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Артист.Менеджер.Заместитель', exact: true }).click()
+  await expect(value).toHaveText('Фамилия')
+  await dialog.getByRole('combobox', { name: 'Целевая связь' }).click()
+  await expect(page.getByRole('option', { name: 'Артист.Менеджер.Заместитель.Заместитель', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Артист.Менеджер.Заместитель.Заместитель.Заместитель' })).toHaveCount(0)
   await page.getByRole('option', { name: 'Артист.Менеджер', exact: true }).click()
   await dialog.getByRole('combobox', { name: 'Поле объекта' }).click()
   await page.getByRole('option', { name: 'Телефон', exact: true }).click()
@@ -921,7 +926,7 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
     } })
   })
   await page.route('**/records/*/schema', route => route.fulfill({ json: {
-    object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 2, fields: {
+    object: route.request().url().split('/').at(-2), revision: versions[saves], maxHops: 1, fields: {
       manager: { type: 'relation', relation: 'one', targets: ['Contact'], create: true, update: true, multiple: false,
         settings: { label: 'Менеджер' }, attributes: [{ key: 'managerId', role: 'id', kind: 'uuid', sortable: false, operators: ['has'] }] },
       name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Название' },
@@ -1049,6 +1054,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await field.getByRole('combobox', { name: 'Связь текущей карточки' }).first().click()
   await page.getByRole('option', { name: 'Менеджер' }).click()
   await expect(field.getByRole('combobox', { name: 'Сравнивать с' })).toHaveText('Выбираемая запись')
+  await expect(field.getByRole('combobox', { name: 'Contact', exact: true })).toHaveCount(0)
   await field.getByRole('textbox', { name: 'Сообщение об ошибке' }).fill('Заполните название')
   await field.getByRole('button', { name: 'Применить изменения' }).click()
   await expect.poll(saves).toBe(3)

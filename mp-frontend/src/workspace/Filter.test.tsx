@@ -351,6 +351,7 @@ it('keeps a saved related comparison editable alongside another condition and av
     expect(restore({ ...linked, value: { field: path } }, attributes(schema)).kind).toBe('saved')
   }
   expect(restore(linked, attributes({ ...schema, maxHops: 0 })).kind).toBe('saved')
+  expect(attributes({ ...schema, maxHops: 0 }).has('owner')).toBe(false)
   const apply = mount({ op: 'and', args: [first, guarded] })
   const selected = (await screen.findAllByRole('combobox', { name: 'Value' }))[1]
   expect(selected).toHaveValue('owner.limit')

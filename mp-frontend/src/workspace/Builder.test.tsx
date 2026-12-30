@@ -2612,7 +2612,7 @@ it('offers only collection paths to rollups and narrows aggregates to the projec
   const deep = { ...metadata, maxHops: 3, object: 'Line' }
   expect(calculationPaths(deep, 'order.lines.price').member).toEqual({ object: 'Line', maxHops: 1 })
   expect(calculationPaths(deep, 'order.lines.order').paths).toEqual(['order.lines.order.name'])
-  const formula = calculationPaths({ ...deep, type: 'expression' }, '')
+  const formula = calculationPaths({ ...deep, type: 'expression' }, 'order.lines.0.order.name')
   expect(formula.kinds.has('order.lines.0.order.name')).toBe(true)
   expect(formula.kinds.has('order.lines.0.order.lines.price')).toBe(false)
   expect(calculationPaths({ ...metadata, maxHops: 0 }, '').paths).toEqual(['tags'])
@@ -2642,6 +2642,20 @@ it('offers only collection paths to rollups and narrows aggregates to the projec
       ] },
     ] }, { key: 'tags' },
   ])
+})
+
+it('opens cyclic formula paths incrementally and restores the selected input', () => {
+  const parent = { key: 'parent', open: true, properties: [
+    { path: '/type', editable: false, value: 'relation' },
+    { path: '/relation', editable: true, value: { targets: ['Order'] } },
+  ] }
+  const data = { type: 'expression', maxHops: 10, object: 'Order', objects: [{ ...entry, fields: [parent] }],
+    local: ['name'], field: { key: 'result', open: true }, fieldTypes: [] }
+  const path = 'parent.parent.parent.parent.name'
+  expect(calculationPaths(data, '').kinds.has(path)).toBe(false)
+  const reopened = calculationPaths(data, path)
+  expect(reopened.kinds.has(path)).toBe(true)
+  expect(reopened.kinds.has('parent.' + path)).toBe(false)
 })
 
 it('offers only published calculation inputs through a relation to a closed object', () => {

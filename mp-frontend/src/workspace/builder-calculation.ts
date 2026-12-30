@@ -4,6 +4,9 @@ import { caption, pluralCaption, relation, setting, typeOf, type DraftField, typ
 
 type Context = {
   maxHops?: number
+  expanded?: readonly string[]
+  onExpand?: (key: string) => void
+  emptyLabel?: string
   type: string
   field: FieldSummary
   object: string
@@ -29,6 +32,7 @@ export function aggregateChoices(kind: string | undefined) {
 // value within the hop limit and one collection allowed by resolveFieldPath.
 export function calculationPaths(context: Context, path: string, partLabel?: (role: string) => string, indexLabel = '[0]') {
   const { type, field, object, local, drafts = [], maxHops = 2 } = context
+  const selected = [path, ...(context.expanded ?? [])]
   const types = new Map(context.fieldTypes.map(item => [item.key, item.composition]))
   const objects = new Map(context.objects.map(item => [item.key, item]))
   const targets = new Map<string, { label: string; member?: { object: string; maxHops: number } }>()
@@ -67,7 +71,16 @@ export function calculationPaths(context: Context, path: string, partLabel?: (ro
         label: parent ? parent.label + '.' + title : title,
         member: many ? { object: target, maxHops: maxHops - depth - 1 } : parent?.member,
       })
+      // Keep the default two-hop menu. Deeper branches expand only on demand
+      // or to restore a saved path, including a selected collection index.
+      const linkPath = prefix + key
+      const open = depth < 2 || selected.some(value => value === linkPath || value.startsWith(linkPath + '.'))
       if (menu) {
+        if (!open) {
+          menu.push({ kind: 'group', key: linkPath + '.', label, items: [], emptyLabel: context.emptyLabel,
+            onOpen: () => context.onExpand?.(linkPath) })
+          return
+        }
         const items: ExpressionItem[] = []
         const path = qualifiedPrefix ? qualifiedPrefix + '.' : ''
         visit(target, prefix + key + '.', depth + 1, projected || many, items, path + (related ? caption(related) : title))
@@ -77,9 +90,13 @@ export function calculationPaths(context: Context, path: string, partLabel?: (ro
           visit(target, start, depth + 1, true, indexed, path + title + '.0')
           if (indexed.length) items.push({ kind: 'group', key: start, label: indexLabel, items: indexed })
         }
-        if (items.length) menu.push({ kind: 'group', key: prefix + key + '.', label, items })
+        if (items.length || depth >= 2) menu.push({ kind: 'group', key: linkPath + '.', label, items, emptyLabel: context.emptyLabel })
       } else if (type === 'rollup' || type === 'lookup') {
-        visit(target, prefix + key + '.', depth + 1, projected || many)
+        if (open) {
+          visit(target, linkPath + '.', depth + 1, projected || many)
+        } else if (!branches.has(linkPath)) {
+          branches.set(linkPath, [])
+        }
       }
     }
     for (const f of fields) {

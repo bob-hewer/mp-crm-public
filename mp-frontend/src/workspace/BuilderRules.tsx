@@ -80,7 +80,7 @@ function LinkPath({ dark, object, path, change, depth = 0, allowMany, candidate 
     <Alert dark={dark} tone="warning" title={problem(schema.error)} />
     <ButtonControl label={t('reload')} appearance={action} onClick={() => void schema.refetch()} />
   </>
-  if (!options.length && !key) return null
+  if (schema.data && depth >= schema.data.maxHops || !options.length && !key) return null
   const empty = b(depth ? 'stopPath' : candidate ? 'candidateSelf' : 'noLinkMatch')
   const labels = Object.fromEntries(options.map(([id, field]) => [id, fieldLabel(id, field)]))
   return <>
@@ -89,7 +89,7 @@ function LinkPath({ dark, object, path, change, depth = 0, allowMany, candidate 
       items={['$end', ...Object.keys(labels)]} value={key || '$end'}
       display={id => id === '$end' ? empty : labels[id] ?? id}
       change={id => change(id === '$end' ? '' : id)} />
-    {next && depth < (schema.data?.maxHops ?? 0) &&
+    {next && depth + 1 < (schema.data?.maxHops ?? 0) &&
       <LinkPath dark={dark} object={next} path={rest.join('.')} depth={depth + 1}
         allowMany={allowMany && !selected?.multiple} candidate={candidate}
         change={suffix => change(suffix ? key + '.' + suffix : key)} />}
