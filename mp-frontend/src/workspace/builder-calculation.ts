@@ -3,6 +3,7 @@ import { englishOptionName } from '../ui/catalog-model'
 import { caption, pluralCaption, relation, setting, typeOf, type DraftField, type FieldSummary, type Manager, type ObjectSummary } from './builder-model'
 
 type Context = {
+  maxHops?: number
   type: string
   field: FieldSummary
   object: string
@@ -25,9 +26,9 @@ export function aggregateChoices(kind: string | undefined) {
 
 // Build the expression menu and calculation selectors from the same authorized
 // attributes. A branch is selectable only if it leads to a valid terminal
-// value within the two links and one collection allowed by resolveFieldPath.
+// value within the hop limit and one collection allowed by resolveFieldPath.
 export function calculationPaths(context: Context, path: string, partLabel?: (role: string) => string, indexLabel = '[0]') {
-  const { type, field, object, local, drafts = [] } = context
+  const { type, field, object, local, drafts = [], maxHops = 2 } = context
   const types = new Map(context.fieldTypes.map(item => [item.key, item.composition]))
   const objects = new Map(context.objects.map(item => [item.key, item]))
   const targets = new Map<string, { label: string; member?: { object: string; maxHops: number } }>()
@@ -56,7 +57,7 @@ export function calculationPaths(context: Context, path: string, partLabel?: (ro
         ...qualifiedPrefix && { qualifiedLabel: qualifiedPrefix + '.' + label } })
     }
     function link(key: string, target: string, many: boolean, label: string) {
-      if (!target || depth >= 2 || many && (projected || type === 'lookup')) return
+      if (!target || depth >= maxHops || many && (projected || type === 'lookup')) return
       // The unprojected path counts members, including those with no value.
       if (many) add(key, 'uuid', true, label, prefix + key)
       const parent = targets.get(prefix.slice(0, -1))
@@ -64,7 +65,7 @@ export function calculationPaths(context: Context, path: string, partLabel?: (ro
       const title = label !== key ? label : !related ? englishOptionName(key) : many ? pluralCaption(related) : caption(related)
       targets.set(prefix + key, {
         label: parent ? parent.label + '.' + title : title,
-        member: many ? { object: target, maxHops: 1 - depth } : parent?.member,
+        member: many ? { object: target, maxHops: maxHops - depth - 1 } : parent?.member,
       })
       if (menu) {
         const items: ExpressionItem[] = []

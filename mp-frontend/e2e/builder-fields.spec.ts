@@ -356,14 +356,14 @@ test('lookup selects related fields by their localized names', async ({ page }) 
     { path: '/settings/translations', editable: true, value: { ru: { fields: { artist: 'Артист', assignee: 'Ответственный' } } } },
   ] }
   const artist = { ...object, key: 'Artist', fields: [text('alias', 'Псевдоним'), link('manager', 'Person', 'Менеджер')] }
-  const person = { ...object, key: 'Person', fields: [text('surname', 'Фамилия'), text('phone', 'Телефон')] }
+  const person = { ...object, key: 'Person', fields: [text('surname', 'Фамилия'), text('phone', 'Телефон'), link('deputy', 'Person', 'Заместитель')] }
   const user = { key: 'User', open: false, addFields: false, addRelations: false, fields: [
     { key: 'login', open: false, calculationKind: 'text' },
     { key: 'name', open: false, calculationKind: 'text' },
     { key: 'userType', open: false },
   ] }
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
-    revision, objects: [deal, artist, person, user], relationTargets: ['Artist', 'Person', 'User'],
+    revision, maxHops: 3, objects: [deal, artist, person, user], relationTargets: ['Artist', 'Person', 'User'],
     fieldTypes: [{ key: 'short_text', instanceOpen: true }, ...['lookup', 'rollup'].map(key => ({
       key, instanceOpen: true, properties: [{ path: '/settings/calculation', editable: true }],
     }))],
@@ -393,7 +393,9 @@ test('lookup selects related fields by their localized names', async ({ page }) 
   await page.getByRole('option', { name: 'Имя', exact: true }).click()
   await expect(value).toHaveText('Имя')
   await dialog.getByRole('combobox', { name: 'Целевая связь' }).click()
-  await page.getByRole('option', { name: 'Артист.Менеджер' }).click()
+  await expect(page.getByRole('option', { name: 'Артист.Менеджер.Заместитель', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Артист.Менеджер.Заместитель.Заместитель' })).toHaveCount(0)
+  await page.getByRole('option', { name: 'Артист.Менеджер', exact: true }).click()
   await dialog.getByRole('combobox', { name: 'Поле объекта' }).click()
   await page.getByRole('option', { name: 'Телефон', exact: true }).click()
   await dialog.getByRole('combobox', { name: 'Режим лукапа' }).click()

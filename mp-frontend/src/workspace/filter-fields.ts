@@ -1,4 +1,4 @@
-import { useQueries } from '@tanstack/react-query'
+import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ExpressionItem } from '../ui/expression'
 import { attributes, type Attribute } from './filter-model'
@@ -6,7 +6,7 @@ import { schemaQuery, useSubject } from './runtime'
 import type { Schema } from './schema'
 import { taskFieldSchema } from './task-fields'
 
-type Path = { key: string; title: string; target: string; multiple: boolean; source?: boolean }
+type Path = { key: string; title: string; target: string; remaining: number; multiple: boolean; source?: boolean }
 type Catalog = { fields: Map<string, Attribute>; links: Map<string, Path>; expanded: Map<string, Path> }
 
 function append(catalog: Catalog, schema: Schema, depth: number, deterministic: boolean, parent?: Path) {
@@ -21,7 +21,7 @@ function append(catalog: Catalog, schema: Schema, depth: number, deterministic: 
       }
       if (depth > 0 && attr.target && !(attr.multiple && parent?.multiple) &&
           !(deterministic && (attr.multiple || key.includes(':')))) {
-        catalog.links.set(key, { key, title, target: attr.target, multiple: !!(attr.multiple || parent?.multiple), source })
+        catalog.links.set(key, { key, title, target: attr.target, remaining: depth - 1, multiple: !!(attr.multiple || parent?.multiple), source })
       }
       continue
     }
@@ -36,7 +36,7 @@ function rootFields(schema: Schema, source: Schema | undefined, sourceTitle: str
   const catalog: Catalog = { fields: new Map(), links: new Map(), expanded: new Map() }
   append(catalog, schema, schema.maxHops, deterministic)
   if (source) append(catalog, source, source.maxHops, deterministic,
-    { key: '$source', title: sourceTitle, target: source.object, multiple: false, source: true })
+    { key: '$source', title: sourceTitle, target: source.object, remaining: source.maxHops, multiple: false, source: true })
   return catalog
 }
 
@@ -54,18 +54,22 @@ function referencedPaths(value: unknown, paths: string[]) {
 
 // Load only paths chosen by the user or already present in the saved filter.
 // Query keys are shared across repeated links and the open object editor.
-function usePaths(catalog: Catalog, paths: string[], locale: string, depth: number, deterministic: boolean) {
+function usePaths(catalog: Catalog, paths: string[], locale: string, deterministic: boolean) {
   const subject = useSubject()
-  const selected = [...catalog.links.values()].filter(link => paths.some(path => path.startsWith(link.key + '.')))
-  const objects = [...new Set(selected.map(link => link.target))]
-  const queries = useQueries({ queries: objects.map(key => ({ ...schemaQuery(subject, key, locale), refetchOnMount: false })) })
-  for (const link of selected) {
+  const client = useQueryClient()
+  const queries = new Map<string, ReturnType<typeof schemaQuery>>()
+  // Map iteration includes the next links appended from cached schemas. Each
+  // query completion reveals another level without changing the hook count.
+  for (const link of catalog.links.values()) {
+    if (!paths.some(path => path.startsWith(link.key + '.'))) continue
     catalog.links.delete(link.key)
     catalog.expanded.set(link.key, link)
-    const result = queries[objects.indexOf(link.target)]
-    if (result.isSuccess) append(catalog, taskFieldSchema(result.data, {}), depth, deterministic, link)
+    const query = queries.get(link.target) ?? schemaQuery(subject, link.target, locale)
+    queries.set(link.target, query)
+    const data = client.getQueryData<Schema>(query.queryKey)
+    if (data) append(catalog, taskFieldSchema(query.select(data), {}), link.remaining, deterministic, link)
   }
-  return queries
+  return useQueries({ queries: [...queries.values()].map(query => ({ ...query, refetchOnMount: false })) })
 }
 
 export function useFilterFields(schema: Schema, source: Schema | undefined, sourceTitle: string, locale: string,
@@ -74,10 +78,9 @@ export function useFilterFields(schema: Schema, source: Schema | undefined, sour
   const paths = picked.slice()
   referencedPaths(value, paths)
   const catalog = rootFields(schema, source, sourceTitle, deterministic)
-  const first = usePaths(catalog, paths, locale, deterministic ? 0 : Math.max(0, schema.maxHops - 1), deterministic)
-  const second = usePaths(catalog, paths, locale, 0, deterministic)
-  const pending = [...first, ...second].some(query => query.isPending)
-  const failure = [...first, ...second].find(query => query.isError)
+  const queries = usePaths(catalog, paths, locale, deterministic)
+  const pending = queries.some(query => query.isPending)
+  const failure = queries.find(query => query.isError)
   function follow(key: string) {
     const prefix = key + '.'
     pick(previous => previous.includes(prefix) ? previous : [...previous, prefix])

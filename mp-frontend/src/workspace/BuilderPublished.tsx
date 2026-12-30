@@ -32,6 +32,7 @@ type Props = {
   csrfToken: string
   item: ObjectSummary
   objects: ObjectSummary[]
+  maxHops?: number
   fieldTypes: Manager['fieldTypes']
   catalogs: Manager['optionCatalogs']
   drafts?: DraftField[]
@@ -129,7 +130,7 @@ export function PublishedFields(props: Props) {
   </section>
 }
 
-function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground, canUpdateAll, catalogs, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
+function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground, canUpdateAll, catalogs, maxHops, fieldTypes, drafts, draft, update, editCatalog, field, close }: Props & { field: FieldSummary; close: () => void }) {
   const { b, i18n } = useBuilderLabels(dark)
   const key = field.key
   const type = typeOf(field)
@@ -203,7 +204,7 @@ function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground
     !missingFormula(settings) && !scopeIssue && canUpdateAll?.(key, settings) === true
   const parameters: FieldParameters = { dark, csrfToken, type, field, settings, update: configure, optionValues,
     updateAll: computed.has(type) ? { disabled: !updateAllAllowed, onClick: () => save(true) } : undefined,
-    stage: Boolean(stage), objects, fieldTypes, drafts, object: item.key, local: Object.keys(draft.fields ?? {}) }
+    stage: Boolean(stage), objects, maxHops, fieldTypes, drafts, object: item.key, local: Object.keys(draft.fields ?? {}) }
   const dirty = useDialogChanges(settings, label, limits, scope, edits) || blocked
   const content = <>
       <FieldBasics {...parameters} readOnly={!editable}>

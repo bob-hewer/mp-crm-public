@@ -309,7 +309,7 @@ it('preserves implicit contact suggestions and explicit indexes on a new one-to-
   const peer = { object: 'Permit', source: {}, manual: {},
     value: { ...newField(), type: 'relation', key: 'order', target: 'Order', inverse: 'permit', label: 'Order' } }
   const links = new Map([['permit', { kind: 'oneToOne' as const, manual: {}, peer }]])
-  const data = { ...metadata, optionCatalogs: {} }
+  const data = { ...metadata, maxHops: 2, optionCatalogs: {} }
   expect(relationDocuments('Order', owner, links, data, 'en').Order.settings?.indexes).toEqual({ fields: [
     { field: 'email', dedup: true }, { field: 'phone', dedup: true }, { field: 'permit', unique: true },
   ] })
@@ -2609,6 +2609,13 @@ it('offers only collection paths to rollups and narrows aggregates to the projec
   expect(calculationPaths(metadata, 'lines.order.name').member).toEqual({ object: 'Line', maxHops: 1 })
   expect(calculationPaths(metadata, 'tags').member).toBeUndefined()
   expect(calculationPaths({ ...metadata, object: 'Line' }, 'order.lines.price').member).toEqual({ object: 'Line', maxHops: 0 })
+  const deep = { ...metadata, maxHops: 3, object: 'Line' }
+  expect(calculationPaths(deep, 'order.lines.price').member).toEqual({ object: 'Line', maxHops: 1 })
+  expect(calculationPaths(deep, 'order.lines.order').paths).toEqual(['order.lines.order.name'])
+  const formula = calculationPaths({ ...deep, type: 'expression' }, '')
+  expect(formula.kinds.has('order.lines.0.order.name')).toBe(true)
+  expect(formula.kinds.has('order.lines.0.order.lines.price')).toBe(false)
+  expect(calculationPaths({ ...metadata, maxHops: 0 }, '').paths).toEqual(['tags'])
   expect(targets.paths).toEqual(['lines.price', 'lines.day', 'lines.note'])
   expect(targets.through).toEqual(['lines', 'lines.order'])
   expect([...targets.branches]).toEqual([
