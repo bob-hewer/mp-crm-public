@@ -140,6 +140,7 @@ func (t *recordTx) sortTerm(object string, sort records.QuerySort, plan *selecti
 			if !ok {
 				break
 			}
+			plan.usesClock = plan.usesClock || t.cat.UsesClock(object, a.Field)
 			a.Kind = calc.Program.Result
 		}
 		cast := elementCast[a.Kind]

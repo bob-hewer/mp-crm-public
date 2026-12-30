@@ -16,7 +16,7 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 	}
 	var rows string
 	guard := "TRUE"
-	var choiceGuards [3]string
+	choiceGuards := make([]string, len(f.Args))
 	kinds := make([]string, len(f.Args))
 	values := make([]string, len(f.Args))
 	for i, arg := range f.Args {
@@ -38,7 +38,7 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 		if err != nil {
 			return operand{}, err
 		}
-		if f.Name == "IF" {
+		if f.Name == "IF" || f.Name == "AND" || f.Name == "OR" {
 			choiceGuards[i] = v.guard
 		} else {
 			guard = combineGuards(guard, v.guard)
@@ -74,6 +74,18 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 		out.sql = orderedArraySQL(f.Name, rows, kinds[0], values)
 	case "AND", "OR":
 		out.sql = logicalCallSQL(f.Name, values)
+		// Ignore an unread operand only after a visible decisive value.
+		// A hidden earlier operand must never become a SQL NULL input.
+		for i, guard := range choiceGuards {
+			if guard == "TRUE" {
+				choiceGuards[i] = ""
+			} else {
+				choiceGuards[i] = "NOT (" + guard + ")"
+			}
+		}
+		if hidden := logicalFailureSQL(f.Name, values, choiceGuards); hidden != "" {
+			out.guard = "NOT (" + hidden + ")"
+		}
 	case "DURATION":
 		out.sql = durationCallSQL(values)
 	case "TODAY":
@@ -239,9 +251,18 @@ func numericCallSQL(name string, values []string) string {
 	if name == "MOD" {
 		return "mod(" + a + ",NULLIF(" + b + ",0))"
 	}
-	// Clamp before evaluation even when the planner folds constant expressions.
-	exponent := "least(greatest(trunc(" + b + "),0),100)"
-	return "(CASE WHEN " + a + " IS NULL OR " + b + " IS NULL OR " + b + " < 0 OR " + b + " > 100 OR " + b + " <> trunc(" + b + ") THEN NULL ELSE power(" + a + "," + exponent + ") END)"
+	// PostgreSQL power(numeric,numeric) rounds even small integral powers.
+	// Use exact multiplication and halve the exponent on each of at most
+	// seven steps. Evaluate both operands once, including nested powers.
+	return `(WITH RECURSIVE powers(base, exponent, product) AS (
+		SELECT base, exponent::int, 1::numeric
+		FROM (VALUES (` + a + `,` + b + `)) inputs(base, exponent)
+		WHERE base IS NOT NULL AND exponent BETWEEN 0 AND 100 AND exponent = trunc(exponent)
+		UNION ALL
+		SELECT CASE WHEN exponent > 1 THEN base * base END,
+		       exponent / 2, CASE WHEN exponent % 2 = 1 THEN product * base ELSE product END
+		FROM powers WHERE exponent > 0
+	) SELECT product FROM powers WHERE exponent = 0)`
 }
 
 // The producer supplies the relation rank or native JSON ordinal. A row

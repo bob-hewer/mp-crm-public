@@ -73,6 +73,7 @@ func (c *filterCompiler) source(key string) (operand, error) {
 	if err != nil {
 		return operand{}, err
 	}
+	c.plan.usesClock = c.plan.usesClock || t.cat.PathUsesClock(path)
 	value, err := in.value(t, path)
 	guard := "TRUE"
 	if err == errUnavailablePath {
@@ -219,8 +220,22 @@ func (in *queryInputs) value(t *recordTx, path expressions.Path) (any, error) {
 			}
 		}
 		if path.Projection != nil {
-			values, err := in.projectMembers(t, narrowed, *path.Projection)
-			return projectedResult(path, values), err
+			if path.Index == nil {
+				return in.projectMembers(t, narrowed, *path.Projection)
+			}
+			ids, err := in.memberValues(t, narrowed, path.Target, nil)
+			if err != nil || *path.Index >= len(ids) {
+				return nil, err
+			}
+			ref := records.Ref{Object: path.Target, ID: ids[*path.Index].(string)}
+			values, err := in.projectMembers(t, []records.Ref{ref}, *path.Projection)
+			if err != nil {
+				return nil, err
+			}
+			if len(values) == 0 {
+				return nil, errUnavailablePath
+			}
+			return values[0], nil
 		}
 		return in.memberValues(t, narrowed, path.Target, nil)
 	}

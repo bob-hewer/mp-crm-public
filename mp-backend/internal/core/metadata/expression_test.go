@@ -92,6 +92,9 @@ func TestStoredCurrentTimeDependencies(t *testing.T) {
 	for _, source := range []string{
 		`{"fields":{"peers":{"type":"relation_many"},"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"MAX({peers.today})"}}}},"relations":{"peers":{"targets":["Item"]}}}`,
 		`{"fields":{"peers":{"type":"relation_many"},"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"stored":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"peers.today","aggregate":"max"}}}},"relations":{"peers":{"targets":["Item"]}}}`,
+		`{"fields":{"clockDay":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},
+			"peers":{"type":"relation_many"},
+			"summary":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"peers","aggregate":"count","filter":{"op":"not","args":[{"field":"clockDay","op":"isNull"}]}}}}},"relations":{"peers":{"targets":["Item"]}}}`,
 		`{"fields":{"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"NOW()"}}}}}`,
 		`{"fields":{"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{today}"}}}}}`,
 	} {

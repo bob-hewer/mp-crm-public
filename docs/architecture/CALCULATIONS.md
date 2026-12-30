@@ -116,7 +116,11 @@ A missing link postpones the first capture. A complete path with a null source v
 
 The parser separates a numeric segment from relationship hops. The catalog binds it only to a multi-relation with a scalar suffix. SQL selects the requested ordinal. Source graphs preserve blank slots through single links and reconstruct the input order after authorization and batched reads. Lookup and Rollup retain their respective scalar-link and aggregate restrictions.
 
-NOW and TODAY use one UTC clock per evaluation. Go truncates the clock to microseconds before validation. SQL keeps native date and timestamp types until template rendering. A stored calculation cannot follow a clock-dependent virtual result through a member projection.
+An indexed filter first ranks readable records. If the projected attribute is hidden, the comparison remains unknown even under negation or a null test. A missing position is an accessible null. In a logical call, the first decisive readable argument skips later inputs. It cannot override an earlier access denial.
+
+Integer powers use exact decimal multiplication. SQL halves the exponent at each step to avoid rounding by the native power function. The allowed range of 0 to 100 limits the recursion to seven steps.
+
+The catalog propagates clock usage when binding dependencies, including both sides of a Rollup condition. The live query checks these dependencies in its selection, filters, ordering and field rules. NOW and TODAY use one UTC clock per evaluation. Go truncates the clock to microseconds before validation. SQL keeps native date and timestamp types until template rendering. A stored calculation cannot follow a clock-dependent virtual result through a member projection.
 
 ### Date differences
 

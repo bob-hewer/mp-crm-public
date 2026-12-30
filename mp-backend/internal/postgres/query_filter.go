@@ -181,11 +181,13 @@ func (c *filterCompiler) resolve(key string) (operand, error) {
 		return operand{}, err
 	}
 	if path.Index != nil {
-		rows, err := c.linkRows(queryList{target: path.Target, projection: path.Projection, object: path.Object, field: path.Attribute.Field, alias: source.alias, operand: operand{kind: path.Kind + "[]"}})
+		rows, err := c.linkRows(queryList{indexed: true, target: path.Target, projection: path.Projection, object: path.Object, field: path.Attribute.Field, alias: source.alias, operand: operand{kind: path.Kind + "[]"}})
 		if err != nil {
 			return operand{}, err
 		}
-		return operand{indexedValueSQL(rows, *path.Index), guard, path.Kind}, nil
+		alias := fmt.Sprintf("indexed%d", c.memberJoins)
+		c.plan.tables += fmt.Sprintf(" LEFT JOIN LATERAL (%s) %s ON %s.ordinal=%d", rows, alias, alias, int64(*path.Index)+1)
+		return operand{alias + ".value", combineGuards(guard, alias+".visible IS NOT FALSE"), path.Kind}, nil
 	}
 	col, err := t.queryColumn(path.Object, path.Attribute, source.alias)
 	return operand{col, guard, path.Attribute.Kind}, err
@@ -193,6 +195,7 @@ func (c *filterCompiler) resolve(key string) (operand, error) {
 
 func (c *filterCompiler) bindPath(path expressions.Path) (pathSource, string, error) {
 	t := c.tx
+	c.plan.usesClock = c.plan.usesClock || t.cat.PathUsesClock(path)
 	source := pathSource{alias: "o", guard: "TRUE"}
 	var err error
 	for _, step := range path.Steps {

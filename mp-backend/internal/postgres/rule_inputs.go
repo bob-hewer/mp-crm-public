@@ -261,16 +261,6 @@ func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, erro
 	return in.resolveFiltered(ref, path, nil)
 }
 
-func projectedResult(path expressions.Path, values []any) any {
-	if path.Index == nil {
-		return values
-	}
-	if *path.Index >= len(values) {
-		return nil
-	}
-	return values[*path.Index]
-}
-
 func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, filter *expressions.Predicate) (any, error) {
 	for _, step := range path.Steps {
 		refs, err := in.links(ref, step.Link.Field)
@@ -316,6 +306,7 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 			return ids, nil
 		}
 		list := make([]any, 0, len(refs))
+		position := 0
 		for _, r := range refs {
 			if path.Target != "" && r.Object != path.Target {
 				continue
@@ -333,6 +324,13 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 				list = append(list, r.ID)
 				continue
 			}
+			if path.Index != nil {
+				if position == *path.Index {
+					return in.resolve(r, *path.Projection)
+				}
+				position++
+				continue
+			}
 			v, err := in.resolve(r, *path.Projection)
 			if err == errUnavailablePath {
 				// SQL filters this member before reducing the collection.
@@ -344,7 +342,10 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 			}
 			list = append(list, v)
 		}
-		return projectedResult(path, list), nil
+		if path.Index != nil {
+			return nil, nil
+		}
+		return list, nil
 	}
 	if !in.available(ref, a.Field, a.Key) {
 		return nil, records.ErrForbidden

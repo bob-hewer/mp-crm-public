@@ -12,6 +12,7 @@ func TestComputationSQL(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{
  "fields":{
+  "powerText":{"type":"expression","settings":{"expressionTemplate":{"source":"CONCAT(POWER(1.23456789, 7))"}}},
   "basePrice":{"type":"decimal"},
   "price":{"type":"decimal","settings":{"formula":{"enabled":true,"expression":"{basePrice}"}}},
   "received":{"type":"datetime"},
@@ -70,6 +71,7 @@ func TestComputationSQL(t *testing.T) {
 			t.Fatalf("%s: got %q with state %q, want %q with state %q", key, display(value), display(state), want, wantState)
 		}
 	}
+	check("powerText", card, "4.37124189620885610010004822109262358637075660656881926429", "<null>")
 	check("priceStats", card, "7.125 / 2", "<null>")
 	check("conditionalLabel", card, `card ' \ }} first`, "<null>")
 	check("conditionalLabel", root, "root", "<null>")

@@ -197,7 +197,8 @@ func (c *filterCompiler) has(field string, values []any) (string, error) {
 }
 
 type queryList struct {
-	tags bool
+	tags    bool
+	indexed bool
 	operand
 	object, field, alias, target string
 	role                         string
@@ -359,6 +360,7 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 	tables := " FROM " + objectTable(target) + " o JOIN " + accountIdentities +
 		" i ON i.id=o.id AND i.object_key=" + addArg(c.args, target) + " LEFT JOIN " + lifecycle + " l ON l.id=o.id"
 	member := "o.id"
+	visibility, projected := "", ""
 	if suffix := list.projection; suffix != nil {
 		nested := filterCompiler{tx: t, object: target, plan: &selection{}, args: c.args, joins: make(map[string]pathSource)}
 		source, guard, err := nested.bindPath(*suffix)
@@ -366,7 +368,14 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 			return "", err
 		}
 		tables += nested.plan.tables
-		scope += " AND " + guard
+		if list.indexed {
+			// Rank readable members before checking their projected field.
+			// A hidden value consumes its position and makes the result unknown.
+			visibility = ",(" + guard + ") IS TRUE AS visible"
+			projected = ",v.visible"
+		} else {
+			scope += " AND " + guard
+		}
 		member, err = t.queryColumn(suffix.Object, suffix.Attribute, source.alias)
 		if err != nil {
 			return "", err
@@ -375,8 +384,8 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 			member += ` COLLATE "C"`
 		}
 	}
-	visible := "SELECT o.id," + member + " AS member" + tables + " WHERE " + activeClause(target) + " AND " + scope
+	visible := "SELECT o.id," + member + " AS member" + visibility + tables + " WHERE " + activeClause(target) + " AND " + scope
 	from, key, value := t.projectedRelationStorage(b, c.args)
-	return "SELECT v.member AS value,row_number() OVER (ORDER BY " + relationPosition(b, "e") + " NULLS FIRST,v.id) AS ordinal FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
+	return "SELECT v.member AS value,row_number() OVER (ORDER BY " + relationPosition(b, "e") + " NULLS FIRST,v.id) AS ordinal" + projected + " FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
 		" WHERE e." + key + "=" + list.alias + ".id", nil
 }
