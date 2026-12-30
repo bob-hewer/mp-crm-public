@@ -14,6 +14,7 @@ type FieldPath struct {
 	// Projection is the scalar suffix after one to-many hop. The suffix may
 	// contain a single to-one link but no further collection projection.
 	Projection *FieldPath
+	Index      *int   // Select one member of this projection, yielding a scalar.
 	Target     string // Concrete object selected at the collection hop.
 	Steps      []PathStep
 	Object     string
@@ -100,12 +101,12 @@ func (cat *Catalog) relationTarget(object, key string, calculation bool) (string
 
 func (cat *Catalog) resolveFieldPath(object, path string, collection bool, computed func(string, string) (string, error)) (FieldPath, error) {
 	var result FieldPath
-	parts := strings.Split(path, ".")
-	if !formula.ValidPath(path) {
+	parts, indexedHop, index, valid := formula.PathParts(path)
+	if !valid || indexedHop >= 0 && collection {
 		return result, formula.ErrInvalid
 	}
 	part := &result
-	for _, key := range parts[:len(parts)-1] {
+	for hop, key := range parts[:len(parts)-1] {
 		field, target, ok := cat.pathRelation(object, key, computed != nil)
 		if !ok {
 			return result, formula.ErrInvalid
@@ -115,7 +116,9 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			return result, err
 		}
 		if !cat.SingularLink(object, field) {
-			if !collection {
+			if hop == indexedHop {
+				result.Index = &index
+			} else if !collection {
 				return result, formula.ErrInvalid
 			}
 			result.Object, result.Attribute, result.Target = object, link, target
@@ -123,6 +126,9 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			part = result.Projection
 			collection = false
 		} else {
+			if hop == indexedHop {
+				return result, formula.ErrInvalid
+			}
 			part.Steps = append(part.Steps, PathStep{object, link, target})
 		}
 		object = target
@@ -162,7 +168,7 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			a.Kind = "objectType"
 			part.Object, part.Attribute, part.Kind = object, a, a.Kind
 			result.Kind = part.Kind
-			if collection || result.Projection != nil {
+			if collection || result.Projection != nil && result.Index == nil {
 				result.Kind += "[]"
 			}
 			return result, nil
@@ -210,7 +216,7 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 		part.Attribute = a
 		part.Kind = a.Kind
 		result.Kind = a.Kind
-		if collection || result.Projection != nil {
+		if collection || result.Projection != nil && result.Index == nil {
 			result.Kind += "[]"
 		}
 		return result, nil

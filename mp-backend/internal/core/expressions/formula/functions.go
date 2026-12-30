@@ -6,6 +6,8 @@ import (
 	"strings"
 )
 
+const MaxExponent = 100
+
 // Function is the public signature used by the editor and both executors.
 type Function struct {
 	Name           string            `json:"name"`
@@ -19,13 +21,14 @@ type Function struct {
 }
 
 type Argument struct {
-	Name     string   `json:"name"`
-	HintKey  string   `json:"hintKey"`
-	Kinds    []string `json:"kinds"`
-	Required bool     `json:"required"`
-	Variadic bool     `json:"variadic"`
-	Minimum  *int     `json:"minimum,omitempty"`
-	Maximum  *int     `json:"maximum,omitempty"`
+	Name       string   `json:"name"`
+	HintKey    string   `json:"hintKey"`
+	Kinds      []string `json:"kinds"`
+	Required   bool     `json:"required"`
+	Variadic   bool     `json:"variadic"`
+	WholeValue bool     `json:"wholeValue,omitempty"`
+	Minimum    *int     `json:"minimum,omitempty"`
+	Maximum    *int     `json:"maximum,omitempty"`
 }
 
 func functionCatalog() []Function {
@@ -75,7 +78,7 @@ func functionCatalog() []Function {
 	}
 	sliceFunction := func(name, example string, substring bool) Function {
 		fn := unary(name, example, "text", textKinds)
-		arg := Argument{Name: "count", HintKey: "expression." + name + ".count", Kinds: numbers, Required: true}
+		arg := Argument{Name: "count", HintKey: "expression." + name + ".count", Kinds: numbers, Required: true, WholeValue: true, Minimum: &minimum}
 		if substring {
 			start := arg
 			start.Name = "start"
@@ -115,8 +118,19 @@ func functionCatalog() []Function {
 	duration.Arguments[0].Name = "number"
 	duration.Arguments[0].HintKey = "expression.DURATION.number"
 	duration.Arguments = append(duration.Arguments, Argument{Name: "unit", HintKey: "expression.DURATION.unit", Kinds: textKinds, Required: true})
-	today := Function{Name: "TODAY", Arguments: []Argument{}, Result: "date", Example: "TODAY()", Empty: "null", Executors: []string{"go", "sql"}}
-	now := Function{Name: "NOW", Arguments: []Argument{}, Result: "datetime", Example: "NOW()", Empty: "null", Executors: []string{"go", "sql"}}
+	power := binaryNumber("POWER", "exponent")
+	maxExponent := MaxExponent
+	power.Arguments[1].WholeValue = true
+	power.Arguments[1].Minimum = &minimum
+	power.Arguments[1].Maximum = &maxExponent
+	power.Example = "POWER(2,10)"
+	test := func(name, example string, kinds []string, empty string) Function {
+		fn := unary(name, example, "boolean", kinds)
+		fn.Empty = empty
+		return fn
+	}
+	today := Function{Name: "TODAY", Arguments: []Argument{}, Result: "date", Example: "TODAY()", Empty: "clock", Executors: []string{"go", "sql"}}
+	now := Function{Name: "NOW", Arguments: []Argument{}, Result: "datetime", Example: "NOW()", Empty: "clock", Executors: []string{"go", "sql"}}
 	dateDiff := unary("DATE_DIFF", "DATE_DIFF(factStart, factEnd)", "integer", []string{"date", "datetime"})
 	dateDiff.Arguments[0].Name = "start"
 	dateDiff.Arguments[0].HintKey = "expression.DATE_DIFF.start"
@@ -136,9 +150,9 @@ func functionCatalog() []Function {
 		dateArithmetic("DATE_ADD", "DATE_ADD(createdAt, DURATION(3, unit))"),
 		dateArithmetic("DATE_SUBTRACT", "DATE_SUBTRACT(TODAY(), DURATION(7, unit))"),
 		join, first, last,
-		unary("ANY", "ANY(items.active)", "boolean", []string{"boolean[]"}),
-		unary("ALL", "ALL(items.active)", "boolean", []string{"boolean[]"}),
-		binaryNumber("POWER", "exponent"),
+		test("ANY", "ANY(items.active)", []string{"boolean[]"}, "false"),
+		test("ALL", "ALL(items.active)", []string{"boolean[]"}, "true"),
+		power,
 		binaryNumber("MOD", "divisor"),
 		logical("AND"), logical("OR"),
 		sliceFunction("LEFT", "LEFT(name, count)", false),
@@ -149,8 +163,8 @@ func functionCatalog() []Function {
 		textFunction("REPLACE", "REPLACE(name, search, replacement)", "text", "search", "replacement"),
 		textFunction("TRIM", "TRIM(name)", "text"),
 		textFunction("LENGTH", "LENGTH(name)", "integer"),
-		unary("IS_EMPTY", "IS_EMPTY(name)", "boolean", scalar),
-		unary("IS_NULL", "IS_NULL(price)", "boolean", scalar),
+		test("IS_EMPTY", "IS_EMPTY(name)", scalar, "true"),
+		test("IS_NULL", "IS_NULL(price)", scalar, "true"),
 		unary("NOT", "NOT(active)", "boolean", []string{"boolean"}),
 		unary("CEIL", "CEIL(price)", "decimal", numbers),
 		unary("FLOOR", "FLOOR(price)", "decimal", numbers),
@@ -179,7 +193,7 @@ func signatureFor(name string, count int) (Function, error) {
 			continue
 		}
 		args := fn.Arguments
-		if count > len(args) && !args[len(args)-1].Variadic {
+		if count > len(args) && (len(args) == 0 || !args[len(args)-1].Variadic) {
 			break
 		}
 		if count < len(args) && args[count].Required {
@@ -197,11 +211,11 @@ func ValidateCall(name string, args []*Formula) error {
 		return err
 	}
 	for i, spec := range fn.Arguments {
-		if spec.Minimum == nil || i >= len(args) {
+		if spec.WholeValue || spec.Minimum == nil || i >= len(args) {
 			continue
 		}
 		v, err := strconv.Atoi(args[i].Number)
-		if args[i].Op != "number" || err != nil || v < *spec.Minimum || v > *spec.Maximum {
+		if args[i].Op != "number" || err != nil || v < *spec.Minimum || spec.Maximum != nil && v > *spec.Maximum {
 			return ErrInvalid
 		}
 	}

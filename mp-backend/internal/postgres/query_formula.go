@@ -15,7 +15,7 @@ func (c *filterCompiler) formulaOperand(f *expressions.Formula, fx bool) (operan
 	var err error
 	switch f.Op {
 	case "call":
-		return c.formulaCall(f)
+		v, err = c.formulaCall(f)
 	case "number":
 		return operand{addArg(c.args, f.Number) + "::text::numeric", "TRUE", "decimal"}, nil
 	case "field":

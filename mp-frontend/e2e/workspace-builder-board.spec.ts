@@ -364,20 +364,24 @@ test('transfer package keeps exact values, matches existing records and maps ext
   expect(applied).toBe(1)
 })
 
-test('resumes background publication after reload and refreshes the editor when it succeeds', async ({ page }) => {
+for (const ru of [false, true]) test('resumes background publication after reload and refreshes the editor when it succeeds ' + (ru ? 'ru' : 'en'), async ({ page }) => {
+  if (ru) await russianManager(page)
   const fieldTypes = [{ key: 'expression', instanceOpen: true, properties: [
     { path: '/settings/expressionTemplate', editable: true }, { path: '/settings/materialized', editable: true },
   ] }]
   const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
     fields: [{ key: 'amount', open: true, attributes: [{ key: 'amount', role: 'value', kind: 'decimal', storage: 'column', open: true }],
-      properties: [{ path: '/type', editable: false, value: 'decimal' }, { path: '/settings/label', editable: true, value: 'Amount' }] }],
+      properties: [{ path: '/type', editable: false, value: 'decimal' }, { path: '/settings/label', editable: true, value: 'Amount' }] },
+      { key: 'parts', open: true, properties: [{ path: '/type', editable: false, value: 'relation_many' },
+        { path: '/settings/label', editable: true, value: 'Parts' },
+        { path: '/relation', editable: false, value: { targets: ['Deal'] } }] }],
     properties: [{ path: '/settings/label', editable: true, value: 'Deals' }] }
   const job = { id, kind: 'schema_plan', group: 'bulk', state: 'queued', createdAt: '2026-03-08T12:00:00Z', attempts: 0, processed: 0 }
   let submissions = 0
   let submitted: Definition | undefined
   let complete = false
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: complete ? candidate : revision, items: [object] } }))
-  const signature = { result: 'decimal', arguments: [{ name: 'value', kinds: ['decimal'], required: true, variadic: false }] }
+  const signature = { result: 'decimal', arguments: [{ name: 'value', hintKey: 'expression.ABS.value', kinds: ['decimal'], required: true, variadic: false }] }
   await page.route('**/api/web/expressions/functions', route => route.fulfill({ json: { functions: [
     { ...signature, name: 'ABS', executors: ['sql', 'go'] }, { ...signature, name: 'Unavailable', executors: ['go'] },
   ] } }))
@@ -394,7 +398,7 @@ test('resumes background publication after reload and refreshes the editor when 
     expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     expect(request.url()).toMatch(/\/admin\/metadata$/)
     expect(request.postDataJSON()).toMatchObject({ revision, background: true, objects: { Deal: { fields: { price: {
-      type: 'expression', settings: { materialized: true, expressionTemplate: { source: 'ABS({amount})' } },
+      type: 'expression', settings: { materialized: true, expressionTemplate: { source: 'ABS({parts.0.amount})' } },
     } } } } })
     submitted = request.postDataJSON().objects.Deal
     submissions++
@@ -404,38 +408,44 @@ test('resumes background publication after reload and refreshes the editor when 
     ...job, state: complete ? 'succeeded' : 'running', attempts: 1, processed: complete ? 300 : 256,
   } }))
   await page.goto('/crm/settings/Deal')
-  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
-  await page.getByRole('button', { name: 'Add field' }).click()
-  await page.getByRole('textbox', { name: 'Field name' }).fill('Price')
-  await page.getByRole('textbox', { name: 'Field key' }).fill('price')
+  await page.getByRole('tab', { name: ru ? 'Поля' : 'Fields', exact: true }).click()
+  await page.getByRole('button', { name: ru ? 'Добавить поле' : 'Add field' }).click()
+  await page.getByRole('textbox', { name: ru ? 'Название поля' : 'Field name' }).fill('Price')
+  await page.getByRole('textbox', { name: ru ? 'Ключ поля' : 'Field key' }).fill('price')
   const editor = page.locator('[data-field-type=formulaEditor]')
-  await expect(editor.getByRole('button', { name: 'Expression mode' })).toHaveAttribute('aria-pressed', 'true')
-  const insert = editor.getByRole('button', { name: 'Insert field or function' })
+  await expect(editor.getByRole('button', { name: ru ? 'Режим выражения' : 'Expression mode' })).toHaveAttribute('aria-pressed', 'true')
+  const insert = editor.getByRole('button', { name: ru ? 'Подставить поле или функцию' : 'Insert field or function' })
   await expect(insert).toBeEnabled()
   await insert.click()
-  await page.getByRole('menuitem', { name: 'Formula' }).hover()
-  await page.getByRole('menuitem', { name: 'Math' }).hover()
+  await page.getByRole('menuitem', { name: ru ? 'Формула' : 'Formula' }).hover()
+  await page.getByRole('menuitem', { name: ru ? 'Математика' : 'Math' }).hover()
   await expect(page.getByRole('menuitem', { name: 'ABS' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Unavailable' })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'ABS' }).hover()
+  await expect(page.getByRole('tooltip')).toContainText(ru ? /модуль/ : /without its sign/)
   await page.getByRole('menuitem', { name: 'ABS' }).click()
   await insert.click()
-  await page.getByRole('menuitem', { name: 'Amount' }).click()
-  await expect(editor.locator('textarea.inputarea')).toHaveValue('ABS({amount})')
+  await page.getByRole('menuitem', { name: 'Parts' }).last().hover()
+  await page.getByRole('menuitem', { name: ru ? /Первая запись/ : /First record/ }).hover()
+  const amounts = page.getByRole('menuitem', { name: 'Amount' })
+  await expect(amounts).toHaveCount(3)
+  await amounts.last().click()
+  await expect(editor.locator('textarea.inputarea')).toHaveValue('ABS({parts.0.amount})')
   await expect(page.getByRole('combobox', { name: 'Available field' })).toHaveCount(0)
-  await page.getByRole('switch', { name: 'Store result' }).click()
-  await page.getByRole('dialog', { name: 'Add field' }).getByRole('button', { name: 'Update all' }).click()
-  await expect(page.getByText('Updating in the background. The existing schema stays active until completion.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open published object' })).toHaveCount(0)
+  await page.getByRole('switch', { name: ru ? 'Хранить результат' : 'Store result' }).click()
+  await page.getByRole('dialog', { name: ru ? 'Добавить поле' : 'Add field' }).getByRole('button', { name: ru ? 'Обновить все' : 'Update all' }).click()
+  await expect(page.getByText(ru ? 'Обновление выполняется в фоне. До его завершения действует прежняя схема.' : 'Updating in the background. The existing schema stays active until completion.')).toBeVisible()
+  await expect(page.getByRole('button', { name: ru ? 'Открыть опубликованный объект' : 'Open published object' })).toHaveCount(0)
   await expect(page.getByText(id, { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('tab', { name: 'Fields', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: ru ? 'Поля' : 'Fields', exact: true })).toBeVisible()
   await page.reload()
-  await expect(page.getByText('Updating in the background. The existing schema stays active until completion.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open published object' })).toHaveCount(0)
+  await expect(page.getByText(ru ? 'Обновление выполняется в фоне. До его завершения действует прежняя схема.' : 'Updating in the background. The existing schema stays active until completion.')).toBeVisible()
+  await expect(page.getByRole('button', { name: ru ? 'Открыть опубликованный объект' : 'Open published object' })).toHaveCount(0)
   complete = true
-  await expect(page.getByText('Changes saved', { exact: true })).toBeVisible()
+  await expect(page.getByText(ru ? 'Изменения сохранены' : 'Changes saved', { exact: true })).toBeVisible()
   await expect(page).toHaveURL('/crm/settings/Deal')
-  await page.getByRole('tab', { name: 'Fields', exact: true }).click()
-  await expect(page.getByRole('tab', { name: 'Fields', exact: true, selected: true })).toBeVisible()
+  await page.getByRole('tab', { name: ru ? 'Поля' : 'Fields', exact: true }).click()
+  await expect(page.getByRole('tab', { name: ru ? 'Поля' : 'Fields', exact: true, selected: true })).toBeVisible()
   await expect(page.getByRole('cell', { name: 'Price', exact: true })).toBeVisible()
   expect(submissions).toBe(1)
 })

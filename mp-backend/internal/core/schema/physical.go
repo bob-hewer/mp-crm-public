@@ -44,6 +44,9 @@ const ActiveUniqueVersion = 2
 // A receipt describes columns only. SQL expressions are server-owned.
 const FieldIndexVersion = 3
 
+// RelationOrderVersion adds nullable positions to existing FKs and edges.
+const RelationOrderVersion = 4
+
 func (m Model) ActiveKeys(table string) bool {
 	return m.Version >= ActiveUniqueVersion && m.Tables[table][TrashColumn] == "boolean"
 }
@@ -77,7 +80,7 @@ func (m Model) Validate() error {
 	if err := m.validateRetired(); err != nil {
 		return err
 	}
-	if m.Version < 0 || m.Version > FieldIndexVersion || m.Version < FieldIndexVersion && len(m.Folded) > 0 || m.Version == 0 && len(m.Indexes) != 0 {
+	if m.Version < 0 || m.Version > RelationOrderVersion || m.Version < FieldIndexVersion && len(m.Folded) > 0 || m.Version == 0 && len(m.Indexes) != 0 {
 		return fmt.Errorf("unsupported metadata storage version %d or index specification", m.Version)
 	}
 	if m.Tables == nil {
@@ -234,6 +237,19 @@ func CompatibleProjectionUpgrade(before, after Model) bool {
 		for _, col := range cols {
 			if !old[col] {
 				return false
+			}
+		}
+	}
+	if before.Version < RelationOrderVersion && after.Version >= RelationOrderVersion {
+		before.Tables = maps.Clone(before.Tables)
+		for table, cols := range before.Tables {
+			before.Tables[table] = maps.Clone(cols)
+			for name, typ := range after.Tables[table] {
+				edge := strings.HasPrefix(table, "rel_") && (name == "source_position" || name == "target_position")
+				inverse := strings.HasPrefix(table, "obj_") && strings.HasPrefix(name, "position_")
+				if (edge || inverse) && typ == "bigint" && cols[name] == "" {
+					before.Tables[table][name] = typ
+				}
 			}
 		}
 	}

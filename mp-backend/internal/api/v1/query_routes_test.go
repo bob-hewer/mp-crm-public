@@ -124,6 +124,15 @@ func TestExpressionFunctionsRequireReadScope(t *testing.T) {
 				t.Fatal(arg)
 			}
 		}
+		if empty, ok := map[string]string{"ANY": "false", "ALL": "true", "IS_NULL": "true", "IS_EMPTY": "true", "JOIN": "empty", "CONCAT": "empty", "NOW": "clock", "TODAY": "clock"}[name]; ok && fn["empty"] != empty {
+			t.Errorf("%s empty policy = %v, want %s", name, fn["empty"], empty)
+		}
+		if name == "POWER" {
+			exponent := args[1].(map[string]any)
+			if exponent["minimum"] != float64(0) || exponent["maximum"] != float64(100) || exponent["wholeValue"] != true {
+				t.Errorf("exponent %v", exponent)
+			}
+		}
 		if name == "ROUND" {
 			if len(args) != 2 {
 				t.Fatal(args)

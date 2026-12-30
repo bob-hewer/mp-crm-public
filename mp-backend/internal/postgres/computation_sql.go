@@ -210,9 +210,9 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction, filter *e
 		case "DURATION":
 			sql = durationCallSQL(values)
 		case "TODAY":
-			sql = "CURRENT_DATE"
+			sql = "(transaction_timestamp() AT TIME ZONE 'UTC')::date"
 		case "NOW":
-			sql = "(to_char(transaction_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') || 'Z')"
+			sql = "transaction_timestamp()"
 		case "DATE_DIFF":
 			sql = dateDiffCallSQL(values, kinds)
 		case "DATE_ADD", "DATE_SUBTRACT":
@@ -326,6 +326,14 @@ func (c *fieldSQL) prefix(row string, steps []metadata.PathStep) fieldPrefix {
 }
 
 func (c *fieldSQL) scalar(row string, path metadata.FieldPath) (fieldTerm, string, error) {
+	if path.Index != nil {
+		value, err := c.collection(row, path, nil)
+		if err != nil {
+			return fieldTerm{}, "", err
+		}
+		value.sql = indexedValueSQL(value.sql, *path.Index)
+		return value, "", nil
+	}
 	p := c.prefix(row, path.Steps)
 	value := fieldTerm{sql: p.row + "." + attr(path.Attribute.Key), kind: path.Kind}
 	// An ordinary column can have a formula rule, but readers still see
@@ -356,6 +364,10 @@ func (c *fieldSQL) scalar(row string, path metadata.FieldPath) (fieldTerm, strin
 	return value, fingerprint, nil
 }
 
+func indexedValueSQL(rows string, index int) string {
+	return fmt.Sprintf("(SELECT value FROM (%s) AS members(value,ordinal) WHERE ordinal=%d)", rows, int64(index)+1)
+}
+
 func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expressions.Predicate) (fieldTerm, error) {
 	p := c.prefix(row, path.Steps)
 	if path.Attribute.Storage != "reference" {
@@ -378,9 +390,11 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expre
 	}
 	owner := p.selectValue(p.row + ".id")
 	from := calculationTable(b.TargetObject, member)
+	position := relationPosition(b, member)
 	var where string
 	if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
 		edge := c.alias()
+		position = relationPosition(b, edge)
 		source, target := "source_id", "target_id"
 		if b.Reversed {
 			source, target = target, source
@@ -412,7 +426,7 @@ func (c *fieldSQL) collection(row string, path metadata.FieldPath, filter *expre
 	if filterFailure != "" {
 		value.failure = anyFailure([]string{value.failure, filterFailure})
 	}
-	value.sql = "SELECT " + value.sql + tail
+	value.sql = "SELECT " + value.sql + ",row_number() OVER (ORDER BY " + position + " NULLS FIRST," + member + ".id) AS ordinal" + tail
 	value.kind = path.Kind
 	return value, nil
 }

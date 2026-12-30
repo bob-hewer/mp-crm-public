@@ -131,6 +131,9 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	if err != nil {
 		return nil, err
 	}
+	for _, rec := range graph.Records() {
+		g.nodeOrder = append(g.nodeOrder, rec.Ref().ID)
+	}
 	edits := graph.MembershipEdits()
 	if len(edits) > maxGraphReferences {
 		return nil, records.ErrInvalid

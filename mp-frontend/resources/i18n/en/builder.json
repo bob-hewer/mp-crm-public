@@ -385,6 +385,7 @@
   "builder.automaticFormulaHint": "Formulas require an optional field without a default value. For money, set a fixed currency.",
   "builder.automaticFormula": "Calculate automatically",
   "builder.formula": "Formula",
+  "builder.indexedMember": "First record · replace 0 with the desired index",
   "builder.expressionSource": "Expression or template",
   "builder.through": "Target relation",
   "builder.sameObject": "Current object",

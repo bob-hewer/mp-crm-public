@@ -8,12 +8,6 @@ func durationCallSQL(values []string) string {
 }
 
 func dateDiffCallSQL(values, kinds []string) string {
-	if kinds[0] == "date" && kinds[1] == "date" {
-		return "((" + values[1] + ")::date-(" + values[0] + ")::date)*86400"
-	}
-	if kinds[0] == "datetime" && kinds[1] == "datetime" {
-		return "(extract(epoch from (" + values[1] + ")::timestamptz-(" + values[0] + ")::timestamptz)::bigint)"
-	}
 	start := "(" + values[0] + ")::timestamptz"
 	end := "(" + values[1] + ")::timestamptz"
 	if kinds[0] == "date" {
@@ -22,7 +16,7 @@ func dateDiffCallSQL(values, kinds []string) string {
 	if kinds[1] == "date" {
 		end = "((" + values[1] + ")::date::timestamp AT TIME ZONE 'UTC')"
 	}
-	return "(extract(epoch from " + end + "-" + start + ")::bigint)"
+	return "round(abs(extract(epoch from (" + end + "-" + start + "))))::bigint"
 }
 
 func dateArithmeticCallSQL(name string, values []string, kind string) string {

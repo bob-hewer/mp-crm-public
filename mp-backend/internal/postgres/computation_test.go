@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"encoding/json"
 	"mpcrm/internal/core/records"
 	"testing"
 	"testing/fstest"
@@ -98,20 +99,22 @@ func TestStoredJoinExpressionProjectsInLiveCard(t *testing.T) {
 		"definition/objects/Contact.json": {Data: []byte(`{"fields":{
  "artists":{"type":"relation_many"},
  "artistNames":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"JOIN({artists.name}, \", \")"}}},
+ "indexed":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{artists.0.name}"}}},
+ "missing":{"type":"expression","settings":{"expressionTemplate":{"source":"{artists.2.name}"}}},
  "liveArtistNames":{"type":"expression","settings":{"expressionTemplate":{"source":"JOIN({artists.name}, \", \")"}}},
  "firstArtistName":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"FIRST({artists.name})"}}},
  "lastArtistName":{"type":"expression","settings":{"expressionTemplate":{"source":"LAST({artists.name})"}}},
  "firstArtistCreatedAt":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"MIN({artists.createdAt})"}}}
  },"relations":{"artists":{"targets":["Artist"],"inverseOf":"contacts"}}}`)},
-		"definition/objects/Artist.json": {Data: []byte(`{"fields":{"contacts":{"type":"relation_many"}},"relations":{"contacts":{"targets":["Contact"]}}}`)},
+		"definition/objects/Artist.json": {Data: []byte(`{"fields":{"contacts":{"type":"relation_many"},"manager":{"type":"relation"}},"relations":{"contacts":{"targets":["Contact"]},"manager":{"targets":["Contact"]}}}`)},
 	})
 	contact, err := repo.Create(ctx, p, "Contact", records.Change{Values: map[string]any{"name": "Contact"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	artists := make([]records.Row, 0, 2)
-	for _, name := range []string{"A", "B"} {
-		artist, err := repo.Create(ctx, p, "Artist", records.Change{Values: map[string]any{
+	for i, name := range []string{"A", "B"} {
+		artist, err := repo.Create(ctx, p, "Artist", records.Change{ID: []string{"f0000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000001"}[i], Values: map[string]any{
 			"name": name, "contacts": []any{map[string]any{"id": contact.ID}},
 		}})
 		if err != nil {
@@ -124,10 +127,10 @@ func TestStoredJoinExpressionProjectsInLiveCard(t *testing.T) {
 		first = artists[1].Values["createdAt"].(string)
 	}
 	contact, err = repo.Get(ctx, p, "Contact", contact.ID)
-	if err != nil || contact.Values["artistNames"] != "A, B" && contact.Values["artistNames"] != "B, A" ||
+	if err != nil || contact.Values["artists"].([]any)[0].(map[string]any)["id"] != artists[0].ID || contact.Values["indexed"] != "A" || contact.Values["missing"] != nil || contact.Values["artistNames"] != "A, B" ||
 		contact.Values["liveArtistNames"] != contact.Values["artistNames"] ||
-		(contact.Values["firstArtistName"] != "A" && contact.Values["firstArtistName"] != "B") ||
-		(contact.Values["lastArtistName"] != "A" && contact.Values["lastArtistName"] != "B") ||
+		contact.Values["firstArtistName"] != "A" ||
+		contact.Values["lastArtistName"] != "B" ||
 		contact.Values["firstArtistCreatedAt"] != first {
 		t.Fatalf("stored collection formulas: %#v, %v", contact.Values, err)
 	}
@@ -141,6 +144,33 @@ func TestStoredJoinExpressionProjectsInLiveCard(t *testing.T) {
 		values["firstArtistName"] != contact.Values["firstArtistName"] || values["lastArtistName"] != contact.Values["lastArtistName"] ||
 		values["firstArtistCreatedAt"] != first {
 		t.Fatalf("live card formulas: %#v", values)
+	}
+	contact, err = repo.Update(ctx, p, "Contact", contact.ID, records.Change{Version: contact.Version, Values: map[string]any{"artists": []any{map[string]any{"id": artists[1].ID}, map[string]any{"id": artists[0].ID}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact, err = repo.Get(ctx, p, "Contact", contact.ID)
+	if err != nil || contact.Values["indexed"] != "B" || contact.Values["artistNames"] != "B, A" || contact.Values["liveArtistNames"] != "B, A" ||
+		contact.Values["firstArtistName"] != "B" || contact.Values["lastArtistName"] != "A" ||
+		contact.Values["artists"].([]any)[0].(map[string]any)["id"] != artists[1].ID {
+		t.Fatalf("reordered: %v %#v", err, contact.Values)
+	}
+	if _, err = repo.Update(ctx, p, "Artist", artists[0].ID, records.Change{Version: artists[0].Version, Values: map[string]any{"managerId": contact.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	sourcePage, err := repo.Query(ctx, p, "Contact", records.Query{FilterText: "name = $source.artists.1.manager.name", Source: &records.QuerySource{Object: "Contact", ID: contact.ID}})
+	if err != nil || len(sourcePage.Items) != 1 {
+		t.Errorf("blank slots in a source projection: %v, %v", sourcePage.Items, err)
+	}
+	sourceResult, err := repo.Query(ctx, p, "Artist", records.Query{FilterText: "name = $source.artists.0.name", Source: &records.QuerySource{Object: "Contact", ID: contact.ID}})
+	if err != nil || len(sourceResult.Items) != 1 || sourceResult.Items[0].ID != artists[1].ID {
+		t.Errorf("index on a source projection: %v, %v", sourceResult.Items, err)
+	}
+	for _, filter := range []string{`{"field":"artists.0.name","op":"eq","value":"B"}`, `{"field":"artists.2.name","op":"isNull"}`, `{"expr":"LENGTH({artists.1.name})+1","op":"eq","value":"2"}`} {
+		page, err := repo.Query(ctx, p, "Contact", records.Query{Filter: json.RawMessage(filter)})
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != contact.ID {
+			t.Errorf("indexed filter %s: %v %v", filter, page.Items, err)
+		}
 	}
 }
 
@@ -188,4 +218,101 @@ func TestStoredLookupTwoHopCapture(t *testing.T) {
 	}
 	change("Company", org, map[string]any{"regionId": other.ID})
 	check("Region B", "Region B")
+}
+
+func TestInverseFKOrderSurvivesTrashAndReattachment(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{
+ "parent":{"type":"relation"},"children":{"type":"relation_many"},
+ "summary":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"JOIN({children.name}, \", \")"}}}
+ },"relations":{"parent":{"targets":["Note"]},"children":{"targets":["Note"],"inverseOf":"parent"}}}`)}})
+	create := func(name string, parent any) records.Row {
+		t.Helper()
+		row, err := repo.Create(ctx, p, "Note", records.Change{Values: map[string]any{"name": name, "parentId": parent}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	owner := create("owner", nil)
+	a, b, c := create("A", owner.ID), create("B", owner.ID), create("C", owner.ID)
+	check := func(want string) records.Row {
+		t.Helper()
+		row, err := repo.Get(ctx, p, "Note", owner.ID)
+		if err != nil || row.Values["summary"] != want {
+			t.Fatalf("want %q got %v, %v", want, row.Values, err)
+		}
+		return row
+	}
+	check("A, B, C")
+	if err := repo.Archive(ctx, p, "Note", b.ID, b.Version); err != nil {
+		t.Fatal(err)
+	}
+	current := check("A, C")
+	_, err := repo.Update(ctx, p, "Note", owner.ID, records.Change{Version: current.Version, Values: map[string]any{"children": []any{map[string]any{"id": c.ID}, map[string]any{"id": a.ID}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("C, A")
+	if _, err = repo.Restore(ctx, p, "Note", b.ID, b.Version+1); err != nil {
+		t.Fatal(err)
+	}
+	current = check("C, B, A")
+	for _, add := range []bool{false, true} {
+		current, err = repo.ChangeLink(ctx, p, "Note", owner.ID, "children", records.Ref{Object: "Note", ID: c.ID}, add, current.Version)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("B, A, C")
+}
+
+func TestRelationOrderIndependentEnds(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Song.json": {Data: []byte(`{"fields":{
+ "artists":{"type":"relation_many"},
+ "names":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"JOIN({artists.name}, \", \")"}}},
+ "firstPrice":{"type":"expression","settings":{"expressionTemplate":{"source":"{artists.0.price}"}}}
+ },"relations":{"artists":{"targets":["Artist"],"inverseOf":"songs"}}}`)},
+		"definition/objects/Artist.json": {Data: []byte(`{"fields":{
+ "price":{"type":"decimal"},"songs":{"type":"relation_many"},
+ "names":{"type":"expression","settings":{"expressionTemplate":{"source":"JOIN({songs.name}, \", \")"}}}
+ },"relations":{"songs":{"targets":["Song"]}}}`)},
+	})
+	a := fCreate(t, repo, p, "Artist", map[string]any{"name": "A", "price": "10"})
+	b := fCreate(t, repo, p, "Artist", map[string]any{"name": "B", "price": "20"})
+	pair := func(x, y records.Row) []any { return []any{map[string]any{"id": x.ID}, map[string]any{"id": y.ID}} }
+	x := fCreate(t, repo, p, "Song", map[string]any{"name": "X", "artists": pair(a, b)})
+	y := fCreate(t, repo, p, "Song", map[string]any{"name": "Y", "artists": pair(a, b)})
+	read := func(object, id string) records.Row {
+		t.Helper()
+		row, err := repo.Get(ctx, p, object, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	update := func(object, id string, values map[string]any) {
+		t.Helper()
+		if _, err := repo.Update(ctx, p, object, id, records.Change{Version: read(object, id).Version, Values: values}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(artists, price, songs string) {
+		t.Helper()
+		song, artist := read("Song", x.ID), read("Artist", a.ID)
+		if song.Values["names"] != artists || song.Values["firstPrice"] != price || artist.Values["names"] != songs {
+			t.Fatalf("want %s/%s/%s, got %v/%v/%v", artists, price, songs, song.Values["names"], song.Values["firstPrice"], artist.Values["names"])
+		}
+	}
+	check("A, B", "10", "X, Y")
+	update("Artist", b.ID, map[string]any{"price": "25"})
+	check("A, B", "10", "X, Y")
+	update("Song", x.ID, map[string]any{"artists": pair(b, a)})
+	check("B, A", "25", "X, Y")
+	update("Artist", a.ID, map[string]any{"songs": pair(y, x)})
+	check("B, A", "25", "Y, X")
+	update("Artist", b.ID, map[string]any{"name": "C"})
+	check("C, A", "25", "Y, X")
 }

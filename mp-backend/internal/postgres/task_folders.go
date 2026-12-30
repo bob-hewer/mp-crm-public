@@ -28,7 +28,7 @@ func (t *recordTx) taskPlacementVisible(args *[]any) string {
 }
 
 func (t *recordTx) taskFolderPlacements(args *[]any) string {
-	return "SELECT o.id,o." + attr("folderId") + " FROM " + objectTable("TaskList") + " o WHERE " +
+	return "SELECT o.id,o." + attr("folderId") + ", " + "o." + positionColumn(metadata.RelationBinding{OwnerField: "folder"}) + " FROM " + objectTable("TaskList") + " o WHERE " +
 		activeKeyPredicate("TaskList", "o") + "o." + attr("folderId") + " IS NOT NULL AND " + t.taskPlacementVisible(args)
 }
 
