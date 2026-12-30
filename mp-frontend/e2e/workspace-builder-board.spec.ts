@@ -911,7 +911,7 @@ test('starts with an empty menu and saves a pipeline with explicit reopening', a
 
 test('disabling manual creation hides table, board and column actions while keeping navigation', async ({ page }) => {
   await page.route('**/api/web/records', route => route.fulfill({ json: {
-    revision: candidate, items: [{ ...object, allowManualCreate: false }],
+    revision: candidate, items: [{ ...object, allowCreateManual: false }],
   } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,

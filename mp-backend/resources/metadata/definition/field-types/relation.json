@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 3,
+  "RevisionVersion": 4,
   "relation": "one",
   "attributes": [
     {
@@ -34,9 +34,6 @@
         "read_only",
         "read_only_after_create"
       ]
-    },
-    "allowCreate": {
-      "kind": "boolean"
     },
     "api": {
       "kind": "apiAccess"
@@ -73,6 +70,9 @@
     },
     "filters": {
       "kind": "relationFilters"
+    },
+    "allowCreateRelation": {
+      "kind": "boolean"
     }
   }
 }

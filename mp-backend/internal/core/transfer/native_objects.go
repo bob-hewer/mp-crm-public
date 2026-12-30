@@ -25,6 +25,7 @@ func sourceObject(files map[string][]byte, key string) (map[string]any, error) {
 // Compare the local and incoming documents in the same representation so
 // reimporting an RGB-based archive after a palette upgrade remains a no-op.
 func prepareObjectDocument(doc map[string]any) {
+	metadata.NormalizeCreationSettings(doc)
 	settings, _ := doc["settings"].(map[string]any)
 	if value, ok := settings["color"].(string); ok {
 		settings["color"] = fieldtypes.ObjectPaletteColor(value)

@@ -1,7 +1,8 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 11,
+  "RevisionVersion": 12,
   "settings": {
+    "allowCreateManual": false,
     "titleField": "name"
   },
   "fields": {

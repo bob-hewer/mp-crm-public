@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "relation": "parent",
   "attributes": [
     {
@@ -77,11 +77,8 @@
     "filters": {
       "kind": "relationFilters"
     },
-    "allowCreate": {
+    "allowCreateRelation": {
       "kind": "boolean"
-    },
-    "disabledCreateTargets": {
-      "kind": "textList"
     }
   }
 }

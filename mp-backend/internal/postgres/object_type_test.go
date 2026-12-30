@@ -171,7 +171,7 @@ func TestRelationLabelOnlySchema(t *testing.T) {
 	ctx := t.Context()
 	repo, _, admin := aclRecordFixture(t, fstest.MapFS{
 		"definition/objects/Activity.json": {Data: []byte(`{"fields":{
-		  "customer":{"type":"relation","settings":{"label":"Customer","allowCreate":true,"rules":{"visible":[{"field":"name","op":"eq","value":"Public"}]}}},
+		  "customer":{"type":"relation","settings":{"label":"Customer","allowCreateRelation":true,"rules":{"visible":[{"field":"name","op":"eq","value":"Public"}]}}},
 		  "links":{"type":"parent_many"},
 		  "private":{"type":"relation"},
 		  "noLabel":{"type":"relation_many"},
@@ -200,7 +200,7 @@ func TestRelationLabelOnlySchema(t *testing.T) {
 	}
 	for key, label := range map[string]string{"customer": "customerName", "links": "linksNames"} {
 		field := schema.Fields[key]
-		if field.Create || field.Update || field.Multiple != (key == "links") || len(field.Targets) != 0 || len(field.Rules) != 0 || field.Settings["allowCreate"] != nil || len(field.Attributes) != 1 {
+		if field.Create || field.Update || field.Multiple != (key == "links") || len(field.Targets) != 0 || len(field.Rules) != 0 || field.Settings["allowCreateRelation"] != nil || len(field.Attributes) != 1 {
 			t.Errorf("%s should only describe a read-only label: %+v", key, field)
 			continue
 		}

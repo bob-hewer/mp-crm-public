@@ -260,7 +260,7 @@ it('prefills cascade only for a new polymorphic child with a single parent', asy
 })
 
 it('disables creation of the new child from the parent without disabling creation of parents', async () => {
-  const fieldTypes = linkTypes.map(t => ({ ...t, properties: [{ path: '/settings/allowCreate', editable: true }] }))
+  const fieldTypes = linkTypes.map(t => ({ ...t, properties: [{ path: '/settings/allowCreateRelation', editable: true }] }))
   const { calls } = mount((url, init) => {
     if (url.endsWith('/export')) return Response.json({ format: 'mpcrm.configuration', version: 1, objects: { Order: {} }, records: [] })
     return Response.json(init.method === 'GET' ? { ...metadata, fieldTypes, relationTargets: ['Order'], objects: [entry] } :
@@ -272,7 +272,7 @@ it('disables creation of the new child from the parent without disabling creatio
   await click('Add relation')
   await selectRelation('Related object', 'Orders')
   await selectRelation('Relation type', 'Related record of several object types')
-  const create = await screen.findByRole('switch', { name: 'Allow creation' })
+  const create = await within(screen.getByRole('region', { name: 'Current object' })).findByRole('switch', { name: 'Allow creation' })
   expect(create).toBeChecked()
   fireEvent.click(create)
   await click('Apply changes')
@@ -280,9 +280,9 @@ it('disables creation of the new child from the parent without disabling creatio
   const request = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
   const objects = JSON.parse(String(request?.[1].body)).objects
   expect(objects.Item.relations.order).toEqual({ targets: ['Order'], cascadeDelete: true })
-  expect(objects.Item.fields.order.settings.allowCreate).toBeUndefined()
+  expect(objects.Item.fields.order.settings.allowCreateRelation).toBeUndefined()
   expect(objects.Order.relations.items).toEqual({ targets: ['Item'], inverseOf: 'order' })
-  expect(objects.Order.fields.items.settings.allowCreate).toBe(false)
+  expect(objects.Order.fields.items.settings.allowCreateRelation).toBe(false)
 })
 
 it('disambiguates relation keys, handles acronyms and respects endpoint restrictions', () => {
@@ -1930,7 +1930,10 @@ it('includes the plural label, chosen menu icon, color and visibility in one sav
   fireEvent.click(screen.getByRole('button', { name: 'Choose color' }))
   fireEvent.click(await screen.findByRole('button', { name: 'rose' }))
   await user.click(screen.getByRole('switch', { name: 'Show in navigation' }))
-  const manual = screen.getByRole('switch', { name: 'Allow manual creation' })
+  const relations = screen.getByRole('switch', { name: 'In relations' })
+  expect(relations).toBeChecked()
+  fireEvent.click(relations)
+  const manual = screen.getByRole('switch', { name: 'In lists' })
   expect(manual).toBeChecked()
   await user.click(manual)
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
@@ -1938,7 +1941,7 @@ it('includes the plural label, chosen menu icon, color and visibility in one sav
   await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
   expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[path, 'GET'], [path, 'POST']])
   expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.settings).toEqual({
-    label: 'Order', pluralLabel: 'Orders', icon: 'shopping-cart', color: 'rose', showNavigation: false, allowManualCreate: false,
+    label: 'Order', pluralLabel: 'Orders', icon: 'shopping-cart', color: 'rose', showNavigation: false, allowCreateManual: false, allowCreateRelation: false,
     calendarEnabled: false, titleField: 'name',
   })
 })

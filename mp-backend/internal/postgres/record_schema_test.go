@@ -29,7 +29,7 @@ func TestManualCreationCatalog(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"Allocation", "Payment"} {
+		for _, name := range []string{"Allocation", "Payment", "Task"} {
 			index := slices.IndexFunc(result.Items, func(item records.ObjectActions) bool { return item.Object == name })
 			if index < 0 {
 				t.Fatal("missing", name)
@@ -43,11 +43,11 @@ func TestManualCreationCatalog(t *testing.T) {
 			if err != nil || json.Unmarshal(data, &values) != nil {
 				t.Fatal("invalid catalog entry")
 			}
-			if key == "" && name == "Allocation" {
-				if values["allowManualCreate"] != false {
+			if key == "" && (name == "Allocation" || name == "Task") {
+				if values["allowCreateManual"] != false {
 					t.Fatal("expected disabled manual creation")
 				}
-			} else if _, ok := values["allowManualCreate"]; ok {
+			} else if _, ok := values["allowCreateManual"]; ok {
 				t.Fatal("unexpected override for default settings or API v1")
 			}
 		}
@@ -175,7 +175,7 @@ func TestRelationInverseFieldProjection(t *testing.T) {
 		}
 		return field
 	}
-	if string(project("Contact", "artists", "contacts").Settings["allowCreate"]) != "true" {
+	if string(project("Contact", "artists", "contacts").Settings["allowCreateRelation"]) != "true" {
 		t.Fatal("lost creation setting")
 	}
 	project("Artist", "contacts", "artists")
@@ -558,5 +558,44 @@ func TestTaskTypeWorkloadChoices(t *testing.T) {
 	delete(tx.decisions, "TaskType")
 	if out, err := tx.describeRecordField("TaskType", "personMode", attrs, false); err != nil || out.Settings["options"] != nil {
 		t.Fatal("unauthorized choices", err)
+	}
+}
+
+func TestRelatedCreationCeiling(t *testing.T) {
+	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Order.json": {Data: []byte(`{
+    "settings":{"allowManualCreate":false},
+    "fields":{"contact":{"type":"parent","settings":{"allowCreate":true,"disabledCreateTargets":["Person"]}}},
+    "relations":{"contact":{"targets":["Person","Company"]}}}`)},
+		"definition/objects/Person.json":  {Data: []byte(`{}`)},
+		"definition/objects/Company.json": {Data: []byte(`{"settings":{"allowCreateRelation":false}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := &recordTx{recordModel: newRecordModel(catalog), membership: &access.Membership{Administrator: true}, decisions: map[string]metadata.RecordAccess{}, permissions: map[[2]string]bool{}}
+	for _, object := range []string{"Order", "Person", "Company"} {
+		if _, err := tx.decision(object); err != nil {
+			t.Fatal(err)
+		}
+		tx.permissions[[2]string{object, "read"}] = true
+	}
+	for _, key := range []string{"", "api"} {
+		tx.actor.KeyID = key
+		schema, err := tx.projectSchema("Order", true, []string{"contact"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := schema.Fields["contact"]
+		if len(f.Targets) != 2 {
+			t.Fatal(f)
+		}
+		if key == "" {
+			if !slices.Equal(f.CreateTargets, []string{"Person"}) || string(f.Settings["allowCreateRelation"]) != "true" || f.Settings["allowCreate"] != nil {
+				t.Fatal(f)
+			}
+		} else if string(f.Settings["allowCreate"]) != "true" || f.Settings["allowCreateRelation"] != nil {
+			t.Fatal(f)
+		}
 	}
 }

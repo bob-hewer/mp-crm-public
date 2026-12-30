@@ -880,7 +880,7 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
   const versions = [revision, 'b'.repeat(64), 'c'.repeat(64), 'd'.repeat(64)]
   const types = ['relation', 'relation_many', 'parent', 'parent_many'].map(key => ({
     key, instanceOpen: true,
-    properties: ['description', 'required', 'hidden', 'protected', 'showInFeed', 'allowCreate', 'editability']
+    properties: ['description', 'required', 'hidden', 'protected', 'showInFeed', 'allowCreateRelation', 'editability']
       .map(name => ({ path: '/settings/' + name, editable: true, ...(name === 'editability' &&
         { declaration: { choices: ['editable', 'read_only'] } }) })),
   }))
@@ -909,7 +909,7 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
             { path: '/type', editable: false, value: field.type },
             { path: '/settings/label', editable: true, value: field.settings?.label },
             { path: '/relation', editable: true, value: doc.relations?.[key] },
-            { path: '/settings/allowCreate', editable: true, value: field.settings?.allowCreate },
+            { path: '/settings/allowCreateRelation', editable: true, value: field.settings?.allowCreateRelation },
             { path: '/settings/rules', editable: true, declaration: { shape: { properties: { visible: {}, validation: {} } } } },
             { path: '/settings/filters', editable: true },
           ],
@@ -997,10 +997,10 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect(dialog).toHaveCount(0)
   expect(saves()).toBe(1)
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: true } })
-  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBeUndefined()
+  expect(objects.Invoice.fields?.contacts.settings?.allowCreateRelation).toBeUndefined()
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts' } })
   expect(objects.Contact.fields).toEqual({ code: { type: 'integer' },
-    invoices: { type: 'relation_many', settings: { label: 'Документы', allowCreate: false } } })
+    invoices: { type: 'relation_many', settings: { label: 'Документы', allowCreateRelation: false } } })
   await page.goto('/crm/settings/Contact')
   await page.getByRole('tab', { name: 'Связи', exact: true }).click()
   await page.getByRole('cell', { name: 'Документы', exact: true }).click()
@@ -1026,8 +1026,8 @@ test('configures a relation from both objects, retaining manual captions and end
   expect(objects.Contact.relations).toEqual({ invoices: { targets: ['Invoice'], inverseOf: 'contacts', cascadeDelete: true } })
   expect(objects.Invoice.relations).toEqual({ contacts: { targets: ['Contact'], cascadeDelete: false } })
   expect(objects.Invoice.settings?.translations).toMatchObject({ ru: { fields: { contacts: 'Получатели' } } })
-  expect(objects.Invoice.fields?.contacts.settings?.allowCreate).toBe(false)
-  expect(objects.Contact.fields?.invoices.settings?.allowCreate).toBe(true)
+  expect(objects.Invoice.fields?.contacts.settings?.allowCreateRelation).toBe(false)
+  expect(objects.Contact.fields?.invoices.settings?.allowCreateRelation).toBe(true)
   const predicate = [{ field: 'name', op: 'isNull' }]
   const rules = { visible: predicate, validation: { invalidWhen: predicate, message: 'Укажите название' } }
   const filters = { Contact: predicate }
@@ -1049,19 +1049,19 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect.poll(saves).toBe(3)
   expect(objects.Invoice.fields?.contacts.settings).toMatchObject({
     filters: { Contact: [...predicate, { op: 'matchesAllLinks', field: '$self', value: { source: 'manager' } }] },
-    allowCreate: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
+    allowCreateRelation: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
   })
 })
 
-test('configures polymorphic creation for the current object and preserves other targets', async ({ page }) => {
+test('configures polymorphic creation once for all targets and keeps the reverse direction independent', async ({ page }) => {
   const parent = (key: string, label: string): Definition => ({
-    settings: { label }, fields: { [key]: { type: 'relation_many', settings: { label: 'Позиции', allowCreate: false } } },
+    settings: { label }, fields: { [key]: { type: 'relation_many', settings: { label: 'Позиции', allowCreateRelation: false } } },
     relations: { [key]: { targets: ['Item'], inverseOf: 'owner' } },
   })
   const objects: Record<string, Definition> = {
     Order: parent('lines', 'Заказ'), Project: parent('items', 'Проект'),
     Item: { settings: { label: 'Позиция', pluralLabel: 'Позиции' },
-      fields: { owner: { type: 'parent', settings: { label: 'Родитель', allowCreate: false } } },
+      fields: { owner: { type: 'parent', settings: { label: 'Родитель', allowCreateRelation: false } } },
       relations: { owner: { targets: ['Order', 'Project'] } } },
   }
   const { dialog, left, creation, cascade, apply, saves } = await relationBuilder(page, objects)
@@ -1072,7 +1072,7 @@ test('configures polymorphic creation for the current object and preserves other
     await page.getByRole('tab', { name: 'Связи', exact: true }).click()
     await page.getByRole('cell', { name: object === 'Item' ? 'Родитель' : 'Позиции', exact: true }).click()
     await expect(create).toBeVisible()
-    await expect(dialog.getByRole('switch', { name: creation })).toHaveCount(1)
+    await expect(dialog.getByRole('switch', { name: creation })).toHaveCount(2)
     await expect(dialog.getByRole('switch', { name: cascade })).toHaveCount(1)
   }
   await open('Project')
@@ -1080,10 +1080,10 @@ test('configures polymorphic creation for the current object and preserves other
   await create.click()
   await apply.click()
   await expect.poll(saves).toBe(1)
-  expect(objects.Item.fields?.owner.settings).toMatchObject({ allowCreate: true, disabledCreateTargets: ['Order'] })
-  expect(objects.Project.fields?.items.settings?.allowCreate).toBe(false)
+  expect(objects.Item.fields?.owner.settings).toMatchObject({ allowCreateRelation: true })
+  expect(objects.Project.fields?.items.settings?.allowCreateRelation).toBe(false)
   await open('Order')
-  await expect(create).not.toBeChecked()
+  await expect(create).toBeChecked()
   await open('Project')
   await expect(create).toBeChecked()
   await open('Item')
@@ -1093,7 +1093,7 @@ test('configures polymorphic creation for the current object and preserves other
   await remove.click()
   await apply.click()
   await expect.poll(saves).toBe(2)
-  expect(objects.Order.fields?.lines.settings?.allowCreate).toBe(true)
+  expect(objects.Order.fields?.lines.settings?.allowCreateRelation).toBe(true)
   expect(objects.Item.relations?.owner).toEqual({ targets: ['Order', 'Project'], cascadeDelete: true })
   await open('Item')
   await expect(create).toBeChecked()
@@ -1102,7 +1102,7 @@ test('configures polymorphic creation for the current object and preserves other
   await remove.click()
   await apply.click()
   await expect.poll(saves).toBe(3)
-  expect(objects.Order.fields?.lines.settings?.allowCreate).toBe(false)
+  expect(objects.Order.fields?.lines.settings?.allowCreateRelation).toBe(false)
   expect(objects.Item.relations?.owner).toEqual({ targets: ['Order', 'Project'], cascadeDelete: false })
 })
 

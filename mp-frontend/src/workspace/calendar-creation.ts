@@ -31,7 +31,7 @@ export function calendarTargets(sources: CalendarSource[], catalog: CatalogItem[
     if (taskScope && taskScope !== 'inbox') return []
     const key = schema.object
     const item = catalog.find(entry => entry.object === key)
-    if (!item || !canCreateManually(item) || taskScope && !editableTaskField(schema, 'name', true)) return []
+    if (!item || (taskScope ? !item.actions.includes('create') || !editableTaskField(schema, 'name', true) : !canCreateManually(item))) return []
     const mapping = settings?.objects?.[key] ?? defaultMapping(schema)
     const source = taskScope ? taskCalendarSource(schema, taskScope) : mapping && configuredSource(schema, mapping)
     if (!source) return []

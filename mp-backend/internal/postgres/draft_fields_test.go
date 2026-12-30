@@ -117,7 +117,7 @@ func TestRelatedCreationAppliesPipelineAndInverse(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Contact.json": {Data: []byte(`{
-			"fields":{"artists":{"type":"relation_many","settings":{"allowCreate":true}}},
+			"fields":{"artists":{"type":"relation_many","settings":{"allowCreateRelation":true}}},
 			"relations":{"artists":{"targets":["Artist"],"inverseOf":"contacts"}}}`)},
 		"definition/objects/Artist.json": {Data: []byte(`{
 			"fields":{"contacts":{"type":"relation_many","settings":{"required":true}},

@@ -28,7 +28,13 @@ func testNativeTransfer(t *testing.T, server recordTestServer) {
 	id := records.NewID()
 	pack := objectMap{
 		"format": "mpcrm.configuration", "version": 1,
-		"objects": objectMap{key: objectMap{"fields": objectMap{"amount": objectMap{"type": "decimal"}}}},
+		"objects": objectMap{key: objectMap{
+			"settings": objectMap{"allowManualCreate": false, "allowCreateRelation": false},
+			"fields": objectMap{"amount": objectMap{"type": "decimal"}, "other": objectMap{
+				"type": "relation", "settings": objectMap{"allowCreate": false},
+			}},
+			"relations": objectMap{"other": objectMap{"targets": []string{key}}},
+		}},
 		"records": []objectMap{{"object": key, "id": id, "values": objectMap{"name": "First", "amount": "745.12"}}},
 	}
 	body := objectMap{"package": pack}
@@ -43,8 +49,19 @@ func testNativeTransfer(t *testing.T, server recordTestServer) {
 	web.call("POST", route+"export", objectMap{"records": map[string][]string{key: {records.NewID()}}}, 400, nil)
 	var exported transfer.Package
 	web.call("POST", route+"export", objectMap{"objects": []string{key}, "records": map[string][]string{key: {id}}}, 200, &exported)
-	if len(exported.Objects) != 1 || len(exported.Records) != 1 || exported.Records[0].ID != id || exported.Records[0].Values["amount"] != "745.12" || len(exported.Records[0].Values) != 2 {
+	if len(exported.Objects) != 1 || len(exported.Records) != 1 || exported.Records[0].ID != id || exported.Records[0].Values["amount"] != "745.12" || len(exported.Records[0].Values) != 3 || exported.Records[0].Values["otherId"] != nil {
 		t.Fatal("unexpected portable values", exported)
+	}
+	var definition struct {
+		Settings map[string]any
+		Fields   map[string]struct{ Settings map[string]any }
+	}
+	if err := json.Unmarshal(exported.Objects[key], &definition); err != nil {
+		t.Fatal(err)
+	}
+	if definition.Settings["allowCreateManual"] != false || definition.Settings["allowCreateRelation"] != false ||
+		definition.Fields["other"].Settings["allowCreateRelation"] != false || definition.Settings["allowManualCreate"] != nil || definition.Fields["other"].Settings["allowCreate"] != nil {
+		t.Fatal("creation settings lost during transfer", definition)
 	}
 	var duplicate transfer.NativeReview
 	web.call("POST", route+"preview", objectMap{"package": exported}, 200, &duplicate)

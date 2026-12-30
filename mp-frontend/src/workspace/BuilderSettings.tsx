@@ -174,8 +174,10 @@ export function BuilderSettings({ dark, admin, item, draft, fields, submittedFie
     <div className={columns}>
       {can('showNavigation') && <Toggle dark={dark} label={b('showNavigation')} checked={settings.showNavigation !== false}
         change={showNavigation => set({ showNavigation })} />}
-      {can('allowManualCreate') && <Toggle dark={dark} label={b('allowManualCreate')} checked={settings.allowManualCreate !== false}
-        change={allowManualCreate => set({ allowManualCreate })} />}
+      {can('allowCreateManual') && <Toggle dark={dark} label={b('allowCreateManual')} checked={settings.allowCreateManual !== false}
+        change={allowCreateManual => set({ allowCreateManual })} />}
+      {can('allowCreateRelation') && <Toggle dark={dark} label={b('allowCreateRelation')} checked={settings.allowCreateRelation !== false}
+        change={allowCreateRelation => set({ allowCreateRelation })} />}
       {primaryCardFields.map(cardToggle)}
       {admin && ['assigneeEnabled', 'groupEnabled'].map(key => can(key) &&
         <Toggle key={key} dark={dark} label={b(key)} checked={(settings[key] ?? setting(item, key)?.value) === true}

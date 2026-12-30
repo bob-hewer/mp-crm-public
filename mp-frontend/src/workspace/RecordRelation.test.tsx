@@ -60,7 +60,7 @@ function mount(name: string, saved?: { name: string; id: string; canOpen: boolea
 
 afterEach(() => vi.unstubAllGlobals())
 
-const artistField = { ...field, targets: ['Artist'], settings: { allowCreate: true } }
+const artistField = { ...field, targets: ['Artist'], settings: { allowCreateRelation: true } }
 const soloArtist = { ...artistField, relation: 'one', type: 'relation', multiple: false,
   attributes: [{ ...field.attributes[0], key: 'artistId' }] }
 

@@ -646,7 +646,7 @@ function WorkspaceContent({ session, appearance }: Props) {
               {taskDrag.content}
               {lists.isError && <Alert dark={dark} tone="error" title={problem(lists.error) + ' · ' + t('retry')} onClick={() => void lists.refetch()} />}
               <Tasks key={taskScope} {...screen} assignments={assigned} renderCreateAction={renderCreateAction} scope={taskScope} open={(id, source) => open('Task', id, source)}
-                createAt={canCreate && !opening ? values => startCreate(values, 'calendar') : undefined}
+                createAt={createItem?.actions.includes('create') && !opening ? values => startCreate(values, 'calendar') : undefined}
                 weekStart={taskNavigation.weekStart} onWeekPeriod={taskNavigation.setWeekPeriod}
                 catalog={items} preferences={preferences} />
             </TaskDragContext> : inInbox ? <div className="shell-list flex min-h-0 flex-1 flex-col gap-2">

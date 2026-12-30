@@ -113,8 +113,11 @@ func (t *recordTx) objectCatalog(write bool) (records.ObjectCatalog, error) {
 		item.BookingEnabled = use.ManualRelationTarget && t.cat.BookingEnabled(object)
 		settings := t.defs.Objects[object].Settings
 		// Presentation only. Keep API v1 and relation creation grants unchanged.
-		if t.actor.KeyID == "" && !use.ServiceOnly && string(settings["allowManualCreate"]) == "false" {
-			item.AllowManualCreate = new(false)
+		if t.actor.KeyID == "" && string(settings["allowCreateManual"]) == "false" {
+			item.AllowCreateManual = new(false)
+		}
+		if t.actor.KeyID == "" && string(settings["allowCreateRelation"]) == "false" {
+			item.AllowCreateRelation = new(false)
 		}
 		for key, dst := range map[string]*string{
 			"label": &item.Label, "pluralLabel": &item.PluralLabel, "icon": &item.Icon, "color": &item.Color,

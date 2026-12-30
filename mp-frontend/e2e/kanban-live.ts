@@ -22,7 +22,7 @@ export async function checkRecordBoard(page: Page, marker: string) {
   } } } })
   expect(published.status()).toBe(200)
   await page.goto('/crm/settings/Estimate')
-  const manual = page.getByRole('switch', { name: /^(Allow manual creation|Разрешить ручное создание)$/ })
+  const manual = page.getByRole('switch', { name: /^(In lists|В списках)$/ })
   await expect(manual).toBeChecked()
   const changed = page.waitForResponse(r => r.url().endsWith(metadata) && r.request().method() === 'POST')
   await manual.click()

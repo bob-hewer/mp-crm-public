@@ -1174,7 +1174,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			}
 			contacts["cascadeDelete"] = !enabled
 			definition := func(key string, link body, create bool) body {
-				return body{"fields": body{key: body{"type": "relation_many", "settings": body{"allowCreate": create}}}, "relations": body{key: link}}
+				return body{"fields": body{key: body{"type": "relation_many", "settings": body{"allowCreateRelation": create}}}, "relations": body{key: link}}
 			}
 			objects := body{"Business": definition("contacts", contacts, enabled), "Person": definition("companies", companies, !enabled)}
 			admin.call("POST", manager, operator.CSRFToken, marshal(body{"revision": view.Revision, "objects": objects}), 200, nil)
@@ -1190,7 +1190,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 				var schema records.RecordSchema
 				admin.call("GET", "/api/web/records/"+object+"/schema", "", nil, 200, &schema)
 				field := schema.Fields[key]
-				if string(field.Settings["allowCreate"]) != fmt.Sprint(create) || (len(field.CreateTargets) != 0) != create {
+				if string(field.Settings["allowCreateRelation"]) != fmt.Sprint(create) || (len(field.CreateTargets) != 0) != create {
 					t.Fatalf("wrong creation direction on %s.%s: %+v", object, key, field)
 				}
 				if !field.EditCreation {

@@ -210,7 +210,7 @@ func nodeSetting(p ManagerProtection, path string) SettingAccess {
 	return wholeProperty(p.Settings, path, nil)
 }
 func (c *Catalog) ObjectSetting(object, path string) SettingAccess {
-	if (path == "/settings/showNavigation" || path == "/settings/allowManualCreate") && c.objectPolicy(object).ServiceOnly {
+	if (path == "/settings/showNavigation" || path == "/settings/allowCreateManual" || path == "/settings/allowCreateRelation") && c.objectPolicy(object).ServiceOnly {
 		return SettingAccess{}
 	}
 	if c.ObjectDeleted(object) {
