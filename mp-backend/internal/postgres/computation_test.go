@@ -266,3 +266,53 @@ func TestInverseFKOrderSurvivesTrashAndReattachment(t *testing.T) {
 	}
 	check("B, A, C")
 }
+
+func TestRelationOrderIndependentEnds(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Song.json": {Data: []byte(`{"fields":{
+ "artists":{"type":"relation_many"},
+ "names":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"JOIN({artists.name}, \", \")"}}},
+ "firstPrice":{"type":"expression","settings":{"expressionTemplate":{"source":"{artists.0.price}"}}}
+ },"relations":{"artists":{"targets":["Artist"],"inverseOf":"songs"}}}`)},
+		"definition/objects/Artist.json": {Data: []byte(`{"fields":{
+ "price":{"type":"decimal"},"songs":{"type":"relation_many"},
+ "names":{"type":"expression","settings":{"expressionTemplate":{"source":"JOIN({songs.name}, \", \")"}}}
+ },"relations":{"songs":{"targets":["Song"]}}}`)},
+	})
+	a := fCreate(t, repo, p, "Artist", map[string]any{"name": "A", "price": "10"})
+	b := fCreate(t, repo, p, "Artist", map[string]any{"name": "B", "price": "20"})
+	pair := func(x, y records.Row) []any { return []any{map[string]any{"id": x.ID}, map[string]any{"id": y.ID}} }
+	x := fCreate(t, repo, p, "Song", map[string]any{"name": "X", "artists": pair(a, b)})
+	y := fCreate(t, repo, p, "Song", map[string]any{"name": "Y", "artists": pair(a, b)})
+	read := func(object, id string) records.Row {
+		t.Helper()
+		row, err := repo.Get(ctx, p, object, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	update := func(object, id string, values map[string]any) {
+		t.Helper()
+		if _, err := repo.Update(ctx, p, object, id, records.Change{Version: read(object, id).Version, Values: values}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(artists, price, songs string) {
+		t.Helper()
+		song, artist := read("Song", x.ID), read("Artist", a.ID)
+		if song.Values["names"] != artists || song.Values["firstPrice"] != price || artist.Values["names"] != songs {
+			t.Fatalf("want %s/%s/%s, got %v/%v/%v", artists, price, songs, song.Values["names"], song.Values["firstPrice"], artist.Values["names"])
+		}
+	}
+	check("A, B", "10", "X, Y")
+	update("Artist", b.ID, map[string]any{"price": "25"})
+	check("A, B", "10", "X, Y")
+	update("Song", x.ID, map[string]any{"artists": pair(b, a)})
+	check("B, A", "25", "X, Y")
+	update("Artist", a.ID, map[string]any{"songs": pair(y, x)})
+	check("B, A", "25", "Y, X")
+	update("Artist", b.ID, map[string]any{"name": "C"})
+	check("C, A", "25", "Y, X")
+}
