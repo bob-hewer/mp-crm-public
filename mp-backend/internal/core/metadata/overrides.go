@@ -326,11 +326,14 @@ func encodeOverride(object string, d document, input json.RawMessage, active *Ca
 // NormalizeOverrides returns only replacements that must actually be written
 // through the publisher's journal. A nil map value removes the custom file.
 func NormalizeOverrides(factory, custom fs.FS) (objects, policies map[string]json.RawMessage, err error) {
-	return NormalizeOverridesWithRoleKeys(factory, custom, nil)
+	return Compiler{}.NormalizeOverridesWithRoleKeys(factory, custom, nil)
 }
 
 // NormalizeOverridesWithRoleKeys writes minimal object ACL replacements under their stable role keys.
 func NormalizeOverridesWithRoleKeys(factory, custom fs.FS, roles RoleKeys) (objects, policies map[string]json.RawMessage, err error) {
+	return Compiler{}.NormalizeOverridesWithRoleKeys(factory, custom, roles)
+}
+func (compiler Compiler) NormalizeOverridesWithRoleKeys(factory, custom fs.FS, roles RoleKeys) (objects, policies map[string]json.RawMessage, err error) {
 	src, err := readChanges(factory, custom, nil, nil)
 	if err != nil {
 		return nil, nil, err
@@ -360,7 +363,7 @@ func NormalizeOverridesWithRoleKeys(factory, custom fs.FS, roles RoleKeys) (obje
 	if len(files) == 0 && len(src.installationObjects) == 0 {
 		return objects, policies, nil
 	}
-	catalog, err := src.compileCatalog(roles)
+	catalog, err := src.compileCatalog(roles, compiler)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -64,7 +64,7 @@ func bindCandidateFilter(c *metadata.Catalog, target, owner string, conditions [
 }
 
 func linkPath(c *metadata.Catalog, object, key string, allowMany bool) ([]Step, string, error) {
-	if !formula.ValidPath(key) {
+	if !formula.ValidPath(key) || strings.Count(key, ".")+1 > c.MaxHops() {
 		return nil, "", records.ErrInvalid
 	}
 	var steps []Step

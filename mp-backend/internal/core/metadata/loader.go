@@ -42,7 +42,7 @@ func LoadChangesWithRoleKeys(factory, custom fs.FS, objects, policies map[string
 	return LoadPublication(factory, custom, objects, policies, nil, nil, nil, roles)
 }
 
-func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, error) {
+func (definitions sourceDefinitions) compileCatalog(roles RoleKeys, compiler Compiler) (*Catalog, error) {
 	if len(definitions.roleDefinitions) > 0 {
 		b, err := json.Marshal(definitions.roleDefinitions)
 		if err != nil {
@@ -51,12 +51,12 @@ func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, e
 		sum := sha256.Sum256(b)
 		definitions.RoleDefinitionsDigest = hex.EncodeToString(sum[:])
 	}
-	catalog, err := Compile(definitions.Definitions)
+	catalog, err := compiler.Compile(definitions.Definitions)
 	if err != nil {
 		return nil, err
 	}
 	if definitions.installProtectedInverses(catalog) {
-		catalog, err = Compile(definitions.Definitions)
+		catalog, err = compiler.Compile(definitions.Definitions)
 		if err != nil {
 			return nil, err
 		}

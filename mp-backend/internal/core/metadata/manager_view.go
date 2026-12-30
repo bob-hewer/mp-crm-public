@@ -13,6 +13,7 @@ import (
 // ManagerView is the public read model of the configuration manager. It
 // contains metadata and no record values. Caller authorization is separate.
 type ManagerView struct {
+	MaxHops          int                             `json:"maxHops"`
 	MessageOverrides map[string]map[string]string    `json:"messageOverrides,omitempty"`
 	OptionCatalogs   map[string]ManagerOptionCatalog `json:"optionCatalogs,omitempty"`
 	Revision         string                          `json:"revision"`
@@ -92,7 +93,7 @@ func (c *Catalog) ManagerEditView() ManagerView {
 }
 
 func (c *Catalog) ManagerView() ManagerView {
-	v := ManagerView{MessageOverrides: c.MessageOverrides(), Revision: c.Digest(), Objects: []ManagerObjectView{}, FieldTypes: []ManagerTypeView{}, RelationTargets: c.RelationTargetCandidates()}
+	v := ManagerView{MaxHops: c.MaxHops(), MessageOverrides: c.MessageOverrides(), Revision: c.Digest(), Objects: []ManagerObjectView{}, FieldTypes: []ManagerTypeView{}, RelationTargets: c.RelationTargetCandidates()}
 	if len(c.definitions.OptionCatalogs) != 0 {
 		// Warn about shared edits without exposing any hidden references.
 		uses := c.catalogUsage()

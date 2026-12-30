@@ -20,6 +20,7 @@ import (
 // Pin the role identities across candidate compilation, journal verification and
 // delta encoding. A live role created since the last publication is visible here.
 type sources struct {
+	compiler metadata.Compiler
 	sourceImages
 	factory  fs.FS
 	instance Instance
@@ -27,7 +28,7 @@ type sources struct {
 }
 
 func (s *Service) sources(ctx context.Context) (sources, error) {
-	src := sources{factory: s.factory, instance: s.instance}
+	src := sources{compiler: s.compiler, factory: s.factory, instance: s.instance}
 	if s.db.RoleKeys != nil {
 		roles, err := s.db.RoleKeys(ctx)
 		if err != nil {
@@ -55,7 +56,7 @@ func (s *Service) sources(ctx context.Context) (sources, error) {
 
 func (s sources) candidate(changes Changes) (*metadata.Catalog, error) {
 	return readSources(s.instance, func(custom fs.FS) (*metadata.Catalog, error) {
-		return metadata.LoadPublicationMessages(s.factory, s.view(custom), changes.Objects, changes.ACL, changes.Admin, changes.Files, changes.Roles, s.roles, changes.Messages, changes.Catalogs)
+		return s.compiler.LoadPublicationMessages(s.factory, s.view(custom), changes.Objects, changes.ACL, changes.Admin, changes.Files, changes.Roles, s.roles, changes.Messages, changes.Catalogs)
 	})
 }
 
@@ -64,7 +65,7 @@ func (s sources) normalizeSource() (Changes, error) {
 		return Changes{}, nil
 	}
 	return readSources(s.instance, func(custom fs.FS) (Changes, error) {
-		objects, policies, err := metadata.NormalizeOverridesWithRoleKeys(s.factory, s.view(custom), s.roles)
+		objects, policies, err := s.compiler.NormalizeOverridesWithRoleKeys(s.factory, s.view(custom), s.roles)
 		return Changes{Objects: objects, ACL: policies}, err
 	})
 }

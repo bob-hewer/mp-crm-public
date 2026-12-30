@@ -390,3 +390,41 @@ func TestExpressionCurrencyBinding(t *testing.T) {
 		t.Error(issue, err)
 	}
 }
+
+func TestCatalogExpressionHopLimit(t *testing.T) {
+	const doc = `{"fields":{
+		"price":{"type":"decimal"},
+		"parent":{"type":"relation"},
+		"children":{"type":"relation_many"},
+		"cost":{"type":"lookup","settings":{"calculation":{"path":"parent.parent.parent.price"}}},
+		"total":{"type":"rollup","settings":{"calculation":{"path":"parent.children.price","aggregate":"sum","filter":{"op":"gt","field":"parent.parent.price","value":10}}}}
+	},"relations":{"parent":{"targets":["Item"]},"children":{"targets":["Item"],"inverseOf":"parent"}}}`
+	files := sourceFiles(map[string]string{"definition/objects/Item.json": doc})
+	load := func(maxHops int) (*Catalog, error) {
+		return (Compiler{MaxHops: &maxHops}).LoadPublicationMessages(resources.Factory(), files, nil, nil, nil, nil, nil, nil, nil)
+	}
+	if _, err := load(3); err == nil {
+		t.Fatal("rollup condition starts two links away")
+	}
+	c, err := load(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ManagerView().MaxHops != 4 {
+		t.Fatal("manager lost the active limit")
+	}
+	for key, valid := range map[string]bool{
+		"parent.parent.parent.parent.price":            true,
+		"parent.parent.children.0.parent.price":        true,
+		"parent.parent.parent.parent.parent.price":     false,
+		"parent.parent.children.1.parent.parent.price": false,
+		"parent.children.1.children.price":             false,
+	} {
+		if _, err := c.QueryPath("Item", key, false); (err == nil) != valid {
+			t.Errorf("path %q: %v", key, err)
+		}
+	}
+	if _, err := Load(resources.Factory(), files); err == nil {
+		t.Fatal("one installation changed the default for another")
+	}
+}

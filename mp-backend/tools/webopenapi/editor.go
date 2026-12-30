@@ -190,11 +190,11 @@ func extendEditorSchemas(s map[string]obj) {
 	s["MetadataManager"] = object(obj{
 		"messageOverrides": obj{"type": "object", "additionalProperties": messages},
 		"optionCatalogs":   obj{"type": "object", "propertyNames": ref("RecordId"), "additionalProperties": ref("OptionCatalogView")},
-		"revision":         text, "objects": objects, "relationTargets": array(text),
+		"revision":         text, "objects": objects, "relationTargets": array(text), "maxHops": integer,
 		"fieldTypes": array(object(obj{
 			"key": text, "instanceVisible": boolean, "instanceOpen": boolean, "properties": properties, "composition": obj{"type": "object"},
 		}, "key", "instanceVisible", "instanceOpen")),
-	}, "revision", "objects", "relationTargets", "fieldTypes")
+	}, "revision", "objects", "relationTargets", "fieldTypes", "maxHops")
 	s["MetadataPreview"] = object(obj{"revision": text, "candidate": text, "objects": objects}, "revision", "candidate", "objects")
 	bounds := object(obj{"min": integer, "max": integer}, "min", "max")
 	limits := object(obj{"integer": bounds, "duration": bounds, "decimal": object(obj{"maxLength": integer}, "maxLength"), "collection": object(obj{"maxItems": integer}, "maxItems")}, "integer", "duration", "decimal", "collection")

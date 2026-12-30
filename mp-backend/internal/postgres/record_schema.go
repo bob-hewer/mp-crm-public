@@ -56,7 +56,7 @@ func (t *recordTx) recordSchema(object string, canWrite bool) (records.RecordSch
 
 func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (records.RecordSchema, error) {
 	canWrite = canWrite && !reservationObject(object)
-	view := records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: expressions.MaxHops, Fields: map[string]records.FieldDescription{}}
+	view := records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: t.cat.MaxHops(), Fields: map[string]records.FieldDescription{}}
 	if t.actor.KeyID == "" {
 		view.Validation = records.EditorValidation()
 		policy := t.kanban

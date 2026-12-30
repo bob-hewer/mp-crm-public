@@ -226,7 +226,7 @@ func ValidRelatedFields(paths []string) bool {
 	seen := make(map[string]bool, len(paths))
 	for _, path := range paths {
 		i := strings.LastIndexByte(path, '.')
-		if i < 0 || strings.Contains(path[i+1:], ":") || seen[path] || !formula.ValidPath(path) {
+		if i < 0 || strings.Contains(path[i+1:], ":") || seen[path] || strings.Count(path, ".") > formula.DefaultMaxHops || !formula.ValidPath(path) {
 			return false
 		}
 		seen[path] = true

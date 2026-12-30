@@ -19,6 +19,7 @@ import (
 // A daemon publishes only committed models. Holding the lock through activation
 // prevents a slower local publisher from reinstalling an older in-memory copy.
 type Service struct {
+	compiler       metadata.Compiler
 	factory        fs.FS
 	instance       Instance
 	db             Acceptance

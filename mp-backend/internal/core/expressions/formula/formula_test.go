@@ -51,7 +51,7 @@ func TestTaggedFormulaAndType(t *testing.T) {
 			t.Error(expr, err)
 		}
 	}
-	for _, expr := range []string{"[]", "[1]", "[qty", "qty]", "[qty+x]", "[[qty]]", "[sum](qty)", "[a.b.c.d]", "[$source.]", "{{}}", "{{ [qty] }} and {{ [price] }}", "text {{[qty]}}", "{{[qty]}} suffix", "{{{{[qty]}}}}", "{{ [qty] }", strings.Repeat(" ", 16<<10) + "1"} {
+	for _, expr := range []string{"[]", "[1]", "[qty", "qty]", "[qty+x]", "[[qty]]", "[sum](qty)", "[a.b.c.1]", "[$source.]", "{{}}", "{{ [qty] }} and {{ [price] }}", "text {{[qty]}}", "{{[qty]}} suffix", "{{{{[qty]}}}}", "{{ [qty] }", strings.Repeat(" ", 16<<10) + "1"} {
 		if _, err := ParseFormula(expr); !errors.Is(err, ErrInvalid) {
 			t.Errorf("accepted %.80q", expr)
 		}
