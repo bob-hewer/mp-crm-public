@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ func TestConfigurationTransferThroughBrowser(t *testing.T) {
 	server := newRecordTestServer(t)
 	t.Run("legacy import", func(t *testing.T) { testLegacyImport(t, server.web) })
 	t.Run("native transfer", func(t *testing.T) { testNativeTransfer(t, server) })
+	t.Run("catalog round trip", func(t *testing.T) { testCatalogRoundTrip(t, server) })
 }
 
 func testNativeTransfer(t *testing.T, server recordTestServer) {
@@ -94,5 +96,65 @@ func checkTransferReceipt(t *testing.T, raw json.RawMessage, kind, failure strin
 	if !records.ValidID(receipt.ID) || receipt.Kind != kind || receipt.State != state || receipt.Error != failure ||
 		receipt.StartedAt.IsZero() || receipt.FinishedAt.Before(receipt.StartedAt) || receipt.Records != count || receipt.Objects != objects {
 		t.Fatalf("unexpected transfer receipt %+v", receipt)
+	}
+}
+
+func testCatalogRoundTrip(t *testing.T, server recordTestServer) {
+	web := server.login(t)
+	const route = "/api/web/admin/configuration/"
+	id := records.NewID()
+	keys := []string{"TransferBatch", "TransferOrder", "TransferPosition"}
+	list := json.RawMessage(`{"name":"Rank","key":"orderRank","names":{"ru":"Ранг","en":"Rank"},"options":["normal","later"]}`)
+	pack := transfer.Package{
+		Format: "mpcrm.configuration", Version: 1,
+		Objects: map[string]json.RawMessage{
+			keys[0]: json.RawMessage(`{"fields":{"orders":{"type":"relation_many"}},"relations":{"orders":{"targets":["TransferOrder"]}}}`),
+			keys[1]: json.RawMessage(`{"fields":{"position":{"type":"relation"}},"relations":{"position":{"targets":["TransferPosition"]}}}`),
+			keys[2]: json.RawMessage(`{"fields":{"rank":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + id + `"}}}}}`),
+		},
+		Catalogs: map[string]json.RawMessage{id: list},
+		Records:  []records.Node{},
+	}
+	type request = map[string]any
+	var missing transfer.NativeReview
+	web.call("POST", route+"preview", request{"package": pack, "objects": keys[:1]}, 200, &missing)
+	if missing.Digest != "" || len(missing.Conflicts) != 1 || missing.Conflicts[0] != (transfer.Conflict{Object: keys[0], Path: "/relations/orders", Code: "missing_object"}) {
+		t.Fatal("missing link", missing)
+	}
+	var malformed struct{ Issues []records.FieldError }
+	invalid := request{"format": pack.Format, "version": pack.Version, "records": pack.Records, "objects": request{
+		"TransferWrong": json.RawMessage(`{"fields":{"qty":{"type":"integer","settings":{"unsupported":"secret"}}}}`),
+	}}
+	web.call("POST", route+"preview", request{"package": invalid}, 400, &malformed)
+	if len(malformed.Issues) == 0 || malformed.Issues[0].Object != "TransferWrong" || malformed.Issues[0].Path == "" {
+		t.Fatal("missing setting diagnostic", malformed)
+	}
+	var initial transfer.NativeReview
+	web.call("POST", route+"preview", request{"package": pack}, 200, &initial)
+	if len(initial.Digest) != 64 || !reflect.DeepEqual(initial.Objects, keys) || !reflect.DeepEqual(initial.Catalogs, []string{id}) {
+		t.Fatal("initial review", initial)
+	}
+	web.call("POST", route+"apply", request{"package": pack, "digest": initial.Digest}, 200, nil)
+	export := func() transfer.Package {
+		t.Helper()
+		var result transfer.Package
+		web.call("POST", route+"export", request{"objects": keys}, 200, &result)
+		return result
+	}
+	exported := export()
+	var catalog, expected map[string]any
+	if len(exported.Objects) != 3 || len(exported.Catalogs) != 1 || json.Unmarshal(exported.Catalogs[id], &catalog) != nil ||
+		json.Unmarshal(list, &expected) != nil || !reflect.DeepEqual(catalog, expected) {
+		t.Fatal("lost catalog data", catalog)
+	}
+	for _, keep := range [][]string{{}, keys} {
+		var review transfer.NativeReview
+		web.call("POST", route+"preview", request{"package": exported, "objects": keys, "keepExisting": keep}, 200, &review)
+		if len(review.Conflicts)+len(review.Objects)+len(review.Catalogs)+review.Records != 0 || len(review.Dependencies) != 2 || review.Revision == initial.Revision {
+			t.Fatal("expected unchanged preview", review)
+		}
+	}
+	if !reflect.DeepEqual(export(), exported) {
+		t.Fatal("preview changed exported configuration")
 	}
 }

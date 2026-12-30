@@ -46,7 +46,7 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 	keep := map[string]bool{}
 	for _, key := range keepExisting {
 		if objects[key] == nil || keep[key] || !current.InstanceObject(key) {
-			return ImportDefinitions{}, records.ErrInvalid
+			return ImportDefinitions{}, &records.FieldError{Path: "/keepExisting", Code: "incompatible_mapping"}
 		}
 		keep[key] = true
 	}
@@ -77,8 +77,15 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 		dependencies := map[string]bool{}
 		for _, group := range slices.Sorted(maps.Keys(input)) {
 			members, ok := input[group].(map[string]any)
-			if !ok || (group != "fields" && group != "relations" && group != "settings") {
-				return ImportDefinitions{}, records.ErrInvalid
+			if group != "fields" && group != "relations" && group != "settings" {
+				path := "/objects/" + key
+				if metadata.ValidResourceKey(group) {
+					path = "/" + group
+				}
+				return ImportDefinitions{}, &records.FieldError{Object: key, Path: path, Code: "unknown_property"}
+			}
+			if !ok {
+				return ImportDefinitions{}, &records.FieldError{Object: key, Path: "/" + group, Code: "invalid_package_value"}
 			}
 			prior, _ := local[group].(map[string]any)
 			if prior == nil {
@@ -113,13 +120,13 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 				if group == "relations" {
 					rel, ok := value.(map[string]any)
 					if !ok {
-						return ImportDefinitions{}, records.ErrInvalid
+						return ImportDefinitions{}, &records.FieldError{Object: key, Path: "/relations", Code: "invalid_package_value"}
 					}
 					targets, _ := rel["targets"].([]any)
 					for _, target := range targets {
 						to, _ := target.(string)
 						if !metadata.ValidObjectKey(to) {
-							return ImportDefinitions{}, records.ErrInvalid
+							return ImportDefinitions{}, &records.FieldError{Object: key, Path: "/relations", Code: "invalid_package_value"}
 						}
 						if to == key || dependencies[to] {
 							continue
@@ -131,8 +138,12 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 					}
 				}
 				if old, found := prior[name]; found {
-					if !reflect.DeepEqual(old, value) && !(keep[key] && compatibleMember(group, old, value)) {
-						out.Conflicts = append(out.Conflicts, Conflict{key, path, "different_definition"})
+					if !reflect.DeepEqual(old, value) {
+						if !compatibleMember(group, old, value) {
+							out.Conflicts = append(out.Conflicts, Conflict{key, path, "incompatible_definition"})
+						} else if !keep[key] {
+							out.Conflicts = append(out.Conflicts, Conflict{key, path, "different_definition"})
+						}
 					}
 					continue
 				}
