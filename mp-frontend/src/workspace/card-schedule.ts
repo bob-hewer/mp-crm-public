@@ -176,7 +176,7 @@ export function cardSchedule(source: ScheduleSource, zone: string, owner?: Sched
 
   function changes(next: ScheduleValue) {
     const patch = timers.changes(next)
-    function set(item: typeof start, raw: string | number | boolean | null) {
+    function set(item: typeof marker, raw: string | number | boolean | null) {
       if (!item?.writable || item.value === raw || item.value == null && raw == null) return
       if (!item.date && typeof raw === 'string' && typeof item.value === 'string' &&
         Temporal.Instant.compare(item.value, raw) === 0) return

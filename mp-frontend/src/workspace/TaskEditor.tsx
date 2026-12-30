@@ -358,6 +358,12 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   const attempted = useRef<TaskChange[]>([])
   const [requested, setRequested] = useState<string[]>([])
   const [asking, setAsking] = useState(false)
+  function dismissPrompt() {
+    setAsking(false)
+    setRequested([])
+    save.reset()
+    if (hint.isEnabled) void hint.refetch()
+  }
   const compact = inline && edit.compact
   // Reuse the authorized column editor projection only after input starts.
   // A hidden rule or a slow response must not block server-side validation.
@@ -482,10 +488,13 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
   function writeDraft(operation: 'apply' | 'submit' | 'discard' | { backlog: string }) {
     if (writing.current) return
     if (compact && operation === 'submit' && !asking) {
-      const known = [...requested, ...edit.required ?? [], ...hint.isError ? [] : hint.data?.required ?? [],
-        ...draft ? draftMissing(draft) : [],
+      // A conditional requirement belongs to the exact preview that
+      // produced it. Re-evaluate edited drafts on the server after cancel.
+      const preview = draft && draft.revision > 1 && Object.keys(commands).length ? undefined : draft
+      const known = [...edit.required ?? [], ...hint.isError ? [] : hint.data?.required ?? [],
+        ...preview ? draftMissing(preview) : [],
         ...Object.keys(schema.fields).filter(name => editableTaskField(schema, name, true) &&
-          (draft?.ruleStates?.[name]?.required ?? schema.fields[name].settings?.required === true))]
+          (preview?.ruleStates?.[name]?.required ?? schema.fields[name].settings?.required === true))]
       if (askForFields(known.filter(name => missingInput(schema.fields[name], name, values)))) {
         ensureDraft()
         return
@@ -584,13 +593,13 @@ function EditorForm(props: Screen & { edit: TaskEdit | InlineEdit; close: () => 
     const prompt = asking && !!visible && !!draft
     const denied = requested.some(name => !available(name))
     return <FieldSet usage="admin" layout="tile" locale={i18n.locale}>
-      {asking && !draft && <Modal open title={title} onClose={() => setAsking(false)}>
+      {asking && !draft && <Modal open title={title} onClose={dismissPrompt}>
         <ShellLoading>{t('loading')}</ShellLoading>
       </Modal>}
       {prompt && <TransitionDialog dark={dark} schema={schema} csrfToken={csrfToken} title={title}
         row={visible} required={requested} draftRevision={draft.revision} pending={busy} denied={denied}
         fieldFor={name => localize(name, schema.fields[name])} confirmLabel={text('save')}
-        error={error} clear={save.reset} close={() => { setAsking(false); save.reset() }}
+        error={error} clear={save.reset} close={dismissPrompt}
         onDraftChange={change} submit={() => writeDraft('submit')} />}
       <QuickTaskForm reviewing={asking} dark={dark} values={visible?.values ?? values} busy={busy} disabled={disabled}
         compact={edit.compact} parentTitle={edit.parentTitle} change={change} prepare={ensureDraft} ready={!!draft} available={available}

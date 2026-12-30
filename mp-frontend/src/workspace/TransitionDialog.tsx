@@ -48,10 +48,22 @@ type Props = Screen & {
   submit: (values: RecordValues) => void
 }
 
+// Match the server's document text check. Empty paragraphs and hard
+// breaks are part of the editor's normal empty state.
+function hasDocumentText(node: unknown): boolean {
+  if (!node || typeof node !== 'object') return false
+  if ('type' in node && node.type === 'mention') return true
+  if ('text' in node && typeof node.text === 'string' && node.text.trim()) return true
+  return 'content' in node && Array.isArray(node.content) && node.content.some(hasDocumentText)
+}
+
 export function missingInput(field: FieldInfo | undefined, key: string, values: RecordValues) {
   const attributes = field?.multiple ? [key] : field?.attributes.filter(attr => !field.relation || attr.role === 'id').map(attr => attr.key)
   return !attributes?.some(attr => {
     const value = values[attr]
+    if ((field?.component ?? field?.type) === 'rich_text') {
+      return value && typeof value === 'object' && 'doc' in value && hasDocumentText(value.doc)
+    }
     return typeof value === 'string' ? !!value.trim() : Array.isArray(value) ? !!value.length : value != null
   })
 }

@@ -1568,3 +1568,34 @@ it('opens the prompt immediately while a slow draft resolves and never discloses
   expect(entry).toHaveValue('Plan')
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+it('rechecks the same draft after cancelling a conditional requirement and changing the title', async () => {
+  const { TaskQuickEntry } = await import('./TaskEditor')
+  const { wrapper, fetch } = setup()
+  const draft = { id: first, revision: 1, values: {} as RecordValues }
+  let saves = 0
+  fetch.mockImplementation(async (url, init) => {
+    if (url.endsWith('Task/schema')) return Response.json(columnSchema)
+    if (url.endsWith('drafts')) return Response.json(draft)
+    if (init.method === 'PATCH') {
+      const { values, revision } = JSON.parse(String(init.body))
+      expect(revision).toBe(draft.revision)
+      Object.assign(draft.values, values)
+      draft.revision++
+      const issues = draft.values.name === 'Plan' ? [{ object: 'Task', id: first, field: 'outcome', code: 'required' }] : []
+      return Response.json({ ...draft, issues, ruleStates: { outcome: { required: !!issues.length } } })
+    }
+    if (url.endsWith(first + '/save')) saves++
+    return Response.json(task)
+  })
+  render(<TaskQuickEntry {...props} compact initial={{ boardId: member, stageId: second }} />, { wrapper })
+  const title = await screen.findByRole('textbox', { name: 'Add task' })
+  await userEvent.type(title, 'Plan{Enter}')
+  await screen.findByRole('textbox', { name: 'Result' })
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(title).toHaveValue('Plan')
+  await userEvent.type(title, ' later{Enter}')
+  await waitFor(() => expect(saves).toBe(1))
+  expect(draft.values.name).toBe('Plan later')
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith('drafts'))).toHaveLength(1)
+})

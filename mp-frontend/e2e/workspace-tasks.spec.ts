@@ -6135,8 +6135,9 @@ test('a named task board remembers quick entry per column independently of its m
   await expect(entry('Review')).toBeVisible()
 })
 
-test('list timing writes one weekly rule, checks row access and shares values with the reopened card', async ({ page, iam }) => {
+for (const ru of [true, false]) test('list timing writes one weekly rule, checks row access and shares values with the reopened card in ' + (ru ? 'ru' : 'en'), async ({ page, iam }) => {
   iam.state = 'authenticated'
+  if (ru) iam.preferences = { locale: 'ru' }
   const fields = {
     ...schema.fields, deadline: field('deadline', 'datetime'), reminderMinutes: field('reminderMinutes', 'integer'),
     repeat: { ...field('repeat', 'enum'), settings: { options: ['day', 'week', 'month', 'year'] } },
@@ -6170,33 +6171,33 @@ test('list timing writes one weekly rule, checks row access and shares values wi
   await page.goto('/crm/tasks/all')
   const line = page.locator('li[data-record="' + task + '"]')
   const locked = page.locator('li[data-record="' + previous + '"]')
-  const dates = (within: Locator) => within.getByRole('button', { name: 'Dates and reminders' })
+  const dates = (within: Locator) => within.getByRole('button', { name: ru ? 'Даты и напоминания' : 'Dates and reminders' })
   await expect(dates(locked)).toBeDisabled()
-  await expect(locked.getByRole('combobox', { name: 'Priority' })).toBeDisabled()
+  await expect(locked.getByRole('combobox', { name: ru ? 'Приоритет' : 'Priority' })).toBeDisabled()
   await dates(line).click()
-  const popup = page.getByRole('dialog', { name: 'Dates and reminders' })
-  await popup.getByRole('combobox', { name: 'Repeat' }).click()
-  await page.getByRole('option', { name: 'Weekly' }).click()
-  await popup.getByRole('button', { name: 'Monday' }).click()
-  await popup.getByRole('button', { name: 'Wednesday' }).click()
-  const minutes = popup.getByRole('textbox', { name: 'Reminder in minutes' })
+  const popup = page.getByRole('dialog', { name: ru ? 'Даты и напоминания' : 'Dates and reminders' })
+  await popup.getByRole('combobox', { name: ru ? 'Повтор' : 'Repeat' }).click()
+  await page.getByRole('option', { name: ru ? 'Еженедельно' : 'Weekly' }).click()
+  await popup.getByRole('button', { name: ru ? 'понедельник' : 'Monday' }).click()
+  await popup.getByRole('button', { name: ru ? 'среда' : 'Wednesday' }).click()
+  const minutes = popup.getByRole('textbox', { name: ru ? 'Напоминание в минутах' : 'Reminder in minutes' })
   await minutes.fill('15')
   await minutes.press('Enter')
   await expect.poll(() => writes).toEqual([{ repeat: 'week', repeatEvery: 1, repeatWeekdays: ['mon', 'wed'],
     repeatZone: expect.any(String), reminderMinutes: 15 }])
-  await line.getByRole('combobox', { name: 'Priority' }).click()
-  await page.getByRole('option', { name: 'Urgent' }).click()
+  await line.getByRole('combobox', { name: ru ? 'Приоритет' : 'Priority' }).click()
+  await page.getByRole('option', { name: ru ? 'Срочный' : 'Urgent' }).click()
   await expect.poll(() => writes.length).toBe(2)
   await expect(page).toHaveURL(/tasks\/all$/)
   await page.reload()
   await line.getByRole('button', { name: 'Recording', exact: true }).click()
   const timing = page.locator('[data-card-timing]')
-  await expect(timing.getByRole('combobox', { name: 'Priority' })).toContainText('Urgent')
+  await expect(timing.getByRole('combobox', { name: ru ? 'Приоритет' : 'Priority' })).toContainText(ru ? 'Срочный' : 'Urgent')
   await dates(timing).click()
   await expect(minutes).toHaveValue('15')
-  await expect(popup.getByRole('button', { name: 'Wednesday', pressed: true })).toBeVisible()
-  await popup.getByRole('combobox', { name: 'Repeat' }).click()
-  await page.getByRole('option', { name: 'Does not repeat' }).click()
+  await expect(popup.getByRole('button', { name: ru ? 'среда' : 'Wednesday', pressed: true })).toBeVisible()
+  await popup.getByRole('combobox', { name: ru ? 'Повтор' : 'Repeat' }).click()
+  await page.getByRole('option', { name: ru ? 'Не повторяется' : 'Does not repeat' }).click()
   await minutes.press('Enter')
   await expect.poll(() => writes[2]).toEqual({ repeat: null, repeatWeekdays: null, repeatEvery: null, repeatZone: null })
 })
@@ -6247,8 +6248,9 @@ for (const personal of [true, false]) test(`full task entry retains its ${person
   await expect(page.getByRole('button', { name: 'Tour preparation', exact: true })).toBeVisible()
 })
 
-test('quick entry asks before writing a known stage requirement and includes a new draft issue without a failed save', async ({ page, iam }) => {
+for (const ru of [true, false]) test('quick entry asks before writing a known stage requirement and includes a new draft issue without a failed save in ' + (ru ? 'ru' : 'en'), async ({ page, iam }) => {
   iam.state = 'authenticated'
+  if (ru) iam.preferences = { locale: 'ru' }
   const column = { id: member, version: 1, values: { name: 'Review', boardId: folder, position: 0, outcome: 'open' } }
   const draft = { id: task, revision: 1, values: {} as Record<string, unknown> }
   const patches: object[] = []
@@ -6259,7 +6261,7 @@ test('quick entry asks before writing a known stage requirement and includes a n
   ] } }))
   await page.route('**/api/web/records/Task/schema', route => route.fulfill({ json: {
     ...schema, kanban: { manage: true, entryRequired: true, entryConditions: false, exitConditions: false }, fields: { ...schema.fields, board: relation('board', 'TaskBoard'),
-      stage: relation('stage', 'TaskStage'), description: field('description', 'long_text') },
+      stage: relation('stage', 'TaskStage'), description: field('description', ru ? 'rich_text' : 'long_text') },
   } }))
   await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: {
     items: [{ id: folder, version: 1, values: { name: 'Production' } }],
@@ -6283,6 +6285,7 @@ test('quick entry asks before writing a known stage requirement and includes a n
     Object.assign(draft.values, body.values)
     draft.revision++
     await route.fulfill({ json: { ...draft, issues: draft.values.outcome ? [] : [
+      { object: 'Task', id: previous, field: 'assignee', code: 'required' },
       { object: 'Task', id: task, field: 'outcome', code: 'required' },
     ] } })
   })
@@ -6292,29 +6295,36 @@ test('quick entry asks before writing a known stage requirement and includes a n
     return route.fulfill({ json: { id: task, version: 1, values: draft.values } })
   })
   await page.goto('/crm/tasks/' + list)
-  await page.getByRole('tab', { name: 'Boards', exact: true }).click()
+  await page.getByRole('tab', { name: ru ? 'Доски' : 'Boards', exact: true }).click()
   const form = page.getByRole('region', { name: 'Review', exact: true }).locator('header form')
-  const title = form.getByRole('textbox', { name: 'Add task' })
+  const title = form.getByRole('textbox', { name: ru ? 'Добавить задачу' : 'Add task' })
   const prepared = page.waitForResponse('**/api/web/records/TaskStage/' + member, { timeout: 3500 })
   await title.fill('Review mix')
   await prepared
   await title.press('Enter')
-  const dialog = page.getByRole('dialog', { name: 'Add task' })
+  const dialog = page.getByRole('dialog', { name: ru ? 'Добавить задачу' : 'Add task' })
   await expect(dialog).toBeVisible()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await dialog.getByRole('button', { name: ru ? 'Отмена' : 'Cancel' }).click()
   await expect(title).toHaveValue('Review mix')
-  await form.getByRole('button', { name: 'Add', exact: true }).click()
-  await dialog.getByRole('textbox', { name: 'Description' }).fill('Notes')
+  await form.getByRole('button', { name: ru ? 'Добавить' : 'Add', exact: true }).click()
+  const description = dialog.getByRole('textbox', { name: ru ? 'Описание' : 'Description' })
+  if (ru) {
+    await description.fill('   ')
+    await expect(dialog.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
+  }
+  await description.fill('Notes')
   expect(patches).toEqual([])
-  const save = dialog.getByRole('button', { name: 'Save' })
+  const save = dialog.getByRole('button', { name: ru ? 'Сохранить' : 'Save' })
   await save.click()
   await expect(save).toBeDisabled()
   proceed()
-  await dialog.getByRole('textbox', { name: 'Result' }).fill('Approved')
+  await dialog.getByRole('textbox', { name: ru ? 'Результат' : 'Result' }).fill('Approved')
   expect(saves).toBe(0)
   await save.click()
   await expect(title).toHaveValue('')
   expect(saves).toBe(1)
-  expect(patches).toEqual([{ listId: list, boardId: folder, stageId: member, name: 'Review mix', description: 'Notes' },
+  expect(patches).toEqual([{ listId: list, boardId: folder, stageId: member, name: 'Review mix', description: ru
+    ? { schemaVersion: 1, doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Notes' }] }] } }
+    : 'Notes' },
     { outcome: 'Approved' }])
 })
