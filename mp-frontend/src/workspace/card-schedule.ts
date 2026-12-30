@@ -120,7 +120,8 @@ export function cardSchedule(source: ScheduleSource, zone: string, owner?: Sched
   const allDay = part('allDay')
   const deadline = part('deadline')
   if (!Object.keys(parts).length) return
-  const milestone = task && access(source, 'milestone', ['boolean'])?.value === true
+  const marker = task ? access(source, 'milestone', ['boolean']) : undefined
+  const milestone = marker?.value === true
   const dateOnly = !!(start?.date || end?.date || start?.utcDate || end?.utcDate)
   const whole = dateOnly || allDay?.value === true
   const timeZone = start?.utcDate || end?.utcDate ? 'UTC' : zone
@@ -147,6 +148,7 @@ export function cardSchedule(source: ScheduleSource, zone: string, owner?: Sched
   const available = {
     reminder: timers.reminder, recurrence: timers.recurrence,
     start: canStart, end: canEnd,
+    milestone: !!marker?.writable && !!start?.writable && !!end?.writable && !fixedDuration && !dateOnly,
     // A task duration must match two real instants. Independent estimates
     // are valid on CRM sources with a start and a duration binding only.
     duration: !!duration?.writable && !milestone && (!task || canStart && canEnd && !!first === !!last),
@@ -185,7 +187,9 @@ export function cardSchedule(source: ScheduleSource, zone: string, owner?: Sched
         ? next.deadline + 'T00:00:00Z' : localInstant(next.deadline.slice(0, 10), next.deadline.slice(11), zone).toInstant().toString())
     }
     if (next.allDay !== value.allDay) set(allDay, next.allDay)
-    const changed = next.range !== value.range || next.from !== value.from || next.to !== value.to ||
+    const point = available.milestone ? next.endpoints?.milestone ?? milestone : milestone
+    if (point !== milestone) set(marker, point)
+    const changed = point !== milestone || next.range !== value.range || next.from !== value.from || next.to !== value.to ||
       next.endpoints?.start !== value.endpoints?.start || next.endpoints?.end !== value.endpoints?.end ||
       next.allDay !== value.allDay
     if (!changed) {
@@ -202,10 +206,10 @@ export function cardSchedule(source: ScheduleSource, zone: string, owner?: Sched
       return localInstant(day, raw.slice(11) || time, timeZone).toInstant().toString()
     }
     const from = encode(start, next.endpoints?.start ?? a, next.from)
-    const to = milestone ? from : encode(end, next.endpoints?.end ?? b, next.to, true)
+    const to = point ? from : encode(end, next.endpoints?.end ?? b, next.to, true)
     set(start, from)
     set(end, to)
-    if (duration && !milestone) {
+    if (duration && (!point || point !== milestone)) {
       // An all-day interval spans local midnights. A DST boundary can make
       // the elapsed duration one hour shorter or longer than the day count.
       if (from && to && !start?.date && !end?.date) {

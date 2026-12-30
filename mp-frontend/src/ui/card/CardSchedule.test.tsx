@@ -230,3 +230,28 @@ it('supports monthly ordinal recurrence and one reminder on a task deadline', as
     recurrence: expect.objectContaining({ unit: 'month', weekdays: ['mon'], nth: '-1' }), reminderMinutes: '30',
   }))
 })
+
+it('turns a task interval into a milestone at its start and permits entering a new end', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  const options = { interval: true, start: true, end: true, duration: true, milestone: true, deadline: false }
+  const props = { locale: 'en', dark: false, available: options, onChange: change } as const
+  const view = render(<CardSchedule {...props} value={{ ...emptySchedule, range, duration: 3600 }} />)
+  const open = () => user.click(screen.getByRole('button', { name: 'Dates and reminders' }))
+  const toggle = () => user.click(screen.getByRole('checkbox', { name: 'Milestone' }))
+  const apply = () => user.click(document.body)
+  await open()
+  await toggle()
+  await apply()
+  expect(change).toHaveBeenCalledWith(expect.objectContaining({
+    endpoints: { milestone: true, start: '2026-03-03 09:00' }, duration: null,
+  }))
+  view.rerender(<CardSchedule {...props} value={change.mock.calls[0][0]} available={{ ...options, end: false, duration: false }} />)
+  await open()
+  await toggle()
+  await user.type(screen.getByRole('textbox', { name: 'End' }), '030320261100')
+  await apply()
+  expect(change).toHaveBeenLastCalledWith(expect.objectContaining({
+    endpoints: { milestone: false, start: '2026-03-03 09:00', end: '2026-03-03 11:00' },
+  }))
+})

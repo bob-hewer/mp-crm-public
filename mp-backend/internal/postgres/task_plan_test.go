@@ -1024,3 +1024,35 @@ func TestTaskPlanRechecksAssignmentOnDrop(t *testing.T) {
 		t.Fatal("backlog after unassignment", free, err)
 	}
 }
+
+func TestTaskWeeklyRecurrenceProducesOneSuccessorAfterReplay(t *testing.T) {
+	f := workflowDB(t)
+	ctx := t.Context()
+	base := fCreate(t, f.RecordRepository, f.admin, "Task", map[string]any{
+		"name": "Weekly report", "deadline": "2025-01-06T23:00:00Z",
+		"repeat": "week", "repeatZone": "Asia/Tokyo", "repeatWeekdays": []any{"tue", "thu"},
+		"repeatUntil": "2025-01-09T14:59:59Z",
+	})
+	job, err := f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.RunTaskJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.RunTaskJob(ctx, job); err == nil {
+		t.Fatal("duplicate job accepted")
+	}
+	rows, err := f.List(ctx, f.admin, "Task", records.ListOptions{Limit: 10})
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	for _, row := range rows {
+		if row.ID != base.ID && (row.Values["deadline"] != "2025-01-08T23:00:00Z" || row.Values["repeatZone"] != "Asia/Tokyo") {
+			t.Fatal(row)
+		}
+	}
+	if _, err = f.queue.Claim(ctx, []string{TaskJobKind}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
+		t.Fatal("series should have ended", err)
+	}
+}

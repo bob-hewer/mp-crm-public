@@ -129,3 +129,17 @@ it('round-trips a weekly series, an inclusive end date and a zero offset without
     repeat: null, repeatWeekdays: null, repeatEvery: null, repeatZone: null, repeatUntil: null, afterCompletion: null,
   })
 })
+
+it('writes the milestone, matching endpoints and elapsed seconds in a single edit', () => {
+  const start = '2026-03-08T09:00:00Z'
+  const dates = cardSchedule(task({ start, end: '2026-03-08T10:00:00Z', duration: 3600 }), 'UTC')!
+  expect(dates.available.milestone).toBe(true)
+  expect(dates.changes({ ...dates.value, range: '', endpoints: { milestone: true, start: '2026-03-08 09:00' } }))
+    .toEqual({ milestone: true, end: start, duration: 0 })
+  const point = cardSchedule(task({ start, end: start, duration: 0, milestone: true }), 'UTC')!
+  expect(point.changes({ ...point.value, endpoints: { milestone: false, start: '2026-03-08 09:00', end: '2026-03-08 11:00' } }))
+    .toEqual({ milestone: false, end: '2026-03-08T11:00:00Z', duration: 7200 })
+  const limited = task({})
+  limited.schema.fields.end.update = false
+  expect(cardSchedule(limited, 'UTC')!.available.milestone).toBe(false)
+})

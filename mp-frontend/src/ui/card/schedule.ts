@@ -212,6 +212,7 @@ export function scheduleIssues(value: ScheduleDraft) {
   const finish = value.endpoints?.end
   const endpointIssue = (date?: string) => date && (allDay ? temporalIssue('date', date) : dateTimeIssue(date, value.timeZone))
   const dates = temporalIssue('dateRange', range) || endpointIssue(start) || endpointIssue(finish) ||
+    (value.endpoints?.milestone && !start ? 'needDate' : undefined) ||
     (start && finish && (allDay ? start > finish : start >= finish) ? 'invalidInterval' : undefined)
   const time = !allDay && (!from || !to || temporalIssue('time', from.slice(0, 5)) || temporalIssue('time', to.slice(0, 5)))
     ? 'calendarTimeFormat' : range && !dates && !interval ? 'invalidInterval' : undefined

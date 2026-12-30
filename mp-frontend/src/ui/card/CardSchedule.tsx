@@ -35,6 +35,7 @@ export type ScheduleProps = {
   available?: {
     recurrence?: { units: string[]; weekdays: string[]; every: boolean; nth: boolean; until: boolean; afterCompletion: boolean }
     reminder?: boolean
+    milestone?: boolean
     interval: boolean; deadline: boolean; allDay?: boolean; start?: boolean; end?: boolean; duration?: boolean }
 }
 
@@ -73,6 +74,11 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
   const issue = (key?: Label) => key && attempted ? t(key) : undefined
   const { dark } = appearance
   const calendar = { t, locale, clearLabel: t('clear') }
+  function setMilestone(milestone: boolean) {
+    const day = draft.range.split(rangeSeparator)[0]
+    const start = draft.endpoints?.start ?? (day && (draft.allDay ? day : day + ' ' + draft.from))
+    update({ ...draft, duration: '', range: '', endpoints: milestone ? { start, milestone } : { start, milestone, end: '' } })
+  }
   const setDuration = (text: string) => update(changeDuration(draft, text))
   return (
     <>
@@ -81,7 +87,7 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
         if (value === undefined) return null
         const kind = draft.allDay ? 'date' : 'datetime'
         return <div key={key} className="col-span-4 @min-[26rem]:col-span-2">
-          <CrmField standalone dark={dark} widthUnits="full" fieldType={kind} disabled={!available?.[key]}
+          <CrmField standalone dark={dark} widthUnits="full" fieldType={kind} disabled={!available?.[key] && !available?.milestone}
             label={t(key === 'start' ? 'calendarFrom' : 'calendarTo')} issue={issue(issues.dates)}>
             {control => <CalendarControl {...control} {...calendar} kind={kind} value={value.slice(0, 16)}
               onValueChange={date => update({ ...draft, endpoints: { ...draft.endpoints, [key]: withPrecision(value, date, 16) } })} />}
@@ -96,6 +102,10 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
       {(!available || available.allDay) && <div className="col-span-4 w-fit @min-[26rem]:col-span-1">
         <CheckboxControl appearance={{ ...appearance, variant: 'none' }} label={t('allDay')} checked={draft.allDay}
           onCheckedChange={allDay => update(changeDates(draft, { allDay }))} />
+      </div>}
+      {available?.milestone && <div className="col-span-4 w-fit">
+        <CheckboxControl appearance={{ ...appearance, variant: 'none' }} label={t('milestone')} checked={!!draft.endpoints?.milestone}
+          onCheckedChange={setMilestone} />
       </div>}
       {!draft.allDay && !draft.endpoints && <>
         <div className="col-span-2">
@@ -114,7 +124,7 @@ function ScheduleDates({ draft, update, issues, t, locale, appearance, attempted
           </CrmField>
         </div>
       </>}
-      {(!draft.endpoints || available?.duration) && <div className="col-span-4 @min-[22rem]:col-span-2">
+      {(!draft.endpoints || available?.duration && !draft.endpoints.milestone) && <div className="col-span-4 @min-[22rem]:col-span-2">
         {draft.allDay ? (
           <CrmField standalone dark={dark} widthUnits="full" fieldType="integer" label={t('lengthDays')} issue={issue(issues.duration)}>
             {control => <InputControl {...control} inputMode="numeric" className="tabular-nums" value={draft.duration}
