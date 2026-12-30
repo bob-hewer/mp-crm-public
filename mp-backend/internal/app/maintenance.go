@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 
 	"github.com/spf13/cobra"
@@ -49,7 +50,7 @@ type operatorActions struct {
 	pause   func(bool) error
 	launch  func(context.Context) (*services, error)
 	needed  func(context.Context) (bool, error)
-	migrate func(context.Context) error
+	migrate func(context.Context, io.Writer) error
 	clear   func(context.Context) (redis.CacheClearResult, error)
 }
 
@@ -197,7 +198,7 @@ func (a *App) operate(cmd *cobra.Command) error {
 		}
 		a.setState("migrating", nil)
 		// Once started, finish or roll back independently of a lost CLI client.
-		if err = a.control.migrate(a.ordinary); err != nil {
+		if err = a.control.migrate(a.ordinary, cmd.OutOrStdout()); err != nil {
 			next := migrationFailed
 			if state == paused {
 				next = paused

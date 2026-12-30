@@ -20,10 +20,10 @@ const variable = z.strictObject({
   name: z.string(), source: source.or(z.literal('override')),
   apply: z.enum(['restart', 'address', 'live']), editable: z.boolean(), pending: z.null(),
   oauthReady: z.boolean().optional(),
-  unit: z.enum(['minutes', 'attempts', 'MiB']).optional(),
+  unit: z.enum(['minutes', 'attempts', 'MiB', 'hops']).optional(),
 })
 const variables = z.union([
-  variable.extend({ value: z.string(), default: z.string(),
+  variable.extend({ value: z.string(), default: z.string(), effective: z.int().nonnegative().optional(),
     original: z.strictObject({ source, value: z.string() }).optional() }),
   variable.extend({ configured: z.boolean(),
     original: z.strictObject({ source, configured: z.boolean() }).optional() }),
@@ -227,9 +227,15 @@ export function Environment({ dark, csrfToken }: Pick<Screen, 'dark' | 'csrfToke
       renderCell={(item, column, content) => column === 'value' ? editor(item) : content}
       columns={[
         { id: 'name', header: label('name'), cell: ({ row }) =>
-          <code className="block whitespace-normal wrap-anywhere text-sm" title={label(row.original.name)}>
-            {row.original.name}
-          </code> },
+          <>
+            <code className="block whitespace-normal wrap-anywhere text-sm" title={label(row.original.name)}>
+              {row.original.name}
+            </code>
+            {'effective' in row.original && row.original.effective !== undefined &&
+              <span className="block whitespace-normal text-xs text-muted">
+                {i18n._('environment.effectiveDepth', { depth: row.original.effective })}
+              </span>}
+          </> },
         { id: 'value', header: label('value'), cell: () => null },
       ]} />
     {failure !== undefined && <Alert inline dark={dark} tone="error"

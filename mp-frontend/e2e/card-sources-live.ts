@@ -24,7 +24,7 @@ export async function checkCardSources(page: Page, marker: string) {
   await expect(create).toHaveText(/^(Side panel|Боковая)$/)
   const catalog = await page.request.get('/api/web/records')
   expect((await catalog.json()).items).toContainEqual(expect.objectContaining({
-    object: 'Task', createBoardCard: 'panel', openBoardCard: 'dialog', openCalendarCard: 'dialog', createCalendarCard: 'dialog',
+    object: 'Task', allowCreateManual: false, createBoardCard: 'panel', openBoardCard: 'dialog', openCalendarCard: 'dialog', createCalendarCard: 'dialog',
     openCard: 'panel', createCard: 'dialog', openRelatedCard: 'dialog', createRelatedCard: 'dialog',
   }))
 
@@ -59,21 +59,13 @@ export async function checkCardSources(page: Page, marker: string) {
     start: quick.values.start, end: quick.values.end })
   expect(values.duration).toBe((Date.parse(values.end) - Date.parse(values.start)) / 1000)
 
-  // The toolbar still uses the configured Kanban creation mode, without a selected column.
-  await page.locator('[data-shell=views]').getByRole('button', { name: /^(New record|Новая запись)$/ }).click()
-  const name = 'kanban-' + marker
+  // Factory Task metadata disables toolbar creation but preserves quick entry.
+  await expect(page.locator('[data-shell=views]').getByRole('button', { name: /^(New record|Новая запись)$/ })).toHaveCount(0)
+  await lane.getByRole('button', { name: quickName, exact: true }).click()
   const record = /^(Record|Карточка)$/
-  const panel = page.getByRole('region', { name: record })
-  await panel.locator('[data-placement=name]').getByRole('textbox').fill(name)
-  const saved = page.waitForResponse('**/records/Task/drafts/*/save')
-  await panel.getByRole('button', { name: /^(Save|Сохранить)$/ }).click()
-  const response = await saved
-  expect(response.status()).toBe(201)
-  const task = await response.json()
-  expect(task.values).toMatchObject({ name, listId, boardId: values.boardId, status: 'open' })
   const dialog = page.getByRole('dialog', { name: record })
   async function close() {
-    await expect(dialog.locator('[data-placement=name]').getByRole('textbox')).toHaveValue(name)
+    await expect(dialog.locator('[data-placement=name]').getByRole('textbox')).toHaveValue(quickName)
     await dialog.getByRole('button', { name: /^(Close|Закрыть)$/ }).click()
     await expect(dialog).toHaveCount(0)
   }
@@ -81,20 +73,21 @@ export async function checkCardSources(page: Page, marker: string) {
   await expect(page).toHaveURL(taskPath)
   await page.reload()
   await expect(boards).toHaveAttribute('aria-selected', 'true')
-  await page.getByRole('button', { name, exact: true }).click()
+  await page.getByRole('button', { name: quickName, exact: true }).click()
   await close()
 
   const start = new Date().setUTCHours(12, 0, 0, 0)
-  const updated = await page.request.patch('/api/web/records/Task/' + task.id, {
-    headers, data: { version: task.version, values: {
+  const updated = await page.request.patch('/api/web/records/Task/' + quick.id, {
+    headers, data: { version: quick.version, values: {
+      allDay: false, duration: 3600,
       start: new Date(start).toISOString(), end: new Date(start + 3600000).toISOString(),
     } },
   })
   expect(updated.status()).toBe(200)
   await page.goto('/crm/calendar')
-  const event = page.locator('.calendar-event').filter({ hasText: name }).first()
+  const event = page.locator('.calendar-event').filter({ hasText: quickName }).first()
   await event.click()
-  await expect(page).toHaveURL('/crm/Task/record/' + task.id)
+  await expect(page).toHaveURL('/crm/Task/record/' + quick.id)
   await close()
   await expect(page).toHaveURL('/crm/calendar')
   await expect(event).toBeVisible()

@@ -16,6 +16,7 @@ import {
 
 export type FieldParameters = {
   dark: boolean; csrfToken: string; type: string; field: FieldSummary; settings: Settings; update: (next: Settings) => void
+  maxHops?: number
   fieldTypes: Manager['fieldTypes']; drafts?: DraftField[]
   updateAll?: { disabled: boolean; onClick: () => void }
   optionValues?: Settings[string][]

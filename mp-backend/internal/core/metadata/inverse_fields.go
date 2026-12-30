@@ -145,7 +145,7 @@ func (c *Catalog) ApplyInverseFields(previous *Catalog, source func(string) (map
 		allowed, changed := c.inverseCreation(previous, b, targets)
 		for _, target := range targets {
 			name := b.InverseFor(target)
-			if name != "" && (!changed || c.creationEnabled(target, name) == allowed || !c.FieldSetting(target, name, "/settings/allowCreate").Editable) {
+			if name != "" && (!changed || c.creationEnabled(target, name) == allowed || !c.FieldSetting(target, name, "/settings/allowCreateRelation").Editable) {
 				continue
 			}
 			doc, err := source(target)
@@ -165,7 +165,7 @@ func (c *Catalog) ApplyInverseFields(previous *Catalog, source func(string) (map
 				if err != nil {
 					return err
 				}
-				settings["allowCreate"] = allowed
+				settings["allowCreateRelation"] = allowed
 				continue
 			}
 			relations, err := checkedChildDocument(doc, "relations")
@@ -175,7 +175,7 @@ func (c *Catalog) ApplyInverseFields(previous *Catalog, source func(string) (map
 			name = c.inverseKey(b.OwnerObject, target, "", fields)
 			settings := document{}
 			if !allowed {
-				settings["allowCreate"] = false
+				settings["allowCreateRelation"] = false
 			}
 			fields[name] = document{"type": "relation_many", "settings": settings}
 			relations[name] = Relation{Targets: []string{b.OwnerObject}, InverseOf: b.OwnerField}
@@ -214,7 +214,7 @@ func (c *Catalog) inverseCaption(owner, target, name string, doc, settings docum
 }
 
 func (c *Catalog) creationEnabled(object, key string) bool {
-	return string(c.definitions.Objects[object].Fields[key].Settings["allowCreate"]) != "false"
+	return string(c.definitions.Objects[object].Fields[key].Settings["allowCreateRelation"]) != "false"
 }
 
 // Preserve a legacy blanket denial on upgrade. New relations start with

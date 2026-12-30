@@ -260,7 +260,7 @@ it('prefills cascade only for a new polymorphic child with a single parent', asy
 })
 
 it('disables creation of the new child from the parent without disabling creation of parents', async () => {
-  const fieldTypes = linkTypes.map(t => ({ ...t, properties: [{ path: '/settings/allowCreate', editable: true }] }))
+  const fieldTypes = linkTypes.map(t => ({ ...t, properties: [{ path: '/settings/allowCreateRelation', editable: true }] }))
   const { calls } = mount((url, init) => {
     if (url.endsWith('/export')) return Response.json({ format: 'mpcrm.configuration', version: 1, objects: { Order: {} }, records: [] })
     return Response.json(init.method === 'GET' ? { ...metadata, fieldTypes, relationTargets: ['Order'], objects: [entry] } :
@@ -272,7 +272,7 @@ it('disables creation of the new child from the parent without disabling creatio
   await click('Add relation')
   await selectRelation('Related object', 'Orders')
   await selectRelation('Relation type', 'Related record of several object types')
-  const create = await screen.findByRole('switch', { name: 'Allow creation' })
+  const create = await within(screen.getByRole('region', { name: 'Current object' })).findByRole('switch', { name: 'Allow creation' })
   expect(create).toBeChecked()
   fireEvent.click(create)
   await click('Apply changes')
@@ -280,9 +280,9 @@ it('disables creation of the new child from the parent without disabling creatio
   const request = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
   const objects = JSON.parse(String(request?.[1].body)).objects
   expect(objects.Item.relations.order).toEqual({ targets: ['Order'], cascadeDelete: true })
-  expect(objects.Item.fields.order.settings.allowCreate).toBeUndefined()
+  expect(objects.Item.fields.order.settings.allowCreateRelation).toBeUndefined()
   expect(objects.Order.relations.items).toEqual({ targets: ['Item'], inverseOf: 'order' })
-  expect(objects.Order.fields.items.settings.allowCreate).toBe(false)
+  expect(objects.Order.fields.items.settings.allowCreateRelation).toBe(false)
 })
 
 it('disambiguates relation keys, handles acronyms and respects endpoint restrictions', () => {
@@ -309,7 +309,7 @@ it('preserves implicit contact suggestions and explicit indexes on a new one-to-
   const peer = { object: 'Permit', source: {}, manual: {},
     value: { ...newField(), type: 'relation', key: 'order', target: 'Order', inverse: 'permit', label: 'Order' } }
   const links = new Map([['permit', { kind: 'oneToOne' as const, manual: {}, peer }]])
-  const data = { ...metadata, optionCatalogs: {} }
+  const data = { ...metadata, maxHops: 2, optionCatalogs: {} }
   expect(relationDocuments('Order', owner, links, data, 'en').Order.settings?.indexes).toEqual({ fields: [
     { field: 'email', dedup: true }, { field: 'phone', dedup: true }, { field: 'permit', unique: true },
   ] })
@@ -1930,7 +1930,10 @@ it('includes the plural label, chosen menu icon, color and visibility in one sav
   fireEvent.click(screen.getByRole('button', { name: 'Choose color' }))
   fireEvent.click(await screen.findByRole('button', { name: 'rose' }))
   await user.click(screen.getByRole('switch', { name: 'Show in navigation' }))
-  const manual = screen.getByRole('switch', { name: 'Allow manual creation' })
+  const relations = screen.getByRole('switch', { name: 'In relations' })
+  expect(relations).toBeChecked()
+  fireEvent.click(relations)
+  const manual = screen.getByRole('switch', { name: 'In lists' })
   expect(manual).toBeChecked()
   await user.click(manual)
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
@@ -1938,7 +1941,7 @@ it('includes the plural label, chosen menu icon, color and visibility in one sav
   await waitFor(() => expect(published).toHaveBeenCalledWith('Order'))
   expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([[path, 'GET'], [path, 'POST']])
   expect(JSON.parse(String(calls.mock.calls[1][1].body)).objects.Order.settings).toEqual({
-    label: 'Order', pluralLabel: 'Orders', icon: 'shopping-cart', color: 'rose', showNavigation: false, allowManualCreate: false,
+    label: 'Order', pluralLabel: 'Orders', icon: 'shopping-cart', color: 'rose', showNavigation: false, allowCreateManual: false, allowCreateRelation: false,
     calendarEnabled: false, titleField: 'name',
   })
 })
@@ -2606,6 +2609,13 @@ it('offers only collection paths to rollups and narrows aggregates to the projec
   expect(calculationPaths(metadata, 'lines.order.name').member).toEqual({ object: 'Line', maxHops: 1 })
   expect(calculationPaths(metadata, 'tags').member).toBeUndefined()
   expect(calculationPaths({ ...metadata, object: 'Line' }, 'order.lines.price').member).toEqual({ object: 'Line', maxHops: 0 })
+  const deep = { ...metadata, maxHops: 3, object: 'Line' }
+  expect(calculationPaths(deep, 'order.lines.price').member).toEqual({ object: 'Line', maxHops: 1 })
+  expect(calculationPaths(deep, 'order.lines.order').paths).toEqual(['order.lines.order.name'])
+  const formula = calculationPaths({ ...deep, type: 'expression' }, 'order.lines.0.order.name')
+  expect(formula.kinds.has('order.lines.0.order.name')).toBe(true)
+  expect(formula.kinds.has('order.lines.0.order.lines.price')).toBe(false)
+  expect(calculationPaths({ ...metadata, maxHops: 0 }, '').paths).toEqual(['tags'])
   expect(targets.paths).toEqual(['lines.price', 'lines.day', 'lines.note'])
   expect(targets.through).toEqual(['lines', 'lines.order'])
   expect([...targets.branches]).toEqual([
@@ -2632,6 +2642,20 @@ it('offers only collection paths to rollups and narrows aggregates to the projec
       ] },
     ] }, { key: 'tags' },
   ])
+})
+
+it('opens cyclic formula paths incrementally and restores the selected input', () => {
+  const parent = { key: 'parent', open: true, properties: [
+    { path: '/type', editable: false, value: 'relation' },
+    { path: '/relation', editable: true, value: { targets: ['Order'] } },
+  ] }
+  const data = { type: 'expression', maxHops: 10, object: 'Order', objects: [{ ...entry, fields: [parent] }],
+    local: ['name'], field: { key: 'result', open: true }, fieldTypes: [] }
+  const path = 'parent.parent.parent.parent.name'
+  expect(calculationPaths(data, '').kinds.has(path)).toBe(false)
+  const reopened = calculationPaths(data, path)
+  expect(reopened.kinds.has(path)).toBe(true)
+  expect(reopened.kinds.has('parent.' + path)).toBe(false)
 })
 
 it('offers only published calculation inputs through a relation to a closed object', () => {
@@ -3010,4 +3034,28 @@ it('finds a local tile key with its displayed object section', async () => {
   await input('Search', 'Task.pluralLabel')
   fireEvent.click(screen.getByRole('button', { name: /tasks.Task · Tasks/ }))
   expect(screen.getByRole('textbox', { name: 'pluralLabel' })).toHaveFocus()
+})
+
+it('reopens a deletion condition and removes it without changing other object settings', async () => {
+  const preventDeleteWhen = [{ field: 'name', op: 'isNull' }]
+  const object = { ...custom, properties: [...custom.properties, { path: '/settings/preventDeleteWhen', editable: true }] }
+  const { calls } = mount((url, init) => {
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, objects: [object] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, records: [],
+      objects: { Order: { ...authored, settings: { ...authored.settings, preventDeleteWhen } } },
+    })
+    if (url.endsWith('/schema')) return Response.json({ object: 'Order', revision, maxHops: 2, fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Customer' },
+        attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['isNull'] }] },
+    } })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  expect(await screen.findByText('Prevent deletion when')).toBeVisible()
+  const condition = await screen.findByText('Customer · Empty')
+  const group = within(condition.closest('section')!)
+  fireEvent.click(group.getByRole('button', { name: /Remove/ }))
+  await autosaved(calls)
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body)).objects.Order.settings).toEqual(authored.settings)
 })

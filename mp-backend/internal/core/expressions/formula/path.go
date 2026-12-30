@@ -12,10 +12,10 @@ import (
 var ErrInvalid = errors.New("invalid formula")
 
 const (
-	MaxHops  = 2
-	MaxBytes = 16 << 10
-	MaxDepth = 10
-	MaxNodes = 64
+	DefaultMaxHops = 2
+	MaxBytes       = 16 << 10
+	MaxDepth       = 10
+	MaxNodes       = 64
 )
 
 const PathToken = `(?:\$source\.)?[a-zA-Z][a-zA-Z0-9]*(?::[A-Z][a-zA-Z0-9]*)?(?:\.(?:[a-z][a-zA-Z0-9]*(?::[A-Z][a-zA-Z0-9]*)?|[0-9]+))*`
@@ -30,7 +30,7 @@ func ValidPath(path string) bool {
 // PathParts removes the sole optional zero-based index. Its position
 // identifies the link it qualifies and does not consume a relationship hop.
 func PathParts(path string) (parts []string, indexedHop, index int, ok bool) {
-	if strings.Count(path, ".") > MaxHops+1 {
+	if len(path) > MaxBytes {
 		return
 	}
 	parts = strings.Split(path, ".")
@@ -48,6 +48,6 @@ func PathParts(path string) (parts []string, indexedHop, index int, ok bool) {
 		path = strings.Join(parts, ".")
 		break
 	}
-	ok = len(parts) <= MaxHops+1 && pathPattern.MatchString(path)
+	ok = pathPattern.MatchString(path)
 	return
 }

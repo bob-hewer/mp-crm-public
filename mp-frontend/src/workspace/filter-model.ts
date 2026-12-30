@@ -75,6 +75,7 @@ export function attributes(schema: Schema) {
     if (field.type === 'checklist' || field.component === 'checklist') continue
     const title = label(name, field)
     for (const attr of field.attributes) {
+      if (schema.maxHops === 0 && (attr.filterTargets || attr.operators?.includes('has'))) continue
       const ops = operators(attr.operators?.filter(op => supported.has(op)) ?? [])
       // The record schema describes storage. Collection attributes can have
       // a scalar element kind or a JSON storage kind for a type discriminator.

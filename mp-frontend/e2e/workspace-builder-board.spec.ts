@@ -921,7 +921,7 @@ test('starts with an empty menu and saves a pipeline with explicit reopening', a
 
 test('disabling manual creation hides table, board and column actions while keeping navigation', async ({ page }) => {
   await page.route('**/api/web/records', route => route.fulfill({ json: {
-    revision: candidate, items: [{ ...object, allowManualCreate: false }],
+    revision: candidate, items: [{ ...object, allowCreateManual: false }],
   } }))
   await page.route('**/api/web/records/Deal/schema', route => route.fulfill({ json: {
     object: 'Deal', fields, titleField: 'name', revision: candidate, maxHops: 2, pipelines: stages,
@@ -3435,7 +3435,7 @@ for (const locale of ['ru', 'en']) {
       format: 'mpcrm.configuration', version: 1, records: [],
       objects: {
         Deal: { fields: { orders: { type: 'relation_many' } }, relations: { orders: { targets: ['Order'] } } },
-        Order: { fields: { position: { type: 'relation' } }, relations: { position: { targets: ['Position'] } } },
+        Order: { fields: { position: { type: 'parent', settings: { allowCreate: true, disabledCreateTargets: ['Position'] } } }, relations: { position: { targets: ['Deal', 'Position'] } } },
         Position: { fields: { rank: { type: 'enum', settings: { optionSource: { kind: 'catalog', catalogId: id } } } } },
       },
       catalogs: { [id]: { key: 'orderRank', name: 'Rank', names: { ru: 'Ранг', en: 'Rank' }, options: ['normal'] } },
@@ -3452,8 +3452,9 @@ for (const locale of ['ru', 'en']) {
           path: '/catalogs/' + id + (catalog.extra ? '/extra' : '/key'), severity: 'error' }] } })
       expect(body.package).toEqual(pack)
       kept.push(body.keepExisting)
-      return route.fulfill({ json: { revision, digest: candidate, objects: [], records: 0, conflicts: [],
-        dependencies: { Deal: ['Order'], Order: ['Position'] }, matches: {}, external: {} } })
+      return route.fulfill({ json: { revision, digest: candidate, objects: body.keepExisting.length ? [] : ['Order'],
+        creationChanges: body.keepExisting.length ? undefined : [{ object: 'Order', field: 'position', targets: ['Position'] }], records: 0, conflicts: [],
+        dependencies: { Deal: ['Order'], Order: ['Deal', 'Position'] }, matches: {}, external: {} } })
     })
     await page.goto('/crm/settings/transfer')
     const picker = page.getByLabel(ru ? 'Файл конфигурации' : 'Configuration file')
@@ -3463,7 +3464,9 @@ for (const locale of ['ru', 'en']) {
     const unchanged = page.getByText(ru ? 'Изменений для применения нет.' : 'No changes to apply.')
     await upload(pack)
     await preview.click()
-    await expect(unchanged).toBeVisible()
+    const warning = page.getByText(ru ? /Исключения по типам сняты/ : /Type exclusions removed/)
+    await expect(warning).toContainText('Order.position')
+    await expect(warning).toContainText('Position')
     for (const key of keys) {
       await page.getByRole('combobox', { name: ru ? /Сохранить текущие настройки/ : /Keep existing settings/ }).click()
       await page.getByRole('option', { name: new RegExp(key) }).click()
@@ -3471,6 +3474,7 @@ for (const locale of ['ru', 'en']) {
     }
     await preview.click()
     await expect(unchanged).toBeVisible()
+    await expect(warning).toHaveCount(0)
     expect(kept).toEqual([[], keys])
     await expect(page.getByRole('button', { name: ru ? 'Применить конфигурацию' : 'Apply configuration' })).toHaveCount(0)
     await upload({ ...pack, catalogs: { [id]: { ...pack.catalogs[id], extra: 'secret' } } })
@@ -3486,7 +3490,7 @@ for (const locale of ['ru', 'en']) {
     await expect(alert).toContainText(ru ? 'Начните ключ' : 'Start the list key')
     await upload(pack)
     await preview.click()
-    await expect(unchanged).toBeVisible()
+    await expect(warning).toBeVisible()
     await expect(page.getByText('/catalogs/' + id + '/key')).toHaveCount(0)
     expect(kept).toEqual([[], keys, []])
   })

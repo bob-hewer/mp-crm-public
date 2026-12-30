@@ -280,15 +280,16 @@ function Relation(props: Props & {
   }, [onSearch])
   const ordinary = props.relationView !== 'table'
   const createMember = editable && props.allowAdd !== false && (!ordinary || requested) && props.createMember
+  const evaluated = row.ruleStates?.[name]?.allowCreateRelation
   const targets = (field.targets ?? []).filter(key => {
-    if (createMember && canCreateRelated(field, objectInfo(key))) return true
+    if (createMember && canCreateRelated(field, objectInfo(key), evaluated)) return true
     return props.relatedDrafts?.some(child => child.object === key && child.id !== props.pinnedMember?.id &&
       values.some(member => member.canOpen && member.id === child.id && (member.object ?? target) === key))
   })
   const results = useQueries({ queries: targets.map(object => schemaQuery(subject, object, locale)) })
   const schemas = new Map(results.flatMap(result => result.isSuccess ? [[result.data.object, taskFieldSchema(result.data, {})] as const] : []))
   // Do not open a one-type form just because its schema arrived first.
-  const choices = [...schemas.values()].filter(item => canCreateRelated(field, objectInfo(item.object)))
+  const choices = [...schemas.values()].filter(item => canCreateRelated(field, objectInfo(item.object), evaluated))
   const creations = createMember && !results.some(result => result.isPending) ? choices.flatMap(schema => {
     const command = createMember(schema, choices)
     return command ? [{ ...command, object: schema.object }] : []

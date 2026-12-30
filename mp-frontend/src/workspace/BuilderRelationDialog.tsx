@@ -4,8 +4,8 @@ import { ButtonControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
-import { Choice, FieldDialogFrame, Toggle, useBuilderLabels } from './BuilderFields'
-import { relationCreationAllowed } from './schema'
+import { Choice, FieldDialogFrame, useBuilderLabels } from './BuilderFields'
+import { CreationRule } from './BuilderRules'
 import { BuilderRelationSide } from './BuilderRelationSide'
 import {
   caption, conditionChoices, creationTypes, multipleRelation, newField, pluralCaption, setting, translation, typeOf,
@@ -13,7 +13,7 @@ import {
 } from './builder-model'
 import { useObjectSource } from './builder-publication'
 import {
-  canCascade, creationFor, kindFor, occupiedKeys, pairedField, publishedSide, related, relationKinds, relationProblem, suggestedKey,
+  canCascade, kindFor, occupiedKeys, pairedField, publishedSide, related, relationKinds, relationProblem, suggestedKey,
   uniqueRelation, type ManualNames, type RelationEdit, type RelationEdits, type RelationKind,
 } from './builder-relations'
 import type { TableChanges } from './BuilderRelationTables'
@@ -179,7 +179,7 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
   function save() {
     check(true)
     if (!apply || issue || blocked) return
-    apply(left, { kind, manual: leftManual, peer: hasPeer && (!poly || existing || right.settings.allowCreate === false) ? {
+    apply(left, { kind, manual: leftManual, peer: hasPeer && (!poly || existing || right.settings.allowCreateRelation === false) ? {
       object: target, source: source ?? {}, value: right, published: existing, manual: rightManual,
     } : undefined })
     close()
@@ -204,15 +204,12 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
   // on the field from which the user starts creation, across the relation.
   function creation(from: DraftField, field: FieldSummary | undefined, enabled: boolean, change: typeof changeLeft) {
     const descriptor = field ?? { key: from.key, open: true, properties: fieldTypes.find(item => item.key === from.type)?.properties }
-    const property = setting(descriptor, 'allowCreate')
+    const property = setting(descriptor, 'allowCreateRelation')
     if (!property?.editable || !enabled) return
-    const disabled = from.settings.disabledCreateTargets
-    const allowed = relationCreationAllowed(from.settings.allowCreate ?? property.value) &&
-      !(polyInverse && Array.isArray(disabled) && disabled.includes(object))
     return <div className="grid gap-1">
-      <Toggle dark={dark} label={b('allowCreate')} checked={allowed}
-        change={allowCreate => change({ settings: polyInverse ? creationFor(from, object, allowCreate) : { ...from.settings, allowCreate } })} />
-      <p className="wrap-anywhere text-sm text-muted">{poly ? b('polyInverse') : `${b('createFrom')} · ${from.label} (${from.key})`}</p>
+      <CreationRule dark={dark} csrfToken={csrfToken} object={change === changeRight ? target : object}
+        field={descriptor} settings={from.settings} update={settings => change({ settings })} />
+      <p className="wrap-anywhere text-sm text-muted">{poly && change === changeRight ? b('polyInverse') : `${b('createFrom')} · ${from.label} (${from.key})`}</p>
     </div>
   }
   function heading(name: string, field: DraftField) {
@@ -261,7 +258,7 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
       </section>
       <section className={panel} aria-label={b('targetSide')}>
         <h3 className="wrap-anywhere font-semibold">{!poly && target ? heading(label(target), right) : b('targetSide')}</h3>
-        {!poly && !polyInverse && target && creation(left, published, editable, changeLeft)}
+        {(poly || target) && creation(left, published, editable, changeLeft)}
         {loading ? <p>{t('loading')}</p> : failed ? <>
           <Alert dark={dark} tone="error" title={problem(query.error)} />
           <ButtonControl label={t('reload')} appearance={action} onClick={() => void query.refetch()} />

@@ -101,7 +101,7 @@ func (s sources) sourceUpgrades() (sourceUpgrade, error) {
 	}
 	removeTag := false
 	for file, raw := range s.prior {
-		if !strings.HasPrefix(file, prefix) || !tags && !bytes.Contains(raw, []byte(`"optionCatalogs"`)) && !bytes.Contains(raw, []byte(`"color"`)) {
+		if !strings.HasPrefix(file, prefix) {
 			continue
 		}
 		name := strings.TrimSuffix(strings.TrimPrefix(file, prefix), ".json")
@@ -116,12 +116,13 @@ func (s sources) sourceUpgrades() (sourceUpgrade, error) {
 		targets, _ := link["targets"].([]any)
 		membership := tags && len(targets) == 1 && targets[0] == "Tag"
 		color := metadata.NormalizeObjectColor(doc)
+		creation := metadata.NormalizeCreationSettings(doc)
 		if membership || hasLists {
 			ch.structural = true
 			if !bytes.Equal(raw, s.observed[file]) {
 				return sourceUpgrade{}, metadata.ErrRevisionConflict
 			}
-		} else if !color || !bytes.Equal(raw, s.observed[file]) {
+		} else if !color && !creation || !bytes.Equal(raw, s.observed[file]) {
 			continue
 		}
 		if hasLists {

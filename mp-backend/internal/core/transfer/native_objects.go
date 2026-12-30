@@ -18,6 +18,7 @@ func sourceObject(files map[string][]byte, key string) (map[string]any, error) {
 	if err != nil {
 		return nil, records.ErrUnavailable
 	}
+	metadata.NormalizeCreationSettings(doc)
 	prepareObjectDocument(doc)
 	return doc, nil
 }
@@ -65,6 +66,7 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 		if err != nil {
 			return ImportDefinitions{}, records.ErrInvalid
 		}
+		_, retired := metadata.UpgradeCreationSettings(key, input)
 		prepareObjectDocument(input)
 		local := map[string]any{}
 		if exists {
@@ -167,6 +169,11 @@ func (out *NativeReview) mergeObjects(current *metadata.Catalog, objects map[str
 			out.Dependencies[key] = slices.Sorted(maps.Keys(dependencies))
 		}
 		if added {
+			for _, change := range retired {
+				if _, _, exists := current.RecordField(key, change.Field); !exists {
+					out.CreationChanges = append(out.CreationChanges, change)
+				}
+			}
 			raw, err := json.Marshal(local)
 			if err != nil {
 				return ImportDefinitions{}, err

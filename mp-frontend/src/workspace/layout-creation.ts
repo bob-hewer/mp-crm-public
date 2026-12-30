@@ -31,7 +31,7 @@ export function useLayoutCreation(csrfToken: string) {
       client.invalidateQueries({ queryKey: ['crm', key, subject] })))
   })
   function editor(schema: Schema): LayoutCreation {
-    const initial = (name: string) => relationCreationAllowed(schema.fields[name]?.settings?.allowCreate)
+    const initial = (name: string) => relationCreationAllowed(schema.fields[name]?.settings?.allowCreateRelation)
     const key = (field: string) => schema.object + '.' + field
     return {
       value: field => changes.get(key(field))?.allowed ?? initial(field),
@@ -57,7 +57,7 @@ export function useLayoutCreation(csrfToken: string) {
         if (revision !== first.revision) throw new RecordRequestError(409)
         const item = catalog.objects.find(item => item.key === object)
         const entry = item?.fields?.find(entry => entry.key === field)
-        if (!item?.open || !entry?.open || !setting(entry, 'allowCreate')?.editable) throw new RecordRequestError(403)
+        if (!item?.open || !entry?.open || !setting(entry, 'allowCreateRelation')?.editable) throw new RecordRequestError(403)
         // Like the relation editor, never replace an object from a filtered
         // projection. Factory objects use their explicit override source.
         const source = objects[item.key] ?? (item.instance === false ? item.overrideSource :
@@ -65,7 +65,7 @@ export function useLayoutCreation(csrfToken: string) {
         const original = source?.fields?.[field]
         if (!original) throw new RecordRequestError(409)
         objects[item.key] = { ...source, fields: { ...source?.fields, [field]: {
-          ...original, settings: { ...original.settings, allowCreate: allowed },
+          ...original, settings: { ...original.settings, allowCreateRelation: allowed },
         } } }
       }
       await publication.mutateAsync({ objects, revision: first.revision })

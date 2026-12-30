@@ -84,6 +84,7 @@ var structuredSettings = func() map[string]SettingShape {
 
 		"optionSource":       eitherShape(objectShape(members{"kind": choiceShape("local")}, "kind"), objectShape(members{"kind": choiceShape("catalog"), "catalogId": nonempty}, "kind", "catalogId")),
 		"optionRules":        arrayShape(rule, 0, 20),
+		"conditions":         predicate,
 		"relationFilters":    {Kind: "map", Values: &filters},
 		"fieldRules":         objectShape(members{"visible": predicate, "required": predicate, "editable": predicate, "validation": validation}),
 		"visibilityRule":     objectShape(members{"visible": predicate}),

@@ -97,6 +97,9 @@ function Summary({ dark, result, catalogs }: { dark: boolean; result: Review; ca
     {!!result.catalogs?.length && <p className="wrap-anywhere">{b('optionCatalogs')} · {result.catalogs.map(id => catalogs[id] ?? id).join(', ')}</p>}
     {Object.entries(result.dependencies).map(([key, dependencies]) =>
       <p key={key} className="wrap-anywhere">{b('depends')} · {key} → {dependencies.join(', ')}</p>)}
+    {result.creationChanges?.map(({ object, field, targets }) =>
+      <Alert key={object + '.' + field} dark={dark} tone="warning" dismiss={false}
+        title={[b('creationChanges'), object + '.' + field, targets.join(', ')].join(' · ')} />)}
     {result.records > 0 && <p>{b('importCount')} · {result.records}</p>}
     {result.conflicts.map(({ object, code, path }, index) =>
       <Alert key={index} dark={dark} tone="error" dismiss={false} title={[object, path, b('conflict.' + code)].filter(Boolean).join(' · ')} />)}

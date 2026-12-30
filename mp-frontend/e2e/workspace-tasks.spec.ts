@@ -1797,13 +1797,14 @@ test('a keyboard drop at a loading boundary saves the position between both neig
   await expect(done.getByRole('heading', { level: 3 })).toContainText([/^Issue 30$/, /^Print$/, /^Issue 31$/])
 })
 
-for (const crm of [false, true]) test(`a ${crm ? 'CRM' : 'list'} task board keeps full creation in the toolbar and scopes quick entry`, async ({ page, iam }) => {
+for (const { crm, manual } of [{ crm: false, manual: false }, { crm: false, manual: true }, { crm: true, manual: true }])
+test(`a ${crm ? 'CRM' : 'list'} task board ${manual ? 'keeps' : 'hides'} full creation in the toolbar and scopes quick entry`, async ({ page, iam }) => {
   iam.state = 'authenticated'
   const path = '/crm/tasks/' + (crm ? 'crm-Deal' : list)
   const placement = { boardId: folder, ...!crm && { listId: list } }
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: 'r', items: [
     { object: 'Task', navigation: false, serviceOnly: true, actions,
-      createCard: crm ? 'dialog' : 'panel', ...crm && { createBoardCard: 'panel' } },
+      allowCreateManual: manual, createCard: crm ? 'dialog' : 'panel', ...crm && { createBoardCard: 'panel' } },
     { object: 'TaskBoard', navigation: false, serviceOnly: true, actions: ['read'] },
     { object: 'TaskStage', navigation: false, serviceOnly: true, actions: ['read'] },
     crm ? { object: 'Deal', label: 'Sessions', navigation: true, actions, tasksEnabled: true } :
@@ -1857,6 +1858,10 @@ for (const crm of [false, true]) test(`a ${crm ? 'CRM' : 'list'} task board keep
   }
   await expect(lane.getByRole('button', { name: 'New record · Review' })).toHaveCount(0)
   const add = page.locator('[data-shell=views]').getByRole('button', { name: 'New record', exact: true })
+  if (!manual) {
+    await expect(add).toHaveCount(0)
+    return
+  }
   await expect(add).toBeVisible()
   await add.click()
   const card = page.getByRole(crm ? 'region' : 'dialog', { name: 'Record', exact: true })

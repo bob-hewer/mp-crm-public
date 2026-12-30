@@ -177,20 +177,24 @@ func extendEditorSchemas(s map[string]obj) {
 	change["key"] = obj{"oneOf": []any{catalogKey, obj{"const": ""}}, "description": "Required on creation. A key can be renamed while the catalog UUID stays fixed. Only a catalog without a key may retain the empty value."}
 	s["CatalogChange"] = object(change, "revision", "id", "name", "options")
 	field := s["RecordFieldDescription"]["properties"].(obj)
+	s["RuleState"]["properties"].(obj)["allowCreateRelation"] = obj{"type": "boolean", "description": "Evaluated local creation switch. Target restrictions and access checks still apply."}
+	field["conditionalCreation"] = obj{"type": "boolean", "description": "Require the evaluated allowCreateRelation flag on the row or draft."}
 	field["createTargets"] = obj{"type": "array", "items": text, "description": "Related objects available for creation through this field. An empty array leaves only the existing-record picker."}
-	field["allowCreateEditable"] = obj{"type": "boolean", "description": "The current manager can change the field's allowCreate setting."}
+	field["allowCreateEditable"] = obj{"type": "boolean", "description": "The current manager can change the field's allowCreateRelation setting."}
 	field["componentOnly"] = obj{"type": "boolean", "description": "Display only within its compound field. Use the original key for data, filters and calculations."}
 	field["inverseField"] = obj{"type": "string", "description": "Readable opposite field key of a paired relation. Check the target schema and row permissions before displaying the link."}
 	settings := field["settings"].(obj)["properties"].(obj)
+	settings["allowCreateRelation"] = obj{"type": "boolean"}
+	delete(settings, "allowCreate")
 	settings["optionSource"] = object(obj{"kind": obj{"const": "catalog"}, "catalogId": ref("RecordId")}, "kind", "catalogId")
 	s["MetadataManager"] = object(obj{
 		"messageOverrides": obj{"type": "object", "additionalProperties": messages},
 		"optionCatalogs":   obj{"type": "object", "propertyNames": ref("RecordId"), "additionalProperties": ref("OptionCatalogView")},
-		"revision":         text, "objects": objects, "relationTargets": array(text),
+		"revision":         text, "objects": objects, "relationTargets": array(text), "maxHops": integer,
 		"fieldTypes": array(object(obj{
 			"key": text, "instanceVisible": boolean, "instanceOpen": boolean, "properties": properties, "composition": obj{"type": "object"},
 		}, "key", "instanceVisible", "instanceOpen")),
-	}, "revision", "objects", "relationTargets", "fieldTypes")
+	}, "revision", "objects", "relationTargets", "fieldTypes", "maxHops")
 	s["MetadataPreview"] = object(obj{"revision": text, "candidate": text, "objects": objects}, "revision", "candidate", "objects")
 	bounds := object(obj{"min": integer, "max": integer}, "min", "max")
 	limits := object(obj{"integer": bounds, "duration": bounds, "decimal": object(obj{"maxLength": integer}, "maxLength"), "collection": object(obj{"maxItems": integer}, "maxItems")}, "integer", "duration", "decimal", "collection")

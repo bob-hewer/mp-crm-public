@@ -9,10 +9,10 @@ import (
 // LoadPublication compiles all proposed document changes together, including
 // resource policies whose files will first exist after SQL acceptance.
 func LoadPublication(factory, custom fs.FS, objects, policies, admin, files, roleFiles map[string]json.RawMessage, roles RoleKeys, catalogChanges ...map[string]json.RawMessage) (*Catalog, error) {
-	return LoadPublicationMessages(factory, custom, objects, policies, admin, files, roleFiles, roles, nil, catalogChanges...)
+	return Compiler{}.LoadPublicationMessages(factory, custom, objects, policies, admin, files, roleFiles, roles, nil, catalogChanges...)
 }
 
-func LoadPublicationMessages(factory, custom fs.FS, objects, policies, admin, files, roleFiles map[string]json.RawMessage, roles RoleKeys, messages map[string]json.RawMessage, catalogChanges ...map[string]json.RawMessage) (*Catalog, error) {
+func (compiler Compiler) LoadPublicationMessages(factory, custom fs.FS, objects, policies, admin, files, roleFiles map[string]json.RawMessage, roles RoleKeys, messages map[string]json.RawMessage, catalogChanges ...map[string]json.RawMessage) (*Catalog, error) {
 	d, err := readChanges(factory, custom, objects, policies, catalogChanges...)
 	if err != nil {
 		return nil, err
@@ -53,5 +53,5 @@ func LoadPublicationMessages(factory, custom fs.FS, objects, policies, admin, fi
 		}
 		d.roleDefinitions[key] = t
 	}
-	return d.compileCatalog(roles)
+	return d.compileCatalog(roles, compiler)
 }

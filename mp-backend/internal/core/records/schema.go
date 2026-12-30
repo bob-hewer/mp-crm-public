@@ -132,24 +132,25 @@ type PipelineDescription struct {
 }
 
 type FieldDescription struct {
-	ComponentOnly bool                         `json:"componentOnly,omitempty"`
-	Document      *document.Schema             `json:"document,omitempty"`
-	Type          string                       `json:"type"`
-	Component     string                       `json:"component,omitempty"`
-	Multiple      bool                         `json:"multiple"`
-	Create        bool                         `json:"create"`
-	Update        bool                         `json:"update"`
-	Relation      string                       `json:"relation,omitempty"`
-	Targets       []string                     `json:"targets,omitempty"`
-	CreateTargets []string                     `json:"createTargets,omitzero"`
-	EditCreation  bool                         `json:"allowCreateEditable,omitempty"`
-	InverseField  string                       `json:"inverseField,omitempty"`
-	Attributes    []AttributeDescription       `json:"attributes"`
-	Settings      map[string]json.RawMessage   `json:"settings,omitempty"`
-	Rules         map[string][]json.RawMessage `json:"rules,omitempty"`
-	OptionRules   []OptionRuleDescription      `json:"optionRules,omitempty"`
-	Calculated    bool                         `json:"calculated,omitempty"`
-	Program       *formula.Program             `json:"program,omitempty"`
+	ComponentOnly       bool                         `json:"componentOnly,omitempty"`
+	Document            *document.Schema             `json:"document,omitempty"`
+	Type                string                       `json:"type"`
+	Component           string                       `json:"component,omitempty"`
+	Multiple            bool                         `json:"multiple"`
+	Create              bool                         `json:"create"`
+	Update              bool                         `json:"update"`
+	Relation            string                       `json:"relation,omitempty"`
+	Targets             []string                     `json:"targets,omitempty"`
+	CreateTargets       []string                     `json:"createTargets,omitzero"`
+	ConditionalCreation bool                         `json:"conditionalCreation,omitempty"`
+	EditCreation        bool                         `json:"allowCreateEditable,omitempty"`
+	InverseField        string                       `json:"inverseField,omitempty"`
+	Attributes          []AttributeDescription       `json:"attributes"`
+	Settings            map[string]json.RawMessage   `json:"settings,omitempty"`
+	Rules               map[string][]json.RawMessage `json:"rules,omitempty"`
+	OptionRules         []OptionRuleDescription      `json:"optionRules,omitempty"`
+	Calculated          bool                         `json:"calculated,omitempty"`
+	Program             *formula.Program             `json:"program,omitempty"`
 }
 type OptionRuleDescription struct {
 	Conditions []json.RawMessage `json:"conditions"`

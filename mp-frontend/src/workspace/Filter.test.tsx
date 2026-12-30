@@ -329,6 +329,18 @@ it('only offers the actor for a relation targeting User, including an explicit p
   expect(filterPresets(model, [{ ...closed, filter: accepted }, { ...pending, filter: rejected }])).toEqual([{ ...closed, filter: accepted }])
 })
 
+it('restores a three-hop rollup condition and loads only the selected schema once', async () => {
+  const requests = vi.fn(async () => Response.json({ ...schema, object: 'Person', maxHops: 3 }))
+  vi.stubGlobal('fetch', requests)
+  const condition = { ...first, field: 'owner.owner.owner.quantity' }
+  render(<QueryClientProvider client={new QueryClient()}><I18nProvider i18n={createI18n(['en'])}>
+    <Filter schema={{ ...schema, maxHops: 3 }} deterministic dark={false} csrfToken="test" value={condition}
+      onClose={vi.fn()} onApply={vi.fn()} />
+  </I18nProvider></QueryClientProvider>)
+  expect(await screen.findByRole('combobox', { name: 'Field' })).toHaveValue(condition.field)
+  expect(requests).toHaveBeenCalledTimes(1)
+})
+
 it('keeps a saved related comparison editable alongside another condition and available as a quick filter', async () => {
   const linked = { field: 'quantity', op: 'eq', value: { field: 'owner.limit' } }
   const guard = { op: 'not', args: [{ field: 'owner.limit', op: 'isNull' }] }
@@ -339,6 +351,7 @@ it('keeps a saved related comparison editable alongside another condition and av
     expect(restore({ ...linked, value: { field: path } }, attributes(schema)).kind).toBe('saved')
   }
   expect(restore(linked, attributes({ ...schema, maxHops: 0 })).kind).toBe('saved')
+  expect(attributes({ ...schema, maxHops: 0 }).has('owner')).toBe(false)
   const apply = mount({ op: 'and', args: [first, guarded] })
   const selected = (await screen.findAllByRole('combobox', { name: 'Value' }))[1]
   expect(selected).toHaveValue('owner.limit')

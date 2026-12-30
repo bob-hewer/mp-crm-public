@@ -48,6 +48,7 @@ const match = z.object({
 export const review = z.object({
   revision: z.string().regex(/^[0-9a-f]{64}$/), digest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   objects: objectKey.array(), catalogs: z.guid().array().optional(), records: z.int().nonnegative().max(selectionLimit),
+  creationChanges: z.array(z.object({ object: objectKey, field: z.string(), targets: objectKey.array() })).optional(),
   dependencies: z.record(objectKey, objectKey.array()), external: z.record(id, objectKey),
   matches: z.record(id, match.array()),
   conflicts: z.array(z.object({ object: z.string(), path: z.string().optional(), code: z.string() })),

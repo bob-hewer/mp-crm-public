@@ -43,19 +43,21 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"archived":              {Kind: "boolean"},
 	"deleted":               {Kind: "boolean"},
 
-	"indexes":           {Kind: "indexes"},
-	"pipeline":          {Kind: "pipeline"},
-	"label":             {Kind: "text"},
-	"pluralLabel":       {Kind: "text"},
-	"translations":      {Kind: "translations"},
-	"icon":              {Kind: "text"},
-	"color":             {Kind: "text"},
-	"showNavigation":    {Kind: "boolean"},
-	"allowManualCreate": {Kind: "boolean"},
-	"description":       {Kind: "text"},
-	"titleField":        {Kind: "text"},
-	"searchFields":      {Kind: "textList"},
-	"implicitName":      {Kind: "boolean"},
+	"indexes":             {Kind: "indexes"},
+	"pipeline":            {Kind: "pipeline"},
+	"label":               {Kind: "text"},
+	"pluralLabel":         {Kind: "text"},
+	"translations":        {Kind: "translations"},
+	"icon":                {Kind: "text"},
+	"color":               {Kind: "text"},
+	"showNavigation":      {Kind: "boolean"},
+	"allowCreateManual":   {Kind: "boolean"},
+	"allowCreateRelation": {Kind: "boolean"},
+	"preventDeleteWhen":   {Kind: "conditions"},
+	"description":         {Kind: "text"},
+	"titleField":          {Kind: "text"},
+	"searchFields":        {Kind: "textList"},
+	"implicitName":        {Kind: "boolean"},
 }
 
 func validateObjectSetting(key string, value any) error {
@@ -249,4 +251,8 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 		out[name] = desc
 	}
 	return out, true
+}
+
+func (c *Catalog) DeleteConditions(object string) json.RawMessage {
+	return slices.Clone(c.definitions.Objects[object].Settings["preventDeleteWhen"])
 }

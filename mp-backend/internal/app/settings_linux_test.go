@@ -58,7 +58,7 @@ func settingsServer(t *testing.T) settingsFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = i.migrate(ctx); err != nil {
+	if err = i.migrate(ctx, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	i.cfg.HTTPAddress = ln.Addr().String()

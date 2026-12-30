@@ -56,7 +56,7 @@ func (t *recordTx) recordSchema(object string, canWrite bool) (records.RecordSch
 
 func (t *recordTx) projectSchema(object string, canWrite bool, keys []string) (records.RecordSchema, error) {
 	canWrite = canWrite && !reservationObject(object)
-	view := records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: expressions.MaxHops, Fields: map[string]records.FieldDescription{}}
+	view := records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: t.cat.MaxHops(), Fields: map[string]records.FieldDescription{}}
 	if t.actor.KeyID == "" {
 		view.Validation = records.EditorValidation()
 		policy := t.kanban
@@ -313,7 +313,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	settings := []string{
 		"label", "description", "presentation", "required", "editability", "nullable", "min", "max",
 		"minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency",
-		"allowCustomOptions", "options", "materialized", "allowCreate", "displayMode", "displayFormat",
+		"allowCustomOptions", "options", "materialized", "allowCreateRelation", "displayMode", "displayFormat",
 		"relativeDisplay", "format", "defaultCountry",
 	}
 	if t.actor.KeyID == "" && f.Type == "currency" {
@@ -332,6 +332,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 			// editor can apply an exact decimal bound. Keep v1 unchanged.
 			if t.actor.KeyID == "" && (name == "min" || name == "max") && (f.Type == "decimal" || f.Type == "currency") && len(raw) > 0 && raw[0] != '"' {
 				raw, _ = json.Marshal(strings.TrimSpace(string(raw)))
+			}
+			if t.actor.KeyID != "" && name == "allowCreateRelation" {
+				name = "allowCreate"
 			}
 			out.Settings[name] = raw
 		}
@@ -452,18 +455,13 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		// Empty means no eligible target. Keep readable candidates separate
 		// so disabling creation never hides the existing-record picker.
 		out.EditCreation = d.Admin && t.cat.FieldSetting(object, key, "/key").Visible &&
-			t.cat.FieldSetting(object, key, "/settings/allowCreate").Editable
+			t.cat.FieldSetting(object, key, "/settings/allowCreateRelation").Editable
 		out.CreateTargets = []string{}
-		if (out.Create || out.Update) && string(f.Settings["allowCreate"]) != "false" {
-			var disabled []string
-			if raw := f.Settings["disabledCreateTargets"]; raw != nil && (ft.Relation == "parent" || ft.Relation == "parents") {
-				if err := json.Unmarshal(raw, &disabled); err != nil {
-					return out, err
-				}
-			}
+		out.ConditionalCreation = t.editorRules[object][key].ToggleCreate != nil
+		if (out.Create || out.Update) && (out.ConditionalCreation || string(f.Settings["allowCreateRelation"]) != "false") {
 			ep := endpoint{anchor: records.Ref{Object: object}, field: key}
 			for _, target := range out.Targets {
-				if slices.Contains(disabled, target) {
+				if string(t.defs.Objects[target].Settings["allowCreateRelation"]) == "false" {
 					continue
 				}
 				allowed, err := t.canCreateRelated(ep, target)

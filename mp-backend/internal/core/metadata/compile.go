@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/utils/jsonutil"
 )
 
@@ -29,9 +30,20 @@ func validIdentifier(name string, grammar *regexp.Regexp) bool {
 
 func isAuditField(name string) bool { return slices.Contains(auditFields[:], name) }
 
+// Compiler binds paths to the limit of one installation. A nil override
+// selects the default, while zero permits local fields only.
+type Compiler struct{ MaxHops *int }
+
 // Compile validates the entire namespace before exposing a catalog. Traversing
 // maps in key order makes the first diagnostic reproducible across restarts.
 func Compile(input Definitions) (*Catalog, error) {
+	return Compiler{}.Compile(input)
+}
+func (compiler Compiler) Compile(input Definitions) (*Catalog, error) {
+	hops := formula.DefaultMaxHops
+	if compiler.MaxHops != nil {
+		hops = *compiler.MaxHops
+	}
 	defs := cloneDefinitions(input)
 	for _, name := range slices.Sorted(maps.Keys(defs.FieldTypes)) {
 		if !validIdentifier(name, fieldTypeName) {
@@ -79,7 +91,7 @@ func Compile(input Definitions) (*Catalog, error) {
 	if err := prepareProtection(&defs); err != nil {
 		return nil, fmt.Errorf("metadata protection: %w", err)
 	}
-	catalog := &Catalog{definitions: defs, attributes: attributes, indexes: indexes, uniqueFields: uniqueFields}
+	catalog := &Catalog{maxHops: hops, definitions: defs, attributes: attributes, indexes: indexes, uniqueFields: uniqueFields}
 	if err := catalog.indexRecordFields(); err != nil {
 		return nil, err
 	}
@@ -342,17 +354,6 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 		}
 		if err := validateRelation(d.Objects, o.Relations, key, ft.Relation); err != nil {
 			return nil, fmt.Errorf("field %q: %w", key, err)
-		}
-		if disabled := field.Settings["disabledCreateTargets"]; disabled != nil && (ft.Relation == "parent" || ft.Relation == "parents") {
-			var targets []string
-			if err := json.Unmarshal(disabled, &targets); err != nil {
-				return nil, err
-			}
-			for _, target := range targets {
-				if !slices.Contains(o.Relations[key].Targets, target) {
-					return nil, AtSourcePath(settingsPath+"/disabledCreateTargets", InvalidSetting("invalid_choice", nil, fmt.Errorf("creation restriction outside relation targets")))
-				}
-			}
 		}
 		for _, template := range ft.Attributes {
 			attr := Attribute{Key: key + template.Suffix, Field: key, Role: template.Role, Kind: template.Kind, Storage: template.Storage}

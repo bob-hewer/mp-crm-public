@@ -87,7 +87,7 @@ func (f *RollupFilter) bind(c *Catalog, members FieldPath, bind func(string, str
 			if input.Kind == "relation" {
 				hops++
 			}
-			if hops > formula.MaxHops || !use.Filterable || !use.Calculable {
+			if hops > c.MaxHops() || !use.Filterable || !use.Calculable {
 				return formula.ErrInvalid
 			}
 			for _, step := range input.Steps {

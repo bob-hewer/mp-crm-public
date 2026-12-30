@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/records"
@@ -24,6 +25,7 @@ import (
 )
 
 type Config struct {
+	ExpressionMaxHops        int
 	Kanban                   records.KanbanCapabilities
 	environment              []Variable
 	oauth                    map[string]oauthClient
@@ -122,6 +124,11 @@ func validate(path string, loaded startup) (Config, error) {
 		return Config{}, &InvalidSetting{Name: "MAX_UPLOAD_SIZE_MIB", Code: "invalid_upload_limit"}
 	}
 	cfg.MaxUploadBytes = int64(uploadMiB) << 20
+	hops, err := strconv.ParseUint(loaded.public("MP_EXPRESSION_MAX_HOPS", strconv.Itoa(formula.DefaultMaxHops)), 10, 31)
+	if err != nil {
+		return Config{}, &InvalidSetting{Name: "MP_EXPRESSION_MAX_HOPS", Code: "invalid_expression_hops"}
+	}
+	cfg.ExpressionMaxHops = int(hops)
 	cfg.SessionTTL, err = parseMinutes("SESSION_TTL_MINUTES", loaded.public("SESSION_TTL_MINUTES", "1440"), 1)
 	if err != nil {
 		return Config{}, err

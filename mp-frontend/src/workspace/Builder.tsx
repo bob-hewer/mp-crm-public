@@ -325,7 +325,7 @@ function Existing(props: EditorProps & {
       {unavailable ? <div className="grid gap-3">
         <Alert dark={dark} tone="info" title={b(!canManage ? 'readOnly' : admin ? 'unavailable' : 'delegate')} />
         <BuilderOverview query={query} dark={dark} item={item} tab={tab} catalogs={data.optionCatalogs} />
-        {fieldTab && <PublishedFields query={query} archived={archived} fieldTypes={data.fieldTypes} catalogs={data.optionCatalogs}
+        {fieldTab && <PublishedFields query={query} archived={archived} maxHops={data.maxHops} fieldTypes={data.fieldTypes} catalogs={data.optionCatalogs}
           access={admin ? { item, revision: data.revision, onPublished: props.onPublished } : undefined}
           dark={dark} csrfToken={csrfToken} item={item} objects={data.objects} draft={{}} renderRelation={tab === 'relations' ? (field, close) =>
             <BuilderRelationDialog dark={dark} csrfToken={csrfToken} data={data} object={item.key} name={caption(item)}
@@ -781,7 +781,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     {tab === 'pipelineTab' && <PipelineSettings dark={dark} object={key} csrfToken={csrfToken}
       allowNewField={(!item || item.addFields) && allowed.has('enum')} catalogs={catalogs}
       definition={definitionWithPipeline()} onChange={changePipeline} />}
-    {tab === 'settings' && <BuilderSettings dark={dark} admin={admin} item={item} draft={draft} fields={fields} catalogs={catalogs}
+    {tab === 'settings' && <BuilderSettings dark={dark} csrfToken={csrfToken} admin={admin} item={item} draft={draft} fields={fields} catalogs={catalogs}
       submittedFields={publish.isPending ? fields.filter(field => submitted?.objects[key]?.fields?.[field.key]) : accepted?.fields}
       firstTitle={firstTitle} titleIssue={titleIssue} setTitle={setTitle}
       allowed={allowed} object={key} name={name} checked={checked} keyIssue={keyIssue}
@@ -792,7 +792,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
           onClick={() => edit({ index: fields.length, initial: { ...newField(), type: fieldTypes[0] } })} />
       </div>}
       {item && <PublishedFields query={query} archived={archived} prepareBackground={prepareInBackground}
-        canUpdateAll={canUpdateAllPublished} fieldTypes={data.fieldTypes} catalogs={catalogs} dark={dark} csrfToken={csrfToken} item={item}
+        canUpdateAll={canUpdateAllPublished} maxHops={data.maxHops} fieldTypes={data.fieldTypes} catalogs={catalogs} dark={dark} csrfToken={csrfToken} item={item}
         access={admin && current ? { item: current, revision: incoming.revision, onPublished } : undefined}
         paired={paired} renderRelation={relations ? (published, close) => <BuilderRelationDialog {...relationProps}
           published={published} close={close} apply={applyRelation} /> : undefined}
@@ -816,7 +816,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
       {editingField && !relations && <FieldEditor prepareBackground={prepareInBackground} canUpdateAll={canUpdateAllDraft}
         dark={dark} csrfToken={csrfToken} initial={editingField.initial} types={fieldTypes}
         title={b(editingField.index < fields.length ? 'editField' : 'add')}
-        object={key} objects={data.objects} fieldTypes={data.fieldTypes} drafts={drafts}
+        object={key} objects={data.objects} maxHops={data.maxHops} fieldTypes={data.fieldTypes} drafts={drafts}
         local={[...Object.keys(draft.fields ?? {}), ...drafts.map(f => f.key)]}
         catalogs={catalogs} problem={field => fieldProblem(field,
           fields.filter((_, index) => index !== editingField.index), existing, conditions)}

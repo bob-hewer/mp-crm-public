@@ -12,7 +12,6 @@ import (
 )
 
 const (
-	MaxHops         = formula.MaxHops
 	MaxQueryJoins   = 8 // Shared by the SQL compiler and imported query filters.
 	maxFilterBytes  = formula.MaxBytes
 	maxFilterDepth  = formula.MaxDepth

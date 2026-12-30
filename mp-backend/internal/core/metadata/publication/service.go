@@ -8,15 +8,18 @@ import (
 	"io/fs"
 	"maps"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 // A daemon publishes only committed models. Holding the lock through activation
 // prevents a slower local publisher from reinstalling an older in-memory copy.
 type Service struct {
+	compiler       metadata.Compiler
 	factory        fs.FS
 	instance       Instance
 	db             Acceptance
@@ -27,6 +30,12 @@ type Service struct {
 
 func New(factory fs.FS, instance Instance, db Acceptance, prepareRecords func(*metadata.Catalog)) *Service {
 	return &Service{factory: factory, instance: instance, db: db, prepareRecords: prepareRecords}
+}
+
+// ConfigureExpressionDepth sets the startup limit before loading or
+// publishing any catalog. Later publications retain it until restart.
+func (s *Service) ConfigureExpressionDepth(limit int) {
+	s.compiler = metadata.Compiler{MaxHops: &limit}
 }
 
 // Activation keeps every request-time metadata view ready before exposing
@@ -149,6 +158,12 @@ func (s *Service) Publish(ctx context.Context) error {
 // PublishCatalog returns the catalog accepted by this invocation, even if a
 // later publication has already replaced it when a caller sends its response.
 func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error) {
+	return s.PublishWithReview(ctx, nil)
+}
+
+// PublishWithReview reports the original fields only after publication and
+// journal recovery succeed. Inspect changed sources already held by this run.
+func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.CreationChange)) (*metadata.Catalog, error) {
 	s.publishLock.Lock()
 	defer s.publishLock.Unlock()
 	if err := s.recoverPending(ctx); err != nil {
@@ -320,5 +335,21 @@ func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error)
 		}
 	}
 	s.activate(c)
+	if report != nil {
+		for _, object := range slices.Sorted(maps.Keys(changes.Objects)) {
+			original := src.observed["definition/objects/"+object+".json"]
+			if !bytes.Contains(original, []byte("disabledCreateTargets")) {
+				continue
+			}
+			doc, err := jsonutil.ParseObject(original)
+			if err != nil {
+				continue
+			}
+			_, retired := metadata.UpgradeCreationSettings(object, doc)
+			for _, change := range retired {
+				report(change)
+			}
+		}
+	}
 	return c, nil
 }
