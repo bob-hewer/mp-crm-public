@@ -32,6 +32,12 @@ func New(factory fs.FS, instance Instance, db Acceptance, prepareRecords func(*m
 	return &Service{factory: factory, instance: instance, db: db, prepareRecords: prepareRecords}
 }
 
+// ConfigureExpressionDepth sets the startup limit before loading or
+// publishing any catalog. Later publications retain it until restart.
+func (s *Service) ConfigureExpressionDepth(limit int) {
+	s.compiler = metadata.Compiler{MaxHops: &limit}
+}
+
 // Activation keeps every request-time metadata view ready before exposing
 // the new digest, whether publication or journal recovery supplied it.
 func (s *Service) activate(c *metadata.Catalog) {

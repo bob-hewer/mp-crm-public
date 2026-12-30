@@ -238,3 +238,16 @@ func (cat *Catalog) linkAttribute(object, key string, calculation bool) (Attribu
 	}
 	return Attribute{}, formula.ErrInvalid
 }
+
+// Hops counts relationship reads including terminal membership or identity.
+// An element index selects within a link that has already been counted.
+func (p FieldPath) Hops() int {
+	n := len(p.Steps)
+	if p.Projection != nil {
+		return n + 1 + p.Projection.Hops()
+	}
+	if p.Target != "" || p.Kind == "relation" || p.Kind == "objectType" || p.Kind == "objectType[]" {
+		n++
+	}
+	return n
+}

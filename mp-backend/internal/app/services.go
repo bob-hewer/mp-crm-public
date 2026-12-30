@@ -165,7 +165,7 @@ func (i installation) launchChecked(ctx context.Context, admin *web.EnvironmentA
 		accounts = accounts.WithPreferenceCache(cache.NewPreferenceCache(loaded.identity))
 		data := recordAPI{repository: store, drafts: drafts.NewService(draftStore, store), keys: accounts, snapshot: catalog.Snapshot}
 		providers := webProviders(accounts, sessions, catalog, store)
-		providers.Environment = systemSettings{i.settings, i}
+		providers.Environment = systemSettings{Settings: i.settings, installation: i, expressionMaxHops: catalog.Snapshot().MaxHops()}
 		providers.Webhooks = hooks
 		providers.Jobs = adminJobs
 		providers.StorageStatus = files.Status

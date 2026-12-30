@@ -44,6 +44,8 @@ Users must be able to [filter a polymorphic link by object type](architecture/QU
 
 DATE_DIFF returns the absolute difference in seconds, rounded once to the nearest whole second with half seconds rounded up. A date denotes midnight UTC. The result is an integer and the destination field enforces its own range.
 
+Filters, conditions, formulas, Lookup and Rollup share an [installation limit on relationship hops](architecture/CALCULATIONS.md#relationship-depth). At each restart use the greater of the configured depth (default two) and the deepest active saved path, including the route to a Rollup member and its condition. Apply that depth to new paths too. Removing the last longer path allows the next restart to lower the limit. Show administrators both values and when changes take effect. Preserve independent access, complexity and collection limits.
+
 Expressions and filters can select one member with a zero-based index. For example, `{artists.0.name}` yields the first name. A missing member yields NULL. An invalid index or one on a single relationship is rejected. An index does not consume another relationship hop.
 
 Each multi-relation endpoint has its own saved order. Adding or relinking appends a member. Restoring a member returns it to its retained slot. Sorting a view must leave the card, draft and ordered calculation inputs unchanged. See [ordered collections](architecture/CALCULATIONS.md#ordered-collections).

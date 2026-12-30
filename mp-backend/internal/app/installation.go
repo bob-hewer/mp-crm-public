@@ -158,7 +158,12 @@ func (i installation) prepare(ctx context.Context, db *postgres.Service, apply b
 			source = ""
 		}
 	}
+	hops, err := db.ExpressionMaxHops(ctx, i.cfg.ExpressionMaxHops)
+	if err != nil {
+		return nil, installError("read stored expression paths", err)
+	}
 	catalog := databaseCatalogService(source, metadataDir, db)
+	catalog.ConfigureExpressionDepth(hops)
 	keyReader := storage.ReadCredentialKey
 	if !apply {
 		if err := catalog.LoadAccepted(ctx); err != nil {

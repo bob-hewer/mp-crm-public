@@ -13,6 +13,7 @@ import (
 // Variable is safe to send to the installation administrator. A secret has
 // only a presence flag, never a current, default or proposed string.
 type Variable struct {
+	Effective  *int           `json:"effective,omitempty"`
 	Original   *OriginalInput `json:"original,omitempty"`
 	Name       string         `json:"name"`
 	Source     string         `json:"source"`
@@ -122,6 +123,8 @@ func (s *startup) public(name, fallback string) string {
 	switch name {
 	case "SESSION_TTL_MINUTES", "SESSION_IDLE_MINUTES":
 		row.Unit = "minutes"
+	case "MP_EXPRESSION_MAX_HOPS":
+		row.Unit = "hops"
 	case "MAX_UPLOAD_SIZE_MIB":
 		row.Unit = "MiB"
 	case "LOGIN_ACCOUNT_ATTEMPTS", "LOGIN_IP_INITIAL_ATTEMPTS", "LOGIN_IP_AFTER_HOUR_ATTEMPTS", "LOGIN_IP_AFTER_DAY_ATTEMPTS":

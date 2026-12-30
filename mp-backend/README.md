@@ -116,6 +116,7 @@ Rows marked **Installation operator only** are read-only. Select the environment
 | `HTTP_PORT` | Port for the default trusted browser origin, normally `3200`. An explicit `HTTP_TRUSTED_ORIGIN` takes precedence and is required for browser mutations if the port is `0`. |
 | `HTTP_HOST` | Go HTTP bind address. Native default `127.0.0.1`, development container `0.0.0.0`. Go listens on port `3200` independently of `HTTP_PORT`. |
 | `STORAGE_DIR` | Absolute [local storage path](../docs/architecture/GO_STORAGE.md#installation-and-backup). Compose uses `/data/mpcrm/storage`. |
+| `MP_EXPRESSION_MAX_HOPS` | Optional number of relationship hops in [expression paths](../docs/architecture/CALCULATIONS.md#relationship-depth), whole number 0–2147483647, default `2`. After restart, the deepest active saved path raises the effective limit if needed. |
 | `MAX_UPLOAD_SIZE_MIB` | Optional [file upload limit](../docs/architecture/GO_STORAGE.md#integration-api) in whole MiB (1–8589934591), default `200`. Applies to new files only. |
 | `METADATA_DIR` | Optional instance metadata directory. Set an explicit existing path to override discovery. Compose uses `/data/mpcrm/custom/metadata`, a native checkout uses `mpcrm-data/custom/metadata` and a standalone process uses a private custom metadata directory under its installation state. |
 | `SESSION_TTL_MINUTES` | Whole minutes (1–153722867), default `1440`. Determines the lifetime of newly issued sessions. |

@@ -44,6 +44,8 @@ func (e *InvalidSetting) Error() string {
 		return e.Name + " must be a hostname or an IP address"
 	case "invalid_port":
 		return e.Name + " must be an integer between 1 and 65535"
+	case "invalid_expression_hops":
+		return e.Name + " must be an integer from 0 to 2147483647"
 	case "invalid_upload_limit":
 		return fmt.Sprintf("%s must be a whole number between 1 and %d", e.Name, maxUploadMiB)
 	case "invalid_session_ttl":
@@ -67,7 +69,7 @@ var restartInputs = []string{
 	"WORKFLOW_HTTP_ORIGINS", "HTTP_TRUSTED_ORIGIN", "HTTP_TRUSTED_PROXY",
 	"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD",
 	"REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD",
-	"MAX_UPLOAD_SIZE_MIB", "SESSION_TTL_MINUTES", "SESSION_SLIDING_EXPIRATION",
+	"MAX_UPLOAD_SIZE_MIB", "MP_EXPRESSION_MAX_HOPS", "SESSION_TTL_MINUTES", "SESSION_SLIDING_EXPIRATION",
 	"LOGIN_ACCOUNT_ATTEMPTS", "LOGIN_IP_INITIAL_ATTEMPTS", "LOGIN_IP_AFTER_HOUR_ATTEMPTS", "LOGIN_IP_AFTER_DAY_ATTEMPTS",
 }
 
