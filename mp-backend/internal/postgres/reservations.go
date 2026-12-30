@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -42,35 +43,11 @@ func (t *recordTx) planReservation(id string, version int64, allocations []plann
 		if err := t.checkVersion(records.Ref{Object: "Booking", ID: id}, version); err != nil {
 			return nil, err
 		}
-		if err := t.QueryRow(t.ctx, "SELECT coalesce("+attr("taskId")+"::text,''),coalesce("+attr("performerId")+"::text,''),"+
-			attr("createdById")+" IS NOT DISTINCT FROM $2::uuid FROM "+objectTable("Booking")+" WHERE id=$1", id, t.actor.SubjectID).
-			Scan(&plan.task, &plan.performer, &plan.createdByActor); err != nil {
+		if err := t.readReservation(plan); err != nil {
 			return nil, err
 		}
-		rows, err := t.Query(t.ctx, "SELECT o.id::text,l.version,o."+attr("resourceId")+"::text FROM "+objectTable("Occupancy")+" o JOIN "+lifecycle+" l ON l.id=o.id WHERE l.deleted_at IS NULL AND o."+attr("bookingId")+"=$1 ORDER BY o.id", id)
-		if err != nil {
-			return nil, err
-		}
-		var ids []string
-		var slot savedAllocation
-		var resource string
-		_, err = pgx.ForEachRow(rows, []any{&slot.id, &slot.version, &resource}, func() error {
-			if _, ok := plan.prior[resource]; ok {
-				return records.ErrConflict
-			}
-			ids = append(ids, slot.id)
-			plan.prior[resource] = slot
-			resources[resource] = true
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		if len(ids) == 0 || len(ids) > planning.MaxAllocations {
-			return nil, records.ErrConflict
-		}
-		if err = t.planningRead("Occupancy", ids, "resourceId", "bookingId", "quantity", "start", "end"); err != nil {
-			return nil, err
+		for id := range plan.prior {
+			resources[id] = true
 		}
 	} else {
 		plan.id = records.NewID()
@@ -129,19 +106,14 @@ func (t *recordTx) scheduleReservation(plan *reservationPlan, cmd planning.Reser
 	if cmd.TaskVersion < 1 {
 		return records.ErrInvalid
 	}
-	if err := t.planningRead("Task", []string{cmd.TaskID}, "start", "end", "status"); err != nil {
-		return err
-	}
-	var status string
-	var responsible bool
-	if err := t.QueryRow(t.ctx, "SELECT "+attr("status")+",coalesce($2::uuid IN ("+attr("createdById")+","+attr("assigneeId")+"), false) FROM "+
-		objectTable("Task")+" WHERE id=$1", cmd.TaskID, t.actor.SubjectID).Scan(&status, &responsible); err != nil {
+	closed, responsible, err := t.reservationTask(cmd.TaskID)
+	if err != nil {
 		return err
 	}
 	if plan.requireOwner && !responsible {
 		return records.ErrForbidden
 	}
-	if status == "completed" || status == "cancelled" {
+	if closed {
 		if !release {
 			return records.ErrConflict
 		}
@@ -173,7 +145,7 @@ func (t *recordTx) scheduleReservation(plan *reservationPlan, cmd planning.Reser
 		}
 	}
 	pinned := RecordRepository{transaction: t}
-	_, err := pinned.Update(t.ctx, t.actor, "Task", cmd.TaskID, records.Change{Version: cmd.TaskVersion, Values: values})
+	_, err = pinned.Update(t.ctx, t.actor, "Task", cmd.TaskID, records.Change{Version: cmd.TaskVersion, Values: values})
 	return err
 }
 
@@ -217,7 +189,7 @@ func (t *recordTx) writeAllocations(plan *reservationPlan, cmd planning.Reservat
 	// successful receipt. An edit that only frees an old resource needs no
 	// capacity there, but it still held that resource's lock throughout.
 	err := t.validateCalendars(resources, &cmd.Interval)
-	if plan.automatic && err == records.ErrConflict {
+	if plan.automatic && errors.Is(err, records.ErrConflict) {
 		// Only calendar conflicts can offer a backlog retry. Never report
 		// a competing reservation or convert a stale write into a choice.
 		return &records.FieldError{Object: "Task", ID: cmd.TaskID, Code: "task_booking_busy"}
@@ -440,4 +412,40 @@ func (t *recordTx) boardReservation(board, task string, period planning.Interval
 		}
 	}
 	return cmd, nil
+}
+
+func (t *recordTx) readReservation(plan *reservationPlan) error {
+	id := plan.id
+	if err := t.QueryRow(t.ctx, "SELECT coalesce("+attr("taskId")+"::text,''),coalesce("+attr("performerId")+"::text,''),"+
+		attr("createdById")+" IS NOT DISTINCT FROM $2::uuid FROM "+objectTable("Booking")+" WHERE id=$1", id, t.actor.SubjectID).
+		Scan(&plan.task, &plan.performer, &plan.createdByActor); err != nil {
+		return err
+	}
+	rows, err := t.Query(t.ctx, "SELECT o.id::text,l.version,o."+attr("resourceId")+"::text FROM "+objectTable("Occupancy")+" o JOIN "+lifecycle+" l ON l.id=o.id WHERE l.deleted_at IS NULL AND o."+attr("bookingId")+"=$1 ORDER BY o.id", id)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	var slot savedAllocation
+	var resource string
+	_, err = pgx.ForEachRow(rows, []any{&slot.id, &slot.version, &resource}, func() error {
+		if _, ok := plan.prior[resource]; ok {
+			return records.ErrConflict
+		}
+		ids = append(ids, slot.id)
+		plan.prior[resource] = slot
+
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 || len(ids) > planning.MaxAllocations {
+		return records.ErrConflict
+	}
+	if err = t.planningRead("Occupancy", ids, "resourceId", "bookingId", "quantity", "start", "end"); err != nil {
+		return err
+	}
+
+	return nil
 }

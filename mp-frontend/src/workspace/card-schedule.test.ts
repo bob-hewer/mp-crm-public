@@ -98,3 +98,48 @@ it('keeps UTC calendar days and CRM restrictions when editing the synchronized t
   expect(limited.parts.start).toBeUndefined()
   expect(limited.available.end).toBe(false)
 })
+
+function repeating(values: RecordValues = {}) {
+  const source = task({ deadline: '2026-03-09T09:30:00Z', ...values })
+  for (const [name, type] of Object.entries({ repeat: 'enum', repeatEvery: 'integer', repeatWeekdays: 'multi_enum',
+    repeatZone: 'short_text', repeatNth: 'integer', afterCompletion: 'boolean', repeatUntil: 'datetime', reminderMinutes: 'integer' })) {
+    source.schema.fields[name] = { ...field(name, type), componentOnly: false }
+    source.row.values[name] ??= null
+  }
+  source.schema.fields.repeat.settings = { options: ['day', 'week', 'month', 'year'] }
+  source.schema.fields.repeatWeekdays.settings = { options: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] }
+  return source
+}
+
+it('round-trips a weekly series, an inclusive end date and a zero offset without overwriting them on date changes', () => {
+  const dates = cardSchedule(repeating(), 'Europe/Berlin')!
+  const series = { ...dates.value, reminderMinutes: '0', recurrence: {
+    unit: 'week', every: '2', weekdays: ['mon', 'wed'], nth: '', zone: 'Europe/Berlin', until: '2026-04-06', afterCompletion: true,
+  } }
+  const patch = dates.changes(series)
+  expect(patch).toEqual({
+    repeat: 'week', repeatEvery: 2, repeatWeekdays: ['mon', 'wed'], repeatZone: 'Europe/Berlin',
+    repeatUntil: '2026-04-06T21:59:59.999999Z', afterCompletion: true, reminderMinutes: 0,
+  })
+  const reopened = cardSchedule(repeating(patch), 'UTC')!
+  expect(reopened.value.recurrence).toEqual(series.recurrence)
+  expect(reopened.value.reminderMinutes).toBe('0')
+  expect(reopened.changes({ ...reopened.value, deadline: '2026-03-11 09:00' })).toEqual({ deadline: '2026-03-11T09:00:00Z' })
+  expect(reopened.changes({ ...reopened.value, recurrence: { ...series.recurrence, unit: '' } })).toEqual({
+    repeat: null, repeatWeekdays: null, repeatEvery: null, repeatZone: null, repeatUntil: null, afterCompletion: null,
+  })
+})
+
+it('writes the milestone, matching endpoints and elapsed seconds in a single edit', () => {
+  const start = '2026-03-08T09:00:00Z'
+  const dates = cardSchedule(task({ start, end: '2026-03-08T10:00:00Z', duration: 3600 }), 'UTC')!
+  expect(dates.available.milestone).toBe(true)
+  expect(dates.changes({ ...dates.value, range: '', endpoints: { milestone: true, start: '2026-03-08 09:00' } }))
+    .toEqual({ milestone: true, end: start, duration: 0 })
+  const point = cardSchedule(task({ start, end: start, duration: 0, milestone: true }), 'UTC')!
+  expect(point.changes({ ...point.value, endpoints: { milestone: false, start: '2026-03-08 09:00', end: '2026-03-08 11:00' } }))
+    .toEqual({ milestone: false, end: '2026-03-08T11:00:00Z', duration: 7200 })
+  const limited = task({})
+  limited.schema.fields.end.update = false
+  expect(cardSchedule(limited, 'UTC')!.available.milestone).toBe(false)
+})

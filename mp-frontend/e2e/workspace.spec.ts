@@ -1,3 +1,4 @@
+import { expectRoundArrow } from './workspace-fixture'
 import { expect, test } from './iam'
 import { expectDanger, expectNonDestructive } from './danger'
 import { expectBoardFit } from './board-layout'
@@ -3432,6 +3433,7 @@ test('the docked composer grows upwards for files and text even on a full card',
   expect(attached.bottom).toBe(closed.bottom)
   expect(attached.top).toBeLessThan(closed.top)
   await expect(send).toBeInViewport({ ratio: 1 })
+  await expectRoundArrow(send)
   await editor.press('Shift+Enter')
   const multiline = await bounds()
   expect(multiline.bottom).toBe(closed.bottom)
@@ -3450,6 +3452,7 @@ test('the docked composer grows upwards for files and text even on a full card',
   for (let i = 0; i < 5; i++) await editor.dispatchEvent('drop', { dataTransfer: file })
   await expect(form.getByText('demo.zip')).toHaveCount(7)
   await expect(send).toBeInViewport({ ratio: 1 })
+  await expectRoundArrow(send)
   await expect(form.getByRole('button', { name: 'Attach files' })).toBeInViewport({ ratio: 1 })
 })
 

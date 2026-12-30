@@ -165,6 +165,9 @@ func planningPage(body map[string]any, q *planning.Page) bool {
 }
 func decodeAvailability(body map[string]any) (planning.Availability, bool) {
 	var q planning.Availability
+	if _, editing := body["bookingId"]; editing && (!viewText(body, "bookingId", &q.BookingID) || !planningNumber(body, "bookingVersion", &q.BookingVersion)) {
+		return q, false
+	}
 	list, _ := body["requirements"].([]any)
 	if !planningInterval(body, &q.Interval) || !planningNumber(body, "durationSeconds", &q.DurationSeconds) || len(body) != 1 || len(list) < 1 || len(list) > planning.MaxAllocations {
 		return q, false

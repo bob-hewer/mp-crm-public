@@ -33,6 +33,7 @@ type RelationAccess struct {
 
 type Row struct {
 	ColumnRules       *ColumnRules              `json:"columnRules,omitempty"`
+	BookingActions    []string                  `json:"bookingActions,omitempty"`
 	BookingRestricted bool                      `json:"bookingRestricted,omitempty"`
 	RelatedValues     map[string]any            `json:"relatedValues,omitempty"`
 	Avatar            *fieldtypes.ImageVariant  `json:"avatar,omitempty"`

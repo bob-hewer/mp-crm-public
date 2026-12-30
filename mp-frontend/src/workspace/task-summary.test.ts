@@ -5,7 +5,7 @@ import { boardSort, boardTerms, dimensions, measuresFor } from './board-model'
 import { defaultMapping } from './calendar-model'
 import { measureOptions } from './dashboard-model'
 import { displayProjection } from './display-path'
-import { listModel, listProjection } from './list-model'
+import { listProjection } from './list-model'
 import { shareableSettings, tableMeasures } from './record-view-settings'
 import { translateSchema, type Schema } from './schema'
 import { taskGroupingProjection, taskGroupings, taskSummaryLanes } from './task-summary'
@@ -44,12 +44,7 @@ it('projects one schedule in task lists and keeps physical fields for grouping, 
     views: { scheduleStartField: 'start', scheduleEndField: 'end', scheduleDurationField: 'duration', scheduleAllDayField: 'allDay' },
   }, 'en')
   const listFields = { top: ['start', 'end'], bottom: ['duration', 'deadline'] }
-  const list = listModel(model, listFields)
-  expect(list.top).toEqual(['schedule'])
-  expect(list.bottom).toEqual([])
-  expect(listModel(model).bottom).toEqual(['schedule'])
-  for (const key of Object.values(schedule)) expect(list.choices).not.toContain(key)
-  expect(list.choices).toContain('schedule')
+  expect(listProjection(model, { listFields })).toEqual(listProjection(model, {}))
   const { fields } = displayProjection(listProjection(model, { listFields }), model)
   expect(fields).not.toContain('schedule')
   expect(fields).toEqual(expect.arrayContaining(Object.values(schedule)))

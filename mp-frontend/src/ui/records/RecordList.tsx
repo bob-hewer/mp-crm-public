@@ -123,7 +123,7 @@ function ListItem({ ref, id, group, branch, label, slot, hideContent, dragSurfac
   children: ReactNode
 }) {
   const rowClick = useRowClick()
-  const indent = group ? 'ps-[calc(var(--depth)*var(--tree-indent))]' : 'ms-[calc(var(--depth)*var(--tree-indent))]'
+  const indent = workspace ? 'ms-[min(30%,calc(var(--depth)*var(--tree-indent)))]' : group ? 'ps-[calc(var(--depth)*var(--tree-indent))]' : 'ms-[calc(var(--depth)*var(--tree-indent))]'
   return (
     <li ref={ref} role="listitem" tabIndex={label === undefined ? undefined : 0} aria-label={label} data-record={id} data-drop-slot={slot || undefined}
       aria-level={branch && branch.depth + 1} data-parent={branch?.parentId} data-drop-placement={branch?.dropParent ? 'inside' : undefined}
@@ -132,7 +132,7 @@ function ListItem({ ref, id, group, branch, label, slot, hideContent, dragSurfac
       className={`${group ? 'border-t border-record-divider' : panel}
         ${workspace ? 'flex min-h-[69px] items-center' : ''}
         ${slot || branch?.dropParent ? 'bg-record-selection/10' : 'bg-record-row hover:bg-record-hover focus-within:bg-record-hover has-aria-checked:bg-record-selection/5'}
-        ${branch && !workspace ? indent : ''} ${onOpen ? 'cursor-pointer' : ''}
+        ${branch ? indent : ''} ${onOpen ? 'cursor-pointer' : ''}
         ${dragSurface && label !== undefined ? 'cursor-grab [&_.tag-frame]:cursor-grab' : ''}
         ${branch?.dropParent ? 'inset-ring-2 inset-ring-record-selection/70' : ''}
         ${hideContent ? '*:opacity-0' : ''}`}>

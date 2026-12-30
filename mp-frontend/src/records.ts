@@ -25,6 +25,7 @@ export const recordRow = recordImages.extend({
   version,
   values: attributes,
   relatedValues: attributes.optional(),
+  bookingActions: z.array(z.enum(['update', 'delete'])).optional(),
   bookingRestricted: z.boolean().optional(),
   warnings: z.array(issue).optional(),
   ruleStates: z.record(z.string(), z.object({

@@ -20,6 +20,7 @@ import { calendarDay, calendarFormats, dayString, rangeSeparator, temporalIssue,
 type Labels = (key: 'calendarPick' | 'calendarPickTime' | 'calendarPrevious' | 'calendarNext' | 'calendarMonth'
   | 'calendarHours' | 'calendarMinutes' | 'calendarUnavailable' | 'calendarFrom' | 'calendarTo' | 'calendarRangeOrder' | 'time' | 'empty' | 'apply') => string
 type PickerProps = {
+  singleDay?: boolean
   kind: CalendarKind
   locale: 'ru' | 'en'
   t: Labels
@@ -57,7 +58,7 @@ function Clock({ label, value, change, dark, t }: Pick<PickerProps, 'dark' | 'va
 
 // Only Apply promotes a range or time selection to the field draft. Dismissing
 // the popup must not replace the input with a partial range.
-function Picker({ kind, t, locale, dark, value, apply }: PickerProps) {
+function Picker({ singleDay, kind, t, locale, dark, value, apply }: PickerProps) {
   const { firstDay, timeZone } = useCalendarLocale()
   const range = kind === 'dateRange' || kind === 'datetimeRange'
   const timed = kind === 'datetime' || kind === 'datetimeRange'
@@ -70,13 +71,15 @@ function Picker({ kind, t, locale, dark, value, apply }: PickerProps) {
   const [from, setFrom] = useState(() => initialTime(first))
   const [to, setTo] = useState(() => initialTime(last))
   const actions = useRef<HTMLDivElement>(null)
-  const complete = kind === 'time' || (start && (!range || end))
+  // Keep end unset in DatePicker so a second click can still extend the selection.
+  const selectedEnd = end ?? (singleDay && kind === 'dateRange' ? start : null)
+  const complete = kind === 'time' || (start && (!range || selectedEnd))
   const reversed = range && start && end && (start > end || (timed && start.getTime() === end.getTime() && from > to))
   function confirm() {
     if (kind === 'time') return apply(from)
     if (!start || !complete || reversed) return
     const a = dayString(start) + (timed ? ' ' + from : '')
-    const b = range && end ? rangeSeparator + dayString(end) + (timed ? ' ' + to : '') : ''
+    const b = range && selectedEnd ? rangeSeparator + dayString(selectedEnd) + (timed ? ' ' + to : '') : ''
     apply(a + b)
   }
 
@@ -135,8 +138,8 @@ function Picker({ kind, t, locale, dark, value, apply }: PickerProps) {
   )
 }
 
-export function CalendarAction({ kind, locale, t, value, label, appearance, disabled, onValueChange, input, trigger }:
-  Pick<PickerProps, 'kind' | 'locale' | 't' | 'value'> & {
+export function CalendarAction({ singleDay, kind, locale, t, value, label, appearance, disabled, onValueChange, input, trigger }:
+  Pick<PickerProps, 'singleDay' | 'kind' | 'locale' | 't' | 'value'> & {
     label: string; appearance: ControlAppearance; disabled?: boolean; onValueChange: (text: string) => void
     input: React.RefObject<HTMLInputElement | null>; trigger?: React.RefObject<HTMLButtonElement | null>
   }) {
@@ -154,7 +157,7 @@ export function CalendarAction({ kind, locale, t, value, label, appearance, disa
         <Popover.Positioner align="end" sideOffset={4} className="z-20">
           <Popover.Popup aria-label={label} finalFocus={input} className={`max-h-(--available-height) max-w-(--available-width) overflow-auto rounded-lg p-2 ${popupSurface}`}>
             <FieldSet usage="admin">
-              <Picker kind={kind} locale={locale} t={t} dark={appearance.dark} value={value}
+              <Picker singleDay={singleDay} kind={kind} locale={locale} t={t} dark={appearance.dark} value={value}
                 apply={text => { onValueChange(text); setOpen(false) }} />
             </FieldSet>
           </Popover.Popup>
@@ -164,7 +167,8 @@ export function CalendarAction({ kind, locale, t, value, label, appearance, disa
   )
 }
 
-export function CalendarControl({ displayText, kind, locale, t, value, onValueChange, label, appearance, disabled, clearLabel, endContent, durationPrecision }: {
+export function CalendarControl({ singleDay, displayText, kind, locale, t, value, onValueChange, label, appearance, disabled, clearLabel, endContent, durationPrecision }: {
+  singleDay?: boolean
   kind: TemporalKind
   locale: 'ru' | 'en'
   t: Labels
@@ -194,7 +198,7 @@ export function CalendarControl({ displayText, kind, locale, t, value, onValueCh
     if (mask && mask.value !== display) mask.value = display
   }, [display, maskRef])
   const card = useCardField()
-  const picker = kind !== 'duration' && <CalendarAction {...{ kind, locale, t, value, onValueChange, label, appearance, disabled, trigger }} input={ref} />
+  const picker = kind !== 'duration' && <CalendarAction {...{ singleDay, kind, locale, t, value, onValueChange, label, appearance, disabled, trigger }} input={ref} />
   const entry = (
     <div className="relative min-w-0 w-full">
       <InputControl ref={ref} label={label} appearance={appearance} disabled={disabled} defaultValue={display}

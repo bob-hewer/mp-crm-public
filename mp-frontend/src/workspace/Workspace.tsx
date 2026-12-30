@@ -499,11 +499,11 @@ function WorkspaceContent({ session, appearance }: Props) {
     },
     discardOthers: () => discardAlternatives(creation.forms, calendarDraft.object, csrfToken),
   } : undefined
-  function renderCreateAction(boardPreset?: RecordValues) {
-    const preset = boardPreset && Object.keys(boardPreset).length ? boardPreset : undefined
+  function renderCreateAction(values?: RecordValues, source?: 'board') {
+    const preset = values && Object.keys(values).length ? values : undefined
     return canCreate ? <ShellActions context={{ t: labels, dark }} creating={opening}
       createLabel={category ? planning('newResource') : t('new')}
-      onCreate={() => startCreate(preset, boardPreset ? 'board' : undefined)} /> : undefined
+      onCreate={() => startCreate(preset, source)} /> : undefined
   }
   const createAction = renderCreateAction()
   const screen = { dark, csrfToken }

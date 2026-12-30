@@ -480,39 +480,37 @@ async function checkTaskList(page: Page, name: string) {
   await page.locator('form').filter({ has: entry }).getByRole('button', { name: /^(Add|Добавить)$/ }).click()
   const task = page.getByRole('listitem').filter({ hasText: name })
   const badges = task.getByText(/^(Open|Открыта)$/)
-  await expect(badges).toHaveCount(1)
+  await expect(badges).toHaveCount(0)
   await page.getByRole('button', { name: /^(View options|Настройки представления)$/ }).click()
   await page.getByRole('menuitem', { name: /^(Configure|Настроить)$/ }).click()
   const dialog = page.getByRole('dialog', { name: /^(Configure|Настроить)$/ })
   await dialog.getByRole('combobox', { name: /^(Group by|Группировка)$/ }).click()
   await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
-  await dialog.getByRole('combobox', { name: /^(Badge on the right|Бейдж справа)$/ }).click()
-  await page.getByRole('option', { name: /^(Status|Статус)$/ }).click()
   const saved = page.waitForResponse(response => {
     const request = response.request()
     if (request.method() !== 'PUT' || !response.url().endsWith('/api/web/workspace/preferences')) return false
     const list = request.postDataJSON().values?.['recordViews.Task']?.tabs?.list
-    return list?.listGroupBy === 'status' && list.listFields?.endBadge === 'status'
+    return list?.listGroupBy === 'status'
   })
   await dialog.getByRole('button', { name: /^(Apply|Применить)$/ }).click()
   const response = await saved
   expect(response.status()).toBe(200)
   expect((await response.json()).personal.values['recordViews.Task'].tabs.list).toMatchObject({
-    listGroupBy: 'status', listFields: { endBadge: 'status' },
+    listGroupBy: 'status',
   })
   const group = page.getByRole('region', { name: /^(Open|Открыта)$/ })
   await expect(dialog).toBeHidden()
   await expect(group).toContainText(name)
-  await expect(badges).toHaveCount(2)
+  await expect(badges).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('tab', { name: /^(List|Список)$/, selected: true })).toBeVisible()
   await expect(task).toBeVisible()
   await expect(group).toContainText(name)
-  await expect(badges).toHaveCount(2)
+  await expect(badges).toHaveCount(0)
   await group.getByRole('button', { expanded: true, name: /^(Open|Открыта) / }).click()
   await expect(task).toHaveCount(0)
   await group.getByRole('button', { expanded: false, name: /^(Open|Открыта) / }).click()
-  await expect(badges).toHaveCount(2)
+  await expect(badges).toHaveCount(0)
 }
 
 async function checkSavedCardLeave(page: Page, marker: string, created: string) {
