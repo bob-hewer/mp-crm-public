@@ -2629,6 +2629,10 @@ it('offers only collection paths to rollups and narrows aggregates to the projec
     { key: 'name' }, { key: 'lines' }, { kind: 'group', label: 'lines', items: [
       { key: 'lines.price' }, { key: 'lines.day' }, { key: 'lines.note' },
       { kind: 'group', label: 'order', items: [{ key: 'lines.order.name' }] },
+      { kind: 'group', key: 'lines.0.', items: [
+        { key: 'lines.0.price' }, { key: 'lines.0.day' }, { key: 'lines.0.note' },
+        { kind: 'group', items: [{ key: 'lines.0.order.name' }] },
+      ] },
     ] }, { key: 'tags' },
   ])
 })

@@ -31,41 +31,21 @@ type fieldProgram struct {
 	currency      string
 	path          string
 	expandedNodes int
+	usesClock     bool
 	Computation
 }
 
-func computationUsesClock(c *Catalog, object string, program *formula.Program, seen map[relationKey]bool) bool {
-	if program == nil {
-		return false
+// UsesClock includes virtual inputs and the fields read by Rollup conditions.
+// Dependencies are bound before their consumers, including across relations.
+func (c *Catalog) UsesClock(object, field string) bool {
+	return c.programs[relationKey{object, field}].usesClock
+}
+
+func (c *Catalog) PathUsesClock(path FieldPath) bool {
+	if path.Projection != nil {
+		path = *path.Projection
 	}
-	if program.UsesClock() {
-		return true
-	}
-	for _, dep := range program.Dependencies {
-		attr, err := c.calculationPath(object, dep, func(depObject, depKey string) (string, error) {
-			entry, ok := c.programs[relationKey{depObject, depKey}]
-			if !ok {
-				return "", formula.ErrInvalid
-			}
-			return entry.Program.Result, nil
-		})
-		if err != nil || attr.Attribute.Storage != "derived" {
-			continue
-		}
-		key := relationKey{attr.Object, attr.Attribute.Field}
-		if seen[key] {
-			continue
-		}
-		entry, ok := c.programs[key]
-		if !ok {
-			continue
-		}
-		seen[key] = true
-		if computationUsesClock(c, key.object, entry.Program, seen) {
-			return true
-		}
-	}
-	return false
+	return c.UsesClock(path.Object, path.Attribute.Field)
 }
 
 func expandedNodes(n *formula.Instruction, costs map[string]int) int {
@@ -271,12 +251,16 @@ func (c *Catalog) compileExpressions() error {
 		visiting[ref] = true
 		defer delete(visiting, ref)
 		var size int
+		var usesClock bool
 		var currency string
 		if err == nil {
 			costs := map[string]int{}
 			units := map[string]string{}
 			result.Program, err = formula.CompileWithNumber(text, func(name string) (string, error) {
 				attr, err := c.calculationPath(object, name, bind)
+				if err == nil && result.SettingKind == LookupCalculation && attr.Index != nil {
+					return "", formula.ErrInvalid
+				}
 				if err == nil && result.SettingKind == RollupCalculation && !strings.HasSuffix(attr.Kind, "[]") {
 					return "", formula.ErrInvalid
 				}
@@ -287,6 +271,7 @@ func (c *Catalog) compileExpressions() error {
 				}
 				if input.Attribute.Storage == "derived" {
 					dep := c.programs[relationKey{input.Object, input.Attribute.Field}]
+					usesClock = usesClock || dep.usesClock
 					if !dep.Stored {
 						costs[name] = dep.expandedNodes
 					}
@@ -294,12 +279,8 @@ func (c *Catalog) compileExpressions() error {
 				return attr.Kind, err
 			}, result.Numerator)
 			if err == nil {
-				if result.Stored && computationUsesClock(c, object, result.Program, map[relationKey]bool{}) {
-					err = fmt.Errorf("stored calculation cannot depend on the current time")
-				}
-				if err == nil {
-					currency, err = result.Program.Root.FixedCurrency(func(path string) string { return units[path] })
-				}
+				usesClock = usesClock || result.Program.UsesClock()
+				currency, err = result.Program.Root.FixedCurrency(func(path string) string { return units[path] })
 				if err == nil && result.SettingKind == FieldFormula {
 					err = checkFormulaTarget(f, c.definitions.FieldTypes[f.Type], result.Program.Result, currency)
 				}
@@ -315,6 +296,10 @@ func (c *Catalog) compileExpressions() error {
 						}
 						return "", AtObjectSource(object, AtSourcePath(wireRule(key, "/settings/calculation/filter"), InvalidSetting("invalid_condition", nil, resolveErr)))
 					}
+					usesClock = usesClock || slices.ContainsFunc(result.Filter.Inputs, c.PathUsesClock)
+				}
+				if err == nil && result.Stored && usesClock {
+					err = fmt.Errorf("stored calculation cannot depend on the current time")
 				}
 				if size > MaxExpandedNodes {
 					err = fmt.Errorf("expanded program exceeds %d nodes", MaxExpandedNodes)
@@ -327,7 +312,7 @@ func (c *Catalog) compileExpressions() error {
 			}
 			return "", AtObjectSource(object, AtSourcePath(wireRule(key, path), InvalidSetting("invalid_expression", formula.DiagnosticParams(text, err), err)))
 		}
-		c.programs[ref] = fieldProgram{path: path, Computation: result, expandedNodes: size, currency: currency}
+		c.programs[ref] = fieldProgram{path: path, Computation: result, expandedNodes: size, currency: currency, usesClock: usesClock}
 		return result.Program.Result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(c.definitions.Objects)) {

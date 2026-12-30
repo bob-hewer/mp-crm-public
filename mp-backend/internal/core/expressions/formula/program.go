@@ -26,6 +26,21 @@ type Instruction struct {
 }
 
 // UsesClock reports whether direct evaluation depends on TODAY or NOW.
+func (f *Formula) UsesClock() bool {
+	if f == nil {
+		return false
+	}
+	if f.Op == "call" && (f.Name == "TODAY" || f.Name == "NOW") || f.Left.UsesClock() || f.Right.UsesClock() {
+		return true
+	}
+	for _, arg := range f.Args {
+		if arg.UsesClock() {
+			return true
+		}
+	}
+	return false
+}
+
 func (n *Instruction) UsesClock() bool {
 	if n == nil {
 		return false

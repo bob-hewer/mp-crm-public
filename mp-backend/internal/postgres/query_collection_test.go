@@ -181,6 +181,21 @@ func TestQueryProjectedMembers(t *testing.T) {
 			{Action: "read", Scope: "all", Fields: []string{"name", "markers"}},
 			{Action: "read", Scope: "own", Fields: []string{"price", "children"}},
 		}}}
+		for _, tc := range []struct {
+			query records.Query
+			want  int64
+		}{
+			{records.Query{FilterText: "markers.0.price isNull", CountOnly: true}, 3},
+			{records.Query{FilterText: "not markers.0.price = 0", CountOnly: true}, 3},
+			{records.Query{FilterText: "markers.1.price isNull", CountOnly: true}, 4},
+			{records.Query{FilterText: "name = $source.markers.0.name", Source: &records.QuerySource{Object: "Note", ID: other}, CountOnly: true}, 1},
+			{records.Query{Filter: json.RawMessage(`{"expr":"IS_NULL($source.markers.0.price)","op":"eq","value":true}`), Source: &records.QuerySource{Object: "Note", ID: other}, CountOnly: true}, 0},
+		} {
+			page, err := tx.queryPage("Note", tc.query)
+			if err != nil || page.Total == nil || *page.Total != tc.want {
+				t.Errorf("%s %s: total %v, want %d, error %v", tc.query.FilterText, tc.query.Filter, page.Total, tc.want, err)
+			}
+		}
 		for text, want := range map[string]int64{`markers.price contains 150`: 0, `markers.price notContains 150`: 4, `children.price notContains 150`: 0, `not children.price contains 150`: 0} {
 			page, err := tx.queryPage("Note", records.Query{FilterText: text, CountOnly: true})
 			if err != nil {

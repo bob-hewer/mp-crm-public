@@ -306,9 +306,8 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 			}
 			return ids, nil
 		}
-		refs = slices.Clone(refs)
-		slices.SortFunc(refs, func(a, b records.Ref) int { return strings.Compare(a.ID, b.ID) })
 		list := make([]any, 0, len(refs))
+		position := 0
 		for _, r := range refs {
 			if path.Target != "" && r.Object != path.Target {
 				continue
@@ -326,6 +325,13 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 				list = append(list, r.ID)
 				continue
 			}
+			if path.Index != nil {
+				if position == *path.Index {
+					return in.resolve(r, *path.Projection)
+				}
+				position++
+				continue
+			}
 			v, err := in.resolve(r, *path.Projection)
 			if err == errUnavailablePath {
 				// SQL filters this member before reducing the collection.
@@ -336,6 +342,9 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 				return nil, err
 			}
 			list = append(list, v)
+		}
+		if path.Index != nil {
+			return nil, nil
 		}
 		return list, nil
 	}

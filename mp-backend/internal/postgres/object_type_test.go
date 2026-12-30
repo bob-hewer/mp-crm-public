@@ -218,3 +218,47 @@ func TestRelationLabelOnlySchema(t *testing.T) {
 		}
 	}
 }
+
+// A one-sided multi-link must keep the submitted order even when the
+// members have different concrete types or point back to the same object.
+func TestRelationOrderPolymorphicAndSelf(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, typeFixture())
+	makeRow := func(object, name string) records.Row {
+		t.Helper()
+		return fCreate(t, repo, p, object, map[string]any{"name": name})
+	}
+	a, b := makeRow("Activity", "first"), makeRow("Activity", "second")
+	order, project := makeRow("Order", "order"), makeRow("Project", "project")
+	root := makeRow("Activity", "root")
+	links := []any{map[string]any{"id": project.ID, "parentType": "Project"}, map[string]any{"id": order.ID, "parentType": "Order"}}
+	items := []any{map[string]any{"id": b.ID}, map[string]any{"id": a.ID}}
+	for _, field := range []string{"both", "links", "items"} {
+		change := map[string]any{"links": links, "items": items}
+		if field != "both" {
+			slices.Reverse(change[field].([]any))
+			change = map[string]any{field: change[field]}
+		}
+		if _, err := repo.Update(ctx, p, "Activity", root.ID, records.Change{Version: root.Version, Values: change}); err != nil {
+			t.Fatal(field, err)
+		}
+		var err error
+		root, err = repo.Get(ctx, p, "Activity", root.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string][]any{"links": links, "items": items} {
+			got, _ := root.Values[key].([]any)
+			if len(got) != len(want) {
+				t.Fatalf("after %s, %s: %v", field, key, got)
+			}
+			for i, item := range want {
+				for attr, value := range item.(map[string]any) {
+					if got[i].(map[string]any)[attr] != value {
+						t.Fatalf("after %s, %s: want %v, got %v", field, key, want, got)
+					}
+				}
+			}
+		}
+	}
+}

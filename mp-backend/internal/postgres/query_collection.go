@@ -197,7 +197,8 @@ func (c *filterCompiler) has(field string, values []any) (string, error) {
 }
 
 type queryList struct {
-	tags bool
+	tags    bool
+	indexed bool
 	operand
 	object, field, alias, target string
 	role                         string
@@ -262,7 +263,7 @@ func includesJSON(list queryList, item operand) (string, error) {
 		// The JSONB existence operator checks whole strings in a top-level array.
 		return "COALESCE((" + list.sql + ") ? (" + item.sql + ")::text,FALSE)", nil
 	}
-	return "COALESCE(" + item.sql + " IN (" + rows + "),FALSE)", nil
+	return "COALESCE(" + item.sql + " IN (SELECT value FROM (" + rows + ") inputs),FALSE)", nil
 }
 
 func emptyJSON(list queryList) (string, error) {
@@ -279,9 +280,9 @@ func jsonListRows(list queryList) (string, error) {
 		return "", records.ErrInvalid
 	}
 	if list.role != "" {
-		return "SELECT (element->>" + list.role + ")::" + cast + " AS value FROM jsonb_array_elements(" + list.sql + ") AS valueset(element)", nil
+		return "SELECT (element->>" + list.role + ")::" + cast + " AS value,ordinal FROM jsonb_array_elements(" + list.sql + ") WITH ORDINALITY AS valueset(element,ordinal)", nil
 	}
-	return "SELECT element::" + cast + " AS value FROM jsonb_array_elements_text(" + list.sql + ") AS valueset(element)", nil
+	return "SELECT element::" + cast + " AS value,ordinal FROM jsonb_array_elements_text(" + list.sql + ") WITH ORDINALITY AS valueset(element,ordinal)", nil
 }
 
 // A scalar argument belongs to the caller's ordinary expression path.
@@ -330,7 +331,7 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return "SELECT v.object_key AS value FROM " + edgeTable(list.object, list.field) + " e JOIN (" + visible + ") v ON v.id=e.target_id WHERE e.source_id=" + list.alias + ".id", nil
+		return "SELECT v.object_key AS value,row_number() OVER (ORDER BY e.source_position NULLS FIRST,v.object_key,v.id) AS ordinal FROM " + edgeTable(list.object, list.field) + " e JOIN (" + visible + ") v ON v.id=e.target_id WHERE e.source_id=" + list.alias + ".id", nil
 	}
 	b, ok := t.cat.RelationBinding(list.object, list.field)
 	target := b.TargetObject
@@ -359,6 +360,7 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 	tables := " FROM " + objectTable(target) + " o JOIN " + accountIdentities +
 		" i ON i.id=o.id AND i.object_key=" + addArg(c.args, target) + " LEFT JOIN " + lifecycle + " l ON l.id=o.id"
 	member := "o.id"
+	visibility, projected := "", ""
 	if suffix := list.projection; suffix != nil {
 		nested := filterCompiler{tx: t, object: target, plan: &selection{}, args: c.args, joins: make(map[string]pathSource)}
 		source, guard, err := nested.bindPath(*suffix)
@@ -366,7 +368,14 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 			return "", err
 		}
 		tables += nested.plan.tables
-		scope += " AND " + guard
+		if list.indexed {
+			// Rank readable members before checking their projected field.
+			// A hidden value consumes its position and makes the result unknown.
+			visibility = ",(" + guard + ") IS TRUE AS visible"
+			projected = ",v.visible"
+		} else {
+			scope += " AND " + guard
+		}
 		member, err = t.queryColumn(suffix.Object, suffix.Attribute, source.alias)
 		if err != nil {
 			return "", err
@@ -375,8 +384,8 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 			member += ` COLLATE "C"`
 		}
 	}
-	visible := "SELECT o.id," + member + " AS member" + tables + " WHERE " + activeClause(target) + " AND " + scope
+	visible := "SELECT o.id," + member + " AS member" + visibility + tables + " WHERE " + activeClause(target) + " AND " + scope
 	from, key, value := t.projectedRelationStorage(b, c.args)
-	return "SELECT v.member AS value FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
+	return "SELECT v.member AS value,row_number() OVER (ORDER BY " + relationPosition(b, "e") + " NULLS FIRST,v.id) AS ordinal" + projected + " FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
 		" WHERE e." + key + "=" + list.alias + ".id", nil
 }

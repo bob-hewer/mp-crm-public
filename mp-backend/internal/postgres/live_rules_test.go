@@ -14,9 +14,12 @@ func TestLiveClockInputs(t *testing.T) {
 	catalog, err := metadata.Load(resources.Factory(), fstest.MapFS{
 		"definition/objects/Note.json": {Data: []byte(`{"fields":{
 			"day":{"type":"date"},
+			"clockDay":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},
+			"peers":{"type":"relation_many"},
+			"summary":{"type":"rollup","settings":{"calculation":{"path":"peers","aggregate":"count","filter":{"op":"not","args":[{"field":"clockDay","op":"isNull"}]}}}},
 			"note":{"type":"short_text","settings":{"rules":{"visible":[{"field":"createdAt","op":"lt","value":{"context":"now"}}]}}},
 			"stage":{"type":"enum","settings":{"options":["a","b"],"optionRules":[{"conditions":[{"field":"day","op":"lt","value":{"context":"today","timeZone":"Europe/Moscow"}}],"optionKeys":["b"]}]}}
-		}}`)},
+		},"relations":{"peers":{"targets":["Note"]}}}`)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +35,8 @@ func TestLiveClockInputs(t *testing.T) {
 		{"name", `name = "$context.now"`, false},
 		{"name", `not (day > $context.today or name isNull)`, true},
 		{"name", `createdAt <= $context.now`, true},
+		{"summary", "", true},
+		{"name", "summary > 0", true},
 		{"note", "", true},
 		{"stage", "", true},
 	} {

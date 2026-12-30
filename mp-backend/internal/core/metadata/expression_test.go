@@ -90,6 +90,11 @@ func TestStoredCurrentTimeDependencies(t *testing.T) {
 		}))
 	}
 	for _, source := range []string{
+		`{"fields":{"peers":{"type":"relation_many"},"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"MAX({peers.today})"}}}},"relations":{"peers":{"targets":["Item"]}}}`,
+		`{"fields":{"peers":{"type":"relation_many"},"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"stored":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"peers.today","aggregate":"max"}}}},"relations":{"peers":{"targets":["Item"]}}}`,
+		`{"fields":{"clockDay":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},
+			"peers":{"type":"relation_many"},
+			"summary":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"peers","aggregate":"count","filter":{"op":"not","args":[{"field":"clockDay","op":"isNull"}]}}}}},"relations":{"peers":{"targets":["Item"]}}}`,
 		`{"fields":{"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"NOW()"}}}}}`,
 		`{"fields":{"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"stored":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{today}"}}}}}`,
 	} {
@@ -99,6 +104,17 @@ func TestStoredCurrentTimeDependencies(t *testing.T) {
 	}
 	if c, err := load(`{"fields":{"today":{"type":"expression","settings":{"expressionTemplate":{"source":"TODAY()"}}},"live":{"type":"expression","settings":{"expressionTemplate":{"source":"{today}"}}}}}`); err != nil || c == nil {
 		t.Errorf("virtual clock dependency rejected: %v", err)
+	}
+}
+
+func TestIndexedProjectionDiagnostics(t *testing.T) {
+	for _, path := range []string{"children.-1.name", "children.01.name", "parent.0.name", "children.0.1.name"} {
+		raw := `{"fields":{"parent":{"type":"relation"},"children":{"type":"relation_many"},"result":{"type":"expression","settings":{"expressionTemplate":{"source":"{` + path + `}"}}}},"relations":{"parent":{"targets":["Item"]},"children":{"targets":["Item"],"inverseOf":"parent"}}}`
+		_, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Item.json": raw}))
+		issue, ok := ObjectChangeIssue(err)
+		if !ok || issue.Field != "result" || issue.Code != "invalid_expression" || issue.Params["start"] == nil {
+			t.Errorf("%s: %v, %+v", path, err, issue)
+		}
 	}
 }
 

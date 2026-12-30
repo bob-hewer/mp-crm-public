@@ -61,6 +61,8 @@ type recordGraph struct {
 	baselines       map[endpoint][]records.Ref
 	single          map[endpoint]records.Ref
 	edges           map[edge]bool
+	appended        map[endpoint][]records.Ref
+	nodeOrder       []string
 	changed         map[records.Ref]bool
 	readable        map[records.Ref]bool
 }
@@ -68,7 +70,7 @@ type recordGraph struct {
 func (t *recordTx) newGraph(root records.Ref) *recordGraph {
 	return &recordGraph{
 		t: t, root: root, nodes: map[string]*plannedRecord{}, scopes: map[endpoint][]records.Ref{},
-		baselines: map[endpoint][]records.Ref{}, single: map[endpoint]records.Ref{}, edges: map[edge]bool{},
+		baselines: map[endpoint][]records.Ref{}, single: map[endpoint]records.Ref{}, edges: map[edge]bool{}, appended: map[endpoint][]records.Ref{},
 		changed: map[records.Ref]bool{}, readable: map[records.Ref]bool{},
 	}
 }
@@ -210,7 +212,11 @@ func (g *recordGraph) prepare(checkConnectivity bool, edits ...records.Membershi
 	targets := map[records.Ref]bool{}
 	var replacements []records.MembershipEdit
 	var retained []records.MembershipEdit
-	for _, id := range sortedKeys(g.nodes) {
+	ids := g.nodeOrder
+	if len(ids) != len(g.nodes) {
+		ids = sortedKeys(g.nodes)
+	}
+	for _, id := range ids {
 		node := g.nodes[id]
 		for _, key := range sortedKeys(node.data.Relations) {
 			wanted := node.data.Relations[key]
@@ -235,6 +241,10 @@ func (g *recordGraph) prepare(checkConnectivity bool, edits ...records.Membershi
 			before, err := g.readBaseline(ep, budget+1)
 			if err != nil {
 				return err
+			}
+			if !slices.Equal(before, wanted) {
+				g.changed[node.ref] = true
+				g.touchRuleInput(ep, ep)
 			}
 			prev, after := map[records.Ref]bool{}, map[records.Ref]bool{}
 			for _, ref := range before {
@@ -355,6 +365,14 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 			if err := g.t.checkAccessWith(g.relationScopes, dst, act, []string{field}); err != nil {
 				return err
 			}
+		}
+	}
+	if add {
+		g.appendMember(local, dst)
+		if key := b.InverseFor(dst.Object); key != "" {
+			g.appendMember(endpoint{dst, key}, local.anchor)
+		} else if e.symmetricTaskLink() {
+			g.appendMember(endpoint{target, e.field}, owner)
 		}
 	}
 	g.touchRuleInput(e, local)
@@ -532,6 +550,9 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 		if err := g.writeEdges(); err != nil {
 			return err
 		}
+	}
+	if err := g.writeRelationOrder(); err != nil {
+		return err
 	}
 	if err := g.bindFiles(false); err != nil {
 		return err

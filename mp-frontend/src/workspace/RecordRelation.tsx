@@ -319,9 +319,10 @@ function Relation(props: Props & {
     ...references,
   }
   const renderTable: RelationTableSlot | undefined = props.relationView === 'table'
-    ? context => <RelationTable {...context} source={props} reorder={change} polymorphic={option.polymorphic} />
+    ? context => <RelationTable {...context} source={props} polymorphic={option.polymorphic} />
     : undefined
   const collection = { ...option, presentation: props.relationView === 'table' ? 'rows' as const : props.relationView ?? 'tags' as const,
+    moveLabels: { up: t('moveMemberUp'), down: t('moveMemberDown') },
     renderTable, memberLabel, removeLabel: t('remove'), readOnly: option.readOnly || props.allowAdd === false }
   // Existing records use the shared atomic membership delta. Draft and
   // command forms send role values with their other changes.
@@ -397,7 +398,6 @@ export function RelationNavigation({ onOpen, children }: { onOpen?: Props['onOpe
 // may supply more columns. Never reconstruct IDs from labels or array order.
 function RelationTable({ source: props, values, pick, remove, polymorphic, creations, reorder }: Parameters<RelationTableSlot>[0] & {
   source: Props
-  reorder: (values: RelationValue[]) => void
   polymorphic?: Parameters<typeof RelationObjectSelect>[0]['config']
 }) {
   const { field, dark, control, onOpen, csrfToken, relatedDrafts, onEditMember } = props
@@ -473,7 +473,7 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
   function move(member: RelationValue, offset: number) {
     const index = values.indexOf(member)
     const other = values[index + offset]
-    if (!remove || version || !other?.canOpen || other.removable === false || filter && other.object !== filter) return
+    if (!remove || !reorder || view.sort.length || !member.canOpen || member.removable === false || !other?.canOpen || other.removable === false || filter && other.object !== filter) return
     return <ButtonControl appearance={action} iconOnly leading={offset < 0 ? <IconArrowUp /> : <IconArrowDown />}
       label={labels.i18n._(offset < 0 ? 'builder.moveUp' : 'builder.moveDown') + ' ' + memberLabel(member)}
       onClick={() => {
@@ -588,9 +588,9 @@ function RelationTable({ source: props, values, pick, remove, polymorphic, creat
             return <>{move(member, -1)}{move(member, 1)}<Button className={textClasses('link', 'sm')}
               onClick={member.editDraft ?? (() => schema?.object === key ? onEditMember(schema, id) : choose(key))}>{value}</Button></>
           }
-          return edit.cell(member, column, onOpen
+          return <>{move(member, -1)}{move(member, 1)}{edit.cell(member, column, onOpen
             ? <RecordTitleLink href={'/crm/' + key + '/record/' + id} onOpen={() => onOpen(key, id)}>{value}</RecordTitleLink>
-            : value)
+            : value)}</>
         }}
         rowId={({ member, index }) => member.id ? (member.object ?? object) + '/' + member.id : String(index)}
         virtual={{ height: expanded ? Math.round(globalThis.innerHeight * 0.75) : (summary.footer ? 81 : 40) + Math.min(Math.max(1, data.length), 5) * 41,

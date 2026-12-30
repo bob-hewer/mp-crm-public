@@ -66,7 +66,7 @@ func (env Environment) evaluateFormulaCondition(condition *Node, resolve func(st
 				if env.Now.IsZero() {
 					return Value{}, records.ErrInvalid
 				}
-				return Value{Kind: "datetime", Data: env.Now.UTC().Format(time.RFC3339Nano)}, nil
+				return Value{Kind: "datetime", Data: env.Now.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)}, nil
 			case "$clock.today":
 				if env.Now.IsZero() {
 					return Value{}, records.ErrInvalid
