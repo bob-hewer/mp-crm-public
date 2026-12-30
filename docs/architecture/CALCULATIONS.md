@@ -112,6 +112,12 @@ During [whole-system migration](GO_LEGACY_IMPORT.md#whole-system-migration), the
 
 A missing link postpones the first capture. A complete path with a null source value captures null. The private JSONB state holds the ordered IDs of the path, including any intermediate record. Replacing either link changes the identity sequence. Saving an unrelated field or resubmitting the same link preserves the copy. Clearing and later restoring a link triggers a new capture in the relation-change mode. A single atomic save observes only the final graph.
 
+### Indexed projections and clocks
+
+The parser separates a numeric segment from relationship hops. The catalog binds it only to a multi-relation with a scalar suffix. SQL selects the requested ordinal. Source graphs preserve blank slots through single links and reconstruct the input order after authorization and batched reads. Lookup and Rollup retain their respective scalar-link and aggregate restrictions.
+
+NOW and TODAY use one UTC clock per evaluation. Go truncates the clock to microseconds before validation. SQL keeps native date and timestamp types until template rendering. A stored calculation cannot follow a clock-dependent virtual result through a member projection.
+
 ### Date differences
 
 DATE_DIFF compares UTC instants. Go compares whole Unix seconds and the remaining fraction independently so long intervals cannot saturate a time.Duration. PostgreSQL rounds the absolute numeric epoch of the interval before conversion to bigint. Arithmetic in a filter promotes an integer function result to numeric in the same way as an integer field. NOW and TODAY take no arguments.

@@ -180,6 +180,13 @@ func (c *filterCompiler) resolve(key string) (operand, error) {
 	if err != nil {
 		return operand{}, err
 	}
+	if path.Index != nil {
+		rows, err := c.linkRows(queryList{target: path.Target, projection: path.Projection, object: path.Object, field: path.Attribute.Field, alias: source.alias, operand: operand{kind: path.Kind + "[]"}})
+		if err != nil {
+			return operand{}, err
+		}
+		return operand{indexedValueSQL(rows, *path.Index), guard, path.Kind}, nil
+	}
 	col, err := t.queryColumn(path.Object, path.Attribute, source.alias)
 	return operand{col, guard, path.Attribute.Kind}, err
 }

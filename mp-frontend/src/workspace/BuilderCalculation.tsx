@@ -59,7 +59,7 @@ export function BuilderCalculation(props: FieldParameters) {
   const calculation = objectValue(settings.calculation)
   const current = String(calculation.path ?? '')
   const { fields, kinds, through, labels, branches, branch, targets, member, memberFor } = calculationPaths(expression ? { ...props, type: 'expression' } : props, current,
-    role => b('calculationPart.' + role))
+    role => b('calculationPart.' + role), b('indexedMember'))
   const paths = branch ? branches.get(branch) ?? [] : []
   const available = paths.filter(key => key !== branch)
   const countMembers = branch && paths.includes(branch)

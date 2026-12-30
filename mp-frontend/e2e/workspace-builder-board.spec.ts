@@ -370,7 +370,10 @@ test('resumes background publication after reload and refreshes the editor when 
   ] }]
   const entry = { key: 'Deal', instance: true, open: true, addFields: true, addRelations: true,
     fields: [{ key: 'amount', open: true, attributes: [{ key: 'amount', role: 'value', kind: 'decimal', storage: 'column', open: true }],
-      properties: [{ path: '/type', editable: false, value: 'decimal' }, { path: '/settings/label', editable: true, value: 'Amount' }] }],
+      properties: [{ path: '/type', editable: false, value: 'decimal' }, { path: '/settings/label', editable: true, value: 'Amount' }] },
+      { key: 'parts', open: true, properties: [{ path: '/type', editable: false, value: 'relation_many' },
+        { path: '/settings/label', editable: true, value: 'Parts' },
+        { path: '/relation', editable: false, value: { targets: ['Deal'] } }] }],
     properties: [{ path: '/settings/label', editable: true, value: 'Deals' }] }
   const job = { id, kind: 'schema_plan', group: 'bulk', state: 'queued', createdAt: '2026-03-08T12:00:00Z', attempts: 0, processed: 0 }
   let submissions = 0
@@ -394,7 +397,7 @@ test('resumes background publication after reload and refreshes the editor when 
     expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     expect(request.url()).toMatch(/\/admin\/metadata$/)
     expect(request.postDataJSON()).toMatchObject({ revision, background: true, objects: { Deal: { fields: { price: {
-      type: 'expression', settings: { materialized: true, expressionTemplate: { source: 'ABS({amount})' } },
+      type: 'expression', settings: { materialized: true, expressionTemplate: { source: 'ABS({parts.0.amount})' } },
     } } } } })
     submitted = request.postDataJSON().objects.Deal
     submissions++
@@ -419,8 +422,12 @@ test('resumes background publication after reload and refreshes the editor when 
   await expect(page.getByRole('menuitem', { name: 'Unavailable' })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'ABS' }).click()
   await insert.click()
-  await page.getByRole('menuitem', { name: 'Amount' }).click()
-  await expect(editor.locator('textarea.inputarea')).toHaveValue('ABS({amount})')
+  await page.getByRole('menuitem', { name: 'Parts' }).last().hover()
+  await page.getByRole('menuitem', { name: /First record/ }).hover()
+  const amounts = page.getByRole('menuitem', { name: 'Amount' })
+  await expect(amounts).toHaveCount(3)
+  await amounts.last().click()
+  await expect(editor.locator('textarea.inputarea')).toHaveValue('ABS({parts.0.amount})')
   await expect(page.getByRole('combobox', { name: 'Available field' })).toHaveCount(0)
   await page.getByRole('switch', { name: 'Store result' }).click()
   await page.getByRole('dialog', { name: 'Add field' }).getByRole('button', { name: 'Update all' }).click()

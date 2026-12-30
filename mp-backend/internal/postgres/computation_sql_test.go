@@ -81,3 +81,19 @@ func TestComputationSQL(t *testing.T) {
 	check("parentPrice", card, "<null>", fmt.Sprintf("[%q]", first))
 	check("author", card, "recordadmin", fmt.Sprintf("[%q]", admin.SubjectID))
 }
+
+func TestClockProjection(t *testing.T) {
+	repo, _, admin := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{
+ "stamp":{"type":"expression","settings":{"expressionTemplate":{"source":"NOW()"}}},
+ "stamps":{"type":"expression","settings":{"expressionTemplate":{"source":"CONCAT(NOW(), \" / \", MAX(NOW(),NOW()))"}}},
+ "day":{"type":"expression","settings":{"expressionTemplate":{"source":"IF(1=1, TODAY(), TODAY())"}}}
+ }}`)}})
+	r, err := repo.Create(t.Context(), admin, "Note", records.Change{Values: map[string]any{"name": "demo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := r.Values["stamp"].(string)
+	if r.Values["stamps"] != stamp+" / "+stamp || r.Values["day"] != stamp[:10] {
+		t.Fatal(r.Values)
+	}
+}

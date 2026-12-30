@@ -219,7 +219,8 @@ func (in *queryInputs) value(t *recordTx, path expressions.Path) (any, error) {
 			}
 		}
 		if path.Projection != nil {
-			return in.projectMembers(t, narrowed, *path.Projection)
+			values, err := in.projectMembers(t, narrowed, *path.Projection)
+			return projectedResult(path, values), err
 		}
 		return in.memberValues(t, narrowed, path.Target, nil)
 	}
@@ -257,7 +258,7 @@ func (in *queryInputs) scalar(rec *records.Record, a metadata.Attribute) (any, e
 // each step over stored rows. A tracked row instead contributes its current
 // graph value, including any pending assignments in the private draft.
 func (in *queryInputs) projectMembers(t *recordTx, refs []records.Ref, path expressions.Path) ([]any, error) {
-	var blanks []any
+	// Carry a missing single link as a blank slot through every suffix.
 	for _, step := range path.Steps {
 		ids, err := in.memberValues(t, refs, step.Object, &step.Link)
 		if err != nil {
@@ -266,7 +267,7 @@ func (in *queryInputs) projectMembers(t *recordTx, refs []records.Ref, path expr
 		refs = make([]records.Ref, 0, len(ids))
 		for _, value := range ids {
 			if value == nil {
-				blanks = append(blanks, nil)
+				refs = append(refs, records.Ref{Object: step.Target})
 				continue
 			}
 			id, ok := value.(string)
@@ -276,8 +277,7 @@ func (in *queryInputs) projectMembers(t *recordTx, refs []records.Ref, path expr
 			refs = append(refs, records.Ref{Object: step.Target, ID: id})
 		}
 	}
-	values, err := in.memberValues(t, refs, path.Object, &path.Attribute)
-	return append(values, blanks...), err
+	return in.memberValues(t, refs, path.Object, &path.Attribute)
 }
 
 // A nil attribute selects the IDs of visible members. Only actual SQL NULLs
@@ -310,10 +310,17 @@ func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object stri
 			return nil, err
 		}
 	}
-	values := make([]any, 0, len(refs))
+	// Draft values and stored rows arrive separately. Keep the order and
+	// multiplicity of the authorized input, independent of the SQL plan.
+	byID := make(map[string]any, len(refs))
 	var ids []string
 	var typeRefs []records.Ref
+	owners := map[records.Ref][]string{}
 	for _, ref := range refs {
+		if ref.ID == "" {
+			byID[""] = nil
+			continue
+		}
 		if ref.Object != object {
 			return nil, records.ErrInvalid
 		}
@@ -338,7 +345,7 @@ func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object stri
 			return nil, err
 		}
 		if a == nil {
-			values = append(values, ref.ID)
+			byID[ref.ID] = ref.ID
 			continue
 		}
 		if a.Storage == "reference" {
@@ -347,11 +354,12 @@ func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object stri
 				return nil, records.ErrInvalid
 			}
 			if len(links) == 0 {
-				values = append(values, nil)
+				byID[ref.ID] = nil
 			} else if a.Kind == "objectType" {
 				typeRefs = append(typeRefs, links[0])
+				owners[links[0]] = append(owners[links[0]], ref.ID)
 			} else {
-				values = append(values, links[0].ID)
+				byID[ref.ID] = links[0].ID
 			}
 			continue
 		}
@@ -365,7 +373,7 @@ func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object stri
 				return nil, records.ErrInvalid
 			}
 		}
-		values = append(values, value)
+		byID[ref.ID] = value
 	}
 	if len(typeRefs) > 0 {
 		visible, err := in.visibleTypes(t, typeRefs)
@@ -373,30 +381,39 @@ func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object stri
 			return nil, err
 		}
 		for _, r := range visible {
-			values = append(values, r.Object)
+			for _, id := range owners[r] {
+				byID[id] = r.Object
+			}
 		}
 	}
-	if len(ids) == 0 {
-		return values, nil
-	}
-	// A shared target contributes once per incoming edge, even if several
-	// members have the same FK. An IN lookup would discard repetitions.
-	plan.tables += " JOIN unnest(" + addArg(&plan.args, ids) + "::text[]::uuid[]) AS members(id) ON members.id=o.id"
-	rows, err := t.Query(t.ctx, "SELECT "+column+"::text"+plan.tables+plan.from, plan.args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var value *string
-		if err := rows.Scan(&value); err != nil {
+	if len(ids) > 0 {
+		plan.from += " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[])"
+		rows, err := t.Query(t.ctx, "SELECT o.id::text,"+column+"::text"+plan.tables+plan.from, plan.args...)
+		if err != nil {
 			return nil, err
 		}
-		if value == nil {
-			values = append(values, nil)
-		} else {
-			values = append(values, *value)
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var value *string
+			if err := rows.Scan(&id, &value); err != nil {
+				return nil, err
+			}
+			if value == nil {
+				byID[id] = nil
+			} else {
+				byID[id] = *value
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
 		}
 	}
-	return values, rows.Err()
+	values := make([]any, 0, len(refs))
+	for _, ref := range refs {
+		if v, visible := byID[ref.ID]; visible {
+			values = append(values, v)
+		}
+	}
+	return values, nil
 }

@@ -49,6 +49,9 @@ func computationUsesClock(c *Catalog, object string, program *formula.Program, s
 			}
 			return entry.Program.Result, nil
 		})
+		if attr.Projection != nil {
+			attr = *attr.Projection
+		}
 		if err != nil || attr.Attribute.Storage != "derived" {
 			continue
 		}
@@ -277,6 +280,9 @@ func (c *Catalog) compileExpressions() error {
 			units := map[string]string{}
 			result.Program, err = formula.CompileWithNumber(text, func(name string) (string, error) {
 				attr, err := c.calculationPath(object, name, bind)
+				if err == nil && result.SettingKind == LookupCalculation && attr.Index != nil {
+					return "", formula.ErrInvalid
+				}
 				if err == nil && result.SettingKind == RollupCalculation && !strings.HasSuffix(attr.Kind, "[]") {
 					return "", formula.ErrInvalid
 				}

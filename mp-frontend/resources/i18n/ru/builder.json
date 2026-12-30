@@ -385,6 +385,7 @@
   "builder.automaticFormulaHint": "Для формулы снимите обязательность поля и уберите значение по умолчанию. Для денежного поля укажите фиксированную валюту.",
   "builder.automaticFormula": "Вычислять автоматически",
   "builder.formula": "Формула",
+  "builder.indexedMember": "Первая запись · замените 0 на нужный индекс",
   "builder.expressionSource": "Выражение или шаблон",
   "builder.through": "Целевая связь",
   "builder.sameObject": "Текущий объект",

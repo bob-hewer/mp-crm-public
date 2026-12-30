@@ -77,9 +77,9 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 	case "DURATION":
 		out.sql = durationCallSQL(values)
 	case "TODAY":
-		out.sql = "CURRENT_DATE::text"
+		out.sql = "(transaction_timestamp() AT TIME ZONE 'UTC')::date"
 	case "NOW":
-		out.sql = "(to_char(transaction_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') || 'Z')"
+		out.sql = "transaction_timestamp()"
 	case "DATE_DIFF":
 		out.sql = dateDiffCallSQL(values, kinds)
 	case "DATE_ADD", "DATE_SUBTRACT":

@@ -261,6 +261,16 @@ func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, erro
 	return in.resolveFiltered(ref, path, nil)
 }
 
+func projectedResult(path expressions.Path, values []any) any {
+	if path.Index == nil {
+		return values
+	}
+	if *path.Index >= len(values) {
+		return nil
+	}
+	return values[*path.Index]
+}
+
 func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, filter *expressions.Predicate) (any, error) {
 	for _, step := range path.Steps {
 		refs, err := in.links(ref, step.Link.Field)
@@ -334,7 +344,7 @@ func (in *ruleInputs) resolveFiltered(ref records.Ref, path expressions.Path, fi
 			}
 			list = append(list, v)
 		}
-		return list, nil
+		return projectedResult(path, list), nil
 	}
 	if !in.available(ref, a.Field, a.Key) {
 		return nil, records.ErrForbidden

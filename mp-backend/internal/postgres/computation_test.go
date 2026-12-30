@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"encoding/json"
 	"mpcrm/internal/core/records"
 	"testing"
 	"testing/fstest"
@@ -98,12 +99,14 @@ func TestStoredJoinExpressionProjectsInLiveCard(t *testing.T) {
 		"definition/objects/Contact.json": {Data: []byte(`{"fields":{
  "artists":{"type":"relation_many"},
  "artistNames":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"JOIN({artists.name}, \", \")"}}},
+ "indexed":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{artists.0.name}"}}},
+ "missing":{"type":"expression","settings":{"expressionTemplate":{"source":"{artists.2.name}"}}},
  "liveArtistNames":{"type":"expression","settings":{"expressionTemplate":{"source":"JOIN({artists.name}, \", \")"}}},
  "firstArtistName":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"FIRST({artists.name})"}}},
  "lastArtistName":{"type":"expression","settings":{"expressionTemplate":{"source":"LAST({artists.name})"}}},
  "firstArtistCreatedAt":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"MIN({artists.createdAt})"}}}
  },"relations":{"artists":{"targets":["Artist"],"inverseOf":"contacts"}}}`)},
-		"definition/objects/Artist.json": {Data: []byte(`{"fields":{"contacts":{"type":"relation_many"}},"relations":{"contacts":{"targets":["Contact"]}}}`)},
+		"definition/objects/Artist.json": {Data: []byte(`{"fields":{"contacts":{"type":"relation_many"},"manager":{"type":"relation"}},"relations":{"contacts":{"targets":["Contact"]},"manager":{"targets":["Contact"]}}}`)},
 	})
 	contact, err := repo.Create(ctx, p, "Contact", records.Change{Values: map[string]any{"name": "Contact"}})
 	if err != nil {
@@ -124,7 +127,7 @@ func TestStoredJoinExpressionProjectsInLiveCard(t *testing.T) {
 		first = artists[1].Values["createdAt"].(string)
 	}
 	contact, err = repo.Get(ctx, p, "Contact", contact.ID)
-	if err != nil || contact.Values["artists"].([]any)[0].(map[string]any)["id"] != artists[0].ID || contact.Values["artistNames"] != "A, B" ||
+	if err != nil || contact.Values["artists"].([]any)[0].(map[string]any)["id"] != artists[0].ID || contact.Values["indexed"] != "A" || contact.Values["missing"] != nil || contact.Values["artistNames"] != "A, B" ||
 		contact.Values["liveArtistNames"] != contact.Values["artistNames"] ||
 		contact.Values["firstArtistName"] != "A" ||
 		contact.Values["lastArtistName"] != "B" ||
@@ -147,10 +150,27 @@ func TestStoredJoinExpressionProjectsInLiveCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	contact, err = repo.Get(ctx, p, "Contact", contact.ID)
-	if err != nil || contact.Values["artistNames"] != "B, A" || contact.Values["liveArtistNames"] != "B, A" ||
+	if err != nil || contact.Values["indexed"] != "B" || contact.Values["artistNames"] != "B, A" || contact.Values["liveArtistNames"] != "B, A" ||
 		contact.Values["firstArtistName"] != "B" || contact.Values["lastArtistName"] != "A" ||
 		contact.Values["artists"].([]any)[0].(map[string]any)["id"] != artists[1].ID {
 		t.Fatalf("reordered: %v %#v", err, contact.Values)
+	}
+	if _, err = repo.Update(ctx, p, "Artist", artists[0].ID, records.Change{Version: artists[0].Version, Values: map[string]any{"managerId": contact.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	sourcePage, err := repo.Query(ctx, p, "Contact", records.Query{FilterText: "name = $source.artists.1.manager.name", Source: &records.QuerySource{Object: "Contact", ID: contact.ID}})
+	if err != nil || len(sourcePage.Items) != 1 {
+		t.Errorf("blank slots in a source projection: %v, %v", sourcePage.Items, err)
+	}
+	sourceResult, err := repo.Query(ctx, p, "Artist", records.Query{FilterText: "name = $source.artists.0.name", Source: &records.QuerySource{Object: "Contact", ID: contact.ID}})
+	if err != nil || len(sourceResult.Items) != 1 || sourceResult.Items[0].ID != artists[1].ID {
+		t.Errorf("index on a source projection: %v, %v", sourceResult.Items, err)
+	}
+	for _, filter := range []string{`{"field":"artists.0.name","op":"eq","value":"B"}`, `{"field":"artists.2.name","op":"isNull"}`, `{"expr":"LENGTH({artists.1.name})+1","op":"eq","value":"2"}`} {
+		page, err := repo.Query(ctx, p, "Contact", records.Query{Filter: json.RawMessage(filter)})
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != contact.ID {
+			t.Errorf("indexed filter %s: %v %v", filter, page.Items, err)
+		}
 	}
 }
 
