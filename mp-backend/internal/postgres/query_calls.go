@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/records"
 )
 
@@ -257,7 +258,7 @@ func numericCallSQL(name string, values []string) string {
 	return `(WITH RECURSIVE powers(base, exponent, product) AS (
 		SELECT base, exponent::int, 1::numeric
 		FROM (VALUES (` + a + `,` + b + `)) inputs(base, exponent)
-		WHERE base IS NOT NULL AND exponent BETWEEN 0 AND 100 AND exponent = trunc(exponent)
+		WHERE base IS NOT NULL AND exponent BETWEEN 0 AND ` + fmt.Sprint(formula.MaxExponent) + ` AND exponent = trunc(exponent)
 		UNION ALL
 		SELECT CASE WHEN exponent > 1 THEN base * base END,
 		       exponent / 2, CASE WHEN exponent % 2 = 1 THEN product * base ELSE product END

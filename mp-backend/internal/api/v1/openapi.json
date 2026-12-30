@@ -5337,13 +5337,17 @@
             "minLength": 1,
             "description": "Localization key for an argument hint in the formula editor."
           },
+          "wholeValue": {
+            "type": "boolean",
+            "description": "Accept expressions. A fractional or out-of-range evaluated value gives null. Without this flag, bounds constrain a literal at validation time."
+          },
           "minimum": {
             "type": "number",
-            "description": "Inclusive lower bound for a constrained literal."
+            "description": "Inclusive lower bound."
           },
           "maximum": {
             "type": "number",
-            "description": "Inclusive upper bound for a constrained literal."
+            "description": "Inclusive upper bound."
           }
         },
         "required": [
@@ -5365,7 +5369,6 @@
           },
           "arguments": {
             "type": "array",
-            "minItems": 1,
             "items": {
               "$ref": "#/components/schemas/ExpressionArgument"
             }
@@ -5383,9 +5386,13 @@
           "empty": {
             "enum": [
               "zero",
-              "null"
+              "null",
+              "empty",
+              "false",
+              "true",
+              "clock"
             ],
-            "description": "Result when no input contributes a value."
+            "description": "Result when no input contributes a value. Empty means an empty string. Clock functions take no arguments and are restricted to virtual calculations and other non-stored contexts."
           },
           "executors": {
             "type": "array",

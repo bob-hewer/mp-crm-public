@@ -151,6 +151,8 @@ For [calendar timing](architecture/PREFERENCES.md#calendar-timing), run the P0 c
 
 For the [Calendar switch](architecture/GO_METADATA.md#calendar-switch), P0 checks in [metadata publication](../mp-backend/internal/core/metadata/instance/calendar_test.go) cover reserved keys, old bindings and repeated activation. Run `TestBrowserAdministratorPublishesDurableMetadata/calendar_retains` with disposable storage for values in the trash, restoration, a separate deadline and an all-day event. P1 Chromium scenarios in `builder-fields.spec.ts`, `workspace-builder-board.spec.ts` and `workspace-calendar.spec.ts` cover validation, the Tasks dependency and the all-day row with controlled responses.
 
+P0 `TestFunctionTranslations` and `TestExpressionFunctionsRequireReadScope` verify argument hints and the API catalog. Check the English and Russian background publication scenarios in Chromium for menu hints, indexed insertion and reload.
+
 The P0 `TestFormulaContract` exercises the complete catalog with common examples for draft previews, stored and virtual SQL results, recalculation and typed filters. Compare the six Rollups and the ordinary decimal formula against the same examples. Run `TestQueryProjectedMembers`, `TestQueryFilterStoredValuesAndVisibleMembership` and `TestLiveClockInputs` for hidden inputs, short-circuit evaluation and clock refresh.
 
 For dates and filter arithmetic run P0 tests `TestDateFormulaFunctions`, `TestInvalidClockArity` and `TestQueryNumericExpressions` in Go and with disposable PostgreSQL. Include fractional seconds, opposite argument orders, time offsets and dates a century apart.

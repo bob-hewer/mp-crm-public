@@ -1,6 +1,30 @@
 package formula
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
+
+func TestFunctionTranslations(t *testing.T) {
+	for _, lang := range []string{"en", "ru"} {
+		raw, err := os.ReadFile("../../../../../mp-frontend/resources/i18n/" + lang + "/app.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var translations map[string]string
+		if err := json.Unmarshal(raw, &translations); err != nil {
+			t.Fatal(err)
+		}
+		for _, fn := range Functions() {
+			for _, arg := range fn.Arguments {
+				if translations[arg.HintKey] == "" {
+					t.Errorf("%s missing %s", lang, arg.HintKey)
+				}
+			}
+		}
+	}
+}
 
 func TestFunctionHintsMatchValidation(t *testing.T) {
 	seen := map[string]bool{}

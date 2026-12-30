@@ -322,7 +322,7 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 			result.Data = a.number.Mod(b.number)
 		} else {
 			// Bound exact integer powers to prevent unbounded intermediate values.
-			if b.number.IsNegative() || b.number.GreaterThan(decimal.NewFromInt(100)) || !b.number.Equal(b.number.Truncate(0)) {
+			if b.number.IsNegative() || b.number.GreaterThan(decimal.NewFromInt(formula.MaxExponent)) || !b.number.Equal(b.number.Truncate(0)) {
 				return result, nil
 			}
 			power := decimal.NewFromInt(1)

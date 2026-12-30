@@ -115,7 +115,7 @@ export function BuilderCalculation(props: FieldParameters) {
       {expression ? <>
         <ExpressionField dark={dark} widthUnits="full" fieldType="formulaEditor" label={b(ordinary ? 'formula' : 'expressionSource')} required
           clearLabel={t('clear')} fxLabel={t('formulaMode')} insertLabel={t('insertFormula')}
-          fields={fields} formulas={catalog.formulas(t('formula'))}
+          fields={fields} formulas={catalog.formulas(t('formula'), undefined, ordinary || settings.materialized === true)}
           value={source} onValueChange={source => ordinary ? changeFormula(true, source) : setTemplate({ ...template, source })} />
         {!!catalog.error && <Alert tone="error" dark={dark} title={problem(catalog.error)} />}
       </> : <>
