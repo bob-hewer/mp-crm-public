@@ -17,14 +17,15 @@ import (
 type ruleInputs struct {
 	// Detail pages can omit a hint on one row without losing the hints on
 	// other rows. A mutation or draft still requires complete inputs.
-	page     bool
-	t        *recordTx
-	draft    *records.Graph
-	values   map[records.Ref]map[string]any
-	members  map[endpoint][]records.Ref
-	masks    map[records.Ref]metadata.RowScopes
-	computed map[endpoint]map[string]any
-	numbers  map[endpoint]int64
+	page       bool
+	batchLinks bool
+	t          *recordTx
+	draft      *records.Graph
+	values     map[records.Ref]map[string]any
+	members    map[endpoint][]records.Ref
+	masks      map[records.Ref]metadata.RowScopes
+	computed   map[endpoint]map[string]any
+	numbers    map[endpoint]int64
 }
 
 func (t *recordTx) ruleInputs(draft *records.Graph) *ruleInputs {
@@ -183,7 +184,7 @@ func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error
 	if !in.linkAllowed(ref, field) {
 		return nil, records.ErrForbidden
 	}
-	if in.page {
+	if in.page || in.batchLinks {
 		return in.pageLinks(ep)
 	}
 	if members, ok := in.members[ep]; ok {

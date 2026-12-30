@@ -47,6 +47,7 @@ func (t *recordTx) enableLiveRules(object string, plan *selection) {
 		include(rule.Visible)
 		include(rule.Required)
 		include(rule.Editable)
+		include(rule.ToggleCreate)
 		for _, option := range rule.Options {
 			include(option.Predicate)
 		}

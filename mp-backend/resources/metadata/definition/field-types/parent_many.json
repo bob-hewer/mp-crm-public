@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 4,
+  "RevisionVersion": 5,
   "relation": "parents",
   "attributes": [
     {
@@ -76,6 +76,9 @@
     },
     "filters": {
       "kind": "relationFilters"
+    },
+    "toggleCreateWhen": {
+      "kind": "conditions"
     },
     "allowCreateRelation": {
       "kind": "boolean"

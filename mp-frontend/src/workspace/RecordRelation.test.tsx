@@ -410,3 +410,13 @@ it('omits unavailable fields from the candidate projection and never uses a hidd
   expect(bodies('PlanningResource/query')[0].fields).toEqual(['name', 'kind'])
   expect(bodies('ResourceSection/query')).toHaveLength(0)
 })
+
+it.each([false, true])('honours evaluated creation on a draft with base %s', async base => {
+  const user = userEvent.setup()
+  artistInput({ field: { ...artistField, conditionalCreation: true, settings: { allowCreateRelation: base } },
+    row: { object: 'Contact', id: task, values: {}, ruleStates: { artists: { allowCreateRelation: !base } } } })
+  await user.click(screen.getByRole('combobox'))
+  expect(await screen.findByRole('option', { name: /Existing/ })).toBeVisible()
+  if (base) expect(screen.queryByRole('option', { name: 'Create' })).toBeNull()
+  else expect(await screen.findByRole('option', { name: 'Create' })).toBeVisible()
+})

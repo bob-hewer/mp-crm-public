@@ -45,12 +45,12 @@ type OptionRule struct {
 }
 
 type FieldRules struct {
-	Field                                         string
-	Visible, Required, Editable, Invalid, OnEnter *Predicate
-	RelatedObject, Message                        string
-	Options                                       []OptionRule
-	OptionKeys                                    []string
-	Filters                                       map[string]*Predicate
+	Field                                                       string
+	Visible, Required, Editable, Invalid, OnEnter, ToggleCreate *Predicate
+	RelatedObject, Message                                      string
+	Options                                                     []OptionRule
+	OptionKeys                                                  []string
+	Filters                                                     map[string]*Predicate
 }
 
 type RulePlan map[string][]FieldRules
@@ -60,6 +60,10 @@ type RulePlan map[string][]FieldRules
 func CompileRules(c *metadata.Catalog) (RulePlan, error) {
 	plan := RulePlan{}
 	for _, object := range slices.Sorted(c.RecordObjects()) {
+		if _, err := DeletePredicate(c, object); err != nil {
+			issue := metadata.InvalidSetting("invalid_condition", nil, err)
+			return nil, metadata.AtObjectSource(object, metadata.AtSourcePath("/settings/preventDeleteWhen", issue))
+		}
 		fields, _ := c.RecordFields(object)
 		for _, field := range fields {
 			f, _, _ := c.RecordField(object, field)
@@ -76,7 +80,7 @@ func CompileRules(c *metadata.Catalog) (RulePlan, error) {
 			}
 			var rule FieldRules
 			rule.Field = field
-			for _, setting := range []string{"rules", "optionRules", "filters"} {
+			for _, setting := range []string{"rules", "optionRules", "filters", "toggleCreateWhen"} {
 				raw := f.Settings[setting]
 				if raw == nil {
 					continue
@@ -86,7 +90,7 @@ func CompileRules(c *metadata.Catalog) (RulePlan, error) {
 					return nil, metadata.AtObjectSource(object, metadata.AtSourcePath(metadata.SourcePointer("fields", field, "settings", setting), issue))
 				}
 			}
-			if rule.Visible != nil || rule.Required != nil || rule.Editable != nil || rule.Invalid != nil || len(rule.Options) > 0 || len(rule.Filters) > 0 {
+			if rule.ToggleCreate != nil || rule.Visible != nil || rule.Required != nil || rule.Editable != nil || rule.Invalid != nil || len(rule.Options) > 0 || len(rule.Filters) > 0 {
 				plan[object] = append(plan[object], rule)
 			}
 		}
@@ -105,6 +109,14 @@ func RollupPredicate(c *metadata.Catalog, filter *metadata.RollupFilter) (*Predi
 func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metadata.Field, setting string, raw json.RawMessage) error {
 	targets := c.RelationTargets(object, r.Field)
 	switch setting {
+	case "toggleCreateWhen":
+		var conditions []json.RawMessage
+		if err := json.Unmarshal(raw, &conditions); err != nil {
+			return err
+		}
+		var err error
+		r.ToggleCreate, err = BindPredicate(c, object, "", conditions)
+		return err
 	case "rules":
 		var v struct {
 			Visible, Required, Editable []json.RawMessage
@@ -358,4 +370,16 @@ func bindTree(c *metadata.Catalog, object, source string, tree *Node) (*Predicat
 		return nil, fmt.Errorf("cannot bind %s predicate: %w", object, err)
 	}
 	return p, nil
+}
+
+func DeletePredicate(c *metadata.Catalog, object string) (*Predicate, error) {
+	raw := c.DeleteConditions(object)
+	if raw == nil {
+		return nil, nil
+	}
+	var conditions []json.RawMessage
+	if err := json.Unmarshal(raw, &conditions); err != nil {
+		return nil, err
+	}
+	return BindPredicate(c, object, "", conditions)
 }

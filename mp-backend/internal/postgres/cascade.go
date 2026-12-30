@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/records"
 )
 
@@ -307,4 +308,38 @@ func (r *RecordRepository) PreviewLifecycleWithValues(ctx context.Context, actor
 		return records.LifecyclePreview{}, err
 	}
 	return result, nil
+}
+
+// Check only records that lose their last active peer. Both preview and
+// mutation call this after locking the plan and before changing any rows.
+// Batch relation frontiers like page hints but require every input.
+func (t *recordTx) checkDeleteConditions(p *lifecyclePlan) error {
+	for _, object := range sortedKeys(p.versions) {
+		predicate, err := expressions.DeletePredicate(t.cat, object)
+		if err != nil {
+			return err
+		}
+		if predicate == nil {
+			continue
+		}
+		refs := make([]records.Ref, 0, len(p.versions[object]))
+		for _, id := range sortedKeys(p.versions[object]) {
+			refs = append(refs, records.Ref{Object: object, ID: id})
+		}
+		in := t.ruleInputs(nil)
+		in.batchLinks = true
+		if err := in.load(refs); err != nil {
+			return err
+		}
+		for _, ref := range refs {
+			blocked, err := in.match(ref, records.Ref{}, predicate)
+			if err != nil {
+				return err
+			}
+			if blocked {
+				return records.ErrForbidden
+			}
+		}
+	}
+	return nil
 }

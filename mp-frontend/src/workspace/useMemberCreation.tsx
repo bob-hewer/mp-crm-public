@@ -131,9 +131,10 @@ export function useMemberCreation(props: Props) {
     onError: reason => { if (recordNeedsReload(reason)) editor?.failure(reason) },
   })
   function availableTarget(field: string, target: Schema) {
+    const evaluated = (onPatchMember ? props.row : editor?.snapshot)?.ruleStates?.[field]?.allowCreateRelation
     const source = schema.fields[field]
     const item = catalogData?.items.find(item => item.object === target.object)
-    if (source && target.revision === schema.revision && canCreateRelated(source, item)) return item
+    if (source && target.revision === schema.revision && canCreateRelated(source, item, evaluated)) return item
   }
   function membership(field: string, target: Schema, existing?: string): Pick<Draft, 'version' | 'binding'> | undefined {
     const row = onPatchMember ? props.row : editor?.snapshot

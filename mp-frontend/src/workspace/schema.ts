@@ -61,7 +61,7 @@ const field = z.object({
   calculated: z.boolean().optional(),
   program: z.object({ result: z.string() }).optional(),
   settings: z.record(z.string(), z.json()).optional(), targets: z.string().array().optional(), relation: z.string().optional(),
-  inverseField: z.string().optional(), createTargets: z.string().array().optional(), allowCreateEditable: z.boolean().optional(),
+  conditionalCreation: z.boolean().optional(), inverseField: z.string().optional(), createTargets: z.string().array().optional(), allowCreateEditable: z.boolean().optional(),
   attributes: z.array(z.object({
     key: z.string(), kind: z.string(), role: z.string(), sortable: z.boolean(),
     operators: z.string().array().optional(), filterTargets: z.string().array().optional(),
@@ -81,9 +81,9 @@ export function relationCreationAllowed(value: unknown) {
 
 // The field's server projection includes global target restrictions and inverse
 // write permissions. An empty list differs from a legacy, absent hint.
-export function canCreateRelated(field: FieldInfo, item?: CatalogItem) {
+export function canCreateRelated(field: FieldInfo, item?: CatalogItem, evaluated?: boolean) {
   return !!item && item.allowCreateRelation !== false && item.actions.includes('read') && item.actions.includes('create') &&
-    relationCreationAllowed(field.settings?.allowCreateRelation) && !!field.targets?.includes(item.object) &&
+    (field.conditionalCreation ? evaluated === true : relationCreationAllowed(field.settings?.allowCreateRelation)) && !!field.targets?.includes(item.object) &&
     (!field.createTargets || field.createTargets.includes(item.object))
 }
 

@@ -16,7 +16,7 @@ import { BuilderFieldPreview } from './BuilderFieldPreview'
 import { pairedField, related } from './builder-relations'
 import { BuilderParameters, FieldBasics, FileSelection, type FieldParameters } from './BuilderParameters'
 import { PublishedProperties } from './BuilderOverview'
-import { BuilderRules } from './BuilderRules'
+import { BuilderRules, CreationRule } from './BuilderRules'
 import { TaskFieldScope } from './TaskFieldScope'
 import { catalogOptions, FieldCatalog } from './BuilderOptions'
 import {
@@ -230,6 +230,8 @@ function FieldDialog({ dark, csrfToken, access, item, objects, prepareBackground
       </div>
       {!editable && <PublishedProperties dark={dark} item={field} catalogs={catalogs} />}
       {editable && <BuilderParameters {...parameters} />}
+      {editable && !!targets?.length && <CreationRule dark={dark} csrfToken={csrfToken} object={item.key}
+        field={field} settings={settings} update={configure} />}
       {editable && <BuilderRules dark={dark} csrfToken={csrfToken} object={item.key} optionValues={optionValues}
         field={field} targets={targets} settings={settings} update={configure} />}
       {editable && descriptor && <BuilderFieldPreview dark={dark} csrfToken={csrfToken} object={item.key} name={key}

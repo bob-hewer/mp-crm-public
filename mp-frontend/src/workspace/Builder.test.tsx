@@ -3010,3 +3010,27 @@ it('finds a local tile key with its displayed object section', async () => {
   fireEvent.click(screen.getByRole('button', { name: /tasks.Task · Tasks/ }))
   expect(screen.getByRole('textbox', { name: 'pluralLabel' })).toHaveFocus()
 })
+
+it('reopens a deletion condition and removes it without changing other object settings', async () => {
+  const preventDeleteWhen = [{ field: 'name', op: 'isNull' }]
+  const object = { ...custom, properties: [...custom.properties, { path: '/settings/preventDeleteWhen', editable: true }] }
+  const { calls } = mount((url, init) => {
+    if (url === path && init.method === 'GET') return Response.json({ ...metadata, objects: [object] })
+    if (url.endsWith('/configuration/export')) return Response.json({
+      format: 'mpcrm.configuration', version: 1, records: [],
+      objects: { Order: { ...authored, settings: { ...authored.settings, preventDeleteWhen } } },
+    })
+    if (url.endsWith('/schema')) return Response.json({ object: 'Order', revision, maxHops: 2, fields: {
+      name: { type: 'short_text', create: true, update: true, multiple: false, settings: { label: 'Customer' },
+        attributes: [{ key: 'name', role: 'value', kind: 'text', sortable: true, operators: ['isNull'] }] },
+    } })
+    return Response.json({ revision: candidate })
+  }, 'Order')
+  expect(await screen.findByText('Prevent deletion when')).toBeVisible()
+  const condition = await screen.findByText('Customer · Empty')
+  const group = within(condition.closest('section')!)
+  fireEvent.click(group.getByRole('button', { name: /Remove/ }))
+  await autosaved(calls)
+  const submit = calls.mock.calls.find(([url, init]) => url === path && init.method === 'POST')
+  expect(JSON.parse(String(submit?.[1].body)).objects.Order.settings).toEqual(authored.settings)
+})

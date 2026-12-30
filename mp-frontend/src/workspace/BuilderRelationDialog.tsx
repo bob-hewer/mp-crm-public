@@ -4,8 +4,8 @@ import { ButtonControl } from '../ui/ActionControls'
 import { CrmField, CrmValue } from '../ui/CrmField'
 import { Alert } from '../ui/feedback/Feedback'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
-import { Choice, FieldDialogFrame, Toggle, useBuilderLabels } from './BuilderFields'
-import { relationCreationAllowed } from './schema'
+import { Choice, FieldDialogFrame, useBuilderLabels } from './BuilderFields'
+import { CreationRule } from './BuilderRules'
 import { BuilderRelationSide } from './BuilderRelationSide'
 import {
   caption, conditionChoices, creationTypes, multipleRelation, newField, pluralCaption, setting, translation, typeOf,
@@ -206,10 +206,9 @@ export function BuilderRelationDialog({ dark, csrfToken, data, object, name, dra
     const descriptor = field ?? { key: from.key, open: true, properties: fieldTypes.find(item => item.key === from.type)?.properties }
     const property = setting(descriptor, 'allowCreateRelation')
     if (!property?.editable || !enabled) return
-    const allowed = relationCreationAllowed(from.settings.allowCreateRelation ?? property.value)
     return <div className="grid gap-1">
-      <Toggle dark={dark} label={b('allowCreate')} checked={allowed}
-        change={allowCreateRelation => change({ settings: { ...from.settings, allowCreateRelation } })} />
+      <CreationRule dark={dark} csrfToken={csrfToken} object={change === changeRight ? target : object}
+        field={descriptor} settings={from.settings} update={settings => change({ settings })} />
       <p className="wrap-anywhere text-sm text-muted">{poly && change === changeRight ? b('polyInverse') : `${b('createFrom')} · ${from.label} (${from.key})`}</p>
     </div>
   }

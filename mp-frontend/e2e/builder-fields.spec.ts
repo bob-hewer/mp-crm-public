@@ -910,6 +910,7 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
             { path: '/settings/label', editable: true, value: field.settings?.label },
             { path: '/relation', editable: true, value: doc.relations?.[key] },
             { path: '/settings/allowCreateRelation', editable: true, value: field.settings?.allowCreateRelation },
+            { path: '/settings/toggleCreateWhen', editable: true, value: field.settings?.toggleCreateWhen },
             { path: '/settings/rules', editable: true, declaration: { shape: { properties: { visible: {}, validation: {} } } } },
             { path: '/settings/filters', editable: true },
           ],
@@ -1031,13 +1032,15 @@ test('configures a relation from both objects, retaining manual captions and end
   const predicate = [{ field: 'name', op: 'isNull' }]
   const rules = { visible: predicate, validation: { invalidWhen: predicate, message: 'Укажите название' } }
   const filters = { Contact: predicate }
-  Object.assign(objects.Invoice.fields!.contacts.settings!, { rules, filters })
+  Object.assign(objects.Invoice.fields!.contacts.settings!, { rules, filters, toggleCreateWhen: predicate })
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/crm/settings/Invoice')
   await page.getByRole('tab', { name: 'Поля', exact: true }).click()
   await page.getByRole('cell', { name: 'Получатели', exact: true }).click()
   const field = page.getByRole('dialog', { name: 'Получатели' })
-  await expect(field.getByRole('switch', { name: creation })).toHaveCount(0)
+  await expect(field.getByRole('switch', { name: creation })).not.toBeChecked()
+  await field.getByRole('switch', { name: creation }).click()
+  await expect(field.getByRole('heading', { name: 'Запретить создание, когда' })).toBeVisible()
   await field.getByRole('button', { name: 'Условия и проверка' }).click()
   await expect(field.getByRole('heading', { name: 'Показывать, когда' })).toBeVisible()
   await expect(field.getByRole('heading', { name: 'Доступные записи для связи · Contact' })).toBeVisible()
@@ -1049,7 +1052,7 @@ test('configures a relation from both objects, retaining manual captions and end
   await expect.poll(saves).toBe(3)
   expect(objects.Invoice.fields?.contacts.settings).toMatchObject({
     filters: { Contact: [...predicate, { op: 'matchesAllLinks', field: '$self', value: { source: 'manager' } }] },
-    allowCreateRelation: false, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
+    allowCreateRelation: true, toggleCreateWhen: predicate, rules: { visible: predicate, validation: { invalidWhen: predicate, message: 'Заполните название' } },
   })
 })
 

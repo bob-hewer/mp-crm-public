@@ -329,6 +329,9 @@ func (t *recordTx) lockLifecycle(object, action string, versions map[string]int6
 func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 	restoring := action == "restore"
 	if !restoring {
+		if err := t.checkDeleteConditions(p); err != nil {
+			return err
+		}
 		if err := t.releaseTaskBoards(p); err != nil {
 			return err
 		}

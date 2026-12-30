@@ -29,7 +29,7 @@ export const recordRow = recordImages.extend({
   warnings: z.array(issue).optional(),
   ruleStates: z.record(z.string(), z.object({
     visible: z.boolean().optional(), required: z.boolean().optional(), editable: z.boolean().optional(),
-    optionKeys: z.array(z.string()).optional(), requiresOutcome: z.boolean().optional(),
+    allowCreateRelation: z.boolean().optional(), optionKeys: z.array(z.string()).optional(), requiresOutcome: z.boolean().optional(),
   })).optional(),
   relationAccess: z.record(z.string(), recordImages.extend({ canOpen: z.boolean() })).optional(),
 })

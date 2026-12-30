@@ -9,6 +9,7 @@ import {
   priorityCatalog, setting, titleName, translation, withSetting, withTranslation,
   type Definition, type DraftField, type Manager, type NewTitle, type ObjectSummary, type Settings,
 } from './builder-model'
+import { Predicate } from './BuilderRules'
 import { cardColumns, cardDefaults, cardMode } from './schema'
 
 const cardRows = ['openRecord', 'createRecordCard'] as const
@@ -17,6 +18,7 @@ const columns = 'grid min-w-0 grid-cols-1 items-start gap-2.5 @min-[34rem]:grid-
 
 type Props = {
   dark: boolean
+  csrfToken?: string
   admin?: boolean
   item?: ObjectSummary
   draft: Definition
@@ -37,7 +39,7 @@ type Props = {
   addFields: (next: DraftField[]) => void
 }
 
-export function BuilderSettings({ dark, admin, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
+export function BuilderSettings({ dark, csrfToken, admin, item, draft, fields, submittedFields, catalogs, allowed, object, name, checked, keyIssue,
   firstTitle, titleIssue, setTitle, setKey, setName, update, addFields }: Props) {
   const { input, b, i18n: { locale } } = useBuilderLabels(dark)
   const settings = draft.settings ?? {}
@@ -156,6 +158,8 @@ export function BuilderSettings({ dark, admin, item, draft, fields, submittedFie
       {item && can('titleField') && <Choice dark={dark} label={b('titleField')} items={titles} value={titles.includes(title) ? title : ''}
         display={fieldLabel} change={titleField => set({ titleField })} />}
     </div>
+    {item && csrfToken && can('preventDeleteWhen') && <Predicate dark={dark} csrfToken={csrfToken} object={item.key}
+      label={b('preventDeleteWhen')} value={settings.preventDeleteWhen} change={preventDeleteWhen => set({ preventDeleteWhen })} />}
     {searchSetting?.editable && <CrmField dark={dark} standalone widthUnits="full" fieldType="multi_enum"
       label={b('searchFields')} description={b('searchFieldsInfo')} disabled={!searchChoices.length}>
       {control => <MultiChoiceControl {...control} items={searchChoices} width="full"

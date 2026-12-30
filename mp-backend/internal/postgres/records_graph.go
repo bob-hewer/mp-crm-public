@@ -39,6 +39,7 @@ func (ep endpoint) symmetricTaskLink() bool {
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
 	preview         *records.Graph
+	relatedCreation bool
 	generated       map[records.Ref][]string
 	columnWorkflows []columnWorkflow
 	columns         []columnChange
@@ -176,6 +177,7 @@ func (plan *recordGraph) saveChange(cmd records.Change) (records.Row, error) {
 	if err != nil {
 		return records.Row{}, err
 	}
+	plan.relatedCreation = len(cmd.Related) > 0
 	if _, err := plan.persistGraph(g); err != nil {
 		return records.Row{}, err
 	}

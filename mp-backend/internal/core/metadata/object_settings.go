@@ -53,6 +53,7 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"showNavigation":      {Kind: "boolean"},
 	"allowCreateManual":   {Kind: "boolean"},
 	"allowCreateRelation": {Kind: "boolean"},
+	"preventDeleteWhen":   {Kind: "conditions"},
 	"description":         {Kind: "text"},
 	"titleField":          {Kind: "text"},
 	"searchFields":        {Kind: "textList"},
@@ -250,4 +251,8 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 		out[name] = desc
 	}
 	return out, true
+}
+
+func (c *Catalog) DeleteConditions(object string) json.RawMessage {
+	return slices.Clone(c.definitions.Objects[object].Settings["preventDeleteWhen"])
 }

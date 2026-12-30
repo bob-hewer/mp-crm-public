@@ -781,7 +781,7 @@ function Editor({ data: incoming, source: definition, item: current, paused, onR
     {tab === 'pipelineTab' && <PipelineSettings dark={dark} object={key} csrfToken={csrfToken}
       allowNewField={(!item || item.addFields) && allowed.has('enum')} catalogs={catalogs}
       definition={definitionWithPipeline()} onChange={changePipeline} />}
-    {tab === 'settings' && <BuilderSettings dark={dark} admin={admin} item={item} draft={draft} fields={fields} catalogs={catalogs}
+    {tab === 'settings' && <BuilderSettings dark={dark} csrfToken={csrfToken} admin={admin} item={item} draft={draft} fields={fields} catalogs={catalogs}
       submittedFields={publish.isPending ? fields.filter(field => submitted?.objects[key]?.fields?.[field.key]) : accepted?.fields}
       firstTitle={firstTitle} titleIssue={titleIssue} setTitle={setTitle}
       allowed={allowed} object={key} name={name} checked={checked} keyIssue={keyIssue}

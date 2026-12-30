@@ -457,7 +457,8 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		out.EditCreation = d.Admin && t.cat.FieldSetting(object, key, "/key").Visible &&
 			t.cat.FieldSetting(object, key, "/settings/allowCreateRelation").Editable
 		out.CreateTargets = []string{}
-		if (out.Create || out.Update) && string(f.Settings["allowCreateRelation"]) != "false" {
+		out.ConditionalCreation = t.editorRules[object][key].ToggleCreate != nil
+		if (out.Create || out.Update) && (out.ConditionalCreation || string(f.Settings["allowCreateRelation"]) != "false") {
 			ep := endpoint{anchor: records.Ref{Object: object}, field: key}
 			for _, target := range out.Targets {
 				if string(t.defs.Objects[target].Settings["allowCreateRelation"]) == "false" {

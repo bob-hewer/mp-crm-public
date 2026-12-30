@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -210,5 +211,73 @@ func TestCascadeRequiresDependentPermission(t *testing.T) {
 	}
 	if after, err := r.Get(ctx, admin, "Item", item.ID); err != nil || after.Version != item.Version || after.Values["folderId"] != folder.ID {
 		t.Fatal(after, err)
+	}
+}
+
+func TestDeleteConditionCascade(t *testing.T) {
+	c := t.Context()
+	r, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Order.json": {Data: []byte(`{"fields":{}}`)},
+		"definition/objects/Item.json":  {Data: []byte(`{"fields":{"orders":{"type":"relation_many"}},"relations":{"orders":{"targets":["Order"],"cascadeDelete":true}}}`)},
+		"definition/objects/Line.json":  {Data: []byte(`{"settings":{"preventDeleteWhen":[{"field":"item.name","op":"eq","value":"locked"}]},"fields":{"item":{"type":"relation"}},"relations":{"item":{"targets":["Item"],"cascadeDelete":true}}}`)},
+	})
+	type v = map[string]any
+	a := fCreate(t, r, p, "Order", v{"name": "A"})
+	b := fCreate(t, r, p, "Order", v{"name": "B"})
+	item := fCreate(t, r, p, "Item", v{"name": "locked", "orders": []any{v{"id": a.ID}, v{"id": b.ID}}})
+	line := fCreate(t, r, p, "Line", v{"name": "child", "itemId": item.ID})
+	_, err := r.ApplyBatch(c, p, "Order", records.BatchCommand{Mode: "atomic", Action: "delete", Items: []records.VersionedID{{ID: a.ID, Version: a.Version}, {ID: b.ID, Version: b.Version}}})
+	if !errors.Is(err, records.ErrForbidden) {
+		t.Fatal(err)
+	}
+	if err := r.Delete(c, p, "Order", a.ID, a.Version); err != nil {
+		t.Fatal(err)
+	}
+	for obj, row := range map[string]records.Row{"Line": line, "Order": b} {
+		current, err := r.Get(c, p, obj, row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = r.PreviewLifecycle(c, p, obj, row.ID, "delete", current.Version); !errors.Is(err, records.ErrForbidden) {
+			t.Fatal(obj, err)
+		}
+		if err = r.Delete(c, p, obj, row.ID, current.Version); !errors.Is(err, records.ErrForbidden) {
+			t.Fatal(obj, err)
+		}
+	}
+	for obj, row := range map[string]records.Row{"Line": line, "Item": item, "Order": b} {
+		if _, err := r.Get(c, p, obj, row.ID); err != nil {
+			t.Fatal(obj, err)
+		}
+	}
+}
+
+func TestDeleteConditionCost(t *testing.T) {
+	r, pool, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Folder.json": {Data: []byte(`{"fields":{"parent":{"type":"relation"}},"relations":{"parent":{"targets":["Folder"]}}}`)},
+		"definition/objects/Item.json":   {Data: []byte(`{"settings":{"preventDeleteWhen":[{"field":"folder.parent.name","op":"eq","value":"protected"}]},"fields":{"folder":{"type":"relation"}},"relations":{"folder":{"targets":["Folder"],"cascadeDelete":true}}}`)},
+	})
+	reader, tr := costReader(t, r, pool)
+	type v = map[string]any
+	root := fCreate(t, r, p, "Folder", v{"name": "open"})
+	var one int64
+	for _, size := range []int{1, 10, 100} {
+		f := fCreate(t, r, p, "Folder", v{"name": "child", "parentId": root.ID})
+		for range size {
+			fCreate(t, r, p, "Item", v{"name": "item", "folderId": f.ID})
+		}
+		tr.n.Store(0)
+		start := time.Now()
+		preview, err := reader.PreviewLifecycle(t.Context(), p, "Folder", f.ID, "delete", f.Version)
+		if err != nil || preview.Total != size+1 {
+			t.Fatal(preview, err)
+		}
+		count := tr.n.Load()
+		t.Logf("%d children: %d SQL in %s", size, count, time.Since(start))
+		if size == 1 {
+			one = count
+		} else if count > one+2 {
+			t.Errorf("query count grew from %d to %d", one, count)
+		}
 	}
 }
