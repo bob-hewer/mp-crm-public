@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useContext } from 'react'
 import type { RecordRow } from '../records'
 import { Alert } from '../ui/feedback/Feedback'
-import { projectedRange, relatedRows } from './booking-model'
+import { projectedRange, relatedRows, type Allocation } from './booking-model'
 import { usePlanningLabels } from './planning-labels'
 import { PreferencesContext } from './preferences'
 import { quiet } from './runtime'
@@ -18,7 +18,9 @@ export function TimeWindow({ row }: { row: RecordRow }) {
     { dateStyle: 'medium', timeStyle: 'short', timeZone }).formatRange(range.start, range.end)}</span>
 }
 
-export function Slots({ booking, csrfToken, dark }: { csrfToken: string; dark: boolean; booking: RecordRow }) {
+export function Slots({ booking, csrfToken, dark, compare }: {
+  csrfToken: string; dark: boolean; booking: RecordRow; compare?: Allocation[]
+}) {
   const { t, problem } = usePlanningLabels(dark)
   const slots = useQuery({
     ...quiet, queryKey: ['crm', 'planning', 'slots', booking.id, booking.version],
@@ -26,11 +28,18 @@ export function Slots({ booking, csrfToken, dark }: { csrfToken: string; dark: b
   })
   const ids = slots.data?.flatMap(row => row.ruleStates?.resource?.visible !== false && row.relationAccess?.resource?.canOpen &&
     typeof row.values.resourceId === 'string' ? [row.values.resourceId] : []) ?? []
-  const resources = useSelectedResources(ids)
+  const previous = new Map(compare?.map(({ resource }) => [resource.id, resource.version]))
+  const resources = useSelectedResources([...new Set([...ids, ...previous.keys()])])
   const sections = useResourceSections(csrfToken, !!resources.data?.some(sectionIdOf))
   const titles = new Map(resources.data?.map(row => [row.id, resourceName(row, sections.data)]))
   if (slots.error) return <Alert dark={dark} tone="warning" title={problem(slots.error)} />
-  return <ul>{slots.data?.map(row => <li key={row.id} className="flex flex-wrap gap-x-2">
+  return <ul>{resources.data?.map(row => previous.has(row.id) && previous.get(row.id) !== row.version &&
+    <li key={row.id} className="flex flex-wrap gap-x-2 font-semibold">
+      <span>{titles.get(row.id)} · {t('version')} {previous.get(row.id)} → {row.version}</span>
+      {row.ruleStates?.capacity?.visible !== false && typeof row.values.capacity === 'number' &&
+        <span>{t('capacity')} · {row.values.capacity}</span>}
+    </li>)}
+    {slots.data?.map(row => <li key={row.id} className="flex flex-wrap gap-x-2">
     <span>{row.ruleStates?.resource?.visible === false ? t('resource') :
       (row.relationAccess?.resource?.canOpen && typeof row.values.resourceId === 'string' && titles.get(row.values.resourceId))
         || (typeof row.values.resourceName === 'string' ? row.values.resourceName : t('resource'))}</span>

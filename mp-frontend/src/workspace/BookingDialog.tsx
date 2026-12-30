@@ -73,6 +73,13 @@ export function BookingDialog(props: Props) {
   </FieldSet>
 }
 
+async function bookingSnapshot(bookingId: string, signal?: AbortSignal) {
+  const row = await getRecord('Booking', bookingId, {}, signal)
+  const task = row.ruleStates?.task?.visible !== false && row.relationAccess?.task?.canOpen && typeof row.values.taskId === 'string'
+    ? await getRecord('Task', row.values.taskId, {}, signal) : undefined
+  return { row, task }
+}
+
 function Existing(props: Props & { bookingId: string }) {
   const { bookingId, dark, close } = props
   const { t, problem, primary } = usePlanningLabels(dark)
@@ -80,12 +87,7 @@ function Existing(props: Props & { bookingId: string }) {
   const [confirm, setConfirm] = useState(false)
   const booking = useQuery({
     ...quiet, queryKey: ['crm', 'planning', 'booking', bookingId], refetchOnWindowFocus: false,
-    queryFn: async ({ signal }) => {
-      const row = await getRecord('Booking', bookingId, {}, signal)
-      const task = row.ruleStates?.task?.visible !== false && row.relationAccess?.task?.canOpen && typeof row.values.taskId === 'string'
-        ? await getRecord('Task', row.values.taskId, {}, signal) : undefined
-      return { row, task }
-    },
+    queryFn: ({ signal }) => bookingSnapshot(bookingId, signal),
   })
   const mismatch = props.task && booking.data && (booking.data.task?.id !== props.task.id || booking.data.row.ruleStates?.task?.visible === false)
   const data = mismatch ? undefined : booking.data
@@ -252,7 +254,7 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
   const free = checked && available.data.includes(0)
   const write = useBookingWrite(props)
   const comparison = useMutation({
-    mutationFn: (id: string) => getRecord('Booking', id),
+    mutationFn: (id: string) => bookingSnapshot(id),
   })
   const issue = calendarIssue(write.error)
   const stale = available.error instanceof RecordRequestError && available.error.code === 'record_version_conflict'
@@ -384,13 +386,19 @@ function Editor(props: Props & { existing?: ExistingBooking }) {
       {conflict && <ButtonControl label={t('refresh')} appearance={dialogSecondary(dark)} disabled={comparison.isPending} onClick={refresh} />}
       {comparison.data && <section className="grid gap-1 rounded-md border border-divider p-2">
         <h3 className="font-semibold">{t('currentBooking')}</h3>
-        {comparison.data.ruleStates?.name?.visible !== false && <p>{String(comparison.data.values.name ?? t('Booking'))}</p>}
-        <TimeWindow row={comparison.data} />
-        <Slots booking={comparison.data} csrfToken={csrfToken} dark={dark} />
+        {comparison.data.row.ruleStates?.name?.visible !== false && <p>{String(comparison.data.row.values.name ?? t('Booking'))}</p>}
+        <TimeWindow row={comparison.data.row} />
+        {comparison.data.task && <div className="grid gap-1">
+          <p>{t('task')} · {comparison.data.task.ruleStates?.name?.visible !== false && String(comparison.data.task.values.name ?? '')}
+            {' · '}{t('version')} {existing?.task?.id === comparison.data.task.id &&
+              existing.task.version !== comparison.data.task.version && existing.task.version + ' → '}{comparison.data.task.version}</p>
+          <TimeWindow row={comparison.data.task} />
+        </div>}
+        <Slots booking={comparison.data.row} csrfToken={csrfToken} dark={dark} compare={selected} />
       </section>}
       {existing && <p className="text-sm text-muted">{t('changeCheck')}</p>}
       {checked && !conflict && (!issue || free) && <Alert dark={dark} tone={free ? 'success' : 'warning'} title={t(free ? 'available' : 'noSlot')} />}
-      {checked && !free && range && !!available.data.length && <div role="group" aria-label={t('alternatives')} className="grid gap-2">
+      {checked && !conflict && !free && range && !!available.data.length && <div role="group" aria-label={t('alternatives')} className="grid gap-2">
         <p>{t('alternatives')}</p>
         <div className="flex flex-wrap gap-2">
           {available.data.map(offset => <ButtonControl key={offset} appearance={dialogSecondary(dark)}

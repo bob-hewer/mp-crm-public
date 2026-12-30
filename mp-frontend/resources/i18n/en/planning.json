@@ -161,6 +161,7 @@
   "bookingDetails": "Booking details",
   "busyResources": "The selected resources are busy.",
   "outsideHours": "This interval falls outside working hours.",
+  "version": "Version",
   "currentBooking": "Current booking",
   "confirmRelease": "Release this booking for all its resources?",
   "releaseTask": "This also removes the schedule from an active task.",

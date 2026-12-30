@@ -376,25 +376,44 @@ test('resource calendar reloads the full booking, preserves the performer and ed
 test('timeline offers the next available time and keeps the draft to compare a later conflict', async ({ page }) => {
   const start = await page.evaluate(() => new Date().setHours(10, 0, 0, 0))
   const dates = { start: new Date(start).toISOString(), end: new Date(start + 3600000).toISOString() }
-  const next = { start: dates.end, end: new Date(start + 7200000).toISOString() }
+  const after = (minutes: number) => new Date(start + minutes * 60000).toISOString()
+  const next = { start: after(90), end: after(150) }
+  const room = 'ce9100b6-47f4-4d37-b6ee-000000000010'
+  const roomSlot = 'ce9100b6-47f4-4d37-b6ee-000000000011'
+  const window = { start: after(15), end: after(45) }
+  const later = { start: after(105), end: after(135) }
   let version = 1
   const occupancy = { id: slot, version, values: { name: 'Session', bookingId: booking, resourceId: resource, quantity: 1, ...dates },
     relationAccess: { booking: { canOpen: true }, resource: { canOpen: true } } }
+  const part = { ...occupancy, id: roomSlot, values: { ...occupancy.values, ...window, resourceId: room, quantity: 2 } }
+  await page.route('**/api/web/records/TaskBoard/query', route => route.fulfill({ json: resources([resource, room]) }))
+  await page.route('**/api/web/records/Task/' + task, route => route.fulfill({ json: { ...requestTask, version,
+    values: { ...requestTask.values, name: version === 1 ? 'Setup' : 'New task title' } } }))
+  await page.route('**/api/web/records/PlanningResource/' + room + '*', route => route.fulfill({ json: { id: room, version,
+    values: { name: version === 1 ? 'Studio' : 'New room name', capacity: 4, kind: 'place' } } }))
   await page.route('**/api/web/records/Booking/' + booking, route => route.fulfill({ json: { id: booking, version,
-    bookingActions: ['update'], values: { name: version === 1 ? 'Session' : 'Current session', taskId: null, performerId: null, ...dates } } }))
-  await page.route('**/api/web/records/Occupancy/query', route => route.fulfill({ json: { items: [occupancy] } }))
+    relationAccess: { task: { canOpen: true } }, bookingActions: ['update'], values: { name: version === 1 ? 'Session' : 'Current session', taskId: task, performerId: null, ...dates } } }))
+  await page.route('**/api/web/records/Occupancy/query', route => route.fulfill({ json: { items: [occupancy, part] } }))
   let changes = 0
   await page.route('**/api/web/planning/**', route => {
     const request = route.request()
     if (request.url().endsWith('/calendar')) return route.fulfill({ json: { items: [occupancy] } })
     if (request.url().endsWith('/availability')) {
+      if (request.postDataJSON().start === window.start) {
+        expect(request.postDataJSON()).toMatchObject({ bookingId: booking, bookingVersion: 1,
+          requirements: [{ resourceId: room, quantity: 2 }], durationSeconds: 1800 })
+        return route.fulfill({ json: [later] })
+      }
       expect(request.postDataJSON()).toMatchObject({ bookingId: booking, bookingVersion: 1,
         requirements: [{ resourceId: resource, quantity: 1 }], durationSeconds: 3600 })
-      return route.fulfill({ json: [next] })
+      return route.fulfill({ json: [{ start: dates.end, end: after(180) }] })
     }
     expect(request.url()).toContain('/change')
     expect(request.postDataJSON()).toMatchObject({ id: booking, version: 1, name: 'Draft session',
-      ...changes ? next : dates, allocations: [{ resourceId: resource, resourceVersion: 3, quantity: 1 }] })
+      ...changes ? next : dates, taskId: task, taskVersion: 1, allocations: [
+        { resourceId: resource, resourceVersion: 3, quantity: 1 },
+        { resourceId: room, resourceVersion: 1, quantity: 2, window: changes ? later : window },
+      ] })
     if (++changes === 1) return route.fulfill({ status: 409, json: { error: 'booking_busy' } })
     version++
     return route.fulfill({ status: 409, json: { error: 'record_version_conflict' } })
@@ -426,6 +445,10 @@ test('timeline offers the next available time and keeps the draft to compare a l
   await save.click()
   await dialog.getByRole('button', { name: 'Refresh' }).click()
   await expect(dialog).toContainText('Current session')
+  await expect(dialog).toContainText('New task title')
+  await expect(dialog).toContainText('New room name')
+  await expect(dialog).toContainText('Version 1 → 2')
+  await expect(dialog).toContainText('Capacity · 4')
   await expect(name).toHaveValue('Draft session')
   await expect(save).toBeDisabled()
   expect(changes).toBe(2)
