@@ -14,6 +14,9 @@ const properties = z.record(z.string(), z.unknown())
 // reasons as apply. Catalog labels are optional for building selectors.
 const bundle = exported.loose().extend({
   catalogs: z.unknown().optional(),
+  roles: z.record(z.guid(), z.object({
+    name: z.string(), key: z.string(), permissions: z.record(z.string(), z.unknown()),
+  })).default({}),
   objects: z.record(objectKey, properties),
   records: z.strictObject({ object: objectKey, id, values: properties }).array().max(selectionLimit),
 })
@@ -24,7 +27,7 @@ export function parsePackage(source: string) {
   const data = bundle.parse(JSON.parse(source))
   const objects = Object.keys(data.objects)
   const records = data.records.map(row => row.id)
-  if (objects.length > selectionLimit || !objects.length && !records.length ||
+  if (objects.length > selectionLimit || !objects.length && !records.length && !Object.keys(data.roles).length ||
     new Set(records).size !== records.length) throw new InvalidPackage()
 
   const titles = new Map(objects.map(key => {
@@ -38,7 +41,7 @@ export function parsePackage(source: string) {
   const owners = Object.fromEntries(data.records.map(row => [row.id, row.object]))
   const lists = exported.shape.catalogs.safeParse(data.catalogs)
   const catalogs = Object.fromEntries(catalogLabels(lists.data ?? {}))
-  return { source: source.trim(), objects, records, labels, owners, catalogs }
+  return { source: source.trim(), objects, records, labels, owners, catalogs, roles: data.roles }
 }
 
 export type Package = ReturnType<typeof parsePackage>
@@ -48,6 +51,7 @@ const match = z.object({
 export const review = z.object({
   revision: z.string().regex(/^[0-9a-f]{64}$/), digest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   objects: objectKey.array(), catalogs: z.guid().array().optional(), records: z.int().nonnegative().max(selectionLimit),
+  settings: z.string().array().optional(),
   creationChanges: z.array(z.object({ object: objectKey, field: z.string(), targets: objectKey.array() })).optional(),
   dependencies: z.record(objectKey, objectKey.array()), external: z.record(id, objectKey),
   matches: z.record(id, match.array()),
@@ -56,7 +60,11 @@ export const review = z.object({
 
 export type Review = z.infer<typeof review>
 export type Decisions = Record<string, string>
+export type RoleScope = { permissions?: string[]; fields?: Record<string, string[]> }
+export type RolePlan = Record<string, ({ action: 'create'; name: string; key: string } |
+  { action: 'merge'; target: string }) & RoleScope | { action: 'skip' }>
 export type Selection = {
+  roles?: RolePlan
   objects: string[]; records: string[]; keepExisting: string[]; decisions: Decisions; replacements: Record<string, string>
 }
 

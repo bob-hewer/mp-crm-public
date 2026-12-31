@@ -278,7 +278,7 @@ test('transfer package keeps exact values, matches existing records and maps ext
     const body = request.postDataJSON()
     expect(request.headers()['x-csrf-token']).toBe('fixture-session-csrf')
     if (request.url().endsWith('/export')) {
-      expect(body).toEqual({ objects: [], records: { Deal: [id, second] } })
+      expect(body).toEqual({ mode: 'selective', objects: [], records: { Deal: [id, second] } })
       return route.fulfill({ body: pack, contentType: 'application/json' })
     }
     expect(request.postData()).toContain(pack)
