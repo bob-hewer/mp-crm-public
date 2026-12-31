@@ -132,9 +132,9 @@ A changed preference belongs to its user. Layouts and saved views (including def
 
 For a role with the same technical key in both installations, **Keep** retains the destination UUID and its permissions. Only memberships with surviving identities can remain. No login or label matching grants membership. If the original author of a retained role is absent, its mandatory audit reference points to the system user while historical events retain the original actor UUID.
 
-Queued task timers and workflow steps retain their original due date, identity, actor and credential. The destination drops host queue assignments. Workers still check the generation, current workflow state and live permissions. Preview rejects a missing reminder, repeat or pending step and duplicate tickets. A restored timer becomes visible only on commit.
+Queued task timers and workflow steps retain their original due date, identity, actor and credential. The destination drops host queue assignments. Workers still check the generation, current workflow state and live permissions. Preview rejects a missing reminder, repeat or pending step and duplicate tickets. For a mixed task restore the scheduling fields must match the chosen timer state. Otherwise preview returns `system_schedule` and the administrator can choose the whole task from one installation. A restored timer becomes visible only on commit.
 
-The encrypted snapshot includes reserved names and archived result columns from prior type changes. The destination only accepts archive columns on locally projected object tables and checks names, storage kinds and retired members against the schema rules before planning a replacement. Earlier packages without schema history remain readable when their rows fit the projected model.
+The encrypted snapshot includes reserved names and archived result columns from prior type changes. Keeping an object retains its reservations and archive columns. File bindings on inactive objects and fields remain verifiable until the owner is purged. The destination only accepts archive columns on locally projected object tables and checks names, storage kinds and retired members against the schema rules before planning a replacement. Earlier packages without schema history remain readable when their rows fit the projected model.
 
 ### Operation history
 

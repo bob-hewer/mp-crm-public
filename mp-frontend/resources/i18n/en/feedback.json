@@ -208,6 +208,7 @@
   "system_secret": "A protected setting is unavailable. Check the installation keys and the protected data.",
   "system_dependency": "Required data or links could not be restored. Check your choices and all dependencies.",
   "empty_messages": "This installation has no translation overrides. Select other data to export.",
+  "system_schedule": "The selected task dates or assignment do not match its timers. Choose the task and its schedule from the same installation.",
   "system_timer": "A task reminder, recurrence or workflow step could not be restored. Check the source jobs and export a new package.",
   "system_busy": "Wait for running jobs to finish and try again.",
   "system_size": "The encrypted package must fit within 300 MiB and the expanded snapshot within 512 MiB.",

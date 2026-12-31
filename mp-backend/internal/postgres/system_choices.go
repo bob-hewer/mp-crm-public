@@ -218,6 +218,19 @@ func (data *systemSnapshot) chooseRows(active *metadata.Catalog, local systemSna
 					updated[col] = val
 				}
 			}
+			if key == "Task" {
+				// A reminder, recurrence and digest belong to the task state
+				// that was calculated from this exact set of schedule inputs.
+				schedule := source[id]
+				if choices.Keep(systemRecordPath(key, id) + "/settings/schedule") {
+					schedule = existing[id]
+				}
+				for col, field := range columns {
+					if slices.Contains(taskScheduleFields, field) && !bytes.Equal(updated[col], schedule[col]) {
+						return systemError("schedule")
+					}
+				}
+			}
 			changed[i] = updated
 		}
 		if data.Tables[name] != nil || choices.Keep("/objects/"+key) {
@@ -294,9 +307,22 @@ func (s *systemSnapshot) alignModel(c *metadata.Catalog, local systemSnapshot, c
 	if s.Archives == nil {
 		s.Archives = map[string]map[string]string{}
 	}
+	for object := range s.Archives {
+		if choices.Keep(archiveChoice(object).path()) {
+			delete(s.Archives, object)
+		}
+	}
 	for object, columns := range local.Archives {
-		if choices.Keep("/objects/" + object) {
+		if choices.Keep(archiveChoice(object).path()) {
 			s.Archives[object] = columns
+		}
+	}
+	s.Retired = slices.DeleteFunc(slices.Clone(s.Retired), func(target metadata.PurgeTarget) bool {
+		return choices.Keep(retiredChoice(target).Path)
+	})
+	for _, target := range local.Retired {
+		if choices.Keep(retiredChoice(target).Path) {
+			s.Retired = append(s.Retired, target)
 		}
 	}
 	if err := s.includeHistory(&model); err != nil {

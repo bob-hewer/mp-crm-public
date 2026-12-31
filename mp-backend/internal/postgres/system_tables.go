@@ -369,6 +369,9 @@ func validateSystem(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 // A freshly registered destination has two protected seed records and the
 // bootstrap administrator. The latter is replaced at first deployment.
 func (s systemSnapshot) initialInstallation() bool {
+	if len(s.Archives) != 0 || len(s.Retired) != 0 {
+		return false
+	}
 	for _, row := range s.Tables[preferenceStore] {
 		if row.text("user_id") != "" || string(row["settings"]) != "{}" {
 			return false

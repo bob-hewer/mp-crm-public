@@ -180,10 +180,12 @@ func (data systemSnapshot) matchSystemFiles(c *metadata.Catalog, uploads map[str
 		used[id] = true
 		return true
 	}
-	for object := range c.RecordObjects() {
-		fields, _ := c.RecordFields(object)
-		for _, field := range fields {
-			_, kind, _ := c.RecordField(object, field)
+	// The archive hides fields from record editors but retains their stored
+	// values and uploads. Validate claims against the physical definitions.
+	definitions := c.Definitions()
+	for object, definition := range definitions.Objects {
+		for field, descriptor := range definition.Fields {
+			kind := definitions.FieldTypes[descriptor.Type]
 			if kind.Component != "attachments" && kind.Component != "image" {
 				continue
 			}

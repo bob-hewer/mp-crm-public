@@ -284,6 +284,39 @@ func TestSystemTransferAttachments(t *testing.T) {
 	}
 }
 
+func TestSystemTransferArchivedFile(t *testing.T) {
+	type obj = map[string]any
+	source, target := newRecordTestServer(t), newRecordTestServer(t)
+	web := systemFileClient(t, source)
+	publish := func(server recordTestServer, archived bool) {
+		web.call("POST", "/api/web/admin/metadata", obj{"revision": server.store.Snapshot().Digest(), "objects": obj{"Evidence": obj{"fields": obj{"files": obj{"type": "attachments", "settings": obj{"archived": archived}}}}}}, 200, nil)
+	}
+	publish(source, false)
+	var file storage.Attachment
+	if err := json.Unmarshal(transferSystemFile(t, web, "POST", "?object=Evidence&name=sample.txt&field=files", "archived copy", 201), &file); err != nil {
+		t.Fatal(err)
+	}
+	web.call("POST", web.recordsPath("Evidence"), obj{"values": obj{"name": "Evidence", "files": []string{file.ID}}}, 201, nil)
+	publish(source, true)
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	web = systemFileClient(t, target)
+	body := obj{"package": pack, "password": password}
+	var review transfer.NativeReview
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	body["digest"] = review.Digest
+	web.call("POST", systemRoute+"apply", body, 200, nil)
+	web = loginAfterTransfer(t, web, source.credentials)
+	if err := target.store.LoadAccepted(target.ctx); err != nil {
+		t.Fatal(err)
+	}
+	publish(target, false)
+	if string(transferSystemFile(t, web, "GET", "/"+file.ID, "", 200)) != "archived copy" {
+		t.Fatal("lost archived file")
+	}
+}
+
 func TestSystemTransferWebhooks(t *testing.T) {
 	type obj = map[string]any
 	source, target := newRecordTestServer(t), newRecordTestServer(t)
@@ -608,6 +641,48 @@ func TestSystemTransferSchemaHistory(t *testing.T) {
 	restored.call("POST", manager, obj{"revision": target.store.Snapshot().Digest(), "objects": obj{"Offer": obj{"fields": fields}}}, 400, nil)
 }
 
+func TestSystemTransferRetainsLocalReservation(t *testing.T) {
+	type obj = map[string]any
+	srv := newRecordTestServer(t)
+	web := srv.web
+	const manager = "/api/web/admin/metadata"
+	fields := obj{"qty": obj{"type": "integer"}}
+	publish := func(status int) {
+		web.call("POST", manager, obj{"revision": srv.store.Snapshot().Digest(), "objects": obj{"Offer": obj{"fields": fields}}}, status, nil)
+	}
+	publish(200)
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	fields["previous"] = obj{"type": "integer"}
+	publish(200)
+	fields["previous"] = obj{"type": "integer", "settings": obj{"archived": true}}
+	publish(200)
+	if _, err := srv.store.Purge(srv.ctx, srv.store.Snapshot().Digest(), metadata.PurgeTarget{Object: "Offer", Field: "previous"}, true); err != nil {
+		t.Fatal(err)
+	}
+	body := obj{"package": pack, "password": password}
+	var review transfer.NativeReview
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	if !slices.Contains(review.Losses.Fields, "Offer.previous") {
+		t.Fatal("missing reservation warning", review.Losses)
+	}
+	body["choices"] = obj{"/objects/Offer": "keep"}
+	review = transfer.NativeReview{}
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	if len(review.Losses.Fields) != 0 {
+		t.Fatal(review.Losses)
+	}
+	body["digest"] = review.Digest
+	web.call("POST", systemRoute+"apply", body, 200, nil)
+	web = loginAfterTransfer(t, web, srv.credentials)
+	if err := srv.store.LoadAccepted(srv.ctx); err != nil {
+		t.Fatal(err)
+	}
+	fields["previous"] = obj{"type": "integer"}
+	publish(400)
+}
+
 func TestSystemTransferDifferentRoleIdentities(t *testing.T) {
 	type obj = map[string]any
 	source, target := newRecordTestServer(t), newRecordTestServer(t)
@@ -677,5 +752,37 @@ func TestSystemTransferTimers(t *testing.T) {
 		client.call("POST", systemRoute+"apply", body, 200, nil)
 		check(target)
 		client = loginAfterTransfer(t, client, source.credentials)
+	}
+}
+
+func TestSystemTransferRejectsMixedSchedule(t *testing.T) {
+	type obj = map[string]any
+	srv := newRecordTestServer(t)
+	web := srv.web
+	var user struct{ SubjectID string }
+	web.call("GET", "/api/web/iam/session", nil, 200, &user)
+	start := time.Now().UTC().Truncate(time.Second).Add(48 * time.Hour)
+	var task records.Row
+	web.call("POST", web.recordsPath("Task"), obj{"values": obj{"name": "Reminder", "start": start, "assigneeId": user.SubjectID, "reminderMinutes": 5}}, 201, &task)
+	password := rand.Text()
+	var pack json.RawMessage
+	web.call("POST", systemRoute+"export", obj{"mode": "full", "password": password}, 200, &pack)
+	later := start.Add(3 * time.Hour)
+	web.call("PATCH", web.recordsPath("Task")+"/"+task.ID, obj{"version": task.Version, "values": obj{"start": later}}, 200, nil)
+	root := "/objects/Task/records/" + task.ID
+	body := obj{"package": pack, "password": password, "choices": obj{root + "/fields/start": "keep"}}
+	var failure struct{ Issues []records.FieldError }
+	web.call("POST", systemRoute+"preview", body, 400, &failure)
+	if len(failure.Issues) != 1 || failure.Issues[0].Code != "system_schedule" {
+		t.Fatal(failure)
+	}
+	body["choices"] = obj{root: "keep"}
+	var review transfer.NativeReview
+	web.call("POST", systemRoute+"preview", body, 200, &review)
+	body["digest"] = review.Digest
+	web.call("POST", systemRoute+"apply", body, 200, nil)
+	var due time.Time
+	if err := srv.pool.QueryRow(srv.ctx, "SELECT reminder_at FROM mpcrm_records.task_state WHERE id=$1", task.ID).Scan(&due); err != nil || !due.Equal(later.Add(-5*time.Minute)) {
+		t.Fatal(due, err)
 	}
 }
