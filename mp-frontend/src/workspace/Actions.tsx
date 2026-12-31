@@ -18,7 +18,7 @@ import { quiet, type Screen, useLabels, useSubject } from './runtime'
 import { actionScopes, buttonSchema, kinds, parameters, taskSchema, workflowKey as name } from './workflow-model'
 import { parameterTitle } from './workflow-labels'
 import { actionIcon, LaunchButton } from './WorkflowButton'
-import { LaunchFormula, WorkflowInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
+import { LaunchFormula, WorkflowInput, compatibleInput, projectInput, readWorkflowValue, type WorkflowValue } from './WorkflowInput'
 import { useInputLabels } from './input-labels'
 import { WorkflowTargets } from './WorkflowTargets'
 
@@ -485,18 +485,15 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
             return
           }
           if (JSON.stringify(next.parameters) !== JSON.stringify(action.parameters)) {
-            const keep = (name: string) => {
-              const before = action.parameters?.[name]
-              const after = next.parameters?.[name]
-              return before && after && before.kind === after.kind && before.component === after.component &&
-                before.target === after.target && JSON.stringify(before.columns) === JSON.stringify(after.columns)
+            const previous = action.parameters ?? {}
+            const current = next.parameters ?? {}
+            const retained: Record<string, WorkflowValue> = {}
+            for (const [name, value] of Object.entries(draft)) {
+              const projected = projectInput(previous[name], current[name], value)
+              if (projected !== undefined) retained[name] = projected
             }
-            setDraft(Object.fromEntries(Object.entries(draft).filter(([name, value]) => {
-              const options = next.parameters?.[name]?.options
-              return keep(name) && (!options?.length || (Array.isArray(value) ? value : [value])
-                .every(item => typeof item === 'string' && options.includes(item)))
-            })))
-            setFormulas(Object.fromEntries(Object.entries(formulas).filter(([name]) => keep(name))))
+            setDraft(retained)
+            setFormulas(Object.fromEntries(Object.entries(formulas).filter(([name]) => compatibleInput(previous[name], current[name]))))
             inform(true)
             replace(next)
             setIssues({})
@@ -566,7 +563,8 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
               const issue = Object.hasOwn(issues, name) ? issues[name] : undefined
               if (action && formulas[name]?.active) return <LaunchFormula key={name} dark={dark} label={label}
                 disabled={pending} issue={issue} scope={action.scope} value={formulas[name].source} change={formula} />
-              const entry = <WorkflowInput key={name} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
+              // Collection editors initialize local rows from the projected draft on publication.
+              const entry = <WorkflowInput key={name + ':' + action?.version} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
                 taskTypeBoard={task?.taskMove && ['taskTypeId', 'listId', 'stageId'].includes(task.taskMove.field)
                   ? task.taskMove.boardId ?? null : undefined}
                 bookingBoard={task?.taskMove?.field === 'resourceId' ? task.taskMove.boardId ?? null : undefined}

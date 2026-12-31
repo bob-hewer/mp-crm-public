@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import { runSchema, WorkflowDialog } from './Actions'
+import { projectInput } from './WorkflowInput'
 import { CardActionWidget } from './CardActionWidget'
 
 const id = '439d64f1-2432-4453-a3ba-911d5c9ca0cc'
@@ -333,4 +334,52 @@ it('offers the current form when a direct record command starts requiring input'
   await userEvent.click(await screen.findByRole('button', { name: 'Make offer' }))
   expect(await screen.findByLabelText('Quantity')).toBeEnabled()
   expect(screen.getByText(/The action form changed/)).toBeVisible()
+})
+
+it('keeps compatible cells visible and resubmits only current columns after publication', async () => {
+  const qty = { kind: 'integer', required: true }
+  const previous = { ...action, scope: 'record' as const, parameters: {
+    lines: { kind: 'json[]', columns: { qty, note: { kind: 'text' } } },
+  } }
+  const current = { ...previous, version: 4, parameters: {
+    lines: { kind: 'json[]', columns: { qty: { ...qty, label: 'Units' }, price: { kind: 'decimal' } } },
+  } }
+  const previews: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/web/actions') return Response.json({ items: [current] })
+    if (!url.endsWith('/preview')) throw new Error(url)
+    previews.push(JSON.parse(String(init.body)))
+    return previews.length === 1 ? Response.json({ error: 'invalid_workflow' }, { status: 400 }) : Response.json({ version: 4 })
+  })
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
+    <WorkflowDialog dark={false} csrfToken="csrf" id={id} picked={{ title: action.label, action: previous }} close={vi.fn()} />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.type(screen.getByRole('textbox', { name: /Qty/ }), '24')
+  await userEvent.type(screen.getAllByRole('textbox', { name: /Note/ })[0], 'old')
+  await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
+  await screen.findByText(/The action form changed/)
+  expect(screen.getAllByRole('textbox', { name: /Units/ })[0]).toHaveValue('24')
+  await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
+  await screen.findByRole('button', { name: 'Run process' })
+  expect(previews).toEqual([
+    { id, values: { lines: [{ qty: 24, note: 'old' }] } },
+    { id, values: { lines: [{ qty: 24 }] } },
+  ])
+})
+
+it('retains allowed selections in order without turning removed values into explicit empty lists', () => {
+  const before = { kind: 'text[]', options: ['red', 'green', 'blue'] }
+  const after = { kind: 'text[]', options: ['blue', 'red'] }
+  expect(projectInput(before, after, ['red', 'green', 'blue'])).toEqual(['red', 'blue'])
+  expect(projectInput(before, after, ['green'])).toBeUndefined()
+  expect(projectInput(before, after, [])).toEqual([])
+})
+
+it('discards incompatible cells without reordering rows or submitting empty records', () => {
+  const qty = { kind: 'integer' }
+  const before = { kind: 'json[]', columns: { qty, color: { kind: 'text' }, note: { kind: 'text' } } }
+  const after = { kind: 'json[]', columns: { qty, color: { kind: 'text', options: ['blue'] }, note: { kind: 'integer' } } }
+  expect(projectInput(before, after, { rows: [
+    { qty: '3', color: 'red', note: 'old' }, { color: 'red' }, { qty: '2', color: 'blue' },
+  ] })).toEqual({ rows: [{ qty: '3' }, { qty: '2', color: 'blue' }] })
 })
