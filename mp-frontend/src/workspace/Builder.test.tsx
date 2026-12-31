@@ -3051,7 +3051,7 @@ it('reopens a deletion condition and removes it without changing other object se
     } })
     return Response.json({ revision: candidate })
   }, 'Order')
-  expect(await screen.findByText('Prevent deletion when')).toBeVisible()
+  expect(await screen.findByText('Deletion prohibited if')).toBeVisible()
   const condition = await screen.findByText('Customer · Empty')
   const group = within(condition.closest('section')!)
   fireEvent.click(group.getByRole('button', { name: /Remove/ }))
