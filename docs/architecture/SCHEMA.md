@@ -11,7 +11,7 @@ PostgreSQL holds the accepted record model and its physical bindings. The [proje
 | `mpcrm_data.obj_…` | Typed object rows keyed by the record UUID. These include scalar attributes, single references, stored computations and audit columns. |
 | `mpcrm_data.rel_…` | Physical collection edges. A reverse endpoint can instead read a foreign key or an existing edge in the opposite direction. |
 | `mpcrm_records.lifecycle` | Optimistic version, deletion time and the recorded cascade relationship for records managed by the lifecycle service. |
-| `mpcrm_metadata.accepted_sources` | Current installation source snapshot bound to the committed digest, used for [recovery](GO_METADATA.md#file-versions-and-manual-recovery). |
+| `mpcrm_metadata.catalog_revision` | Current [catalog generation, digest and fingerprints](GO_METADATA.md#postgresql-catalog-and-upgrade) for the typed graph and both layers. |
 
 The [physical storage contract](GO_METADATA.md#physical-storage-and-publication) specifies the attribute types, polymorphic references, collection representation, audit constraints and supporting indexes. The mapping handles identifier length and collisions. A consumer must resolve a logical field through the catalog instead of deriving its column name from a label.
 
@@ -29,9 +29,9 @@ A duplicate suggestion and a uniqueness constraint have different effects. Only 
 
 `mpcrm migrate status` checks whether the installation needs work. `mpcrm migrate` explicitly creates a fresh schema or applies supported changes. Startup and resume verify the accepted state and activate its catalog. See the [operator guide](../../mp-backend/README.md) for running these commands.
 
-1. The [publication service](../../mp-backend/internal/core/metadata/publication/service.go) compares the installation marker, pending source journal, observed definitions, accepted sources and role initialization state. An existing marker with a missing database blocks a new installation.
+1. The [publication service](../../mp-backend/internal/core/metadata/publication/service.go) compares the installation marker, catalog generation, distribution fingerprint and role initialization state. An existing marker with a missing database blocks a new installation.
 2. The [read-only verifier](../../mp-backend/internal/migrations/verify.go) takes the publication lock and verifies the stored definition against its digest. It checks the accepted model against PostgreSQL, including columns prepared by a running [schema plan](GO_SCHEMA_PLANS.md). A healthy preparation can remain in progress while the accepted revision serves requests.
 3. [Private store checks](../../mp-backend/internal/postgres/catalog_verify.go) verify the System user, registration seal, installed repository identities, lifecycle and trash consistency, General role, policy references and generated-value storage. The installation also checks the independent service stores required by the daemon.
-4. Supported pending changes can require a migration. Missing or replaced accepted storage, an incompatible definition or an unavailable database can prevent verification. Inspection never creates tables or finishes a source journal. Diagnose the reported failure before retrying.
+4. Supported pending changes can require a migration. Missing or replaced accepted storage, an incompatible definition or an unavailable database can prevent verification. Inspection never creates tables or finishes a migration. Diagnose the reported failure before retrying.
 
 [Catalog tests](../../mp-backend/internal/postgres/catalog_test.go) exercise a first installation, loading through a read-only connection, explicit publication and failure after loss of accepted storage. [Plan tests](../../mp-backend/internal/postgres/schema_plan_test.go) exercise restart during preparation.

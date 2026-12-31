@@ -18,7 +18,7 @@ The installation seeds a permanent Role named General. Its [factory template](..
 
 ### Role templates, creation and migration
 
-Factory metadata and installation metadata have separate roots. The factory `acl/roles/general.json` ships with the binary. The same relative path under `custom/metadata/` holds the installed role and migration baseline. The database Role record supplies its identity and memberships. The files under `acl/objects/`, `acl/admin/` and `acl/files/` supply the permissions used by requests. Reading records does not require loading a role template.
+The factory role template and the installation baseline belong to distinct layers of the [PostgreSQL catalog](GO_METADATA.md#postgresql-catalog-and-upgrade). The database Role record supplies the identity and memberships. The publisher resolves object, administrative and file permissions against that identity. Requests use the published grants.
 
 | Event | Result |
 | --- | --- |
@@ -30,9 +30,9 @@ Factory metadata and installation metadata have separate roots. The factory `acl
 | Edit a custom role | A human administrator uses `GET` and `PUT /api/web/admin/acl/roles/{key}` with the publication revision. The editor publishes module access, resource settings and the selected role’s object grants together. |
 | Inspect a role | A human reader with `roles.read` uses `GET /api/web/admin/acl/roles/{key}`. The [repository](../../mp-backend/internal/postgres/object_acl.go) checks the Role row and its key against the same snapshot as the grant. The response includes the role definition, revision, `roleId` and `policies` with only the selected role’s grants on visible objects. The full object policy and all writes require an administrator. |
 | Transfer or restore an object | Publish General's current object grants in the same transaction as the object, including during [whole-system migration](GO_LEGACY_IMPORT.md#administrative-permissions). Keep the applicable ownership bindings and custom roles. |
-| Upgrade or reapply metadata | Replace General’s object settings and all its object grants from the shipped template. This includes task and archived objects, empty blocks and previous field or attribute restrictions. Other roles and all memberships retain their settings. |
+| Migrate an installation | Replace General’s object settings and all its object grants from the shipped template. This includes task and archived objects, empty blocks and previous field or attribute restrictions. Other roles and all memberships retain their settings. |
 
-The [publisher](../../mp-backend/internal/core/metadata/publication/role_creation.go) uses the factory role as the sole source for [General’s object grants](../../mp-backend/internal/core/metadata/acl_general.go). The [factory generator](../../mp-backend/tools/generalacl/main.go) refreshes the packaged copies without changing an object's ownership fields. Run `go run ./tools/generalacl -check` in `mp-backend` to verify them. A saved `$factoryBase` still tracks the baseline for independent administrative and file permissions. It is reserved for the publisher. Startup reports a required migration if any object lacks the current General entry, even if the baseline already matches. Reapplying the same content leaves file revisions unchanged.
+The [publisher](../../mp-backend/internal/core/metadata/publication/role_creation.go) uses the factory role as the sole source for [General’s object grants](../../mp-backend/internal/core/metadata/acl_general.go). The [factory generator](../../mp-backend/tools/generalacl/main.go) refreshes the packaged copies without changing an object's ownership fields. Run `go run ./tools/generalacl -check` in `mp-backend` to verify them. A saved `$factoryBase` still tracks the baseline for independent administrative and file permissions. It is reserved for the publisher. Startup reports a required migration if any object lacks the current General entry, even if the baseline already matches. Publishing the same content leaves definition revisions unchanged.
 
 Ordinary record creation commits the new Role record and its pending initialization together. An uninitialized role grants no membership rights. A successful creation response requires publication of the role's ACL. After a lost response, retry with the same idempotency key or draft revision to finish interrupted initialization. If the application restarts with a pending role, the [catalog check](GO_METADATA.md#physical-storage-and-publication) reports a required migration. `mpcrm migrate` finishes initialization before service resumes.
 
@@ -80,7 +80,7 @@ A user with no groups can create and read a record with `create: group` and `rea
 
 ### Field and attribute access
 
-A field inherits the access granted on the row for that action. Its attributes inherit the field's access. Adding a field or attribute writes nothing to the ACL file. An explicit `fieldAccess` or `attributeAccess` entry accepts one of the following levels.
+A field inherits the access granted on the row for that action. Its attributes inherit the field's access. Adding a field or attribute leaves the policy unchanged. An explicit `fieldAccess` or `attributeAccess` entry accepts one of the following levels.
 
 | Level | Effect within a matching grant |
 | --- | --- |
@@ -149,9 +149,9 @@ For example, suppose an existing Invoice policy already binds a single User rela
 
 To revoke all custom roles, return only General’s grants with the current `revision`. An effective policy change issues a new metadata publication and invalidates earlier replay authorizations. Sending an equivalent policy preserves the digest. On upgrade, existing accounts and keys keep their identities. An administrator must assign roles and configure grants before ordinary records become accessible to new users.
 
-When the accepted source files, embedded factory and role identities are unchanged, the editor recompiles only the edited object's policy. It compares the source bytes again before the journal can be committed. A change to another input requires the full catalog check. PostgreSQL locks the publication and verifies the accepted schema, administrator and role references even for an equivalent policy. For a single policy change it can retain the physical schema and stored calculations. Pending schema work and storage upgrades still go through the full transition. The new source receipt, effective digest and replay authorization revision commit together.
+PostgreSQL locks the publication and verifies the accepted schema, administrator and role references even for an equivalent policy. For a single policy change it can retain the physical schema and stored calculations. Pending schema work and storage upgrades still go through the full transition. The new grants, effective digest and replay authorization revision commit together.
 
-The [shipped object ACLs](../../mp-backend/resources/metadata/acl/objects) and the installation's `custom/metadata/acl/objects/<Object>.json` identify each role by key. In object ACL format 2, each named block is the complete set of grants for that role. Removing a custom role's last permission leaves an empty block. The publisher upgrades older sparse blocks and UUID-keyed removals using the custom roles' effective permissions. If a required object ACL disappears, publication restores its accepted source and refreshes General. Removing an administration or file-storage override resets that resource to its shipped policy and regenerates the role entries. To revoke access on an object, save the intended policy.
+The [shipped object ACLs](../../mp-backend/resources/metadata/acl/objects) and installation overrides identify roles by key. The publisher binds them to UUIDs. In object ACL format 2, each named block is the complete set of grants for that role. Removing a custom role's last permission leaves an empty block. The publisher upgrades older sparse blocks and UUID-keyed removals using the custom roles' effective permissions. Removing an administration or file-storage override resets that resource to its shipped policy.
 
 In the following legacy object ACL, publication replaces the empty `general` block with the current template. The `sales` role keeps its access to orders. It can read `margin` only on its own rows and cannot read `internalNote`. Other fields inherit the read grant.
 
@@ -172,7 +172,7 @@ In the following legacy object ACL, publication replaces the empty `general` blo
 
 Omitting a field exception from the role's complete grant restores inheritance from the object action. The web policy still uses UUIDs and the full `grants` array. The persisted role blocks use stable keys.
 
-During [migration](GO_CLI.md#migration-and-maintenance), the publisher reconciles pending policy writes with their database receipts. The publication lock protects the comparison between each source and its staged policy. Conflicting definitions stop publication. Preserve the affected files, resolve the reported discrepancy and retry the migration. Keep the custom files, database and installation state in one [backup set](../OPERATIONS.md#backup-and-recovery).
+[Migration](GO_METADATA.md#postgresql-catalog-and-upgrade) resolves legacy pending policy writes before importing the accepted definitions. Conflicting definitions stop publication. Preserve the affected files, resolve the reported discrepancy and retry the migration.
 
 The [record repository](../../mp-backend/internal/postgres/object_acl.go) resolves direct and group memberships through the indexed relation tables in the record transaction. It applies the corresponding grants from the metadata snapshot accepted by that transaction. PostgreSQL retains the live assignments, the accepted publication fingerprint and the information needed to invalidate replays.
 
@@ -216,12 +216,12 @@ The [role publisher](../../mp-backend/internal/core/metadata/publication/role_de
 
 General receives no other factory grants in the administrative sections. Changing ACLs or memberships and resetting a blocked IP through the web API require a human administrator. An operator with private socket access can also use [the CLI](GO_CLI.md#iam-unblock-ip) for an address reset. Publishing definitions still enforces the factory protection on system objects and fields. Access to storage settings and access to stored content are independent.
 
-Each factory resource declares its supported actions. Instance files under `custom/metadata/acl/files/` and `custom/metadata/acl/admin/` can override individual grants. For example, the following `acl/files/files.json` removes upload permission from General and leaves its inherited download permission in place.
+Each factory resource declares its supported actions. Installation overrides for files and administration can override individual grants. For example, the following `acl/files/files.json` removes upload permission from General and leaves its inherited download permission in place.
 
 ```json
 {"FormatVersion":1,"RevisionVersion":1,"general":{"create":null}}
 ```
 
-Within a role, each member names an action supported by the resource. The factory file declares these actions in `$actions`. An empty object grants that action. A null value removes the inherited grant. Omitted entries continue to inherit from the factory. Publish a local change using `mpcrm metadata apply`. The catalog validates role references and actions before activation. Resource permissions are part of the publication digest and can change on an existing session or key without reissuing credentials.
+Within a role, each member names an action supported by the resource. The factory file declares these actions in `$actions`. An empty object grants that action. A null value removes the inherited grant. Omitted entries continue to inherit from the factory. Save changes through the role editor. The catalog validates role references and actions before activation. Resource permissions are part of the publication digest and can change on an existing session or key without reissuing credentials.
 
 File content is immutable. Upload consumes `create` and download consumes `read`. There is no `update` action. A `delete` action is defined for explicit grants, but the transfer API currently exposes only upload and download. The [file storage contract](GO_STORAGE.md#integration-api) lists the required key scopes.
