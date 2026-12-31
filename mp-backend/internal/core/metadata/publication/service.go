@@ -19,6 +19,7 @@ import (
 // A daemon publishes only committed models. Holding the lock through activation
 // prevents a slower local publisher from reinstalling an older in-memory copy.
 type Service struct {
+	distribution   metadata.Documents
 	compiler       metadata.Compiler
 	factory        fs.FS
 	instance       Instance
@@ -81,7 +82,7 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 		}
 		return fmt.Errorf("%w: pending source journal", ErrMigrationRequired)
 	}
-	src, err := s.sources(ctx)
+	src, err := s.readStartup(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -118,7 +119,7 @@ func (s *Service) LoadAccepted(ctx context.Context) error {
 	if c.MissingInverseFields() {
 		return fmt.Errorf("%w: polymorphic inverse fields", ErrMigrationRequired)
 	}
-	c = c.WithSourceFiles(src.prior)
+	c = src.acceptedCatalog(c, src.prior)
 	// Verify the exact candidate, including the semantic transition if a
 	// different definition has been prepared since the last publication.
 	if err = s.db.Verify(ctx, c); err != nil {
@@ -166,13 +167,7 @@ func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error)
 func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.CreationChange)) (*metadata.Catalog, error) {
 	s.publishLock.Lock()
 	defer s.publishLock.Unlock()
-	if err := s.recoverPending(ctx); err != nil {
-		return nil, err
-	}
-	if err := s.instance.PrepareSources(); err != nil {
-		return nil, fmt.Errorf("prepare instance metadata sources: %w", err)
-	}
-	src, err := s.sources(ctx)
+	src, err := s.readStartup(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +258,7 @@ func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.Cr
 			return nil, err
 		}
 	}
-	c = c.WithSourceFiles(acceptedFiles).WithInitializedRoles(pending, onlyRoleACL)
+	c = src.acceptedCatalog(c, acceptedFiles).WithInitializedRoles(pending, onlyRoleACL)
 	base := legacyBase
 	if files && base == "" {
 		if s.db.Current == nil {
@@ -288,12 +283,12 @@ func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.Cr
 		expected = base
 	}
 	stage := func() error { return src.stage(changes, base, c.Digest()) }
-	if files && base != c.Digest() {
+	if files && base != c.Digest() && !src.database {
 		if err = stage(); err != nil {
 			return nil, err
 		}
 	}
-	if !files {
+	if !files || src.database {
 		if err := src.verifyObserved(); err != nil {
 			return nil, err
 		}
@@ -303,7 +298,7 @@ func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.Cr
 		// Leave an uncertain journal for recovery after PostgreSQL becomes readable.
 		accepted, readErr := s.committedAfterError(ctx)
 		if files && base != c.Digest() && readErr == nil && accepted == base {
-			if cleanup := s.instance.Recover(base); cleanup != nil {
+			if cleanup := s.recoverFiles(base); cleanup != nil {
 				s.activate(nil)
 				return nil, errors.Join(err, cleanup)
 			}
@@ -313,7 +308,7 @@ func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.Cr
 		}
 		return nil, err
 	}
-	if files {
+	if files && !src.database {
 		// With equal digests the receipt cannot distinguish rollback from
 		// commit. Authorize and verify SQL first, then journal the file cleanup.
 		if base == c.Digest() {
@@ -322,7 +317,7 @@ func (s *Service) PublishWithReview(ctx context.Context, report func(metadata.Cr
 				return nil, err
 			}
 		}
-		if err = s.instance.Recover(c.Digest()); err != nil {
+		if err = s.recoverFiles(c.Digest()); err != nil {
 			s.activate(nil)
 			return nil, err
 		}

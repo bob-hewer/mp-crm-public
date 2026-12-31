@@ -18,6 +18,7 @@ import (
 // Acceptance supplies the database operations that atomically verify and accept
 // a candidate, including the acting user's authority on administrative writes.
 type Acceptance struct {
+	Layers func(context.Context) (metadata.Layers, error)
 	// Verify compares the candidate with the committed physical model without
 	// publishing it. A compatible change returns ErrMigrationRequired.
 	Verify                func(context.Context, *metadata.Catalog) error

@@ -20,7 +20,9 @@ import (
 // Pin the role identities across candidate compilation, journal verification and
 // delta encoding. A live role created since the last publication is visible here.
 type sources struct {
-	compiler metadata.Compiler
+	database, legacy bool
+	generation       string
+	compiler         metadata.Compiler
 	sourceImages
 	factory  fs.FS
 	instance Instance
@@ -28,6 +30,16 @@ type sources struct {
 }
 
 func (s *Service) sources(ctx context.Context) (sources, error) {
+	if s.db.Layers != nil {
+		layers, err := s.db.Layers(ctx)
+		if err != nil {
+			return sources{}, err
+		}
+		if layers.Factory == nil || layers.Factory.Fingerprint() != s.factory.(metadata.Documents).Fingerprint() {
+			return sources{}, metadata.ErrRevisionConflict
+		}
+		return s.databaseSources(ctx, layers)
+	}
 	src := sources{compiler: s.compiler, factory: s.factory, instance: s.instance}
 	if s.db.RoleKeys != nil {
 		roles, err := s.db.RoleKeys(ctx)
@@ -55,7 +67,7 @@ func (s *Service) sources(ctx context.Context) (sources, error) {
 }
 
 func (s sources) candidate(changes Changes) (*metadata.Catalog, error) {
-	return readSources(s.instance, func(custom fs.FS) (*metadata.Catalog, error) {
+	return readCandidate(s, func(custom fs.FS) (*metadata.Catalog, error) {
 		return s.compiler.LoadPublicationMessages(s.factory, s.view(custom), changes.Objects, changes.ACL, changes.Admin, changes.Files, changes.Roles, s.roles, changes.Messages, changes.Catalogs)
 	})
 }
@@ -64,7 +76,7 @@ func (s sources) normalizeSource() (Changes, error) {
 	if !s.instance.HasCustom() {
 		return Changes{}, nil
 	}
-	return readSources(s.instance, func(custom fs.FS) (Changes, error) {
+	return readCandidate(s, func(custom fs.FS) (Changes, error) {
 		objects, policies, err := s.compiler.NormalizeOverridesWithRoleKeys(s.factory, s.view(custom), s.roles)
 		return Changes{Objects: objects, ACL: policies}, err
 	})
@@ -73,6 +85,9 @@ func (s sources) normalizeSource() (Changes, error) {
 // Check the source again after capturing the journal's preimages, before it
 // becomes recoverable. This also protects equal-digest file normalization.
 func (s sources) verifyObserved() error {
+	if s.database && !s.legacy {
+		return nil
+	}
 	now, err := readSources(s.instance, metadata.CollectInstanceFiles)
 	if err != nil {
 		return err
@@ -108,6 +123,9 @@ func (s *Service) View(ctx context.Context) (metadata.ManagerView, error) {
 	return view, nil
 }
 func (s *Service) recoverPending(ctx context.Context) error {
+	if s.db.Layers != nil && s.Snapshot() != nil {
+		return nil
+	}
 	pending, err := s.instance.Pending()
 	if err != nil {
 		s.activate(nil)
@@ -245,7 +263,7 @@ func (s *Service) prepareObjectChanges(ctx context.Context, expected string, obj
 			return sources{}, Changes{}, invalidChange(err)
 		}
 	}
-	minimal, err := readSources(s.instance, func(custom fs.FS) (map[string]json.RawMessage, error) {
+	minimal, err := readCandidate(src, func(custom fs.FS) (map[string]json.RawMessage, error) {
 		minimal, err := s.Snapshot().ManagerOverrides(s.factory, src.view(custom), objects)
 		if err != nil {
 			return nil, invalidChange(err)
@@ -408,7 +426,7 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 	if err != nil {
 		return "", err
 	}
-	next = next.WithSourceFiles(files)
+	next = src.acceptedCatalog(next, files)
 	if next.Digest() == expected {
 		// When the digest is unchanged, an earlier accepted receipt cannot
 		// establish that this particular administrator operation succeeded.
@@ -435,11 +453,11 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 		}
 		// Older files may redundantly record factory values. Persist only a
 		// real source change after the accepted equal-digest operation.
-		if changes.count() > 0 {
+		if !src.database && changes.count() > 0 {
 			if err := src.stage(changes, expected, expected); err != nil {
 				return "", err
 			}
-			if err := s.instance.Recover(expected); err != nil {
+			if err := s.recoverFiles(expected); err != nil {
 				s.activate(nil)
 				return "", err
 			}
@@ -447,7 +465,10 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 		s.activate(next)
 		return expected, nil
 	}
-	if err = src.stage(changes, expected, next.Digest()); err != nil {
+	if !src.database {
+		err = src.stage(changes, expected, next.Digest())
+	}
+	if err != nil {
 		return "", err
 	}
 	if publishAuthorized != nil {
@@ -468,7 +489,7 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 		if accepted != expected && (errors.Is(err, metadata.ErrRevisionConflict) || errors.Is(err, metadata.ErrInvalidChange) ||
 			errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrInvalid) || errors.Is(err, records.ErrNotFound) || errors.Is(err, access.ErrForbidden)) {
 			s.activate(nil)
-			if cleanupErr := s.instance.Recover(expected); cleanupErr != nil {
+			if cleanupErr := s.recoverFiles(expected); cleanupErr != nil {
 				return "", errors.Join(err, cleanupErr)
 			}
 			fresh, loadErr := src.candidate(Changes{})
@@ -481,14 +502,14 @@ func (s *Service) save(ctx context.Context, src sources, expected string, change
 			if accepted != expected {
 				s.activate(nil)
 			}
-			if cleanupErr := s.instance.Recover(accepted); cleanupErr != nil {
+			if cleanupErr := s.recoverFiles(accepted); cleanupErr != nil {
 				s.activate(nil)
 				return "", fmt.Errorf("recover pending publication: %w", cleanupErr)
 			}
 			return "", err
 		}
 	}
-	if err = s.instance.Recover(next.Digest()); err != nil {
+	if err = s.recoverFiles(next.Digest()); err != nil {
 		s.activate(nil)
 		return "", err
 	}

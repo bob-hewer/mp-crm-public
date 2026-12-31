@@ -265,6 +265,7 @@ func databaseCatalogService(directory, state string, db *postgres.Service) *publ
 		PendingRoleKeys:          db.PendingRoleKeys,
 		Current:                  db.CatalogPublication,
 		SourceFiles:              db.CatalogSourceFiles,
+		Layers:                   db.CatalogLayers,
 		LegacyACL:                db.LegacyRecordACL,
 		PublishObjectACL:         db.PublishObjectACL,
 		PublishRoleDefinition:    db.PublishRoleDefinition,

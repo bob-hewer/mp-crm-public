@@ -19,8 +19,10 @@ func (s sources) publicationInputs() (*metadata.Catalog, Changes, error) {
 	// Palette changes can use the current source, including manual edits.
 	// Retired structures must be replaced before the compiler can read them.
 	if !upgrades.structural {
-		if err := s.repair(); err != nil {
-			return nil, Changes{}, err
+		if !s.database {
+			if err := s.repair(); err != nil {
+				return nil, Changes{}, err
+			}
 		}
 		changes, err = s.normalizeSource()
 		if err != nil {
