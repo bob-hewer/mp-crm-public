@@ -273,7 +273,8 @@ func TestTransferPartialRoles(t *testing.T) {
 	const route = "/api/web/admin/configuration/"
 	const rolePath = "/api/web/admin/acl/roles/"
 	const order = "TransferOrder"
-	src, dst := newRecordTestServer(t).web, newRecordTestServer(t).web
+	target := newRecordTestServer(t)
+	src, dst := newRecordTestServer(t).web, target.web
 	apply := func(web recordHTTPFixture, in obj) transfer.NativeReview {
 		t.Helper()
 		var review transfer.NativeReview
@@ -326,6 +327,13 @@ func TestTransferPartialRoles(t *testing.T) {
 	g := created.Policies[order].Grants
 	if len(g) != 1 || g[0].Action != "read" || created.Definition.Admin["crm"]["read"] || len(created.Policies["Task"].Grants) != 0 || !reflect.DeepEqual(g[0].Fields, []string{"name"}) {
 		t.Fatal(created)
+	}
+	var bound []string
+	if err := target.pool.QueryRow(target.ctx, `SELECT array_agg(f.key ORDER BY r.position) FROM mpcrm_metadata.properties p
+	JOIN mpcrm_metadata.property_references r USING(factory,section,entity_id,path)
+	JOIN mpcrm_metadata.entities f ON f.id=r.field_id
+	WHERE p.role_id=$1 AND p.section='acl/objects' AND p.action='read' AND p.path[cardinality(p.path)]='fields'`, created.RoleID).Scan(&bound); err != nil || !reflect.DeepEqual(bound, []string{"name"}) {
+		t.Fatal("missing grant bindings", bound, err)
 	}
 	public, account := dst.issueRecordKey()
 	roleRow := dst.get("Role", local)

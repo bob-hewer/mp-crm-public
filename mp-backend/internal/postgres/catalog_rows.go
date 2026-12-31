@@ -18,6 +18,9 @@ import (
 //go:embed catalog_schema.sql
 var catalogSchema string
 
+//go:embed catalog_references.sql
+var catalogReferences string
+
 // Technical keys are immutable within their owner. Never derive an identity
 // from a label or list position. Roles and choice catalogs already own UUIDs.
 func metadataID(kind, key string) uuid.UUID {
@@ -28,9 +31,16 @@ func fieldID(object, field string) uuid.UUID { return metadataID("field", object
 type catalogRows struct {
 	entities, relations, indexes, definitions, properties [][]any
 	roles                                                 metadata.RoleKeys
+	references                                            [][]any
+	inputs                                                map[string][]boundInput
 }
 
 func (r *catalogRows) bind(c *metadata.Catalog) error {
+	inputs, err := bindCatalogInputs(c)
+	if err != nil {
+		return err
+	}
+	r.inputs = inputs
 	defs := c.Definitions()
 	r.roles = c.RoleIdentities()
 	add := func(id uuid.UUID, kind string, owner any, key string, typ, catalog, physical, value, storage any) {
@@ -186,6 +196,21 @@ func (r *catalogRows) layer(factory bool, docs metadata.Documents) (metadata.Doc
 				}
 				if section == "acl/objects" && role != nil && len(grant) >= 3 {
 					scope = grant[2]
+					if len(grant) == 4 && grant[3] == "fields" {
+						// Preserve the distinction between no property (all fields)
+						// and an explicitly empty set (no fields). Membership and
+						// order live exclusively in the foreign-key rows.
+						if names, ok := value.([]any); ok {
+							for i, item := range names {
+								name, ok := item.(string)
+								if !ok {
+									return fmt.Errorf("invalid grant field for %s", key)
+								}
+								r.references = append(r.references, []any{factory, section, entity, slices.Clone(parts), i, fieldID(key, name), nil})
+							}
+							value = []any{}
+						}
+					}
 					if len(grant) == 5 {
 						switch grant[3] {
 						case "fieldAccess":
@@ -229,6 +254,11 @@ func (r *catalogRows) layer(factory bool, docs metadata.Documents) (metadata.Doc
 					}
 				}
 			}
+			if section == "definition/objects" {
+				for i, ref := range r.inputs[key+metadata.SourcePointer(parts...)] {
+					r.references = append(r.references, []any{factory, section, entity, slices.Clone(parts), i, ref.field, ref.attribute})
+				}
+			}
 			switch v := value.(type) {
 			case bool:
 				flag = v
@@ -263,6 +293,7 @@ func (r *catalogRows) insert(ctx context.Context, tx pgx.Tx) error {
 		{"index_members", "index_id position object_id field_id is_unique deduplicate", r.indexes},
 		{"definitions", "factory section entity_id format revision", r.definitions},
 		{"properties", "factory section entity_id path field_id role_id attribute_id resource_id access_level action scope flag label structured", r.properties},
+		{"property_references", "factory section entity_id path position field_id attribute_id", r.references},
 	} {
 		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"mpcrm_metadata", part.name}, strings.Fields(part.columns), pgx.CopyFromRows(part.values)); err != nil {
 			return fmt.Errorf("write metadata %s: %w", part.name, err)

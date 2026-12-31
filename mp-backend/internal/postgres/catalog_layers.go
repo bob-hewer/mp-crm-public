@@ -35,7 +35,7 @@ func replaceCatalog(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 	}
 	fh, ch, compiledHash := factory.Fingerprint(), custom.Fingerprint(), fmt.Sprintf("%x", sha256.Sum256(compiled))
 	if l.Generation == "" {
-		if _, err := tx.Exec(ctx, catalogSchema); err != nil {
+		if _, err := tx.Exec(ctx, catalogSchema+catalogReferences); err != nil {
 			return fmt.Errorf("initialize catalog: %w", err)
 		}
 		for file, hash := range l.Legacy {
@@ -49,14 +49,25 @@ func replaceCatalog(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 	} else {
 		// Repeated migrations and equivalent administrative writes retain their
 		// generation. The caller still verifies schema, identity and authority.
-		var unchanged bool
-		if err := tx.QueryRow(ctx, "SELECT digest=$2 AND factory_hash=$3 AND custom_hash=$4 AND compiled_hash=$5 FROM "+revisionTable+" WHERE singleton AND generation=$1", l.Generation, c.Digest(), fh, ch, compiledHash).Scan(&unchanged); err != nil {
+		var unchanged, indexed bool
+		var previous string
+		if err := tx.QueryRow(ctx, "SELECT digest,to_regclass('mpcrm_metadata.property_references') IS NOT NULL,digest=$2 AND factory_hash=$3 AND custom_hash=$4 AND compiled_hash=$5 FROM "+revisionTable+" WHERE singleton AND generation=$1", l.Generation, c.Digest(), fh, ch, compiledHash).Scan(&previous, &indexed, &unchanged); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return metadata.ErrRevisionConflict
 			}
 			return err
 		}
-		if unchanged {
+		if !indexed {
+			// Upgrade a pre-reference catalog only after verifying its original
+			// receipt. Publication rebuilds every binding in this transaction.
+			if _, err := readLayers(ctx, tx, previous); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, catalogReferences); err != nil {
+				return err
+			}
+		}
+		if unchanged && indexed {
 			_, err = readLayers(ctx, tx, c.Digest())
 			return err
 		}
@@ -90,10 +101,19 @@ func replaceCatalog(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 func readLayers(ctx context.Context, tx pgx.Tx, digest string) (metadata.Layers, error) {
 	l := metadata.Layers{Digest: digest, Factory: metadata.Documents{}, Custom: metadata.Documents{}, Legacy: map[string]string{}}
 	var fh, ch string
-	if err := tx.QueryRow(ctx, "SELECT generation::text,factory_hash,custom_hash,compiled_hash FROM "+revisionTable+" WHERE singleton AND digest=$1 AND binding_hash=(SELECT fingerprint FROM mpcrm_metadata.binding_receipt)", digest).Scan(&l.Generation, &fh, &ch, &l.CompiledHash); err != nil {
+	var indexed bool
+	if err := tx.QueryRow(ctx, "SELECT generation::text,factory_hash,custom_hash,compiled_hash,to_regclass('mpcrm_metadata.property_references') IS NOT NULL FROM "+revisionTable+" WHERE singleton AND digest=$1 AND binding_hash=(SELECT fingerprint FROM mpcrm_metadata.binding_receipt)", digest).Scan(&l.Generation, &fh, &ch, &l.CompiledHash, &indexed); err != nil {
 		return l, fmt.Errorf("metadata publication binding: %w", err)
 	}
-	rows, err := tx.Query(ctx, `SELECT d.factory,d.section,CASE WHEN e.kind='catalog' THEN e.id::text ELSE e.key END,d.format,d.revision,p.path,p.flag,p.label,p.structured
+	structured := "p.structured"
+	if indexed {
+		structured = `CASE WHEN p.section='acl/objects' AND p.path[cardinality(p.path)]='fields' AND p.structured='[]'::jsonb
+		 THEN coalesce((SELECT jsonb_agg(f.key ORDER BY r.position)
+		 FROM mpcrm_metadata.property_references r JOIN mpcrm_metadata.entities f ON f.id=r.field_id
+		 WHERE (r.factory,r.section,r.entity_id,r.path)=(p.factory,p.section,p.entity_id,p.path)), '[]'::jsonb)
+		 ELSE p.structured END`
+	}
+	rows, err := tx.Query(ctx, `SELECT d.factory,d.section,CASE WHEN e.kind='catalog' THEN e.id::text ELSE e.key END,d.format,d.revision,p.path,p.flag,p.label,`+structured+`
  FROM mpcrm_metadata.definitions d JOIN mpcrm_metadata.entities e ON e.id=d.entity_id
  LEFT JOIN mpcrm_metadata.properties p USING(factory,section,entity_id)
  ORDER BY d.factory,d.section,d.entity_id`)
