@@ -39,7 +39,10 @@ async function taskWorkspace(page: Page) {
     items: data.allowed ? [directory] : [],
   } }))
   await page.route('**/api/web/tasks/query', route => {
-    if (!data.allowed) return route.fulfill({ status: 404 })
+    if (!data.allowed) {
+      if (route.request().postDataJSON().scope === 'all') return route.fulfill({ json: { items: [], total: 0 } })
+      return route.fulfill({ status: 404 })
+    }
     const items = data.visible ? [row] : []
     return route.fulfill({ json: { items, total: items.length } })
   })
@@ -59,6 +62,7 @@ test('keeps quick entry while a task leaves the list and rejects a late page aft
   await expect.poll(() => channel.sessions.length).toBe(1)
   const entry = page.getByRole('textbox', { name: 'Add task' })
   await entry.fill('My draft')
+  const original = await entry.elementHandle()
   data.directory.version++
   data.directory.values.name = 'Mastering'
   channel.notify('taskLists')
@@ -75,9 +79,12 @@ test('keeps quick entry while a task leaves the list and rejects a late page aft
   await expect(entry).toHaveValue('My draft')
   let release!: () => void
   const blocked = new Promise<void>(resolve => { release = resolve })
+  let delivered!: () => void
+  const latePage = new Promise<void>(resolve => { delivered = resolve })
   await page.route('**/api/web/tasks/query', async route => {
     await blocked
     await route.fulfill({ json: { items: [data.row], total: 1 } })
+    delivered()
   }, { times: 1 })
   const started = page.waitForRequest('**/api/web/tasks/query')
   channel.notify('tasks')
@@ -87,9 +94,14 @@ test('keeps quick entry while a task leaves the list and rejects a late page aft
   channel.sessions[0].send(JSON.stringify({ type: 'resync', cursor: 0 }))
   await expect(menu).not.toContainText('Mastering')
   await expect(lines).toHaveCount(0)
+  await expect(page).toHaveURL('/crm/tasks/all')
+  await expect(page.getByText('Access denied or the item is no longer available')).toBeVisible()
+  expect(await original.evaluate(node => node.isConnected)).toBe(false)
+  await expect(entry).toHaveValue('')
   release()
-  await expect(entry).toHaveCount(0)
+  await latePage
   await expect(lines).toHaveCount(0)
+  await expect(entry).toHaveValue('')
 })
 
 test('a named list updates columns, Gantt and both calendars across tabs, reconnect and resume', async ({ page, context, browser, baseURL, iam }) => {

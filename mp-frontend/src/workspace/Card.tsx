@@ -277,11 +277,15 @@ function CardSession(props: Props & {
   })
   const retireCard = useContext(RetireCard)
   const confirmPatch = useContext(PatchConfirmed)
+  // A receipt can arrive while the list's optimistic panel is still becoming
+  // the active route. Keep the denial in this record session so the committed
+  // route can handle it, just like a live revocation.
+  const [receiptDenied, setReceiptDenied] = useState(false)
   useEffect(() => {
-    if (!draft && !props.covered && (live.status === 'revoked' || live.status === 'ready' && !live.rows.length)) {
+    if (!draft && !props.covered && !retiring && (receiptDenied || live.status === 'revoked' || live.status === 'ready' && !live.rows.length)) {
       retireCard(object, id)
     }
-  }, [draft, props.covered, live.status, live.rows.length, retireCard, object, id])
+  }, [draft, props.covered, retiring, receiptDenied, live.status, live.rows.length, retireCard, object, id])
   const memberVersions = useCardRelations(schema, live)
   const highlight = useLiveHighlight(editing ? undefined : live, object, memberVersions)
   const stage = schema.pipelines?.[0]?.field
@@ -321,7 +325,7 @@ function CardSession(props: Props & {
     // The save is final. Check only whether this screen is still available.
     void rights.refetch({ cancelRefetch: false }).then(result => {
       if (result.isSuccess ? !result.data.some(row => row.id === id && row.actions.includes('read'))
-        : result.error instanceof RecordRequestError && [403, 404].includes(result.error.status)) retireCard(object, id)
+        : result.error instanceof RecordRequestError && [403, 404].includes(result.error.status)) setReceiptDenied(true)
     })
   }
   function refreshAfterSave() {
