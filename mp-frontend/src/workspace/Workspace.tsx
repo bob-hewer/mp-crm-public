@@ -32,7 +32,7 @@ import { calendarTargets, discardAlternatives, type CalendarCreation, type Calen
 import { useCalendarFilters } from './useCalendarFilters'
 import { WorkspaceStorageContext, useWorkspaceStorage, workspaceStorage } from './workspace-state'
 import { destination, sectionPath, type Area } from './section-destinations'
-import { cardEntry, cardRoutes, recoveryRoute, RetireCard, linkedCard, recordOpening, type ViewSource, type WorkspaceAddress } from './card-navigation'
+import { cardEntry, cardRoutes, recoveryRoute, PatchConfirmed, RetireCard, linkedCard, recordOpening, type ViewSource, type WorkspaceAddress } from './card-navigation'
 import { usePersonalDocument } from './record-view-settings'
 import { canCreateManually, type CatalogItem } from './schema'
 import { RightsRevision, catalogQuery, schemaQuery, useAccount, useLabels, useSessionCheck } from './runtime'
@@ -295,6 +295,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   const first = !preferences.read.isPending && !result.error ? navigation.first : undefined
   const home = crmEnabled ? first?.object ?? 'dashboard' : taskHome ?? (grants && !tasksEnabled ? 'profile' : undefined)
 
+  const [receipt, confirmPatch] = useState(false)
   const [recovered, explainRecovery] = useState<string>()
   const retire = useRef<(key: string, object: string, id: string, removed?: boolean) => void>(() => {})
   const retireCard = useCallback((object: string, id: string, removed?: boolean) => retire.current(location.key, object, id, removed), [location.key])
@@ -563,7 +564,7 @@ function WorkspaceContent({ session, appearance }: Props) {
   }
   return <PreferencesContext.Provider value={preferences.values}><CalendarLocaleContext value={preferences.values}>
     <RightsRevision value={preferences.read.data?.aclRevision}>
-    <RetireCard value={retireCard}>
+    <PatchConfirmed value={() => confirmPatch(true)}><RetireCard value={retireCard}>
     <FieldSet usage="admin" locale={locale}>
     <WorkspaceLayouts csrfToken={csrfToken} admin={admin} suspended={switching} navigation={navigation.commands}>
     <CardSectionsProvider preferences={preferences}>
@@ -580,6 +581,8 @@ function WorkspaceContent({ session, appearance }: Props) {
           content: close => <AccountMenu account={account} appearance={appearance} close={close}
             onSignOut={() => leaveCard(() => account.logout.mutate())} /> },
       }}>
+      {receipt && <Alert dark={dark} tone="success" title={t('patchConfirmed')}
+        dismiss={{ label: t('close'), onClick: () => confirmPatch(false) }} />}
       {recovered && recovered === state?.recovery && <Alert dark={dark} tone="warning" dismiss={{ label: t('close'), onClick: () => explainRecovery(undefined) }}
         title={i18n._('crm.returned', { destination: pageTitle })} />}
       {object !== 'search' && <h1 className="sr-only" aria-current="page">{pageTitle}</h1>}
@@ -751,7 +754,7 @@ function WorkspaceContent({ session, appearance }: Props) {
     </CardSectionsProvider>
     </WorkspaceLayouts>
     </FieldSet>
-    </RetireCard>
+    </RetireCard></PatchConfirmed>
     </RightsRevision>
   </CalendarLocaleContext></PreferencesContext.Provider>
 }

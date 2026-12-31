@@ -354,7 +354,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		if !ok || version == 0 {
 			return Result{}, records.ErrInvalid
 		}
-		if r.Method == http.MethodDelete && route.Target.ID != "" && prefersRepresentation(r.Header) {
+		if r.Method == http.MethodDelete && route.Target.ID != "" && prefersReturn(r.Header, "representation") {
 			route.returnRepresentation = true
 			// The receipt stores the status and JSON body only. Confirm the
 			// preference on both the original success and a matching replay.
@@ -414,9 +414,16 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		ReadRequired: r.Method != "DELETE" || route.Field != "",
 		Fingerprint:  sha256.Sum256(request),
 	}
-	return h.executeReplay(r.Context(), p, replay, func(pinned *Handler) (Result, error) {
+	// A browser retry can accept proof of completion without a now-private row.
+	// This fallback preference does not change the submitted command.
+	replay.MinimalPatchReceipt = p.KeyID == "" && r.Method == http.MethodPatch && route.ID != "" && route.Field == "" && prefersReturn(r.Header, "minimal")
+	result, failure = h.executeReplay(r.Context(), p, replay, func(pinned *Handler) (Result, error) {
 		return pinned.dispatch(r.Context(), p, route, r.Method, version, cmd)
 	})
+	if replay.MinimalPatchReceipt && failure == nil && result.Status == http.StatusNoContent {
+		w.Header().Set("Preference-Applied", "return=minimal")
+	}
+	return result, failure
 }
 
 func (h *Handler) executeReplay(ctx context.Context, p iam.Principal, replay records.ReplayCommand, perform func(*Handler) (Result, error)) (Result, error) {

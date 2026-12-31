@@ -49,6 +49,7 @@ type FieldProps = Pick<RecordEditor, 'error' | 'conflict' | 'problem' | 'onField
   access?: 'checking' | 'granted' | 'denied'
   onPendingChange?: (pending: RecordPending) => void
   onSaved?: () => void
+  onReceipt?: () => void
   resolveRebooking?: ResolveRebooking
   onFailure?: (reason: unknown) => void
   previewValues?: RecordEditor['previewValues']
@@ -73,14 +74,16 @@ export function RecordFields(props: FieldProps) {
   }, [])
   const session = useMemo(() => {
     const controller = new AbortController()
-    const save = createRecordPatcher({ object, id, version, csrfToken }, controller.signal, props.resolveRebooking)
+    const save = createRecordPatcher({ object, id, version, csrfToken }, controller.signal, props.resolveRebooking,
+      () => { if (session.mounted) session.onReceipt?.() })
     return { controller, save, key: crypto.randomUUID(), mounted: false, field: 0, command: 0,
-      onPendingChange: props.onPendingChange, onFailure: props.onFailure }
+      onPendingChange: props.onPendingChange, onFailure: props.onFailure, onReceipt: props.onReceipt }
   }, [object, id, csrfToken, props.resolveRebooking])
   useLayoutEffect(() => {
     session.onPendingChange = props.onPendingChange
     session.onFailure = props.onFailure
-  }, [session, props.onPendingChange, props.onFailure])
+    session.onReceipt = props.onReceipt
+  }, [session, props.onPendingChange, props.onFailure, props.onReceipt])
   // Only field autosaves allow a deferred departure. A command such as
   // editing a related table cell owns its own Save and Cancel controls.
   function track(kind: 'field' | 'command' = 'command') {
