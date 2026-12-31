@@ -174,7 +174,7 @@ func editedResources(stored, displayed, requested map[string]map[string]bool) ma
 
 func (src sources) roleDefinitions(c *metadata.Catalog, ch *Changes, pending metadata.RoleKeys, operator bool) (map[string]metadata.RoleTemplate, []roleChange, error) {
 	defs := map[string]metadata.RoleTemplate{}
-	if !src.instance.HasCustom() {
+	if !src.database && !src.instance.HasCustom() {
 		return defs, nil, nil
 	}
 	if ch.Roles == nil {

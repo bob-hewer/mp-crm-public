@@ -481,6 +481,13 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	server := newRecordTestServer(t)
 	ctx, db, web := server.ctx, server.db, server.web
 	directory, state := server.directory, server.state
+	readSource := func(name string) ([]byte, error) {
+		_, docs, err := db.CatalogSourceFiles(ctx)
+		if err == nil && docs[name] == nil {
+			return nil, os.ErrNotExist
+		}
+		return docs[name], err
+	}
 	var catalog struct{ Revision string }
 	const manager = "/api/web/admin/metadata"
 	web.call("GET", manager, nil, 200, &catalog)
@@ -517,9 +524,9 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal("index group identity changed during editing", groupID, id)
 	}
 	for _, object := range []string{"Team", "Ticket", "Tag"} {
-		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
+		raw, err := readSource(core.ObjectACLPath(object))
 		if err != nil {
-			t.Fatalf("created %s without an ACL file: %v", object, err)
+			t.Fatalf("created %s without an ACL: %v", object, err)
 		}
 		testmetadata.AssertObjectACL(t, raw, 1, testmetadata.InitialGeneralGrants(), nil)
 	}
@@ -857,25 +864,30 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("POST", web.recordsPath("Role"), objectMap{"values": objectMap{"name": "Missing key"}}, 400, nil)
 	createRole := graphOperatorRole(key.UserID)
 	web.idempotencyKey = "create-graph-operator"
-	// An unapplied host edit prevents permission publication after the role
-	// transaction commits. The role and its command receipt must survive together.
-	edited := filepath.Join(directory, "definition", "objects", "Ticket.json")
-	clean, err := os.ReadFile(edited)
-	if err != nil {
-		t.Fatal(err)
+	// Block metadata acceptance after the role transaction commits. A retry
+	// must retain both the role UUID and the original command receipt.
+	blockPublication := func() func() {
+		t.Helper()
+		if _, err := server.pool.Exec(ctx, `CREATE FUNCTION mpcrm_metadata.pause_role() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN RAISE EXCEPTION 'interrupted role publication'; END $$;
+    CREATE TRIGGER pause_role BEFORE INSERT OR UPDATE ON mpcrm_metadata.catalog_revision
+    FOR EACH ROW EXECUTE FUNCTION mpcrm_metadata.pause_role()`); err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			if _, err := server.pool.Exec(ctx, "DROP TRIGGER pause_role ON mpcrm_metadata.catalog_revision; DROP FUNCTION mpcrm_metadata.pause_role()"); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	if err = os.WriteFile(edited, append(bytes.Clone(clean), '\n'), 0600); err != nil {
-		t.Fatal(err)
-	}
+	resume := blockPublication()
 	web.call("POST", web.recordsPath("Role"), createRole, 503, nil)
 	pending, err := db.PendingRoleKeys(ctx)
 	if err != nil || len(pending) != 1 || pending["graphOperator"] == "" {
 		t.Fatalf("missing committed role publication: %v %v", pending, err)
 	}
 	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
-	if err = os.WriteFile(edited, clean, 0600); err != nil {
-		t.Fatal(err)
-	}
+	resume()
 	web.call("POST", web.recordsPath("Role"), createRole, 201, &role)
 	if role.ID != pending["graphOperator"] {
 		t.Fatalf("retry changed pending role identity: %s", role.ID)
@@ -891,7 +903,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal("role initialization did not retain its command receipt")
 	}
 	for _, object := range []string{"Team", "Ticket", "Tag"} {
-		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
+		raw, err := readSource(core.ObjectACLPath(object))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -927,14 +939,14 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			t.Fatal("object grants not persisted", saved)
 		}
 	}
-	// Reload from the installation files and prove that the rejected grant did
+	// Reload from the database and prove that the rejected grant did
 	// not leave a second source of authority. Only a factory override can disappear on reset.
 	restarted := databaseCatalogService(directory, state, db)
-	if err := restarted.Publish(ctx); err != nil || restarted.Snapshot().Digest() != server.store.Snapshot().Digest() {
+	if err := restarted.LoadAccepted(ctx); err != nil || restarted.Snapshot().Digest() != server.store.Snapshot().Digest() {
 		t.Fatalf("reopen published installation: %v", err)
 	}
 	for _, object := range []string{"Team", "Ticket", "Tag"} {
-		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
+		raw, err := readSource(core.ObjectACLPath(object))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -957,7 +969,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	factoryUser.Revision = currentPolicy.Revision
 	web.call("PUT", "/api/web/admin/acl/User", factoryUser, 204, nil)
-	rawUser, err := os.ReadFile(filepath.Join(directory, "acl", "objects", "User.json"))
+	rawUser, err := readSource(core.ObjectACLPath("User"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1128,8 +1140,8 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	t.Run("conditional validation on both transports", func(t *testing.T) { checkConditionalValidation(t, web, public) })
 	// A blur on an unrelated field must remain possible for an old incomplete
 	// row, including when a freshly required field still contains SQL NULL.
-	aclFile := filepath.Join(directory, "acl", "objects", "Tag.json")
-	beforeField, err := os.ReadFile(aclFile)
+	aclFile := core.ObjectACLPath("Tag")
+	beforeField, err := readSource(aclFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1137,7 +1149,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
 		"Tag": json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"reference":{"type":"short_text","settings":{"required":true}},"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"markers"}}}`),
 	}}, 200, nil)
-	if afterField, err := os.ReadFile(aclFile); err != nil || !bytes.Equal(afterField, beforeField) {
+	if afterField, err := readSource(aclFile); err != nil || !bytes.Equal(afterField, beforeField) {
 		t.Fatalf("adding a field rewrote the object's ACL: %v, %s", err, afterField)
 	}
 	for _, client := range []recordHTTPFixture{web, public} {
@@ -1178,7 +1190,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			}
 		}
 	}
-	withDeny, err := os.ReadFile(aclFile)
+	withDeny, err := readSource(aclFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1205,7 +1217,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		}
 	}
 	web.call("PUT", "/api/web/admin/acl/Tag", tagPolicy, 204, nil)
-	if reset, err := os.ReadFile(aclFile); err != nil || !reflect.DeepEqual(testmetadata.ObjectACLBody(t, reset, 5), testmetadata.ObjectACLBody(t, beforeField, 3)) {
+	if reset, err := readSource(aclFile); err != nil || !reflect.DeepEqual(testmetadata.ObjectACLBody(t, reset, 5), testmetadata.ObjectACLBody(t, beforeField, 3)) {
 		t.Fatalf("restoring inheritance left an ACL entry: %v, %s", err, reset)
 	}
 	stored := public.get("Tag", g.last)
@@ -1227,22 +1239,22 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		web.call("GET", route, nil, 200, &team)
 		team.Grants = grantsForRole(team.ObjectACL, role.ID)
 		web.call("PUT", route, team, 403, nil)
-		path := filepath.Join(directory, "acl", "objects", "Team.json")
-		raw, err := os.ReadFile(path)
+		path := core.ObjectACLPath("Team")
+		raw, err := readSource(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		testmetadata.AssertObjectACL(t, raw, 3, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": graphPolicy})
-		if err := os.Remove(path); err != nil {
+		if _, err := os.Stat(filepath.Join(directory, path)); !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
 		recovered := databaseCatalogService(directory, state, db)
-		if err := recovered.Publish(ctx); err != nil {
+		if err := recovered.LoadAccepted(ctx); err != nil {
 			t.Fatal(err)
 		}
-		after, err := os.ReadFile(path)
+		after, err := readSource(path)
 		if err != nil || !bytes.Equal(raw, after) {
-			t.Fatalf("missing accepted ACL was not restored verbatim: %s (%v)", after, err)
+			t.Fatalf("accepted ACL changed on restart: %s (%v)", after, err)
 		}
 		effective, ok := recovered.Snapshot().ObjectACL("Team")
 		if !ok || len(grantsForRole(effective, core.GeneralRoleID)) != len(testmetadata.InitialGeneralGrants()) || len(grantsForRole(effective, role.ID)) != 6 {
@@ -1258,7 +1270,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
 			"RoleEnvelope": json.RawMessage(`{"fields":{"role":{"type":"relation"}},"relations":{"role":{"targets":["Role"]}}}`),
 		}}, 200, nil)
-		def, err := os.ReadFile(filepath.Join(directory, "acl", "objects", "RoleEnvelope.json"))
+		def, err := readSource(core.ObjectACLPath("RoleEnvelope"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1280,7 +1292,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		if pending, err := db.PendingRoleKeys(ctx); err != nil || len(pending) != 0 {
 			t.Fatalf("orphaned pending role %v (%v)", pending, err)
 		}
-		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", "RoleEnvelope.json"))
+		raw, err := readSource(core.ObjectACLPath("RoleEnvelope"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1299,7 +1311,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		if view.Revision == "" || view.Definition.Objects.Actions["read"] != "all" {
 			t.Fatalf("unexpected materialized General definition: %#v", view)
 		}
-		if raw, err := os.ReadFile(filepath.Join(directory, core.RoleDefinitionPath("general"))); err != nil || len(raw) == 0 {
+		if raw, err := readSource(core.RoleDefinitionPath("general")); err != nil || len(raw) == 0 {
 			t.Fatal("missing materialized General file", err)
 		}
 		public.call("GET", "/api/v1/admin/acl/roles/general", nil, 404, nil)
@@ -1313,21 +1325,13 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		var child records.Row
 		command := objectMap{"values": objectMap{"name": "Pending sales role", "key": "pendingSalesRole"}}
 		web.idempotencyKey = "role-created-before-restart"
-		current, err := os.ReadFile(edited)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.WriteFile(edited, append(bytes.Clone(current), '\n'), 0600); err != nil {
-			t.Fatal(err)
-		}
+		resume := blockPublication()
 		web.call("POST", web.recordsPath("Role"), command, 503, nil)
 		pending, err := db.PendingRoleKeys(ctx)
 		if err != nil || len(pending) != 1 || pending["pendingSalesRole"] == "" {
 			t.Fatalf("missing role before restart: %v %v", pending, err)
 		}
-		if err = os.WriteFile(edited, current, 0600); err != nil {
-			t.Fatal(err)
-		}
+		resume()
 		// Simulate a process restart after commit and before the role's ACL publication.
 		cold := databaseCatalogService(directory, state, db)
 		if err = cold.Publish(ctx); err != nil {

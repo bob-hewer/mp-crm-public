@@ -27,20 +27,13 @@ prepare_storage() {
     group=$(stat -c %g "$root")
     host_owner=$(stat -c %u "$root")
     # Visit parents first and refuse symlinks before touching a descendant.
-    for name in installer custom custom/metadata custom/metadata/definition custom/metadata/definition/objects custom/metadata/definition/catalogs custom/metadata/acl custom/metadata/acl/objects custom/metadata/acl/admin custom/metadata/acl/files files backups storage; do
+    for name in installer files backups storage; do
         path="$root/$name"
         if [ -L "$path" ] || { [ -e "$path" ] && [ ! -d "$path" ]; }; then
             echo "Expected a directory at $path." >&2
             return 1
         fi
         case "$name" in
-            custom|custom/metadata|custom/metadata/definition)
-                owner=$host_owner
-                mode=2755 ;;
-            custom/metadata/definition/objects|custom/metadata/definition/catalogs|custom/metadata/acl|custom/metadata/acl/objects|custom/metadata/acl/admin|custom/metadata/acl/files)
-                # The daemon publishes per-object definitions and ACL overrides here.
-                owner=crm
-                mode=2770 ;;
             storage) owner=crm; mode=0700 ;;
             *)
                 [ ! -d "$path" ] || continue

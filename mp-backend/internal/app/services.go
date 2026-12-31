@@ -114,7 +114,7 @@ func (i installation) launchChecked(ctx context.Context, admin *web.EnvironmentA
 	}
 	check, stop := context.WithTimeout(ctx, 90*time.Second)
 	defer stop()
-	loaded, err := i.prepare(check, db, false)
+	loaded, err := i.prepare(check, db, false, cache)
 	// The target may have changed during drain. Reject it before starting
 	// session recovery, which can mark an incident in shared installation state.
 	if err == nil && admin != nil {
@@ -265,6 +265,7 @@ func databaseCatalogService(directory, state string, db *postgres.Service) *publ
 		PendingRoleKeys:          db.PendingRoleKeys,
 		Current:                  db.CatalogPublication,
 		SourceFiles:              db.CatalogSourceFiles,
+		Layers:                   db.CatalogLayers,
 		LegacyACL:                db.LegacyRecordACL,
 		PublishObjectACL:         db.PublishObjectACL,
 		PublishRoleDefinition:    db.PublishRoleDefinition,

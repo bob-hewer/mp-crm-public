@@ -15,7 +15,7 @@ Choose the owner of a change before editing a file or sending a command. An inst
 
 Start with the [manager snapshot](GO_METADATA.md#saving-an-object). Keep its revision with the candidate. A preview checks the proposed definitions and references in memory. Publication checks compatibility with stored data and dependent layouts. Refresh and reconcile after a concurrent publication. An accepted [background plan](GO_SCHEMA_PLANS.md) can still be preparing a change while readers see the previous catalog. Read the resulting state before activating dependent controls.
 
-A trusted operator can manage installation sources through the [metadata CLI](GO_CLI.md#metadata). Observe the [file revision and recovery rules](GO_METADATA.md#file-versions-and-manual-recovery). Startup checks the [installation baseline](SCHEMA.md#installation-baseline-and-receipts). Use [explicit migration](GO_CLI.md#migrate) for a new installation or a pending installation change.
+A trusted operator can manage installation sources through the [metadata CLI](GO_CLI.md#metadata). Observe the [catalog migration procedure](GO_METADATA.md#postgresql-catalog-and-upgrade). Startup checks the [installation baseline](SCHEMA.md#installation-baseline-and-receipts). Use [explicit migration](GO_CLI.md#migrate) for a new installation or a pending installation change.
 
 ## Configuration transfer
 

@@ -99,7 +99,7 @@ For example, to use an existing customer, include `"decisions":{"0ea818de-a5a2-4
 
 ### Apply the reviewed package
 
-Send the same body to `/apply` with the returned `digest` at the outer level. The confirmation covers the actor, active revision, package, choices and observed matches. The server repeats validation and checks the stored matches and their versions inside the writing transaction. A concurrent change can require a new preview. The normal publication journal coordinates definition files with the SQL transaction. A failed insert rolls back the other rows and schema changes. The import suppresses outbound workflow triggers.
+Send the same body to `/apply` with the returned `digest` at the outer level. The confirmation covers the actor, active revision, package, choices and observed matches. The server repeats validation and checks the stored matches and their versions inside the writing transaction. A concurrent change can require a new preview. The same SQL transaction publishes the catalog. A failed insert rolls back the other rows and schema changes. The import suppresses outbound workflow triggers.
 
 Malformed or unsupported input returns 400, an unavailable administrator grant returns 403, a stale confirmation or conflicting write returns 409 and an oversized request returns 413. After a lost reply, preview again to discover already accepted identities. A transfer is separate from [installation recovery](../OPERATIONS.md#backup-and-recovery).
 

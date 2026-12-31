@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -14,7 +12,7 @@ import (
 	"mpcrm/internal/iam"
 )
 
-func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish func(context.Context) error, root string) {
+func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish func(context.Context) error) {
 	t.Helper()
 	const (
 		manager = "/api/web/admin/metadata"
@@ -29,56 +27,57 @@ func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish
 	change := func(revision string) []byte {
 		return []byte(fmt.Sprintf(`{"revision":%q,"objects":{"DelegatedNote":{"fields":{"label":{"type":"short_text"}}}}}`, revision))
 	}
-	adminDir := filepath.Join(root, "acl", "admin")
-	if err := os.MkdirAll(adminDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	writePolicy := func(name, grants string) {
+	const delegate = "/api/web/admin/acl/roles/settingsDelegate"
+	setAccess := func(schema, keys metadata.SectionAccess) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(adminDir, name+".json"), []byte(`{"general":{`+grants+`}}`), 0600); err != nil {
+		var view metadata.RoleInspection
+		admin.call("GET", delegate, "", nil, 200, &view)
+		view.Definition.Settings["schema"] = schema
+		view.Definition.Settings["integrations"] = keys
+		raw, err := json.Marshal(view.RoleView)
+		if err != nil {
 			t.Fatal(err)
 		}
+		admin.call("PUT", delegate, operator.CSRFToken, raw, 204, nil)
 	}
-	apply := func(t *testing.T, ctx context.Context) {
-		t.Helper()
-		if err := publish(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	grant := func(action string) string { return fmt.Sprintf(`"%s":{}`, action) }
+	read := metadata.SectionAccess{Read: true, DenyRead: []string{"catalogs", "localization"}}
+	edit := read
+	edit.Update = true
+	keyRead := metadata.SectionAccess{Read: true, DenyRead: []string{"outgoing"}}
+	keyEdit := keyRead
+	keyEdit.Update = true
+	none := metadata.SectionAccess{}
 	const keyRequest = `{"name":"Delegated browser key","scopes":["records:read"]}`
 	issue := func(member browserIAMClient, status int, response any) {
 		member.t.Helper()
 		member.call("POST", keys, subject.CSRFToken, []byte(keyRequest), status, response)
 	}
 
-	// Start with an unrelated direct role. Publishing a General grant must
-	// become effective only when this very session's user is also assigned General.
+	// Keep General for ordinary records. A separate editable role controls
+	// delegated permissions for both direct and group membership.
 	admin.call("POST", roles, operator.CSRFToken, []byte(fmt.Sprintf(`{"values":{"name":"Ordinary member","key":"ordinaryMember","users":[{"id":%q}]}}`, subject.SubjectID)), 201, nil)
 	const general = roles + "/" + metadata.GeneralRoleID
 	var role records.Row
 	admin.call("GET", general, "", nil, 200, &role)
-	link := general + "/relations/users/User/" + subject.SubjectID
+	admin.call("PUT", fmt.Sprintf("%s/relations/users/User/%s?version=%d", general, subject.SubjectID, role.Version), operator.CSRFToken, nil, 200, nil)
+	admin.call("POST", roles, operator.CSRFToken, []byte(`{"values":{"name":"Settings delegate","key":"settingsDelegate"}}`), 201, &role)
+	link := roles + "/" + role.ID + "/relations/users/User/" + subject.SubjectID
 	var assigned records.Row
 	admin.call("PUT", fmt.Sprintf("%s?version=%d", link, role.Version), operator.CSRFToken, nil, 200, &assigned)
 	member.call("GET", manager, "", nil, 403, nil)
 	issue(member, 403, nil)
-	writePolicy("metadata", grant("read"))
-	apply(t, admin.ctx)
+	setAccess(read, none)
 	var view metadata.ManagerView
 	member.call("GET", manager, "", nil, 200, &view)
 	member.call("POST", manager, subject.CSRFToken, change(view.Revision), 403, nil)
 	issue(member, 403, nil)
 
-	writePolicy("metadata", grant("read")+","+grant("update"))
-	writePolicy("apiKeys", grant("read"))
-	apply(t, admin.ctx)
+	setAccess(edit, keyRead)
 	member.call("GET", keys, "", nil, 200, nil)
 	member.call("GET", "/api/web/admin/environment", "", nil, 403, nil)
 	member.call("PUT", "/api/web/admin/environment", subject.CSRFToken, []byte(`{}`), 403, nil)
 	issue(member, 403, nil)
-	writePolicy("apiKeys", grant("read")+","+grant("create")+","+grant("update"))
-	apply(t, admin.ctx)
+	setAccess(edit, keyEdit)
 	member.call("GET", manager, "", nil, 200, &view)
 	var saved struct{ Revision string }
 	member.call("POST", manager, subject.CSRFToken, change(view.Revision), 200, &saved)
@@ -161,32 +160,26 @@ func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish
 	member.call("POST", unblock, subject.CSRFToken, []byte(`{"ip":"192.0.2.77"}`), 403, nil)
 	member.call("DELETE", fmt.Sprintf("%s?version=%d", link, assigned.Version), subject.CSRFToken, nil, 403, nil)
 
-	writePolicy("metadata", grant("read"))
-	apply(t, admin.ctx)
+	setAccess(read, keyEdit)
 	member.call("GET", manager, "", nil, 200, &view)
 	member.call("POST", manager, subject.CSRFToken, change(view.Revision), 403, nil)
 	// The other direct role cannot retain either resource grant after removal
-	// of General. The browser continues to use the original session.
+	// of the delegate role. The browser continues to use the original session.
 	admin.call("DELETE", fmt.Sprintf("%s?version=%d", link, assigned.Version), operator.CSRFToken, nil, 204, nil)
 	member.call("GET", manager, "", nil, 403, nil)
 	issue(member, 403, nil)
 
 	// Membership through a group uses the same policy and does not make the user an administrator.
-	group := []byte(fmt.Sprintf(`{"values":{"name":"Settings readers","users":[{"id":%q}],"roles":[{"id":%q}]}}`, subject.SubjectID, metadata.GeneralRoleID))
+	group := []byte(fmt.Sprintf(`{"values":{"name":"Settings readers","users":[{"id":%q}],"roles":[{"id":%q}]}}`, subject.SubjectID, role.ID))
 	admin.call("POST", "/api/web/records/Group", operator.CSRFToken, group, 201, nil)
 	member.call("GET", manager, "", nil, 200, &view)
 	member.call("POST", manager, subject.CSRFToken, change(view.Revision), 403, nil)
 	member.call("GET", acl, "", nil, 403, nil)
-	for _, name := range []string{"metadata", "apiKeys"} {
-		if err := os.Remove(filepath.Join(adminDir, name+".json")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	apply(t, admin.ctx)
+	setAccess(none, none)
 	member.call("GET", manager, "", nil, 403, nil)
 	issue(member, 403, nil)
 
-	// With the General grants revoked, the same session now uses the
+	// With delegated grants revoked, the same session now uses the
 	// ordinaryMember role to exercise individual settings sections.
 	runBrowserScenario(t, "role grants for integrations and schema sections", admin, member, func(t *testing.T, ctx context.Context, admin, member browserIAMClient) {
 		const editor = "/api/web/admin/acl/roles/ordinaryMember"
@@ -224,7 +217,9 @@ func testDelegatedSettings(t *testing.T, admin, member browserIAMClient, publish
 		member.call("POST", resource+"/rotate", subject.CSRFToken, nil, 200, nil)
 		section.Read, section.Update = false, false
 		editIntegrations(section)
-		apply(t, ctx)
+		if err := publish(ctx); err != nil {
+			t.Fatal(err)
+		}
 		if !slices.Equal(read().Definition.Settings["integrations"].DenyRead, []string{"outgoing"}) {
 			t.Fatal("closing the section lost an explicit denial")
 		}

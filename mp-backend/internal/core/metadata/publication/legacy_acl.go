@@ -45,7 +45,7 @@ func (s *Service) importLegacyACL(ctx context.Context, disk *core.Catalog) (map[
 		if bytes.Equal(want, have) {
 			continue
 		}
-		if !s.instance.HasCustom() {
+		if s.db.Layers == nil && !s.instance.HasCustom() {
 			return nil, "", errors.New("legacy record ACL requires a writable instance metadata directory")
 		}
 		raw, err := s.instance.ReadOverride(ObjectPolicies, key)

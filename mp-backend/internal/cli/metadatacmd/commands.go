@@ -2,7 +2,6 @@
 package metadatacmd
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,19 +13,9 @@ import (
 	"mpcrm/internal/utils/jsonutil"
 )
 
-type catalogActions struct{ status, apply func(*cobra.Command) error }
-
-func (a catalogActions) Commands() *cobra.Command {
+func catalogCommands(status func(*cobra.Command) error) *cobra.Command {
 	g := &cobra.Command{Use: "metadata", Short: "CRM metadata commands"}
-	for _, item := range []struct {
-		name, desc string
-		run        func(*cobra.Command) error
-	}{
-		{"status", "Show the active CRM metadata revision", a.status},
-		{"apply", "Validate instance definitions and publish compatible schema changes", a.apply},
-	} {
-		g.AddCommand(&cobra.Command{Use: item.name, Short: item.desc, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return item.run(cmd) }})
-	}
+	g.AddCommand(&cobra.Command{Use: "status", Short: "Show the active CRM metadata revision", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return status(cmd) }})
 	return g
 }
 
@@ -34,35 +23,23 @@ func (a catalogActions) Commands() *cobra.Command {
 type Operator struct{ Publisher *publication.Service }
 
 func (s Operator) Commands() *cobra.Command {
-	g := catalogCommands(s.Publisher.Snapshot, s.Publisher.PublishCatalog)
+	g := catalogCommands(s.statusCommand)
 	attachManagerCommands(g, s.viewCommand, s.saveCommand)
 	attachPurgeCommand(g, s.purgeCommand)
 	return g
 }
 
-func catalogCommands(current func() *metadata.Catalog, publish func(context.Context) (*metadata.Catalog, error)) *cobra.Command {
-	report := func(cmd *cobra.Command, c *metadata.Catalog) error {
-		if c == nil {
-			return errors.New("CRM metadata is unavailable")
-		}
-		if _, err := fmt.Fprintln(cmd.OutOrStdout(), c.Digest()); err != nil {
-			return err
-		}
-		return cli.SetResult(cmd.Context(), map[string]string{"revision": c.Digest()})
+func (s Operator) statusCommand(cmd *cobra.Command) error {
+	c := s.Publisher.Snapshot()
+	if c == nil {
+		return errors.New("CRM metadata is unavailable")
 	}
-	return (catalogActions{
-		status: func(cmd *cobra.Command) error {
-			return report(cmd, current())
-		},
-		apply: func(cmd *cobra.Command) error {
-			committed, err := publish(cmd.Context())
-			if err != nil {
-				return fmt.Errorf("publish metadata: %w", err)
-			}
-			return report(cmd, committed)
-		},
-	}).Commands()
+	if _, err := fmt.Fprintln(cmd.OutOrStdout(), c.Digest()); err != nil {
+		return err
+	}
+	return cli.SetResult(cmd.Context(), map[string]string{"revision": c.Digest()})
 }
+
 func ClientCommands(forward func(*cobra.Command) error) catalogClientCommands {
 	return catalogClientCommands{forward}
 }
@@ -70,7 +47,7 @@ func ClientCommands(forward func(*cobra.Command) error) catalogClientCommands {
 type catalogClientCommands struct{ forward func(*cobra.Command) error }
 
 func (a catalogClientCommands) Commands() *cobra.Command {
-	g := (catalogActions{a.forward, a.forward}).Commands()
+	g := catalogCommands(a.forward)
 	attachManagerCommands(g, a.forward, func(c *cobra.Command, _ []string) error { return a.forward(c) })
 	attachPurgeCommand(g, func(c *cobra.Command, _ []string) error { return a.forward(c) })
 	return g

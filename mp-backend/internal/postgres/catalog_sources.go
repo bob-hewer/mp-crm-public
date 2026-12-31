@@ -18,6 +18,9 @@ func storeCatalogSources(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) er
 	if _, err := tx.Exec(ctx, "NOTIFY mpcrm_collaboration_changes"); err != nil {
 		return err
 	}
+	if c.Layers() != nil {
+		return replaceCatalog(ctx, tx, c)
+	}
 	var exists bool
 	if err := tx.QueryRow(ctx, "SELECT pg_catalog.to_regclass($1) IS NOT NULL", catalogSources).Scan(&exists); err != nil {
 		return err
@@ -56,6 +59,18 @@ func (s *Service) CatalogSourceFiles(ctx context.Context) (string, map[string][]
 	var digest string
 	var files map[string][]byte
 	err := pgx.BeginTxFunc(ctx, s.sessionPool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var modern bool
+		if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", revisionTable).Scan(&modern); err != nil {
+			return err
+		}
+		if modern {
+			if err := tx.QueryRow(ctx, "SELECT digest FROM mpcrm_data.publication_state WHERE singleton").Scan(&digest); err != nil {
+				return err
+			}
+			l, err := readLayers(ctx, tx, digest)
+			files = l.Custom
+			return err
+		}
 		var published, cached bool
 		if err := tx.QueryRow(ctx, "SELECT pg_catalog.to_regclass('mpcrm_data.publication_state') IS NOT NULL, pg_catalog.to_regclass($1) IS NOT NULL", catalogSources).Scan(&published, &cached); err != nil {
 			return err
