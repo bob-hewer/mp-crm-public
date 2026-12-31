@@ -48,6 +48,17 @@ func TestCatalogDatabaseRestart(t *testing.T) {
 	if fresh.Snapshot().Digest() != digest {
 		t.Fatal("stale revision")
 	}
+	accepted := fresh.Snapshot().Layers().Generation
+	if accepted == "" || accepted != initial.Snapshot().Layers().Generation {
+		t.Fatal("active generation does not identify the committed graph")
+	}
+	if err = fresh.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := db.CatalogLayers(ctx)
+	if err != nil || accepted != repeated.Generation {
+		t.Fatal("unchanged migration rewrote an accepted graph", err)
+	}
 	obj := fresh.Snapshot().Definitions().Objects["Shipment"]
 	if string(obj.Settings["allowCreateManual"]) != "false" || string(obj.Settings["searchFields"]) != "[]" || string(obj.Fields["note"].Settings["descriptionEnabled"]) != "false" {
 		t.Fatalf("altered explicit values: %+v", obj)

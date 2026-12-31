@@ -389,7 +389,6 @@ func invalidChange(err error) error {
 }
 
 func (src sources) changedCatalog(active *metadata.Catalog, changes Changes) (*metadata.Catalog, error) {
-	// Only the embedded factory stays immutable for the service lifetime.
 	// A matching digest alone would miss source-only edits and new roles.
 	_, embedded := src.factory.(interface{ ImmutableMetadata() })
 	if embedded && len(changes.ACL) == 1 && changes.count() == 1 && len(src.overlay) == 0 &&
@@ -400,11 +399,18 @@ func (src sources) changedCatalog(active *metadata.Catalog, changes Changes) (*m
 			}
 		}
 	}
-	disk, err := src.candidate(Changes{})
-	if err != nil {
-		return nil, err
-	}
-	if disk.Digest() != active.Digest() {
+	// A verified generation pins both definition layers. Recompile the base
+	// only when an input outside that generation may have changed.
+	layers := active.Layers()
+	if !src.database || layers == nil || layers.Generation != src.generation || !maps.Equal(src.roles, active.RoleIdentities()) || len(src.overlay) > 0 {
+		disk, err := src.candidate(Changes{})
+		if err != nil {
+			return nil, err
+		}
+		if disk.Digest() != active.Digest() {
+			return nil, metadata.ErrRevisionConflict
+		}
+	} else if active.Digest() != src.accepted {
 		return nil, metadata.ErrRevisionConflict
 	}
 	next, err := src.candidate(changes)

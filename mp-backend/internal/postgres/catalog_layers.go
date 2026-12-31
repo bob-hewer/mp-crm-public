@@ -29,6 +29,11 @@ func replaceCatalog(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 	if err != nil {
 		return err
 	}
+	compiled, err := c.CompiledBytes()
+	if err != nil {
+		return err
+	}
+	fh, ch, compiledHash := factory.Fingerprint(), custom.Fingerprint(), fmt.Sprintf("%x", sha256.Sum256(compiled))
 	if l.Generation == "" {
 		if _, err := tx.Exec(ctx, catalogSchema); err != nil {
 			return fmt.Errorf("initialize catalog: %w", err)
@@ -42,6 +47,19 @@ func replaceCatalog(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 			return err
 		}
 	} else {
+		// Repeated migrations and equivalent administrative writes retain their
+		// generation. The caller still verifies schema, identity and authority.
+		var unchanged bool
+		if err := tx.QueryRow(ctx, "SELECT digest=$2 AND factory_hash=$3 AND custom_hash=$4 AND compiled_hash=$5 FROM "+revisionTable+" WHERE singleton AND generation=$1", l.Generation, c.Digest(), fh, ch, compiledHash).Scan(&unchanged); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return metadata.ErrRevisionConflict
+			}
+			return err
+		}
+		if unchanged {
+			_, err = readLayers(ctx, tx, c.Digest())
+			return err
+		}
 		tag, err := tx.Exec(ctx, "DELETE FROM "+revisionTable+" WHERE singleton AND generation=$1", l.Generation)
 		if err != nil {
 			return err
@@ -57,15 +75,15 @@ func replaceCatalog(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 	if err := rows.insert(ctx, tx); err != nil {
 		return err
 	}
-	compiled, err := c.CompiledBytes()
-	if err != nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO "+revisionTable+" SELECT true,$1,gen_random_uuid(),$2,$3,$4,fingerprint FROM mpcrm_metadata.binding_receipt", c.Digest(), fh, ch, compiledHash); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO "+revisionTable+" SELECT true,$1,gen_random_uuid(),$2,$3,$4,fingerprint FROM mpcrm_metadata.binding_receipt", c.Digest(), factory.Fingerprint(), custom.Fingerprint(), fmt.Sprintf("%x", sha256.Sum256(compiled))); err != nil {
-		return err
+	// The candidate owns a private layer until commit. Attach the verified
+	// generation to this candidate before the publisher can activate it.
+	accepted, err := readLayers(ctx, tx, c.Digest())
+	if err == nil {
+		*l = accepted
 	}
-	// Reconstruct and check both layers before SQL accepts the physical model.
-	_, err = readLayers(ctx, tx, c.Digest())
 	return err
 }
 
