@@ -642,3 +642,26 @@ func TestTranslationFilesSurviveAnotherLocaleAndRejectStaleWrites(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+
+func TestFieldDescriptionPublication(t *testing.T) {
+	f := newSubmitRecoveryFixture(t)
+	ctx := t.Context()
+	actor := access.Principal{SubjectID: records.NewID()}
+	f.db.PublishObjectDefinitions = func(_ context.Context, next *metadata.Catalog, _ string, _ access.Principal, _ ...metadata.RetypeConfirmation) error {
+		f.accepted = next.Digest()
+		return nil
+	}
+	overrides := func(flag string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{"Lead": json.RawMessage(`{"fields":{"title":{"type":"short_text","settings":{"description":"Line one\n{literal}","descriptionEnabled":` + flag + `}}}}`)}
+	}
+	if _, err := f.service.PreviewObjects(ctx, f.base, overrides(`"yes"`)); err == nil {
+		t.Fatal("accepted invalid description switch")
+	}
+	if _, err := f.service.SubmitAs(ctx, actor, f.base, overrides("false")); err != nil {
+		t.Fatal(err)
+	}
+	field, _, ok := f.service.Snapshot().RecordField("Lead", "title")
+	if !ok || string(field.Settings["descriptionEnabled"]) != "false" || string(field.Settings["description"]) != `"Line one\n{literal}"` {
+		t.Fatal(field)
+	}
+}
