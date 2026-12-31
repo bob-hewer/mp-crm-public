@@ -166,17 +166,9 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			// Resolving the discriminator reads the target identity. It counts
 			// as a hop and uses both the ID and type attribute permissions.
 			a.Kind = "objectType"
-			part.Object, part.Attribute, part.Kind = object, a, a.Kind
-			result.Kind = part.Kind
-			if collection || result.Projection != nil && result.Index == nil {
-				result.Kind += "[]"
-			}
-			return result, nil
-		}
-		if !ok || ft.Collection != collection || (computed != nil && collection && len(ft.Attributes) != 1) || ft.Relation != "" || a.Kind == "json" {
+		} else if !ok || ft.Collection != collection || (computed != nil && collection && len(ft.Attributes) != 1) || ft.Relation != "" || a.Kind == "json" {
 			break
-		}
-		if computed != nil {
+		} else if computed != nil {
 			if !cat.AttributeUse(object, key).Calculable {
 				break
 			}
