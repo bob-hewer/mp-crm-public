@@ -57,7 +57,7 @@ func (t *recordTx) attachmentBatches(object string, ids []string) (map[attachmen
 	plan := t.baseSelection(object)
 	feed := "FALSE"
 	if err := t.allow(object, "read_feed"); err == nil {
-		feed = t.scopeFilter(object, t.decisions[object], "read_feed", &plan.args)
+		feed = t.sourceFilter(object, t.decisions[object], "read_feed", &plan.args, &plan)
 	} else if !hiddenCollaborationTarget(err) {
 		return nil, err
 	}

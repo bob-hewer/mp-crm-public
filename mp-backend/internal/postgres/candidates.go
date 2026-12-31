@@ -180,7 +180,7 @@ func (t *recordTx) candidateWriteScope(object, field string, plan *selection) er
 			return records.ErrForbidden
 		}
 		if len(masks) < 4 || object == "TaskList" {
-			plan.from += " AND " + t.scopeExpr(object, d, d.RequiredScopes(action), &plan.args) + " IN (" + strings.Join(masks, ",") + ")"
+			plan.from += " AND " + t.scopeMask(object, d, d.RequiredScopes(action), &plan.args, plan) + " IN (" + strings.Join(masks, ",") + ")"
 		}
 	}
 	return nil

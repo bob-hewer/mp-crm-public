@@ -292,15 +292,16 @@ func (t *recordTx) lockLifecycle(object, action string, versions map[string]int6
 		return nil, records.ErrForbidden
 	}
 	args := []any{ids, object}
+	source := selection{}
 	where := "l.deleted_at IS NULL"
 	if action == "restore" || action == "purge" {
 		if err := t.allow(object, "read"); err != nil {
 			return nil, err
 		}
-		where = "l.deleted_at IS NOT NULL AND " + t.scopeFilter(object, d, "read", &args)
+		where = "l.deleted_at IS NOT NULL AND " + t.sourceFilter(object, d, "read", &args, &source)
 	}
-	where += " AND " + t.scopeFilter(object, d, permission, &args)
-	stmt := "SELECT o.id::text,l.version FROM " + objectTable(object) + " o JOIN " + lifecycle + " l USING(id) JOIN " + accountIdentities + " i USING(id) WHERE o.id=ANY($1::text[]::uuid[]) AND i.object_key=$2 AND " + where + " ORDER BY o.id FOR UPDATE OF l"
+	where += " AND " + t.sourceFilter(object, d, permission, &args, &source)
+	stmt := "SELECT o.id::text,l.version FROM " + objectTable(object) + " o JOIN " + lifecycle + " l USING(id) JOIN " + accountIdentities + " i USING(id)" + source.tables + " WHERE o.id=ANY($1::text[]::uuid[]) AND i.object_key=$2 AND " + where + " ORDER BY o.id FOR UPDATE OF l"
 	rows, err := t.Query(t.ctx, stmt, args...)
 	if err != nil {
 		return nil, err

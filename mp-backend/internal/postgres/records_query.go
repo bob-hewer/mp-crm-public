@@ -430,7 +430,7 @@ func (t *recordTx) titleMatch(object, search string, plan *selection) (string, s
 		if a.Field != field || a.Kind != "text" || a.Storage != "column" {
 			continue
 		}
-		guard, err := t.queryVisibility(object, a, &plan.args)
+		guard, err := t.visibleAt(object, a, plan.mask, &plan.args)
 		if err != nil {
 			return "", "", err
 		}

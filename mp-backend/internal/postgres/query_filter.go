@@ -196,7 +196,7 @@ func (c *filterCompiler) resolve(key string) (operand, error) {
 func (c *filterCompiler) bindPath(path expressions.Path) (pathSource, string, error) {
 	t := c.tx
 	c.plan.usesClock = c.plan.usesClock || t.cat.PathUsesClock(path)
-	source := pathSource{alias: "o", guard: "TRUE"}
+	source := pathSource{alias: "o", scope: c.plan.mask, guard: "TRUE"}
 	var err error
 	for _, step := range path.Steps {
 		source, err = c.join(source, step)
@@ -241,10 +241,9 @@ func (c *filterCompiler) join(parent pathSource, step expressions.Step) (pathSou
 	if err = t.allow(step.Target, "read"); err != nil {
 		return pathSource{}, err
 	}
-	d := t.decisions[step.Target]
-	mask := t.scopeExpr(step.Target, d, d.RequiredScopes("read"), c.args)
+	joined := t.readSource(step.Target, activeClause(step.Target), c.args)
 	alias := fmt.Sprintf("path%d", len(c.joins))
-	target := "SELECT o.*, " + mask + " AS query_scope FROM " + objectTable(step.Target) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=" + addArg(c.args, step.Target) + " LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE " + activeClause(step.Target) + fmt.Sprintf(" AND (%s & %d) <> 0", mask, d.Scopes("read"))
+	target := "SELECT o.*, " + joined.mask + " AS query_scope" + joined.tables + joined.from
 	c.plan.tables += " LEFT JOIN (" + target + ") " + alias + " ON " + alias + ".id=" + fk
 	guard := "(" + parent.guard + " AND (" + parent.alias + ".id IS NULL OR (" + visible + " AND " + availableLink(fk, alias) + ")))"
 	source := pathSource{alias, alias + ".query_scope", guard}

@@ -170,7 +170,7 @@ func (t *recordTx) directTaskContexts(task records.Ref, offset int, page *tasks.
 		d := t.decisions[object]
 		relation := "FALSE"
 		if canRelate {
-			relation = t.scopeFilter(object, d, "relate", &plan.args)
+			relation = t.sourceFilter(object, d, "relate", &plan.args, &plan)
 		}
 		title := t.relationTitle(object)
 		label := "NULL::text"
