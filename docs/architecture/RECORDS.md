@@ -325,7 +325,8 @@ translation is missing. A record target uses the decoded JSON Pointer segments
 (including zero-based indices), falling back to the field key. An empty path
 addresses the record. A workflow target identifies a node and input.
 Collection input paths use `[input, "0", column]` for a first-row cell.
-The optional `label` is a literal authorized caption. Independent cells and
+In browser responses the optional `label` is a literal authorized caption.
+API v1 omits internal captions from diagnostic reasons. Independent cells and
 parameters are checked against the same initial frame. Any failure leaves
 the frame unchanged. The first 100 workflow input reasons are returned with
 the exact count omitted. Legacy clients can read the first `issue`.

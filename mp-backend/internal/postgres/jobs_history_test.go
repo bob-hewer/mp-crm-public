@@ -138,3 +138,26 @@ func TestConcurrentBulkSubmissionKeepsOneResultAcrossCompletion(t *testing.T) {
 		t.Fatal("independent export deduplicated", independent, err)
 	}
 }
+
+func TestWorksheetFailureRetainsHeaderAfterDiscardingInput(t *testing.T) {
+	ctx := t.Context()
+	queue, _ := jobFixture(t)
+	payload := []byte(`{"object":"Note","input":"sheet","batchSize":10,"rows":4,"pages":1,"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`)
+	if _, err := queue.Enqueue(ctx, jobs.Request{Group: bulk.Group, Kind: bulk.ImportKind, SubjectID: "owner", Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	j, err := queue.Claim(ctx, []string{bulk.ImportKind}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.Fail(ctx, j, 0, true, jobs.Failure{Code: jobs.FailurePermanent, Row: &jobs.RowFailure{Row: 3}}); err != nil {
+		t.Fatal(err)
+	}
+	history, err := queue.ListOwnedBulkJobs(ctx, "owner", "", 10, 0)
+	if err != nil || len(history) != 1 {
+		t.Fatal(history, err)
+	}
+	if position := history[0].RowFailure; position == nil || position.Row != 3 || position.SourceRow != 4 {
+		t.Fatalf("worksheet row in owner history: %+v", position)
+	}
+}

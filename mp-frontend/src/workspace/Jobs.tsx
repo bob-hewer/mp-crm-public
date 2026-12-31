@@ -1,7 +1,8 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { IconCalendarClock, IconDatabaseExport, IconHistory, IconListDetails, IconRefresh } from '@tabler/icons-react'
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { reportDiagnostic } from '../diagnostics'
 import { DiagnosticReport } from './DiagnosticReport'
 import { z } from 'zod'
 import { useWorkspaceState } from './workspace-state'
@@ -75,6 +76,11 @@ function Runs({ dark, csrfToken, mine }: OperationsProps & { mine: boolean }) {
   if (!mine && state !== 'all') params.set('state', state)
   if (mine && scheduleId) params.set('scheduleId', scheduleId)
   const list = useJobData((mine ? 'jobs?' : 'admin/jobs/runs?') + params, run.array(), !invalid)
+  useEffect(() => {
+    if (!mine || !list.data) return
+    reportDiagnostic(csrfToken, ...list.data.slice(0, pageSize).flatMap(row =>
+      row.state === 'failed' && row.diagnostic ? [row.diagnostic] : []))
+  }, [csrfToken, mine, list.data])
   const cancel = useMutation({
     ...quiet, mutationFn: (id: string) => request('jobs/' + id, { method: 'DELETE', csrfToken }),
     onSettled: refresh,
@@ -130,7 +136,7 @@ function RunDetails({ dark, row, mine, close }: { dark: boolean; row: Run; mine:
     id: row.id, group: row.group, handler: handler(row.kind, op), state: op(row.state), createdAt: date(row.createdAt),
     runAt: row.runAt && date(row.runAt), attempts: row.attempts, processed: row.processed, queue: row.queueId,
     schedule: row.scheduleId, failure: row.lastError && op(row.lastError),
-    failureTime: row.lastFailureAt && date(row.lastFailureAt), failureRow: mine ? row.rowFailure?.row : undefined,
+    failureTime: row.lastFailureAt && date(row.lastFailureAt), failureRow: mine ? row.diagnostic?.reasons[0]?.row ?? row.rowFailure?.row : undefined,
   }
   return <SettingsDialog dark={dark} title={t('details')} onClose={close}>
     <div className="grid min-w-0 gap-2 sm:grid-cols-2">

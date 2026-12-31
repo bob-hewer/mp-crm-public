@@ -47,7 +47,7 @@ function running(job?: Job) {
   return job?.state === 'queued' || job?.state === 'running'
 }
 
-function useExchangeJob() {
+function useExchangeJob(csrfToken: string) {
   const [job, setJob] = useState<Job>()
   const key = useRef<string | undefined>(undefined)
   const status = useQuery({
@@ -55,7 +55,11 @@ function useExchangeJob() {
     queryFn: async ({ signal }) => run.parse(await request('jobs/' + job!.id, { method: 'GET' }, signal)),
     refetchInterval: query => running(query.state.data) ? 1500 : false,
   })
-  return { job, setJob, key, status, current: status.data ?? job }
+  const current = status.data ?? job
+  useEffect(() => {
+    if (current?.state === 'failed' && current.diagnostic) reportDiagnostic(csrfToken, current.diagnostic)
+  }, [csrfToken, current])
+  return { job, setJob, key, status, current }
 }
 
 export function useExchange({ schema, csrfToken, dark, criteria, fields, canImport, admin, selected, hasExclusions }: Props) {
@@ -79,8 +83,8 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
   const [report, setReport] = useState<Preview>()
   const [mapping, setMapping] = useState<Column[]>([])
   // Both jobs keep polling when the dialog is closed or showing the other mode.
-  const importJob = useExchangeJob()
-  const exportJob = useExchangeJob()
+  const importJob = useExchangeJob(csrfToken)
+  const exportJob = useExchangeJob(csrfToken)
   const available = Object.keys(schema.fields).filter(key => !schema.fields[key].componentOnly)
   const writable = Object.keys(schema.fields).filter(name => schema.fields[name].create)
   const allowImport = canImport && (writable.length > 0 || !!admin)
@@ -251,7 +255,7 @@ export function useExchange({ schema, csrfToken, dark, criteria, fields, canImpo
             <Alert tone={current.state === 'failed' ? 'error' : current.state === 'succeeded' ? 'success' : 'info'}
               dark={dark} title={text(current.state)} description={text('processed', { count: current.processed })} />
             <DiagnosticReport dark={dark} event={current.diagnostic} explained={!!diagnostics?.issues?.length} />
-            {diagnostics && <Alert inline tone="error" dark={dark} title={text('row', { row: diagnostics.row + 1 })}
+            {diagnostics && <Alert inline tone="error" dark={dark} title={text('row', { row: current.diagnostic?.reasons[0]?.row ?? diagnostics.row + 1 })}
               description={diagnostics.issues?.map(item => [fieldLabel(item.field), describeIssue(item, messages)].filter(Boolean).join(' · ')).join(' ')} />}
             {running(current) ? <ButtonControl label={text('cancel')} appearance={dialogSecondary(dark)} disabled={busy}
               onClick={() => operation.mutate('cancel')} /> : <>

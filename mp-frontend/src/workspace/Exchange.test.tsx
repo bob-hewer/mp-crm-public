@@ -211,3 +211,40 @@ it('shows omitted worksheet reasons and clears the report when the worksheet cha
   await userEvent.click(screen.getByRole('checkbox', { name: /Legacy worksheet/ }))
   expect(screen.queryByText(/Some reasons were omitted/)).toBeNull()
 })
+
+it('stores a worksheet failure even when polling finishes after closing the import dialog', async () => {
+  const { DiagnosticHistory, useDiagnosticHistory } = await import('./DiagnosticReport')
+  const client = new QueryClient()
+  client.setQueryData(['web', 'iam', 'auth'], { subjectId: 'sheet-owner' })
+  function History() {
+    useDiagnosticHistory('csrf')
+    return <DiagnosticHistory dark={false} />
+  }
+  let finish!: (value: Response) => void
+  const result = new Promise<Response>(resolve => { finish = resolve })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(preview))
+    .mockResolvedValueOnce(Response.json({ ...preview, digest: 'abc' }))
+    .mockResolvedValueOnce(Response.json({ ...job, state: 'running' }))
+    .mockReturnValueOnce(result))
+  render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={client}>
+    <History />
+    <Exchange />
+  </QueryClientProvider></I18nProvider>)
+  await userEvent.click(screen.getByRole('button', { name: 'Direct import' }))
+  await userEvent.upload(screen.getByLabelText('Worksheet'), new File(['Title\nFirst'], 'albums.csv'))
+  await userEvent.click(screen.getByRole('button', { name: 'Read columns' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Validate rows' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Start import' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Close' }))
+  finish(Response.json({ ...job, state: 'failed', rowFailure: { row: 1, issues: [{ field: 'title', code: 'required' }] },
+    diagnostic: { eventId: job.id, code: 'permanent_failure', reasons: [
+      { row: 2, code: 'required', target: { scope: 'record', path: ['title'] }, message: { key: 'required' } },
+    ] } }))
+  expect(await screen.findByText(/Source row 2/)).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Direct import' }))
+  expect(await screen.findByText('Row 2')).toBeVisible()
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+  await userEvent.click(screen.getByRole('button', { name: 'Copy safe details' }))
+  expect(JSON.parse(writeText.mock.calls[0][0]).reasons[0].row).toBe(2)
+  writeText.mockRestore()
+})
