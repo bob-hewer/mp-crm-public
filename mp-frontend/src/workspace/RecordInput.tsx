@@ -95,7 +95,10 @@ export function RecordInput(props: RecordInputProps) {
   const description = props.cardDescription && kind === 'rich_text'
   const hideLabel = table || props.cardTitle || description || props.hideLabel
   const copyable = !description && kind !== 'checklist' && fieldVisible(field, 'copyable')
-  const shared = { copy: copyable ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning,
+  const help = field.settings?.description
+  const shared = {
+    description: field.settings?.descriptionEnabled !== false && typeof help === 'string' && help.trim() ? help : undefined,
+    copy: copyable ? undefined : false as const, label: label(name, field), fieldType: kind, issue, warning,
     hideLabel, widthUnits: hideLabel ? 'full' as const : undefined }
   const roles = kind === 'checklist' ? ['text', 'checked'] : kind === 'currency' ? ['value', 'currency'] :
     kind === 'contact' || kind === 'multi_contact' ? ['kind', 'value', 'label'] : ['value']

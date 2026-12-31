@@ -1,6 +1,7 @@
 import { useContext, useState, type ReactNode } from 'react'
 import { currencyChoices, currencyLabels } from '../ui/currencies'
 import { availableCountry, phoneRegions } from '../ui/phone-regions'
+import { CheckboxControl } from '../ui/ValueControls'
 import { CrmField } from '../ui/CrmField'
 import { MultiChoiceControl } from '../ui/MultiChoiceControl'
 import { LocaleChoice } from './LocaleChoices'
@@ -98,7 +99,7 @@ const commonFlags = ['protected', 'hidden', 'showInFeed']
 // formula, constraint or option binding may have a different value contract.
 export function commonSettings(settings: Settings, target: FieldSummary) {
   const next: Settings = {}
-  for (const key of ['description', ...commonFlags, 'editability']) {
+  for (const key of ['description', 'descriptionEnabled', ...commonFlags, 'editability']) {
     const property = setting(target, key)
     if (!property?.editable || !Object.hasOwn(settings, key)) continue
     if (property.declaration?.choices && !property.declaration.choices.includes(String(settings[key]))) continue
@@ -118,6 +119,8 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
   const write = (key: string, value?: Settings[string]) => update(withSetting(settings, key, value))
   const descriptor = props.fieldTypes.find(item => item.key === type)
   const formula = !stage && can('formula') && !computed.has(type) && !descriptor?.composition?.collection
+  const help = typeof settings.description === 'string' ? settings.description : ''
+  const enabled = settings.descriptionEnabled === true || settings.descriptionEnabled == null && !!help.trim()
   const automatic = formula && objectValue(settings.formula).enabled === true
   const modes = setting(field, 'editability')?.declaration?.choices
   const grid = 'grid min-w-0 grid-cols-1 items-end gap-2.5 empty:hidden @min-[26rem]:grid-cols-2'
@@ -135,8 +138,14 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
   return <>
     <div className={grid}>{children}</div>
     {!readOnly && <>
-      {can('description') && <Description dark={dark} label={b('description')}
-        value={typeof settings.description === 'string' ? settings.description : ''} change={v => write('description', v)} />}
+      {can('description') && <>
+        {can('descriptionEnabled') && <CrmField standalone hideLabel widthUnits="full" fieldType="boolean" dark={dark} label={b('description')}>
+          {control => <CheckboxControl {...control} checked={enabled} onCheckedChange={next => write('descriptionEnabled', next)}
+            appearance={{ ...control.appearance, variant: 'none' }} />}
+        </CrmField>}
+        {(enabled || !can('descriptionEnabled')) && <Description dark={dark} label={b('description')}
+          value={help} change={v => write('description', v)} />}
+      </>}
       {pair(!stage && !automatic && (creating ? draftRequired : flag('required')), flag('protected'))}
       {pair(flag('hidden'), flag('showInFeed'))}
       {pair(

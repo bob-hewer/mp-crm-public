@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "attributes": [
     {
       "role": "text",
@@ -20,6 +20,9 @@
   "settings": {
     "label": {
       "kind": "text"
+    },
+    "descriptionEnabled": {
+      "kind": "boolean"
     },
     "description": {
       "kind": "text"
