@@ -24,14 +24,14 @@ func needsRangeCheck(calc metadata.Computation) bool {
 	return calc.Program.Result == "decimal" && calc.Program.Root.Op != "field" && calc.Program.Root.Op != "number"
 }
 
-// Even a boolean comparison or a template can divide by a changed input.
+// Even a boolean comparison or a template can fail after an input change.
 // Mark the whole program so SQL evaluates only the selected branch of IF.
-func containsDivision(node *formula.Instruction) bool {
-	return node.Op == "/" || slices.ContainsFunc(node.Args, containsDivision)
+func containsCheckedArithmetic(node *formula.Instruction) bool {
+	return node.Op == "/" || node.Op == "*" || node.Name == "POWER" || slices.ContainsFunc(node.Args, containsCheckedArithmetic)
 }
 
 func needsValidation(calc metadata.Computation) bool {
-	return needsRangeCheck(calc) || containsDivision(calc.Program.Root)
+	return needsRangeCheck(calc) || containsCheckedArithmetic(calc.Program.Root)
 }
 
 type calculationInput struct {

@@ -34,7 +34,7 @@ func (c *filterCompiler) formulaOperand(f *expressions.Formula, fx bool) (operan
 		if a.kind != "decimal" || b.kind != "decimal" {
 			return operand{}, records.ErrInvalid
 		}
-		sql, kind := binaryFormulaSQL(f.Op, a.sql, b.sql)
+		sql, kind := binaryFormulaSQL(f.Op, a.sql, b.sql, false)
 		return operand{sql, combineGuards(a.guard, b.guard), kind}, nil
 	default:
 		return operand{}, records.ErrInvalid

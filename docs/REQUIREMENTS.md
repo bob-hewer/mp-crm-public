@@ -42,7 +42,9 @@ Users must be able to [filter a polymorphic link by object type](architecture/QU
 
 ### Computed fields
 
-DATE_DIFF returns the absolute difference in seconds, rounded once to the nearest whole second with half seconds rounded up. A date denotes midnight UTC. The result is an integer and the destination field enforces its own range.
+DATE_DIFF returns the absolute difference in seconds, rounded once to the nearest whole second with half seconds rounded up. A date denotes midnight UTC. The result is an integer and the destination field enforces its own range. DURATION accepts only results of 0–315576000 whole seconds and returns NULL otherwise. DATE_ADD and DATE_SUBTRACT accept signed integer seconds and return NULL outside years 0001–9999. Dates require whole days.
+
+Drafts, filters and stored and virtual expressions must agree on the [intermediate product limit](architecture/CALCULATIONS.md#exact-products). Exceeding it in an evaluated branch must report a calculation error before a comparison can select a different branch.
 
 Filters, conditions, formulas, Lookup and Rollup share an [installation limit on relationship hops](architecture/CALCULATIONS.md#relationship-depth). At each restart use the greater of the configured depth (default two) and the deepest active saved path, including the route to a Rollup member and its condition. Apply that depth to new paths too. Removing the last longer path allows the next restart to lower the limit. Show administrators both values and when changes take effect. Preserve independent access, complexity and collection limits.
 

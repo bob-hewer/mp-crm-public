@@ -5404,6 +5404,10 @@
               ]
             }
           },
+          "resultHintKey": {
+            "type": "string",
+            "description": "Localized result unit and range for the function signature."
+          },
           "resultArgument": {
             "type": "integer",
             "minimum": 1,
