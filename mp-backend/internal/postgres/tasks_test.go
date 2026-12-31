@@ -203,9 +203,20 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	admin := iam.Principal{SubjectID: user}
 	r := newACLFixture(db, old, nil)
 	folder := fCreate(t, r.RecordRepository, admin, "TaskFolder", map[string]any{"name": "Team"})
-	list := fCreate(t, r.RecordRepository, admin, "TaskList", map[string]any{
-		"name": "Private", "private": true, "folderId": folder.ID, "members": []any{map[string]any{"id": user}},
+	// Create in descending UUID order to distinguish legacy ordering from appends.
+	addList := func(id string, values map[string]any) records.Row {
+		t.Helper()
+		values["folderId"] = folder.ID
+		row, err := r.Create(ctx, admin, "TaskList", records.Change{ID: id, Values: values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	list := addList("5a87fb84-b568-4a01-85b0-000000000003", map[string]any{
+		"name": "Private", "private": true, "members": []any{map[string]any{"id": user}},
 	})
+	shared := addList("5a87fb84-b568-4a01-85b0-000000000002", map[string]any{"name": "Shared"})
 	board := fCreate(t, r.RecordRepository, admin, "TaskBoard", map[string]any{"name": "Review"})
 	stage := fCreate(t, r.RecordRepository, admin, "TaskStage", map[string]any{"name": "Pending", "boardId": board.ID})
 	blocker := fCreate(t, r.RecordRepository, admin, "Task", map[string]any{"name": "Prepare", "listId": list.ID})
@@ -224,6 +235,18 @@ func TestPrivateTaskListOwnerUpgrade(t *testing.T) {
 	}
 	if got.Version != list.Version || got.Values["sharingEnabled"] != nil || !reflect.DeepEqual(got.Values["members"], list.Values["members"]) {
 		t.Fatal("upgrade changed existing invitations", got.Values)
+	}
+	added := addList("5a87fb84-b568-4a01-85b0-000000000001", map[string]any{"name": "Added"})
+	upgraded, err := r.Get(ctx, admin, "TaskFolder", folder.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, member := range upgraded.Values["lists"].([]any) {
+		ids = append(ids, member.(map[string]any)["id"].(string))
+	}
+	if !slices.Equal(ids, []string{shared.ID, list.ID, added.ID}) {
+		t.Fatal("expected legacy lists by UUID, then new list", ids)
 	}
 	previous, err := r.Get(ctx, admin, "Task", task.ID)
 	if err != nil || previous.Values["priority"] != nil || previous.Values["allDay"] != nil {
