@@ -62,38 +62,12 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
   const [failure, report] = useState<string>()
   const value = useRef('')
   const writing = useRef(false)
-  const grants = useCapabilities(screen, target ? [target.id] : [], false, target?.version)
-  const allowed = !!target && !grants.isError && grants.data?.some(item =>
-    item.id === target.id && item.version === target.version && item.actions.includes('update'))
-  useDraftGuard(!!target && !!allowed)
-
   function close() {
     select(undefined)
     invalidate(undefined)
     report(undefined)
     save.reset()
   }
-  useEffect(() => {
-    if (!target || allowed) return
-    if (!grants.isPending) {
-      select(undefined)
-      invalidate(undefined)
-      report(grants.isError ? problem(grants.error) : t('denied'))
-      return
-    }
-    // A late permission response must never pull focus back from a new click.
-    const abandon = () => select(undefined)
-    const cancel = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' || event.key === 'Tab') abandon()
-    }
-    document.addEventListener('pointerdown', abandon)
-    document.addEventListener('keydown', cancel)
-    return () => {
-      document.removeEventListener('pointerdown', abandon)
-      document.removeEventListener('keydown', cancel)
-    }
-  }, [target, grants.isPending, grants.isError, allowed])
-
   const save = useMutation({
     ...quiet,
     mutationFn: ({ id, version, changes, base, column, row }: Target & { changes: RecordValues; row: RecordRow }) => {
@@ -114,6 +88,34 @@ export function useTableCell(screen: Screen & { display: ReturnType<typeof useFi
     },
     onSettled() { writing.current = false },
   })
+
+  // Once submitted, the command owns its outcome. A live revocation can
+  // invalidate the whole view before a minimal receipt reaches the browser.
+  const grants = useCapabilities(screen, target && !save.isPending ? [target.id] : [], false, target?.version)
+  const allowed = !!target && (save.isPending || !grants.isError && grants.data.some(item =>
+    item.id === target.id && item.version === target.version && item.actions.includes('update')))
+  useDraftGuard(!!target && !!allowed)
+
+  useEffect(() => {
+    if (!target || allowed) return
+    if (!grants.isPending) {
+      select(undefined)
+      invalidate(undefined)
+      report(grants.isError ? problem(grants.error) : t('denied'))
+      return
+    }
+    // A late permission response must never pull focus back from a new click.
+    const abandon = () => select(undefined)
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' || event.key === 'Tab') abandon()
+    }
+    document.addEventListener('pointerdown', abandon)
+    document.addEventListener('keydown', cancel)
+    return () => {
+      document.removeEventListener('pointerdown', abandon)
+      document.removeEventListener('keydown', cancel)
+    }
+  }, [target, grants.isPending, grants.isError, allowed])
 
   function activate(row: RecordRow, column: string) {
     const field = schema.fields[column]

@@ -57,7 +57,10 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
   const pages = types.data?.pages ?? []
   const manage = item?.actions.some(action => action === 'update' || action === 'delete')
   const { grants, rights } = usePageRights(manage && ready ? schema.data : undefined, pages, csrfToken)
-  const failed = [schema, scoped ? boardFailure : undefined, types, ...rights].find(result => result?.isError)
+  const failures = [schema, scoped ? boardFailure : undefined, types, ...rights].filter(result => result?.isError)
+  const failed = failures[0]
+  const retry = failed && <Alert dark={dark} tone="error" title={problem(failed.error) + ' · ' + t('retry')}
+    onClick={() => { for (const failure of failures) void failure?.refetch() }} />
   const rows = pages.flatMap(page => page.items)
   function writable(row: RecordRow) {
     const grant = grants.get(row.id)
@@ -82,7 +85,7 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
   const current: RecordProjection | undefined = source && { ...source, object: 'TaskType', values: { ...source.values, ...patch } }
   function refresh() {
     void refreshTaskViews(client)
-    for (const queryKey of [['task-catalog', subject, 'TaskType'], ['task-type'], ['rights', 'TaskType'],
+    for (const queryKey of [['task-catalog', subject, 'TaskType'], ['task-type'],
       ['candidates', subject, 'TaskType'], ['trash-overview']]) void client.invalidateQueries({ queryKey: ['crm', ...queryKey] })
   }
   const save = useMutation({
@@ -136,7 +139,8 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
     <h3 className="text-sm font-semibold">{text('TaskTypeLabel')}{editing && !creating && ' · ' + taskName(editing)}</h3>
     {save.error && <Alert dark={dark} tone="error" title={save.error instanceof RecordRequestError && save.error.issues.length
       ? taskIssueText(save.error.issues, i18n) : problem(save.error)} />}
-    {!allowed.length && <Alert dark={dark} tone="warning" title={t('denied')} />}
+    {retry ?? (!allowed.length && (rights.some(query => query.isFetching) ? <ShellLoading>{t('loading')}</ShellLoading> :
+      <Alert dark={dark} tone="warning" title={t('denied')} />))}
     {allowed.map(name => name === 'board' ?
       <Choice key={name} dark={dark} label={text('field.board')} items={['none', ...ids]}
         description={boardId ? undefined : text('unboundTypeHint')}
@@ -154,8 +158,7 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
         onClick={() => edit('new')} />}
       <LocalSearch dark={dark} locale={i18n.locale === 'ru' ? 'ru' : 'en'} value={search} onSearch={find} />
     </div>
-    {failed ? <Alert dark={dark} tone="error" title={problem(failed.error) + ' · ' + t('retry')}
-      onClick={() => void failed.refetch()} /> : !ready || !types.data ? <ShellLoading>{t('loading')}</ShellLoading> :
+    {retry ?? (!ready || !types.data ? <ShellLoading>{t('loading')}</ShellLoading> :
       !rows.length ? <p className="text-sm text-muted">{t('empty')}</p> :
         <ul aria-label={text('TaskType')} className="divide-y divide-divider">
           {rows.map(row => {
@@ -173,7 +176,7 @@ export function useTaskTypes({ dark, csrfToken, scope, item, boards: readable }:
               {commands(row)}
             </li>
           })}
-        </ul>}
+        </ul>)}
     {types.hasNextPage && <ButtonControl label={t('more')} appearance={action}
       disabled={types.isFetching} onClick={() => void types.fetchNextPage()} />}
   </div>

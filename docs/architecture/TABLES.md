@@ -56,7 +56,9 @@ The [workspace table](../../mp-frontend/src/workspace/RecordListRows.tsx) starts
 
 The title column keeps its [link style](CLIENT_RUNTIME.md#typography-and-sizing) and record URL wherever the reader moves it. A plain click or Enter uses the host's card opening policy. Modified clicks retain browser navigation. Related tables only link saved members that the user can open.
 
-Opening a menu requests [capabilities](QUERY_API_GO.md#object-catalog-and-row-actions) for the loaded window in one batch. Scrolling alone issues no permission queries. Only matching IDs, row versions and catalog revisions enable commands. The server verifies each operation again.
+Opening a table menu asks for [capabilities](QUERY_API_GO.md#object-catalog-and-row-actions) for its row. The ordinary table does not request permissions just for scrolling. Lists, boards and editable related tables load permissions for their rows in batches of at most 200 missing IDs. [The client](../../mp-frontend/src/workspace/runtime.ts) shares in-flight requests and completed decisions with the menu, cell, editor and card for the same account, ACL revision, schema revision, object, ID, row version and context. Trash has separate decisions. A board with a differing ACL revision also has its own scope. Unused versioned entries expire after 15 seconds.
+
+A changed task or link refreshes the affected views. New versions of either endpoint need fresh decisions. Unchanged rows keep theirs. A task type permission failure can be retried in one click for all missing rows. Network errors leave the operation unavailable until recovery and show the request error. The server verifies each operation again.
 
 A process command uses just the row ID and follows the [same launch rules as a card](GO_WORKFLOWS.md#editing-and-running-in-the-browser). Moving the row to the trash requires a delete grant, a [dependency preview](RECORDS.md#trash-and-restoration) and explicit confirmation. The command carries the previewed version. The live subscription supplies the new table contents. Only a successful deletion removes that ID from the checked selection.
 

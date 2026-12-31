@@ -23,7 +23,7 @@ import { useInputLabels } from './input-labels'
 import { Filter, FilterTags } from './Filter'
 import type { RecordInputProps } from './RecordInput'
 import { catalogQuery, quiet, schemaQuery, useLabels, useSubject } from './runtime'
-import { refreshTaskLinks } from './task-model'
+import { refreshTaskViews } from './task-model'
 import { useFieldDisplay } from './field-display'
 import { canCreateRelated, label, personalRelationTable, relationModes, taskLinkFields, taskRequests, type RelationMode } from './schema'
 import { Board } from './Boards'
@@ -230,11 +230,11 @@ function Relation(props: Props & {
 }) {
   const { row, name, field, control, editable, onOpen, mode, records, onSearch, failed, memberLabel } = props
   const client = useQueryClient()
-  async function refreshLinks() {
-    if (props.onTaskLinksCommitted) return props.onTaskLinksCommitted()
+  async function refreshLinks(version: number) {
+    if (props.onTaskLinksCommitted) return props.onTaskLinksCommitted(version)
     // Card consumers surface read errors and retries on their own pages.
     // A failed read must never turn the committed delta into a failed write.
-    await refreshTaskLinks(client)
+    await refreshTaskViews(client)
   }
   const { t, locale } = useInputLabels()
   const subject = useSubject()

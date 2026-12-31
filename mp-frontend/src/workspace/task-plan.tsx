@@ -53,7 +53,7 @@ export function useTaskPlan({ schema, dark, csrfToken, records, grants, loading,
     },
     onSuccess() {
       preview.reset()
-      for (const key of ['task-workspace', 'tasks', 'rights', 'planning', 'calendar']) {
+      for (const key of ['task-workspace', 'tasks', 'planning', 'calendar']) {
         void client.invalidateQueries({ queryKey: ['crm', key] })
       }
     },

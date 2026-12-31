@@ -4568,7 +4568,9 @@ test('a related table filters, sorts, searches and reads expanded paths within o
   await expect(table.getByText('Boris Ltd.')).toBeVisible()
 })
 
-for (const concurrent of [false, true, 'minimal', 'conflict'] as const) test(concurrent === 'conflict'
+for (const concurrent of [false, true, 'minimal', 'early', 'late', 'conflict'] as const) test(concurrent === 'early' || concurrent === 'late'
+  ? 'a related table receives a minimal receipt with ' + concurrent + ' revocation'
+  : concurrent === 'conflict'
   ? 'a related table reconciles a conflicting response before its socket update'
   : concurrent === 'minimal'
   ? 'a minimal receipt closes a related table cell after a lost response'
@@ -4591,7 +4593,13 @@ for (const concurrent of [false, true, 'minimal', 'conflict'] as const) test(con
   const response = new Promise<void>(resolve => { acknowledge = resolve })
   let cursor = 1
   let patches = 0
+  let reads = 0
   let totals = 0
+  let key: string | undefined
+  const revoke = () => {
+    members[0] = { name: 'Restricted', canOpen: false }
+    publish()
+  }
   await page.route('**/api/web/records/Person/capabilities', route => {
     expect(route.request().postDataJSON()).toEqual({ ids: [person] })
     return route.fulfill({ json: { revision: 'r', items: [{ id: person, version: row.version, actions }] } })
@@ -4608,11 +4616,19 @@ for (const concurrent of [false, true, 'minimal', 'conflict'] as const) test(con
       }
       if (patches === 1) return route.fulfill({ status: 400, json: { error: 'invalid_record',
         issues: [{ object: 'Person', id: person, field: 'hours', code: 'max', params: { max: 2 } }] } })
-      if (concurrent === 'minimal') {
+      if (concurrent === 'minimal' || concurrent === 'early' || concurrent === 'late') {
         if (patches === 2) {
+          key = route.request().headers()['idempotency-key']
           row.values.hours = 4
           row.version++
           return route.abort()
+        }
+        expect(key).toBeTruthy()
+        expect(route.request().headers()['idempotency-key']).toBe(key)
+        expect(route.request().headers().prefer).toBe('return=minimal')
+        if (concurrent === 'early') {
+          revoke()
+          await expect(input).toHaveCount(0)
         }
         return route.fulfill({ status: 204, headers: { 'Preference-Applied': 'return=minimal' } })
       }
@@ -4623,6 +4639,7 @@ for (const concurrent of [false, true, 'minimal', 'conflict'] as const) test(con
       await response
       return route.fulfill({ json: saved })
     }
+    reads++
     expect(new URL(route.request().url()).searchParams.get('relatedFields')).toBe('mentor.name')
     return route.fulfill({ json: { ...row, relatedValues: { 'mentor.name': cursor === 1 ? 'Alex' : 'Boris' } } })
   })
@@ -4674,6 +4691,16 @@ for (const concurrent of [false, true, 'minimal', 'conflict'] as const) test(con
     acknowledge()
     await expect(input).toHaveCount(0)
     await expect(table.locator('tbody').getByText('4', { exact: true })).toBeVisible()
+    expect(patches).toBe(3)
+    return
+  }
+  if (concurrent === 'early' || concurrent === 'late') {
+    await expect(page.getByText(/Changes saved/)).toBeVisible()
+    if (concurrent === 'late') revoke()
+    await expect(input).toHaveCount(0)
+    await expect(table.getByText('Anna')).toHaveCount(0)
+    await expect(page.getByText(/data has changed/i)).toHaveCount(0)
+    if (concurrent === 'early') expect(reads).toBe(1)
     expect(patches).toBe(3)
     return
   }

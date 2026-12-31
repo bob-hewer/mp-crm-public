@@ -39,7 +39,7 @@ func (t *recordTx) pipelineScope(object string, plan *selection, keys ...string)
 	if len(permitted) == 0 {
 		return records.ErrForbidden
 	}
-	scope := t.scopeExpr(object, d, d.RequiredScopes("read")|d.RequiredScopes("read_feed"), &plan.args)
+	scope := t.scopeMask(object, d, d.RequiredScopes("read")|d.RequiredScopes("read_feed"), &plan.args, plan)
 	plan.from += " AND " + scope + " IN (" + strings.Join(permitted, ",") + ")"
 	return nil
 }

@@ -53,7 +53,7 @@ func (t *recordTx) auditViews(rows []historyRow) (map[records.Ref]*historyView, 
 			return nil, err
 		}
 		d := t.decisions[object]
-		mask := t.scopeExpr(object, d, d.RequiredScopes("read")|d.RequiredScopes("read_feed"), &plan.args)
+		mask := t.scopeMask(object, d, d.RequiredScopes("read")|d.RequiredScopes("read_feed"), &plan.args, &plan)
 		plan.from += " AND o.id=ANY(" + addArg(&plan.args, group) + "::text[]::uuid[])"
 		cursor, err := t.Query(t.ctx, "SELECT o.id::text,"+mask+plan.tables+plan.from, plan.args...)
 		if err != nil {

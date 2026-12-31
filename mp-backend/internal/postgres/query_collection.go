@@ -154,7 +154,7 @@ func (c *filterCompiler) singleLink(field string) (pathSource, bool, error) {
 	if err != nil {
 		return pathSource{}, true, err
 	}
-	joined, err := c.join(pathSource{alias: "o", guard: "TRUE"}, expressions.Step{Object: c.object, Link: a, Target: target})
+	joined, err := c.join(pathSource{alias: "o", scope: c.plan.mask, guard: "TRUE"}, expressions.Step{Object: c.object, Link: a, Target: target})
 	return joined, true, err
 }
 
@@ -184,7 +184,7 @@ func (c *filterCompiler) has(field string, values []any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	guard, err := c.tx.queryVisibility(c.object, a, c.args)
+	guard, err := c.tx.visibleAt(c.object, a, c.plan.mask, c.args)
 	if err != nil {
 		return "", err
 	}
@@ -344,7 +344,6 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 	if err := t.allow(target, "read"); err != nil {
 		return "", err
 	}
-	scope := t.scopeFilter(target, t.decisions[target], "read", c.args)
 	// Each membership predicate has its own correlated relation scope. Only
 	// the candidate's to-one prefix can share joins with other predicates.
 	c.memberJoins++
@@ -357,24 +356,22 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 	if len(c.joins)+c.memberJoins > maxQueryJoins {
 		return "", records.ErrInvalid
 	}
-	tables := " FROM " + objectTable(target) + " o JOIN " + accountIdentities +
-		" i ON i.id=o.id AND i.object_key=" + addArg(c.args, target) + " LEFT JOIN " + lifecycle + " l ON l.id=o.id"
+	sourcePlan := t.readSource(target, activeClause(target), c.args)
 	member := "o.id"
 	visibility, projected := "", ""
 	if suffix := list.projection; suffix != nil {
-		nested := filterCompiler{tx: t, object: target, plan: &selection{}, args: c.args, joins: make(map[string]pathSource)}
+		nested := filterCompiler{tx: t, object: target, plan: &sourcePlan, args: c.args, joins: make(map[string]pathSource)}
 		source, guard, err := nested.bindPath(*suffix)
 		if err != nil {
 			return "", err
 		}
-		tables += nested.plan.tables
 		if list.indexed {
 			// Rank readable members before checking their projected field.
 			// A hidden value consumes its position and makes the result unknown.
 			visibility = ",(" + guard + ") IS TRUE AS visible"
 			projected = ",v.visible"
 		} else {
-			scope += " AND " + guard
+			sourcePlan.from += " AND " + guard
 		}
 		member, err = t.queryColumn(suffix.Object, suffix.Attribute, source.alias)
 		if err != nil {
@@ -384,7 +381,7 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 			member += ` COLLATE "C"`
 		}
 	}
-	visible := "SELECT o.id," + member + " AS member" + visibility + tables + " WHERE " + activeClause(target) + " AND " + scope
+	visible := "SELECT o.id," + member + " AS member" + visibility + sourcePlan.tables + sourcePlan.from
 	from, key, value := t.projectedRelationStorage(b, c.args)
 	return "SELECT v.member AS value,row_number() OVER (ORDER BY " + relationPosition(b, "e") + " NULLS FIRST,v.id) AS ordinal" + projected + " FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
 		" WHERE e." + key + "=" + list.alias + ".id", nil

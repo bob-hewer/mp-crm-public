@@ -1599,3 +1599,25 @@ it('rechecks the same draft after cancelling a conditional requirement and chang
   expect(draft.values.name).toBe('Plan later')
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('drafts'))).toHaveLength(1)
 })
+
+it('offers retry instead of denying access after a task editor permission request fails', async () => {
+  const { wrapper, fetch } = setup()
+  let checks = 0
+  fetch.mockImplementation(async url => {
+    if (url.endsWith('/Task/schema')) return Response.json(descriptor)
+    if (url.endsWith('/Task/capabilities')) {
+      if (++checks === 1) return failures()
+      return Response.json({ revision: 'r', items: [{ id: first, version: task.version, actions: ['read', 'update'] }] })
+    }
+    return failures()
+  })
+  function Host() {
+    const editor = useTaskEditor(props)
+    return <><button onClick={() => editor.show({ object: 'Task', mode: 'changeDeadline', row: task })}>Edit</button>{editor.content}</>
+  }
+  render(<Host />, { wrapper })
+  await click('Edit')
+  await click('Retry')
+  await waitFor(() => expect(checks).toBe(2))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+})

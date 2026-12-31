@@ -226,7 +226,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     }
     return { records, rows: [...records.values()], unseen }
   }, [data])
-  const { rights, grants } = usePageRights(item?.actions.some(action => action === 'update' || action === 'delete')
+  const { rights, grants, access: rowAccess } = usePageRights(item?.actions.some(action => action === 'update' || action === 'delete')
     ? descriptor : undefined, pages, csrfToken)
   const completion = useTaskToggle({ schema: descriptor, csrfToken, show: editor.show,
     current: id => ({ row: records.get(id), grant: grants.get(id) }) })
@@ -413,7 +413,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
     {deleting && descriptor && <Lifecycle dark={dark} csrfToken={csrfToken} schema={descriptor} row={deleting}
       operation="delete" onDismiss={() => remove(undefined)} done={() => {
         remove(undefined)
-        for (const key of ['task-workspace', 'tasks', 'rights', 'workspace-calendar', 'trash-overview']) {
+        for (const key of ['task-workspace', 'tasks', 'workspace-calendar', 'trash-overview']) {
           void client.invalidateQueries({ queryKey: ['crm', key] })
         }
       }} />}
@@ -465,8 +465,7 @@ export function Tasks({ dark, csrfToken, scope, open, assignments, catalog = [],
             const actions = commands(row)
             const grant = grants.get(row.id)
             const pending = completion.pending.has(row.id)
-            const access = pending ? 'checking' : grant?.version === row.version && grant.actions.includes('update') ? 'granted'
-              : rights.some(page => page.isFetching) ? 'checking' : 'denied'
+            const access = pending ? 'checking' : rowAccess(row)
             const menu = text('actions') + ' · ' + title(row)
             return <>
               <ListLine row={row} schema={listSchema} dark={dark} layout="twoLines"
