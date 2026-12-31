@@ -61,7 +61,7 @@ func replaceCatalog(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO "+revisionTable+" VALUES(true,$1,gen_random_uuid(),$2,$3,$4)", c.Digest(), factory.Fingerprint(), custom.Fingerprint(), fmt.Sprintf("%x", sha256.Sum256(compiled))); err != nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO "+revisionTable+" SELECT true,$1,gen_random_uuid(),$2,$3,$4,fingerprint FROM mpcrm_metadata.binding_receipt", c.Digest(), factory.Fingerprint(), custom.Fingerprint(), fmt.Sprintf("%x", sha256.Sum256(compiled))); err != nil {
 		return err
 	}
 	// Reconstruct and check both layers before SQL accepts the physical model.
@@ -72,7 +72,7 @@ func replaceCatalog(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
 func readLayers(ctx context.Context, tx pgx.Tx, digest string) (metadata.Layers, error) {
 	l := metadata.Layers{Digest: digest, Factory: metadata.Documents{}, Custom: metadata.Documents{}, Legacy: map[string]string{}}
 	var fh, ch string
-	if err := tx.QueryRow(ctx, "SELECT generation::text,factory_hash,custom_hash,compiled_hash FROM "+revisionTable+" WHERE singleton AND digest=$1", digest).Scan(&l.Generation, &fh, &ch, &l.CompiledHash); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT generation::text,factory_hash,custom_hash,compiled_hash FROM "+revisionTable+" WHERE singleton AND digest=$1 AND binding_hash=(SELECT fingerprint FROM mpcrm_metadata.binding_receipt)", digest).Scan(&l.Generation, &fh, &ch, &l.CompiledHash); err != nil {
 		return l, fmt.Errorf("metadata publication binding: %w", err)
 	}
 	rows, err := tx.Query(ctx, `SELECT d.factory,d.section,CASE WHEN e.kind='catalog' THEN e.id::text ELSE e.key END,d.format,d.revision,p.path,p.flag,p.label,p.structured
@@ -188,6 +188,13 @@ func (s *Service) CatalogLayers(ctx context.Context) (metadata.Layers, error) {
 			var err error
 			l, err = readLayers(ctx, tx, l.Digest)
 			return err
+		}
+		var damaged bool
+		if err := tx.QueryRow(ctx, "SELECT to_regclass('mpcrm_metadata.entities') IS NOT NULL").Scan(&damaged); err != nil {
+			return err
+		}
+		if damaged {
+			return errors.New("missing PostgreSQL metadata revision")
 		}
 		if old {
 			if err := tx.QueryRow(ctx, "SELECT files FROM "+catalogSources+" WHERE singleton AND digest=$1", l.Digest).Scan(&l.Custom); err != nil {

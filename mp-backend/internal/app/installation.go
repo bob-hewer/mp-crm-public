@@ -186,7 +186,7 @@ func (i installation) loadStores(ctx context.Context, db *postgres.Service, appl
 	if !apply {
 		if cache != nil {
 			if id, err := i.identity(); err == nil {
-				_ = id
+				catalog.UseCache(cache.NewCatalogCache(id))
 			}
 		}
 		if err := catalog.LoadAccepted(ctx); err != nil {

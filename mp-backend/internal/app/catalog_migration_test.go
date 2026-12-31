@@ -69,6 +69,10 @@ func TestMigrationResumesAfterCommitAndCleansVerifiedSources(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	first := filepath.Join(filepath.Dir(source), "Customer.json")
+	if err := os.WriteFile(first, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	write("{broken")
 	if err := i.migrate(ctx, io.Discard); err == nil {
 		t.Fatal("damaged source installed")
@@ -96,6 +100,9 @@ func TestMigrationResumesAfterCommitAndCleansVerifiedSources(t *testing.T) {
 	if b, err := os.ReadFile(source); err != nil || string(b) != "changed since verification" {
 		t.Fatal("changed source deleted", err)
 	}
+	if b, err := os.ReadFile(first); err != nil || string(b) != "{}" {
+		t.Fatal("cleanup started before verifying every source", err)
+	}
 	write(valid)
 	sibling := filepath.Join(filepath.Dir(source), "user-file")
 	if err = os.WriteFile(sibling, []byte("keep"), 0600); err != nil {
@@ -115,5 +122,31 @@ func TestMigrationResumesAfterCommitAndCleansVerifiedSources(t *testing.T) {
 		if b, err := os.ReadFile(sibling); err != nil || string(b) != "keep" {
 			t.Fatal("unrelated data deleted", err)
 		}
+	}
+}
+
+// Even when the receipt and source values still match, a damaged typed
+// binding must stop startup instead of silently changing access.
+func TestCatalogRejectsDamagedBindings(t *testing.T) {
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	conn := pool.Config().ConnConfig
+	db, err := postgres.Open(ctx, config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
+	initial := databaseCatalogService(root, state, db)
+	if err := initial.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tag, err := pool.Exec(ctx, `UPDATE mpcrm_metadata.properties SET scope='own' WHERE action='read' AND scope='all' AND NOT factory`)
+	if err != nil || tag.RowsAffected() == 0 {
+		t.Fatal("missing role scopes", err)
+	}
+	fresh := databaseCatalogService(root, state, db)
+	if err := fresh.LoadAccepted(ctx); err == nil || fresh.Snapshot() != nil {
+		t.Fatal("damaged binding accepted")
 	}
 }

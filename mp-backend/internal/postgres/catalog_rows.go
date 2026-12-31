@@ -163,18 +163,67 @@ func (r *catalogRows) layer(factory bool, docs metadata.Documents) (metadata.Doc
 				}
 				return nil
 			}
-			var field, role, action, scope, flag, label, structured any
+			var field, role, attribute, resource, level, action, scope, flag, label, structured any
 			if (section == "definition/objects" || section == "protection/objects") && len(parts) >= 2 && (parts[0] == "fields" || parts[0] == "relations") {
 				field = fieldID(key, parts[1])
 			}
 			if section == "acl/objects" || section == "acl/admin" || section == "acl/files" {
-				if id := r.roles[parts[0]]; id != "" {
+				if section != "acl/objects" {
+					resource = entity
+				}
+				grant := parts
+				if len(parts) >= 2 && parts[0] == "grants" {
+					// The first supported ACL format used UUID/action/scope keys.
+					grant = append(strings.Split(parts[1], "/"), parts[2:]...)
+					role = uuid.FromStringOrNil(grant[0])
+				} else if id := r.roles[parts[0]]; id != "" {
 					role = uuid.FromStringOrNil(id)
-					if len(parts) >= 2 {
-						action = parts[1]
+				}
+				if role != nil && len(grant) >= 2 {
+					action = grant[1]
+				}
+				if section == "acl/objects" && role != nil && len(grant) >= 3 {
+					scope = grant[2]
+					if len(grant) == 5 {
+						switch grant[3] {
+						case "fieldAccess":
+							field = fieldID(key, grant[4])
+						case "attributeAccess":
+							attribute = metadataID("attribute", key+"."+grant[4])
+						}
+						switch v := value.(type) {
+						case string:
+							level = v
+						case bool:
+							if v {
+								level = "all"
+							} else {
+								level = "none"
+							}
+						}
 					}
-					if section == "acl/objects" && len(parts) >= 3 {
-						scope = parts[2]
+				}
+				if section == "acl/objects" && len(parts) == 1 {
+					switch strings.TrimPrefix(parts[0], "$") {
+					case "ownerField", "groupField":
+						if name, ok := value.(string); ok && name != "" {
+							field = fieldID(key, name)
+						}
+					}
+				}
+			}
+			if section == "acl/roles" {
+				role = entity
+				if len(parts) == 3 {
+					switch parts[0] {
+					case "files", "admin":
+						resource = metadataID(parts[0], parts[1])
+						action = parts[2]
+					case "objects":
+						if parts[1] == "actions" {
+							action = parts[2]
+							scope = value
+						}
 					}
 				}
 			}
@@ -190,7 +239,7 @@ func (r *catalogRows) layer(factory bool, docs metadata.Documents) (metadata.Doc
 				}
 				structured = data
 			}
-			r.properties = append(r.properties, []any{factory, section, entity, slices.Clone(parts), field, role, action, scope, flag, label, structured})
+			r.properties = append(r.properties, []any{factory, section, entity, slices.Clone(parts), field, role, attribute, resource, level, action, scope, flag, label, structured})
 			return nil
 		}
 		for k, v := range doc {
@@ -211,7 +260,7 @@ func (r *catalogRows) insert(ctx context.Context, tx pgx.Tx) error {
 		{"relations", "field_id position target_id inverse_id cascade_delete", r.relations},
 		{"index_members", "index_id position object_id field_id is_unique deduplicate", r.indexes},
 		{"definitions", "factory section entity_id format revision", r.definitions},
-		{"properties", "factory section entity_id path field_id role_id action scope flag label structured", r.properties},
+		{"properties", "factory section entity_id path field_id role_id attribute_id resource_id access_level action scope flag label structured", r.properties},
 	} {
 		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"mpcrm_metadata", part.name}, strings.Fields(part.columns), pgx.CopyFromRows(part.values)); err != nil {
 			return fmt.Errorf("write metadata %s: %w", part.name, err)
