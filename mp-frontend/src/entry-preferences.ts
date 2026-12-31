@@ -1,4 +1,5 @@
 import { applyTranslations } from './i18n'
+import { replaceEqualDeep } from '@tanstack/react-query'
 import { useLingui } from '@lingui/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { editThemeValues, readTheme, saveTheme, themeFormat, ThemeRequestError, type ThemeEdit, type ThemePatch, type ThemeSnapshot, type ThemeValues } from './theme'
@@ -44,28 +45,40 @@ function store(key: string, value: Choice) {
 type Preview = { shell: ShellSettingsValue; dark: boolean; setWidth: (width: number) => void }
 
 export class ThemeReview extends ThemeRequestError {
-  constructor(readonly current: ThemeSnapshot, readonly conflicts: SettingConflict[]) { super(409) }
+  constructor(readonly current: ThemeSnapshot, readonly conflicts: SettingConflict[], readonly patch: ThemePatch) { super(409) }
 }
 
-async function accountChoices(csrfToken: string, edit: ThemeEdit, cancelled: () => boolean) {
-  const current = !edit.base || edit.refresh ? await readTheme() : edit.base
-  if (cancelled()) return
-  if (current.theme.formatVersion !== themeFormat) throw new Error('Unsupported theme format')
-  if (edit.layer === 'shared' && !current.canManage) throw new ThemeRequestError(403)
-  const { values } = edit.layer === 'shared' ? current.theme : current.personal
-  let next = editThemeValues(values, edit.patch)
-  if (edit.refresh && edit.base) {
-    const original = (edit.layer === 'shared' ? edit.base.theme : edit.base.personal).values
-    const { value, conflicts } = mergeSettings(original, editThemeValues(original, edit.patch), values)
-    if (conflicts.length) throw new ThemeReview(current, conflicts)
-    next = value
+async function accountChoices(csrfToken: string, edit: ThemeEdit, cancelled: () => boolean, reconcile: boolean) {
+  let current = !edit.base || edit.refresh ? await readTheme() : edit.base
+  const values = (data: ThemeSnapshot) => edit.layer === 'shared' ? data.theme.values : data.personal.values
+  let original = values(edit.base ?? current)
+  let next = editThemeValues(original, edit.patch)
+  while (!cancelled()) {
+    if (current.theme.formatVersion !== themeFormat) throw new Error('Unsupported theme format')
+    if (edit.layer === 'shared' && !current.canManage) throw new ThemeRequestError(403)
+    const remote = values(current)
+    const merged = mergeSettings(original, next, remote)
+    if (merged.conflicts.length) {
+      const patch = Object.fromEntries(Object.keys(edit.patch).map(key => [key, merged.value[key]]))
+      throw new ThemeReview(current, merged.conflicts, patch)
+    }
+    if (replaceEqualDeep(remote, merged.value) === remote) return current
+    try {
+      const result = await saveTheme(current, edit.layer, merged.value, csrfToken)
+      if (result.theme.formatVersion !== themeFormat) throw new Error('Unsupported theme format')
+      return result
+    } catch (error) {
+      // Automatic edits have their own queue, which must also merge input
+      // typed after dispatch. Only explicit appearance edits retry here.
+      if (!reconcile || !(error instanceof ThemeRequestError && error.status === 409) || cancelled()) throw error
+      const latest = await readTheme()
+      if (latest.theme.revision === current.theme.revision &&
+        (edit.layer === 'shared' || latest.personal.revision === current.personal.revision)) throw error
+      current = latest
+      original = remote
+      next = merged.value
+    }
   }
-  const changed = Object.keys(edit.patch).some(key => values[key] !== next[key])
-  const snapshot = changed
-    ? await saveTheme(current, edit.layer, next, csrfToken)
-    : current
-  if (snapshot.theme.formatVersion !== themeFormat) throw new Error('Unsupported theme format')
-  return snapshot
 }
 
 type ThemeOperation = 'explicit' | 'autosave' | 'refresh'
@@ -156,7 +169,7 @@ export function useEntryPreferences(session?: Session, preview = false, publicMe
       }
       const request = queued.then(async () => {
         if (cancelled || !subjectId || !csrfToken) return
-        const value = await accountChoices(csrfToken, edit, () => cancelled)
+        const value = await accountChoices(csrfToken, edit, () => cancelled, operation === 'explicit')
         if (cancelled || !value) return
         setLoaded({ subjectId, csrfToken, snapshot: value })
         feedback()
@@ -205,6 +218,7 @@ export function useEntryPreferences(session?: Session, preview = false, publicMe
     dark: shellPreview?.dark ?? (mode === 'system' ? systemDark : mode === 'dark'),
     enhancedFocus, overrides, snapshot, issue: unavailable ? undefined : issue, autosave: status, saving, preview: shellPreview, setPreview,
     refresh: () => updateAccount.current?.({ layer: 'personal', patch: {} }, 'refresh'),
+    dismissIssue: () => setIssue(undefined),
     apply: async (edit: ThemeEdit) => !!await updateAccount.current?.(edit),
     reset: (name?: keyof Choice) => change(name ? { [name]: undefined } : { mode: undefined, locale: undefined }),
     signedIn: () => { signingIn.current = true },

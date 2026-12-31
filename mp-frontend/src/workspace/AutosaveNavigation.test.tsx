@@ -20,7 +20,7 @@ function Editor({ saving }: { saving: boolean }) {
 
 function mount(saving = false) {
   const theme = { pending: false, data: undefined, draft: undefined, saved: undefined,
-    edit: vi.fn(), retry: vi.fn(), discard: vi.fn() }
+    edit: vi.fn(), resolve: vi.fn(), retry: vi.fn(), discard: vi.fn() }
   const router = createMemoryRouter([{
     path: '*', element: <AutosaveNavigation theme={theme}><Editor saving={saving} /></AutosaveNavigation>,
   }], { initialEntries: ['/edit'] })

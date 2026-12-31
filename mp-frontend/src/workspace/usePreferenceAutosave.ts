@@ -5,7 +5,7 @@ import { mergeSettings, type SettingConflict } from './merge-settings'
 import { useAutosave } from './useAutosave'
 
 type PersonalDocument = { personal: { revision: number; values: ThemeValues } }
-type Failure = { reason: unknown; conflicts?: SettingConflict[] }
+type Failure = { reason: unknown; conflicts?: SettingConflict[]; original?: ThemePatch }
 type Edit<S, P> = {
   base?: S
   patch: P
@@ -34,6 +34,7 @@ export function usePreferenceAutosave<S extends PersonalDocument, P extends Them
     const active = generation.current
     const latest = await read()
     if (active !== generation.current) return
+    setSaved(latest)
     // Input may have changed again while fetching the conflicting document.
     setDraft(current => {
       if (!current) return
@@ -46,8 +47,12 @@ export function usePreferenceAutosave<S extends PersonalDocument, P extends Them
       const observed = sent && revision(latest) > revision(origin) &&
         replaceEqualDeep(remote, mergeSettings(base, sent, remote).value) === remote
       const { value, conflicts } = mergeSettings(observed ? sent : base, editThemeValues(base, current.patch), remote)
-      const patch = Object.fromEntries(Object.keys(current.patch).map(key => [key, value[key]])) as P
-      const failure = conflicts.length || current.rebased ? { reason, conflicts } : undefined
+      const changed = Object.keys(current.patch).filter(key => replaceEqualDeep(remote[key], value[key]) !== remote[key])
+      if (!changed.length && !conflicts.length) return
+      const patch = Object.fromEntries(changed.map(key => [key, value[key]])) as P
+      const original = Object.fromEntries(conflicts.map(({ path: [key] }) => [key, base[key]]))
+      const failure = conflicts.length ? { reason, conflicts, original } :
+        current.rebased && replaceEqualDeep(origin, latest) === origin ? { reason } : undefined
       return { base: latest, patch, rebased: true, failure }
     })
   }
@@ -86,7 +91,19 @@ export function usePreferenceAutosave<S extends PersonalDocument, P extends Them
     }
   })
   function edit(patch: P) {
-    setDraft(current => ({ base: data, ...current, patch: { ...current?.patch, ...patch } }))
+    setDraft(current => {
+      const next = { base: data, ...current, patch: { ...current?.patch, ...patch } }
+      if (current?.failure?.conflicts && current.base) {
+        const remote = values(current.base, next.patch)
+        const original = editThemeValues(remote, current.failure.original ?? {})
+        const { conflicts } = mergeSettings(original, editThemeValues(remote, next.patch), remote)
+        next.failure = conflicts.length ? { ...current.failure, conflicts } : undefined
+      }
+      return next
+    })
+  }
+  function resolve(patch: ThemePatch) {
+    setDraft(current => current && Object.keys(patch).length ? { base: current.base, patch: patch as P } : undefined)
   }
   function retry() {
     setDraft(current => current && { ...current, rebased: false, failure: undefined, refresh: !current.failure?.conflicts })
@@ -97,5 +114,5 @@ export function usePreferenceAutosave<S extends PersonalDocument, P extends Them
     setSaved(undefined)
     setDraft(undefined)
   }
-  return { data, edit, draft, pending: !!draft || sending, saved, retry, discard }
+  return { data, edit, draft, pending: !!draft || sending, saved, retry, discard, resolve }
 }
