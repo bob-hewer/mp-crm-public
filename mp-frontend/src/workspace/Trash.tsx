@@ -1,3 +1,4 @@
+import { RetireCard } from './card-navigation'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
@@ -25,6 +26,7 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
   onDismiss?: () => void
 }) {
   const { t, problem, action, primary, i18n } = useLabels(dark)
+  const retire = useContext(RetireCard)
   const path = 'records/' + schema.object + '/' + row.id
   const [fields, show] = useState<string[]>([])
   const [values, edit] = useState<RecordValues>({})
@@ -71,7 +73,11 @@ export function Lifecycle({ dark, schema, csrfToken, row, operation, done, onDis
         { method: 'POST', csrfToken, idempotencyKey, body })
     },
     onError(error) { preview.reset(); repair(error) },
-    onSuccess() { reset(); done() },
+    onSuccess() {
+      reset()
+      if (operation !== 'restore') retire(schema.object, row.id, true)
+      done()
+    },
   })
   const error = submit.error ?? preview.error
   const started = useRef(false)

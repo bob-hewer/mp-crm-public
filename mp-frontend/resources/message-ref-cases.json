@@ -1,6 +1,6 @@
 {
-  "en": {"at":"{field}: {reason}","max":"Maximum {value}.","subject":"Amount","summary":"{@subject} {fields}","count":"{n} {n|task|tasks|tasks|tasks}"},
-  "ru": {"at":"{reason} · {field}","max":"Не более {value}.","subject":"Сумма","summary":"{@subject} {fields}","count":"{n} {n|задача|задачи|задач|задачи}"},
+  "en": {"crm.listPair":" and ","crm.listLast":", and ","crm.listSeparator":", ","at":"{field}: {reason}","max":"Maximum {value}.","subject":"Amount","summary":"{@subject} {fields}","count":"{n} {n|task|tasks|tasks|tasks}"},
+  "ru": {"crm.listPair":" и ","crm.listLast":" и ","crm.listSeparator":", ","at":"{reason} · {field}","max":"Не более {value}.","subject":"Сумма","summary":"{@subject} {fields}","count":"{n} {n|задача|задачи|задач|задачи}"},
   "cases":[
     {"ref":{"key":"at","params":{"field":{"kind":"label","target":{"scope":"record","objectKey":"Order","path":["amount"]}},"reason":{"kind":"message","key":"max","params":{"value":"12345678901234567890.010"}}}},"en":"{value}: Maximum 12345678901234567890.010.","ru":"Не более 12345678901234567890.010. · {value}"},
     {"ref":{"key":"summary","params":{"fields":[]}},"en":"Amount ","ru":"Сумма "},

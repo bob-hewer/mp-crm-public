@@ -25,14 +25,32 @@ func reconcileExpressionSQL(ctx context.Context, tx pgx.Tx) error {
  BEGIN
   RETURN round(div(coalesce($1,0)*1e%d,coalesce($2,0))*1e-%d,%d);
  END;
- $$`, digits, digits, formula.DivisionScale))
+ $$;
+ CREATE OR REPLACE FUNCTION mpcrm_records.decimal_product(product numeric,base numeric,exponent numeric,projecting boolean)
+ RETURNS numeric LANGUAGE plpgsql STABLE STRICT PARALLEL SAFE SET search_path=pg_catalog AS $$
+ BEGIN
+  IF exponent NOT BETWEEN 0 AND %d OR exponent <> trunc(exponent) THEN RETURN NULL; END IF;
+  WHILE exponent > 0 LOOP
+   IF mod(exponent,2)=1 THEN product:=trim_scale(product*base); END IF;
+   exponent:=div(exponent,2);
+   IF exponent>0 THEN base:=trim_scale(base*base); END IF;
+   IF length(abs(product)::text)>%d OR (exponent>0 AND length(abs(base)::text)>%d) THEN
+    IF projecting THEN RETURN 'NaN'::numeric; END IF;
+    RAISE numeric_value_out_of_range USING MESSAGE='formula product too large';
+   END IF;
+  END LOOP;
+  RETURN product;
+ END;
+ $$`, digits, digits, formula.DivisionScale, formula.MaxExponent, formula.MaxProductLength, formula.MaxProductLength))
 	return err
 }
 
 // Both catalog computations and ad hoc Fx use this numeric domain.
-func binaryFormulaSQL(op, a, b string) (string, string) {
+func binaryFormulaSQL(op, a, b string, projecting bool) (string, string) {
 	switch op {
-	case "+", "-", "*":
+	case "*":
+		return fmt.Sprintf("mpcrm_records.decimal_product(COALESCE(%s,0),COALESCE(%s,0),1,%t)", a, b, projecting), "decimal"
+	case "+", "-":
 		return "(COALESCE(" + a + ",0) " + op + " COALESCE(" + b + ",0))", "decimal"
 	case "/":
 		return "mpcrm_records.decimal_divide(" + a + "," + b + ")", "decimal"

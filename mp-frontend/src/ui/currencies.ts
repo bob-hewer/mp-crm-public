@@ -1,3 +1,5 @@
+import { installationMessage } from '../i18n'
+
 // Pin the codes from Intl.supportedValuesOf('currency') so different browser
 // releases offer the same list. Only the labels depend on the user's locale.
 export const currencyCodes = `
@@ -20,13 +22,16 @@ export function currencySymbol(unit: string, locale: string) {
   return format.formatToParts(0).find(part => part.type === 'currency')?.value ?? unit
 }
 
-const catalogs = new Map<string, Record<string, string>>()
+const symbols = new Map<string, Record<string, string>>()
 
 export function currencyLabels(locale: string) {
-  const saved = catalogs.get(locale)
-  if (saved) return saved
-  const names = new Intl.DisplayNames(locale, { type: 'currency' })
-  const labels = Object.fromEntries(currencyCodes.map(code => [code, names.of(code) + ' · ' + code + ' · ' + currencySymbol(code, locale)]))
-  catalogs.set(locale, labels)
-  return labels
+  const language = locale === 'ru' ? 'ru' : 'en'
+  let cached = symbols.get(language)
+  if (!cached) {
+    cached = Object.fromEntries(currencyCodes.map(code => [code, currencySymbol(code, language)]))
+    symbols.set(language, cached)
+  }
+  return Object.fromEntries(currencyCodes.map(code => [
+    code, installationMessage(language, { key: 'currency.' + code }) + ' · ' + code + ' · ' + cached[code],
+  ]))
 }

@@ -1,3 +1,4 @@
+import { installationMessage } from '../i18n'
 import { useInputLabels } from './input-labels'
 import { format } from 'date-fns'
 import { enUS, ru } from 'date-fns/locale'
@@ -54,7 +55,7 @@ export function dateText(raw: string, field: FieldInfo, locale: 'ru' | 'en', zon
     if (field.settings?.relativeDisplay) {
       const day = Temporal.PlainDate.from(local.slice(0, 10))
       const delta = Temporal.Now.plainDateISO(zone).until(day).days
-      if (Math.abs(delta) <= 1) return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(delta, 'day') + local.slice(10)
+      if (Math.abs(delta) <= 1) return installationMessage(locale, { key: ['crm.relativePast', 'crm.relativeNow', 'crm.relativeNext'][delta + 1] }) + local.slice(10)
     }
     const pattern = field.settings?.displayFormat
     if (typeof pattern === 'string' && pattern.length && pattern.length <= 80) {

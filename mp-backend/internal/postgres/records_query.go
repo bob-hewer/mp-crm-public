@@ -43,6 +43,13 @@ func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object st
 		}
 		var err error
 		page, err = t.queryPage(object, q)
+		if isCalculationOverflow(err) && (len(q.Filter) > 0 || q.FilterText != "") {
+			path := "/filter"
+			if q.FilterText != "" {
+				path = "/filterText"
+			}
+			return &records.FieldError{Object: object, Path: path, Code: "calculation_overflow"}
+		}
 		return err
 	})
 	if err != nil {

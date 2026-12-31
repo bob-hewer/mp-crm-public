@@ -224,7 +224,7 @@ func TestNativeCatalogSelection(t *testing.T) {
 	current := entityCatalog(t, files).WithSourceFiles(map[string][]byte{"definition/objects/Local.json": field(existing)})
 	selected := map[string]json.RawMessage{"Local": field(unused), "Reused": field(existing), "Added": field(incoming)}
 	catalogs := map[string]json.RawMessage{
-		existing: json.RawMessage(`{"options": ["a","b"], "name":"Local"}`),
+		existing: json.RawMessage(`{"options": ["a","b"], "name":"Local","names":{}}`),
 		incoming: json.RawMessage(`{"name":"Incoming","options":["a"]}`),
 		unused:   json.RawMessage(`{"name":"Unused","options":[]}`),
 	}
@@ -234,6 +234,28 @@ func TestNativeCatalogSelection(t *testing.T) {
 		t.Fatal("only selected fields should bring in new lists", changes, review, err)
 	}
 	next := publishDefinitions(t, current, files, changes)
+	sources := map[string][]byte{}
+	for path, file := range files {
+		sources[path] = file.Data
+	}
+	next = next.WithSourceFiles(sources)
+	repeat := NativeReview{Dependencies: map[string][]string{}}
+	unchanged, err := repeat.mergeObjects(next, selected, []string{"Local"}, catalogs)
+	if err != nil || len(repeat.Conflicts) != 0 || !unchanged.empty() {
+		t.Fatal("changed on reimport", err, repeat, unchanged)
+	}
+	for _, raw := range []string{
+		`{"name":"Other","options":["a","b"]}`,
+		`{"name":"Local","options":["b","a"]}`,
+		`{"name":"Local","options":["a","c"]}`,
+		`{"name":"Local","names":{"ru":"Локальный"},"options":["a","b"]}`,
+	} {
+		check := NativeReview{Dependencies: map[string][]string{}}
+		_, err := check.mergeObjects(next, map[string]json.RawMessage{"Another": field(existing)}, nil, map[string]json.RawMessage{existing: json.RawMessage(raw)})
+		if err != nil || len(check.Conflicts) != 1 || check.Conflicts[0].Code != "different_definition" {
+			t.Fatal(raw, check.Conflicts, err)
+		}
+	}
 	if next.Definitions().OptionCatalogs[unused].Name != "" {
 		t.Fatal("the catalog of a skipped field was published")
 	}

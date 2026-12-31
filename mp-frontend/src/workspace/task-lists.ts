@@ -107,10 +107,10 @@ async function menuRecords(object: 'TaskList' | 'TaskFolder', csrfToken: string,
 function useMenuGrants(available: Schema | undefined, rows: RecordRow[], csrfToken: string) {
   const pages = []
   if (available) for (let i = 0; i < rows.length; i += 200) pages.push({ items: rows.slice(i, i + 200) })
-  const { grants, rights } = usePageRights(available, pages, csrfToken)
+  const { grants, rights, rowsByQuery } = usePageRights(available, pages, csrfToken)
   const pending = new Set<string>()
   for (const [index, page] of rights.entries()) {
-    if (page.isPending) for (const row of pages[index].items) pending.add(row.id)
+    if (page.isPending) pending.add(rowsByQuery[index].id)
   }
   return { grants, pending }
 }

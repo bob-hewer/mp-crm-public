@@ -174,4 +174,28 @@ func testCatalogRoundTrip(t *testing.T, server recordTestServer) {
 	if !reflect.DeepEqual(export(), exported) {
 		t.Fatal("preview changed exported configuration")
 	}
+	// An external producer can include an empty translation map. After the
+	// first publication the installed definition omits that map.
+	bareID := records.NewID()
+	field := json.RawMessage(`{"fields":{"rank":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"` + bareID + `"}}}}}`)
+	external := transfer.Package{Format: pack.Format, Version: pack.Version, Objects: map[string]json.RawMessage{"PlainRank": field},
+		Catalogs: map[string]json.RawMessage{bareID: json.RawMessage(`{"name":"Plain","names":{},"options":["a","b"]}`)}, Records: []records.Node{}}
+	for i := 0; i < 3; i++ {
+		if i == 2 {
+			external.Objects["AnotherRank"] = field
+		}
+		var review, applied transfer.NativeReview
+		web.call("POST", route+"preview", request{"package": external}, 200, &review)
+		if len(review.Conflicts) != 0 || review.Digest == "" || i == 1 && len(review.Objects) != 0 || i > 0 && len(review.Catalogs) != 0 || i == 2 && !reflect.DeepEqual(review.Objects, []string{"AnotherRank"}) {
+			t.Fatal(i, review)
+		}
+		web.call("POST", route+"apply", request{"package": external, "digest": review.Digest}, 200, &applied)
+		if i == 1 && applied.Revision != review.Revision {
+			t.Fatal("no-op changed revision", review, applied)
+		}
+	}
+	if !reflect.DeepEqual(export().Catalogs, exported.Catalogs) {
+		t.Fatal("unrelated catalog translations changed")
+	}
+
 }

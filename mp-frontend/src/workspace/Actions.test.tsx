@@ -56,7 +56,7 @@ it('announces pending actions without showing a placeholder command', async () =
   expect(screen.queryByRole('status')).toBeNull()
 })
 
-it('requires a preview and sends typed input for a record action with a stable key on retry', async () => {
+it('sends typed input for a record action with a stable key on retry', async () => {
   const keys: (string | null)[] = []
   const mock = await open((url, init) => {
     if (url === '/api/web/workflow-runs/' + processId) return Response.json({
@@ -66,24 +66,22 @@ it('requires a preview and sends typed input for a record action with a stable k
     const headers = new Headers(init.headers)
     expect(headers.get('X-CSRF-Token')).toBe('csrf')
     keys.push(headers.get('Idempotency-Key'))
-    if (url.endsWith('preview')) return Response.json({ version: 3 })
-    if (keys.length === 2) throw new TypeError('network')
+    if (keys.length === 1) throw new TypeError('network')
     return Response.json({ id: processId, version: 3 }, { status: 202 })
   })
   await userEvent.click(screen.getByRole('button', { name: 'Make offer' }))
   await userEvent.type(await screen.findByLabelText('Quantity'), '3')
   await userEvent.type(screen.getByLabelText('Amount'), '59.30')
-  await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Run process' }))
+  expect(screen.queryByRole('button', { name: 'Check inputs' })).toBeNull()
+  await userEvent.click(await screen.findByRole('button', { name: 'Run' }))
   await screen.findByRole('alert')
-  await userEvent.click(screen.getByRole('button', { name: 'Run process' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Run' }))
   await screen.findByText('Process started')
   expect(screen.queryByText(processId)).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Check status' }))
   expect(await screen.findByText('Running · Review the offer')).toBeVisible()
-  expect(keys[0]).toBeNull()
-  expect(keys[1]).toBeTruthy()
-  expect(keys[2]).toBe(keys[1])
+  expect(keys[0]).toBeTruthy()
+  expect(keys[1]).toBe(keys[0])
   expect(mock.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(2)
 })
 
@@ -114,7 +112,6 @@ it('only sends an explicit decision for the selected assignment using its curren
 it('shows mixed launch results and retries only the failed process without repeating the action', async () => {
   let retried = false
   const mock = await open(url => {
-    if (url.endsWith('/preview')) return Response.json({ version: 3 })
     if (url.endsWith('/run')) return Response.json({ id: processId, version: 3, launches: [
       { id: processId, version: 8 }, { id: otherRun, version: 1 }, { id: webhookId, version: 4, outgoing: true },
     ] }, { status: 202 })
@@ -131,8 +128,8 @@ it('shows mixed launch results and retries only the failed process without repea
   await userEvent.click(screen.getByRole('button', { name: 'Make offer' }))
   await userEvent.type(await screen.findByLabelText('Quantity'), '3')
   await userEvent.type(screen.getByLabelText('Amount'), '59.30')
-  await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Run process' }))
+  expect(screen.queryByRole('button', { name: 'Check inputs' })).toBeNull()
+  await userEvent.click(await screen.findByRole('button', { name: 'Run' }))
   expect(await screen.findByText('Accepted launches · 3')).toBeVisible()
   expect(await screen.findByText('Completed · Offer approved')).toBeVisible()
   expect(await screen.findByText('Failed · Email customer')).toBeVisible()
@@ -151,7 +148,6 @@ it('serializes concurrent forms from one click and leaves unrelated assignments 
   }))
   const mock = vi.fn(async (url: string) => {
     if (url.endsWith('/actions')) return Response.json({ items: [{ ...action, parameters: undefined, inline: true }] })
-    if (url.endsWith('/preview')) return Response.json({ version: 3 })
     if (url.endsWith('/run')) return Response.json({ id: processId, version: 3, launches: [
       { id: processId, version: 8, inline: true }, { id: otherRun, version: 1, inline: true },
     ] }, { status: 202 })
@@ -183,12 +179,11 @@ it('serializes concurrent forms from one click and leaves unrelated assignments 
   expect(mock.mock.calls.filter(([url]) => url.endsWith('/run'))).toHaveLength(1)
 })
 
-it('checks and runs a ready record button once without editor or queue grants, reusing the key after response loss', async () => {
+it('runs a ready record button once without editor or queue grants, reusing the key after response loss', async () => {
   const keys: (string | null)[] = []
   const mock = vi.fn(async (url: string, init: RequestInit) => {
     if (url === '/api/web/actions') return Response.json({ items: [{ ...action, parameters: undefined }] })
     expect(JSON.parse(String(init.body))).toEqual({ id })
-    if (url === '/api/web/actions/quote/preview') return Response.json({ version: 3 })
     expect(url).toBe('/api/web/actions/quote/run')
     keys.push(new Headers(init.headers).get('Idempotency-Key'))
     if (keys.length === 1) throw new TypeError('network')
@@ -211,14 +206,13 @@ it('checks and runs a ready record button once without editor or queue grants, r
   expect(keys[0]).toBeTruthy()
   expect(keys).toEqual([keys[0], keys[0]])
   expect(mock.mock.calls.map(([url]) => url)).toEqual([
-    '/api/web/actions', '/api/web/actions/quote/preview', '/api/web/actions/quote/run', '/api/web/actions/quote/run',
+    '/api/web/actions', '/api/web/actions/quote/run', '/api/web/actions/quote/run',
   ])
 })
 
 it('holds a record button during reconnect and starts the current publication without another check', async () => {
   const mock = vi.fn(async (url: string) => {
     if (url === '/api/web/actions') return Response.json({ items: [{ ...action, parameters: undefined }] })
-    if (url === '/api/web/actions/quote/preview') return Response.json({ version: 4 })
     if (url.endsWith('/run')) return Response.json({ id: processId, version: 5 }, { status: 202 })
     throw new Error(url)
   })
@@ -233,7 +227,7 @@ it('holds a record button during reconnect and starts the current publication wi
   view.rerender(card(false))
   await userEvent.click(button)
   await waitFor(() => expect(button).toBeEnabled())
-  expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions', '/api/web/actions/quote/preview', '/api/web/actions/quote/run'])
+  expect(mock.mock.calls.map(([url]) => url)).toEqual(['/api/web/actions', '/api/web/actions/quote/run'])
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
@@ -241,7 +235,6 @@ it('rechecks a pending first step promptly without scanning unrelated assignment
   let reads = 0
   const mock = vi.fn(async (url: string) => {
     if (url === '/api/web/actions') return Response.json({ items: [{ ...action, inline: true, parameters: undefined }] })
-    if (url.endsWith('/preview')) return Response.json({ version: 3 })
     if (url.endsWith('/run')) return Response.json({ version: 3, id: processId })
     if (url.endsWith('/' + processId)) return Response.json(++reads === 1
       ? { id: processId, object: action.object, process: 'review', node: 'accept', status: 'pending' }
@@ -262,7 +255,6 @@ it('opens only the inline form belonging to the action that just started even be
   const submitted: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (url === '/api/web/actions') return Response.json({ items: [{ ...action, inline: true, parameters: undefined }] })
-    if (url.endsWith('/preview')) return Response.json({ version: 3 })
     if (url.endsWith('/run')) return Response.json({ version: 3, id: processId })
     if (url.endsWith('/' + processId)) return Response.json({ ...assignment, status: submitted.length ? 'completed' : 'running' })
     if (url.endsWith('/workflow-inbox')) return Response.json({ items: [
@@ -325,7 +317,7 @@ it('offers the current form when a direct record command starts requiring input'
   let reads = 0
   vi.stubGlobal('fetch', async (url: string) => {
     if (url === '/api/web/actions') return Response.json({ items: [++reads === 1 ? { ...action, parameters: undefined } : action] })
-    if (url.endsWith('/preview')) return Response.json({ error: 'invalid_workflow' }, { status: 400 })
+    if (url.endsWith('/run')) return Response.json({ error: 'invalid_workflow' }, { status: 400 })
     throw new Error(url)
   })
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
@@ -344,24 +336,24 @@ it('keeps compatible cells visible and resubmits only current columns after publ
   const current = { ...previous, version: 4, parameters: {
     lines: { kind: 'json[]', columns: { qty: { ...qty, label: 'Units' }, price: { kind: 'decimal' } } },
   } }
-  const previews: unknown[] = []
+  const runs: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (url === '/api/web/actions') return Response.json({ items: [current] })
-    if (!url.endsWith('/preview')) throw new Error(url)
-    previews.push(JSON.parse(String(init.body)))
-    return previews.length === 1 ? Response.json({ error: 'invalid_workflow' }, { status: 400 }) : Response.json({ version: 4 })
+    if (!url.endsWith('/run')) throw new Error(url)
+    runs.push(JSON.parse(String(init.body)))
+    return runs.length === 1 ? Response.json({ error: 'invalid_workflow' }, { status: 400 }) : Response.json({ id: processId, version: 4 })
   })
   render(<I18nProvider i18n={createI18n(['en'])}><QueryClientProvider client={new QueryClient()}>
     <WorkflowDialog dark={false} csrfToken="csrf" id={id} picked={{ title: action.label, action: previous }} close={vi.fn()} />
   </QueryClientProvider></I18nProvider>)
   await userEvent.type(screen.getByRole('textbox', { name: /Qty/ }), '24')
   await userEvent.type(screen.getAllByRole('textbox', { name: /Note/ })[0], 'old')
-  await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Run' }))
   await screen.findByText(/The action form changed/)
   expect(screen.getAllByRole('textbox', { name: /Units/ })[0]).toHaveValue('24')
-  await userEvent.click(screen.getByRole('button', { name: 'Check inputs' }))
-  await screen.findByRole('button', { name: 'Run process' })
-  expect(previews).toEqual([
+  await userEvent.click(screen.getByRole('button', { name: 'Run' }))
+  await screen.findByText('Process started')
+  expect(runs).toEqual([
     { id, values: { lines: [{ qty: 24, note: 'old' }] } },
     { id, values: { lines: [{ qty: 24 }] } },
   ])

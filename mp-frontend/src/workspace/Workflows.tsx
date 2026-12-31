@@ -1,3 +1,4 @@
+import { withdrawPublication } from './withdraw-publication'
 import { PublicationTabs } from './PublicationTabs'
 import { Tabs } from '@base-ui/react/tabs'
 import { DragDropProvider, PointerSensor, useDraggable } from '@dnd-kit/react'
@@ -24,7 +25,7 @@ import { LocalSearch } from '../ui/shell/ShellSearch'
 import { searchLabels } from '../ui/shell/search-data'
 import { useLocalSearch } from './local-search'
 import { useAfterAutosave, useSettingsDraft } from './AutosaveNavigation'
-import { publishedActions, runSchema, usePublishedActions, WorkflowDialog, workflowNodeTitle } from './Actions'
+import { runSchema, useDirectAction, usePublishedActions, WorkflowDialog, workflowNodeTitle, type PublishedAction } from './Actions'
 import { Choice } from './BuilderFields'
 import { WorkflowTriggerSettings } from './WorkflowTriggerSettings'
 import { describeStep, Entry, useWorkflowCatalog, useWorkflowLabels, workflowObjectLabel } from './WorkflowFields'
@@ -474,7 +475,9 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
   const withdrawing = useRef(false)
   const withdraw = useMutation({
     ...quiet,
-    mutationFn: () => publishRevision(base, 'deactivate'),
+    mutationFn: () => withdrawPublication(base, () => publishRevision(base, 'deactivate'),
+      async () => draftSchema.parse(await request(path, { method: 'GET' })),
+      next => !next.published && (!next.previousVersion || next.previousVersion === base.published)),
     onSuccess: next => remember(next, true),
     onSettled: () => { withdrawing.current = false },
   })
@@ -527,22 +530,18 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
     },
   })
   const published = usePublishedActions(admin && !!base.published)
-  const launchable = !published.isError && published.data?.some(row => row.key === key && !row.disabled)
-  const launch = useMutation({
-    ...quiet, mutationFn: async () => {
-      const current = (await publishedActions()).find(row => row.key === key)
-      if (!current || current.disabled) throw new RecordRequestError(403)
-      return current
-    }, onSuccess: () => show('run'),
-  })
+  const launchable = !published.isError && published.data?.find(row => row.key === key && !row.disabled)
+  const launch = useDirectAction(dark, csrfToken, true)
+  const [picked, pick] = useState<PublishedAction>()
+  function withdrawOnce() {
+    if (withdrawing.current) return
+    withdrawing.current = true
+    withdraw.mutate()
+  }
   function edit(value: Definition) {
     if (!writable) return
-    if (!props.version && active && mayUnpublish && !withdrawing.current && !withdraw.isError) {
-      withdrawing.current = true
-      withdraw.mutate()
-    }
+    if (!props.version && active && mayUnpublish && !withdraw.isError) withdrawOnce()
     execute.reset()
-    launch.reset()
     report(undefined)
     set(value)
   }
@@ -597,7 +596,7 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
     focusStep(id, kind === 'parallel' ? branchPort(0) : 'next')
     return id
   }
-  const busy = execute.isPending || launch.isPending || !initial && !!execute.data
+  const busy = execute.isPending || launch.busy || !initial && !!execute.data
   // Back/Forward also change the dialog URL. An explicit form needs user
   // input before leaving, even when no request is currently in flight.
   useSettingsDraft(changed, execute.isPending || withdraw.isPending)
@@ -614,7 +613,7 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
     },
   })])
   useDraggable({ id: 'workflow-step', sensors, disabled: !canInsert || busy })
-  const error = execute.error ?? withdraw.error ?? launch.error
+  const error = execute.error ?? withdraw.error
   const issues = workflowInputs(error)
   const steps = { ...definition, nodes: Object.fromEntries([...locations].map(([id, entry]) => [id, entry.step])) }
   const stepLabel = (key: string) => describeStep(steps, key, w)
@@ -663,17 +662,18 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
     {!props.version && !!base.revision && <>
       <ButtonControl label={t('reload')} leading={<IconRefresh />} iconOnly appearance={action} disabled={busy || withdraw.isPending}
         onClick={() => dirty ? show('reload') : execute.mutate('reload')} />
-      {admin && <ButtonControl label={w('history')} leading={<IconHistory />} appearance={action} disabled={busy} onClick={() => show('history')} />}
+      {admin && <ButtonControl label={w('history')} leading={<IconHistory />} appearance={action} disabled={busy || withdraw.isPending} onClick={() => show('history')} />}
     </>}
-    {!props.version && admin && launchable && !withdraw.isPending && <ButtonControl label={w('launch')} leading={<IconPlayerPlay />} appearance={action} disabled={busy}
-      onClick={() => launch.mutate()} />}
+    {!props.version && admin && launchable && <ButtonControl label={w('launch')} leading={<IconPlayerPlay />} appearance={action} disabled={busy || withdraw.isPending || withdraw.isError}
+      onClick={() => launch.launch(launchable, [], () => { pick(launchable); show('run') })} />}
     {!props.version && writable && <ButtonControl label={w('save')} disabled={busy || !validKey || !dirty || withdraw.isPending || withdraw.isError}
       appearance={action} onClick={() => execute.mutate('save')} />}
     {!props.version && active && mayUnpublish && <ButtonControl label={w('deactivate')} appearance={action} disabled={busy || withdraw.isPending}
-      onClick={() => dirty ? withdraw.mutate() : show('stop')} />}
+      onClick={() => dirty ? withdrawOnce() : show('stop')} />}
     {mayPublish && <Hint content={w(publicationState)} trigger={
       <span className="inline-flex">
         <ButtonControl label={w('publish')} appearance={primary} onClick={() => execute.mutate('publish')}
+          loading={withdraw.isPending ? 'left' : undefined}
           aria-describedby={invalidPublication ? publicationId + ' ' + validationId : publicationId}
           leading={<span className={'size-2.5 rounded-full ring ring-current ' + publicationColors[publicationState]} />}
           disabled={busy || currentPublication || withdraw.isPending || withdraw.isError || !validKey ||
@@ -683,8 +683,9 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
   </>
   const dialogs = <>
     {dialog === 'history' && <WorkflowHistory dark={dark} csrfToken={csrfToken} process={key} processLabel={definition.label} close={close} />}
-    {dialog === 'run' && launch.data && <WorkflowDialog allowExpressions dark={dark} csrfToken={csrfToken}
-      picked={{ action: launch.data, title: launch.data.label }} close={close} />}
+    {launch.feedback}
+    {dialog === 'run' && picked && <WorkflowDialog allowExpressions dark={dark} csrfToken={csrfToken}
+      picked={{ action: picked, title: picked.label }} close={close} />}
     {(dialog === 'stop' || dialog === 'reload' || dialog === 'deleteGroup') &&
       <MessageDialog open dark={dark} size="md" tone={dialog === 'deleteGroup' ? 'error' : 'warning'} onClose={close}
         title={dialog === 'deleteGroup' ? w(node?.branches ? 'clearBranches' : 'clearLoop') : dialog === 'stop' ? w('confirmStop') : t('unsaved')}
@@ -697,7 +698,7 @@ function GraphEditor(props: EditorProps & { version?: number; open: (copy?: Snap
   </>
   return <WorkflowIntegrations items={items} labels={source.integrationLabels}><div className="flex h-full min-h-[26rem] min-w-0 flex-col gap-2">
     <header className="flex flex-wrap items-center gap-2">
-      <ButtonControl label={t('back')} leading={<IconArrowLeft />} iconOnly appearance={action} disabled={busy}
+      <ButtonControl label={t('back')} leading={<IconArrowLeft />} iconOnly appearance={action} disabled={busy || withdraw.isPending}
         onClick={leave} />
       <h1 className="me-auto truncate text-lg font-semibold">{definition.label || w('new')}</h1>
       {commands}

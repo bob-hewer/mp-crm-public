@@ -831,6 +831,8 @@ test('autosaves the primary checklist switch and reuses the same field after hid
   expect(writes).toBe(3)
 })
 
+test.describe('touch field help', () => {
+  test.use({ hasTouch: true })
 test('selects a field type from the available options and tries local choices without changing the default', async ({ page }) => {
   await page.route('**/api/web/admin/metadata', route => route.fulfill({ json: {
     revision, relationTargets: [], objects: [],
@@ -876,6 +878,10 @@ test('selects a field type from the available options and tries local choices wi
   await page.getByRole('button', { name: 'Try field' }).click()
   const info = dialog.locator('[data-field-help=info]').and(page.getByRole('button', { name: 'Delivery priority {literal}' }))
   await expect(info).toHaveAttribute('tabindex', '-1')
+  await info.tap()
+  await expect(page.getByRole('tooltip')).toHaveText(message)
+  await info.tap()
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
   await info.hover()
   await expect(page.getByRole('tooltip')).toHaveText(message)
   await expect(box('Priority')).toContainText('Normal')
@@ -893,6 +899,7 @@ test('selects a field type from the available options and tries local choices wi
       id: expect.any(String), key: label.toLowerCase(), label, labels: { en: label }, active: true, color: 'neutral', order,
     })),
   } })
+})
 })
 
 async function relationBuilder(page: Page, objects: Record<string, Definition>) {
@@ -1058,10 +1065,11 @@ test('configures a relation from both objects, retaining manual captions and end
   await page.getByRole('cell', { name: 'Получатели', exact: true }).click()
   const field = page.getByRole('dialog', { name: 'Получатели' })
   await expect(field.getByRole('switch', { name: creation })).not.toBeChecked()
+  await expect(field.getByRole('heading', { name: 'Создание разрешено, если' })).toBeVisible()
   await field.getByRole('switch', { name: creation }).click()
-  await expect(field.getByRole('heading', { name: 'Запретить создание, когда' })).toBeVisible()
+  await expect(field.getByRole('heading', { name: 'Создание запрещено, если' })).toBeVisible()
   await field.getByRole('button', { name: 'Условия и проверка' }).click()
-  await expect(field.getByRole('heading', { name: 'Показывать, когда' })).toBeVisible()
+  await expect(field.getByRole('heading', { name: 'Скрыто, если' })).toBeVisible()
   await expect(field.getByRole('heading', { name: 'Доступные записи для связи · Contact' })).toBeVisible()
   await field.getByRole('combobox', { name: 'Связь текущей карточки' }).first().click()
   await page.getByRole('option', { name: 'Менеджер' }).click()

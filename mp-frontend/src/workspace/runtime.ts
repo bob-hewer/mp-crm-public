@@ -1,6 +1,6 @@
 import { useLingui } from '@lingui/react'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 import { z } from 'zod'
 import { IAMError, readProfile, signOut, type BrowserSession } from '../iam'
 import { RecordRequestError, request } from '../records'
@@ -136,9 +136,18 @@ export async function readCapabilities({ schema, csrfToken }: Pick<Screen, 'sche
   return result.items
 }
 
+export const RightsRevision = createContext<number | undefined>(undefined)
+
+// Keep a short handoff window between a closing menu and its editor. A change in subject, row,
+// schema or board scope gets a new entry. ACL events invalidate rights.
+export function rightsKey(subject: string | undefined, acl: number | undefined, schema: Schema | undefined, ids: string[], versions: readonly number[] | undefined, trash: boolean, scope?: object) {
+  return ['crm', 'rights', schema?.object, schema?.revision, subject, acl, ids, versions, trash, scope]
+}
+
 export function useCapabilities(screen: Screen | undefined, ids: string[], trash = false, version?: number | readonly number[]) {
   return useQuery({
-    ...quiet, queryKey: ['crm', 'rights', screen?.schema.object, screen?.schema.revision, ids, trash, version],
+    ...quiet, gcTime: version === undefined ? 0 : 15000, staleTime: version === undefined ? 0 : 15000,
+    queryKey: rightsKey(useSubject(), useContext(RightsRevision), screen?.schema, ids, typeof version === 'number' ? [version] : version, trash),
     queryFn: !screen || !ids.length ? skipToken : ({ signal }) => readCapabilities(screen, ids, trash, signal),
   })
 }

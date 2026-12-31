@@ -1,7 +1,7 @@
 import { Temporal } from 'temporal-polyfill'
 import type { RecordProjection, RecordValues } from '../records'
 import { rangeSeparator } from '../ui/calendar-values'
-import { emptySchedule, localInstant, type ScheduleValue } from '../ui/card/schedule'
+import { emptySchedule, localInstant, zoneIssue, type ScheduleValue } from '../ui/card/schedule'
 import { fieldVisible, options, type ScheduleParts, type Schema } from './schema'
 
 type Role = keyof ScheduleParts
@@ -52,13 +52,13 @@ function taskTimers(source: ScheduleSource, value: ScheduleValue, zone: string) 
     afterCompletion: editable('afterCompletion', 'boolean'),
   } : undefined
   if (recurrence) {
-    const repeatZone = String(raw.repeatZone || zone)
+    const repeatZone = String(raw.repeat && raw.repeatZone || zone)
     value.recurrence = {
       unit: String(raw.repeat ?? ''), zone: repeatZone,
       every: recurrence.every ? String(raw.repeatEvery ?? 1) : '1',
       weekdays: recurrence.weekdays.length && Array.isArray(raw.repeatWeekdays) ? raw.repeatWeekdays.map(String) : [],
       nth: recurrence.nth && raw.repeatNth ? String(raw.repeatNth) : '',
-      until: recurrence.until && typeof raw.repeatUntil === 'string'
+      until: raw.repeat && recurrence.until && !zoneIssue(repeatZone) && typeof raw.repeatUntil === 'string'
         ? Temporal.Instant.from(raw.repeatUntil).toZonedDateTimeISO(repeatZone).toPlainDate().toString() : '',
       afterCompletion: recurrence.afterCompletion && raw.afterCompletion === true,
     }

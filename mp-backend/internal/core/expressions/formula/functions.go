@@ -6,13 +6,21 @@ import (
 	"strings"
 )
 
+// MaxDateOffset spans the first and last whole UTC seconds of years 1–9999.
+const MaxDateOffset int64 = 315537897599
+
 const MaxExponent = 100
+
+// MaxProductLength bounds the canonical unsigned decimal (including dot)
+// after every product. Even a pair of maximal factors fits numeric exactly.
+const MaxProductLength = 4096
 
 // Function is the public signature used by the editor and both executors.
 type Function struct {
 	Name           string            `json:"name"`
 	Arguments      []Argument        `json:"arguments"`
 	Result         string            `json:"result"`
+	ResultHintKey  string            `json:"resultHintKey,omitempty"`
 	ResultArgument int               `json:"resultArgument,omitempty"`
 	ResultByKind   map[string]string `json:"resultByKind,omitempty"`
 	Example        string            `json:"example"`
@@ -115,6 +123,7 @@ func functionCatalog() []Function {
 	join.Empty = "empty"
 	join.Arguments = append(join.Arguments, Argument{Name: "separator", HintKey: "expression.JOIN.separator", Kinds: textKinds, Required: true})
 	duration := unary("DURATION", "DURATION(14, unit)", "integer", numbers)
+	duration.ResultHintKey = "expression.DURATION.result"
 	duration.Arguments[0].Name = "number"
 	duration.Arguments[0].HintKey = "expression.DURATION.number"
 	duration.Arguments = append(duration.Arguments, Argument{Name: "unit", HintKey: "expression.DURATION.unit", Kinds: textKinds, Required: true})
@@ -132,6 +141,7 @@ func functionCatalog() []Function {
 	today := Function{Name: "TODAY", Arguments: []Argument{}, Result: "date", Example: "TODAY()", Empty: "clock", Executors: []string{"go", "sql"}}
 	now := Function{Name: "NOW", Arguments: []Argument{}, Result: "datetime", Example: "NOW()", Empty: "clock", Executors: []string{"go", "sql"}}
 	dateDiff := unary("DATE_DIFF", "DATE_DIFF(factStart, factEnd)", "integer", []string{"date", "datetime"})
+	dateDiff.ResultHintKey = "expression.DATE_DIFF.result"
 	dateDiff.Arguments[0].Name = "start"
 	dateDiff.Arguments[0].HintKey = "expression.DATE_DIFF.start"
 	dateDiff.Arguments = append(dateDiff.Arguments, Argument{Name: "end", HintKey: "expression.DATE_DIFF.end", Kinds: []string{"date", "datetime"}, Required: true})

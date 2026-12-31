@@ -5,7 +5,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createI18n } from '../i18n'
 import type { RecordRow } from '../records'
 import { BoardCard } from './BoardCard'
-import { useBoardRights } from './page-rights'
+import { useCapabilities } from './runtime'
+import { useBoardRights, usePageRights } from './page-rights'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -53,7 +54,7 @@ it('checks only new cards while the schedules in both columns stay mounted and e
   expect(dates()[0]).toBeEnabled()
   expect(dates()[2]).toBeEnabled()
   expect(dates()[1]).toBeDisabled()
-  expect(requests).toEqual([[first.id, neighbour.id], [next.id]])
+  await waitFor(() => expect(requests).toEqual([[first.id, neighbour.id], [next.id]]))
   release()
   await waitFor(() => expect(dates()[1]).toBeEnabled())
   expect(dates()[0]).toBe(before[0])
@@ -103,4 +104,24 @@ it('keeps existing batches across the 200 ID limit and isolates a failed continu
   await waitFor(() => expect(result.current.access(added)).toBe('denied'))
   expect(result.current.grants.size).toBe(201)
   expect(sizes).toEqual([200, 1, 1])
+})
+
+it('shares pending and completed page grants with editors and requests only missing versions', async () => {
+  const client = new QueryClient()
+  const [a, b, c] = [row(), row(), row()]
+  const requests: string[][] = []
+  vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+    const { ids } = JSON.parse(String(init.body))
+    requests.push(ids)
+    return grants(ids)
+  })
+  const { result, rerender } = renderHook(item => {
+    usePageRights(schema, [{ items: [a, b] }], 'csrf')
+    return useCapabilities({ schema, csrfToken: 'csrf', dark: false }, [item.id], false, item.version)
+  }, { initialProps: a, wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> })
+  for (const item of [a, b, c]) {
+    rerender(item)
+    await waitFor(() => expect(result.current.data?.[0]?.id).toBe(item.id))
+  }
+  expect(requests).toEqual([[a.id, b.id], [c.id]])
 })

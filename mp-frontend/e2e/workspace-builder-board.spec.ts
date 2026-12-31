@@ -383,6 +383,12 @@ for (const ru of [false, true]) test('resumes background publication after reloa
   await page.route('**/api/web/records', route => route.fulfill({ json: { revision: complete ? candidate : revision, items: [object] } }))
   const signature = { result: 'decimal', arguments: [{ name: 'value', hintKey: 'expression.ABS.value', kinds: ['decimal'], required: true, variadic: false }] }
   await page.route('**/api/web/expressions/functions', route => route.fulfill({ json: { functions: [
+    { name: 'DURATION', result: 'integer', resultHintKey: 'expression.DURATION.result', executors: ['sql', 'go'], arguments: [
+      { name: 'number', hintKey: 'expression.DURATION.number', kinds: ['integer', 'decimal'], required: true },
+      { name: 'unit', hintKey: 'expression.DURATION.unit', kinds: ['text'], required: true },
+    ] },
+    { name: 'DATE_DIFF', result: 'integer', resultHintKey: 'expression.DATE_DIFF.result', executors: ['sql', 'go'], arguments:
+      ['start', 'end'].map(name => ({ name, hintKey: 'expression.DATE_DIFF.' + name, kinds: ['date', 'datetime'], required: true })) },
     { ...signature, name: 'ABS', executors: ['sql', 'go'] }, { ...signature, name: 'Unavailable', executors: ['go'] },
   ] } }))
   await page.route('**/api/web/admin/configuration/export', route => route.fulfill({ json: {
@@ -418,6 +424,15 @@ for (const ru of [false, true]) test('resumes background publication after reloa
   await expect(insert).toBeEnabled()
   await insert.click()
   await page.getByRole('menuitem', { name: ru ? 'Формула' : 'Formula' }).hover()
+  await page.getByRole('menuitem', { name: ru ? 'Дата и время' : 'Date and time' }).hover()
+  const duration = page.getByRole('menuitem', { name: /DURATION/ })
+  await expect(duration).toContainText('0–315576000')
+  await duration.hover()
+  await expect(page.getByRole('tooltip')).toContainText('NULL')
+  const diff = page.getByRole('menuitem', { name: /DATE_DIFF/ })
+  await expect(diff).toContainText(ru ? 'целые секунды' : 'whole seconds')
+  await diff.hover()
+  await expect(page.getByRole('tooltip')).toContainText(ru ? '10 лет' : '10-year limit')
   await page.getByRole('menuitem', { name: ru ? 'Математика' : 'Math' }).hover()
   await expect(page.getByRole('menuitem', { name: 'ABS' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: 'Unavailable' })).toHaveCount(0)

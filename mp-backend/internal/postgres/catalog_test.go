@@ -221,6 +221,16 @@ func TestVerifyCatalogDetectsMissingAndDamagedStorage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	exec("DROP FUNCTION mpcrm_records.decimal_product(numeric,numeric,numeric,boolean)")
+	if err = db.VerifyCatalog(ctx, catalog); !errors.Is(err, publication.ErrMigrationRequired) {
+		t.Fatal("missing formula upgrade", err)
+	}
+	if err = db.PublishCatalog(ctx, catalog, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.VerifyCatalog(ctx, catalog); err != nil {
+		t.Fatal(err)
+	}
 	damaged := func() {
 		t.Helper()
 		if err := db.VerifyCatalog(ctx, catalog); err == nil || errors.Is(err, publication.ErrMigrationRequired) {

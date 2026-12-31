@@ -395,3 +395,39 @@ func TestRelatedCreationBetweenPeers(t *testing.T) {
 		t.Fatalf("independently created items lost their link: %v %v", row.Values, err)
 	}
 }
+
+func TestDynamicEditabilityCannotGrantManualAccess(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+ "manual":{"type":"short_text","settings":{"editability":"editable","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
+ "locked":{"type":"short_text","settings":{"editability":"read_only","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
+ "initial":{"type":"short_text","settings":{"editability":"read_only_after_create","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}},
+ "external":{"type":"short_text","settings":{"editability":"api_only","rules":{"editable":[{"field":"name","op":"contains","value":"QA"}]}}}
+ }}`)}})
+	for _, name := range []string{"Sample", "QA", "QA · Test", "Sample again"} {
+		node := records.Node{Object: "Proposal", ID: records.NewID(), Values: map[string]any{"name": name}}
+		check := func(states map[string]records.RuleState, create bool) {
+			t.Helper()
+			enabled := name == "Sample" || name == "Sample again"
+			for key, want := range map[string]bool{"manual": enabled, "initial": enabled && create, "locked": false, "external": false} {
+				if got := states[key].Editable; got == nil || *got != want {
+					t.Fatalf("%s create=%t %s: got %v, want %t", name, create, key, got, want)
+				}
+			}
+		}
+		states, err := repo.DraftRuleStates(ctx, p, node, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(states, true)
+		row, err := repo.Create(ctx, p, "Proposal", records.Change{ID: node.ID, Values: node.Values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := repo.Get(ctx, p, "Proposal", row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(saved.RuleStates, false)
+	}
+}

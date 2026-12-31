@@ -49,3 +49,15 @@ func TestLazyFormulaAndRounding(t *testing.T) {
 		}
 	}
 }
+
+func TestIntermediatePowerLimit(t *testing.T) {
+	for _, source := range []string{"IF(POWER(POWER(0.01,100),100)>0,1,0)", "IF(POWER(POWER(10,100),100)>0,1,0)"} {
+		p, err := formula.Compile(source, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := EvaluateProgram(p, nil); !errors.Is(err, ErrCalculationOverflow) {
+			t.Error(source, err)
+		}
+	}
+}

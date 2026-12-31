@@ -64,6 +64,7 @@ type Props = SaveCommand & {
   fullScreen?: boolean
   dirty?: boolean
   busy?: boolean
+  closingDisabled?: boolean
   explicit?: boolean
   onSubmit?: () => void
   cancelLabel?: string
@@ -72,7 +73,7 @@ type Props = SaveCommand & {
   children: ReactNode
 }
 
-export function SettingsDialog({ dark, title, onClose, wide, fullScreen, dirty = false, busy = false, explicit,
+export function SettingsDialog({ dark, title, onClose, wide, fullScreen, dirty = false, busy = false, closingDisabled, explicit,
   onSubmit, onSave, saveDisabled, cancelLabel, footerClose, actions, children }: Props) {
   const { i18n } = useLingui()
   const [confirm, ask] = useState(false)
@@ -84,7 +85,7 @@ export function SettingsDialog({ dark, title, onClose, wide, fullScreen, dirty =
   // dialog must still block navigation until the user has finished with it.
   useLayoutEffect(() => !fullScreen && protectedDialog ? register?.() : undefined, [fullScreen, protectedDialog, register])
   function cancel() {
-    if (busy) return
+    if (busy || closingDisabled) return
     if (dirty) ask(true)
     else onClose()
   }
@@ -94,10 +95,10 @@ export function SettingsDialog({ dark, title, onClose, wide, fullScreen, dirty =
   const content = <>
     <header className="flex shrink-0 items-center justify-between gap-2">
       {fullScreen && <ButtonControl label={i18n._('crm.back')} appearance={{ ...dialogSecondary(dark), variant: 'ghost' }}
-        iconOnly leading={<IconArrowLeft />} disabled={busy} onClick={cancel} />}
+        iconOnly leading={<IconArrowLeft />} disabled={busy || closingDisabled} onClick={cancel} />}
       <Dialog.Title className="flex-1 truncate px-1 font-semibold">{title}</Dialog.Title>
       {!footerClose && !fullScreen && <ButtonControl label={i18n._('crm.close')} appearance={{ ...dialogSecondary(dark), variant: 'ghost' }}
-        iconOnly leading={<IconX />} onClick={cancel} />}
+        iconOnly leading={<IconX />} onClick={cancel} disabled={closingDisabled} />}
     </header>
     <div className={`min-h-0 min-w-0 overflow-auto overscroll-contain ${fullScreen ? 'flex-1' : ''}`}>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2.5">
@@ -106,7 +107,7 @@ export function SettingsDialog({ dark, title, onClose, wide, fullScreen, dirty =
     </div>
     <footer ref={setFooter} className="flex shrink-0 flex-wrap items-center justify-end gap-2 empty:hidden">
       {(footerClose || cancelLabel) && <ButtonControl label={cancelLabel ?? i18n._('crm.close')}
-        appearance={dialogSecondary(dark)} onClick={cancel} />}
+        appearance={dialogSecondary(dark)} onClick={cancel} disabled={closingDisabled} />}
       {actions}
     </footer>
   </>

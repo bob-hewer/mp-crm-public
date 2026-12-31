@@ -1,3 +1,4 @@
+import entryKeys from '../../resources/entry-keys.json'
 import { factoryMessages, interfaceMessages } from '../i18n'
 import { factoryCaptions, factoryOptionKey, isAuditField, presenceKeys } from './schema'
 import { validateCatalog } from '../message-ref'
@@ -105,6 +106,9 @@ export function publication(source: ReturnType<typeof inventory>, edits: Message
   if (Object.keys(edits).length) {
     const active = Object.fromEntries(Object.entries(messages).filter(([key]) => Object.hasOwn(factory, key)))
     Object.assign(issues, validateCatalog(factory, active))
+    const publicEntries = (messages: Messages) => Object.fromEntries(entryKeys.flatMap(key =>
+      Object.hasOwn(messages, key) ? [[key, messages[key]]] : []))
+    Object.assign(issues, validateCatalog(publicEntries(factory), publicEntries(active)))
   }
   return { issues, body: { revision, objects, locale, messages } }
 }

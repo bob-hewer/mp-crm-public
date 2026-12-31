@@ -8,7 +8,7 @@ import { quiet } from './runtime'
 
 const catalog = z.object({
   functions: z.array(z.object({
-    name: z.string(), empty: z.string().optional(), result: z.string(), resultByKind: z.record(z.string(), z.string()).optional(),
+    name: z.string(), empty: z.string().optional(), result: z.string(), resultHintKey: z.string().optional(), resultByKind: z.record(z.string(), z.string()).optional(),
     arguments: z.array(z.object({
       name: z.string().optional(), hintKey: z.string().optional(), variadic: z.boolean().optional(), required: z.boolean(), kinds: z.string().array(),
     })), executors: z.string().array(),
@@ -67,7 +67,7 @@ export function groupFunctions(functions: z.infer<typeof catalog>['functions'], 
       const text = arg.kinds.length === 1 && arg.kinds[0] === 'text'
       const name = arg.name === 'value' ? array ? 'array' : text ? 'text' : arg.name ?? 'value' : arg.name ?? 'value'
       return name + (arg.required ? '' : '?') + (arg.variadic ? ', ...' : '')
-    }).join(', ') + ')'
+    }).join(', ') + ')' + (item.resultHintKey && hint ? ' → ' + hint(item.resultHintKey) : '')
     const keys = item.empty === 'clock' ? ['expression.' + item.name] : item.arguments.flatMap(arg => arg.hintKey ?? [])
     const description = hint && keys.map(hint).join(' ')
     entries.push({ kind: 'function', key: item.name, label: item.name, palette: 'emerald', signature, description,
