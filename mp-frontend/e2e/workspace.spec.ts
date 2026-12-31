@@ -5468,6 +5468,10 @@ for (const mixed of [false, true]) test('a draft table reorders links without re
     return route.fulfill({ json: { id, revision: req.method() === 'PATCH' ? 2 : 1, related, values: { people } } })
   })
   await page.goto('/crm/Order/draft/' + id)
+  if (mixed) {
+    await expect(card.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+    await expect(table.getByRole('button', { name: 'Move down Ben' })).toHaveCount(0)
+  }
   await table.getByRole('button', { name: 'Move up Ben' }).click()
   if (mixed) {
     const retry = card.getByRole('button', { name: 'Retry', exact: true })

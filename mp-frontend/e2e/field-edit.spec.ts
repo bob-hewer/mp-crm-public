@@ -427,17 +427,21 @@ test('a multiple combobox keeps its single-line insets when the selected tags wr
     const tags = [...frame.querySelectorAll('.tag-frame')].map(tag => tag.getBoundingClientRect())
     const query = frame.querySelector('input')!.getBoundingClientRect()
     const bottom = Math.max(tags.at(-1)!.bottom, query.bottom)
-    return { top: tags[0].top - box.top, bottom: box.bottom - bottom, height: box.height }
+    return { top: tags[0].top - box.top, bottom: box.bottom - bottom, height: box.height,
+      rows: tags.map(tag => tag.top - box.top) }
   })
   const single = await measure()
-  expect(single).toEqual({ top: 4, bottom: 4, height: 32 })
-  for (const name of ['Максим', 'Соня']) {
+  expect(single).toEqual({ top: 4, bottom: 4, height: 32, rows: [4] })
+  for (const [name, height, rows] of [['Максим', 60, [4, 32]], ['Соня', 88, [4, 32, 60]]] as const) {
     await input.fill(name)
     await expect(input).toHaveAttribute('aria-activedescendant', /.+/)
     await input.press('Enter')
     await expect(field.locator('.tag-frame').filter({ hasText: name })).toBeVisible()
-    expect(await measure()).toEqual({ ...single, height: 60 })
+    expect(await measure()).toEqual({ ...single, height, rows })
   }
+  // The reorder actions occupy space beside the tags. Fit two chips on the first line.
+  await field.evaluate(tile => { tile.style.width = tile.getBoundingClientRect().width + 128 + 'px' })
+  expect(await measure()).toEqual({ ...single, height: 60, rows: [4, 4, 32] })
   await field.hover()
   await field.getByRole('button', { name: 'Удалить Соня Левина' }).click()
   // Removing the first chip focuses the query and opens suggestions again.

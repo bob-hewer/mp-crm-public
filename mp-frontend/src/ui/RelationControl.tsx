@@ -18,7 +18,7 @@ import {
   creationChoice, filterRecords, identityFor, RecordLabel, RelationPicker,
   type CreateForm, type Option, type RelationRecord, type RelationValue, type Selection,
 } from './RelationPicker'
-import { Tag, type TagProps } from './Tag'
+import { Tag, tagDefaults, type TagProps } from './Tag'
 import type { FieldControl } from './CrmField'
 import { buttonTone } from './button-preview'
 import { controlProps, defaultAppearance, minimumHeight, readOnlyAppearance } from './control-appearance'
@@ -162,8 +162,14 @@ export function RelationName({ value, recordHref, appearance, disabled }: {
   )
 }
 
+// Drafts can retain an unloaded ID at its original position without granting
+// navigation or allowing that member to participate in a swap.
+function hasIdentity(value: RelationValue, polymorphic: Options['polymorphic']): value is RelationRecord {
+  return !!value.id && (!polymorphic || !!value.object)
+}
+
 function hasTarget(value: RelationValue, polymorphic: Options['polymorphic']): value is RelationRecord {
-  return !!value.id && value.canOpen && (!polymorphic || !!value.object)
+  return value.canOpen && hasIdentity(value, polymorphic)
 }
 
 function ReferenceTag({ value, options, remove, shape = 'badge' }: {
@@ -308,11 +314,14 @@ function moveButton(options: Multiple, index: number, offset: number) {
   const { values, moveLabels, readOnly, disabled, polymorphic } = options
   const other = index + offset
   if (!moveLabels || readOnly || disabled || !values[other] ||
-    !values.every(member => hasTarget(member, polymorphic))) return
-  if (values[index].removable === false || values[other].removable === false) return
+    !values.every(member => hasIdentity(member, polymorphic))) return
+  if (!values[index].canOpen || values[index].removable === false ||
+    !values[other].canOpen || values[other].removable === false) return
   return <ButtonControl data-field-view="" iconOnly leading={offset < 0 ? <IconArrowUp /> : <IconArrowDown />}
     label={(offset < 0 ? moveLabels.up : moveLabels.down) + ' ' + values[index].label}
-    appearance={segmentButtonAppearance(options.appearance)}
+    appearance={options.presentation === 'tags'
+      ? { ...segmentButtonAppearance(options.appearance), size: tagDefaults.size, variant: 'ghost' }
+      : segmentButtonAppearance(options.appearance)}
     onClick={() => {
       const next = [...values]
       next[index] = values[other]
@@ -540,7 +549,7 @@ function RelationEditor(props: Single | Multiple) {
     return <>
       {table({
         values: selected, creations: props.creations,
-        reorder: writable && selected.every(member => hasTarget(member, polymorphic)) ? props.onValuesChange : undefined,
+        reorder: writable && selected.every(member => hasIdentity(member, polymorphic)) ? props.onValuesChange : undefined,
         pick: writable ? () => { field?.begin(); setDialog('picker') } : undefined,
         remove: writable && (!required || selected.length > 1) ? record => {
           field?.begin()
