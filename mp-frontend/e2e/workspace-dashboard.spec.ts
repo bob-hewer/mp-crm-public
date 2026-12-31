@@ -406,11 +406,11 @@ test('dashboard selects a pipeline and stage for a historic duration and restore
     ], fields: { phase: { type: 'enum', create: false, update: false, multiple: false, settings: { options, label: 'Phase' },
       attributes: [{ key: 'phase', role: 'value', kind: 'text', sortable: true, operators: ['eq'] }] } },
   } }))
-  await page.route('**/api/web/presentation/analytics', route => {
+  const pipelineMetric = { field: 'phase', pipeline: 'delivery', operation: 'stage_duration_avg', stage: 'sent' }
+  const analytics = '**/api/web/presentation/analytics'
+  await page.route(analytics, route => {
     const body = route.request().postDataJSON()
-    expect(body).toMatchObject({ object, kind: 'metric', pipelineMetric: {
-      field: 'phase', pipeline: 'delivery', operation: 'stage_duration_avg', stage: 'sent',
-    } })
+    expect(body).toMatchObject({ object, kind: 'metric', pipelineMetric })
     expect(body.measures).toBeUndefined()
     return route.fulfill({ json: { scope, groups: [{ keys: [], values: ['125.75'] }], historyAvailable: true, historyComplete: false } })
   })
@@ -430,9 +430,13 @@ test('dashboard selects a pipeline and stage for a historic duration and restore
   }
   await button('Apply').click()
   await expect(page.getByText('125.75 s')).toBeVisible()
+  const saved = page.waitForResponse('**/api/web/workspace/preferences')
   await button('Save').click()
+  const { values } = (await saved).request().postDataJSON()
+  expect(values.dashboard.tabs[0].widgets[0]).toMatchObject({ title: 'Transit', pipelineMetric })
   await expect(button('Save')).toHaveCount(0)
-  await page.reload()
+  const [restored] = await Promise.all([page.waitForResponse(analytics), page.reload()])
+  expect(restored.ok()).toBe(true)
   await expect(page.getByText('125.75 s')).toBeVisible()
   await expect(page.getByText(/history is incomplete/i)).toBeVisible()
 })
