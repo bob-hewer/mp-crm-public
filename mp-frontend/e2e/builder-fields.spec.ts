@@ -926,7 +926,11 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
       return route.fulfill({ json: { revision: versions[++saves] } })
     }
     return route.fulfill({ json: {
-      revision: versions[saves], fieldTypes: types, relationTargets: Object.keys(objects),
+      revision: versions[saves], relationTargets: Object.keys(objects), fieldTypes: [
+        ...types, ...(Object.values(objects).some(doc => Object.values(doc.fields!).some(f => f.type === 'short_text')) ?
+          [{ key: 'short_text', instanceOpen: true,
+            composition: { attributes: [{ suffix: '', storage: 'column', role: 'value', kind: 'text' }] } }] : []),
+      ],
       objects: Object.entries(objects).map(([key, doc]) => ({
         key, open: true, instance: true, addFields: true, addRelations: true,
         properties: Object.entries(doc.settings!).map(([name, value]) => ({ path: '/settings/' + name, editable: true, value })),
@@ -937,6 +941,10 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
             { path: '/relation', editable: true, value: doc.relations?.[key] },
             { path: '/settings/allowCreateRelation', editable: true, value: field.settings?.allowCreateRelation },
             { path: '/settings/toggleCreateWhen', editable: true, value: field.settings?.toggleCreateWhen },
+            ...(field.type === 'short_text' ? [
+              { path: '/settings/defaultValue', editable: true },
+              { path: '/settings/formula', editable: true },
+            ] : []),
             { path: '/settings/required', editable: true },
             { path: '/settings/visible', editable: true },
             { path: '/settings/hidden', editable: true },
@@ -970,6 +978,10 @@ async function relationBuilder(page: Page, objects: Record<string, Definition>) 
 }
 
 test('published conditions follow unsaved required changes in English', async ({ page }) => {
+  const duplicateKeys: string[] = []
+  page.on('console', message => {
+    if (message.type() === 'error' && message.text().includes('same key')) duplicateKeys.push(message.text())
+  })
   await relationBuilder(page, { Invoice: { settings: { label: 'Invoice', pluralLabel: 'Invoices' },
     fields: { memo: { type: 'short_text', settings: { label: 'Memo' } } } } })
   await page.route('**/api/web/theme', route => route.fulfill({ json: {
@@ -979,6 +991,8 @@ test('published conditions follow unsaved required changes in English', async ({
   await page.getByRole('tab', { name: 'Fields', exact: true }).click()
   await page.getByRole('cell', { name: 'Memo', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Memo' })
+  await expect(dialog.getByRole('textbox', { name: 'Default value' })).toBeVisible()
+  expect(duplicateKeys).toEqual([])
   const conditions = dialog.getByRole('button', { name: 'Conditions and validation' })
   await conditions.click()
   await expect(dialog.getByRole('heading', { name: 'Saving prohibited if' })).toBeVisible()
@@ -1013,6 +1027,7 @@ test('published conditions follow unsaved required changes in English', async ({
   await required.click()
   await expect(dialog.getByRole('heading', { name: 'Required if' })).toBeVisible()
   await conditions.click()
+  expect(duplicateKeys).toEqual([])
 })
 
 test('configures a relation from both objects, retaining manual captions and endpoint settings', async ({ page }) => {

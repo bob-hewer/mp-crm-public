@@ -159,8 +159,8 @@ export function FieldBasics({ children, draftRequired, readOnly, ...props }: Fie
         checked={(settings.visible ?? setting(field, 'visible')?.value) !== false} change={value => write('visible', value)} />)}
       {pair(flag('showInFeed'), null)}
       {editing && pair(restriction('read_only'), restriction('api_only'))}
-      {!automatic && !stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue key={type} {...props} />}
-      {formula && <BuilderCalculation key={type} {...props} />}
+      {!automatic && !stage && can('defaultValue') && defaultTypes.has(type) && <DefaultValue key={`default:${type}`} {...props} />}
+      {formula && <BuilderCalculation key={`formula:${type}`} {...props} />}
     </>}
   </>
 }
