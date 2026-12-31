@@ -327,7 +327,7 @@
   "workflows.actionSaved": "Action saved",
   "workflows.apiParameters": "API parameters",
   "workflows.webhookQueued": "Webhook queued",
-  "workflows.sendWebhook": "Send webhook",
+  "workflows.sendWebhook": "Send",
   "workflows.editSteps": "Edit automation",
   "workflows.linkStyle": "Link",
   "workflows.activity": "Activity",

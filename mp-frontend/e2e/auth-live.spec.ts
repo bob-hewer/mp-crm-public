@@ -698,27 +698,20 @@ async function checkSelectionButton(page: Page, process: string, key: string, ma
   await expect(launch).toHaveCount(0)
   await table.getByRole('checkbox', { name: marker, exact: true }).check()
   await table.getByRole('checkbox', { name: 'browser-' + marker, exact: true }).check()
-  await launch.click()
-  const dialog = page.getByRole('dialog', { name: 'Review selected' })
-  await expect(dialog).toContainText(/(Selected records|Выбранные записи) · 2/)
-  await checkActionLaunch(page, dialog, process, key, { ids: [href!.split('/').at(-1), created] })
+  await checkActionLaunch(page, launch, 'Review selected', process, key, { ids: [href!.split('/').at(-1), created] })
 }
 
-async function checkActionLaunch(page: Page, dialog: Locator, process: string, key: string, input: object) {
-  const checked = page.waitForResponse('**/api/web/actions/' + key + '/preview')
-  await dialog.getByRole('button', { name: /^(Check inputs|Проверить данные)$/ }).click()
-  const preview = await checked
-  expect(preview.status()).toBe(200)
-  expect(preview.request().postDataJSON()).toEqual(input)
+async function checkActionLaunch(page: Page, launch: Locator, label: string, process: string, key: string, input: object) {
+  const dialog = page.getByRole('dialog', { name: label, exact: true })
   const accepted = page.waitForResponse('**/api/web/actions/' + key + '/run')
-  await dialog.getByRole('button', { name: /^(Run process|Запустить процесс)$/ }).click()
+  await launch.click()
   const receipt = await accepted
   expect(receipt.status()).toBe(202)
   expect(receipt.request().postDataJSON()).toEqual(input)
   expect(receipt.request().headers()['idempotency-key']).toBeTruthy()
   await expect(dialog).toContainText(/Process started|Процесс запущен/)
   const { id, version } = await receipt.json()
-  expect(version).toBe((await preview.json()).version)
+  expect(version).toBeGreaterThan(0)
   const workflow = await page.request.get('/api/web/admin/workflows/' + process)
   expect(workflow.status()).toBe(200)
   const { published, definition } = await workflow.json()
@@ -754,11 +747,10 @@ async function checkGlobalButton(page: Page, key: string, created: string) {
   const card = page.getByRole('region', { name: /^(Record|Карточка)$/ })
   await expect(card).toBeVisible()
   await bolt.click()
-  await page.getByRole('button', { name: label, exact: true }).click()
-  const launch = page.getByRole('dialog', { name: label, exact: true })
-  const state = await checkActionLaunch(page, launch, process, key, {})
+  const launch = page.getByRole('button', { name: label, exact: true })
+  const state = await checkActionLaunch(page, launch, label, process, key, {})
   expect(state).not.toHaveProperty('recordId')
-  await launch.getByRole('button', { name: /^(Close|Закрыть)$/ }).click()
+  await page.getByRole('dialog', { name: label, exact: true }).getByRole('button', { name: /^(Close|Закрыть)$/ }).click()
   await expect(page).toHaveURL(path)
   await expect(card).toBeVisible()
 }

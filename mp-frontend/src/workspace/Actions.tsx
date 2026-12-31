@@ -39,7 +39,7 @@ export const runSchema = z.object({
   taskMove: z.object({ field: z.enum(['outcome', 'taskTypeId', 'listId', 'stageId', 'resourceId']), boardId: z.guid().optional() }).optional(),
   form: parameters.optional(), task: taskSchema.optional(), approval: z.boolean().optional(), parent: z.guid().optional(),
 })
-type Action = z.infer<typeof actionSchema>
+export type PublishedAction = z.infer<typeof actionSchema>
 type Task = z.infer<typeof runSchema>
 export function workflowNodeTitle(step: Pick<Task, 'nodeLabel' | 'nodeKind'>, w: (key: string) => string) {
   return step.nodeLabel?.trim() || w(kinds.find(kind => kind === step.nodeKind) ?? 'historyStep')
@@ -75,7 +75,7 @@ export function usePublishedActions(enabled: boolean) {
   })
 }
 
-function launchCommand(item: Action, hint: string, disabled: boolean, run: (label: string) => void) {
+function launchCommand(item: PublishedAction, hint: string, disabled: boolean, run: (label: string) => void) {
   const label = item.button?.label || item.label
   return {
     id: 'action-' + item.key, label, button: item.button, icon: actionIcon(item.button),
@@ -96,51 +96,56 @@ function LaunchControls({ dark, commands }: { dark: boolean; commands: ReturnTyp
 export function GlobalActions({ dark, csrfToken, labels }: Pick<Screen, 'dark' | 'csrfToken'> & { labels: ShellLabels }) {
   const { i18n } = useLabels(dark)
   const actions = usePublishedActions(true)
-  const [picked, pick] = useState<Action>()
+  const direct = useDirectAction(dark, csrfToken)
+  const [picked, pick] = useState<PublishedAction>()
   const buttons = actions.isError ? [] : actions.data?.filter(item => item.scope === 'global') ?? []
   return <>
     {!!buttons.length && <ShellAction action="globalActions" t={labels}>{close =>
       <div className="flex min-w-0 flex-wrap gap-2">
-        <LaunchControls dark={dark} commands={buttons.map(item => launchCommand(item, i18n._('workflows.noSubscribers'), false,
-          () => { close(); pick(item) }))} />
+        <LaunchControls dark={dark} commands={buttons.map(item => launchCommand(item, i18n._('workflows.noSubscribers'), direct.busy,
+          () => { close(); direct.launch(item, [], () => pick(item)) }))} />
       </div>}
     </ShellAction>}
+    {direct.feedback}
     {picked && <WorkflowDialog dark={dark} csrfToken={csrfToken} close={() => pick(undefined)}
       picked={{ action: picked, title: picked.button?.label || picked.label }} />}
   </>
 }
 
-async function previewAction(action: Action, csrfToken: string, body: object) {
-  const result = await request('actions/' + action.key + '/preview', { method: 'POST', csrfToken, body })
-  const { version } = receipt.parse(result)
-  return version
+function actionTargets(action: PublishedAction, ids: string[]) {
+  return action.scope === 'record' ? { id: ids[0] } : action.scope === 'selection' ? { ids } : {}
 }
 
-async function startAction(action: Action, csrfToken: string, body: object, idempotencyKey: string) {
+function commandIdentity(action: PublishedAction, ids: string[]) {
+  return JSON.stringify([action.key, action.object, action.scope, ids])
+}
+
+function rejected(error: unknown) {
+  return error instanceof RecordRequestError && error.status >= 400 && error.status < 500 && error.status !== 408
+}
+
+async function startAction(action: PublishedAction, csrfToken: string, body: object, idempotencyKey: string) {
   const result = await request('actions/' + action.key + '/run', { method: 'POST', csrfToken, body, idempotencyKey })
   const { id, version, launches } = acceptedAction.parse(result)
   return launches ?? [{ id, version, inline: action.inline, outgoing: action.outgoing }]
 }
 
-// A click already identifies the complete request for a parameterless record
-// action. Keep the two server checks and replay a lost response with its
-// original key. Never launch from an effect or on opening a card.
-export function useRecordAction(dark: boolean, csrfToken: string) {
+// Dispatch only from a click. Never launch from an effect or on opening a card.
+export function useDirectAction(dark: boolean, csrfToken: string, allowExpressions = false) {
   const { t, i18n, problem } = useLabels(dark)
   const [details, showDetails] = useState(false)
-  const [updated, setUpdated] = useState<Action>()
+  const [updated, setUpdated] = useState<PublishedAction>()
   const subject = useSubject()
   const client = useQueryClient()
   const pending = useRef(false)
   const retries = useRef(new Map<string, string>())
   const run = useMutation({
     ...quiet,
-    mutationFn: async ({ action, id }: { action: Action; id: string }) => {
-      const body = { id }
-      const command = JSON.stringify([action.key, action.object, id])
+    mutationFn: async ({ action, ids }: { action: PublishedAction; ids: string[] }) => {
+      const body = actionTargets(action, ids)
+      const command = commandIdentity(action, ids)
       let key = retries.current.get(command)
       if (!key) {
-        await previewAction(action, csrfToken, body)
         key = crypto.randomUUID()
         retries.current.set(command, key)
       }
@@ -148,34 +153,37 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
       retries.current.delete(command)
       return launches
     },
-    onError: async (error, { action, id }) => {
-      if (!(error instanceof RecordRequestError) || ![400, 403, 404, 409, 422].includes(error.status)) return
-      retries.current.delete(JSON.stringify([action.key, action.object, id]))
+    onError: async (error, { action, ids }) => {
+      if (!rejected(error)) return
+      retries.current.delete(commandIdentity(action, ids))
+      if (error instanceof RecordRequestError && ![400, 403, 404, 409, 422].includes(error.status)) return
       const catalog = await publishedActions().catch(() => undefined)
       if (!catalog) return
       client.setQueryData(['crm', 'actions', subject], catalog)
-      const next = catalog.find(item => item.key === action.key && item.object === action.object && item.scope === 'record')
-      if (next && !next.disabled && Object.keys(next.parameters ?? {}).length) setUpdated(next)
+      const next = catalog.find(item => item.key === action.key && item.object === action.object && item.scope === action.scope)
+      if (!controlDenied(error) && next && !next.disabled && Object.keys(next.parameters ?? {}).length) setUpdated(next)
     },
     onSettled: () => { pending.current = false },
   })
-  function launch(action: Action, id: string | undefined, edit: () => void) {
+  function launch(action: PublishedAction, ids: string[], edit: () => void) {
     if (pending.current) return
-    if (!id || action.scope !== 'record' || Object.keys(action.parameters ?? {}).length &&
-      !retries.current.has(JSON.stringify([action.key, action.object, id]))) return edit()
+    if (!ids.length && (action.scope === 'selection' || action.scope === 'record')) return edit()
+    if (Object.keys(action.parameters ?? {}).length &&
+      !retries.current.has(commandIdentity(action, ids))) return edit()
     pending.current = true
     showDetails(false)
-    run.mutate({ action, id })
+    run.mutate({ action, ids })
   }
-  const multiple = run.isSuccess && run.data.length > 1
+  const showReceipt = run.isSuccess && run.variables.action.scope !== 'record'
+  const multiple = run.isSuccess && run.data.length > 1 && !showReceipt
   const reset = () => run.reset()
   return {
     launch, busy: run.isPending,
-    feedback: updated && run.variables ? <WorkflowDialog dark={dark} csrfToken={csrfToken} id={run.variables.id}
+    feedback: updated && run.variables ? <WorkflowDialog allowExpressions={allowExpressions} dark={dark} csrfToken={csrfToken} ids={run.variables.ids.length ? run.variables.ids : undefined}
       picked={{ action: updated, title: updated.button?.label || updated.label }} updated
       close={() => { setUpdated(undefined); reset() }} /> : <>
       {(run.isError || multiple) && <div className="flex items-center gap-1 text-sm">
-        {run.isError && <span role="alert">{controlDenied(run.error) ? i18n._('flow.unavailable') : run.error instanceof RecordRequestError && run.error.status === 409
+        {run.isError && <span role="alert">{!rejected(run.error) ? i18n._('flow.uncertain') : run.error instanceof RecordRequestError && run.error.status === 404 ? i18n._('flow.unavailable') : run.error instanceof RecordRequestError && run.error.status === 409
           ? i18n._('flow.changed') : problem(run.error)}</span>}
         {multiple && <>
           <span role="status">{i18n._('flow.launches', { count: run.data.length })}</span>
@@ -183,8 +191,8 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
         </>}
         <ButtonControl label={t('close')} iconOnly leading={<IconX />} appearance={dialogSecondary(dark, 'sm')} onClick={reset} />
       </div>}
-      {multiple && details ? <LaunchDialog dark={dark} csrfToken={csrfToken} launches={run.data}
-        title={run.variables.action.button?.label || run.variables.action.label} close={() => showDetails(false)} /> :
+      {showReceipt || multiple && details ? <LaunchDialog dark={dark} csrfToken={csrfToken} launches={run.data}
+        title={run.variables.action.button?.label || run.variables.action.label} close={showReceipt ? reset : () => showDetails(false)} /> :
         run.data?.some(item => item.inline && !item.outgoing) && <LaunchForms dark={dark} csrfToken={csrfToken} launches={run.data} close={reset} />}
     </>,
   }
@@ -193,12 +201,12 @@ export function useRecordAction(dark: boolean, csrfToken: string) {
 export function useCardActions({ dark, csrfToken, schema, id }: Props, enabled: boolean, disabled: boolean) {
   const { i18n } = useLabels(dark)
   const catalog = usePublishedActions(enabled)
-  const direct = useRecordAction(dark, csrfToken)
-  const [picked, pick] = useState<{ title: string; action: Action }>()
+  const direct = useDirectAction(dark, csrfToken)
+  const [picked, pick] = useState<{ title: string; action: PublishedAction }>()
   const visible = enabled && !catalog.isError
     ? catalog.data?.filter(item => item.object === schema.object && item.scope === 'record') ?? [] : []
   const buttons = visible.map(item => launchCommand(item, i18n._('workflows.noSubscribers'), disabled || direct.busy,
-    title => direct.launch(item, id, () => pick({ title, action: item }))))
+    title => direct.launch(item, [id], () => pick({ title, action: item }))))
   return {
     catalog, buttons,
     controls: <>
@@ -214,9 +222,9 @@ export function useListActions({ dark, csrfToken, schema, checked, matching, rea
   checked?: ReadonlyMap<string, number>; matching?: boolean; ready: boolean
 }) {
   const { i18n, input } = useLabels(dark)
-  const direct = useRecordAction(dark, csrfToken)
+  const direct = useDirectAction(dark, csrfToken)
   const actions = usePublishedActions(!!schema)
-  const [picked, pick] = useState<{ action: z.infer<typeof actionSchema>; title: string; ids?: string[] }>()
+  const [picked, pick] = useState<{ action: PublishedAction; title: string; ids?: string[] }>()
   const available = actions.isError || !schema ? [] : actions.data?.filter(item => item.object === schema.object) ?? []
   const recordActions = available.filter(item => item.scope === 'record')
   const visible = available.filter(item => {
@@ -231,13 +239,13 @@ export function useListActions({ dark, csrfToken, schema, checked, matching, rea
     canSelect: available.some(item => item.scope !== 'object'),
     rowCommands: recordActions.length ? (id: string): Command[] => recordActions.map(item =>
       launchCommand(item, i18n._('workflows.noSubscribers'), !ready || direct.busy,
-        title => direct.launch(item, id, () => pick({ title, action: item, ids: [id] })))) : undefined,
+        title => direct.launch(item, [id], () => pick({ title, action: item, ids: [id] })))) : undefined,
     buttons: !!visible.length && <div role="group" aria-label={i18n._('workflows.actions')}
       className="flex min-w-0 max-w-[35cqw] items-center gap-1 overflow-x-auto @max-2xl:max-w-full">
       <LaunchControls dark={dark} commands={visible.map(item =>
         launchCommand(item, i18n._('workflows.noSubscribers'), disabled || direct.busy, title => {
           const ids = checked && Array.from(checked.keys())
-          direct.launch(item, ids?.[0], () => pick({ title, action: item, ids }))
+          direct.launch(item, ids ?? [], () => pick({ title, action: item, ids }))
         }))} />
     </div>,
     controls: <>
@@ -387,7 +395,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
   const text = (key: string) => i18n._('flow.' + key)
   const w = (key: string) => i18n._('workflows.' + key)
   const task = 'task' in picked ? picked.task : undefined
-  const [replacement, replace] = useState<Action>()
+  const [replacement, replace] = useState<PublishedAction>()
   const [changed, inform] = useState(!!updated)
   const [unavailable, retire] = useState(false)
   const action = replacement ?? ('action' in picked ? picked.action : undefined)
@@ -399,7 +407,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
   const [formulas, setFormulas] = useState<Record<string, { active: boolean; source: string }>>({})
   const { t: inputLabel } = useInputLabels()
   const [issues, setIssues] = useState<Record<string, string>>({})
-  const [validated, setValidated] = useState<{ body: object; version: number }>()
+  const [retry, setRetry] = useState<{ body: object; key: string }>()
   const [started, setStarted] = useState<Launch[]>()
   const controlling = useLaunchBusy(started)
   const [answered, setAnswered] = useState(false)
@@ -408,14 +416,40 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
   const needsTargets = (action?.scope === 'record' || action?.scope === 'selection') && !id && !ids
   const invalidTargets = action?.scope === 'record' ? targets.length !== 1 :
     action?.scope === 'selection' && (!targets.length || targets.length > 200)
-  const key = useRef<string | undefined>(undefined)
+
+  async function refreshForm(action: PublishedAction) {
+    const catalog = await publishedActions().catch(() => undefined)
+    if (catalog) {
+      client.setQueryData(['crm', 'actions', subject], catalog)
+      const next = catalog.find(item => item.key === action.key && item.scope === action.scope && item.object === action.object)
+      if (!next || next.disabled) {
+        retire(true)
+        return true
+      }
+      if (JSON.stringify(next.parameters) !== JSON.stringify(action.parameters)) {
+        const previous = action.parameters ?? {}
+        const current = next.parameters ?? {}
+        const retained: Record<string, WorkflowValue> = {}
+        for (const [name, value] of Object.entries(draft)) {
+          const projected = projectInput(previous[name], current[name], value)
+          if (projected !== undefined) retained[name] = projected
+        }
+        setDraft(retained)
+        setFormulas(Object.fromEntries(Object.entries(formulas).filter(([name]) => compatibleInput(previous[name], current[name]))))
+        inform(true)
+        replace(next)
+        setIssues({})
+        return true
+      }
+    }
+    return false
+  }
   const submit = useMutation({
     ...quiet,
     mutationFn: async (decision: boolean | undefined) => {
       inform(false)
-      if (validated && action) {
-        key.current ??= crypto.randomUUID()
-        setStarted(await startAction(action, csrfToken, validated.body, key.current))
+      if (retry && action) {
+        setStarted(await startAction(action, csrfToken, retry.body, retry.key))
         return
       }
       const issues: Record<string, string> = {}
@@ -436,7 +470,7 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         }
         const value = Object.hasOwn(draft, name) ? draft[name] : ''
         if (!value) {
-          if (field.required) issues[name] = i18n._('auth.required')
+          if (task && field.required) issues[name] = i18n._('auth.required')
           continue
         }
         const parsed = readWorkflowValue(field, value, timeZone, feedback, w)
@@ -444,7 +478,10 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         else values[name] = parsed.value
       }
       setIssues(issues)
-      if (Object.keys(issues).length) return
+      if (Object.keys(issues).length) {
+        if (action) await refreshForm(action)
+        return
+      }
       if (task) {
         await request('workflow-runs/' + task.id + '/answer', {
           method: 'POST', csrfToken, body: { node: task.node, waitRevision: task.waitRevision, values },
@@ -454,12 +491,15 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
         void refreshAssignments()
       } else if (action) {
         const body = {
-          ...(action.scope === 'record' ? { id: targets[0] } : action.scope === 'selection' ? { ids: targets } : {}),
+          ...actionTargets(action, targets),
           ...(Object.keys(values).length ? { values } : {}),
           ...(Object.keys(inputBindings).length ? { inputBindings } : {}),
         }
-        const version = await previewAction(action, csrfToken, body)
-        setValidated({ body, version })
+        // The server owns requiredness. A field marked required in the open
+        // dialog may no longer exist in the publication accepting this command.
+        const key = crypto.randomUUID()
+        setRetry({ body, key })
+        setStarted(await startAction(action, csrfToken, body, key))
       }
     },
     onError: async error => {
@@ -469,43 +509,20 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
       }
       // Only a definitive rejection ends this command. A lost response
       // must replay the original body and key even if publication changed.
-      if (action && error instanceof RecordRequestError && [400, 403, 404, 409, 422].includes(error.status)) {
-        key.current = undefined
-        setValidated(undefined)
+      if (action && rejected(error)) {
+        setRetry(undefined)
         if (controlDenied(error)) {
-          retire(true)
+          retire(error instanceof RecordRequestError && error.status === 404)
           return
         }
-        const catalog = await publishedActions().catch(() => undefined)
-        if (catalog) {
-          client.setQueryData(['crm', 'actions', subject], catalog)
-          const next = catalog.find(item => item.key === action.key && item.scope === action.scope && item.object === action.object)
-          if (!next || next.disabled) {
-            retire(true)
-            return
-          }
-          if (JSON.stringify(next.parameters) !== JSON.stringify(action.parameters)) {
-            const previous = action.parameters ?? {}
-            const current = next.parameters ?? {}
-            const retained: Record<string, WorkflowValue> = {}
-            for (const [name, value] of Object.entries(draft)) {
-              const projected = projectInput(previous[name], current[name], value)
-              if (projected !== undefined) retained[name] = projected
-            }
-            setDraft(retained)
-            setFormulas(Object.fromEntries(Object.entries(formulas).filter(([name]) => compatibleInput(previous[name], current[name]))))
-            inform(true)
-            replace(next)
-            setIssues({})
-            return
-          }
-        }
+        if (error instanceof RecordRequestError && [400, 409, 422].includes(error.status) && await refreshForm(action)) return
       }
       const field = error instanceof RecordRequestError && error.workflowIssue?.input
       if (field && fields.some(([name]) => name === field)) setIssues({ [field]: text('invalid') })
     },
   })
   const pending = submit.isPending
+  const locked = pending || !!retry
   const error = submit.error
   const main = { ...primary, size: 'md' } as const
   function dismiss() {
@@ -533,12 +550,13 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
           withdrawn ? <Alert tone="info" dark={dark} title={i18n._('tasks.assignmentClosed')} /> : <>
             {ids && <p className="text-sm text-muted">{i18n._('workflows.selection')} · {ids.length}</p>}
             {needsTargets && <WorkflowTargets dark={dark} csrfToken={csrfToken} object={action.object}
-              multiple={action.scope === 'selection'} disabled={pending} change={ids => {
+              multiple={action.scope === 'selection'} disabled={locked} change={ids => {
                 select(ids)
-                setValidated(undefined)
-                key.current = undefined
                 submit.reset()
               }} />}
+            {needsTargets && !targets.length && <p className="text-sm text-muted">
+              {w(action.scope === 'record' ? 'record' : 'selection')} · {i18n._('auth.required')}
+            </p>}
             {fields.map(([name, field]) => {
               if (approval && name === 'approved') return null
               const label = task?.taskMove?.field === 'resourceId'
@@ -548,8 +566,6 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
                 : approval && name === 'comment' ? w('approvalComment') : parameterTitle(name, field, w)
               function invalidate() {
                 setIssues(previous => ({ ...previous, [name]: '' }))
-                setValidated(undefined)
-                key.current = undefined
                 submit.reset()
               }
               function update(value: WorkflowValue) {
@@ -562,33 +578,32 @@ export function WorkflowDialog({ dark, csrfToken, id, ids, picked, paused, withd
               }
               const issue = Object.hasOwn(issues, name) ? issues[name] : undefined
               if (action && formulas[name]?.active) return <LaunchFormula key={name} dark={dark} label={label}
-                disabled={pending} issue={issue} scope={action.scope} value={formulas[name].source} change={formula} />
+                disabled={locked} issue={issue} scope={action.scope} value={formulas[name].source} change={formula} />
               // Collection editors initialize local rows from the projected draft on publication.
               const entry = <WorkflowInput key={name + ':' + action?.version} dark={dark} csrfToken={csrfToken} field={field} label={label} required={field.required}
                 taskTypeBoard={task?.taskMove && ['taskTypeId', 'listId', 'stageId'].includes(task.taskMove.field)
                   ? task.taskMove.boardId ?? null : undefined}
                 bookingBoard={task?.taskMove?.field === 'resourceId' ? task.taskMove.boardId ?? null : undefined}
                 value={Object.hasOwn(draft, name) ? draft[name] : ''} change={update}
-                issue={issue} disabled={pending} />
+                issue={issue} disabled={locked} />
               if (!allowExpressions || !action) return entry
               return <div key={name} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-1">{entry}
                 <ButtonControl label={label + ' · ' + inputLabel('formulaMode')} appearance={{ ...input, variant: 'ghost' }}
-                  iconOnly leading={<IconMathFunction />} disabled={pending} onClick={() => formula(true)} />
+                  iconOnly leading={<IconMathFunction />} disabled={locked} onClick={() => formula(true)} />
               </div>
             })}
-            {validated && <Alert tone="info" dark={dark} title={i18n._('flow.ready', { version: validated.version })} />}
             {paused && <Alert tone="warning" dark={dark} title={t('reconnect')} />}
             {approval ? <div className="flex flex-wrap gap-2">
               {task.task?.decision !== 'reject' && <ButtonControl label={approve} appearance={{ ...main, tone: buttonTone(dark, 'green') }} disabled={pending || paused}
                 onClick={() => submit.mutate(true)} />}
               {task.task?.decision !== 'approve' && <ButtonControl label={reject} appearance={{ ...input, tone: buttonTone(dark, 'red') }} disabled={pending || paused}
                 onClick={() => submit.mutate(false)} />}
-            </div> : <ButtonControl label={validated && action?.outgoing ? w('sendWebhook') : text(task ? 'answer' : validated ? 'start' : 'preview')}
+            </div> : <ButtonControl label={action?.outgoing ? w('sendWebhook') : text(task ? 'answer' : 'start')}
               disabled={pending || invalidTargets || paused}
               appearance={main} onClick={() => submit.mutate(undefined)} />}
           </>}
         {changed && <Alert tone="warning" dark={dark} title={text('updated')} />}
-        {error && !withdrawn && !changed && !unavailable && <Alert tone="error" dark={dark} title={error instanceof RecordRequestError && error.status === 409
+        {error && !withdrawn && !changed && !unavailable && <Alert tone="error" dark={dark} title={retry ? text('uncertain') : error instanceof RecordRequestError && error.status === 409
           ? text('changed') : problem(error)} description={approval && submit.isError ? (submit.variables ? approve : reject) : undefined} />}
         <ButtonControl label={t('close')} appearance={dialogSecondary(dark)} onClick={dismiss} disabled={pending} />
         {leaving && <ChangesDialog dark={dark} onClose={() => discard(false)} onDiscard={close} />}
